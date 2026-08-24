@@ -114,6 +114,15 @@ pub struct Fit {
 /// What is written into a program to ask it what belongs at a position.
 const HOLE: &str = "???";
 
+/// Whether a rendered type says anything.
+///
+/// `{error}` is the checker's sentinel for a type it could not work out, and
+/// a bare `_` is a hole that nothing pinned down — neither is an answer about
+/// a position. A type with an unknown *part*, like `fn(Int) -> _`, is.
+fn settled(ty: &str) -> bool {
+    ty != "_" && !ty.contains("{error}")
+}
+
 #[derive(Clone, Serialize)]
 pub struct HoleAt {
     pub at: Location,
@@ -161,10 +170,12 @@ impl Session {
         true
     }
 
+    /// Which module a caller's file names. Never the prelude: it is not a
+    /// file anyone has, so it is not one anyone can ask about.
     pub fn index_of(&self, file: &str) -> Option<usize> {
         self.modules
             .iter()
-            .position(|m| same_file(&m.path, file) || m.name == file)
+            .position(|m| !m.is_prelude() && (same_file(&m.path, file) || m.name == file))
     }
 
     pub fn source(&self, file: &str) -> Option<&str> {
@@ -412,6 +423,24 @@ impl Session {
         }
     }
 
+    /// Whether a value written here would be a value of its own.
+    ///
+    /// In the middle of an expression, that expression already *is* what is
+    /// here, and asking again costs a whole re-check for an answer the tree
+    /// already has. A value of its own goes at an expression's very start, in
+    /// the gaps a block leaves between its statements, or outside every
+    /// expression — and a half-written statement leaves exactly such a gap.
+    fn value_position(&self, index: usize, offset: u32) -> bool {
+        let module = &self.modules[index].lowered.module;
+        match self.expr_at(index, offset) {
+            Some(expr) => {
+                module.expr(expr).span.start == offset
+                    || matches!(module.expr(expr).kind, ast::ExprKind::Block(_))
+            }
+            None => true,
+        }
+    }
+
     /// Every file the program is made of. Not the prelude: it is nobody's to
     /// open, edit, or see listed.
     pub fn files(&self) -> Vec<String> {
@@ -426,6 +455,9 @@ impl Session {
     /// what would fill it — without the `???` having to be written.
     pub fn hole_at(&self, file: &str, offset: u32) -> Option<HoleAt> {
         let index = self.index_of(file)?;
+        if !self.value_position(index, offset) {
+            return None;
+        }
         let source = &self.modules[index].source;
         let at = offset as usize;
         if at > source.len() || !source.is_char_boundary(at) {
@@ -446,7 +478,11 @@ impl Session {
                 project::analyze_source(&m.name, &m.path, source)
             })
             .collect();
-        Session::from_modules(modules, self.entry).written_hole(file, offset + 1)
+        let found = Session::from_modules(modules, self.entry).written_hole(file, offset + 1)?;
+        // A hole whose type nothing pins down is not an answer about this
+        // position — it is the probe saying the position is not one where a
+        // value goes. The caller has a better answer than `{error}`.
+        settled(&found.expected).then_some(found)
     }
 
     /// What a function written here is allowed to do: the enclosing function's
@@ -763,9 +799,7 @@ impl Session {
                     ty: Some(self.show(&Ty::Fn(params, Box::new(info.ret.clone())))),
                     effects: self.render_effects(&info.declared_effects),
                     docs: info.docs.clone(),
-                    span: self
-                        .module_index(info.module)
-                        .map(|module| self.locate(module, info.span)),
+                    span: self.openable(info.module, info.span),
                 });
             }
             Some(CallTarget::StructCtor(id)) => {
@@ -777,9 +811,7 @@ impl Session {
                     ty: Some(self.show(&Ty::Fn(fields, Box::new(made)))),
                     effects: Vec::new(),
                     docs: info.docs.clone(),
-                    span: self
-                        .module_index(info.module)
-                        .map(|module| self.locate(module, info.span)),
+                    span: self.openable(info.module, info.span),
                 });
             }
             Some(CallTarget::Variant(id, index)) => {
@@ -792,9 +824,7 @@ impl Session {
                     ),
                     effects: Vec::new(),
                     docs: info.docs.clone(),
-                    span: self
-                        .module_index(info.module)
-                        .map(|module| self.locate(module, info.span)),
+                    span: self.openable(info.module, info.span),
                 });
             }
             _ => {}
@@ -1088,7 +1118,15 @@ impl Session {
             }
             CallTarget::Builtin(_) | CallTarget::Value => return None,
         };
-        self.module_index(module).map(|i| self.locate(i, span))
+        // Nothing in the prelude is at a path an editor could open, and a
+        // location that cannot be opened is worse than no location.
+        self.openable(module, span)
+    }
+
+    /// Where something is, when it is somewhere a reader can open.
+    fn openable(&self, module: crate::check::types::ModuleId, span: Span) -> Option<Location> {
+        let index = self.module_index(module)?;
+        (!self.modules[index].is_prelude()).then(|| self.locate(index, span))
     }
 
     fn module_index(&self, id: crate::check::types::ModuleId) -> Option<usize> {

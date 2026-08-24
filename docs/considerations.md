@@ -401,7 +401,27 @@ shapes how every future higher-order API is written.
 ([ADR-0016](decisions/0016-corpus-split-and-gates.md)): build it when a program that
 should work does not.
 
+### 6f. The cursor-as-hole probe does not go through the Salsa spine
+
+**The gap.** `expected_type` and `fits` answer *between* tokens by writing `???` at the
+cursor and re-checking, which is the right answer to the right question and the wrong way
+to compute it: `Session::hole_at` re-lexes, re-parses, re-lowers and re-checks every
+module from scratch, bypassing the incremental spine
+([compiler-architecture.md](design/compiler-architecture.md)) that exists for exactly
+this.
+
+It is gated â a probe runs only where a value could actually go, so a cursor in the
+middle of an expression costs nothing â and at a probing position it is about 6 ms on a
+1000-line file. An adversarial audit measured ~118 ms on a 280 KB one, and LSP completion
+sits on that path.
+
+**The fix** is to run the probe as a query over the same database, so the modules that did
+not change are not re-analyzed and the check is incremental. **Decide when** a real
+program is big enough for the difference to be felt â the shape of the answer is not in
+doubt, only whether it is worth building before the spine carries more of the compiler.
+
 ## 7. Memory theorems:
+
 
 
  heap acyclicity, `Shared` cycles, allocation badges

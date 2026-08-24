@@ -261,7 +261,9 @@ fn a_builtin_that_still_calls_back_says_what_to_do_instead() {
         "fn main() uses io {\n    let ch: Channel<Int> = channel(1)\n    scope {\n        let t = spawn ch.send(5)\n        let some: Option<Int> = Some(1)\n        let got = some.map(fn(x) { x + (ch.receive() ?? 0) })\n        print(\"{got}\")\n    }\n}\n",
     );
     assert!(panic.contains("cannot suspend inside `map`"), "{panic}");
-    assert!(panic.contains("`for`"), "{panic}");
+    // And the way out it names is one that exists: `Option.map` has no loop
+    // to write out with `for`.
+    assert!(panic.contains("`match`"), "{panic}");
 }
 
 #[test]

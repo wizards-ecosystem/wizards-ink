@@ -771,7 +771,12 @@ impl World {
             "receive",
             "close",
         ] {
-            prelude_values.insert(name.to_string(), ValueDef::Builtins(ids_of(name, false)));
+            // A name whose builtins have all moved into the Wizzy prelude is
+            // not a builtin name any more.
+            let ids = ids_of(name, false);
+            if !ids.is_empty() {
+                prelude_values.insert(name.to_string(), ValueDef::Builtins(ids));
+            }
         }
         prelude_values.insert("Some".to_string(), ValueDef::Variant(option, 0));
         prelude_values.insert("None".to_string(), ValueDef::Variant(option, 1));

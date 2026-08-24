@@ -1516,8 +1516,15 @@ impl<'a> Vm<'a> {
     fn park(&mut self, blocked: bool, site: Site) -> Trap<()> {
         if self.nested > 0 {
             let message = match self.in_builtin {
+                // The remedy is to get the blocking part out of the callback,
+                // because the callback is the part on the host stack. Which
+                // shape does that depends on what the builtin is for.
                 Some(name) => format!(
-                    "cannot suspend inside `{name}`: its callback runs on the host stack — write the loop out with `for` instead"
+                    "cannot suspend inside `{name}`: its callback runs on the host stack — {}",
+                    match name {
+                        "map" => "take the case apart with `match` instead",
+                        _ => "write the loop out with `for` instead",
+                    }
                 ),
                 None => "cannot suspend while evaluating a constant".to_string(),
             };

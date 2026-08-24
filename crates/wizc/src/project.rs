@@ -22,7 +22,7 @@ pub struct ModuleData {
 
 impl ModuleData {
     pub fn is_prelude(&self) -> bool {
-        self.name == PRELUDE
+        self.path == PRELUDE
     }
 
     pub fn syntax_diagnostics(&self) -> Vec<Diagnostic> {
@@ -36,8 +36,13 @@ impl ModuleData {
     }
 }
 
-/// The prelude module's name, which no user module may take.
-pub const PRELUDE: &str = "prelude";
+/// What the prelude is called, as a module and as a file.
+///
+/// Not a name any file on disk can have, and that is the point: the prelude
+/// is identified by something a user's `prelude.wzi` cannot forge, so a file
+/// with that name is an ordinary module that imports and reports like any
+/// other.
+pub const PRELUDE: &str = "<prelude>";
 
 /// Library functions written in Wizzy, compiled with every program.
 ///
@@ -45,11 +50,7 @@ pub const PRELUDE: &str = "prelude";
 /// callback it takes runs on the Wizzy stack rather than the host's, which is
 /// what lets a callback block ([docs/design/concurrency.md]).
 pub fn prelude() -> ModuleData {
-    analyze_source(
-        PRELUDE,
-        "<prelude>",
-        include_str!("prelude.wzi").to_string(),
-    )
+    analyze_source(PRELUDE, PRELUDE, include_str!("prelude.wzi").to_string())
 }
 
 /// Every module of a program: what was asked for, and the prelude behind it.

@@ -506,7 +506,9 @@ impl<'a> Checker<'a> {
         if let Some(def) = self.world.prelude_values.get(name) {
             // A name the prelude also defines as a function overloads on the
             // first argument, even when the builtin side of it does not.
-            if self.world.prelude_fns.contains_key(name) {
+            if self.world.prelude_fns.contains_key(name)
+                && !matches!(def, ValueDef::Builtins(set) if set.is_empty())
+            {
                 return Resolved::AmbiguousBuiltin;
             }
             return self.value_def_to_resolved(def.clone());
@@ -1609,6 +1611,17 @@ impl<'a> Checker<'a> {
         ret
     }
 
+    /// Whether a function's first parameter accepts this type.
+    fn fn_takes_first(&mut self, id: FnId, first_ty: &Ty) -> bool {
+        let info = self.world.fn_info(id);
+        let generics = info.generics as usize;
+        let Some(first) = info.params.first().map(|p| p.ty.clone()) else {
+            return false;
+        };
+        let args = self.u.fresh_many(generics);
+        self.u.probe(first_ty, &first.instantiate(&args))
+    }
+
     /// Overloaded builtin names resolve on the first argument's type.
     fn check_builtin_overload(
         &mut self,
@@ -1671,9 +1684,17 @@ impl<'a> Checker<'a> {
             .collect();
         match matches.as_slice() {
             // A prelude *function* can share a name with a builtin overload
-            // set — `map` is one on `List` and the other on `Option`. The
-            // builtins answer first because they are the ones that overload.
-            [] if !matches!(first_ty, Ty::Error) && self.world.prelude_fns.contains_key(name) => {
+            // set — `map` is one on `List` and the other on `Option`. It is
+            // one more candidate, held to the same first-argument test, so a
+            // first argument that fits nothing still gets `no-overload`.
+            [] if !matches!(first_ty, Ty::Error)
+                && self
+                    .world
+                    .prelude_fns
+                    .get(name)
+                    .copied()
+                    .is_some_and(|id| self.fn_takes_first(id, &first_ty)) =>
+            {
                 let id = self.world.prelude_fns[name];
                 self.check_fn_call(expr, CallTarget::Fn(id), args, receiver, span)
             }
