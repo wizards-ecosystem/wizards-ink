@@ -28,6 +28,7 @@ Bikeshedding is spent once, here, never again.
 | `wzi mcp` | The Model Context Protocol, over the same queries. **Shipped.** |
 | `wzi doc` | Render `///` docs to one self-contained HTML page, or `--json` to the same items as data. **Shipped.** |
 | `wzi repl` | Interactive session on the VM. **Shipped.** |
+| `wzi merge` | The semantic merge driver for `uses` clauses (rule 4 below). **Shipped.** |
 
 ## v0.3 commands
 

@@ -126,7 +126,6 @@ impl Repl {
             program,
             main,
             spans,
-            code,
             clause,
         } = built;
         let units: Vec<ModuleUnit> = modules
@@ -151,23 +150,6 @@ impl Repl {
             self.clause = clause;
             return Answer::Quiet;
         };
-
-        // A `return` would end the session's `main`, and the session keeps
-        // going — so the file `:source` prints would stop where the session did
-        // not. A closure's `return` is a different body and is not this.
-        // The last instruction is the one every body ends with; an entry's own
-        // `return` is an earlier one.
-        let tail = code.len().saturating_sub(1);
-        if code[from.min(tail)..tail]
-            .iter()
-            .any(|op| matches!(op, crate::vm::code::Op::Return(_)))
-        {
-            self.statements.truncate(before);
-            return Answer::Rejected(
-                "return\u{0}error: `return` would end the session, which keeps going — bind the value instead"
-                    .to_string(),
-            );
-        }
 
         let mut out = Vec::new();
         let mut machine = vm::Vm::new(&program, &checked, vec!["repl".to_string()], &mut out);
@@ -262,6 +244,16 @@ impl Repl {
                 &modules[0].source,
             ));
         }
+        // Before anything about types: a `return` in the session's `main`
+        // would end the session, and the session keeps going. A valid session
+        // never holds one, so finding one means this entry wrote it — which
+        // is worth saying whether or not the entry also fails to check.
+        if returns_from_main(&modules[0].lowered.module) {
+            return Err(
+                "return\u{0}error: `return` would end the session, which keeps going — bind the value instead"
+                    .to_string(),
+            );
+        }
         let checked = project::check_modules(&modules, 0);
         // `main` has no `uses` clause, and a session should not be nagged into
         // writing one it cannot see, so effect diagnostics about it are the
@@ -298,7 +290,6 @@ impl Repl {
         let main = *main;
         let body = program.body(program.fns[main.0 as usize]);
         let spans = body.spans.clone();
-        let code = body.code.clone();
         // What `main` has earned, rendered the way `wzi fix` would write it.
         let clause = checked.world.effects.clause(
             &checked
@@ -313,7 +304,6 @@ impl Repl {
             program,
             main,
             spans,
-            code,
             clause,
         })
     }
@@ -326,7 +316,6 @@ struct Built {
     main: crate::check::types::FnId,
     /// One span per instruction, so the next entry can find where it begins.
     spans: Vec<crate::span::Span>,
-    code: Vec<crate::vm::code::Op>,
     /// The clause `main` has earned by now.
     clause: String,
 }
@@ -435,6 +424,52 @@ pub fn run(input: &mut dyn std::io::BufRead, out: &mut dyn Write) -> std::io::Re
     }
 }
 
+/// Whether the session's `main` would return before its end.
+///
+/// A closure's `return` is a different body, and a `return` nested in an `if`
+/// or a `for` is still this body's — so the walk is over statements, not over
+/// the whole tree.
+fn returns_from_main(module: &crate::ast::Module) -> bool {
+    fn in_block(module: &crate::ast::Module, block: &crate::ast::Block) -> bool {
+        block.stmts.iter().any(|stmt| in_stmt(module, stmt))
+            || block.tail.is_some_and(|tail| in_expr(module, tail))
+    }
+    fn in_stmt(module: &crate::ast::Module, stmt: &crate::ast::Stmt) -> bool {
+        use crate::ast::StmtKind as S;
+        match &stmt.kind {
+            S::Return(_) => true,
+            S::Expr(expr) | S::Assign { value: expr, .. } | S::Let { value: expr, .. } => {
+                in_expr(module, *expr)
+            }
+            S::For(loop_) => {
+                use crate::ast::ForLoop as F;
+                let body = match loop_ {
+                    F::Iter { body, .. } | F::While { body, .. } | F::Infinite { body } => *body,
+                };
+                in_expr(module, body)
+            }
+            _ => false,
+        }
+    }
+    fn in_expr(module: &crate::ast::Module, expr: crate::ast::ExprId) -> bool {
+        use crate::ast::ExprKind as E;
+        match &module.expr(expr).kind {
+            E::Block(block) => in_block(module, block),
+            E::If {
+                then_branch,
+                else_branch,
+                ..
+            } => in_expr(module, *then_branch) || else_branch.is_some_and(|e| in_expr(module, e)),
+            E::Match { arms, .. } => arms.iter().any(|arm| in_expr(module, arm.body)),
+            _ => false,
+        }
+    }
+    module.items.iter().any(|item| match item {
+        crate::ast::Item::Fn(def) if def.name.text == "main" => in_expr(module, def.body),
+        _ => false,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -518,6 +553,23 @@ mod tests {
         printed(&mut repl, "let n = 1");
         let report = rejected(&mut repl, "nope");
         assert!(report.contains("unknown-name"), "{report}");
+        assert_eq!(printed(&mut repl, "n"), "1\n");
+    }
+
+    #[test]
+    fn a_return_would_end_a_session_that_keeps_going() {
+        let mut repl = Repl::new();
+        printed(&mut repl, "let n = 1");
+        for entry in ["return", "return 5", "for i in 0..2 {\n    return\n}"] {
+            let report = rejected(&mut repl, entry);
+            assert!(
+                report.contains("would end the session"),
+                "{entry}: {report}"
+            );
+        }
+        // A closure's `return` is a different body, and is fine.
+        printed(&mut repl, "let f = fn() -> Int { return 3 }");
+        assert_eq!(printed(&mut repl, "f()"), "3\n");
         assert_eq!(printed(&mut repl, "n"), "1\n");
     }
 
