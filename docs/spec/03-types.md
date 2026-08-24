@@ -95,9 +95,28 @@ enum Result<T, E> {
 The prelude re-exports `Some`, `None`, `Ok`, `Err` unqualified. See
 [chapter 7](07-errors.md) for `try`.
 
+Two operators make `Option` pleasant everywhere
+([ADR-0022](../decisions/0022-shortcuts.md)):
+
+```wzi
+let n = counts[word] ?? 0                 // ?? : unwrap Some, or evaluate the default
+let name = user?.nickname ?? "anonymous"  // ?. : None short-circuits the chain
+let len = maybe_line?.trim()?.len()       // Option<Int>; UFCS works through ?.
+```
+
+`a ?? b` requires `a: Option<T>` and `b: T`, yields `T`, and evaluates `b` only when
+needed. `expr?.f(...)` requires `expr: Option<T>` and yields `Option` of the result;
+when the accessed member is itself an `Option` (like `nickname` above), the chain
+**flattens** — Swift's rule — so `?.` never produces `Option<Option<T>>`. Neither
+operator works on `Result` — failure handling belongs to `try`
+([chapter 7](07-errors.md)).
+
 ## Collections
 
-- `List<T>` — growable array, value semantics. Literal: `[1, 2, 3]`; empty `[]` (needs
+- `List<T>` — growable array (a "vector" in C++/Rust terms), value semantics — and
+  Wizzy's **only** sequence type: fixed-size arrays are deferred to the native/FFI
+  milestone as an optimization concern ([ADR-0022](../decisions/0022-shortcuts.md)).
+  Literal: `[1, 2, 3]`; empty `[]` (needs
   an inferable or annotated element type). Indexing `xs[i]` traps on out-of-bounds, and
   `xs[i] = v` assigns in place (list must be `var`; traps on out-of-bounds);
   `xs.get(i)` returns `Option<T>`. Core functions (dot-callable via UFCS): `push`, `pop`

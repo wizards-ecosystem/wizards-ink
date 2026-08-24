@@ -12,7 +12,7 @@ fn count_words(text: String) -> Map<String, Int> {
         for word in line.split(" ") {
             let w = word.trim().to_lower()
             if w.len() > 0 {
-                counts[w] = counts[w].unwrap_or(0) + 1
+                counts[w] = (counts[w] ?? 0) + 1
             }
         }
     }
@@ -45,7 +45,7 @@ fn main() uses io, fs.read {
 
 test "counting" {
     let counts = count_words("the cat the hat")
-    assert counts["the"].unwrap_or(0) == 2
-    assert counts["cat"].unwrap_or(0) == 1
+    assert (counts["the"] ?? 0) == 2
+    assert (counts["cat"] ?? 0) == 1
     assert counts["dog"].is_none()
 }

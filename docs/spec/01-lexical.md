@@ -99,16 +99,27 @@ for functions/variables/modules, `UpperCamelCase` for types and enum variants.
 
 ```
 +  -  *  /  %          arithmetic — Int and Float ONLY (no string +; no implicit mixing)
-== != <  <= >  >=      comparison
+== != <  <= >  >=      comparison (structural, derived — never user code)
 && || !                boolean (short-circuiting)
+??                     or-else: a ?? b unwraps Some(a) or evaluates b (Option sugar)
+?.                     optional chaining: expr?.field / expr?.f(args), None short-circuits
 =                      assignment (to an existing var / inout target only)
 += -= *= /= %=         compound assignment
--> => . , : :: & ? ( ) [ ] { }
+-> => . , : :: & ( ) [ ] { }
+```
+
+`++` and `--` are reserved tokens whose only job is a diagnostic:
+
+```text
+error: Wizzy has no ++ operator
+   4 │ count++
+        ^^ write `count += 1`
 ```
 
 `&` is legal only as the first token of a call argument, flush against its operand
 (`f(&x)`, `sort(&scores)`) — see [chapter 5](05-functions.md); a future bitwise-and would
 arrive with the standard whitespace discipline and cannot collide (argument lists sit
-inside parens, where newline termination is suspended anyway). `?` is reserved
-punctuation (unused in v0.1 — error propagation is the `try` prefix,
+inside parens, where newline termination is suspended anyway). `?` appears only inside
+the two-character tokens `??` and `?.` ([ADR-0022](../decisions/0022-shortcuts.md)) —
+bare `?` is a parse error (error propagation is the `try` prefix,
 [chapter 7](07-errors.md)). `::` is reserved (unused in v0.1).

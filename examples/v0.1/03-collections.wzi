@@ -26,7 +26,7 @@ fn main() uses io {
         print("{name} is {age}")
     }
 
-    // Lookup is an Option
-    let ada = ages["ada"].unwrap_or(0)
+    // Lookup is an Option — ?? supplies the default
+    let ada = ages["ada"] ?? 0
     print("ada: {ada}")
 }

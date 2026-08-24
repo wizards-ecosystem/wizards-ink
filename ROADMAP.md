@@ -23,6 +23,7 @@ Language surface in v0.1:
   bounds, type-erased execution), `Option`, `Result`
 - Control flow: `if`/`else` and `match` as expressions, one unified `for` loop with `break`/`continue` (ADR-0019)
 - **UFCS**: `a.f(b)` ≡ `f(a, b)` — no separate method concept (ADR-0020); string `+` removed (`+` is numeric only)
+- `??` or-else, `?.` optional chaining, tuple assignment (ADR-0022); no `++`
 - Optional argument labels, constant default values, top-level `let` constants; no
   operator overloading or function overloading (ADR-0021)
 - Pattern matching with exhaustiveness checking

@@ -36,8 +36,11 @@ fn main() uses io {
         None => print("no such user")
     }
 
-    // Convenience methods
+    // ?. chains through Option (UFCS included); ?? supplies the fallback
     let missing = find_user(users, "Nobody")
     assert missing.is_none()
-    print(missing.map(display_name).unwrap_or("<absent>"))
+    print(missing?.display_name() ?? "<absent>")
+
+    let nick_length = find_user(users, "Alan Turing")?.nickname?.len()
+    print("nickname length: {nick_length ?? 0}")
 }
