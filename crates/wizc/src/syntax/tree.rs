@@ -1,0 +1,95 @@
+use crate::span::Span;
+use crate::syntax::kind::NodeKind;
+use crate::syntax::lexer::Lexed;
+use crate::syntax::token::{Token, TokenKind};
+use serde::Serialize;
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, salsa::Update)]
+pub struct NodeId(pub u32);
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, salsa::Update)]
+pub enum Child {
+    Node(NodeId),
+    Token(u32),
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, salsa::Update)]
+pub struct Node {
+    pub kind: NodeKind,
+    pub span: Span,
+    pub children: Vec<Child>,
+}
+
+/// Lossless: the root holds every lexed token exactly once, in source order.
+/// Node spans cover significant tokens only, so diagnostics never underline trivia.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, salsa::Update)]
+pub struct SyntaxTree {
+    pub nodes: Vec<Node>,
+    pub root: NodeId,
+}
+
+pub fn is_trivia(kind: TokenKind) -> bool {
+    matches!(
+        kind,
+        TokenKind::Whitespace | TokenKind::Comment | TokenKind::DocComment | TokenKind::Error
+    )
+}
+
+impl SyntaxTree {
+    pub fn node(&self, id: NodeId) -> &Node {
+        &self.nodes[id.0 as usize]
+    }
+
+    pub fn kind(&self, id: NodeId) -> NodeKind {
+        self.node(id).kind
+    }
+
+    pub fn child_nodes<'t>(&'t self, id: NodeId) -> impl Iterator<Item = NodeId> + 't {
+        self.node(id).children.iter().filter_map(|c| match c {
+            Child::Node(n) => Some(*n),
+            Child::Token(_) => None,
+        })
+    }
+
+    pub fn nodes_of<'t>(&'t self, id: NodeId, kind: NodeKind) -> impl Iterator<Item = NodeId> + 't {
+        self.child_nodes(id).filter(move |n| self.kind(*n) == kind)
+    }
+
+    pub fn node_of(&self, id: NodeId, kind: NodeKind) -> Option<NodeId> {
+        self.nodes_of(id, kind).next()
+    }
+
+    pub fn tokens<'t>(&'t self, lexed: &'t Lexed, id: NodeId) -> impl Iterator<Item = &'t Token> {
+        self.node(id).children.iter().filter_map(|c| match c {
+            Child::Token(t) => {
+                let token = &lexed.tokens[*t as usize];
+                (!is_trivia(token.kind)).then_some(token)
+            }
+            Child::Node(_) => None,
+        })
+    }
+
+    pub fn token_of(&self, lexed: &Lexed, id: NodeId, kind: TokenKind) -> Option<Token> {
+        self.tokens(lexed, id).find(|t| t.kind == kind).copied()
+    }
+
+    pub fn has_token(&self, lexed: &Lexed, id: NodeId, kind: TokenKind) -> bool {
+        self.token_of(lexed, id, kind).is_some()
+    }
+
+    /// Reassembles the exact source text — the losslessness contract.
+    pub fn reconstruct(&self, lexed: &Lexed, source: &str) -> String {
+        let mut out = String::with_capacity(source.len());
+        self.write_node(lexed, source, self.root, &mut out);
+        out
+    }
+
+    fn write_node(&self, lexed: &Lexed, source: &str, id: NodeId, out: &mut String) {
+        for child in &self.node(id).children {
+            match child {
+                Child::Token(t) => out.push_str(lexed.tokens[*t as usize].span.text(source)),
+                Child::Node(n) => self.write_node(lexed, source, *n, out),
+            }
+        }
+    }
+}

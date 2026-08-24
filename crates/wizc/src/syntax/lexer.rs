@@ -37,6 +37,10 @@ struct Lexer<'s> {
 
 impl<'s> Lexer<'s> {
     fn run(mut self) -> Lexed {
+        if self.rest().starts_with('\u{FEFF}') {
+            self.bump();
+            self.emit(TokenKind::Whitespace, 0);
+        }
         loop {
             match self.stack.last() {
                 Some(Frame::Str) => {
@@ -661,6 +665,13 @@ mod tests {
         let kinds: Vec<_> = lexed.tokens.iter().map(|t| t.kind).collect();
         assert!(kinds.contains(&Comment));
         assert!(kinds.contains(&DocComment));
+    }
+
+    #[test]
+    fn leading_bom_is_trivia() {
+        let lexed = lex("\u{FEFF}let a = 1\n");
+        assert_eq!(lexed.diagnostics, vec![]);
+        assert_eq!(lexed.tokens[0].kind, Whitespace);
     }
 
     #[test]

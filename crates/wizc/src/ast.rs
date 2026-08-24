@@ -1,0 +1,379 @@
+use crate::span::Span;
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct ExprId(pub u32);
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct PatId(pub u32);
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct TypeId(pub u32);
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Name {
+    pub text: String,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Module {
+    pub items: Vec<Item>,
+    pub exprs: Vec<Expr>,
+    pub pats: Vec<Pat>,
+    pub types: Vec<TypeRef>,
+}
+
+impl Module {
+    pub fn expr(&self, id: ExprId) -> &Expr {
+        &self.exprs[id.0 as usize]
+    }
+
+    pub fn pat(&self, id: PatId) -> &Pat {
+        &self.pats[id.0 as usize]
+    }
+
+    pub fn ty(&self, id: TypeId) -> &TypeRef {
+        &self.types[id.0 as usize]
+    }
+}
+
+#[derive(Clone, Debug)]
+pub enum Item {
+    Import(Import),
+    Struct(StructDef),
+    Enum(EnumDef),
+    Fn(FnDef),
+    Const(ConstDef),
+    Test(TestDef),
+}
+
+#[derive(Clone, Debug)]
+pub struct Import {
+    pub path: Vec<Name>,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug)]
+pub struct StructDef {
+    pub name: Name,
+    pub generics: Vec<Name>,
+    pub fields: Vec<Field>,
+    pub is_pub: bool,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug)]
+pub struct Field {
+    pub name: Name,
+    pub ty: TypeId,
+}
+
+#[derive(Clone, Debug)]
+pub struct EnumDef {
+    pub name: Name,
+    pub generics: Vec<Name>,
+    pub variants: Vec<Variant>,
+    pub is_pub: bool,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug)]
+pub struct Variant {
+    pub name: Name,
+    pub payload: Vec<TypeId>,
+}
+
+#[derive(Clone, Debug)]
+pub struct FnDef {
+    pub name: Name,
+    pub generics: Vec<Name>,
+    pub params: Vec<Param>,
+    pub ret: Option<TypeId>,
+    pub body: ExprId,
+    pub is_pub: bool,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug)]
+pub struct Param {
+    pub name: Name,
+    pub inout: bool,
+    pub ty: TypeId,
+    pub default: Option<ExprId>,
+}
+
+#[derive(Clone, Debug)]
+pub struct ConstDef {
+    pub name: Name,
+    pub ty: Option<TypeId>,
+    pub value: ExprId,
+    pub is_pub: bool,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug)]
+pub struct TestDef {
+    pub name: String,
+    pub body: ExprId,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug)]
+pub struct Expr {
+    pub kind: ExprKind,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug)]
+pub enum ExprKind {
+    Missing,
+    Int(i64),
+    Float(f64),
+    Bool(bool),
+    Str(Vec<StrPart>),
+    Name(String),
+    Field {
+        base: ExprId,
+        name: Name,
+        optional: bool,
+    },
+    MethodCall {
+        base: ExprId,
+        name: Name,
+        args: Vec<Arg>,
+        optional: bool,
+    },
+    Call {
+        callee: ExprId,
+        args: Vec<Arg>,
+    },
+    Index {
+        base: ExprId,
+        index: ExprId,
+    },
+    Range {
+        start: ExprId,
+        end: ExprId,
+        inclusive: bool,
+    },
+    Unary {
+        op: UnOp,
+        operand: ExprId,
+    },
+    Binary {
+        op: BinOp,
+        lhs: ExprId,
+        rhs: ExprId,
+    },
+    If {
+        cond: ExprId,
+        then_branch: ExprId,
+        else_branch: Option<ExprId>,
+    },
+    Match {
+        scrutinee: ExprId,
+        arms: Vec<MatchArm>,
+    },
+    Block(Block),
+    Closure {
+        params: Vec<ClosureParam>,
+        ret: Option<TypeId>,
+        body: ExprId,
+    },
+    Try(ExprId),
+    List(Vec<ExprId>),
+    MapLit(Vec<(ExprId, ExprId)>),
+    Tuple(Vec<ExprId>),
+}
+
+#[derive(Clone, Debug)]
+pub enum StrPart {
+    Text(String),
+    Hole {
+        expr: ExprId,
+        source_text: String,
+        format: Option<FormatSpec>,
+    },
+}
+
+#[derive(Clone, Debug)]
+pub struct Arg {
+    pub label: Option<Name>,
+    pub value: ExprId,
+    pub is_ref: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct MatchArm {
+    pub pat: PatId,
+    pub guard: Option<ExprId>,
+    pub body: ExprId,
+}
+
+#[derive(Clone, Debug)]
+pub struct Block {
+    pub stmts: Vec<Stmt>,
+    pub tail: Option<ExprId>,
+}
+
+#[derive(Clone, Debug)]
+pub struct ClosureParam {
+    pub name: Name,
+    pub ty: Option<TypeId>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum UnOp {
+    Neg,
+    Not,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum BinOp {
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Rem,
+    Eq,
+    Ne,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+    And,
+    Or,
+    OrElse,
+}
+
+#[derive(Clone, Debug)]
+pub struct Stmt {
+    pub kind: StmtKind,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug)]
+pub enum StmtKind {
+    Let {
+        mutable: bool,
+        target: PatId,
+        ty: Option<TypeId>,
+        value: ExprId,
+    },
+    Assign {
+        target: ExprId,
+        op: Option<BinOp>,
+        value: ExprId,
+    },
+    Expr(ExprId),
+    For(ForLoop),
+    Break,
+    Continue,
+    Return(Option<ExprId>),
+    Assert {
+        cond: ExprId,
+        message: Option<ExprId>,
+    },
+}
+
+#[derive(Clone, Debug)]
+pub enum ForLoop {
+    Iter {
+        pat: PatId,
+        iterable: ExprId,
+        body: ExprId,
+    },
+    While {
+        cond: ExprId,
+        body: ExprId,
+    },
+    Infinite {
+        body: ExprId,
+    },
+}
+
+#[derive(Clone, Debug)]
+pub struct Pat {
+    pub kind: PatKind,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug)]
+pub enum PatKind {
+    Missing,
+    Wildcard,
+    Path {
+        segments: Vec<Name>,
+        args: Option<PatArgs>,
+    },
+    Tuple(Vec<PatId>),
+    LitInt(i64),
+    LitBool(bool),
+    LitStr(String),
+    Range {
+        lo: i64,
+        hi: i64,
+        inclusive: bool,
+    },
+    Or(Vec<PatId>),
+}
+
+#[derive(Clone, Debug)]
+pub struct PatArgs {
+    pub args: Vec<PatArg>,
+    pub has_rest: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct PatArg {
+    pub label: Option<Name>,
+    pub pat: PatId,
+}
+
+#[derive(Clone, Debug)]
+pub struct TypeRef {
+    pub kind: TypeRefKind,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug)]
+pub enum TypeRefKind {
+    Missing,
+    Path {
+        segments: Vec<Name>,
+        args: Vec<TypeId>,
+    },
+    Tuple(Vec<TypeId>),
+    Fn {
+        params: Vec<TypeId>,
+        ret: Option<TypeId>,
+    },
+}
+
+/// A validated `{expr:spec}` format spec — `[align][sign][0][width][,][.prec][type]`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct FormatSpec {
+    pub align: Option<Align>,
+    pub plus: bool,
+    pub zero: bool,
+    pub width: Option<u32>,
+    pub comma: bool,
+    pub precision: Option<u32>,
+    pub kind: Option<FmtKind>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Align {
+    Left,
+    Right,
+    Center,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum FmtKind {
+    HexLower,
+    HexUpper,
+    Binary,
+    Scientific,
+    Percent,
+}

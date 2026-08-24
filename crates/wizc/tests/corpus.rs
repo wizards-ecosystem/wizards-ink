@@ -1,15 +1,25 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use wizc::syntax::lexer;
+use wizc::lower;
+use wizc::syntax::{lexer, parser};
 
-fn lex_dir(dir: &Path) -> Vec<String> {
+fn corpus(dir: &str) -> Vec<PathBuf> {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../examples")
+        .join(dir);
+    let mut paths: Vec<PathBuf> = std::fs::read_dir(dir)
+        .expect("corpus directory exists")
+        .map(|entry| entry.expect("readable entry").path())
+        .filter(|path| path.extension().is_some_and(|e| e == "wzi"))
+        .collect();
+    paths.sort();
+    paths
+}
+
+fn lex_failures(paths: &[PathBuf]) -> Vec<String> {
     let mut failures = Vec::new();
-    for entry in std::fs::read_dir(dir).expect("corpus directory exists") {
-        let path = entry.expect("readable entry").path();
-        if path.extension().is_none_or(|e| e != "wzi") {
-            continue;
-        }
-        let source = std::fs::read_to_string(&path).expect("readable example");
+    for path in paths {
+        let source = std::fs::read_to_string(path).expect("readable example");
         let lexed = lexer::lex(&source);
         for d in &lexed.diagnostics {
             failures.push(format!("{}: [{}] {}", path.display(), d.code, d.message));
@@ -20,14 +30,44 @@ fn lex_dir(dir: &Path) -> Vec<String> {
 
 #[test]
 fn v01_examples_lex_clean() {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/v0.1");
-    let failures = lex_dir(&dir);
+    let failures = lex_failures(&corpus("v0.1"));
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
 #[test]
 fn future_sketches_lex_clean() {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/future");
-    let failures = lex_dir(&dir);
+    let failures = lex_failures(&corpus("future"));
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn v01_examples_parse_clean_and_lossless() {
+    let mut failures = Vec::new();
+    for path in corpus("v0.1") {
+        let source = std::fs::read_to_string(&path).expect("readable example");
+        let lexed = lexer::lex(&source);
+        let parsed = parser::parse(&source, &lexed);
+        for d in &parsed.diagnostics {
+            failures.push(format!("{}: [{}] {}", path.display(), d.code, d.message));
+        }
+        if parsed.tree.reconstruct(&lexed, &source) != source {
+            failures.push(format!("{}: syntax tree is not lossless", path.display()));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn v01_examples_lower_clean() {
+    let mut failures = Vec::new();
+    for path in corpus("v0.1") {
+        let source = std::fs::read_to_string(&path).expect("readable example");
+        let lexed = lexer::lex(&source);
+        let parsed = parser::parse(&source, &lexed);
+        let lowered = lower::lower(&source, &lexed, &parsed.tree);
+        for d in &lowered.diagnostics {
+            failures.push(format!("{}: [{}] {}", path.display(), d.code, d.message));
+        }
+    }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }

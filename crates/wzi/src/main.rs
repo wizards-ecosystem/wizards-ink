@@ -13,7 +13,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Type-check a file (phase 0: lexical checks)
+    /// Check a file (phase 1: lexical + syntax checks)
     Check {
         file: PathBuf,
         #[arg(long)]
@@ -52,21 +52,30 @@ fn check(file: &PathBuf, json: bool) -> ExitCode {
     let db = RootDatabase::default();
     let source = SourceFile::new(&db, path.clone(), text.clone());
     let lexed = wizc::lex(&db, source);
+    let parsed = wizc::parse(&db, source);
+
+    let mut diagnostics = lexed.diagnostics.clone();
+    diagnostics.extend(parsed.diagnostics.iter().cloned());
+    if diagnostics.is_empty() {
+        let lowered = wizc::lower::lower(&text, lexed, &parsed.tree);
+        diagnostics.extend(lowered.diagnostics);
+    }
+    diagnostics.sort_by_key(|d| (d.span.start, d.span.end));
 
     if json {
         println!(
             "{}",
-            serde_json::to_string_pretty(&lexed.diagnostics).expect("diagnostics serialize")
+            serde_json::to_string_pretty(&diagnostics).expect("diagnostics serialize")
         );
     } else {
-        for diagnostic in &lexed.diagnostics {
+        for diagnostic in &diagnostics {
             println!("{}\n", wizc::diagnostics::render(diagnostic, &path, &text));
         }
     }
 
-    if lexed.diagnostics.is_empty() {
+    if diagnostics.is_empty() {
         if !json {
-            println!("{path}: ok (lexical checks — phase 0)");
+            println!("{path}: ok (lexical + syntax checks — phase 1)");
         }
         ExitCode::SUCCESS
     } else {

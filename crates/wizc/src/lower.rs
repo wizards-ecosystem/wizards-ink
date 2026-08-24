@@ -1,0 +1,1287 @@
+use crate::ast::*;
+use crate::diagnostics::Diagnostic;
+use crate::span::Span;
+use crate::syntax::kind::NodeKind;
+use crate::syntax::lexer::Lexed;
+use crate::syntax::token::TokenKind;
+use crate::syntax::tree::{Child, NodeId, SyntaxTree};
+
+#[derive(Debug)]
+pub struct Lowered {
+    pub module: Module,
+    pub diagnostics: Vec<Diagnostic>,
+}
+
+pub fn lower(source: &str, lexed: &Lexed, tree: &SyntaxTree) -> Lowered {
+    let mut lowerer = Lowerer {
+        source,
+        lexed,
+        tree,
+        module: Module::default(),
+        diagnostics: Vec::new(),
+    };
+    lowerer.module(tree.root);
+    Lowered {
+        module: lowerer.module,
+        diagnostics: lowerer.diagnostics,
+    }
+}
+
+struct Lowerer<'s> {
+    source: &'s str,
+    lexed: &'s Lexed,
+    tree: &'s SyntaxTree,
+    module: Module,
+    diagnostics: Vec<Diagnostic>,
+}
+
+use NodeKind as N;
+use TokenKind as T;
+
+fn is_expr_kind(kind: NodeKind) -> bool {
+    matches!(
+        kind,
+        N::NameExpr
+            | N::LiteralExpr
+            | N::StringExpr
+            | N::ParenExpr
+            | N::TupleExpr
+            | N::ListExpr
+            | N::MapExpr
+            | N::UnaryExpr
+            | N::BinaryExpr
+            | N::CallExpr
+            | N::FieldExpr
+            | N::IndexExpr
+            | N::RangeExpr
+            | N::IfExpr
+            | N::MatchExpr
+            | N::ClosureExpr
+            | N::TryExpr
+            | N::Block
+    )
+}
+
+fn is_type_kind(kind: NodeKind) -> bool {
+    matches!(kind, N::PathType | N::TupleType | N::FnType)
+}
+
+fn is_pat_kind(kind: NodeKind) -> bool {
+    matches!(
+        kind,
+        N::PathPat | N::TuplePat | N::LiteralPat | N::RangePat | N::OrPat
+    )
+}
+
+impl<'s> Lowerer<'s> {
+    // ---- small helpers ----
+
+    fn error(&mut self, code: &'static str, span: Span, message: impl Into<String>) {
+        self.diagnostics
+            .push(Diagnostic::error(code, span, message));
+    }
+
+    fn span(&self, node: NodeId) -> Span {
+        self.tree.node(node).span
+    }
+
+    fn idents(&self, node: NodeId) -> Vec<Name> {
+        self.tree
+            .tokens(self.lexed, node)
+            .filter(|t| t.kind == T::Ident)
+            .map(|t| Name {
+                text: t.span.text(self.source).to_string(),
+                span: t.span,
+            })
+            .collect()
+    }
+
+    fn first_ident(&self, node: NodeId) -> Option<Name> {
+        self.idents(node).into_iter().next()
+    }
+
+    fn has(&self, node: NodeId, kind: TokenKind) -> bool {
+        self.tree.has_token(self.lexed, node, kind)
+    }
+
+    fn expr_children(&self, node: NodeId) -> Vec<NodeId> {
+        self.tree
+            .child_nodes(node)
+            .filter(|n| is_expr_kind(self.tree.kind(*n)))
+            .collect()
+    }
+
+    fn type_child(&self, node: NodeId) -> Option<NodeId> {
+        self.tree
+            .child_nodes(node)
+            .find(|n| is_type_kind(self.tree.kind(*n)))
+    }
+
+    fn pat_child(&self, node: NodeId) -> Option<NodeId> {
+        self.tree
+            .child_nodes(node)
+            .find(|n| is_pat_kind(self.tree.kind(*n)))
+    }
+
+    fn alloc_expr(&mut self, kind: ExprKind, span: Span) -> ExprId {
+        self.module.exprs.push(Expr { kind, span });
+        ExprId(self.module.exprs.len() as u32 - 1)
+    }
+
+    fn alloc_pat(&mut self, kind: PatKind, span: Span) -> PatId {
+        self.module.pats.push(Pat { kind, span });
+        PatId(self.module.pats.len() as u32 - 1)
+    }
+
+    fn alloc_type(&mut self, kind: TypeRefKind, span: Span) -> TypeId {
+        self.module.types.push(TypeRef { kind, span });
+        TypeId(self.module.types.len() as u32 - 1)
+    }
+
+    fn missing_expr(&mut self, span: Span) -> ExprId {
+        self.alloc_expr(ExprKind::Missing, span)
+    }
+
+    fn lower_expr_opt(&mut self, node: Option<NodeId>, fallback: Span) -> ExprId {
+        match node {
+            Some(n) => self.lower_expr(n),
+            None => self.missing_expr(fallback),
+        }
+    }
+
+    // ---- items ----
+
+    fn module(&mut self, root: NodeId) {
+        for child in self.tree.child_nodes(root).collect::<Vec<_>>() {
+            match self.tree.kind(child) {
+                N::ImportItem => self.import_item(child),
+                N::StructItem => self.struct_item(child),
+                N::EnumItem => self.enum_item(child),
+                N::FnItem => self.fn_item(child),
+                N::ConstItem => self.const_item(child),
+                N::TestItem => self.test_item(child),
+                _ => {}
+            }
+        }
+    }
+
+    fn import_item(&mut self, node: NodeId) {
+        let path = self.idents(node);
+        let span = self.span(node);
+        self.module.items.push(Item::Import(Import { path, span }));
+    }
+
+    fn generics(&self, node: NodeId) -> Vec<Name> {
+        self.tree
+            .node_of(node, N::GenericParamList)
+            .map(|g| self.idents(g))
+            .unwrap_or_default()
+    }
+
+    fn struct_item(&mut self, node: NodeId) {
+        let is_pub = self.has(node, T::Pub);
+        let Some(name) = self.first_ident(node) else {
+            return;
+        };
+        let generics = self.generics(node);
+        let mut fields = Vec::new();
+        for field in self.tree.nodes_of(node, N::FieldDef).collect::<Vec<_>>() {
+            let Some(field_name) = self.first_ident(field) else {
+                continue;
+            };
+            let ty = self.lower_type_opt(self.type_child(field), self.span(field));
+            fields.push(Field {
+                name: field_name,
+                ty,
+            });
+        }
+        let span = self.span(node);
+        self.module.items.push(Item::Struct(StructDef {
+            name,
+            generics,
+            fields,
+            is_pub,
+            span,
+        }));
+    }
+
+    fn enum_item(&mut self, node: NodeId) {
+        let is_pub = self.has(node, T::Pub);
+        let Some(name) = self.first_ident(node) else {
+            return;
+        };
+        let generics = self.generics(node);
+        let mut variants = Vec::new();
+        for variant in self.tree.nodes_of(node, N::VariantDef).collect::<Vec<_>>() {
+            let Some(variant_name) = self.first_ident(variant) else {
+                continue;
+            };
+            let payload = self
+                .tree
+                .child_nodes(variant)
+                .filter(|n| is_type_kind(self.tree.kind(*n)))
+                .collect::<Vec<_>>()
+                .into_iter()
+                .map(|t| self.lower_type(t))
+                .collect();
+            variants.push(Variant {
+                name: variant_name,
+                payload,
+            });
+        }
+        let span = self.span(node);
+        self.module.items.push(Item::Enum(EnumDef {
+            name,
+            generics,
+            variants,
+            is_pub,
+            span,
+        }));
+    }
+
+    fn fn_item(&mut self, node: NodeId) {
+        let is_pub = self.has(node, T::Pub);
+        let Some(name) = self.first_ident(node) else {
+            return;
+        };
+        let generics = self.generics(node);
+        let params = self
+            .tree
+            .node_of(node, N::ParamList)
+            .map(|list| self.fn_params(list))
+            .unwrap_or_default();
+        let ret = self.type_child(node).map(|t| self.lower_type(t));
+        let body = match self.tree.node_of(node, N::Block) {
+            Some(block) => self.lower_expr(block),
+            None => self.missing_expr(self.span(node)),
+        };
+        let span = self.span(node);
+        self.module.items.push(Item::Fn(FnDef {
+            name,
+            generics,
+            params,
+            ret,
+            body,
+            is_pub,
+            span,
+        }));
+    }
+
+    fn fn_params(&mut self, list: NodeId) -> Vec<Param> {
+        let mut params = Vec::new();
+        for param in self.tree.nodes_of(list, N::Param).collect::<Vec<_>>() {
+            let Some(name) = self.first_ident(param) else {
+                continue;
+            };
+            let inout = self.has(param, T::Inout);
+            let ty = self.lower_type_opt(self.type_child(param), self.span(param));
+            let default = self
+                .expr_children(param)
+                .first()
+                .map(|&e| self.lower_expr(e));
+            params.push(Param {
+                name,
+                inout,
+                ty,
+                default,
+            });
+        }
+        params
+    }
+
+    fn const_item(&mut self, node: NodeId) {
+        let is_pub = self.has(node, T::Pub);
+        let Some(name) = self.first_ident(node) else {
+            return;
+        };
+        let ty = self.type_child(node).map(|t| self.lower_type(t));
+        let value = self.lower_expr_opt(self.expr_children(node).first().copied(), self.span(node));
+        let span = self.span(node);
+        self.module.items.push(Item::Const(ConstDef {
+            name,
+            ty,
+            value,
+            is_pub,
+            span,
+        }));
+    }
+
+    fn test_item(&mut self, node: NodeId) {
+        let span = self.span(node);
+        let name = match self.tree.node_of(node, N::StringExpr) {
+            Some(string) => {
+                let parts = self.string_parts(string);
+                let mut name = String::new();
+                for part in parts {
+                    match part {
+                        StrPart::Text(text) => name.push_str(&text),
+                        StrPart::Hole { .. } => {
+                            self.error(
+                                "test-name-hole",
+                                self.span(string),
+                                "test names are plain strings — no `{}` holes",
+                            );
+                        }
+                    }
+                }
+                name
+            }
+            None => String::new(),
+        };
+        let body = match self.tree.node_of(node, N::Block) {
+            Some(block) => self.lower_expr(block),
+            None => self.missing_expr(span),
+        };
+        self.module
+            .items
+            .push(Item::Test(TestDef { name, body, span }));
+    }
+
+    // ---- statements ----
+
+    fn lower_block(&mut self, node: NodeId) -> Block {
+        let mut stmts = Vec::new();
+        for child in self.tree.child_nodes(node).collect::<Vec<_>>() {
+            let span = self.span(child);
+            let kind = match self.tree.kind(child) {
+                N::LetStmt => self.let_stmt(child),
+                N::AssignStmt => self.assign_stmt(child),
+                N::ExprStmt => {
+                    let expr =
+                        self.lower_expr_opt(self.expr_children(child).first().copied(), span);
+                    Some(StmtKind::Expr(expr))
+                }
+                N::ForStmt => self.for_stmt(child),
+                N::BreakStmt => Some(StmtKind::Break),
+                N::ContinueStmt => Some(StmtKind::Continue),
+                N::ReturnStmt => {
+                    let value = self
+                        .expr_children(child)
+                        .first()
+                        .map(|&e| self.lower_expr(e));
+                    Some(StmtKind::Return(value))
+                }
+                N::AssertStmt => {
+                    let exprs = self.expr_children(child);
+                    let cond = self.lower_expr_opt(exprs.first().copied(), span);
+                    let message = exprs.get(1).map(|&e| self.lower_expr(e));
+                    Some(StmtKind::Assert { cond, message })
+                }
+                _ => None,
+            };
+            if let Some(kind) = kind {
+                stmts.push(Stmt { kind, span });
+            }
+        }
+        let tail = match stmts.last() {
+            Some(Stmt {
+                kind: StmtKind::Expr(id),
+                ..
+            }) => {
+                let id = *id;
+                stmts.pop();
+                Some(id)
+            }
+            _ => None,
+        };
+        Block { stmts, tail }
+    }
+
+    fn let_stmt(&mut self, node: NodeId) -> Option<StmtKind> {
+        let mutable = self.has(node, T::Var);
+        let span = self.span(node);
+        let target = match self.pat_child(node) {
+            Some(p) => self.lower_pat(p),
+            None => self.alloc_pat(PatKind::Missing, span),
+        };
+        self.require_binding_pat(target);
+        let ty = self.type_child(node).map(|t| self.lower_type(t));
+        let value = self.lower_expr_opt(self.expr_children(node).first().copied(), span);
+        Some(StmtKind::Let {
+            mutable,
+            target,
+            ty,
+            value,
+        })
+    }
+
+    fn require_binding_pat(&mut self, pat: PatId) {
+        let (kind, span) = {
+            let p = self.module.pat(pat);
+            (p.kind.clone(), p.span)
+        };
+        match kind {
+            PatKind::Wildcard | PatKind::Missing => {}
+            PatKind::Path { segments, args } if segments.len() == 1 && args.is_none() => {}
+            PatKind::Tuple(elems) => {
+                for elem in elems {
+                    self.require_binding_pat(elem);
+                }
+            }
+            _ => self.error(
+                "binding-pattern",
+                span,
+                "`let`/`var` and `for` bind plain names or tuples of names — \
+                 destructure other shapes with `match`",
+            ),
+        }
+    }
+
+    fn assign_stmt(&mut self, node: NodeId) -> Option<StmtKind> {
+        let span = self.span(node);
+        let exprs = self.expr_children(node);
+        let target = self.lower_expr_opt(exprs.first().copied(), span);
+        let value = self.lower_expr_opt(exprs.get(1).copied(), span);
+        let op = self
+            .tree
+            .tokens(self.lexed, node)
+            .find_map(|t| match t.kind {
+                T::PlusEq => Some(BinOp::Add),
+                T::MinusEq => Some(BinOp::Sub),
+                T::StarEq => Some(BinOp::Mul),
+                T::SlashEq => Some(BinOp::Div),
+                T::PercentEq => Some(BinOp::Rem),
+                _ => None,
+            });
+        self.require_assign_target(target, op.is_some());
+        Some(StmtKind::Assign { target, op, value })
+    }
+
+    fn require_assign_target(&mut self, target: ExprId, compound: bool) {
+        let (kind, span) = {
+            let e = self.module.expr(target);
+            (e.kind.clone(), e.span)
+        };
+        match kind {
+            ExprKind::Name(_) | ExprKind::Missing => {}
+            ExprKind::Field {
+                base,
+                optional: false,
+                ..
+            } => self.require_assign_target(base, false),
+            ExprKind::Index { base, .. } => self.require_assign_target(base, false),
+            ExprKind::Tuple(elems) if !compound && !elems.is_empty() => {
+                for elem in elems {
+                    self.require_assign_target(elem, false);
+                }
+            }
+            _ => self.error(
+                "invalid-assign-target",
+                span,
+                "only a variable, a field path, an index, or a tuple of those can be assigned",
+            ),
+        }
+    }
+
+    fn for_stmt(&mut self, node: NodeId) -> Option<StmtKind> {
+        let span = self.span(node);
+        let body = match self.tree.node_of(node, N::Block) {
+            Some(block) => self.lower_expr(block),
+            None => self.missing_expr(span),
+        };
+        if self.has(node, T::In) {
+            let pat = match self.pat_child(node) {
+                Some(p) => self.lower_pat(p),
+                None => self.alloc_pat(PatKind::Missing, span),
+            };
+            self.require_binding_pat(pat);
+            let iterable = self.lower_expr_opt(
+                self.tree
+                    .child_nodes(node)
+                    .find(|n| is_expr_kind(self.tree.kind(*n)) && self.tree.kind(*n) != N::Block),
+                span,
+            );
+            return Some(StmtKind::For(ForLoop::Iter {
+                pat,
+                iterable,
+                body,
+            }));
+        }
+        let cond = self
+            .tree
+            .child_nodes(node)
+            .find(|n| is_expr_kind(self.tree.kind(*n)) && self.tree.kind(*n) != N::Block);
+        match cond {
+            Some(c) => {
+                let cond = self.lower_expr(c);
+                Some(StmtKind::For(ForLoop::While { cond, body }))
+            }
+            None => Some(StmtKind::For(ForLoop::Infinite { body })),
+        }
+    }
+
+    // ---- expressions ----
+
+    fn lower_expr(&mut self, node: NodeId) -> ExprId {
+        let span = self.span(node);
+        let kind = match self.tree.kind(node) {
+            N::NameExpr => match self.first_ident(node) {
+                Some(name) => ExprKind::Name(name.text),
+                None => ExprKind::Missing,
+            },
+            N::LiteralExpr => self.literal(node),
+            N::StringExpr => ExprKind::Str(self.string_parts(node)),
+            N::ParenExpr => {
+                return self.lower_expr_opt(self.expr_children(node).first().copied(), span);
+            }
+            N::TupleExpr => {
+                let elems: Vec<_> = self
+                    .expr_children(node)
+                    .into_iter()
+                    .map(|e| self.lower_expr(e))
+                    .collect();
+                if elems.len() == 1 {
+                    self.error(
+                        "one-tuple",
+                        span,
+                        "a one-element tuple does not exist — remove the comma",
+                    );
+                    return elems[0];
+                }
+                ExprKind::Tuple(elems)
+            }
+            N::ListExpr => ExprKind::List(
+                self.expr_children(node)
+                    .into_iter()
+                    .map(|e| self.lower_expr(e))
+                    .collect(),
+            ),
+            N::MapExpr => {
+                let mut entries = Vec::new();
+                for entry in self.tree.nodes_of(node, N::MapEntry).collect::<Vec<_>>() {
+                    let exprs = self.expr_children(entry);
+                    let key = self.lower_expr_opt(exprs.first().copied(), self.span(entry));
+                    let value = self.lower_expr_opt(exprs.get(1).copied(), self.span(entry));
+                    entries.push((key, value));
+                }
+                ExprKind::MapLit(entries)
+            }
+            N::UnaryExpr => {
+                let op = if self.has(node, T::Bang) {
+                    UnOp::Not
+                } else {
+                    UnOp::Neg
+                };
+                let operand = self.lower_expr_opt(self.expr_children(node).first().copied(), span);
+                ExprKind::Unary { op, operand }
+            }
+            N::BinaryExpr => {
+                let exprs = self.expr_children(node);
+                let lhs = self.lower_expr_opt(exprs.first().copied(), span);
+                let rhs = self.lower_expr_opt(exprs.get(1).copied(), span);
+                let op = self
+                    .tree
+                    .tokens(self.lexed, node)
+                    .find_map(|t| binop(t.kind));
+                match op {
+                    Some(op) => ExprKind::Binary { op, lhs, rhs },
+                    None => ExprKind::Missing,
+                }
+            }
+            N::FieldExpr => {
+                let base = self.lower_expr_opt(self.expr_children(node).first().copied(), span);
+                let optional = self.has(node, T::QuestionDot);
+                match self.first_ident(node) {
+                    Some(name) => ExprKind::Field {
+                        base,
+                        name,
+                        optional,
+                    },
+                    None => ExprKind::Missing,
+                }
+            }
+            N::CallExpr => {
+                let callee_node = self.expr_children(node).first().copied();
+                let args = self
+                    .tree
+                    .node_of(node, N::ArgList)
+                    .map(|list| self.lower_args(list))
+                    .unwrap_or_default();
+                match callee_node {
+                    Some(callee) if self.tree.kind(callee) == N::FieldExpr => {
+                        let base =
+                            self.lower_expr_opt(self.expr_children(callee).first().copied(), span);
+                        let optional = self.has(callee, T::QuestionDot);
+                        match self.first_ident(callee) {
+                            Some(name) => ExprKind::MethodCall {
+                                base,
+                                name,
+                                args,
+                                optional,
+                            },
+                            None => ExprKind::Missing,
+                        }
+                    }
+                    _ => {
+                        let callee = self.lower_expr_opt(callee_node, span);
+                        ExprKind::Call { callee, args }
+                    }
+                }
+            }
+            N::IndexExpr => {
+                let exprs = self.expr_children(node);
+                let base = self.lower_expr_opt(exprs.first().copied(), span);
+                let index_node = self
+                    .tree
+                    .child_nodes(node)
+                    .filter(|n| {
+                        is_expr_kind(self.tree.kind(*n)) || self.tree.kind(*n) == N::RangeExpr
+                    })
+                    .nth(1);
+                let index = self.lower_expr_opt(index_node, span);
+                ExprKind::Index { base, index }
+            }
+            N::RangeExpr => {
+                let exprs = self.expr_children(node);
+                let start = self.lower_expr_opt(exprs.first().copied(), span);
+                let end = self.lower_expr_opt(exprs.get(1).copied(), span);
+                let inclusive = self.has(node, T::DotDotEq);
+                ExprKind::Range {
+                    start,
+                    end,
+                    inclusive,
+                }
+            }
+            N::IfExpr => {
+                let children: Vec<_> = self
+                    .tree
+                    .child_nodes(node)
+                    .filter(|n| is_expr_kind(self.tree.kind(*n)))
+                    .collect();
+                let cond = self.lower_expr_opt(children.first().copied(), span);
+                let then_branch = self.lower_expr_opt(children.get(1).copied(), span);
+                let else_branch = children.get(2).map(|&e| self.lower_expr(e));
+                ExprKind::If {
+                    cond,
+                    then_branch,
+                    else_branch,
+                }
+            }
+            N::MatchExpr => {
+                let scrutinee =
+                    self.lower_expr_opt(self.expr_children(node).first().copied(), span);
+                let mut arms = Vec::new();
+                for arm in self.tree.nodes_of(node, N::MatchArm).collect::<Vec<_>>() {
+                    let pat = match self.pat_child(arm) {
+                        Some(p) => self.lower_pat(p),
+                        None => self.alloc_pat(PatKind::Missing, self.span(arm)),
+                    };
+                    let guard = self
+                        .tree
+                        .node_of(arm, N::MatchGuard)
+                        .and_then(|g| self.expr_children(g).first().copied())
+                        .map(|e| self.lower_expr(e));
+                    let body = self
+                        .lower_expr_opt(self.expr_children(arm).first().copied(), self.span(arm));
+                    arms.push(MatchArm { pat, guard, body });
+                }
+                ExprKind::Match { scrutinee, arms }
+            }
+            N::ClosureExpr => {
+                let params = self
+                    .tree
+                    .node_of(node, N::ParamList)
+                    .map(|list| self.closure_params(list))
+                    .unwrap_or_default();
+                let ret = self.type_child(node).map(|t| self.lower_type(t));
+                let body = match self.tree.node_of(node, N::Block) {
+                    Some(block) => self.lower_expr(block),
+                    None => self.missing_expr(span),
+                };
+                ExprKind::Closure { params, ret, body }
+            }
+            N::TryExpr => {
+                let inner = self.lower_expr_opt(self.expr_children(node).first().copied(), span);
+                ExprKind::Try(inner)
+            }
+            N::Block => ExprKind::Block(self.lower_block(node)),
+            _ => ExprKind::Missing,
+        };
+        self.alloc_expr(kind, span)
+    }
+
+    fn literal(&mut self, node: NodeId) -> ExprKind {
+        let Some(token) = self.tree.tokens(self.lexed, node).next().copied() else {
+            return ExprKind::Missing;
+        };
+        let text = token.span.text(self.source);
+        match token.kind {
+            T::Int => {
+                let digits: String = text.chars().filter(|c| *c != '_').collect();
+                match digits.parse::<i64>() {
+                    Ok(n) => ExprKind::Int(n),
+                    Err(_) => {
+                        self.error(
+                            "int-literal-range",
+                            token.span,
+                            "integer literal does not fit in Int (64-bit signed)",
+                        );
+                        ExprKind::Missing
+                    }
+                }
+            }
+            T::Float => {
+                let digits: String = text.chars().filter(|c| *c != '_').collect();
+                ExprKind::Float(digits.parse::<f64>().unwrap_or(0.0))
+            }
+            T::True => ExprKind::Bool(true),
+            T::False => ExprKind::Bool(false),
+            _ => ExprKind::Missing,
+        }
+    }
+
+    fn lower_args(&mut self, list: NodeId) -> Vec<Arg> {
+        let mut args = Vec::new();
+        for arg in self.tree.nodes_of(list, N::Arg).collect::<Vec<_>>() {
+            let label = if self.has(arg, T::Colon) {
+                self.first_ident(arg)
+            } else {
+                None
+            };
+            let (value, is_ref) = match self.tree.node_of(arg, N::RefExpr) {
+                Some(r) => (
+                    self.lower_expr_opt(self.expr_children(r).first().copied(), self.span(r)),
+                    true,
+                ),
+                None => (
+                    self.lower_expr_opt(self.expr_children(arg).first().copied(), self.span(arg)),
+                    false,
+                ),
+            };
+            args.push(Arg {
+                label,
+                value,
+                is_ref,
+            });
+        }
+        args
+    }
+
+    fn closure_params(&mut self, list: NodeId) -> Vec<ClosureParam> {
+        let mut params = Vec::new();
+        for param in self.tree.nodes_of(list, N::Param).collect::<Vec<_>>() {
+            let Some(name) = self.first_ident(param) else {
+                continue;
+            };
+            let ty = self.type_child(param).map(|t| self.lower_type(t));
+            params.push(ClosureParam { name, ty });
+        }
+        params
+    }
+
+    fn string_parts(&mut self, node: NodeId) -> Vec<StrPart> {
+        let mut parts = Vec::new();
+        for child in self.tree.node(node).children.clone() {
+            match child {
+                Child::Token(t) => {
+                    let token = self.lexed.tokens[t as usize];
+                    if token.kind == T::StringText {
+                        parts.push(StrPart::Text(unescape(token.span.text(self.source))));
+                    }
+                }
+                Child::Node(hole) if self.tree.kind(hole) == N::StringHole => {
+                    let expr_node = self.expr_children(hole).first().copied();
+                    let source_text = expr_node
+                        .map(|n| self.span(n).text(self.source).to_string())
+                        .unwrap_or_default();
+                    let expr = self.lower_expr_opt(expr_node, self.span(hole));
+                    let format = self
+                        .tree
+                        .token_of(self.lexed, hole, T::FormatSpec)
+                        .and_then(|t| {
+                            let text = t.span.text(self.source);
+                            match parse_format_spec(&text[1..]) {
+                                Ok(spec) => Some(spec),
+                                Err(message) => {
+                                    self.error("bad-format-spec", t.span, message);
+                                    None
+                                }
+                            }
+                        });
+                    parts.push(StrPart::Hole {
+                        expr,
+                        source_text,
+                        format,
+                    });
+                }
+                Child::Node(_) => {}
+            }
+        }
+        parts
+    }
+
+    // ---- patterns ----
+
+    fn lower_pat(&mut self, node: NodeId) -> PatId {
+        let span = self.span(node);
+        let kind = match self.tree.kind(node) {
+            N::PathPat => {
+                let segments = self.idents(node);
+                let args = self.tree.node_of(node, N::PatArgList).map(|list| {
+                    let has_rest = self.tree.node_of(list, N::RestPat).is_some();
+                    let mut args = Vec::new();
+                    for arg in self.tree.nodes_of(list, N::PatArg).collect::<Vec<_>>() {
+                        let label = if self.has(arg, T::Colon) {
+                            self.first_ident(arg)
+                        } else {
+                            None
+                        };
+                        let pat = match self.pat_child(arg) {
+                            Some(p) => self.lower_pat(p),
+                            None => self.alloc_pat(PatKind::Missing, self.span(arg)),
+                        };
+                        args.push(PatArg { label, pat });
+                    }
+                    PatArgs { args, has_rest }
+                });
+                if segments.len() == 1 && segments[0].text == "_" {
+                    if args.is_some() {
+                        self.error("wildcard-args", span, "`_` takes no arguments");
+                    }
+                    PatKind::Wildcard
+                } else {
+                    PatKind::Path { segments, args }
+                }
+            }
+            N::TuplePat => {
+                let elems = self
+                    .tree
+                    .child_nodes(node)
+                    .filter(|n| is_pat_kind(self.tree.kind(*n)))
+                    .collect::<Vec<_>>()
+                    .into_iter()
+                    .map(|p| self.lower_pat(p))
+                    .collect();
+                PatKind::Tuple(elems)
+            }
+            N::LiteralPat => self.literal_pat(node),
+            N::RangePat => {
+                let ints: Vec<i64> = self
+                    .tree
+                    .tokens(self.lexed, node)
+                    .filter(|t| t.kind == T::Int)
+                    .map(|t| {
+                        let digits: String = t
+                            .span
+                            .text(self.source)
+                            .chars()
+                            .filter(|c| *c != '_')
+                            .collect();
+                        digits.parse::<i64>().unwrap_or(0)
+                    })
+                    .collect();
+                let inclusive = self.has(node, T::DotDotEq);
+                let lo = ints.first().copied().unwrap_or(0);
+                let hi = ints.get(1).copied().unwrap_or(lo);
+                let empty = if inclusive { lo > hi } else { lo >= hi };
+                if empty {
+                    self.error("empty-range-pattern", span, "this range matches nothing");
+                }
+                PatKind::Range { lo, hi, inclusive }
+            }
+            N::OrPat => {
+                let alts = self
+                    .tree
+                    .child_nodes(node)
+                    .filter(|n| is_pat_kind(self.tree.kind(*n)))
+                    .collect::<Vec<_>>()
+                    .into_iter()
+                    .map(|p| self.lower_pat(p))
+                    .collect();
+                PatKind::Or(alts)
+            }
+            _ => PatKind::Missing,
+        };
+        self.alloc_pat(kind, span)
+    }
+
+    fn literal_pat(&mut self, node: NodeId) -> PatKind {
+        if let Some(string) = self.tree.node_of(node, N::StringExpr) {
+            let parts = self.string_parts(string);
+            let mut text = String::new();
+            for part in parts {
+                match part {
+                    StrPart::Text(t) => text.push_str(&t),
+                    StrPart::Hole { .. } => {
+                        self.error(
+                            "pattern-string-hole",
+                            self.span(string),
+                            "string patterns are literal — no `{}` holes",
+                        );
+                    }
+                }
+            }
+            return PatKind::LitStr(text);
+        }
+        let Some(token) = self.tree.tokens(self.lexed, node).next().copied() else {
+            return PatKind::Missing;
+        };
+        match token.kind {
+            T::Int => {
+                let digits: String = token
+                    .span
+                    .text(self.source)
+                    .chars()
+                    .filter(|c| *c != '_')
+                    .collect();
+                match digits.parse::<i64>() {
+                    Ok(n) => PatKind::LitInt(n),
+                    Err(_) => {
+                        self.error(
+                            "int-literal-range",
+                            token.span,
+                            "integer literal does not fit in Int (64-bit signed)",
+                        );
+                        PatKind::Missing
+                    }
+                }
+            }
+            T::True => PatKind::LitBool(true),
+            T::False => PatKind::LitBool(false),
+            _ => PatKind::Missing,
+        }
+    }
+
+    // ---- types ----
+
+    fn lower_type_opt(&mut self, node: Option<NodeId>, fallback: Span) -> TypeId {
+        match node {
+            Some(n) => self.lower_type(n),
+            None => self.alloc_type(TypeRefKind::Missing, fallback),
+        }
+    }
+
+    fn lower_type(&mut self, node: NodeId) -> TypeId {
+        let span = self.span(node);
+        let kind = match self.tree.kind(node) {
+            N::PathType => {
+                let segments = self.idents(node);
+                let args = self
+                    .tree
+                    .node_of(node, N::TypeArgList)
+                    .map(|list| {
+                        self.tree
+                            .child_nodes(list)
+                            .filter(|n| is_type_kind(self.tree.kind(*n)))
+                            .collect::<Vec<_>>()
+                            .into_iter()
+                            .map(|t| self.lower_type(t))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                TypeRefKind::Path { segments, args }
+            }
+            N::TupleType => {
+                let elems = self
+                    .tree
+                    .child_nodes(node)
+                    .filter(|n| is_type_kind(self.tree.kind(*n)))
+                    .collect::<Vec<_>>()
+                    .into_iter()
+                    .map(|t| self.lower_type(t))
+                    .collect();
+                TypeRefKind::Tuple(elems)
+            }
+            N::FnType => {
+                let mut types: Vec<TypeId> = self
+                    .tree
+                    .child_nodes(node)
+                    .filter(|n| is_type_kind(self.tree.kind(*n)))
+                    .collect::<Vec<_>>()
+                    .into_iter()
+                    .map(|t| self.lower_type(t))
+                    .collect();
+                let ret = if self.has(node, T::Arrow) {
+                    types.pop()
+                } else {
+                    None
+                };
+                TypeRefKind::Fn { params: types, ret }
+            }
+            _ => TypeRefKind::Missing,
+        };
+        self.alloc_type(kind, span)
+    }
+}
+
+fn binop(kind: TokenKind) -> Option<BinOp> {
+    Some(match kind {
+        T::Plus => BinOp::Add,
+        T::Minus => BinOp::Sub,
+        T::Star => BinOp::Mul,
+        T::Slash => BinOp::Div,
+        T::Percent => BinOp::Rem,
+        T::EqEq => BinOp::Eq,
+        T::BangEq => BinOp::Ne,
+        T::Lt => BinOp::Lt,
+        T::LtEq => BinOp::Le,
+        T::Gt => BinOp::Gt,
+        T::GtEq => BinOp::Ge,
+        T::AmpAmp => BinOp::And,
+        T::PipePipe => BinOp::Or,
+        T::QuestionQuestion => BinOp::OrElse,
+        _ => return None,
+    })
+}
+
+fn unescape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' => match chars.next() {
+                Some('n') => out.push('\n'),
+                Some('t') => out.push('\t'),
+                Some('r') => out.push('\r'),
+                Some('0') => out.push('\0'),
+                Some('\\') => out.push('\\'),
+                Some('"') => out.push('"'),
+                Some('u') => {
+                    if chars.peek() == Some(&'{') {
+                        chars.next();
+                        let mut hex = String::new();
+                        while let Some(&d) = chars.peek() {
+                            if d == '}' {
+                                chars.next();
+                                break;
+                            }
+                            hex.push(d);
+                            chars.next();
+                        }
+                        if let Some(ch) =
+                            u32::from_str_radix(&hex, 16).ok().and_then(char::from_u32)
+                        {
+                            out.push(ch);
+                        }
+                    }
+                }
+                Some(other) => out.push(other),
+                None => {}
+            },
+            '{' if chars.peek() == Some(&'{') => {
+                chars.next();
+                out.push('{');
+            }
+            '}' if chars.peek() == Some(&'}') => {
+                chars.next();
+                out.push('}');
+            }
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+fn parse_format_spec(spec: &str) -> Result<FormatSpec, String> {
+    let mut out = FormatSpec::default();
+    let mut chars = spec.chars().peekable();
+
+    match chars.peek() {
+        Some('<') => {
+            out.align = Some(Align::Left);
+            chars.next();
+        }
+        Some('>') => {
+            out.align = Some(Align::Right);
+            chars.next();
+        }
+        Some('^') => {
+            out.align = Some(Align::Center);
+            chars.next();
+        }
+        _ => {}
+    }
+    if chars.peek() == Some(&'+') {
+        out.plus = true;
+        chars.next();
+    }
+    if chars.peek() == Some(&'0') {
+        out.zero = true;
+        chars.next();
+    }
+    let mut width = String::new();
+    while chars.peek().is_some_and(|c| c.is_ascii_digit()) {
+        width.push(chars.next().unwrap());
+    }
+    if !width.is_empty() {
+        out.width = Some(
+            width
+                .parse()
+                .map_err(|_| "width is too large".to_string())?,
+        );
+    } else if out.zero {
+        return Err("`0` must be followed by a width, e.g. `{n:08}`".to_string());
+    }
+    if chars.peek() == Some(&',') {
+        out.comma = true;
+        chars.next();
+    }
+    if chars.peek() == Some(&'.') {
+        chars.next();
+        let mut prec = String::new();
+        while chars.peek().is_some_and(|c| c.is_ascii_digit()) {
+            prec.push(chars.next().unwrap());
+        }
+        if prec.is_empty() {
+            return Err("`.` must be followed by a precision, e.g. `{price:.2}`".to_string());
+        }
+        out.precision = Some(
+            prec.parse()
+                .map_err(|_| "precision is too large".to_string())?,
+        );
+    }
+    out.kind = match chars.next() {
+        None => None,
+        Some('x') => Some(FmtKind::HexLower),
+        Some('X') => Some(FmtKind::HexUpper),
+        Some('b') => Some(FmtKind::Binary),
+        Some('e') => Some(FmtKind::Scientific),
+        Some('%') => Some(FmtKind::Percent),
+        Some(other) => {
+            return Err(format!(
+                "`{other}` is not part of a format spec — the grammar is \
+                 [align][sign][0][width][,][.prec][type]"
+            ));
+        }
+    };
+    if let Some(rest) = chars.next() {
+        return Err(format!("unexpected `{rest}` after the format type letter"));
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::syntax::{lexer, parser};
+
+    fn lower_ok(source: &str) -> Module {
+        let lexed = lexer::lex(source);
+        assert_eq!(lexed.diagnostics, vec![]);
+        let parsed = parser::parse(source, &lexed);
+        assert_eq!(parsed.diagnostics, vec![]);
+        let lowered = lower(source, &lexed, &parsed.tree);
+        assert_eq!(
+            lowered.diagnostics,
+            vec![],
+            "lowering errors for {source:?}"
+        );
+        lowered.module
+    }
+
+    fn lower_codes(source: &str) -> Vec<&'static str> {
+        let lexed = lexer::lex(source);
+        let parsed = parser::parse(source, &lexed);
+        lower(source, &lexed, &parsed.tree)
+            .diagnostics
+            .into_iter()
+            .map(|d| d.code)
+            .collect()
+    }
+
+    #[test]
+    fn items_lower() {
+        let module = lower_ok(
+            "import std.fs\n\nstruct Point {\n    x: Float\n    y: Float\n}\n\nenum Shape {\n    Circle(Float)\n    Empty\n}\n\nlet LIMIT = 100\n\nfn main() uses io {\n    print(\"hi\")\n}\n\ntest \"t\" {\n    assert true\n}\n",
+        );
+        assert_eq!(module.items.len(), 6);
+        let Item::Struct(s) = &module.items[1] else {
+            panic!()
+        };
+        assert_eq!(s.fields.len(), 2);
+        let Item::Enum(e) = &module.items[2] else {
+            panic!()
+        };
+        assert_eq!(e.variants[0].payload.len(), 1);
+        assert_eq!(e.variants[1].payload.len(), 0);
+        let Item::Test(t) = &module.items[5] else {
+            panic!()
+        };
+        assert_eq!(t.name, "t");
+    }
+
+    #[test]
+    fn method_call_shape() {
+        let module = lower_ok("fn f() {\n    let n = xs.map(double).len()\n}\n");
+        let has_method_call = module
+            .exprs
+            .iter()
+            .any(|e| matches!(&e.kind, ExprKind::MethodCall { name, .. } if name.text == "len"));
+        assert!(has_method_call);
+    }
+
+    #[test]
+    fn for_forms_lower() {
+        let module = lower_ok(
+            "fn f() {\n    for x in xs {\n    }\n    for i < 3 {\n    }\n    for {\n        break\n    }\n}\n",
+        );
+        let Item::Fn(f) = &module.items[0] else {
+            panic!()
+        };
+        let ExprKind::Block(block) = &module.expr(f.body).kind else {
+            panic!()
+        };
+        assert!(matches!(
+            &block.stmts[0].kind,
+            StmtKind::For(ForLoop::Iter { .. })
+        ));
+        assert!(matches!(
+            &block.stmts[1].kind,
+            StmtKind::For(ForLoop::While { .. })
+        ));
+        assert!(matches!(
+            &block.stmts[2].kind,
+            StmtKind::For(ForLoop::Infinite { .. })
+        ));
+    }
+
+    #[test]
+    fn format_specs_parse() {
+        assert_eq!(
+            parse_format_spec("<10").unwrap(),
+            FormatSpec {
+                align: Some(Align::Left),
+                width: Some(10),
+                ..FormatSpec::default()
+            }
+        );
+        assert_eq!(
+            parse_format_spec("08").unwrap(),
+            FormatSpec {
+                zero: true,
+                width: Some(8),
+                ..FormatSpec::default()
+            }
+        );
+        assert_eq!(
+            parse_format_spec(".2").unwrap(),
+            FormatSpec {
+                precision: Some(2),
+                ..FormatSpec::default()
+            }
+        );
+        assert_eq!(
+            parse_format_spec(".1%").unwrap(),
+            FormatSpec {
+                precision: Some(1),
+                kind: Some(FmtKind::Percent),
+                ..FormatSpec::default()
+            }
+        );
+        assert!(parse_format_spec("q").is_err());
+        assert!(parse_format_spec(".").is_err());
+    }
+
+    #[test]
+    fn bad_targets_rejected() {
+        assert!(lower_codes("fn f() {\n    f(x) = 3\n}\n").contains(&"invalid-assign-target"));
+        assert!(lower_codes("fn f() {\n    let Some(x) = y\n}\n").contains(&"binding-pattern"));
+    }
+
+    #[test]
+    fn string_unescape() {
+        assert_eq!(unescape("a\\nb"), "a\nb");
+        assert_eq!(unescape("{{x}}"), "{x}");
+        assert_eq!(unescape("\\u{41}"), "A");
+    }
+}

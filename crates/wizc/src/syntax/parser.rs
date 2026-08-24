@@ -1,0 +1,1501 @@
+use crate::diagnostics::{Applicability, Diagnostic, TextEdit};
+use crate::span::Span;
+use crate::syntax::kind::NodeKind;
+use crate::syntax::lexer::Lexed;
+use crate::syntax::token::TokenKind;
+use crate::syntax::tree::{Child, Node, NodeId, SyntaxTree, is_trivia};
+
+#[derive(Clone, PartialEq, Eq, Debug, salsa::Update)]
+pub struct Parsed {
+    pub tree: SyntaxTree,
+    pub diagnostics: Vec<Diagnostic>,
+}
+
+pub fn parse(source: &str, lexed: &Lexed) -> Parsed {
+    let sig: Vec<usize> = lexed
+        .tokens
+        .iter()
+        .enumerate()
+        .filter(|(_, t)| !is_trivia(t.kind) && t.kind != TokenKind::Eof)
+        .map(|(i, _)| i)
+        .collect();
+    let mut parser = Parser {
+        source,
+        lexed,
+        sig,
+        pos: 0,
+        events: Vec::new(),
+        diagnostics: Vec::new(),
+        nl_significant: true,
+    };
+    parser.module();
+    let tree = build_tree(lexed, &parser.events);
+    Parsed {
+        tree,
+        diagnostics: parser.diagnostics,
+    }
+}
+
+enum Event {
+    Open { kind: NodeKind },
+    Close,
+    Advance,
+}
+
+struct MarkOpened {
+    index: usize,
+}
+
+#[derive(Clone, Copy)]
+struct MarkClosed {
+    index: usize,
+}
+
+struct Parser<'s> {
+    source: &'s str,
+    lexed: &'s Lexed,
+    sig: Vec<usize>,
+    pos: usize,
+    events: Vec<Event>,
+    diagnostics: Vec<Diagnostic>,
+    nl_significant: bool,
+}
+
+use NodeKind::*;
+use TokenKind as T;
+
+impl<'s> Parser<'s> {
+    // ---- event plumbing ----
+
+    fn open(&mut self) -> MarkOpened {
+        self.events.push(Event::Open { kind: ErrorTree });
+        MarkOpened {
+            index: self.events.len() - 1,
+        }
+    }
+
+    fn close(&mut self, m: MarkOpened, kind: NodeKind) -> MarkClosed {
+        self.events[m.index] = Event::Open { kind };
+        self.events.push(Event::Close);
+        MarkClosed { index: m.index }
+    }
+
+    fn open_before(&mut self, m: MarkClosed) -> MarkOpened {
+        self.events.insert(m.index, Event::Open { kind: ErrorTree });
+        MarkOpened { index: m.index }
+    }
+
+    fn advance(&mut self) {
+        debug_assert!(self.pos < self.sig.len());
+        self.events.push(Event::Advance);
+        self.pos += 1;
+    }
+
+    // ---- cursor ----
+
+    fn nth(&self, n: usize) -> TokenKind {
+        self.sig
+            .get(self.pos + n)
+            .map_or(T::Eof, |&i| self.lexed.tokens[i].kind)
+    }
+
+    fn at(&self, kind: TokenKind) -> bool {
+        self.nth(0) == kind
+    }
+
+    fn at_eof(&self) -> bool {
+        self.pos >= self.sig.len()
+    }
+
+    fn eat(&mut self, kind: TokenKind) -> bool {
+        if self.at(kind) {
+            self.advance();
+            true
+        } else {
+            false
+        }
+    }
+
+    fn expect(&mut self, kind: TokenKind) {
+        if !self.eat(kind) {
+            self.err_here("expected", format!("expected {}", token_name(kind)));
+        }
+    }
+
+    fn skip_newlines(&mut self) {
+        while self.at(T::Newline) {
+            self.advance();
+        }
+    }
+
+    fn peek_past_newlines(&self) -> TokenKind {
+        let mut n = 0;
+        while self.nth(n) == T::Newline {
+            n += 1;
+        }
+        self.nth(n)
+    }
+
+    fn at_past_newlines(&self, kind: TokenKind) -> bool {
+        self.peek_past_newlines() == kind
+    }
+
+    fn cur_span(&self) -> Span {
+        match self.sig.get(self.pos) {
+            Some(&i) => self.lexed.tokens[i].span,
+            None => {
+                let end = self.source.len() as u32;
+                Span::new(end, end)
+            }
+        }
+    }
+
+    fn cur_text(&self) -> &'s str {
+        self.cur_span().text(self.source)
+    }
+
+    /// The current token starts flush against the previous raw token.
+    fn flush_left(&self) -> bool {
+        match self.sig.get(self.pos) {
+            Some(&i) if i > 0 => !matches!(
+                self.lexed.tokens[i - 1].kind,
+                T::Whitespace | T::Newline | T::Comment | T::DocComment
+            ),
+            _ => false,
+        }
+    }
+
+    /// The current token ends flush against the next raw token.
+    fn flush_right(&self) -> bool {
+        match self.sig.get(self.pos) {
+            Some(&i) => self.lexed.tokens.get(i + 1).is_some_and(|t| {
+                !matches!(
+                    t.kind,
+                    T::Whitespace | T::Newline | T::Comment | T::DocComment
+                )
+            }),
+            None => false,
+        }
+    }
+
+    // ---- diagnostics ----
+
+    fn err_here(&mut self, code: &'static str, message: impl Into<String>) {
+        let span = self.cur_span();
+        self.diagnostics
+            .push(Diagnostic::error(code, span, message));
+    }
+
+    fn advance_with_error(&mut self, code: &'static str, message: impl Into<String>) -> MarkClosed {
+        self.err_here(code, message);
+        let m = self.open();
+        if !self.at_eof() && !is_closer(self.nth(0)) {
+            self.advance();
+        }
+        self.close(m, ErrorTree)
+    }
+
+    fn reserved_error(&mut self) -> MarkClosed {
+        let text = self.cur_text();
+        let span = self.cur_span();
+        let diagnostic = match text {
+            "while" => Diagnostic::error("one-loop", span, "Wizzy has one loop keyword")
+                .with_fixit(
+                    "write `for` — a `for` with just a condition is Wizzy's while loop",
+                    vec![TextEdit {
+                        span,
+                        replacement: "for".into(),
+                    }],
+                    Applicability::MachineApplicable,
+                ),
+            "do" | "loop" => Diagnostic::error(
+                "one-loop",
+                span,
+                format!(
+                    "Wizzy has one loop keyword — `{text}` does not exist, every loop is `for`"
+                ),
+            ),
+            _ => Diagnostic::error(
+                "reserved-word",
+                span,
+                format!("`{text}` is reserved for a future version of Wizzy"),
+            ),
+        };
+        self.diagnostics.push(diagnostic);
+        let m = self.open();
+        self.advance();
+        self.close(m, ErrorTree)
+    }
+
+    // ---- module and items ----
+
+    fn module(&mut self) {
+        let m = self.open();
+        loop {
+            self.skip_newlines();
+            if self.at_eof() {
+                break;
+            }
+            let before = self.pos;
+            self.item();
+            if !self.at(T::Newline) && !self.at_eof() {
+                self.err_here("expected", "expected a newline after this item");
+                self.sync_to_newline();
+            }
+            if self.pos == before {
+                self.advance_with_error("expected-item", "expected an item");
+                if self.pos == before {
+                    self.advance();
+                }
+            }
+        }
+        self.close(m, Module);
+    }
+
+    fn sync_to_newline(&mut self) {
+        if self.at(T::Newline) || self.at_eof() {
+            return;
+        }
+        let m = self.open();
+        while !self.at(T::Newline) && !self.at_eof() {
+            self.advance();
+        }
+        self.close(m, ErrorTree);
+    }
+
+    fn item(&mut self) {
+        let kind = if self.at(T::Pub) {
+            self.nth(1)
+        } else {
+            self.nth(0)
+        };
+        match kind {
+            T::Import => self.import_item(),
+            T::Struct => self.struct_item(),
+            T::Enum => self.enum_item(),
+            T::Fn => self.fn_item(),
+            T::Let => self.const_item(),
+            T::Test => self.test_item(),
+            T::Reserved => {
+                self.reserved_error();
+            }
+            _ => {
+                self.err_here(
+                    "expected-item",
+                    "expected an item: `import`, `struct`, `enum`, `fn`, `let`, or `test`",
+                );
+                self.sync_to_newline();
+            }
+        }
+    }
+
+    fn import_item(&mut self) {
+        let m = self.open();
+        self.expect(T::Import);
+        self.expect(T::Ident);
+        while self.at(T::Dot) {
+            self.advance();
+            self.expect(T::Ident);
+        }
+        self.close(m, ImportItem);
+    }
+
+    fn struct_item(&mut self) {
+        let m = self.open();
+        self.eat(T::Pub);
+        self.expect(T::Struct);
+        self.expect(T::Ident);
+        if self.at(T::Lt) {
+            self.generic_params();
+        }
+        self.expect(T::LBrace);
+        loop {
+            while self.at(T::Newline) || self.at(T::Comma) {
+                self.advance();
+            }
+            if self.at(T::RBrace) || self.at_eof() {
+                break;
+            }
+            let f = self.open();
+            self.expect(T::Ident);
+            self.expect(T::Colon);
+            self.type_ref();
+            self.close(f, FieldDef);
+            if !self.at(T::Newline) && !self.at(T::Comma) && !self.at(T::RBrace) {
+                self.err_here("expected", "expected a newline or `,` between fields");
+                self.sync_to_newline();
+            }
+        }
+        self.expect(T::RBrace);
+        self.close(m, StructItem);
+    }
+
+    fn enum_item(&mut self) {
+        let m = self.open();
+        self.eat(T::Pub);
+        self.expect(T::Enum);
+        self.expect(T::Ident);
+        if self.at(T::Lt) {
+            self.generic_params();
+        }
+        self.expect(T::LBrace);
+        loop {
+            while self.at(T::Newline) || self.at(T::Comma) {
+                self.advance();
+            }
+            if self.at(T::RBrace) || self.at_eof() {
+                break;
+            }
+            let v = self.open();
+            self.expect(T::Ident);
+            if self.at(T::LParen) {
+                self.advance();
+                let saved = self.set_nl(false);
+                loop {
+                    self.skip_newlines();
+                    if self.at(T::RParen) || self.at_eof() {
+                        break;
+                    }
+                    self.type_ref();
+                    self.skip_newlines();
+                    if !self.eat(T::Comma) {
+                        break;
+                    }
+                }
+                self.expect(T::RParen);
+                self.restore_nl(saved);
+            }
+            self.close(v, VariantDef);
+            if !self.at(T::Newline) && !self.at(T::Comma) && !self.at(T::RBrace) {
+                self.err_here("expected", "expected a newline or `,` between variants");
+                self.sync_to_newline();
+            }
+        }
+        self.expect(T::RBrace);
+        self.close(m, EnumItem);
+    }
+
+    fn fn_item(&mut self) {
+        let m = self.open();
+        self.eat(T::Pub);
+        self.expect(T::Fn);
+        self.expect(T::Ident);
+        if self.at(T::Lt) {
+            self.generic_params();
+        }
+        self.param_list();
+        if self.at_past_newlines(T::Arrow) {
+            self.skip_newlines();
+            self.advance();
+            self.type_ref();
+        }
+        if self.at_past_newlines(T::Uses) {
+            self.skip_newlines();
+            self.uses_clause();
+        }
+        if self.at_past_newlines(T::LBrace) {
+            self.skip_newlines();
+        }
+        self.block();
+        self.close(m, FnItem);
+    }
+
+    fn generic_params(&mut self) {
+        let m = self.open();
+        self.expect(T::Lt);
+        loop {
+            self.expect(T::Ident);
+            if !self.eat(T::Comma) {
+                break;
+            }
+        }
+        self.expect(T::Gt);
+        self.close(m, GenericParamList);
+    }
+
+    fn param_list(&mut self) {
+        let m = self.open();
+        self.expect(T::LParen);
+        let saved = self.set_nl(false);
+        loop {
+            self.skip_newlines();
+            if self.at(T::RParen) || self.at_eof() {
+                break;
+            }
+            let p = self.open();
+            self.expect(T::Ident);
+            self.expect(T::Colon);
+            self.eat(T::Inout);
+            self.type_ref();
+            if self.eat(T::Eq) {
+                self.skip_newlines();
+                self.expr(0);
+            }
+            self.close(p, Param);
+            self.skip_newlines();
+            if !self.eat(T::Comma) {
+                break;
+            }
+        }
+        self.expect(T::RParen);
+        self.restore_nl(saved);
+        self.close(m, ParamList);
+    }
+
+    fn uses_clause(&mut self) {
+        let m = self.open();
+        self.expect(T::Uses);
+        loop {
+            let e = self.open();
+            self.expect(T::Ident);
+            while self.at(T::Dot) {
+                self.advance();
+                self.expect(T::Ident);
+            }
+            self.close(e, EffectPath);
+            if !self.eat(T::Comma) {
+                break;
+            }
+            self.skip_newlines();
+        }
+        self.close(m, UsesClause);
+    }
+
+    fn const_item(&mut self) {
+        let m = self.open();
+        self.eat(T::Pub);
+        self.expect(T::Let);
+        self.expect(T::Ident);
+        if self.eat(T::Colon) {
+            self.type_ref();
+        }
+        self.expect(T::Eq);
+        self.skip_newlines();
+        self.expr(0);
+        self.close(m, ConstItem);
+    }
+
+    fn test_item(&mut self) {
+        let m = self.open();
+        self.expect(T::Test);
+        if self.at(T::StringOpen) {
+            self.string_expr();
+        } else {
+            self.err_here("expected", "expected a test name string");
+        }
+        if self.at_past_newlines(T::LBrace) {
+            self.skip_newlines();
+        }
+        self.block();
+        self.close(m, TestItem);
+    }
+
+    // ---- statements ----
+
+    fn block(&mut self) -> MarkClosed {
+        let m = self.open();
+        self.expect(T::LBrace);
+        let saved = self.set_nl(true);
+        loop {
+            self.skip_newlines();
+            if self.at(T::RBrace) || self.at_eof() {
+                break;
+            }
+            let before = self.pos;
+            self.stmt();
+            if !self.at(T::Newline) && !self.at(T::RBrace) && !self.at_eof() {
+                self.err_here("expected", "expected a newline to end the statement");
+                self.sync_stmt();
+            }
+            if self.pos == before {
+                self.sync_stmt();
+                if self.pos == before {
+                    self.advance();
+                }
+            }
+        }
+        self.expect(T::RBrace);
+        self.restore_nl(saved);
+        self.close(m, Block)
+    }
+
+    fn sync_stmt(&mut self) {
+        if self.at(T::Newline) || self.at(T::RBrace) || self.at_eof() {
+            return;
+        }
+        let m = self.open();
+        while !self.at(T::Newline) && !self.at(T::RBrace) && !self.at_eof() {
+            self.advance();
+        }
+        self.close(m, ErrorTree);
+    }
+
+    fn stmt(&mut self) {
+        match self.nth(0) {
+            T::Let | T::Var => self.let_stmt(),
+            T::For => self.for_stmt(),
+            T::Break => {
+                let m = self.open();
+                self.advance();
+                self.close(m, BreakStmt);
+            }
+            T::Continue => {
+                let m = self.open();
+                self.advance();
+                self.close(m, ContinueStmt);
+            }
+            T::Return => {
+                let m = self.open();
+                self.advance();
+                if !self.at(T::Newline) && !self.at(T::RBrace) && !self.at_eof() {
+                    self.expr(0);
+                }
+                self.close(m, ReturnStmt);
+            }
+            T::Assert => {
+                let m = self.open();
+                self.advance();
+                self.expr(0);
+                if self.eat(T::Comma) {
+                    self.skip_newlines();
+                    self.expr(0);
+                }
+                self.close(m, AssertStmt);
+            }
+            T::Reserved => {
+                self.reserved_error();
+            }
+            _ => self.expr_or_assign_stmt(),
+        }
+    }
+
+    fn let_stmt(&mut self) {
+        let m = self.open();
+        self.advance();
+        self.pattern();
+        if self.eat(T::Colon) {
+            self.type_ref();
+        }
+        self.expect(T::Eq);
+        self.skip_newlines();
+        self.expr(0);
+        self.close(m, LetStmt);
+    }
+
+    fn for_stmt(&mut self) {
+        let m = self.open();
+        self.expect(T::For);
+        if self.at(T::LBrace) {
+            self.block();
+        } else if self.for_is_iteration() {
+            if self.at(T::LParen) {
+                self.pattern();
+            } else {
+                let p = self.open();
+                self.expect(T::Ident);
+                self.close(p, PathPat);
+            }
+            self.expect(T::In);
+            self.expr_or_range();
+            self.block();
+        } else {
+            self.expr(0);
+            self.block();
+        }
+        self.close(m, ForStmt);
+    }
+
+    fn for_is_iteration(&self) -> bool {
+        if self.nth(0) == T::Ident && self.nth(1) == T::In {
+            return true;
+        }
+        if self.nth(0) == T::LParen {
+            let mut n = 1;
+            while matches!(self.nth(n), T::Ident | T::Comma | T::Newline) {
+                n += 1;
+            }
+            return self.nth(n) == T::RParen && self.nth(n + 1) == T::In;
+        }
+        false
+    }
+
+    fn expr_or_assign_stmt(&mut self) {
+        let m = self.open();
+        self.expr(0);
+        if matches!(
+            self.nth(0),
+            T::Eq | T::PlusEq | T::MinusEq | T::StarEq | T::SlashEq | T::PercentEq
+        ) {
+            self.advance();
+            self.skip_newlines();
+            self.expr(0);
+            self.close(m, AssignStmt);
+        } else {
+            self.close(m, ExprStmt);
+        }
+    }
+
+    // ---- expressions ----
+
+    fn set_nl(&mut self, significant: bool) -> bool {
+        std::mem::replace(&mut self.nl_significant, significant)
+    }
+
+    fn restore_nl(&mut self, saved: bool) {
+        self.nl_significant = saved;
+    }
+
+    fn expr(&mut self, min_bp: u8) -> MarkClosed {
+        let mut lhs = self.expr_atom();
+        let mut lhs_is_cmp = false;
+        loop {
+            if self.nl_significant {
+                if self.at(T::Newline) {
+                    if self.peek_past_newlines() == T::Dot {
+                        self.skip_newlines();
+                    } else {
+                        break;
+                    }
+                }
+            } else {
+                self.skip_newlines();
+            }
+
+            let k = self.nth(0);
+            match k {
+                T::Dot | T::QuestionDot if POSTFIX_BP >= min_bp => {
+                    let m = self.open_before(lhs);
+                    self.advance();
+                    self.expect(T::Ident);
+                    lhs = self.close(m, FieldExpr);
+                    lhs_is_cmp = false;
+                }
+                T::LParen if POSTFIX_BP >= min_bp => {
+                    let m = self.open_before(lhs);
+                    self.arg_list();
+                    lhs = self.close(m, CallExpr);
+                    lhs_is_cmp = false;
+                }
+                T::LBracket if POSTFIX_BP >= min_bp => {
+                    let m = self.open_before(lhs);
+                    self.advance();
+                    let saved = self.set_nl(false);
+                    self.skip_newlines();
+                    self.expr_or_range();
+                    self.skip_newlines();
+                    self.expect(T::RBracket);
+                    self.restore_nl(saved);
+                    lhs = self.close(m, IndexExpr);
+                    lhs_is_cmp = false;
+                }
+                _ => {
+                    let Some((l_bp, r_bp)) = infix_bp(k) else {
+                        break;
+                    };
+                    if l_bp < min_bp {
+                        break;
+                    }
+                    if is_cmp(k) && lhs_is_cmp {
+                        self.err_here(
+                            "comparison-chain",
+                            "comparison operators do not chain — write `a < b && b < c`",
+                        );
+                    }
+                    if k == T::Minus && !self.flush_left() && self.flush_right() {
+                        self.err_here(
+                            "ambiguous-minus",
+                            "`-` flush against its right operand only reads as negation — \
+                             write `a - b` for subtraction, or start a new line",
+                        );
+                    }
+                    let m = self.open_before(lhs);
+                    self.advance();
+                    self.skip_newlines();
+                    self.expr(r_bp);
+                    lhs = self.close(m, BinaryExpr);
+                    lhs_is_cmp = is_cmp(k);
+                }
+            }
+        }
+        lhs
+    }
+
+    fn expr_or_range(&mut self) -> MarkClosed {
+        let lhs = self.expr(0);
+        if self.at(T::DotDot) || self.at(T::DotDotEq) {
+            let m = self.open_before(lhs);
+            self.advance();
+            self.skip_newlines();
+            self.expr(0);
+            return self.close(m, RangeExpr);
+        }
+        lhs
+    }
+
+    fn expr_atom(&mut self) -> MarkClosed {
+        match self.nth(0) {
+            T::Int | T::Float | T::True | T::False => {
+                let m = self.open();
+                self.advance();
+                self.close(m, LiteralExpr)
+            }
+            T::Ident => {
+                let m = self.open();
+                self.advance();
+                self.close(m, NameExpr)
+            }
+            T::StringOpen => self.string_expr(),
+            T::LParen => self.paren_or_tuple(),
+            T::LBracket => self.list_or_map(),
+            T::LBrace => self.block(),
+            T::If => self.if_expr(),
+            T::Match => self.match_expr(),
+            T::Fn => self.closure_expr(),
+            T::Try => self.try_expr(),
+            T::Minus | T::Bang => {
+                let m = self.open();
+                if !self.flush_right() {
+                    let op = self.cur_text().to_string();
+                    self.err_here(
+                        "prefix-spacing",
+                        format!("prefix `{op}` must be flush against its operand"),
+                    );
+                }
+                self.advance();
+                self.expr(PREFIX_BP);
+                self.close(m, UnaryExpr)
+            }
+            T::Reserved => self.reserved_error(),
+            _ => self.advance_with_error("expected-expression", "expected an expression"),
+        }
+    }
+
+    fn paren_or_tuple(&mut self) -> MarkClosed {
+        let m = self.open();
+        self.advance();
+        let saved = self.set_nl(false);
+        self.skip_newlines();
+        if self.at(T::RParen) {
+            self.advance();
+            self.restore_nl(saved);
+            return self.close(m, TupleExpr);
+        }
+        self.expr(0);
+        self.skip_newlines();
+        let mut is_tuple = false;
+        while self.eat(T::Comma) {
+            is_tuple = true;
+            self.skip_newlines();
+            if self.at(T::RParen) {
+                break;
+            }
+            self.expr(0);
+            self.skip_newlines();
+        }
+        self.expect(T::RParen);
+        self.restore_nl(saved);
+        self.close(m, if is_tuple { TupleExpr } else { ParenExpr })
+    }
+
+    fn list_or_map(&mut self) -> MarkClosed {
+        let m = self.open();
+        self.advance();
+        let saved = self.set_nl(false);
+        self.skip_newlines();
+        if self.at(T::Colon) {
+            self.advance();
+            self.expect(T::RBracket);
+            self.restore_nl(saved);
+            return self.close(m, MapExpr);
+        }
+        if self.at(T::RBracket) {
+            self.advance();
+            self.restore_nl(saved);
+            return self.close(m, ListExpr);
+        }
+        let first = self.expr(0);
+        self.skip_newlines();
+        if self.at(T::Colon) {
+            let e = self.open_before(first);
+            self.advance();
+            self.skip_newlines();
+            self.expr(0);
+            self.close(e, MapEntry);
+            self.skip_newlines();
+            while self.eat(T::Comma) {
+                self.skip_newlines();
+                if self.at(T::RBracket) {
+                    break;
+                }
+                let e = self.open();
+                self.expr(0);
+                self.expect(T::Colon);
+                self.skip_newlines();
+                self.expr(0);
+                self.close(e, MapEntry);
+                self.skip_newlines();
+            }
+            self.expect(T::RBracket);
+            self.restore_nl(saved);
+            return self.close(m, MapExpr);
+        }
+        while self.eat(T::Comma) {
+            self.skip_newlines();
+            if self.at(T::RBracket) {
+                break;
+            }
+            self.expr(0);
+            self.skip_newlines();
+        }
+        self.expect(T::RBracket);
+        self.restore_nl(saved);
+        self.close(m, ListExpr)
+    }
+
+    fn arg_list(&mut self) {
+        let m = self.open();
+        self.expect(T::LParen);
+        let saved = self.set_nl(false);
+        loop {
+            self.skip_newlines();
+            if self.at(T::RParen) || self.at_eof() {
+                break;
+            }
+            let a = self.open();
+            if self.at(T::Ident) && self.nth(1) == T::Colon {
+                self.advance();
+                self.advance();
+                self.skip_newlines();
+            }
+            if self.at(T::Amp) {
+                let r = self.open();
+                if !self.flush_right() {
+                    self.err_here(
+                        "amp-spacing",
+                        "`&` must be flush against the argument it mutates",
+                    );
+                }
+                self.advance();
+                self.expr(POSTFIX_BP);
+                self.close(r, RefExpr);
+            } else {
+                self.expr(0);
+            }
+            self.close(a, Arg);
+            self.skip_newlines();
+            if !self.eat(T::Comma) {
+                break;
+            }
+        }
+        self.expect(T::RParen);
+        self.restore_nl(saved);
+        self.close(m, ArgList);
+    }
+
+    fn if_expr(&mut self) -> MarkClosed {
+        let m = self.open();
+        self.expect(T::If);
+        self.expr(0);
+        self.block();
+        if self.at(T::Else) {
+            self.advance();
+            if self.at(T::If) {
+                self.if_expr();
+            } else {
+                self.block();
+            }
+        }
+        self.close(m, IfExpr)
+    }
+
+    fn match_expr(&mut self) -> MarkClosed {
+        let m = self.open();
+        self.expect(T::Match);
+        self.expr(0);
+        self.expect(T::LBrace);
+        let saved = self.set_nl(true);
+        loop {
+            while self.at(T::Newline) || self.at(T::Comma) {
+                self.advance();
+            }
+            if self.at(T::RBrace) || self.at_eof() {
+                break;
+            }
+            let before = self.pos;
+            self.match_arm();
+            if !self.at(T::Newline) && !self.at(T::Comma) && !self.at(T::RBrace) && !self.at_eof() {
+                self.err_here("expected", "expected a newline or `,` between match arms");
+                self.sync_stmt();
+            }
+            if self.pos == before {
+                self.advance();
+            }
+        }
+        self.expect(T::RBrace);
+        self.restore_nl(saved);
+        self.close(m, MatchExpr)
+    }
+
+    fn match_arm(&mut self) {
+        let m = self.open();
+        self.pattern();
+        if self.at(T::If) {
+            let g = self.open();
+            self.advance();
+            self.expr(0);
+            self.close(g, MatchGuard);
+        }
+        self.expect(T::FatArrow);
+        self.skip_newlines();
+        if self.at(T::LBrace) {
+            self.block();
+        } else {
+            self.expr(0);
+        }
+        self.close(m, MatchArm);
+    }
+
+    fn closure_expr(&mut self) -> MarkClosed {
+        let m = self.open();
+        self.expect(T::Fn);
+        let p = self.open();
+        self.expect(T::LParen);
+        let saved = self.set_nl(false);
+        loop {
+            self.skip_newlines();
+            if self.at(T::RParen) || self.at_eof() {
+                break;
+            }
+            let param = self.open();
+            self.expect(T::Ident);
+            if self.eat(T::Colon) {
+                self.type_ref();
+            }
+            self.close(param, Param);
+            self.skip_newlines();
+            if !self.eat(T::Comma) {
+                break;
+            }
+        }
+        self.expect(T::RParen);
+        self.restore_nl(saved);
+        self.close(p, ParamList);
+        if self.at(T::Arrow) {
+            self.advance();
+            self.type_ref();
+        }
+        self.block();
+        self.close(m, ClosureExpr)
+    }
+
+    fn try_expr(&mut self) -> MarkClosed {
+        let m = self.open();
+        self.expect(T::Try);
+        if self.at(T::Newline) || self.at_eof() {
+            self.err_here("try-newline", "`try` needs its operand on the same line");
+        } else {
+            self.expr(0);
+        }
+        self.close(m, TryExpr)
+    }
+
+    fn string_expr(&mut self) -> MarkClosed {
+        let m = self.open();
+        self.expect(T::StringOpen);
+        loop {
+            match self.nth(0) {
+                T::StringText => self.advance(),
+                T::HoleOpen => {
+                    let h = self.open();
+                    self.advance();
+                    let saved = self.set_nl(false);
+                    self.expr(0);
+                    if self.at(T::FormatSpec) {
+                        self.advance();
+                    }
+                    self.expect(T::HoleClose);
+                    self.restore_nl(saved);
+                    self.close(h, StringHole);
+                }
+                T::StringClose => {
+                    self.advance();
+                    break;
+                }
+                _ => break,
+            }
+        }
+        self.close(m, StringExpr)
+    }
+
+    // ---- patterns ----
+
+    fn pattern(&mut self) -> MarkClosed {
+        let lhs = self.pat_atom();
+        if self.at(T::Pipe) {
+            let m = self.open_before(lhs);
+            while self.eat(T::Pipe) {
+                self.skip_newlines();
+                self.pat_atom();
+            }
+            return self.close(m, OrPat);
+        }
+        lhs
+    }
+
+    fn pat_atom(&mut self) -> MarkClosed {
+        match self.nth(0) {
+            T::Int if matches!(self.nth(1), T::DotDot | T::DotDotEq) => {
+                let m = self.open();
+                self.advance();
+                self.advance();
+                self.expect(T::Int);
+                self.close(m, RangePat)
+            }
+            T::Int | T::True | T::False => {
+                let m = self.open();
+                self.advance();
+                self.close(m, LiteralPat)
+            }
+            T::StringOpen => {
+                let m = self.open();
+                self.string_expr();
+                self.close(m, LiteralPat)
+            }
+            T::LParen => {
+                let m = self.open();
+                self.advance();
+                let saved = self.set_nl(false);
+                loop {
+                    self.skip_newlines();
+                    if self.at(T::RParen) || self.at_eof() {
+                        break;
+                    }
+                    self.pattern();
+                    self.skip_newlines();
+                    if !self.eat(T::Comma) {
+                        break;
+                    }
+                }
+                self.expect(T::RParen);
+                self.restore_nl(saved);
+                self.close(m, TuplePat)
+            }
+            T::Ident => {
+                let m = self.open();
+                self.advance();
+                while self.at(T::Dot) {
+                    self.advance();
+                    self.expect(T::Ident);
+                }
+                if self.at(T::LParen) {
+                    self.pat_arg_list();
+                }
+                self.close(m, PathPat)
+            }
+            T::Reserved => self.reserved_error(),
+            _ => self.advance_with_error("expected-pattern", "expected a pattern"),
+        }
+    }
+
+    fn pat_arg_list(&mut self) {
+        let m = self.open();
+        self.expect(T::LParen);
+        let saved = self.set_nl(false);
+        loop {
+            self.skip_newlines();
+            if self.at(T::RParen) || self.at_eof() {
+                break;
+            }
+            if self.at(T::DotDot) {
+                let r = self.open();
+                self.advance();
+                self.close(r, RestPat);
+            } else {
+                let a = self.open();
+                if self.at(T::Ident) && self.nth(1) == T::Colon {
+                    self.advance();
+                    self.advance();
+                    self.skip_newlines();
+                    self.pattern();
+                } else {
+                    self.pattern();
+                }
+                self.close(a, PatArg);
+            }
+            self.skip_newlines();
+            if !self.eat(T::Comma) {
+                break;
+            }
+        }
+        self.expect(T::RParen);
+        self.restore_nl(saved);
+        self.close(m, PatArgList);
+    }
+
+    // ---- types ----
+
+    fn type_ref(&mut self) -> MarkClosed {
+        match self.nth(0) {
+            T::Fn => {
+                let m = self.open();
+                self.advance();
+                self.expect(T::LParen);
+                let saved = self.set_nl(false);
+                loop {
+                    self.skip_newlines();
+                    if self.at(T::RParen) || self.at_eof() {
+                        break;
+                    }
+                    self.type_ref();
+                    self.skip_newlines();
+                    if !self.eat(T::Comma) {
+                        break;
+                    }
+                }
+                self.expect(T::RParen);
+                self.restore_nl(saved);
+                if self.at(T::Arrow) {
+                    self.advance();
+                    self.type_ref();
+                }
+                self.close(m, FnType)
+            }
+            T::LParen => {
+                let m = self.open();
+                self.advance();
+                let saved = self.set_nl(false);
+                loop {
+                    self.skip_newlines();
+                    if self.at(T::RParen) || self.at_eof() {
+                        break;
+                    }
+                    self.type_ref();
+                    self.skip_newlines();
+                    if !self.eat(T::Comma) {
+                        break;
+                    }
+                }
+                self.expect(T::RParen);
+                self.restore_nl(saved);
+                self.close(m, TupleType)
+            }
+            T::Ident => {
+                let m = self.open();
+                self.advance();
+                while self.at(T::Dot) {
+                    self.advance();
+                    self.expect(T::Ident);
+                }
+                if self.at(T::Lt) {
+                    let a = self.open();
+                    self.advance();
+                    loop {
+                        self.skip_newlines();
+                        self.type_ref();
+                        self.skip_newlines();
+                        if !self.eat(T::Comma) {
+                            break;
+                        }
+                    }
+                    self.expect(T::Gt);
+                    self.close(a, TypeArgList);
+                }
+                self.close(m, PathType)
+            }
+            T::Reserved => self.reserved_error(),
+            _ => self.advance_with_error("expected-type", "expected a type"),
+        }
+    }
+}
+
+const PREFIX_BP: u8 = 13;
+const POSTFIX_BP: u8 = 15;
+
+fn infix_bp(kind: TokenKind) -> Option<(u8, u8)> {
+    Some(match kind {
+        T::QuestionQuestion => (1, 2),
+        T::PipePipe => (3, 4),
+        T::AmpAmp => (5, 6),
+        T::EqEq | T::BangEq | T::Lt | T::LtEq | T::Gt | T::GtEq => (7, 8),
+        T::Plus | T::Minus => (9, 10),
+        T::Star | T::Slash | T::Percent => (11, 12),
+        _ => return None,
+    })
+}
+
+fn is_cmp(kind: TokenKind) -> bool {
+    matches!(
+        kind,
+        T::EqEq | T::BangEq | T::Lt | T::LtEq | T::Gt | T::GtEq
+    )
+}
+
+fn is_closer(kind: TokenKind) -> bool {
+    matches!(
+        kind,
+        T::RParen
+            | T::RBracket
+            | T::RBrace
+            | T::Comma
+            | T::Newline
+            | T::FatArrow
+            | T::Colon
+            | T::HoleClose
+            | T::StringClose
+    )
+}
+
+fn token_name(kind: TokenKind) -> &'static str {
+    match kind {
+        T::Ident => "an identifier",
+        T::Int => "an integer",
+        T::Newline => "a newline",
+        T::Eq => "`=`",
+        T::Colon => "`:`",
+        T::Comma => "`,`",
+        T::Arrow => "`->`",
+        T::FatArrow => "`=>`",
+        T::LParen => "`(`",
+        T::RParen => "`)`",
+        T::LBracket => "`[`",
+        T::RBracket => "`]`",
+        T::LBrace => "`{`",
+        T::RBrace => "`}`",
+        T::Lt => "`<`",
+        T::Gt => "`>`",
+        T::In => "`in`",
+        T::If => "`if`",
+        T::Fn => "`fn`",
+        T::For => "`for`",
+        T::Let => "`let`",
+        T::Import => "`import`",
+        T::Struct => "`struct`",
+        T::Enum => "`enum`",
+        T::Match => "`match`",
+        T::Test => "`test`",
+        T::Uses => "`uses`",
+        T::StringOpen => "a string",
+        T::StringClose => "the end of the string",
+        T::HoleClose => "`}` closing the interpolation hole",
+        _ => "a token",
+    }
+}
+
+fn build_tree(lexed: &Lexed, events: &[Event]) -> SyntaxTree {
+    let raw = &lexed.tokens;
+    let mut raw_pos = 0usize;
+    let mut nodes: Vec<Node> = Vec::new();
+    let mut stack: Vec<(NodeKind, Vec<Child>)> = Vec::new();
+
+    let attach_span = |nodes: &Vec<Node>, children: &[Child]| -> Span {
+        let mut start = u32::MAX;
+        let mut end = 0u32;
+        for child in children {
+            let span = match child {
+                Child::Token(t) => {
+                    let token = &raw[*t as usize];
+                    if is_trivia(token.kind) || token.kind == TokenKind::Eof {
+                        continue;
+                    }
+                    token.span
+                }
+                Child::Node(n) => {
+                    let s = nodes[n.0 as usize].span;
+                    if s.is_empty() {
+                        continue;
+                    }
+                    s
+                }
+            };
+            start = start.min(span.start);
+            end = end.max(span.end);
+        }
+        if start == u32::MAX {
+            let at = children
+                .first()
+                .map(|c| match c {
+                    Child::Token(t) => raw[*t as usize].span.start,
+                    Child::Node(n) => nodes[n.0 as usize].span.start,
+                })
+                .unwrap_or(0);
+            Span::new(at, at)
+        } else {
+            Span::new(start, end)
+        }
+    };
+
+    for event in events {
+        match event {
+            Event::Open { kind } => stack.push((*kind, Vec::new())),
+            Event::Advance => {
+                let children = &mut stack.last_mut().expect("open node for advance").1;
+                while is_trivia(raw[raw_pos].kind) {
+                    children.push(Child::Token(raw_pos as u32));
+                    raw_pos += 1;
+                }
+                children.push(Child::Token(raw_pos as u32));
+                raw_pos += 1;
+            }
+            Event::Close => {
+                let (kind, mut children) = stack.pop().expect("open node for close");
+                if stack.is_empty() {
+                    while raw_pos < raw.len() {
+                        children.push(Child::Token(raw_pos as u32));
+                        raw_pos += 1;
+                    }
+                }
+                let span = attach_span(&nodes, &children);
+                let id = NodeId(nodes.len() as u32);
+                nodes.push(Node {
+                    kind,
+                    span,
+                    children,
+                });
+                if let Some(parent) = stack.last_mut() {
+                    parent.1.push(Child::Node(id));
+                }
+            }
+        }
+    }
+
+    let root = NodeId(nodes.len() as u32 - 1);
+    SyntaxTree { nodes, root }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::syntax::lexer::lex;
+
+    fn parse_ok(source: &str) -> Parsed {
+        let lexed = lex(source);
+        assert_eq!(lexed.diagnostics, vec![], "lex errors for {source:?}");
+        let parsed = parse(source, &lexed);
+        assert_eq!(parsed.diagnostics, vec![], "parse errors for {source:?}");
+        assert_eq!(parsed.tree.reconstruct(&lexed, source), source, "lossless");
+        parsed
+    }
+
+    fn parse_codes(source: &str) -> Vec<&'static str> {
+        let lexed = lex(source);
+        parse(source, &lexed)
+            .diagnostics
+            .into_iter()
+            .map(|d| d.code)
+            .collect()
+    }
+
+    #[test]
+    fn items_parse() {
+        parse_ok("import std.fs\n");
+        parse_ok("pub struct Point {\n    x: Float\n    y: Float\n}\n");
+        parse_ok("enum Shape {\n    Circle(Float)\n    Rect(Float, Float)\n    Empty\n}\n");
+        parse_ok("let LIMIT = 100\n");
+        parse_ok("fn main() uses io {\n    print(\"hi\")\n}\n");
+        parse_ok("test \"adds\" {\n    assert 1 + 1 == 2\n}\n");
+    }
+
+    #[test]
+    fn fn_signature_forms() {
+        parse_ok("fn f(a: Int, b: inout List<Int>, c: Int = 3) -> Int {\n    a\n}\n");
+        parse_ok(
+            "fn load(path: String) -> Result<List<String>, fs.Error>\n    uses fs.read\n{\n    try fs.read_text(path)\n}\n",
+        );
+        parse_ok("fn swap_pair<A, B>(p: Pair<A, B>) -> Pair<B, A> {\n    p\n}\n");
+    }
+
+    #[test]
+    fn statement_termination_and_continuation() {
+        parse_ok(
+            "fn f() {\n    let total = price +\n        tax\n    let x = raw\n        .trim()\n        .to_lower()\n}\n",
+        );
+        parse_ok("fn f() {\n    let p = Point(\n        x: 1.0,\n        y: 2.0,\n    )\n}\n");
+    }
+
+    #[test]
+    fn one_loop_forms() {
+        parse_ok("fn f() {\n    for user in users {\n        print(user)\n    }\n}\n");
+        parse_ok("fn f() {\n    for i in 0..10 {\n        print(\"{i}\")\n    }\n}\n");
+        parse_ok("fn f() {\n    for count < limit {\n        count += 1\n    }\n}\n");
+        parse_ok("fn f() {\n    for {\n        break\n    }\n}\n");
+        parse_ok("fn f() {\n    for (k, v) in pairs {\n        continue\n    }\n}\n");
+    }
+
+    #[test]
+    fn expressions() {
+        parse_ok(
+            "fn f() {\n    let a = counts[w] ?? 0\n    let b = user?.nickname ?? \"anon\"\n    let c = (n % 3, n % 5)\n    (a, b) = (b, a)\n    xs[i] = xs[j - 1]\n    heal(&party.members[i])\n    reverse(&xs[2..8])\n}\n",
+        );
+        parse_ok(
+            "fn f() {\n    let evens = numbers.filter(fn(n) { n % 2 == 0 })\n    let inc = fn(n: Int) -> Int { n + 1 }\n}\n",
+        );
+        parse_ok(
+            "fn f() {\n    let m = [\"a\": 1, \"b\": 2]\n    var e: Map<String, Int> = [:]\n    let xs = [1, 2, 3]\n    let empty: List<Int> = []\n}\n",
+        );
+    }
+
+    #[test]
+    fn match_forms() {
+        parse_ok(
+            "fn f(n: Int) -> String {\n    match (n % 3, n % 5) {\n        (0, 0) => \"FizzBuzz\"\n        (0, _) => \"Fizz\"\n        _ => \"{n}\"\n    }\n}\n",
+        );
+        parse_ok(
+            "fn f(age: Int) -> Int {\n    match age {\n        0..=4 => 0\n        6 | 7 => 1\n        x if x >= 65 => 6\n        _ => 12\n    }\n}\n",
+        );
+        parse_ok(
+            "fn f(u: User) {\n    match u {\n        User(name, age, ..) => print(name)\n        Shape.Circle(r) => print(\"{r}\")\n        Err(ConfigError.BadPort(raw)) => print(raw)\n    }\n}\n",
+        );
+    }
+
+    #[test]
+    fn strings_with_holes() {
+        parse_ok(
+            "fn f() {\n    print(\"Hello {user.name}, {count + 1} items at {price:.2}\")\n    print(\"words: {text.split(\", \").len()}\")\n}\n",
+        );
+    }
+
+    #[test]
+    fn while_gets_one_loop_diagnostic() {
+        assert!(parse_codes("fn f() {\n    while x < 3 {\n    }\n}\n").contains(&"one-loop"));
+    }
+
+    #[test]
+    fn comparison_chain_rejected() {
+        assert!(parse_codes("fn f() {\n    let x = a < b < c\n}\n").contains(&"comparison-chain"));
+    }
+
+    #[test]
+    fn ambiguous_minus_rejected() {
+        assert!(parse_codes("fn f() {\n    let x = a -c\n}\n").contains(&"ambiguous-minus"));
+        assert_eq!(
+            parse_codes("fn f() {\n    let x = a - c\n}\n"),
+            Vec::<&str>::new()
+        );
+        assert_eq!(
+            parse_codes("fn f() {\n    let x = a-c\n}\n"),
+            Vec::<&str>::new()
+        );
+    }
+
+    #[test]
+    fn bare_try_at_line_end_rejected() {
+        assert!(
+            parse_codes("fn f() {\n    let x = try\n        parse(y)\n}\n")
+                .contains(&"try-newline")
+        );
+    }
+
+    #[test]
+    fn newline_ends_statement_before_paren() {
+        // `f` then `(x)` on the next line is two statements, not a call.
+        let source = "fn g() {\n    let a = f\n    (x)\n}\n";
+        let lexed = lex(source);
+        let parsed = parse(source, &lexed);
+        assert_eq!(parsed.diagnostics, vec![]);
+        let tree = &parsed.tree;
+        let root = tree.root;
+        let f = tree.node_of(root, FnItem).unwrap();
+        let block = tree.node_of(f, Block).unwrap();
+        assert_eq!(tree.child_nodes(block).count(), 2);
+    }
+}
