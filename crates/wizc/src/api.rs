@@ -83,6 +83,8 @@ pub struct Hover {
     pub what: String,
     pub ty: Option<String>,
     pub effects: Vec<String>,
+    /// The `///` lines above whatever this is.
+    pub docs: String,
     pub span: Option<Location>,
 }
 
@@ -483,6 +485,7 @@ impl Session {
                 what: format!("fn {}", info.name),
                 ty: Some(self.show(&Ty::Fn(params, Box::new(info.ret.clone())))),
                 effects: self.render_effects(&info.declared_effects),
+                docs: info.docs.clone(),
                 span: self
                     .module_index(info.module)
                     .map(|module| self.locate(module, info.span)),
@@ -491,27 +494,37 @@ impl Session {
         let expr = self.expr_at(index, offset)?;
         let tables = &self.checked.module_tables[index];
         let ty = tables.expr_tys.get(&expr).map(|ty| self.show(ty));
-        let (what, effects) = match tables.name_res.get(&expr) {
+        let (what, effects, docs) = match tables.name_res.get(&expr) {
             Some(NameRes::Fn(id)) => {
                 let info = self.checked.world.fn_info(*id);
                 (
                     format!("fn {}", info.name),
                     self.render_effects(&info.declared_effects),
+                    info.docs.clone(),
                 )
             }
-            Some(NameRes::Local(_)) => ("binding".to_string(), Vec::new()),
-            Some(NameRes::Capture(_)) => ("capture".to_string(), Vec::new()),
-            Some(NameRes::Const(id)) => (
-                format!("const {}", self.checked.world.const_info(*id).name),
-                Vec::new(),
-            ),
-            _ => ("expression".to_string(), Vec::new()),
+            Some(NameRes::Local(_)) => ("binding".to_string(), Vec::new(), String::new()),
+            Some(NameRes::Capture(_)) => ("capture".to_string(), Vec::new(), String::new()),
+            Some(NameRes::Const(id)) => {
+                let info = self.checked.world.const_info(*id);
+                (
+                    format!("const {}", info.name),
+                    Vec::new(),
+                    info.docs.clone(),
+                )
+            }
+            Some(NameRes::StructCtor(id)) => {
+                let info = self.checked.world.struct_info(*id);
+                (info.name.clone(), Vec::new(), info.docs.clone())
+            }
+            _ => ("expression".to_string(), Vec::new(), String::new()),
         };
         let span = self.modules[index].lowered.module.expr(expr).span;
         Some(Hover {
             what,
             ty,
             effects,
+            docs,
             span: Some(self.locate(index, span)),
         })
     }

@@ -52,6 +52,8 @@ pub enum ValueDef {
 pub struct StructInfo {
     pub module: ModuleId,
     pub name: String,
+    /// The `///` lines written above it.
+    pub docs: String,
     pub generics: u32,
     /// One entry per type parameter: the traits it is bounded by, closed under
     /// implication.
@@ -71,6 +73,8 @@ pub struct StructInfo {
 pub struct EnumInfo {
     pub module: ModuleId,
     pub name: String,
+    /// The `///` lines written above it.
+    pub docs: String,
     pub generics: u32,
     pub bounds: Vec<BTreeSet<Trait>>,
     pub variants: Vec<(String, Vec<Ty>)>,
@@ -91,6 +95,8 @@ impl EnumInfo {
 pub struct FnInfo {
     pub module: ModuleId,
     pub name: String,
+    /// The `///` lines written above it.
+    pub docs: String,
     pub generics: u32,
     pub bounds: Vec<BTreeSet<Trait>>,
     pub params: Vec<ParamSig>,
@@ -121,6 +127,8 @@ pub struct ParamSig {
 pub struct ConstInfo {
     pub module: ModuleId,
     pub name: String,
+    /// The `///` lines written above it.
+    pub docs: String,
     pub annotation: Option<Ty>,
     pub value: ast::ExprId,
     pub is_pub: bool,
@@ -439,6 +447,7 @@ impl World {
             EnumInfo {
                 module: ModuleId(0),
                 name: "Option".into(),
+                docs: "A value that may be absent. `Some(v)` or `None`.".into(),
                 generics: 1,
                 bounds: vec![BTreeSet::new()],
                 span: Span::new(0, 0),
@@ -448,6 +457,7 @@ impl World {
             EnumInfo {
                 module: ModuleId(0),
                 name: "Result".into(),
+                docs: "A value or a failure. `Ok(v)` or `Err(e)`.".into(),
                 generics: 2,
                 bounds: vec![BTreeSet::new(), BTreeSet::new()],
                 span: Span::new(0, 0),
@@ -460,6 +470,7 @@ impl World {
             EnumInfo {
                 module: ModuleId(0),
                 name: "ParseError".into(),
+                docs: "Why a `parse_int` or `parse_float` did not work.".into(),
                 generics: 0,
                 bounds: Vec::new(),
                 span: Span::new(0, 0),
@@ -469,6 +480,7 @@ impl World {
             EnumInfo {
                 module: ModuleId(1),
                 name: "Error".into(),
+                docs: "Why a filesystem call did not work.".into(),
                 generics: 0,
                 bounds: Vec::new(),
                 span: Span::new(0, 0),
@@ -851,6 +863,7 @@ impl World {
                     self.structs.push(StructInfo {
                         module: module_id,
                         name: def.name.text.clone(),
+                        docs: def.docs.clone(),
                         generics: def.generics.len() as u32,
                         bounds: resolve_bounds(&def.generics, diagnostics),
                         fields: Vec::new(),
@@ -870,6 +883,7 @@ impl World {
                     self.enums.push(EnumInfo {
                         module: module_id,
                         name: def.name.text.clone(),
+                        docs: def.docs.clone(),
                         generics: def.generics.len() as u32,
                         bounds: resolve_bounds(&def.generics, diagnostics),
                         variants: Vec::new(),
@@ -894,6 +908,7 @@ impl World {
                     self.fns.push(FnInfo {
                         module: module_id,
                         name: def.name.text.clone(),
+                        docs: def.docs.clone(),
                         generics: def.generics.len() as u32,
                         bounds: resolve_bounds(&def.generics, diagnostics),
                         params: Vec::new(),
@@ -921,6 +936,7 @@ impl World {
                     self.consts.push(ConstInfo {
                         module: module_id,
                         name: def.name.text.clone(),
+                        docs: def.docs.clone(),
                         annotation: None,
                         value: def.value,
                         is_pub: def.is_pub,

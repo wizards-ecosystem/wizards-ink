@@ -1,0 +1,226 @@
+//! `wzi doc` — the documentation a program already carries.
+//!
+//! Everything here is read from the checker: signatures come from the resolved
+//! types, effect lines from the inferred clauses, prose from the `///` lines
+//! above each item. Nothing is re-derived from source text, so a page cannot
+//! disagree with what the compiler would say ([docs/design/tooling.md]).
+//!
+//! One self-contained HTML file, no assets and no scripts — a documentation
+//! site that needs a build step is a documentation site nobody regenerates.
+
+use crate::api::Session;
+use crate::check::types::{Ty, display};
+use crate::check::world::World;
+
+/// One documented item, in the order the source declares it.
+struct Entry {
+    kind: &'static str,
+    name: String,
+    signature: String,
+    effects: Vec<String>,
+    docs: String,
+}
+
+/// Renders every public item of every module to one HTML page.
+///
+/// `private` includes what a module keeps to itself, which is what you want
+/// while writing it and not what you publish.
+pub fn render(session: &Session, private: bool) -> String {
+    let world = &session.checked.world;
+    let mut page = String::new();
+    page.push_str(HEAD);
+
+    let mut modules: Vec<(String, Vec<Entry>)> = Vec::new();
+    for index in 0..session.modules.len() {
+        let id = crate::check::types::ModuleId((index + crate::check::world::STD_MODULES) as u32);
+        let name = world.module(id).name.clone();
+        let mut entries = Vec::new();
+
+        for info in world.structs.iter().filter(|s| s.module == id) {
+            if !info.is_pub && !private {
+                continue;
+            }
+            let fields: Vec<String> = info
+                .fields
+                .iter()
+                .map(|(field, ty)| format!("    {field}: {}", show(world, ty)))
+                .collect();
+            entries.push(Entry {
+                kind: if info.is_resource {
+                    "resource"
+                } else {
+                    "struct"
+                },
+                name: info.name.clone(),
+                signature: format!("{{\n{}\n}}", fields.join("\n")),
+                effects: Vec::new(),
+                docs: info.docs.clone(),
+            });
+        }
+        for info in world.enums.iter().filter(|e| e.module == id) {
+            if !info.is_pub && !private {
+                continue;
+            }
+            let variants: Vec<String> = info
+                .variants
+                .iter()
+                .map(|(variant, payload)| {
+                    if payload.is_empty() {
+                        format!("    {variant}")
+                    } else {
+                        let shown: Vec<String> = payload.iter().map(|ty| show(world, ty)).collect();
+                        format!("    {variant}({})", shown.join(", "))
+                    }
+                })
+                .collect();
+            entries.push(Entry {
+                kind: "enum",
+                name: info.name.clone(),
+                signature: format!("{{\n{}\n}}", variants.join("\n")),
+                effects: Vec::new(),
+                docs: info.docs.clone(),
+            });
+        }
+        for (position, info) in world.fns.iter().enumerate() {
+            if info.module != id || (!info.is_pub && !private) {
+                continue;
+            }
+            let params: Vec<String> = info
+                .params
+                .iter()
+                .map(|p| {
+                    let inout = if p.inout { "inout " } else { "" };
+                    format!("{}: {inout}{}", p.name, show(world, &p.ty))
+                })
+                .collect();
+            let ret = if info.ret == Ty::unit() {
+                String::new()
+            } else {
+                format!(" -> {}", show(world, &info.ret))
+            };
+            // The *inferred* effects, not the written ones: they are the same
+            // by construction, and reading the inference keeps it that way.
+            let found = &session.checked.effects.fns[position];
+            let effects = world.effects.canonical(&found.ground);
+            entries.push(Entry {
+                kind: "fn",
+                name: info.name.clone(),
+                signature: format!("({}){ret}", params.join(", ")),
+                effects: effects
+                    .iter()
+                    .map(|effect| world.effects.path(effect).to_string())
+                    .collect(),
+                docs: info.docs.clone(),
+            });
+        }
+        for info in world.consts.iter().filter(|c| c.module == id) {
+            if !info.is_pub && !private {
+                continue;
+            }
+            entries.push(Entry {
+                kind: "let",
+                name: info.name.clone(),
+                signature: String::new(),
+                effects: Vec::new(),
+                docs: info.docs.clone(),
+            });
+        }
+
+        if !entries.is_empty() {
+            modules.push((name, entries));
+        }
+    }
+
+    page.push_str("<nav><h1>Wizzy</h1><ul>");
+    for (name, _) in &modules {
+        page.push_str(&format!("<li><a href=\"#{0}\">{0}</a></li>", escape(name)));
+    }
+    page.push_str("</ul></nav><main>");
+
+    if modules.is_empty() {
+        page.push_str("<p class=\"empty\">Nothing public to document yet.</p>");
+    }
+    for (name, entries) in &modules {
+        page.push_str(&format!("<section id=\"{0}\"><h2>{0}</h2>", escape(name)));
+        for entry in entries {
+            page.push_str("<article><h3><span class=\"kw\">");
+            page.push_str(entry.kind);
+            page.push_str("</span> ");
+            page.push_str(&escape(&entry.name));
+            page.push_str("</h3>");
+            if !entry.signature.is_empty() {
+                page.push_str(&format!("<pre>{}</pre>", escape(&entry.signature)));
+            }
+            if entry.effects.is_empty() && entry.kind == "fn" {
+                page.push_str("<p class=\"pure\">pure — this cannot touch the world</p>");
+            } else if !entry.effects.is_empty() {
+                page.push_str(&format!(
+                    "<p class=\"uses\">uses {}</p>",
+                    escape(&entry.effects.join(", "))
+                ));
+            }
+            if entry.docs.is_empty() {
+                page.push_str("<p class=\"undocumented\">undocumented</p>");
+            } else {
+                for paragraph in entry.docs.split("\n\n") {
+                    page.push_str(&format!("<p>{}</p>", escape(paragraph)));
+                }
+            }
+            page.push_str("</article>");
+        }
+        page.push_str("</section>");
+    }
+    page.push_str("</main></body></html>\n");
+    page
+}
+
+fn show(world: &World, ty: &Ty) -> String {
+    display(ty, world)
+}
+
+fn escape(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
+
+const HEAD: &str = r#"<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Wizzy documentation</title>
+<style>
+:root { color-scheme: light dark; --ink: #14121a; --paper: #fbfaf7; --dim: #6b6577;
+        --rule: #e2ded6; --mark: #6d3fd4; }
+@media (prefers-color-scheme: dark) {
+  :root { --ink: #ece9f3; --paper: #14121a; --dim: #9a93a8; --rule: #2b2735; --mark: #b79cff; }
+}
+* { box-sizing: border-box }
+body { margin: 0; background: var(--paper); color: var(--ink); font: 16px/1.6
+       ui-sans-serif, system-ui, sans-serif; display: grid;
+       grid-template-columns: minmax(0, 14rem) minmax(0, 1fr); }
+nav { position: sticky; top: 0; align-self: start; max-height: 100vh; overflow: auto;
+      padding: 2rem 1.5rem; border-right: 1px solid var(--rule); }
+nav h1 { font-size: 1.1rem; letter-spacing: .04em; text-transform: uppercase; margin: 0 0 1rem }
+nav ul { list-style: none; margin: 0; padding: 0 }
+nav a { color: var(--dim); text-decoration: none; display: block; padding: .2rem 0 }
+nav a:hover { color: var(--mark) }
+main { padding: 2rem 2.5rem; max-width: 60rem }
+h2 { font-size: 1.5rem; margin: 2.5rem 0 1rem; padding-bottom: .4rem;
+     border-bottom: 1px solid var(--rule) }
+section:first-of-type h2 { margin-top: 0 }
+article { margin: 1.5rem 0 2rem }
+h3 { font: 600 1.05rem/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; margin: 0 0 .4rem }
+.kw { color: var(--mark) }
+pre { font: 14px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; margin: .4rem 0;
+      padding: .7rem .9rem; background: color-mix(in srgb, var(--ink) 5%, transparent);
+      border-radius: 6px; overflow-x: auto }
+p { margin: .5rem 0 }
+.uses, .pure { font: 13px ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--dim) }
+.undocumented, .empty { color: var(--dim); font-style: italic }
+@media (max-width: 44rem) {
+  body { grid-template-columns: minmax(0, 1fr) }
+  nav { position: static; max-height: none; border-right: 0; border-bottom: 1px solid var(--rule) }
+  main { padding: 1.5rem 1.25rem }
+}
+</style></head><body>
+"#;

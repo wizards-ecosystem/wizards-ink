@@ -87,6 +87,46 @@ impl<'s> Lowerer<'s> {
         self.tree.node(node).span
     }
 
+    /// The `///` lines written directly above an item, with the marker and one
+    /// leading space removed. A blank line or any other token between them and
+    /// the item ends the run — documentation belongs to what it sits on.
+    fn docs(&self, node: NodeId) -> String {
+        let start = self.span(node).start;
+        let Some(first) = self
+            .lexed
+            .tokens
+            .iter()
+            .position(|token| token.span.start >= start)
+        else {
+            return String::new();
+        };
+        let mut lines: Vec<&str> = Vec::new();
+        let mut index = first;
+        let mut newlines = 0;
+        while index > 0 {
+            index -= 1;
+            match self.lexed.tokens[index].kind {
+                T::Whitespace => {}
+                T::Newline => {
+                    newlines += 1;
+                    if newlines > 1 {
+                        break;
+                    }
+                }
+                T::DocComment => {
+                    newlines = 0;
+                    let text = self.lexed.tokens[index].span.text(self.source);
+                    let text = text.trim_end_matches(['\r', '\n']);
+                    let text = text.strip_prefix("///").unwrap_or(text);
+                    lines.push(text.strip_prefix(' ').unwrap_or(text));
+                }
+                _ => break,
+            }
+        }
+        lines.reverse();
+        lines.join("\n")
+    }
+
     fn idents(&self, node: NodeId) -> Vec<Name> {
         self.tree
             .tokens(self.lexed, node)
@@ -210,6 +250,7 @@ impl<'s> Lowerer<'s> {
         }
         let span = self.span(node);
         self.module.items.push(Item::Struct(StructDef {
+            docs: self.docs(node),
             is_resource: self.has(node, T::Resource),
             name,
             generics,
@@ -245,6 +286,7 @@ impl<'s> Lowerer<'s> {
         }
         let span = self.span(node);
         self.module.items.push(Item::Enum(EnumDef {
+            docs: self.docs(node),
             name,
             generics,
             variants,
@@ -284,6 +326,7 @@ impl<'s> Lowerer<'s> {
         };
         let span = self.span(node);
         self.module.items.push(Item::Fn(FnDef {
+            docs: self.docs(node),
             name,
             generics,
             params,
@@ -357,6 +400,7 @@ impl<'s> Lowerer<'s> {
         let value = self.lower_expr_opt(self.expr_children(node).first().copied(), self.span(node));
         let span = self.span(node);
         self.module.items.push(Item::Const(ConstDef {
+            docs: self.docs(node),
             name,
             ty,
             value,

@@ -94,6 +94,8 @@ pub struct Import {
 
 #[derive(Clone, Debug)]
 pub struct StructDef {
+    /// The `///` lines written above it.
+    pub docs: String,
     /// Declared `resource`: linear, non-copyable, must be consumed
     /// ([docs/design/resources.md]).
     pub is_resource: bool,
@@ -112,6 +114,8 @@ pub struct Field {
 
 #[derive(Clone, Debug)]
 pub struct EnumDef {
+    /// The `///` lines written above it.
+    pub docs: String,
     pub name: Name,
     pub generics: Vec<GenericParam>,
     pub variants: Vec<Variant>,
@@ -127,6 +131,8 @@ pub struct Variant {
 
 #[derive(Clone, Debug)]
 pub struct FnDef {
+    /// The `///` lines written above it.
+    pub docs: String,
     pub name: Name,
     pub generics: Vec<GenericParam>,
     pub params: Vec<Param>,
@@ -150,6 +156,8 @@ pub struct Param {
 
 #[derive(Clone, Debug)]
 pub struct ConstDef {
+    /// The `///` lines written above it.
+    pub docs: String,
     pub name: Name,
     pub ty: Option<TypeId>,
     pub value: ExprId,

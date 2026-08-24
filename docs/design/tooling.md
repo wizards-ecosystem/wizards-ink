@@ -26,7 +26,7 @@ Bikeshedding is spent once, here, never again.
 | `wzi serve` | The query service over stdio: one JSON object per line. **Shipped.** |
 | `wzi lsp` | The Language Server Protocol, over the same queries. **Shipped.** |
 | `wzi mcp` | The Model Context Protocol, over the same queries. **Shipped.** |
-| `wzi doc` | Render `///` docs to a browsable site |
+| `wzi doc` | Render `///` docs to one self-contained HTML page. **Shipped.** |
 | `wzi repl` | Interactive session on the VM |
 
 ## v0.3 commands

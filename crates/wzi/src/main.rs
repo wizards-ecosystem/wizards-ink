@@ -75,6 +75,17 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Render `///` documentation to one self-contained HTML page
+    Doc {
+        /// Entry file, or a whole project when omitted
+        file: Option<PathBuf>,
+        /// Where to write it; prints to stdout when omitted
+        #[arg(long, short)]
+        out: Option<PathBuf>,
+        /// Include what a module keeps to itself
+        #[arg(long)]
+        private: bool,
+    },
     /// Explain a diagnostic code at length
     Explain {
         /// A diagnostic code, such as `missing-effect`
@@ -118,6 +129,7 @@ fn main() -> ExitCode {
         Command::Fmt { paths, check, json } => fmt(&paths, check, json),
         Command::Fix { file, check } => fix(file.as_deref(), check),
         Command::Effects { file, json } => effects(file.as_deref(), json),
+        Command::Doc { file, out, private } => doc(file.as_deref(), out.as_deref(), private),
         Command::Explain { code, list } => explain(code.as_deref(), list),
         Command::Serve => stdio(serve::run),
         Command::Lsp => stdio(lsp::run),
@@ -138,6 +150,50 @@ fn stdio(
         Err(error) => {
             eprintln!("error: {error}");
             ExitCode::FAILURE
+        }
+    }
+}
+
+fn doc(file: Option<&Path>, out: Option<&Path>, private: bool) -> ExitCode {
+    let session = match file {
+        Some(file) => Session::open(file),
+        None => Session::open_project(Path::new(".")),
+    };
+    let session = match session {
+        Ok(session) => session,
+        Err(message) => {
+            eprintln!("error: {message}");
+            return ExitCode::FAILURE;
+        }
+    };
+    // Documentation is what the compiler knows, so a program that does not
+    // check has nothing trustworthy to say about itself.
+    let found = session.diagnostics();
+    if !found.is_empty() {
+        for entry in &found {
+            let source = session.source(&entry.file).unwrap_or_default();
+            eprintln!(
+                "{}\n",
+                wizc::diagnostics::render(&entry.diagnostic, &entry.file, source)
+            );
+        }
+        return ExitCode::FAILURE;
+    }
+    let page = wizc::docgen::render(&session, private);
+    match out {
+        Some(path) => match std::fs::write(path, page) {
+            Ok(()) => {
+                println!("{}", path.display());
+                ExitCode::SUCCESS
+            }
+            Err(error) => {
+                eprintln!("error: {}: {error}", path.display());
+                ExitCode::FAILURE
+            }
+        },
+        None => {
+            print!("{page}");
+            ExitCode::SUCCESS
         }
     }
 }

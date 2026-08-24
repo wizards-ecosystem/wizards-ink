@@ -98,6 +98,11 @@ pub fn run(input: &mut dyn BufRead, out: &mut dyn Write) -> std::io::Result<()> 
                     if !effects.is_empty() {
                         text.push_str(&format!("\n\nuses {effects}"));
                     }
+                    if let Some(docs) = value["docs"].as_str()
+                        && !docs.is_empty()
+                    {
+                        text.push_str(&format!("\n\n---\n\n{docs}"));
+                    }
                     json!({ "kind": "markdown", "value": text })
                 });
                 match contents {
