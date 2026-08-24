@@ -16,6 +16,7 @@ design docs.
 | [authority.md](authority.md) | The layered capability model | Convenience functions = ambient authority → modeled as a deniable `ambient` effect; manifests: categories sound, scopes best-effort; approval by diff, never by list |
 | [syntax-tooling.md](syntax-tooling.md) | Grammar ambiguities, interpolation, holes, compiler architecture | Struct-literal/if ambiguity (→ call-syntax constructors); leading-dot continuation; Salsa query spine from day one; SARIF as emitter |
 | [runtime.md](runtime.md) | Green threads, structured concurrency, VM, backends | Fuel-based preemption (BEAM); Trio cancellation semantics; register VM; insertion-ordered maps; canonical NaN |
+| [alignment.md](alignment.md) | All 22 ADRs vs 2026 practitioner surveys + 2025-26 academic literature | 5 clusters strongly aligned, 1 ahead of the field, 2 contrarian-but-gated; 3 named rejection risks and 3 revision-forcing research threads |
 
 Method note: reports were produced by independent web-research agents with full context
 of Wizzy's decisions and an adversarial brief. Citations link to primary sources (papers,

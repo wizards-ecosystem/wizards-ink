@@ -100,6 +100,15 @@ generate → compile → read structured diagnostics → fix loop dominates):
 integration; until then the grammar is published machine-readably to keep that door
 open.
 
+**Generation-time API (planned, from the 2026 alignment audit
+[research/alignment.md](../research/alignment.md)):** the 2025 research wave
+(type-constrained decoding at PLDI 2025, Hazel's incremental typing at OOPSLA 2025)
+says AI-era compilers will be judged on *generation-time* queries, not just after-the-
+fact diagnostics: incremental **prefix-typability** ("can this token sequence still
+extend to a well-typed program?") and **type-inhabitation search** (candidate
+expressions for a hole, ranked). The Salsa spine makes both natural incremental
+queries; they join the service API when the completion/FIM integration lands.
+
 ## Partial programs and typed holes
 
 Editors and agents live in broken intermediate states, so the frontend degrades

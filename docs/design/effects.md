@@ -105,6 +105,16 @@ duplicate stack references, which is poison for the non-atomic refcounting memor
 Generators, if ever wanted, arrive as green-thread coroutines instead. (Lands with v0.2
 enforcement.)
 
+## Research watch (from the 2026 alignment audit)
+
+The 2025-26 literature is converging on **modal effect types** (OOPSLA 2025) and on
+unifying row-effects with capability capture sets — approaches that make most effect
+annotations unnecessary *inside the type theory* rather than via tooling. Wizzy's hedge,
+recorded in [research/alignment.md](../research/alignment.md): the `uses` clause is kept
+a *surface notation* whose underlying semantics can re-target onto a modal or
+capture-set core without source changes. If OCaml ships modal effects ergonomically,
+that re-targeting gets an ADR.
+
 ## What effects are not
 
 Effects say what code *can do* — they are not authority. Whether code *may* do it is the
