@@ -123,7 +123,8 @@ copy-on-write behind a `Value`/`Heap` abstraction (see
   `diagnostics`, `typeAt`, `expectedType`, `allowedEffects`, `symbols`, `hover`,
   `definition`, `effects`, `format` and `explain`, and three frontends sit on one shared
   dispatch table — `wzi serve` (a JSON object per line), `wzi lsp` (diagnostics, hover,
-  go-to-definition, completion, formatting) and `wzi mcp` (whose tool list is generated
+  go-to-definition, completion ranked by what would fit, formatting) and `wzi mcp`
+  (whose tool list is generated
   from the table). `wzi explain <code>` carries the long-form answer for the codes a
   newcomer trips over, gated by a test that every explained code is one the compiler
   still emits, and `wzi check --format sarif` emits SARIF 2.1.0 for code scanning.

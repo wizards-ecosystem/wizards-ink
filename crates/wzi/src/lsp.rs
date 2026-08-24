@@ -152,6 +152,13 @@ pub fn run(input: &mut dyn BufRead, out: &mut dyn Write) -> std::io::Result<()> 
                     .ok()
                     .and_then(|value| value.as_array().cloned())
                     .unwrap_or_default();
+                // Away from a dot, the compiler already knows what belongs
+                // here — a cursor is a hole — so what would fit sorts first.
+                let ranked = if members.is_empty() {
+                    fitting(&mut service, &params)
+                } else {
+                    Vec::new()
+                };
                 let items: Vec<Value> = if members.is_empty() {
                     at(&mut service, &params, "symbols")
                         .ok()
@@ -162,11 +169,18 @@ pub fn run(input: &mut dyn BufRead, out: &mut dyn Write) -> std::io::Result<()> 
                 }
                 .into_iter()
                 .map(|symbol| {
-                    json!({
+                    let name = symbol["name"].as_str().unwrap_or("");
+                    let rank = ranked.iter().position(|fit| fit == name);
+                    let mut item = json!({
                         "label": symbol["name"],
                         "detail": symbol["ty"],
                         "kind": completion_kind(symbol["kind"].as_str().unwrap_or("")),
-                    })
+                        "sortText": format!("{:03}{name}", rank.unwrap_or(500)),
+                    });
+                    if rank == Some(0) {
+                        item["preselect"] = json!(true);
+                    }
+                    item
                 })
                 .collect();
                 reply(out, id, json!({ "isIncomplete": false, "items": items }))?;
@@ -293,6 +307,26 @@ fn whole_file(service: &Service, path: &str) -> Option<Value> {
 }
 
 /// Runs a positional query, converting the editor's UTF-16 column first.
+/// The names that would fit at a position, best first.
+///
+/// `fits` ranks by what already has the type and then by what would have it
+/// after a call, and drops anything the enclosing `uses` clause would not
+/// allow — so completion inherits all three for nothing.
+fn fitting(service: &mut Service, params: &Value) -> Vec<String> {
+    let Ok(hole) = at(service, params, "fits") else {
+        return Vec::new();
+    };
+    hole["fits"]
+        .as_array()
+        .map(|fits| {
+            fits.iter()
+                .filter_map(|fit| fit["text"].as_str())
+                .map(|text| text.split('(').next().unwrap_or(text).to_string())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 fn at(service: &mut Service, params: &Value, method: &str) -> Result<Value, String> {
     let uri = document_uri(params).ok_or("no textDocument.uri")?;
     let path = from_uri(&uri);
@@ -956,6 +990,52 @@ mod tests {
             .clone();
         assert!(items.iter().any(|item| item["label"] == json!("total")));
         assert!(items.iter().any(|item| item["label"] == json!("double")));
+    }
+
+    #[test]
+    fn completion_puts_what_would_fit_first() {
+        // A cursor is a hole, so completion knows the type that belongs here
+        // and offers what already has it before anything else — and the file
+        // does not have to parse for that to work.
+        const HALF: &str = "fn double(n: Int) -> Int {\n    n * 2\n}\n\nfn label() -> String {\n    \"x\"\n}\n\nfn main() uses io {\n    let n = 3\n    let s = \"y\"\n    let total: Int = \n    print(\"{total}{s}{label()}\")\n}\n";
+        let path = scratch("lsp-fits.wzi", HALF);
+        let out = talk(&script(&[
+            &opened(&path, HALF),
+            &[json!({
+                "jsonrpc": "2.0", "id": 2, "method": "textDocument/completion",
+                "params": {
+                    "textDocument": { "uri": uri(&path) },
+                    "position": { "line": 11, "character": 21 },
+                },
+            })],
+            &bye(),
+        ]));
+        let items = reply(&out, 2)["result"]["items"]
+            .as_array()
+            .expect("items")
+            .clone();
+        let mut ranked: Vec<(&str, &str)> = items
+            .iter()
+            .map(|item| {
+                (
+                    item["sortText"].as_str().unwrap_or(""),
+                    item["label"].as_str().unwrap_or(""),
+                )
+            })
+            .collect();
+        ranked.sort();
+        let best: Vec<&str> = ranked.iter().take(2).map(|(_, name)| *name).collect();
+        assert!(best.contains(&"n"), "{ranked:?}");
+        assert!(
+            !best.contains(&"s") && !best.contains(&"label"),
+            "a String does not fit an Int: {ranked:?}"
+        );
+        assert!(
+            items
+                .iter()
+                .any(|item| item["label"] == json!("n") && item["preselect"] == json!(true)),
+            "{items:?}"
+        );
     }
 
     #[test]
