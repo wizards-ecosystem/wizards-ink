@@ -14,12 +14,14 @@ fn on_big_stack<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T 
 }
 
 fn analyze(sources: &[(&str, &str)]) -> Vec<ModuleData> {
-    sources
-        .iter()
-        .map(|(name, source)| {
-            project::analyze_source(name, &format!("{name}.wzi"), source.to_string())
-        })
-        .collect()
+    project::with_prelude(
+        sources
+            .iter()
+            .map(|(name, source)| {
+                project::analyze_source(name, &format!("{name}.wzi"), source.to_string())
+            })
+            .collect(),
+    )
 }
 
 fn units(modules: &[ModuleData]) -> Vec<ModuleUnit<'_>> {

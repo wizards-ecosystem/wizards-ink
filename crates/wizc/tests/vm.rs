@@ -51,6 +51,7 @@ fn run(
                 project::analyze_source(name, &format!("{name}.wzi"), source.clone())
             })
             .collect();
+        let modules = project::with_prelude(modules);
         for module in &modules {
             let diagnostics = module.syntax_diagnostics();
             assert!(diagnostics.is_empty(), "{}: {diagnostics:?}", module.name);
@@ -158,7 +159,8 @@ fn every_test_block_agrees() {
             let stem = path.file_stem().unwrap().to_string_lossy().to_string();
             let source = std::fs::read_to_string(&path).expect("readable example");
             let (walked, compiled) = on_big_stack(move || {
-                let modules = vec![project::analyze_source(&stem, "x.wzi", source)];
+                let modules =
+                    project::with_prelude(vec![project::analyze_source(&stem, "x.wzi", source)]);
                 let checked = project::check_modules(&modules, 0);
                 let units = units(&modules);
                 let mut walk_out = Vec::new();

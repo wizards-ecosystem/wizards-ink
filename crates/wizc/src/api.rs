@@ -136,6 +136,7 @@ impl Session {
     }
 
     pub fn from_modules(modules: Vec<ModuleData>, entry: usize) -> Session {
+        let modules = project::with_prelude(modules);
         let checked = project::check_modules(&modules, entry);
         Session {
             modules,
@@ -930,6 +931,7 @@ impl Session {
             .fns
             .iter()
             .enumerate()
+            .filter(|(_, info)| !world.is_prelude(info.module))
             .map(|(index, info)| {
                 let found = &self.checked.effects.fns[index];
                 FnEffects {

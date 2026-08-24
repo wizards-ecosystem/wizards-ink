@@ -1,0 +1,22 @@
+// The prelude: library functions written in Wizzy rather than built into the
+// compiler. A function here is an ordinary function — its effects are inferred
+// like any other, and a callback it takes runs on the Wizzy stack, so a
+// callback that blocks parks like anything else.
+
+pub fn map<T, U>(xs: List<T>, f: fn(T) -> U) -> List<U> {
+    var out: List<U> = []
+    for x in xs {
+        out.push(f(x))
+    }
+    out
+}
+
+pub fn filter<T>(xs: List<T>, keep: fn(T) -> Bool) -> List<T> {
+    var out: List<T> = []
+    for x in xs {
+        if keep(x) {
+            out.push(x)
+        }
+    }
+    out
+}

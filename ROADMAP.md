@@ -102,10 +102,12 @@ copy-on-write behind a `Value`/`Heap` abstraction (see
   semantics — the first child failure cancels its siblings and propagates outward — with
   **level-triggered** cancellation that reaches a thread which never blocks. Scheduling
   is single-threaded and deterministic, so concurrent programs have golden output.
-  Still open here: suspending inside a builtin's callback (`xs.map(f)` runs `f` on the
-  host stack — it fails clearly and points at `for`, and goes away when the higher-order
-  library functions move into a Wizzy prelude), and observable cancellation with shielded
-  cleanup, which needs `resource`.
+  The host-stack edge is **closed for `map` and `filter`**: they are Wizzy source in the
+  prelude now, so a callback that blocks parks like anything else and their effect rows
+  fall out of ordinary inference. Still open here: `Option.map` is a host builtin and
+  cannot follow until a prelude function can overload on its first parameter
+  ([considerations.md §6c](docs/considerations.md)); and observable cancellation with
+  shielded cleanup, which needs `resource`.
 - **`resource` types — done** ([ADR-0015](docs/decisions/0015-object-model.md) §resources,
   [ADR-0025](docs/decisions/0025-resource-cleanup.md), [spec/12](docs/spec/12-resources.md)):
   linear and non-copyable, using one by value moves it, use-after-move is a compile error

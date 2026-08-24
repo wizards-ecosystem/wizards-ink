@@ -2081,11 +2081,11 @@ mod tests {
 
     /// Runs a program and reports how many scheduler slots it ever needed.
     fn slots(source: &str) -> (usize, usize) {
-        let modules = vec![project::analyze_source(
+        let modules = project::with_prelude(vec![project::analyze_source(
             "main",
             "main.wzi",
             source.to_string(),
-        )];
+        )]);
         let checked = project::check_modules(&modules, 0);
         assert!(
             checked.module_tables[0].diagnostics.is_empty(),

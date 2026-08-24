@@ -70,6 +70,12 @@ Small on purpose. Available without import (prelude): `Option`, `Result`, `Some`
 `Ok`, `Err`, `List`, `Map`, `print`, `panic`, `sqrt`, `abs`, `min`, `max`, `Float()`,
 `Int()`.
 
+Some of the prelude is **written in Wizzy** rather than built into the compiler —
+`map` and `filter` are ordinary generic functions, which is why a callback they take may
+block ([chapter 11](11-concurrency.md)) and why their effects are inferred rather than
+declared. Nothing marks a prelude function as special: it is in scope everywhere and
+dot-callable like any other function whose first parameter fits.
+
 | Module | Contents | Declares |
 | --- | --- | --- |
 | `std.fs` | `read_text(path) -> Result<String, fs.Error>`, `write_text(path, text) -> Result<(), fs.Error>`, `exists(path) -> Bool` | `fs.read`, `fs.write` |

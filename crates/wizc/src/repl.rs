@@ -252,7 +252,8 @@ impl Repl {
 
     fn compile_with(&self, statements: &[String]) -> Result<Built, String> {
         let source = self.render_with(statements, "");
-        let modules = vec![project::analyze_source("repl", "repl.wzi", source)];
+        let modules =
+            project::with_prelude(vec![project::analyze_source("repl", "repl.wzi", source)]);
         let syntax = modules[0].syntax_diagnostics();
         if let Some(first) = syntax.first() {
             return Err(crate::diagnostics::render(

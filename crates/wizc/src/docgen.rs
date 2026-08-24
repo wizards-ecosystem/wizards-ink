@@ -42,6 +42,9 @@ pub fn collect(session: &Session, private: bool) -> Vec<Module> {
     let mut modules: Vec<Module> = Vec::new();
     for index in 0..session.modules.len() {
         let id = crate::check::types::ModuleId((index + crate::check::world::STD_MODULES) as u32);
+        if world.is_prelude(id) {
+            continue;
+        }
         let name = world.module(id).name.clone();
         let mut entries = Vec::new();
 

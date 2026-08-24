@@ -163,31 +163,6 @@ impl dyn Host + '_ {
                     .any(|v| crate::interp::value::values_equal(v, &args[1]));
                 plain(Value::Bool(found))
             }
-            B::ListMap => {
-                let f = args.pop().expect("arg");
-                let Value::List(items) = args.pop().expect("arg") else {
-                    unreachable!()
-                };
-                let mut out = Vec::with_capacity(items.len());
-                for item in items.iter() {
-                    out.push(self.call_value(f.clone(), vec![item.clone()], module, span)?);
-                }
-                plain(Value::List(Rc::new(out)))
-            }
-            B::ListFilter => {
-                let f = args.pop().expect("arg");
-                let Value::List(items) = args.pop().expect("arg") else {
-                    unreachable!()
-                };
-                let mut out = Vec::new();
-                for item in items.iter() {
-                    let keep = self.call_value(f.clone(), vec![item.clone()], module, span)?;
-                    if matches!(keep, Value::Bool(true)) {
-                        out.push(item.clone());
-                    }
-                }
-                plain(Value::List(Rc::new(out)))
-            }
             B::ListSort => {
                 let Value::List(items) = &args[0] else {
                     unreachable!()

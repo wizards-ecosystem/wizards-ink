@@ -131,3 +131,23 @@ fn v02_examples_check_clean() {
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+#[test]
+fn the_prelude_holds_itself_to_the_corpus_standard() {
+    // The prelude is Wizzy source like any other, so it checks clean, is
+    // already in canonical format, and carries the effect clause inference
+    // would write — a prelude that failed its own standards would be the one
+    // place the language got an exemption.
+    let source = include_str!("../src/prelude.wzi").to_string();
+    let module = wizc::project::analyze_source("prelude", "<prelude>", source.clone());
+    let syntax = module.syntax_diagnostics();
+    assert!(syntax.is_empty(), "{syntax:?}");
+    let session = wizc::api::Session::from_modules(vec![module], 0);
+    let found = session.diagnostics();
+    assert!(found.is_empty(), "{:?}", found);
+    assert_eq!(
+        wizc::fmt::format(&source).as_deref(),
+        Ok(source.as_str()),
+        "the prelude is not in canonical format"
+    );
+}

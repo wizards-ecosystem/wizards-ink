@@ -85,11 +85,14 @@ than compromises:
 - **Cancellation is not observable and cleanup is not shielded.** A cancelled task is
   dropped where it stands. There is nothing to run yet — deterministic teardown arrives
   with `resource` types, and that is when the shielded-cleanup rule above gets built.
-- **A builtin that calls back into Wizzy is a host-stack edge.** `xs.map(f)` runs `f` on
-  Rust's stack, so an `f` that blocks cannot be parked. It is a clear panic naming the
-  builtin and pointing at `for` — never a corrupted machine. The edge disappears when the
-  higher-order library functions stop being host builtins and become Wizzy source in a
-  prelude, which is also what makes their effect rows fall out of ordinary inference.
+- **A builtin that calls back into Wizzy is a host-stack edge.** `xs.map(f)` used to run
+  `f` on Rust's stack, so an `f` that blocked could not be parked. `map` and `filter` are
+  now Wizzy source in the prelude, so their callbacks run on the Wizzy stack and park like
+  anything else — and their effect rows fall out of ordinary inference, with nothing
+  written. What is left of the edge is `Option.map`, which needs first-parameter
+  overloading for prelude functions before it can follow (docs/considerations.md §6c); it
+  is still a clear panic naming the builtin and pointing at `for`, never a corrupted
+  machine.
 
 The internally-tracked `suspend` effect is likewise not built: nothing consumes it yet
 (`@nosuspend` is a v0.3 surface), and inferring an effect no one reads would be

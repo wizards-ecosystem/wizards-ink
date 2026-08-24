@@ -51,9 +51,9 @@ Backend specifics decided by the research pass ([research/runtime.md](../researc
   assembly, portable everywhere including Wasm. Every blocking instruction is written to
   be **restartable**: parking rewinds the program counter by one, so a wake-up needs no
   resume point and a spurious one costs nothing. The one remaining host-stack edge is a
-  builtin that calls back into Wizzy (`map`, `filter`), which is why suspending inside one
-  is a clear refusal rather than a corrupt machine; it closes when those move into a Wizzy
-  prelude. Native stackful coroutines appear only at host-reentrancy edges. Scheduler
+  builtin that calls back into Wizzy, which is why suspending inside one is a clear
+  refusal rather than a corrupt machine; `map` and `filter` moved into the Wizzy prelude
+  and no longer have it. Native stackful coroutines appear only at host-reentrancy edges. Scheduler
   slots are **recycled**: a `Task<T>` handle owns the answer, so the moment a thread
   retires its slot goes back on a free list, and a program that spawns forever does not
   grow forever. Channels are reference-counted like any other value.

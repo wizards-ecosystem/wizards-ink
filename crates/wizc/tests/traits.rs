@@ -3,11 +3,11 @@
 use wizc::project;
 
 fn codes(source: &str) -> Vec<&'static str> {
-    let modules = vec![project::analyze_source(
+    let modules = project::with_prelude(vec![project::analyze_source(
         "main",
         "main.wzi",
         source.to_string(),
-    )];
+    )]);
     for module in &modules {
         let diagnostics = module.syntax_diagnostics();
         assert!(diagnostics.is_empty(), "syntax: {diagnostics:?}\n{source}");
@@ -39,7 +39,9 @@ fn run(source: &str) -> String {
         .spawn({
             let source = source.to_string();
             move || {
-                let modules = vec![project::analyze_source("main", "main.wzi", source)];
+                let modules = project::with_prelude(vec![project::analyze_source(
+                    "main", "main.wzi", source,
+                )]);
                 let checked = project::check_modules(&modules, 0);
                 for table in &checked.module_tables {
                     assert!(table.diagnostics.is_empty(), "{:?}", table.diagnostics);

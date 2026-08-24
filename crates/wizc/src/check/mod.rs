@@ -190,7 +190,26 @@ pub enum CaptureSource {
 
 /// Checks a loaded program. `modules` come in dependency-safe order with the
 /// entry last is not required — imports are resolved by name.
+/// Checks a program, which always includes the prelude.
+///
+/// The prelude goes last, so every module a caller passed keeps its id and its
+/// place in the tables. A caller that runs the program has to carry the
+/// prelude in its own module list too, so the bodies are there to execute
+/// ([project::with_prelude]).
 pub fn check_program(modules: &[(String, &ast::Module)], entry: usize) -> Checked {
+    if modules
+        .iter()
+        .any(|(name, _)| name == crate::project::PRELUDE)
+    {
+        return check_all(modules, entry);
+    }
+    let prelude = crate::project::prelude();
+    let mut all = modules.to_vec();
+    all.push((crate::project::PRELUDE.to_string(), &prelude.lowered.module));
+    check_all(&all, entry)
+}
+
+fn check_all(modules: &[(String, &ast::Module)], entry: usize) -> Checked {
     let mut world = World::new();
     let mut module_diags: Vec<Vec<Diagnostic>> = vec![Vec::new(); modules.len()];
     let mut ids = Vec::new();
@@ -208,6 +227,15 @@ pub fn check_program(modules: &[(String, &ast::Module)], entry: usize) -> Checke
     }
     for (((_, module), id), diags) in modules.iter().zip(&ids).zip(&mut module_diags) {
         world.lower_signatures(*id, module, diags);
+    }
+
+    if let Some(prelude) = modules
+        .iter()
+        .zip(&ids)
+        .find(|((name, _), _)| name == crate::project::PRELUDE)
+        .map(|(_, id)| *id)
+    {
+        world.publish_prelude(prelude);
     }
 
     world.resolve_resource_cleanups(&mut module_diags);

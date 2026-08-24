@@ -25,7 +25,7 @@ fn units(modules: &[ModuleData]) -> Vec<ModuleUnit<'_>> {
 /// The diagnostics a program produces, as `code: message` lines.
 fn diagnostics(body: &str) -> Vec<String> {
     let source = format!("{LEDGER}{body}");
-    let modules = vec![project::analyze_source("main", "main.wzi", source)];
+    let modules = project::with_prelude(vec![project::analyze_source("main", "main.wzi", source)]);
     let syntax = modules[0].syntax_diagnostics();
     assert!(syntax.is_empty(), "{syntax:?}");
     let checked = project::check_modules(&modules, 0);
@@ -52,7 +52,7 @@ fn clean(body: &str) {
 /// checked they agree.
 fn output(body: &str) -> String {
     let source = format!("{LEDGER}{body}");
-    let modules = vec![project::analyze_source("main", "main.wzi", source)];
+    let modules = project::with_prelude(vec![project::analyze_source("main", "main.wzi", source)]);
     let checked = project::check_modules(&modules, 0);
     assert!(
         checked.module_tables[0].diagnostics.is_empty(),
@@ -189,11 +189,11 @@ fn a_resource_has_none_of_the_derived_traits() {
 
 #[test]
 fn every_resource_needs_a_close() {
-    let modules = vec![project::analyze_source(
+    let modules = project::with_prelude(vec![project::analyze_source(
         "main",
         "main.wzi",
         "resource Token {\n    id: Int\n}\nfn main() {\n}\n".to_string(),
-    )];
+    )]);
     let checked = project::check_modules(&modules, 0);
     let codes: Vec<&str> = checked.module_tables[0]
         .diagnostics
@@ -205,12 +205,12 @@ fn every_resource_needs_a_close() {
 
 #[test]
 fn a_close_must_consume_its_own_argument() {
-    let modules = vec![project::analyze_source(
+    let modules = project::with_prelude(vec![project::analyze_source(
         "main",
         "main.wzi",
         "resource Token {\n    id: Int\n}\nfn close(t: Token) -> Int {\n    return 0\n}\nfn main() {\n}\n"
             .to_string(),
-    )];
+    )]);
     let checked = project::check_modules(&modules, 0);
     let codes: Vec<&str> = checked.module_tables[0]
         .diagnostics
@@ -374,12 +374,12 @@ fn a_close_may_hold_another_resource_of_its_own() {
 
 #[test]
 fn a_pub_resource_needs_a_pub_close() {
-    let modules = vec![project::analyze_source(
+    let modules = project::with_prelude(vec![project::analyze_source(
         "main",
         "main.wzi",
         "pub resource Token {\n    id: Int\n}\nfn close(t: Token) -> Int {\n    match t {\n        Token(id: n) => n\n    }\n}\nfn main() {\n}\n"
             .to_string(),
-    )];
+    )]);
     let checked = project::check_modules(&modules, 0);
     let codes: Vec<&str> = checked.module_tables[0]
         .diagnostics
@@ -391,12 +391,12 @@ fn a_pub_resource_needs_a_pub_close() {
 
 #[test]
 fn two_resources_in_one_module_say_why() {
-    let modules = vec![project::analyze_source(
+    let modules = project::with_prelude(vec![project::analyze_source(
         "main",
         "main.wzi",
         "resource A {\n    x: Int\n}\nresource B {\n    y: Int\n}\nfn close(a: A) -> Int {\n    match a {\n        A(x: n) => n\n    }\n}\nfn main() {\n}\n"
             .to_string(),
-    )];
+    )]);
     let checked = project::check_modules(&modules, 0);
     let about = checked.module_tables[0]
         .diagnostics

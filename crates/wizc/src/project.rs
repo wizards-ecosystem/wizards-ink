@@ -21,6 +21,10 @@ pub struct ModuleData {
 }
 
 impl ModuleData {
+    pub fn is_prelude(&self) -> bool {
+        self.name == PRELUDE
+    }
+
     pub fn syntax_diagnostics(&self) -> Vec<Diagnostic> {
         let mut out = self.lexed.diagnostics.clone();
         out.extend(self.parsed.diagnostics.iter().cloned());
@@ -30,6 +34,34 @@ impl ModuleData {
         out.sort_by_key(|d| (d.span.start, d.span.end));
         out
     }
+}
+
+/// The prelude module's name, which no user module may take.
+pub const PRELUDE: &str = "prelude";
+
+/// Library functions written in Wizzy, compiled with every program.
+///
+/// A prelude function is an ordinary function: its effects are inferred, and a
+/// callback it takes runs on the Wizzy stack rather than the host's, which is
+/// what lets a callback block ([docs/design/concurrency.md]).
+pub fn prelude() -> ModuleData {
+    analyze_source(
+        PRELUDE,
+        "<prelude>",
+        include_str!("prelude.wzi").to_string(),
+    )
+}
+
+/// Every module of a program: what was asked for, and the prelude behind it.
+///
+/// The prelude goes last so the entry module keeps its index, and adding it
+/// twice is not a thing that happens — every way of assembling a program ends
+/// up here.
+pub fn with_prelude(mut modules: Vec<ModuleData>) -> Vec<ModuleData> {
+    if !modules.iter().any(|m| m.is_prelude()) {
+        modules.push(prelude());
+    }
+    modules
 }
 
 pub fn analyze_source(name: &str, path: &str, source: String) -> ModuleData {
@@ -88,7 +120,7 @@ pub fn load_program(entry: &Path) -> Result<Vec<ModuleData>, String> {
             modules.push(analyze_source(&import, &path.display().to_string(), source));
         }
     }
-    Ok(modules)
+    Ok(with_prelude(modules))
 }
 
 /// Loads a whole project directory: every `.wzi` under `src/` and `tests/`.

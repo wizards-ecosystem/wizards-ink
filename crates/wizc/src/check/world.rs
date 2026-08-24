@@ -19,7 +19,15 @@ pub struct World {
     pub consts: Vec<ConstInfo>,
     pub tests: Vec<TestInfo>,
     pub builtins: Vec<BuiltinSig>,
-    pub prelude_values: HashMap<&'static str, ValueDef>,
+    pub prelude_values: HashMap<String, ValueDef>,
+    /// What the prelude module itself defines. Separate from `prelude_values`
+    /// because a builtin name can carry several first-parameter overloads and
+    /// a Wizzy function cannot yet — `map` is a prelude function on `List` and
+    /// still a builtin on `Option` (docs/considerations.md §6c).
+    pub prelude_fns: HashMap<String, FnId>,
+    /// The prelude's own module, which is part of every program and part of
+    /// nobody's program: tools report on what was written, not on this.
+    pub prelude_module: Option<ModuleId>,
     pub option: EnumId,
     pub result: EnumId,
     pub parse_error: EnumId,
@@ -179,8 +187,6 @@ pub enum Builtin {
     ListPop,
     ListLen,
     ListContains,
-    ListMap,
-    ListFilter,
     ListSwap,
     ListSort,
     ListGet,
@@ -249,7 +255,7 @@ pub fn builtin_effects(kind: Builtin) -> &'static [&'static str] {
 pub fn builtin_effect_params(kind: Builtin) -> &'static [u32] {
     use Builtin as B;
     match kind {
-        B::ListMap | B::ListFilter | B::OptMap => &[1],
+        B::OptMap => &[1],
         _ => &[],
     }
 }
@@ -552,20 +558,6 @@ impl World {
                 Bool,
                 B::ListContains,
             ),
-            sig(
-                "map",
-                2,
-                vec![list(Param(0)), func(vec![Param(0)], Param(1))],
-                list(Param(1)),
-                B::ListMap,
-            ),
-            sig(
-                "filter",
-                1,
-                vec![list(Param(0)), func(vec![Param(0)], Bool)],
-                list(Param(0)),
-                B::ListFilter,
-            ),
             sig_inout(
                 "swap",
                 1,
@@ -733,7 +725,7 @@ impl World {
                 .collect::<Vec<_>>()
         };
 
-        let mut prelude_values: HashMap<&'static str, ValueDef> = HashMap::new();
+        let mut prelude_values: HashMap<String, ValueDef> = HashMap::new();
         for name in [
             "print",
             "panic",
@@ -779,12 +771,12 @@ impl World {
             "receive",
             "close",
         ] {
-            prelude_values.insert(name, ValueDef::Builtins(ids_of(name, false)));
+            prelude_values.insert(name.to_string(), ValueDef::Builtins(ids_of(name, false)));
         }
-        prelude_values.insert("Some", ValueDef::Variant(option, 0));
-        prelude_values.insert("None", ValueDef::Variant(option, 1));
-        prelude_values.insert("Ok", ValueDef::Variant(result, 0));
-        prelude_values.insert("Err", ValueDef::Variant(result, 1));
+        prelude_values.insert("Some".to_string(), ValueDef::Variant(option, 0));
+        prelude_values.insert("None".to_string(), ValueDef::Variant(option, 1));
+        prelude_values.insert("Ok".to_string(), ValueDef::Variant(result, 0));
+        prelude_values.insert("Err".to_string(), ValueDef::Variant(result, 1));
 
         let std_module = |name: &str, fns: &[B], types: &[(&str, TypeDef)]| ModuleInfo {
             name: name.to_string(),
@@ -836,6 +828,8 @@ impl World {
             tests: Vec::new(),
             builtins,
             prelude_values,
+            prelude_fns: HashMap::new(),
+            prelude_module: None,
             option,
             result,
             parse_error,
@@ -1163,6 +1157,28 @@ impl World {
                     Applicability::MaybeIncorrect,
                 ),
             );
+        }
+    }
+
+    /// Publishes the prelude module's public functions, so they are in scope
+    /// everywhere without an import — the same standing as `Some` or `print`.
+    pub fn is_prelude(&self, module: ModuleId) -> bool {
+        self.prelude_module == Some(module)
+    }
+
+    pub fn publish_prelude(&mut self, module_id: ModuleId) {
+        self.prelude_module = Some(module_id);
+        let published: Vec<(String, ValueDef)> = self
+            .module(module_id)
+            .values
+            .iter()
+            .filter(|(_, def)| matches!(def, ValueDef::Fn(id) if self.fn_info(*id).is_pub))
+            .map(|(name, def)| (name.clone(), def.clone()))
+            .collect();
+        for (name, def) in published {
+            if let ValueDef::Fn(id) = def {
+                self.prelude_fns.insert(name, id);
+            }
         }
     }
 

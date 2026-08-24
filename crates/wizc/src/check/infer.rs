@@ -504,7 +504,15 @@ impl<'a> Checker<'a> {
             return self.value_def_to_resolved(def.clone());
         }
         if let Some(def) = self.world.prelude_values.get(name) {
+            // A name the prelude also defines as a function overloads on the
+            // first argument, even when the builtin side of it does not.
+            if self.world.prelude_fns.contains_key(name) {
+                return Resolved::AmbiguousBuiltin;
+            }
             return self.value_def_to_resolved(def.clone());
+        }
+        if let Some(id) = self.world.prelude_fns.get(name) {
+            return self.value_def_to_resolved(ValueDef::Fn(*id));
         }
         if let Some(def) = module.types.get(name) {
             return match *def {
@@ -1656,6 +1664,13 @@ impl<'a> Checker<'a> {
             })
             .collect();
         match matches.as_slice() {
+            // A prelude *function* can share a name with a builtin overload
+            // set — `map` is one on `List` and the other on `Option`. The
+            // builtins answer first because they are the ones that overload.
+            [] if !matches!(first_ty, Ty::Error) && self.world.prelude_fns.contains_key(name) => {
+                let id = self.world.prelude_fns[name];
+                self.check_fn_call(expr, CallTarget::Fn(id), args, receiver, span)
+            }
             [] => {
                 let shown = self.show(&first_ty);
                 self.error(
@@ -1893,16 +1908,23 @@ impl<'a> Checker<'a> {
         }
 
         let mut candidates: Vec<CallTarget> = Vec::new();
+        let mut named: Vec<FnId> = Vec::new();
         if let Some(ValueDef::Fn(id)) = self.world.module(self.module_id).values.get(&name.text) {
-            let info = self.world.fn_info(*id);
+            named.push(*id);
+        }
+        if let Some(id) = self.world.prelude_fns.get(&name.text) {
+            named.push(*id);
+        }
+        for id in named {
+            let info = self.world.fn_info(id);
             if let Some(first) = info.params.first() {
                 let generic_args = self.u.fresh_many(info.generics as usize);
                 if self.u.probe(&recv_ty, &first.ty.instantiate(&generic_args)) {
-                    candidates.push(CallTarget::Fn(*id));
+                    candidates.push(CallTarget::Fn(id));
                 }
             }
         }
-        if let Some(ValueDef::Builtins(set)) = self.world.prelude_values.get(&name.text.as_str()) {
+        if let Some(ValueDef::Builtins(set)) = self.world.prelude_values.get(&name.text) {
             for id in set {
                 let sig = self.world.builtin(*id);
                 if let Some(first) = sig.params.first() {

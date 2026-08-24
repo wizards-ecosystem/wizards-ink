@@ -110,6 +110,16 @@ complete.
   cascades, and traps with that type if a running program reaches it. Ask `fits` and the
   compiler ranks what would fill it — dropping anything whose effects the enclosing `uses`
   clause would not allow.
+- **Part of the prelude is Wizzy.** `map` and `filter` are ordinary generic functions in
+  a prelude module compiled with every program, not builtins with a hole cut in the
+  compiler for them. Their effects are inferred like anything else, and a callback they
+  take runs on the Wizzy stack — so it may block, which a builtin's callback could not.
+- **`inout` costs nothing.** `f(&x)` moves the value out of its place and the writeback
+  puts it back, so what a callee mutates is held nowhere else and mutating it in place is
+  not a copy. Writing through a place threads the same way, uniquifying one hop at a time
+  rather than copying the structure. `xs.push(i)` and `xs[i] = v` are linear, where they
+  used to be quadratic — the first piece of the memory engine, landed as
+  [memory.md](docs/design/memory.md) specifies it.
 - **Authority is computed, not promised.** `wzi capabilities` derives what a program can do
   from its proved effects — what running it can do, what calling its public API can cause,
   and where each effect comes from — and `wzi run --allow io --allow fs.read` shrinks that
@@ -120,13 +130,6 @@ losslessly, checks clean, runs against golden output, passes its test blocks, is
 canonical format, and carries an effect clause `wzi fix` would not rewrite. Formatting is
 idempotent and never changes a program's syntax tree. The two backends are held to
 byte-identical output, panic text and stack traces included.
-
-- **`inout` costs nothing.** `f(&x)` moves the value out of its place and the writeback
-  puts it back, so what a callee mutates is held nowhere else and mutating it in place is
-  not a copy. Writing through a place threads the same way, uniquifying one hop at a time
-  rather than copying the structure. `xs.push(i)` and `xs[i] = v` are linear, where they
-  used to be quadratic — the first piece of the memory engine, landed as
-  [memory.md](docs/design/memory.md) specifies it.
 
 **Next.** The rest of the memory engine — RC insertion and elision in WIR-M, drop-guided
 reuse, and `wzi explain-memory` — and the benchmark comparison v0.2's exit gate measures.

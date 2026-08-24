@@ -345,6 +345,12 @@ resource's cleanup: a module can declare **one** resource, because it can define
 `BuiltinId`s under one name, resolved by argument types), so the resolution machinery
 exists; what is missing is letting user functions use it.
 
+The Wizzy prelude gave that gap a second cost. `map` is a prelude *function* on `List`
+and still a builtin on `Option`, so the two live on different shelves —
+`World::prelude_fns` beside `World::prelude_values` — and resolution consults both. That
+is one name overloaded by first parameter, spelled twice because a prelude function
+cannot yet be. `Option.map` moves into the prelude the day it can be spelled once.
+
 **Decide when** a real program wants two resources in one module — `std.fs` with a
 `FileHandle` and a `Dir` is the obvious first one, which lands with the capability
 runtime in v0.3.

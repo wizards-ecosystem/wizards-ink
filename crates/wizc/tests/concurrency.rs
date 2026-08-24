@@ -35,7 +35,8 @@ fn units(modules: &[ModuleData]) -> Vec<ModuleUnit<'_>> {
 fn run(source: &str) -> (String, String) {
     let source = source.to_string();
     on_big_stack(move || {
-        let modules = vec![project::analyze_source("main", "main.wzi", source)];
+        let modules =
+            project::with_prelude(vec![project::analyze_source("main", "main.wzi", source)]);
         let syntax = modules[0].syntax_diagnostics();
         assert!(syntax.is_empty(), "{syntax:?}");
         let checked = project::check_modules(&modules, 0);
@@ -61,11 +62,11 @@ fn output(source: &str) -> String {
 
 /// The diagnostics a program produces, without running it.
 fn diagnostics(source: &str) -> Vec<String> {
-    let modules = vec![project::analyze_source(
+    let modules = project::with_prelude(vec![project::analyze_source(
         "main",
         "main.wzi",
         source.to_string(),
-    )];
+    )]);
     let checked = project::check_modules(&modules, 0);
     checked.module_tables[0]
         .diagnostics
@@ -237,9 +238,27 @@ fn a_program_that_cannot_progress_says_so() {
 }
 
 #[test]
-fn suspending_inside_a_builtin_callback_says_what_to_do_instead() {
+fn a_callback_may_block_because_it_runs_on_the_wizzy_stack() {
+    // `map` is a prelude function, not a builtin, so its callback runs on the
+    // Wizzy stack and parks like anything else. This is the host-stack edge
+    // that closed ([docs/design/concurrency.md]).
+    let (out, panic) = run(
+        "fn main() uses io {\n    let ch: Channel<Int> = channel(1)\n    scope {\n        let t = spawn ch.send(5)\n        let got = [1].map(fn(x) { x + (ch.receive() ?? 0) })\n        print(\"{got}\")\n    }\n}\n",
+    );
+    assert!(panic.is_empty(), "{panic}");
+    assert_eq!(
+        out,
+        "[6]
+"
+    );
+}
+
+#[test]
+fn a_builtin_that_still_calls_back_says_what_to_do_instead() {
+    // `Option.map` has not moved yet, and a builtin's callback is still on the
+    // host stack — a clear refusal rather than a corrupt machine.
     let (_, panic) = run(
-        "fn main() uses io {\n    let ch: Channel<Int> = channel(1)\n    scope {\n        let t = spawn ch.send(5)\n        let got = [1, 2].map(fn(x) { x + (ch.receive() ?? 0) })\n        print(\"{got}\")\n    }\n}\n",
+        "fn main() uses io {\n    let ch: Channel<Int> = channel(1)\n    scope {\n        let t = spawn ch.send(5)\n        let some: Option<Int> = Some(1)\n        let got = some.map(fn(x) { x + (ch.receive() ?? 0) })\n        print(\"{got}\")\n    }\n}\n",
     );
     assert!(panic.contains("cannot suspend inside `map`"), "{panic}");
     assert!(panic.contains("`for`"), "{panic}");
