@@ -558,6 +558,82 @@ impl Session {
         }
     }
 
+    /// What can follow a `.` here: the receiver's own fields, then every
+    /// function in scope whose first parameter it fits.
+    ///
+    /// There are no methods in Wizzy — `x.f(y)` *is* `f(x, y)` — so this is
+    /// not a separate namespace to maintain. It is the same UFCS resolution
+    /// the checker does, asked one token early.
+    pub fn members(&self, file: &str, offset: u32) -> Vec<Symbol> {
+        let Some(index) = self.index_of(file) else {
+            return Vec::new();
+        };
+        let source = self.source(file).unwrap_or_default();
+        // The cursor sits after the dot; the receiver is what ends at it.
+        let dot = source[..offset.min(source.len() as u32) as usize]
+            .rfind('.')
+            .map(|at| at as u32);
+        let Some(dot) = dot else {
+            return Vec::new();
+        };
+        let module = &self.modules[index].lowered.module;
+        let tables = &self.checked.module_tables[index];
+        let receiver = module
+            .exprs
+            .iter()
+            .enumerate()
+            .filter(|(_, expr)| expr.span.end == dot && expr.span.end > expr.span.start)
+            .max_by_key(|(_, expr)| expr.span.end - expr.span.start)
+            .map(|(i, _)| ast::ExprId(i as u32));
+        let Some(ty) = receiver.and_then(|expr| tables.expr_tys.get(&expr)) else {
+            return Vec::new();
+        };
+
+        let mut out = Vec::new();
+        if let Ty::Struct(id, args) = ty {
+            for (name, field) in &self.checked.world.struct_info(*id).fields {
+                out.push(Symbol {
+                    name: name.clone(),
+                    kind: SymbolKind::Binding,
+                    ty: Some(self.show(&field.instantiate(args))),
+                    assignable: false,
+                    effects: Vec::new(),
+                    declared_at: None,
+                });
+            }
+        }
+        for symbol in self.symbols(file, offset) {
+            let takes_it = match symbol.kind {
+                SymbolKind::Function | SymbolKind::Builtin => self
+                    .first_parameter(&symbol)
+                    .is_some_and(|first| matches(&first, ty)),
+                _ => false,
+            };
+            if takes_it {
+                out.push(symbol);
+            }
+        }
+        out
+    }
+
+    /// The type a candidate takes first, which is what a dot-call offers it.
+    fn first_parameter(&self, symbol: &Symbol) -> Option<Ty> {
+        let world = &self.checked.world;
+        match symbol.kind {
+            SymbolKind::Function => world
+                .fns
+                .iter()
+                .find(|f| f.name == symbol.name)
+                .and_then(|f| f.params.first().map(|p| p.ty.clone())),
+            SymbolKind::Builtin => world
+                .builtins
+                .iter()
+                .find(|b| b.name == symbol.name)
+                .and_then(|b| b.params.first().cloned()),
+            _ => None,
+        }
+    }
+
     /// Where the name under a position was written.
     pub fn definition(&self, file: &str, offset: u32) -> Option<Location> {
         let index = self.index_of(file)?;

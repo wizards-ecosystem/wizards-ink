@@ -145,19 +145,30 @@ pub fn run(input: &mut dyn BufRead, out: &mut dyn Write) -> std::io::Result<()> 
                 _ => reply(out, id, Value::Null)?,
             },
             "textDocument/completion" => {
-                let items: Vec<Value> = at(&mut service, &params, "symbols")
+                // After a `.`, offer what can follow it; everywhere else, offer
+                // everything nameable. `members` answers with nothing when the
+                // cursor is not after a dot, which is the same test.
+                let members = at(&mut service, &params, "members")
                     .ok()
                     .and_then(|value| value.as_array().cloned())
-                    .unwrap_or_default()
-                    .into_iter()
-                    .map(|symbol| {
-                        json!({
-                            "label": symbol["name"],
-                            "detail": symbol["ty"],
-                            "kind": completion_kind(symbol["kind"].as_str().unwrap_or("")),
-                        })
+                    .unwrap_or_default();
+                let items: Vec<Value> = if members.is_empty() {
+                    at(&mut service, &params, "symbols")
+                        .ok()
+                        .and_then(|value| value.as_array().cloned())
+                        .unwrap_or_default()
+                } else {
+                    members
+                }
+                .into_iter()
+                .map(|symbol| {
+                    json!({
+                        "label": symbol["name"],
+                        "detail": symbol["ty"],
+                        "kind": completion_kind(symbol["kind"].as_str().unwrap_or("")),
                     })
-                    .collect();
+                })
+                .collect();
                 reply(out, id, json!({ "isIncomplete": false, "items": items }))?;
             }
             "textDocument/codeAction" => {

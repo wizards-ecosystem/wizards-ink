@@ -94,12 +94,19 @@ The service API (same engine the CLI uses), **shipped in v0.2** as `wzi serve`,
 
 ```text
 open(file|root)                  edit(file, source)
-diagnostics()                    typeAt(position)
-expectedType(position)           allowedEffects(position)
-symbols(position)                hover(position)
+diagnostics()                    sarif()
+typeAt(position)                 expectedType(position)
+allowedEffects(position)         symbols(position)
+members(position)                hover(position)
 definition(position)             effects()
-format(file)                     explain(code)
+holes()                          fits(position)
+format(file)                     explain(code) / explained()
 ```
+
+`members` is what can follow a `.`: the receiver's own fields, then every function in
+scope whose first parameter it fits. There are no methods in Wizzy, so this is not a
+second namespace to maintain — it is the checker's own UFCS resolution, asked one token
+early.
 
 `possible_tokens(position)` is still last, for the reason below. `expectedType` answers
 from the checker's own result today; the version that answers *between* tokens arrives

@@ -273,3 +273,50 @@ fn a_position_in_utf16_is_not_a_position_in_bytes() {
     let at = session.at_utf16("main.wzi", wide).expect("a position");
     assert_eq!((at.line, at.column), (2, 26));
 }
+
+#[test]
+fn a_dot_offers_what_can_follow_it() {
+    let source = "struct Point {\n    x: Float\n    y: Float\n}\n\nfn shift(p: Point, by: Float) -> Point {\n    Point(x: p.x + by, y: p.y + by)\n}\n\nfn main() uses io {\n    let p = Point(x: 1.0, y: 2.0)\n    print(\"{p.shift(1.0).x}\")\n    let xs = [1, 2, 3]\n    print(\"{xs.len()}\")\n}\n";
+    let session = session(source);
+
+    // A struct offers its fields, then every function whose first parameter it
+    // fits — there are no methods, so this is the same UFCS resolution the
+    // checker does, asked one token early.
+    let after = nth(source, "{p.shift", 0) + 3;
+    let names: Vec<String> = session
+        .members("main.wzi", after)
+        .into_iter()
+        .map(|s| s.name)
+        .collect();
+    assert!(names.contains(&"x".to_string()), "{names:?}");
+    assert!(names.contains(&"y".to_string()), "{names:?}");
+    assert!(names.contains(&"shift".to_string()), "{names:?}");
+    assert!(
+        !names.contains(&"len".to_string()),
+        "no `len` takes a Point"
+    );
+
+    let after = nth(source, "{xs.len", 0) + 4;
+    let names: Vec<String> = session
+        .members("main.wzi", after)
+        .into_iter()
+        .map(|s| s.name)
+        .collect();
+    assert!(names.contains(&"len".to_string()), "{names:?}");
+    assert!(names.contains(&"push".to_string()), "{names:?}");
+    assert!(
+        !names.contains(&"shift".to_string()),
+        "no `shift` takes a List"
+    );
+}
+
+#[test]
+fn away_from_a_dot_there_are_no_members() {
+    let session = session(PROGRAM);
+    assert!(
+        session
+            .members("main.wzi", nth(PROGRAM, "let x = 1", 0))
+            .is_empty(),
+        "which is what tells completion to offer everything instead"
+    );
+}

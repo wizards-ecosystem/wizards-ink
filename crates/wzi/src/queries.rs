@@ -87,6 +87,16 @@ pub const QUERIES: &[Query] = &[
         ],
     },
     Query {
+        name: "members",
+        summary: "What can follow a `.` here: the receiver's fields, then every \
+                  function in scope whose first parameter it fits.",
+        params: &[
+            ("file", true, "path"),
+            ("line", true, "zero-based line"),
+            ("column", true, "zero-based column"),
+        ],
+    },
+    Query {
         name: "hover",
         summary: "What the compiler knows about the thing at a position.",
         params: &[
@@ -260,6 +270,11 @@ impl Service {
                 let (file, offset) = self.position(params)?;
                 let session = self.for_file(&file)?;
                 Ok(json!(session.symbols(&file, offset)))
+            }
+            "members" => {
+                let (file, offset) = self.position(params)?;
+                let session = self.for_file(&file)?;
+                Ok(json!(session.members(&file, offset)))
             }
             "hover" => {
                 let (file, offset) = self.position(params)?;
