@@ -100,7 +100,12 @@ pub fn explain(session: &Session) -> Vec<FnMemory> {
 pub fn render(report: &[FnMemory]) -> String {
     let mut text = String::new();
     if report.is_empty() {
-        text.push_str("nothing here owns anything long enough to decide about.\n\n");
+        return "nothing here owns anything long enough to decide about.\n\n\
+                Reference counting with copy-on-write at the point of mutation is what\n\
+                every value gets. RC insertion and elision, drop-guided reuse, and\n\
+                deferred frees are the rest of the engine and are not built — see\n\
+                docs/design/memory.md.\n"
+            .to_string();
     }
     for entry in report {
         text.push_str(&format!("{} — {}\n", entry.function, short(&entry.at)));

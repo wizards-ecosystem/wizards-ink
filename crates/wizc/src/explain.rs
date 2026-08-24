@@ -407,6 +407,32 @@ rather than an intention.
 See docs/spec/02-bindings-and-mutation.md.",
     ),
     (
+        "not-an-expression",
+        "\
+`return`, `break` and `continue` are statements. They end something — a
+function, a loop turn — rather than standing for a value, so they cannot go
+where a value goes.
+
+    match found {
+        Some(n) => return Ok(n)     // error[not-an-expression]
+        None => Err(\"nothing\")
+    }
+
+A match arm takes an expression, and a block is one:
+
+    match found {
+        Some(n) => { return Ok(n) }
+        None => Err(\"nothing\")
+    }
+
+The compiler carries exactly that edit, so an editor can apply it for you.
+
+A `return` has no value it could be — it never comes back — and a block is
+already the way to put a statement where an expression goes.
+
+See docs/spec/06-pattern-matching.md.",
+    ),
+    (
         "map-key-type",
         "\
 This type cannot be a map key.

@@ -26,7 +26,7 @@ Bikeshedding is spent once, here, never again.
 | `wzi serve` | The query service over stdio: one JSON object per line. **Shipped.** |
 | `wzi lsp` | The Language Server Protocol, over the same queries. **Shipped.** |
 | `wzi mcp` | The Model Context Protocol, over the same queries. **Shipped.** |
-| `wzi doc` | Render `///` docs to one self-contained HTML page, or `--json` to the same items as data. **Shipped.** |
+| `wzi doc` | Render the `///` docs of a program's `pub` items to one self-contained HTML page — `--private` for the rest too, `--json` for the same items as data. **Shipped.** |
 | `wzi repl` | Interactive session on the VM. **Shipped.** |
 | `wzi merge` | The semantic merge driver for `uses` clauses (rule 4 below). **Shipped.** |
 

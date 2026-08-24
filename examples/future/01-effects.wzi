@@ -31,7 +31,7 @@ fn retry(times: Int, attempt: fn() -> Result<(), SyncError>) -> Result<(), SyncE
     var left = times
     for left > 1 {
         match attempt() {
-            Ok(_) => return Ok(())
+            Ok(_) => { return Ok(()) }
             Err(_) => time.sleep_ms(100)
         }
         left -= 1

@@ -112,6 +112,9 @@ pub struct FnInfo {
     /// The `///` lines written above it.
     pub docs: String,
     pub generics: u32,
+    /// What the author called them, in order — the IR uses indices, and a
+    /// diagnostic that says `T0` is one the author cannot read.
+    pub generic_names: Vec<String>,
     pub bounds: Vec<BTreeSet<Trait>>,
     pub params: Vec<ParamSig>,
     pub ret: Ty,
@@ -924,6 +927,7 @@ impl World {
                         name_span: def.name.span,
                         docs: def.docs.clone(),
                         generics: def.generics.len() as u32,
+                        generic_names: def.generics.iter().map(|g| g.name.text.clone()).collect(),
                         bounds: resolve_bounds(&def.generics, diagnostics),
                         params: Vec::new(),
                         ret: Ty::unit(),

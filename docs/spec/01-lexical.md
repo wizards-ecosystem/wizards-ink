@@ -8,8 +8,10 @@ This chapter is normative for v0.1. Source files are UTF-8 text with extension `
 // A line comment runs to end of line.
 
 /// A doc comment. It attaches to the item that follows it and is preserved in the
-/// compiler's model of the program: `wzi doc` renders it, IDEs show it on hover, and
-/// the compiler query API serves it to tools and AI agents.
+/// compiler's model of the program: IDEs show it on hover and the compiler query API
+/// serves it to tools and AI agents. `wzi doc` renders the `pub` items of a program,
+/// which is what a reader outside it can use; `wzi doc --private` renders the rest
+/// too, which is what you want while writing it.
 fn documented() {}
 ```
 

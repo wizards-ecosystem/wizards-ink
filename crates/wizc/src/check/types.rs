@@ -1,5 +1,3 @@
-use std::fmt::Write as _;
-
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct StructId(pub u32);
 
@@ -255,6 +253,46 @@ pub fn display(ty: &Ty, names: &dyn TypeNames) -> String {
 pub trait TypeNames {
     fn struct_name(&self, id: StructId) -> &str;
     fn enum_name(&self, id: EnumId) -> &str;
+    /// What the author called this type parameter, where that is known.
+    ///
+    /// A type parameter is an index in the IR and a *name* in the source, and
+    /// a tool that says `T0` where the author wrote `Elem` is reading
+    /// something the IR lost ([docs/design/tooling.md] rule 3).
+    fn param_name(&self, _index: u32) -> Option<&str> {
+        None
+    }
+}
+
+/// A world plus the type-parameter names of one definition.
+pub struct WithParams<'a> {
+    pub names: &'a dyn TypeNames,
+    pub params: &'a [String],
+}
+
+impl TypeNames for WithParams<'_> {
+    fn struct_name(&self, id: StructId) -> &str {
+        self.names.struct_name(id)
+    }
+
+    fn enum_name(&self, id: EnumId) -> &str {
+        self.names.enum_name(id)
+    }
+
+    fn param_name(&self, index: u32) -> Option<&str> {
+        self.params.get(index as usize).map(String::as_str)
+    }
+}
+
+/// What to call a type parameter nobody named — a builtin's, say.
+///
+/// `T0` is the index the IR holds, and reading it back out is reading an
+/// implementation detail. The letters are what the author would have written.
+fn anonymous_param(index: u32) -> String {
+    const LETTERS: [&str; 7] = ["T", "U", "V", "W", "X", "Y", "Z"];
+    match LETTERS.get(index as usize) {
+        Some(letter) => (*letter).to_string(),
+        None => format!("T{index}"),
+    }
 }
 
 fn write_ty(out: &mut String, ty: &Ty, names: &dyn TypeNames) {
@@ -266,9 +304,10 @@ fn write_ty(out: &mut String, ty: &Ty, names: &dyn TypeNames) {
         Ty::Never => out.push_str("Never"),
         Ty::Error => out.push_str("{error}"),
         Ty::Var(_) => out.push('_'),
-        Ty::Param(i) => {
-            let _ = write!(out, "T{i}");
-        }
+        Ty::Param(i) => match names.param_name(*i) {
+            Some(name) => out.push_str(name),
+            None => out.push_str(&anonymous_param(*i)),
+        },
         Ty::Tuple(elems) if elems.is_empty() => out.push_str("()"),
         Ty::Tuple(elems) => {
             out.push('(');

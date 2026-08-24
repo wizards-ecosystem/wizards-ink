@@ -9,7 +9,8 @@ match response {
 }
 ```
 
-Arms are `pattern => expression` (or `pattern => { block }`), separated by newlines or
+Arms are `pattern => expression` (or `pattern => { block }`, which is what a `return`,
+a `break` or a `continue` needs, since those are statements), separated by newlines or
 commas. `match` is an expression; all arm results must share one type (or all be
 statements used for effect).
 

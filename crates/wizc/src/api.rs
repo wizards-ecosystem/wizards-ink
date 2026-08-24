@@ -406,7 +406,7 @@ impl Session {
             (Some((_, ty)), None) | (None, Some((_, ty))) => ty,
             (None, None) => return None,
         };
-        Some(self.show(ty))
+        Some(self.show_at(index, offset, ty))
     }
 
     /// The type this position has to produce.
@@ -601,7 +601,7 @@ impl Session {
                 let params: Vec<Ty> = info.params.iter().map(|p| p.ty.clone()).collect();
                 (
                     SymbolKind::Function,
-                    Some(self.show(&Ty::Fn(params, Box::new(info.ret.clone())))),
+                    Some(self.show_fn(*id, &Ty::Fn(params, Box::new(info.ret.clone())))),
                     self.render_effects(&info.declared_effects),
                 )
             }
@@ -796,7 +796,7 @@ impl Session {
                 let params: Vec<Ty> = info.params.iter().map(|p| p.ty.clone()).collect();
                 return Some(Hover {
                     what: format!("fn {}", info.name),
-                    ty: Some(self.show(&Ty::Fn(params, Box::new(info.ret.clone())))),
+                    ty: Some(self.show_fn(id, &Ty::Fn(params, Box::new(info.ret.clone())))),
                     effects: self.render_effects(&info.declared_effects),
                     docs: info.docs.clone(),
                     span: self.openable(info.module, info.span),
@@ -854,7 +854,7 @@ impl Session {
         let ty = self
             .widening(index, offset)
             .find_map(|expr| tables.expr_tys.get(&expr))
-            .map(|ty| self.show(ty));
+            .map(|ty| self.show_at(index, offset, ty));
         let (what, effects, docs) = match tables.name_res.get(&expr) {
             Some(NameRes::Fn(id)) => {
                 let info = self.checked.world.fn_info(*id);
@@ -1138,6 +1138,28 @@ impl Session {
 
     fn show(&self, ty: &Ty) -> String {
         display(ty, &self.checked.world)
+    }
+
+    /// A type rendered with the parameter names in scope where it was written.
+    fn show_at(&self, index: usize, offset: u32, ty: &Ty) -> String {
+        match self.fn_at(index, offset) {
+            Some(id) => self.show_fn(id, ty),
+            None => self.show(ty),
+        }
+    }
+
+    /// A type rendered with the parameter names of the function it belongs to.
+    ///
+    /// A type parameter is an index in the IR and a name in the source; a
+    /// query that hands back the index is handing back what the IR lost.
+    fn show_fn(&self, id: crate::check::types::FnId, ty: &Ty) -> String {
+        display(
+            ty,
+            &crate::check::types::WithParams {
+                names: &self.checked.world,
+                params: &self.checked.world.fn_info(id).generic_names,
+            },
+        )
     }
 
     fn render_effects(&self, set: &crate::check::effects::EffectSet) -> Vec<String> {

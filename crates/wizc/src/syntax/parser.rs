@@ -195,6 +195,51 @@ impl<'s> Parser<'s> {
         self.close(m, ErrorTree)
     }
 
+    /// `return`, `break` and `continue` are statements, and a match arm takes
+    /// an expression — so the arm needs a block around it. That is a whole
+    /// answer, where "expected an expression" is not one.
+    fn jump_in_expression(&mut self) -> MarkClosed {
+        let word = self.cur_text().to_string();
+        let span = self.cur_span();
+        let end = self.line_end();
+        self.diagnostics.push(
+            Diagnostic::error(
+                "not-an-expression",
+                span,
+                format!("`{word}` is a statement, and this is where an expression goes"),
+            )
+            .with_fixit(
+                "put it in a block",
+                vec![
+                    TextEdit {
+                        span: Span::new(span.start, span.start),
+                        replacement: "{ ".into(),
+                    },
+                    TextEdit {
+                        span: Span::new(end, end),
+                        replacement: " }".into(),
+                    },
+                ],
+                Applicability::MachineApplicable,
+            ),
+        );
+        let m = self.open();
+        while !self.at_eof() && !is_closer(self.nth(0)) {
+            self.advance();
+        }
+        self.close(m, ErrorTree)
+    }
+
+    /// Where the line the parser is on ends, in bytes. Newlines are not
+    /// significant tokens, so this reads the raw stream.
+    fn line_end(&self) -> u32 {
+        let from = self.sig.get(self.pos).copied().unwrap_or(0);
+        self.lexed.tokens[from..]
+            .iter()
+            .find(|token| token.kind == T::Newline)
+            .map_or(self.cur_span().end, |token| token.span.start)
+    }
+
     fn reserved_error(&mut self) -> MarkClosed {
         let text = self.cur_text();
         let span = self.cur_span();
@@ -827,6 +872,7 @@ impl<'s> Parser<'s> {
                 self.close(m, UnaryExpr)
             }
             T::Reserved => self.reserved_error(),
+            T::Return | T::Break | T::Continue => self.jump_in_expression(),
             _ => self.advance_with_error("expected-expression", "expected an expression"),
         }
     }

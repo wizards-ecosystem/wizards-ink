@@ -97,8 +97,9 @@ fn combine(first: String, second: String) -> Result<Int, String> uses io {
 ```
 
 The implicit call is a call: its effects join the caller's, so `uses` still tells the
-whole truth. A `close` may not abandon its own argument to itself
-(`resource-close-escape`) — it has to consume it on every path.
+whole truth. A `close` may not abandon its own argument to itself: returning without
+consuming it is `resource-close-escape`, and falling off the end without consuming it is
+`resource-not-consumed`, like any other scope. It has to consume it on every path.
 
 ## Where a resource may live
 

@@ -203,6 +203,8 @@ struct Checker<'a> {
     holes: Vec<HoleCheck>,
     stmt_results: Vec<(Span, Ty)>,
     map_keys: Vec<(Span, Ty)>,
+    /// Resource-nesting shapes already reported in this body.
+    nested_resources: HashSet<String>,
     const_mode: bool,
     allow_fn_param: bool,
     /// How many `scope` blocks enclose what is being checked — a `spawn`
@@ -243,6 +245,7 @@ impl<'a> Checker<'a> {
             holes: Vec::new(),
             stmt_results: Vec::new(),
             map_keys: Vec::new(),
+            nested_resources: HashSet::new(),
             scope_depth: 0,
             const_mode: false,
             allow_fn_param: false,
@@ -265,7 +268,15 @@ impl<'a> Checker<'a> {
     }
 
     fn show(&self, ty: &Ty) -> String {
-        display(&self.u.resolve(ty), self.world)
+        // The body being checked is the one whose type parameters these are,
+        // so they are shown by the names the author wrote.
+        display(
+            &self.u.resolve(ty),
+            &crate::check::types::WithParams {
+                names: self.world,
+                params: &self.generic_names,
+            },
+        )
     }
 
     /// A unit-returning body treats a non-unit final value as an unused
@@ -812,11 +823,17 @@ impl<'a> Checker<'a> {
                 if let Some(exp) = expected {
                     let _ = self.u.unify(&ty, exp);
                 }
+                let written = !entries.is_empty();
                 for (k, v) in entries {
                     self.infer_expr(k, Some(&key));
                     self.infer_expr(v, Some(&value));
                 }
-                self.map_keys.push((span, key));
+                // An empty literal writes no key: its type comes entirely from
+                // what was expected of it, and that was checked where it was
+                // written. One mistake, one error.
+                if written {
+                    self.map_keys.push((span, key));
+                }
                 ty
             }
             ExprKind::Tuple(elems) => {
@@ -2148,7 +2165,18 @@ impl<'a> Checker<'a> {
             Lt | Le | Gt | Ge => {
                 let lhs_ty = self.infer_expr(lhs, None);
                 self.infer_expr(rhs, Some(&lhs_ty));
-                self.require(&lhs_ty, Trait::Ord, span, "`<` needs a total order");
+                let written = match op {
+                    Lt => "<",
+                    Le => "<=",
+                    Gt => ">",
+                    _ => ">=",
+                };
+                self.require(
+                    &lhs_ty,
+                    Trait::Ord,
+                    span,
+                    format!("`{written}` needs a total order"),
+                );
                 Ty::Bool
             }
             And | Or => {
@@ -3243,13 +3271,18 @@ impl<'a> Checker<'a> {
             }
             let culprit = traits::blame(self.world, &ty, check.wanted, &self.param_bounds)
                 .unwrap_or(ty.clone());
-            let shown = display(&ty, self.world);
-            let blamed = display(&culprit, self.world);
+            let shown = self.show(&ty);
+            let blamed = self.show(&culprit);
             let detail = match culprit {
-                Ty::Param(_) => format!(
-                    "`{blamed}` is a type parameter without a `{}` bound",
-                    check.wanted.name()
-                ),
+                Ty::Param(_) => {
+                    let wanted = check.wanted.name();
+                    let article = if wanted.starts_with(['A', 'E', 'I', 'O', 'U']) {
+                        "an"
+                    } else {
+                        "a"
+                    };
+                    format!("`{blamed}` is a type parameter without {article} `{wanted}` bound")
+                }
                 Ty::Float if check.wanted == Trait::Hash => {
                     "`Float` equality is IEEE, so a `Float` can never be a map key".to_string()
                 }
@@ -3423,15 +3456,23 @@ impl<'a> Checker<'a> {
                 let bare = self.world.resource_of(&ty);
                 self.tables.resource_pats.insert(pat, bare);
             }
-            if self.world.illegal_resource(&ty) {
-                let span = self.ast.pat(pat).span;
-                self.resource_nesting(&ty, span);
-            }
+            // A pattern's type is its initializer's type, and the expression
+            // sweep above already reported that — on the literal that puts the
+            // resource somewhere it cannot go, which is where the mistake is
+            // written. Reporting the binding's name too is the same mistake
+            // twice. A pattern with no expression behind it is a parameter,
+            // and those are checked against their written types.
         }
     }
 
     fn resource_nesting(&mut self, ty: &Ty, span: Span) {
         let shown = display(ty, self.world);
+        // Every later mention of the same shape is the first one's shadow: the
+        // binding that could not be made is read, passed on, printed. One
+        // mistake, one error.
+        if !self.nested_resources.insert(shown.clone()) {
+            return;
+        }
         self.error(
             "resource-inside",
             span,

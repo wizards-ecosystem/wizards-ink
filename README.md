@@ -102,9 +102,9 @@ complete.
   frontends over one dispatch table, so none can answer a question the others cannot. Ask
   for diagnostics with fix-its, the type at a position, what is in scope, where a name was
   written, or what a function here may do. `wzi explain <code>` is the long-form answer for
-  a diagnostic, `wzi check --format sarif` feeds CI, `wzi doc` renders `///` documentation
-  (which the LSP also shows on hover), and `wzi repl` is a session that is just a program
-  that keeps growing.
+  a diagnostic, `wzi check --format sarif` feeds CI, `wzi doc` renders a program's `pub`
+  `///` documentation (which the LSP also shows on hover), and `wzi repl` is a session
+  that is just a program that keeps growing.
 - **`???` is a typed hole**, which arrived early because the queries are what make it worth
   having. It checks as the type that belongs there, warns rather than errors, never
   cascades, and traps with that type if a running program reaches it. Ask `fits` and the
@@ -131,7 +131,8 @@ complete.
 losslessly, checks clean, runs against golden output, passes its test blocks, is already in
 canonical format, and carries an effect clause `wzi fix` would not rewrite. Formatting is
 idempotent and never changes a program's syntax tree. The two backends are held to
-byte-identical output, panic text and stack traces included.
+byte-identical output, panic text and stack traces included — except where the
+tree-walker refuses outright, which is structured concurrency, and says so.
 
 **Next.** The rest of the memory engine — RC insertion and elision in WIR-M, drop-guided
 reuse — and the benchmark comparison v0.2's exit gate measures.
@@ -159,7 +160,7 @@ cargo run -p wzi -- explain missing-effect
 cargo run -p wzi -- capabilities examples/v0.1/12-word-count.wzi
 cargo run -p wzi -- run examples/v0.2/03-concurrency.wzi
 cargo run -p wzi -- run examples/v0.2/04-resources.wzi
-cargo run -p wzi -- doc examples/v0.2/01-traits.wzi -o traits.html
+cargo run -p wzi -- doc --private examples/v0.2/01-traits.wzi -o traits.html
 cargo run -p wzi -- explain-memory examples/v0.1/12-word-count.wzi
 cargo run -p wzi -- repl
 ```

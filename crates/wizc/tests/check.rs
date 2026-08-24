@@ -540,3 +540,33 @@ fn enum_needs_variant_construction() {
         "enum Shape {\n    Circle(Float)\n    Empty\n}\nfn f() {\n    let a = Shape.Circle(1.0)\n    let b = Shape.Empty\n    let _ = a\n    let _ = b\n}\n",
     );
 }
+
+#[test]
+fn a_statement_where_an_expression_goes_says_which_and_offers_the_block() {
+    // `Some(n) => return Ok(n)` is what the project's own sketches write, and
+    // `return` is a statement, so the arm needs a block. "expected an
+    // expression" is not an answer; naming the keyword and offering the
+    // braces is.
+    for word in ["return Ok(n)", "break", "continue"] {
+        let source = format!(
+            "fn take(o: Option<Int>) -> Result<Int, String> {{\n    for i in 0..1 {{\n        match o {{\n            Some(n) => {word}\n            None => {{ }}\n        }}\n    }}\n    Err(\"none\")\n}}\n"
+        );
+        let parsed = parser::parse(&source, &lexer::lex(&source));
+        let first = parsed
+            .diagnostics
+            .first()
+            .unwrap_or_else(|| panic!("{word}: parsed clean"));
+        assert_eq!(first.code, "not-an-expression", "{word}");
+        assert!(
+            first
+                .message
+                .contains(word.split(' ').next().unwrap_or(word))
+        );
+        let fixit = first.fixits.first().expect("a way out");
+        assert_eq!(fixit.edits.len(), 2, "{word}: braces come in pairs");
+        assert_eq!(
+            fixit.applicability,
+            wizc::diagnostics::Applicability::MachineApplicable
+        );
+    }
+}

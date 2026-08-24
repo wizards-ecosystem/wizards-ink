@@ -164,7 +164,10 @@ pub fn render(session: &Session, private: bool) -> String {
     page.push_str("</ul></nav><main>");
 
     if modules.is_empty() {
-        page.push_str("<p class=\"empty\">Nothing public to document yet.</p>");
+        page.push_str(
+            "<p class=\"empty\">Nothing public to document yet — <code>--private</code> \
+             renders what a module keeps to itself as well.</p>",
+        );
     }
     for module in &modules {
         page.push_str(&format!(
