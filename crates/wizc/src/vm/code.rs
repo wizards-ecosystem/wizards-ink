@@ -126,6 +126,10 @@ pub enum Op {
     ReadPlace(Reg, Reg, u32),
     /// Root, path, value — rewrites the binding through the path.
     WritePath(Root, u32, Reg),
+    /// Root, path — walks a place for its trap alone. A place is checked
+    /// where it is written and taken from only once the call is ready to run,
+    /// so nothing can run in between and read the hole.
+    CheckPlace(Root, u32),
     /// `dst`, root, path — the same walk, but it *moves* the value out and
     /// leaves a hole the writeback fills. `f(&x)` is ownership threading
     /// (`x = f(x_owned)`), so what the callee gets is uniquely held and

@@ -938,6 +938,11 @@ impl<'a> Compiler<'a> {
         };
         let mut writebacks = Vec::new();
         let mut filled: Vec<bool> = vec![false; res.args.len()];
+        // A place is *checked* where it is written and *taken* only once every
+        // argument has been evaluated. The hole a take leaves must not exist
+        // while anything else can run: a later argument could read the root,
+        // or leave the call expression entirely on a failing `try`.
+        let mut takes: Vec<(Reg, Root, u32, Span)> = Vec::new();
 
         // Receiver first, leftmost in source; `?.` short-circuits here.
         let mut receiver_reg = Option::None;
@@ -949,7 +954,8 @@ impl<'a> Compiler<'a> {
                 let at = self.ast(module).expr(base).span;
                 let (root, path) = self.place_of(base);
                 let (slot, param) = seat.expect("an inout receiver is a parameter");
-                self.emit(Op::TakePlace(slot, root, path), at);
+                self.emit(Op::CheckPlace(root, path), at);
+                takes.push((slot, root, path, at));
                 filled[param as usize] = true;
                 writebacks.push(Writeback {
                     param,
@@ -979,7 +985,8 @@ impl<'a> Compiler<'a> {
                 let index = index as u32;
                 let (slot, param) = slot_of(&|s| matches!(s, ArgSource::Given(i) if *i == index))
                     .expect("a `&` argument is a parameter");
-                self.emit(Op::TakePlace(slot, root, path), at);
+                self.emit(Op::CheckPlace(root, path), at);
+                takes.push((slot, root, path, at));
                 filled[param as usize] = true;
                 writebacks.push(Writeback {
                     param,
@@ -1014,6 +1021,10 @@ impl<'a> Compiler<'a> {
                     self.emit(Op::CallDefault(slot, body), span);
                 }
             }
+        }
+
+        for (slot, root, path, at) in takes {
+            self.emit(Op::TakePlace(slot, root, path), at);
         }
 
         let callee = match res.target {

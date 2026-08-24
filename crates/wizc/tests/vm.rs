@@ -536,3 +536,56 @@ fn accumulation_is_linear() {
     );
     assert_eq!(out, "6000 6000\n");
 }
+
+#[test]
+fn a_place_is_taken_only_when_nothing_else_can_run() {
+    // An adversarial audit of ownership threading found the hole observable
+    // three ways, all of them the same window: the value left its place while
+    // later arguments were still being evaluated. A place is now checked where
+    // it is written and taken only once the call is ready, so the window is
+    // not there to observe.
+
+    // A later `&` argument's own place expression reads the earlier root.
+    assert_eq!(
+        agree(
+            "a sibling place expression",
+            "fn two(a: inout List<Int>, b: inout List<Int>) {\n    a.push(1)\n    b.push(2)\n}\n\
+             fn main() uses io {\n    var xs = [1, 2, 3]\n    var ys = [[9], [8], [7]]\n    two(&xs, &ys[xs.len() - 3])\n    print(\"{xs} {ys}\")\n}\n",
+        ),
+        "[1, 2, 3, 1] [[9, 2], [8], [7]]\n"
+    );
+
+    // A failing `try` in a later argument leaves the call without returning.
+    assert_eq!(
+        agree(
+            "a try in a sibling argument",
+            "fn maybe(b: Bool) -> Result<Int, String> {\n    if b { Ok(1) } else { Err(\"nope\") }\n}\n\
+             fn add(xs: inout List<Int>, n: Int) {\n    xs.push(n)\n}\n\
+             fn bump(n: inout Int, by: Int) {\n    n += by\n}\n\
+             struct Box {\n    items: List<Int>\n}\n\
+             fn main() uses io {\n\
+             \x20   var m = [\"a\": [1]]\n    var s = Box(items: [7])\n    var n = 5\n    var rows = [[1], [2]]\n\
+             \x20   let r1 = [false].map(fn(b) -> Result<Int, String> {\n        add(&m[\"a\"], try maybe(b))\n        Ok(0)\n    })\n\
+             \x20   let r2 = [false].map(fn(b) -> Result<Int, String> {\n        add(&s.items, try maybe(b))\n        Ok(0)\n    })\n\
+             \x20   let r3 = [false].map(fn(b) -> Result<Int, String> {\n        bump(&n, try maybe(b))\n        Ok(0)\n    })\n\
+             \x20   let r4 = [false].map(fn(b) -> Result<Int, String> {\n        add(&rows[1], try maybe(b))\n        Ok(0)\n    })\n\
+             \x20   print(\"{m} {s} {n} {rows}\")\n    print(\"{r1}{r2}{r3}{r4}\")\n}\n",
+        ),
+        "[\"a\": [1]] Box(items: [7]) 5 [[1], [2]]\n\
+         [Err(\"nope\")][Err(\"nope\")][Err(\"nope\")][Err(\"nope\")]\n"
+    );
+
+    // And a resource is still a resource on the way out.
+    assert_eq!(
+        agree(
+            "a resource across a failing sibling",
+            "import std.io\n\
+             resource Handle {\n    id: Int\n    log: List<Int>\n}\n\
+             fn close(h: Handle) uses io {\n    match h {\n        Handle(id: id, log: log) => print(\"closed {id} with {log}\")\n    }\n}\n\
+             fn maybe(b: Bool) -> Result<Int, String> {\n    if b { Ok(1) } else { Err(\"nope\") }\n}\n\
+             fn note(h: inout Handle, n: Int) {\n    h.log.push(n)\n}\n\
+             fn main() uses io {\n    var h = Handle(id: 7, log: [])\n    let r = [false].map(fn(b) -> Result<Int, String> {\n        note(&h, try maybe(b))\n        Ok(0)\n    })\n    print(\"r = {r}\")\n    close(h)\n}\n",
+        ),
+        "r = [Err(\"nope\")]\nclosed 7 with []\n"
+    );
+}

@@ -667,6 +667,10 @@ impl<'a> Vm<'a> {
                 let value = self.project(value, path, base, Site { module, span }, true)?;
                 self.set_reg(base, dst, value);
             }
+            Op::CheckPlace(root, path) => {
+                let value = self.read_root(index, root);
+                self.project(value, path, base, Site { module, span }, true)?;
+            }
             Op::TakePlace(dst, root, path) => {
                 let mut target = self.take_root(index, root);
                 let projs = self.program.paths[path as usize].clone();
