@@ -197,6 +197,36 @@ fn exclusivity_enforced() {
     );
 }
 
+#[test]
+fn exclusivity_is_about_storage_not_about_names() {
+    // "No other access to *overlapping storage*" (spec 02). A disjoint field
+    // is not overlapping storage, so reading one while the other is inout is
+    // allowed — it used to be rejected for sharing a name.
+    assert_clean(
+        "struct P {\n    x: Int\n    y: Int\n}\nfn bump(n: inout Int, by: Int) {\n    n += by\n}\n\
+         fn f() {\n    var p = P(x: 1, y: 2)\n    bump(&p.x, p.y)\n    let _ = p\n}\n",
+    );
+    // A place's own path is evaluated before the call takes anything, so it
+    // is not a read of what the call is about to take.
+    assert_clean(
+        "fn bump(n: inout Int, by: Int) {\n    n += by\n}\n\
+         fn f() {\n    var xs = [1, 2]\n    bump(&xs[xs.len() - 1], 10)\n    let _ = xs\n}\n",
+    );
+    // Another argument's path is a read, and it used to slip through because
+    // only non-`&` arguments were checked.
+    assert_code(
+        "fn two(a: inout List<Int>, b: inout List<Int>) {\n    a.push(1)\n    b.push(2)\n}\n\
+         fn f() {\n    var xs = [1, 2, 3]\n    var ys = [[9], [8]]\n    two(&xs, &ys[xs.len() - 3])\n}\n",
+        "exclusivity",
+    );
+    // Reading the whole thing overlaps every path into it.
+    assert_code(
+        "struct P {\n    x: Int\n    y: Int\n}\nfn take(n: inout Int, p: P) {\n    n += p.y\n}\n\
+         fn f() {\n    var p = P(x: 1, y: 2)\n    take(&p.x, p)\n}\n",
+        "exclusivity",
+    );
+}
+
 // ---- structs and enums ----
 
 #[test]

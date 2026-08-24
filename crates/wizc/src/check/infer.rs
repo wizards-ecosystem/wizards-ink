@@ -3085,31 +3085,7 @@ impl<'a> Checker<'a> {
     // ---- exclusivity ----
 
     fn check_exclusivity(&mut self, args: &[ast::Arg], receiver: Option<ExprId>, span: Span) {
-        #[derive(PartialEq, Clone)]
-        enum Seg {
-            Field(String),
-            Index,
-        }
-        let path_of = |checker: &Checker, mut expr: ExprId| -> Option<(String, Vec<Seg>)> {
-            let mut segs = Vec::new();
-            loop {
-                match &checker.ast.expr(expr).kind {
-                    ExprKind::Name(name) => {
-                        segs.reverse();
-                        return Some((name.clone(), segs));
-                    }
-                    ExprKind::Field { base, name, .. } => {
-                        segs.push(Seg::Field(name.text.clone()));
-                        expr = *base;
-                    }
-                    ExprKind::Index { base, .. } => {
-                        segs.push(Seg::Index);
-                        expr = *base;
-                    }
-                    _ => return None,
-                }
-            }
-        };
+        let path_of = |checker: &Checker, expr: ExprId| access_path(checker.ast, expr);
 
         let mut refs: Vec<(String, Vec<Seg>)> = Vec::new();
         let mut ref_exprs: Vec<ExprId> = Vec::new();
@@ -3133,11 +3109,7 @@ impl<'a> Checker<'a> {
                 if root_a != root_b {
                     continue;
                 }
-                let disjoint = segs_a
-                    .iter()
-                    .zip(segs_b.iter())
-                    .any(|(a, b)| matches!((a, b), (Seg::Field(x), Seg::Field(y)) if x != y));
-                if !disjoint {
+                if !disjoint(segs_a, segs_b) {
                     self.error(
                         "exclusivity",
                         span,
@@ -3150,21 +3122,43 @@ impl<'a> Checker<'a> {
             }
         }
 
-        // A variable passed inout may not be read elsewhere in the same call.
-        let ref_roots: HashSet<&String> = refs.iter().map(|(r, _)| r).collect();
-        if ref_roots.is_empty() {
+        // Storage passed inout may not be read elsewhere in the same call —
+        // including inside another `&` argument's own path, where `&xs, &ys[xs.len()]`
+        // reads `xs` while it is being handed over. A place's *own* path is
+        // not such a read: it is evaluated before the call takes anything.
+        if refs.is_empty() {
             return;
         }
         for arg in args.iter().filter(|a| !a.is_ref) {
-            self.check_no_mention(arg.value, &ref_roots, span);
+            self.check_no_read(arg.value, &refs, None, span);
+        }
+        for (place, held) in ref_exprs.iter().zip(&refs) {
+            self.check_no_read(*place, &refs, Some(held), span);
         }
     }
 
-    fn check_no_mention(&mut self, expr: ExprId, roots: &HashSet<&String>, call_span: Span) {
+    /// Reports every access in `expr` that overlaps something passed inout.
+    ///
+    /// `own` is the place this expression *is*, when it is one: its own path
+    /// is not a read of itself.
+    fn check_no_read(
+        &mut self,
+        expr: ExprId,
+        held: &[(String, Vec<Seg>)],
+        own: Option<&(String, Vec<Seg>)>,
+        call_span: Span,
+    ) {
         let mut hits: Vec<String> = Vec::new();
-        collect_mentions(self.ast, expr, &mut |name| {
-            if roots.contains(&name.to_string()) {
-                hits.push(name.to_string());
+        collect_accesses(self.ast, expr, &mut |root, segs| {
+            if own.is_some_and(|(mine, _)| mine == root) {
+                return;
+            }
+            if held
+                .iter()
+                .any(|(taken, path)| taken == root && !disjoint(path, segs))
+                && !hits.iter().any(|seen| seen == root)
+            {
+                hits.push(root.to_string());
             }
         });
         for name in hits {
@@ -3465,54 +3459,96 @@ impl<'a> Checker<'a> {
     }
 }
 
-fn collect_mentions(ast: &ast::Module, expr: ExprId, f: &mut impl FnMut(&str)) {
+/// One step of an access path. Two paths overlap unless a field says they do not.
+#[derive(PartialEq, Clone, Debug)]
+pub enum Seg {
+    Field(String),
+    Index,
+}
+
+/// Whether two paths into the same root are statically known not to overlap.
+fn disjoint(a: &[Seg], b: &[Seg]) -> bool {
+    a.iter()
+        .zip(b.iter())
+        .any(|(a, b)| matches!((a, b), (Seg::Field(x), Seg::Field(y)) if x != y))
+}
+
+/// The path an expression names, when it names one at all.
+fn access_path(ast: &ast::Module, mut expr: ExprId) -> Option<(String, Vec<Seg>)> {
+    let mut segs = Vec::new();
+    loop {
+        match &ast.expr(expr).kind {
+            ExprKind::Name(name) => {
+                segs.reverse();
+                return Some((name.clone(), segs));
+            }
+            ExprKind::Field { base, name, .. } => {
+                segs.push(Seg::Field(name.text.clone()));
+                expr = *base;
+            }
+            ExprKind::Index { base, .. } => {
+                segs.push(Seg::Index);
+                expr = *base;
+            }
+            _ => return None,
+        }
+    }
+}
+
+fn collect_accesses(ast: &ast::Module, expr: ExprId, f: &mut impl FnMut(&str, &[Seg])) {
     match &ast.expr(expr).kind {
-        ExprKind::Name(name) => f(name),
-        ExprKind::Field { base, .. } => collect_mentions(ast, *base, f),
+        ExprKind::Name(name) => f(name, &[]),
+        ExprKind::Field { base, .. } => match access_path(ast, expr) {
+            Some((root, segs)) => f(&root, &segs),
+            None => collect_accesses(ast, *base, f),
+        },
         ExprKind::MethodCall { base, args, .. } => {
-            collect_mentions(ast, *base, f);
+            collect_accesses(ast, *base, f);
             for arg in args {
-                collect_mentions(ast, arg.value, f);
+                collect_accesses(ast, arg.value, f);
             }
         }
         ExprKind::Call { callee, args } => {
-            collect_mentions(ast, *callee, f);
+            collect_accesses(ast, *callee, f);
             for arg in args {
-                collect_mentions(ast, arg.value, f);
+                collect_accesses(ast, arg.value, f);
             }
         }
         ExprKind::Index { base, index } => {
-            collect_mentions(ast, *base, f);
-            collect_mentions(ast, *index, f);
+            match access_path(ast, expr) {
+                Some((root, segs)) => f(&root, &segs),
+                None => collect_accesses(ast, *base, f),
+            }
+            collect_accesses(ast, *index, f);
         }
         ExprKind::Range { start, end, .. } => {
-            collect_mentions(ast, *start, f);
-            collect_mentions(ast, *end, f);
+            collect_accesses(ast, *start, f);
+            collect_accesses(ast, *end, f);
         }
-        ExprKind::Unary { operand, .. } => collect_mentions(ast, *operand, f),
+        ExprKind::Unary { operand, .. } => collect_accesses(ast, *operand, f),
         ExprKind::Binary { lhs, rhs, .. } => {
-            collect_mentions(ast, *lhs, f);
-            collect_mentions(ast, *rhs, f);
+            collect_accesses(ast, *lhs, f);
+            collect_accesses(ast, *rhs, f);
         }
         ExprKind::Tuple(elems) | ExprKind::List(elems) => {
             for &e in elems {
-                collect_mentions(ast, e, f);
+                collect_accesses(ast, e, f);
             }
         }
         ExprKind::MapLit(entries) => {
             for (k, v) in entries {
-                collect_mentions(ast, *k, f);
-                collect_mentions(ast, *v, f);
+                collect_accesses(ast, *k, f);
+                collect_accesses(ast, *v, f);
             }
         }
         ExprKind::Str(parts) => {
             for part in parts {
                 if let StrPart::Hole { expr, .. } = part {
-                    collect_mentions(ast, *expr, f);
+                    collect_accesses(ast, *expr, f);
                 }
             }
         }
-        ExprKind::Try(inner) => collect_mentions(ast, *inner, f),
+        ExprKind::Try(inner) => collect_accesses(ast, *inner, f),
         _ => {}
     }
 }

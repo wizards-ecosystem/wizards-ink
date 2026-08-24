@@ -547,12 +547,14 @@ fn a_place_is_taken_only_when_nothing_else_can_run() {
     // it is written and taken only once the call is ready, so the window is
     // not there to observe.
 
-    // A later `&` argument's own place expression reads the earlier root.
+    // Two places whose paths are evaluated before either is taken. (Reading
+    // the *other* argument's root is now an exclusivity error, which is what
+    // the spec always said; this is the legal shape of the same program.)
     assert_eq!(
         agree(
             "a sibling place expression",
             "fn two(a: inout List<Int>, b: inout List<Int>) {\n    a.push(1)\n    b.push(2)\n}\n\
-             fn main() uses io {\n    var xs = [1, 2, 3]\n    var ys = [[9], [8], [7]]\n    two(&xs, &ys[xs.len() - 3])\n    print(\"{xs} {ys}\")\n}\n",
+             fn main() uses io {\n    var xs = [1, 2, 3]\n    var ys = [[9], [8], [7]]\n    two(&xs, &ys[ys.len() - 3])\n    print(\"{xs} {ys}\")\n}\n",
         ),
         "[1, 2, 3, 1] [[9, 2], [8], [7]]\n"
     );
