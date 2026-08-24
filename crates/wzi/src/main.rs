@@ -100,6 +100,21 @@ enum Command {
         #[arg(long)]
         private: bool,
     },
+    /// Resolve a merge conflict that is only about `uses` clauses
+    ///
+    /// Install it with:
+    ///   git config merge.wzi.driver "wzi merge %O %A %B %A"
+    ///   echo "*.wzi merge=wzi" >> .gitattributes
+    Merge {
+        /// The common ancestor
+        base: PathBuf,
+        /// This side, and where the result is written unless `out` says otherwise
+        ours: PathBuf,
+        /// The other side
+        theirs: PathBuf,
+        /// Where to write the merged file
+        out: Option<PathBuf>,
+    },
     /// Explain a diagnostic code at length
     Explain {
         /// A diagnostic code, such as `missing-effect`
@@ -147,6 +162,12 @@ fn main() -> ExitCode {
         Command::Fix { file, check } => fix(file.as_deref(), check),
         Command::Effects { file, json } => effects(file.as_deref(), json),
         Command::Doc { file, out, private } => doc(file.as_deref(), out.as_deref(), private),
+        Command::Merge {
+            base,
+            ours,
+            theirs,
+            out,
+        } => merge(&base, &ours, &theirs, out.as_deref()),
         Command::Explain { code, list } => explain(code.as_deref(), list),
         Command::Serve => stdio(serve::run),
         Command::Lsp => stdio(lsp::run),
@@ -211,6 +232,41 @@ fn doc(file: Option<&Path>, out: Option<&Path>, private: bool) -> ExitCode {
         None => {
             print!("{page}");
             ExitCode::SUCCESS
+        }
+    }
+}
+
+fn merge(base: &Path, ours: &Path, theirs: &Path, out: Option<&Path>) -> ExitCode {
+    let read = |path: &Path| match std::fs::read_to_string(path) {
+        Ok(text) => Ok(text),
+        Err(error) => Err(format!("{}: {error}", path.display())),
+    };
+    let sides = read(base).and_then(|base| {
+        read(ours).and_then(|ours| read(theirs).map(|theirs| (base, ours, theirs)))
+    });
+    let (base_text, ours_text, theirs_text) = match sides {
+        Ok(sides) => sides,
+        Err(message) => {
+            eprintln!("error: {message}");
+            return ExitCode::FAILURE;
+        }
+    };
+    match wizc::merge::merge(&base_text, &ours_text, &theirs_text) {
+        wizc::merge::Outcome::Merged(text) => {
+            let target = out.unwrap_or(ours);
+            match std::fs::write(target, text) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!("error: {}: {error}", target.display());
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        // A non-zero exit is how a git merge driver says "leave the conflict
+        // markers to the human".
+        wizc::merge::Outcome::Conflict(why) => {
+            eprintln!("wzi merge: {why}");
+            ExitCode::FAILURE
         }
     }
 }

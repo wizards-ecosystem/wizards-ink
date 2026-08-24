@@ -80,9 +80,12 @@ copy-on-write behind a `Value`/`Heap` abstraction (see
   parameters); `uses` clauses checked in both directions with machine-applicable fixes;
   `effect <path>` declarations, so the compiler hard-codes no effect list; canonical
   sorted-and-rolled-up rendering shared by `wzi fmt` and `wzi fix`; `wzi effects`;
-  `std.time` and `std.random` added with their namespaces. Still open here: the
-  `uses`-line merge driver, and capability-value mocking
-  (`with time = FakeClock(...)`), which needs the v0.3 capability runtime.
+  `std.time` and `std.random` added with their namespaces. The `uses`-line **merge
+  driver** ships too (`wzi merge`): it resolves a conflict only when the two sides differ
+  nowhere but their clauses, and resolves it to the union, so the worst case is a
+  `dead-effect` error with a machine-applicable fix rather than a silent lie. Still open
+  here: capability-value mocking (`with time = FakeClock(...)`), which needs the v0.3
+  capability runtime.
 - **Traits — done** ([ADR-0024](docs/decisions/0024-derived-traits.md),
   [spec/10](docs/spec/10-traits.md)): `Show`, `Eq`, `Ord` and `Hash` derived
   structurally and never written by hand; bounds (`<T: Ord>`, `<K: Hash, V>`,

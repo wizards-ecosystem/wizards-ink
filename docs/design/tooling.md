@@ -60,5 +60,10 @@ fuzzing.
    the fix is to stop erasing it, not to re-derive it heuristically.
 4. `wzi fix` applies only `MachineApplicable` suggestions automatically; a **semantic
    merge driver for `uses` clauses** ships with the toolchain so machine-maintained
-   effect lines never cause manual merge conflicts; CI treats effect-*added* as a
+   effect lines never cause manual merge conflicts (`wzi merge`, **shipped** — install it
+   with `git config merge.wzi.driver "wzi merge %O %A %B %A"` and
+   `*.wzi merge=wzi` in `.gitattributes`; it resolves a conflict **only** when the two
+   sides differ nowhere but their clauses, and resolves it to the **union**, because a
+   clause that is too big is a `dead-effect` error with a machine-applicable fix while
+   one that is too small would be a silent lie); CI treats effect-*added* as a
    human-ack change (like a lockfile) and effect-*removed* as auto-clean.
