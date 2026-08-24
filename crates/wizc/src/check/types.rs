@@ -1,0 +1,340 @@
+use std::fmt::Write as _;
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct StructId(pub u32);
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct EnumId(pub u32);
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct FnId(pub u32);
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct ConstId(pub u32);
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct BuiltinId(pub u32);
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct ModuleId(pub u32);
+
+#[derive(Clone, PartialEq, Debug)]
+pub enum Ty {
+    Int,
+    Float,
+    Bool,
+    Str,
+    /// Diverging expressions (`return`, `panic`, `break`); unifies with everything.
+    Never,
+    /// A type that already produced a diagnostic; unifies silently.
+    Error,
+    Tuple(Vec<Ty>),
+    List(Box<Ty>),
+    Map(Box<Ty>, Box<Ty>),
+    Fn(Vec<Ty>, Box<Ty>),
+    Struct(StructId, Vec<Ty>),
+    Enum(EnumId, Vec<Ty>),
+    Param(u32),
+    Var(u32),
+}
+
+impl Ty {
+    pub fn unit() -> Ty {
+        Ty::Tuple(Vec::new())
+    }
+
+    pub fn is_unit(&self) -> bool {
+        matches!(self, Ty::Tuple(elems) if elems.is_empty())
+    }
+
+    /// Substitutes `Param(i)` with `args[i]` — instantiating a generic signature.
+    pub fn instantiate(&self, args: &[Ty]) -> Ty {
+        match self {
+            Ty::Param(i) => args.get(*i as usize).cloned().unwrap_or(Ty::Error),
+            Ty::Tuple(elems) => Ty::Tuple(elems.iter().map(|t| t.instantiate(args)).collect()),
+            Ty::List(t) => Ty::List(Box::new(t.instantiate(args))),
+            Ty::Map(k, v) => Ty::Map(Box::new(k.instantiate(args)), Box::new(v.instantiate(args))),
+            Ty::Fn(params, ret) => Ty::Fn(
+                params.iter().map(|t| t.instantiate(args)).collect(),
+                Box::new(ret.instantiate(args)),
+            ),
+            Ty::Struct(id, targs) => {
+                Ty::Struct(*id, targs.iter().map(|t| t.instantiate(args)).collect())
+            }
+            Ty::Enum(id, targs) => {
+                Ty::Enum(*id, targs.iter().map(|t| t.instantiate(args)).collect())
+            }
+            _ => self.clone(),
+        }
+    }
+}
+
+/// Unification over inference variables. `Never` and `Error` unify with anything
+/// without binding — divergence and prior errors never cascade.
+#[derive(Default, Debug)]
+pub struct Unifier {
+    bindings: Vec<Option<Ty>>,
+}
+
+impl Unifier {
+    pub fn fresh(&mut self) -> Ty {
+        self.bindings.push(None);
+        Ty::Var(self.bindings.len() as u32 - 1)
+    }
+
+    pub fn fresh_many(&mut self, n: usize) -> Vec<Ty> {
+        (0..n).map(|_| self.fresh()).collect()
+    }
+
+    /// Follows variable bindings one level.
+    pub fn shallow(&self, ty: &Ty) -> Ty {
+        let mut ty = ty.clone();
+        while let Ty::Var(v) = ty {
+            match &self.bindings[v as usize] {
+                Some(bound) => ty = bound.clone(),
+                None => return Ty::Var(v),
+            }
+        }
+        ty
+    }
+
+    /// Fully resolves; unresolved variables become `Error`.
+    pub fn resolve(&self, ty: &Ty) -> Ty {
+        match self.shallow(ty) {
+            Ty::Var(_) => Ty::Error,
+            Ty::Tuple(elems) => Ty::Tuple(elems.iter().map(|t| self.resolve(t)).collect()),
+            Ty::List(t) => Ty::List(Box::new(self.resolve(&t))),
+            Ty::Map(k, v) => Ty::Map(Box::new(self.resolve(&k)), Box::new(self.resolve(&v))),
+            Ty::Fn(params, ret) => Ty::Fn(
+                params.iter().map(|t| self.resolve(t)).collect(),
+                Box::new(self.resolve(&ret)),
+            ),
+            Ty::Struct(id, args) => Ty::Struct(id, args.iter().map(|t| self.resolve(t)).collect()),
+            Ty::Enum(id, args) => Ty::Enum(id, args.iter().map(|t| self.resolve(t)).collect()),
+            other => other,
+        }
+    }
+
+    pub fn is_resolved(&self, ty: &Ty) -> bool {
+        match self.shallow(ty) {
+            Ty::Var(_) => false,
+            Ty::Tuple(elems) => elems.iter().all(|t| self.is_resolved(t)),
+            Ty::List(t) => self.is_resolved(&t),
+            Ty::Map(k, v) => self.is_resolved(&k) && self.is_resolved(&v),
+            Ty::Fn(params, ret) => {
+                params.iter().all(|t| self.is_resolved(t)) && self.is_resolved(&ret)
+            }
+            Ty::Struct(_, args) | Ty::Enum(_, args) => args.iter().all(|t| self.is_resolved(t)),
+            _ => true,
+        }
+    }
+
+    pub fn unify(&mut self, a: &Ty, b: &Ty) -> Result<(), (Ty, Ty)> {
+        let a = self.shallow(a);
+        let b = self.shallow(b);
+        match (&a, &b) {
+            (Ty::Error, _) | (_, Ty::Error) => Ok(()),
+            (Ty::Never, _) | (_, Ty::Never) => Ok(()),
+            (Ty::Var(x), Ty::Var(y)) if x == y => Ok(()),
+            (Ty::Var(x), _) => self.bind(*x, b),
+            (_, Ty::Var(y)) => self.bind(*y, a),
+            (Ty::Int, Ty::Int)
+            | (Ty::Float, Ty::Float)
+            | (Ty::Bool, Ty::Bool)
+            | (Ty::Str, Ty::Str) => Ok(()),
+            (Ty::Param(x), Ty::Param(y)) if x == y => Ok(()),
+            (Ty::Tuple(xs), Ty::Tuple(ys)) if xs.len() == ys.len() => {
+                self.unify_all(xs, ys).map_err(|_| (a.clone(), b.clone()))
+            }
+            (Ty::List(x), Ty::List(y)) => self.unify(x, y).map_err(|_| (a.clone(), b.clone())),
+            (Ty::Map(xk, xv), Ty::Map(yk, yv)) => self
+                .unify(xk, yk)
+                .and_then(|()| self.unify(xv, yv))
+                .map_err(|_| (a.clone(), b.clone())),
+            (Ty::Fn(xp, xr), Ty::Fn(yp, yr)) if xp.len() == yp.len() => self
+                .unify_all(xp, yp)
+                .and_then(|()| self.unify(xr, yr))
+                .map_err(|_| (a.clone(), b.clone())),
+            (Ty::Struct(x, xa), Ty::Struct(y, ya)) if x == y => {
+                self.unify_all(xa, ya).map_err(|_| (a.clone(), b.clone()))
+            }
+            (Ty::Enum(x, xa), Ty::Enum(y, ya)) if x == y => {
+                self.unify_all(xa, ya).map_err(|_| (a.clone(), b.clone()))
+            }
+            _ => Err((a, b)),
+        }
+    }
+
+    fn unify_all(&mut self, xs: &[Ty], ys: &[Ty]) -> Result<(), (Ty, Ty)> {
+        for (x, y) in xs.iter().zip(ys) {
+            self.unify(x, y)?;
+        }
+        Ok(())
+    }
+
+    fn bind(&mut self, var: u32, ty: Ty) -> Result<(), (Ty, Ty)> {
+        if self.occurs(var, &ty) {
+            return Err((Ty::Var(var), ty));
+        }
+        self.bindings[var as usize] = Some(ty);
+        Ok(())
+    }
+
+    fn occurs(&self, var: u32, ty: &Ty) -> bool {
+        match self.shallow(ty) {
+            Ty::Var(v) => v == var,
+            Ty::Tuple(elems) => elems.iter().any(|t| self.occurs(var, t)),
+            Ty::List(t) => self.occurs(var, &t),
+            Ty::Map(k, v) => self.occurs(var, &k) || self.occurs(var, &v),
+            Ty::Fn(params, ret) => {
+                params.iter().any(|t| self.occurs(var, t)) || self.occurs(var, &ret)
+            }
+            Ty::Struct(_, args) | Ty::Enum(_, args) => args.iter().any(|t| self.occurs(var, t)),
+            _ => false,
+        }
+    }
+
+    /// Whether `a` and `b` could unify, without committing any bindings.
+    pub fn probe(&self, a: &Ty, b: &Ty) -> bool {
+        let mut scratch = Unifier {
+            bindings: self.bindings.clone(),
+        };
+        scratch.unify(a, b).is_ok()
+    }
+
+    /// The joined type of two branches: divergence defers to the other side.
+    pub fn join(&self, a: &Ty, b: &Ty) -> Ty {
+        if matches!(self.shallow(a), Ty::Never) {
+            b.clone()
+        } else {
+            a.clone()
+        }
+    }
+}
+
+pub fn display(ty: &Ty, names: &dyn TypeNames) -> String {
+    let mut out = String::new();
+    write_ty(&mut out, ty, names);
+    out
+}
+
+pub trait TypeNames {
+    fn struct_name(&self, id: StructId) -> &str;
+    fn enum_name(&self, id: EnumId) -> &str;
+}
+
+fn write_ty(out: &mut String, ty: &Ty, names: &dyn TypeNames) {
+    match ty {
+        Ty::Int => out.push_str("Int"),
+        Ty::Float => out.push_str("Float"),
+        Ty::Bool => out.push_str("Bool"),
+        Ty::Str => out.push_str("String"),
+        Ty::Never => out.push_str("Never"),
+        Ty::Error => out.push_str("{error}"),
+        Ty::Var(_) => out.push('_'),
+        Ty::Param(i) => {
+            let _ = write!(out, "T{i}");
+        }
+        Ty::Tuple(elems) if elems.is_empty() => out.push_str("()"),
+        Ty::Tuple(elems) => {
+            out.push('(');
+            for (i, t) in elems.iter().enumerate() {
+                if i > 0 {
+                    out.push_str(", ");
+                }
+                write_ty(out, t, names);
+            }
+            out.push(')');
+        }
+        Ty::List(t) => {
+            out.push_str("List<");
+            write_ty(out, t, names);
+            out.push('>');
+        }
+        Ty::Map(k, v) => {
+            out.push_str("Map<");
+            write_ty(out, k, names);
+            out.push_str(", ");
+            write_ty(out, v, names);
+            out.push('>');
+        }
+        Ty::Fn(params, ret) => {
+            out.push_str("fn(");
+            for (i, t) in params.iter().enumerate() {
+                if i > 0 {
+                    out.push_str(", ");
+                }
+                write_ty(out, t, names);
+            }
+            out.push(')');
+            if !ret.is_unit() {
+                out.push_str(" -> ");
+                write_ty(out, ret, names);
+            }
+        }
+        Ty::Struct(id, args) => write_named(out, names.struct_name(*id), args, names),
+        Ty::Enum(id, args) => write_named(out, names.enum_name(*id), args, names),
+    }
+}
+
+fn write_named(out: &mut String, name: &str, args: &[Ty], names: &dyn TypeNames) {
+    out.push_str(name);
+    if !args.is_empty() {
+        out.push('<');
+        for (i, t) in args.iter().enumerate() {
+            if i > 0 {
+                out.push_str(", ");
+            }
+            write_ty(out, t, names);
+        }
+        out.push('>');
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unify_basics() {
+        let mut u = Unifier::default();
+        let v = u.fresh();
+        assert!(u.unify(&v, &Ty::Int).is_ok());
+        assert_eq!(u.shallow(&v), Ty::Int);
+        assert!(u.unify(&v, &Ty::Float).is_err());
+    }
+
+    #[test]
+    fn unify_generic_containers() {
+        let mut u = Unifier::default();
+        let elem = u.fresh();
+        let list = Ty::List(Box::new(elem.clone()));
+        assert!(u.unify(&list, &Ty::List(Box::new(Ty::Str))).is_ok());
+        assert_eq!(u.resolve(&elem), Ty::Str);
+    }
+
+    #[test]
+    fn never_unifies_without_binding() {
+        let mut u = Unifier::default();
+        let v = u.fresh();
+        assert!(u.unify(&v, &Ty::Never).is_ok());
+        assert!(u.unify(&v, &Ty::Int).is_ok());
+        assert_eq!(u.resolve(&v), Ty::Int);
+    }
+
+    #[test]
+    fn occurs_check() {
+        let mut u = Unifier::default();
+        let v = u.fresh();
+        let list = Ty::List(Box::new(v.clone()));
+        assert!(u.unify(&v, &list).is_err());
+    }
+
+    #[test]
+    fn probe_does_not_commit() {
+        let mut u = Unifier::default();
+        let v = u.fresh();
+        assert!(u.probe(&v, &Ty::Int));
+        assert!(u.unify(&v, &Ty::Str).is_ok());
+    }
+}

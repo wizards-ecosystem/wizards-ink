@@ -62,16 +62,21 @@ The full thesis, goals, and evaluation criteria live in [docs/vision.md](docs/vi
 
 ## Status
 
-Wizzy is **pre-0.1**: not yet usable for real programs.
+Wizzy is **pre-0.1** — but Wizzy programs run.
 
 - The v0.1 spec ([docs/spec/](docs/spec/)) and acceptance corpus
   ([examples/v0.1/](examples/v0.1/)) are complete.
-- Implementation phase 0 is done: Cargo workspace on a Salsa query spine, a lossless
-  mode-stack lexer covering the full lexical spec, structured diagnostics with `--json`,
-  and a working `wzi check` (lexical) and `wzi new`. Both example corpora lex clean
-  under test.
-- Next up: phase 1, the resilient parser. See [ROADMAP.md](ROADMAP.md) for the path
-  from v0.1 through self-hosting.
+- Implementation phases 0–2 are done: a lossless mode-stack lexer, a resilient
+  event-based parser (lossless syntax tree + arena AST), name resolution and type
+  inference (generics, closures with escape analysis, UFCS, labeled arguments and
+  defaults, inout exclusivity, match exhaustiveness with witnesses), and a
+  tree-walking interpreter with copy-on-write value semantics, insertion-ordered maps,
+  trapping Int arithmetic, and Wizzy-level stack traces. Programs may import
+  project-local modules and `std.fs` / `std.env` / `std.io`.
+- Tested gates: every `examples/v0.1/` program lexes, parses losslessly, checks clean,
+  runs against golden output, and passes its test blocks.
+- Next up: phase 3, `wzi fmt`. See [ROADMAP.md](ROADMAP.md) for the path from v0.1
+  through self-hosting.
 
 ## Getting started
 
@@ -84,12 +89,14 @@ cargo build
 cargo test
 
 # What works today:
-cargo run -p wzi -- check examples/v0.1/01-hello.wzi
+cargo run -p wzi -- run examples/v0.1/02-fizzbuzz.wzi
+cargo run -p wzi -- test examples/v0.1/13-tests.wzi
+cargo run -p wzi -- check examples/v0.1/07-errors.wzi --json
 cargo run -p wzi -- new my-project
 ```
 
-`wzi run`, `wzi test`, and `wzi fmt` exist as commands but report which phase delivers
-them.
+Inside a project scaffolded by `wzi new`, a bare `wzi test` runs every test block under
+`src/` and `tests/`. `wzi fmt` exists as a command but reports that phase 3 delivers it.
 
 ## Documentation
 
@@ -100,6 +107,7 @@ them.
 | [docs/decisions/](docs/decisions/) | Decision records (ADRs) — every design fork, with rationale |
 | [docs/design/](docs/design/) | Decided architecture beyond v0.1: memory, effects, authority, concurrency, tooling |
 | [docs/research/](docs/research/) | Adversarial research reports stress-testing every pillar, with sources |
+| [docs/considerations.md](docs/considerations.md) | Identified design forks awaiting ADRs |
 | [examples/v0.1/](examples/v0.1/) | Programs the v0.1 interpreter must run |
 | [examples/future/](examples/future/) | Design sketches of post-v0.1 features |
 | [ROADMAP.md](ROADMAP.md) | v0.1 → v0.2 → v0.3 → self-hosting |

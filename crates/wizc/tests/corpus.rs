@@ -58,6 +58,25 @@ fn v01_examples_parse_clean_and_lossless() {
 }
 
 #[test]
+fn v01_examples_check_clean() {
+    let mut failures = Vec::new();
+    for path in corpus("v0.1") {
+        let source = std::fs::read_to_string(&path).expect("readable example");
+        let lexed = lexer::lex(&source);
+        let parsed = parser::parse(&source, &lexed);
+        let lowered = lower::lower(&source, &lexed, &parsed.tree);
+        let name = path.file_stem().unwrap().to_string_lossy().to_string();
+        let checked = wizc::check::check_program(&[(name, &lowered.module)], 0);
+        for tables in &checked.module_tables {
+            for d in &tables.diagnostics {
+                failures.push(format!("{}: [{}] {}", path.display(), d.code, d.message));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
 fn v01_examples_lower_clean() {
     let mut failures = Vec::new();
     for path in corpus("v0.1") {

@@ -1,0 +1,501 @@
+use wizc::syntax::{lexer, parser};
+
+fn check_codes(source: &str) -> Vec<String> {
+    let lexed = lexer::lex(source);
+    assert_eq!(lexed.diagnostics, vec![], "lex errors");
+    let parsed = parser::parse(source, &lexed);
+    assert_eq!(parsed.diagnostics, vec![], "parse errors");
+    let lowered = wizc::lower::lower(source, &lexed, &parsed.tree);
+    assert_eq!(lowered.diagnostics, vec![], "lowering errors");
+    let checked = wizc::check::check_program(&[("main".to_string(), &lowered.module)], 0);
+    checked
+        .module_tables
+        .iter()
+        .flat_map(|t| t.diagnostics.iter().map(|d| d.code.to_string()))
+        .collect()
+}
+
+fn assert_clean(source: &str) {
+    let codes = check_codes(source);
+    assert!(codes.is_empty(), "expected clean, got {codes:?}\n{source}");
+}
+
+fn assert_code(source: &str, code: &str) {
+    let codes = check_codes(source);
+    assert!(
+        codes.iter().any(|c| c == code),
+        "expected [{code}], got {codes:?}\n{source}"
+    );
+}
+
+// ---- bindings and mutation ----
+
+#[test]
+fn let_is_immutable() {
+    assert_code("fn f() {\n    let x = 1\n    x = 2\n}\n", "immutable");
+    assert_code(
+        "struct P {\n    x: Float\n}\nfn f() {\n    let p = P(x: 1.0)\n    p.x = 2.0\n}\n",
+        "immutable",
+    );
+    assert_clean("fn f() {\n    var x = 1\n    x = 2\n    x += 1\n}\n");
+}
+
+#[test]
+fn assigning_unknown_name_suggests() {
+    assert_code(
+        "fn f() {\n    var counter = 0\n    countr = 10\n}\n",
+        "unknown-name",
+    );
+}
+
+#[test]
+fn same_scope_shadowing_rejected() {
+    assert_code(
+        "fn f() {\n    let x = 1\n    let x = 2\n}\n",
+        "duplicate-binding",
+    );
+    assert_clean(
+        "fn f() {\n    let x = 1\n    if true {\n        let x = 2\n        let _ = x\n    }\n    let _ = x\n}\n",
+    );
+}
+
+// ---- numerics and operators ----
+
+#[test]
+fn int_float_never_mix() {
+    assert_code("fn f() {\n    let x = 1 + 2.0\n}\n", "type-mismatch");
+    assert_clean("fn f() {\n    let x = Float(1) + 2.0\n    let _ = x\n}\n");
+}
+
+#[test]
+fn no_string_plus() {
+    assert_code(
+        "fn f(a: String, b: String) -> String {\n    a + b\n}\n",
+        "no-string-plus",
+    );
+}
+
+#[test]
+fn conditions_must_be_bool() {
+    assert_code(
+        "fn f(n: Int) {\n    if n {\n        print(\"x\")\n    }\n}\n",
+        "type-mismatch",
+    );
+    assert_code(
+        "fn f(n: Int) {\n    for n {\n        break\n    }\n}\n",
+        "type-mismatch",
+    );
+}
+
+#[test]
+fn fn_values_are_not_comparable() {
+    assert_code(
+        "fn g(n: Int) -> Int {\n    n\n}\nfn f() {\n    let _ = g == g\n}\n",
+        "not-comparable",
+    );
+}
+
+#[test]
+fn or_else_needs_option() {
+    assert_code("fn f() {\n    let x = 1 ?? 2\n}\n", "type-mismatch");
+    assert_clean("fn f(o: Option<Int>) {\n    let x = o ?? 2\n    let _ = x\n}\n");
+}
+
+// ---- statements ----
+
+#[test]
+fn unused_results_are_errors() {
+    assert_code("fn f(xs: List<Int>) {\n    xs.len()\n}\n", "unused-result");
+    assert_clean("fn f(xs: List<Int>) {\n    let _ = xs.len()\n}\n");
+    assert_clean("fn f() {\n    print(\"effect\")\n}\n");
+}
+
+#[test]
+fn break_outside_loop() {
+    assert_code("fn f() {\n    break\n}\n", "outside-loop");
+}
+
+#[test]
+fn if_as_value_needs_else() {
+    assert_code(
+        "fn f(c: Bool) {\n    let x = if c { 1 }\n}\n",
+        "type-mismatch",
+    );
+    assert_clean("fn f(c: Bool) {\n    let x = if c { 1 } else { 2 }\n    let _ = x\n}\n");
+}
+
+// ---- calls: labels, defaults, inout ----
+
+#[test]
+fn wrong_label_rejected() {
+    assert_code(
+        "fn resize(img: Int, width: Int = 1) -> Int {\n    img + width\n}\nfn f() {\n    let _ = resize(1, wdith: 3)\n}\n",
+        "unknown-label",
+    );
+}
+
+#[test]
+fn defaults_cover_missing_args() {
+    assert_clean(
+        "fn clamp(x: Int, low: Int = 0, high: Int = 100) -> Int {\n    if x < low { low } else if x > high { high } else { x }\n}\nfn f() {\n    let _ = clamp(-5)\n    let _ = clamp(50, high: 10)\n    let _ = clamp(5, 0, 10)\n}\n",
+    );
+    assert_code(
+        "fn two(a: Int, b: Int) -> Int {\n    a + b\n}\nfn f() {\n    let _ = two(1)\n}\n",
+        "missing-arg",
+    );
+}
+
+#[test]
+fn default_must_be_const() {
+    assert_code(
+        "fn now() -> Int {\n    7\n}\nfn f(t: Int = now()) -> Int {\n    t\n}\n",
+        "const-expr",
+    );
+}
+
+#[test]
+fn inout_requires_ref_at_call() {
+    let program = "fn bump(x: inout Int) {\n    x += 1\n}\n";
+    assert_code(
+        &format!("{program}fn f() {{\n    var n = 0\n    bump(n)\n}}\n"),
+        "inout-needs-ref",
+    );
+    assert_code(
+        &format!("{program}fn f() {{\n    let n = 0\n    bump(&n)\n}}\n"),
+        "immutable",
+    );
+    assert_clean(&format!(
+        "{program}fn f() {{\n    var n = 0\n    bump(&n)\n    let _ = n\n}}\n"
+    ));
+}
+
+#[test]
+fn ref_on_plain_param_rejected() {
+    assert_code(
+        "fn g(x: Int) -> Int {\n    x\n}\nfn f() {\n    var n = 0\n    let _ = g(&n)\n}\n",
+        "ref-not-inout",
+    );
+}
+
+#[test]
+fn exclusivity_enforced() {
+    let sw = "fn swap2(a: inout Int, b: inout Int) {\n    let t = a\n    a = b\n    b = t\n}\n";
+    assert_code(
+        &format!("{sw}fn f() {{\n    var x = 1\n    swap2(&x, &x)\n}}\n"),
+        "exclusivity",
+    );
+    assert_clean(&format!(
+        "struct P {{\n    x: Int\n    y: Int\n}}\n{sw}fn f() {{\n    var p = P(x: 1, y: 2)\n    swap2(&p.x, &p.y)\n    let _ = p\n}}\n"
+    ));
+    assert_code(
+        &format!("{sw}fn f() {{\n    var xs = [1, 2]\n    swap2(&xs[0], &xs[1])\n}}\n"),
+        "exclusivity",
+    );
+    assert_code(
+        "fn g(a: inout Int, b: Int) {\n    a += b\n}\nfn f() {\n    var x = 1\n    g(&x, x)\n}\n",
+        "exclusivity",
+    );
+}
+
+// ---- structs and enums ----
+
+#[test]
+fn struct_construction_needs_all_labels() {
+    let s = "struct User {\n    id: Int\n    name: String\n}\n";
+    assert_code(
+        &format!("{s}fn f() {{\n    let _ = User(1, \"a\")\n}}\n"),
+        "labels-required",
+    );
+    assert_code(
+        &format!("{s}fn f() {{\n    let _ = User(id: 1)\n}}\n"),
+        "missing-fields",
+    );
+    assert_code(
+        &format!("{s}fn f() {{\n    let _ = User(id: 1, name: \"a\", age: 3)\n}}\n"),
+        "unknown-field",
+    );
+    assert_clean(&format!(
+        "{s}fn f() {{\n    let _ = User(id: 1, name: \"a\")\n}}\n"
+    ));
+}
+
+#[test]
+fn ctor_is_a_function_value() {
+    assert_clean(
+        "struct Wrap {\n    value: Int\n}\nfn f(xs: List<Int>) -> List<Wrap> {\n    xs.map(Wrap)\n}\n",
+    );
+}
+
+#[test]
+fn generics_infer() {
+    assert_clean(
+        "struct Pair<A, B> {\n    first: A\n    second: B\n}\nfn swap_pair<A, B>(p: Pair<A, B>) -> Pair<B, A> {\n    Pair(first: p.second, second: p.first)\n}\nfn f() {\n    let p = Pair(first: 1, second: \"a\")\n    let q = swap_pair(p)\n    let _ = q.first.len()\n    let _ = q.second + 1\n}\n",
+    );
+}
+
+// ---- match ----
+
+#[test]
+fn non_exhaustive_match_rejected() {
+    assert_code(
+        "enum Shape {\n    Circle(Float)\n    Rect(Float, Float)\n    Empty\n}\nfn f(s: Shape) -> Float {\n    match s {\n        Circle(r) => r\n        Rect(w, h) => w * h\n    }\n}\n",
+        "non-exhaustive",
+    );
+    assert_code(
+        "fn f(b: Bool) -> Int {\n    match b {\n        true => 1\n    }\n}\n",
+        "non-exhaustive",
+    );
+    assert_code(
+        "fn f(n: Int) -> Int {\n    match n {\n        0..=10 => 1\n    }\n}\n",
+        "non-exhaustive",
+    );
+}
+
+#[test]
+fn guards_do_not_count_for_exhaustiveness() {
+    assert_code(
+        "fn f(n: Int) -> Int {\n    match n {\n        x if x < 0 => 0\n        x if x >= 0 => 1\n    }\n}\n",
+        "non-exhaustive",
+    );
+    assert_clean(
+        "fn f(n: Int) -> String {\n    match n {\n        x if x < 0 => \"neg\"\n        0 => \"zero\"\n        _ => \"pos\"\n    }\n}\n",
+    );
+}
+
+#[test]
+fn unreachable_arm_rejected() {
+    assert_code(
+        "fn f(n: Int) -> Int {\n    match n {\n        _ => 0\n        1 => 1\n    }\n}\n",
+        "unreachable-arm",
+    );
+    assert_code(
+        "fn f(o: Option<Int>) -> Int {\n    match o {\n        Some(x) => x\n        None => 0\n        Some(_) => 9\n    }\n}\n",
+        "unreachable-arm",
+    );
+}
+
+#[test]
+fn or_patterns_bind_consistently() {
+    assert_clean(
+        "enum E {\n    A(Int)\n    B(Int)\n    C\n}\nfn f(e: E) -> Int {\n    match e {\n        A(n) | B(n) => n\n        C => 0\n    }\n}\n",
+    );
+    assert_code(
+        "enum E {\n    A(Int)\n    B(Int)\n    C\n}\nfn f(e: E) -> Int {\n    match e {\n        A(n) | B(m) => 0\n        C => 0\n    }\n}\n",
+        "or-pattern-bindings",
+    );
+}
+
+#[test]
+fn struct_patterns_check_fields() {
+    let s = "struct User {\n    id: Int\n    name: String\n    age: Int\n}\n";
+    assert_clean(&format!(
+        "{s}fn f(u: User) -> Int {{\n    match u {{\n        User(name, age, ..) => name.len() + age\n    }}\n}}\n"
+    ));
+    assert_code(
+        &format!(
+            "{s}fn f(u: User) -> Int {{\n    match u {{\n        User(id, name) => id\n    }}\n}}\n"
+        ),
+        "missing-fields",
+    );
+}
+
+// ---- errors and try ----
+
+#[test]
+fn try_needs_result_return() {
+    assert_code(
+        "fn parse(s: String) -> Result<Int, ParseError> {\n    s.parse_int()\n}\nfn f(s: String) -> Int {\n    try parse(s)\n}\n",
+        "try-needs-result",
+    );
+    assert_clean(
+        "fn parse(s: String) -> Result<Int, ParseError> {\n    s.parse_int()\n}\nfn f(s: String) -> Result<Int, ParseError> {\n    let n = try parse(s)\n    Ok(n + 1)\n}\n",
+    );
+}
+
+#[test]
+fn try_operand_must_be_result() {
+    assert_code(
+        "fn f(o: Option<Int>) -> Result<Int, ParseError> {\n    let n = try o\n    Ok(n)\n}\n",
+        "try-operand",
+    );
+}
+
+// ---- UFCS ----
+
+#[test]
+fn ufcs_dot_and_free_form_agree() {
+    assert_clean(
+        "struct Point {\n    x: Float\n    y: Float\n}\nfn scaled(p: Point, k: Float) -> Point {\n    Point(x: p.x * k, y: p.y * k)\n}\nfn f(p: Point) -> Point {\n    let a = p.scaled(2.0)\n    scaled(a, 3.0)\n}\n",
+    );
+}
+
+#[test]
+fn ambiguous_ufcs_rejected() {
+    assert_code(
+        "fn len(s: String) -> Int {\n    99\n}\nfn f(s: String) -> Int {\n    s.len()\n}\n",
+        "ambiguous-call",
+    );
+}
+
+#[test]
+fn inout_first_param_dot_callable() {
+    assert_clean("fn f() {\n    var xs = [1, 2]\n    xs.push(3)\n    let _ = xs.len()\n}\n");
+    assert_code(
+        "fn f() {\n    let xs = [1, 2]\n    xs.push(3)\n}\n",
+        "immutable",
+    );
+}
+
+// ---- optional chaining ----
+
+#[test]
+fn optional_chaining_flattens() {
+    let s = "struct User {\n    name: String\n    nickname: Option<String>\n}\n";
+    assert_clean(&format!(
+        "{s}fn f(u: Option<User>) -> String {{\n    u?.nickname ?? \"anon\"\n}}\n"
+    ));
+    assert_clean(&format!(
+        "{s}fn f(u: Option<User>) -> Int {{\n    u?.name?.len() ?? 0\n}}\n"
+    ));
+    assert_code(
+        "fn f(n: Int) -> Int {\n    n?.abs() ?? 0\n}\n",
+        "type-mismatch",
+    );
+}
+
+// ---- closures ----
+
+#[test]
+fn closure_params_infer_from_context() {
+    assert_clean("fn f(xs: List<Int>) -> List<Int> {\n    xs.filter(fn(n) { n % 2 == 0 })\n}\n");
+    assert_clean("fn f(xs: List<Int>) -> List<String> {\n    xs.map(fn(n) { \"{n}\" })\n}\n");
+}
+
+#[test]
+fn nonescaping_closures_may_mutate_captures() {
+    assert_clean(
+        "fn f(xs: List<Int>) -> Int {\n    var total = 0\n    let _ = xs.map(fn(n) {\n        total += n\n        n\n    })\n    total\n}\n",
+    );
+}
+
+#[test]
+fn escaping_closures_cannot_mutate_captures() {
+    assert_code(
+        "fn f() -> fn() -> Int {\n    var count = 0\n    fn() {\n        count += 1\n        count\n    }\n}\n",
+        "immutable",
+    );
+}
+
+#[test]
+fn fn_params_do_not_escape() {
+    assert_code(
+        "fn keep(cb: fn(Int) -> Int) -> fn(Int) -> Int {\n    cb\n}\n",
+        "escaping-fn-param",
+    );
+    assert_clean(
+        "fn apply_twice(f: fn(Int) -> Int, x: Int) -> Int {\n    f(f(x))\n}\nfn double(n: Int) -> Int {\n    n * 2\n}\nfn g() -> Int {\n    apply_twice(double, 5)\n}\n",
+    );
+}
+
+// ---- collections ----
+
+#[test]
+fn map_keys_restricted() {
+    assert_code(
+        "fn f() {\n    var m: Map<Float, Int> = [:]\n    let _ = m.len()\n}\n",
+        "map-key-type",
+    );
+}
+
+#[test]
+fn empty_literals_need_context() {
+    assert_code(
+        "fn f() {\n    let xs = []\n    let _ = xs\n}\n",
+        "cannot-infer",
+    );
+    assert_clean("fn f() {\n    let xs: List<Int> = []\n    let _ = xs\n}\n");
+}
+
+#[test]
+fn strings_not_position_indexable() {
+    assert_code(
+        "fn f(s: String) -> String {\n    s[0]\n}\n",
+        "no-string-index",
+    );
+}
+
+// ---- consts ----
+
+#[test]
+fn const_cycle_rejected() {
+    assert_code("let A = B + 1\nlet B = A + 1\n", "const-cycle");
+}
+
+#[test]
+fn const_must_be_compile_time() {
+    assert_code("fn now() -> Int {\n    7\n}\nlet T = now()\n", "const-expr");
+    assert_clean(
+        "struct Point {\n    x: Float\n    y: Float\n}\nlet ORIGIN = Point(x: 0.0, y: 0.0)\nlet MAX_RETRIES = 3\nlet GREETING = \"hello {MAX_RETRIES}\"\nfn f() {\n    let _ = ORIGIN.x\n    let _ = MAX_RETRIES\n    print(GREETING)\n}\n",
+    );
+}
+
+// ---- modules ----
+
+#[test]
+fn std_imports_resolve() {
+    assert_clean(
+        "import std.fs\nimport std.env\n\nfn f() -> Result<String, fs.Error> uses fs.read {\n    let args = env.args()\n    let _ = args.len()\n    fs.read_text(\"x.txt\")\n}\n",
+    );
+    assert_code("import std.net\n", "unknown-module");
+}
+
+#[test]
+fn project_modules_respect_pub() {
+    let geometry = "pub struct Point {\n    x: Float\n    y: Float\n}\n\npub fn area(w: Float, h: Float) -> Float {\n    w * h\n}\n\nfn helper() -> Int {\n    1\n}\n";
+    let main = "import geometry\n\nfn f() -> Float {\n    let p = geometry.Point(x: 1.0, y: 2.0)\n    let _ = p\n    geometry.area(3.0, 4.0)\n}\n";
+    let check = |main_src: &str| -> Vec<String> {
+        let build = |src: &str| {
+            let lexed = lexer::lex(src);
+            let parsed = parser::parse(src, &lexed);
+            wizc::lower::lower(src, &lexed, &parsed.tree).module
+        };
+        let geo_module = build(geometry);
+        let main_module = build(main_src);
+        let checked = wizc::check::check_program(
+            &[
+                ("geometry".to_string(), &geo_module),
+                ("main".to_string(), &main_module),
+            ],
+            1,
+        );
+        checked
+            .module_tables
+            .iter()
+            .flat_map(|t| t.diagnostics.iter().map(|d| d.code.to_string()))
+            .collect()
+    };
+    assert_eq!(check(main), Vec::<String>::new());
+    let private = "import geometry\n\nfn f() -> Int {\n    geometry.helper()\n}\n";
+    assert!(check(private).contains(&"private-item".to_string()));
+}
+
+#[test]
+fn main_signature_validated() {
+    assert_code(
+        "fn main(x: Int) uses io {\n    print(\"{x}\")\n}\n",
+        "main-signature",
+    );
+}
+
+// ---- structs: Point.x style misuse ----
+
+#[test]
+fn enum_needs_variant_construction() {
+    assert_code(
+        "enum Shape {\n    Empty\n}\nfn f() {\n    let s = Shape\n    let _ = s\n}\n",
+        "type-as-value",
+    );
+    assert_clean(
+        "enum Shape {\n    Circle(Float)\n    Empty\n}\nfn f() {\n    let a = Shape.Circle(1.0)\n    let b = Shape.Empty\n    let _ = a\n    let _ = b\n}\n",
+    );
+}

@@ -19,10 +19,16 @@ on the corpus:
   spine, lossless mode-stack lexer (full lexical spec incl. interpolation, format specs,
   reserved-token fix-its), structured diagnostics + `--json`, `wzi check` (lexical),
   `wzi new`. Gate held: both example corpora lex clean under test.
-- **Phase 1**: resilient recursive-descent + Pratt parser → lossless CST + AST arenas;
-  `wzi check` reports parse diagnostics; corpus parses clean.
-- **Phase 2**: name resolution + type checking + the tree-walking interpreter;
-  `wzi run` and `wzi test`; every v0.1 example runs.
+- **Phase 1 — done**: resilient event-based recursive-descent + Pratt parser (newline
+  significance, leading-dot continuation, whitespace-sensitive prefix ops) → lossless
+  syntax tree + arena AST; `wzi check` reports syntax diagnostics. Gate held: every
+  v0.1 example parses clean and the tree reconstructs its source byte-for-byte.
+- **Phase 2 — done**: name resolution + type inference (generics, closures with escape
+  analysis, UFCS, labels/defaults, inout exclusivity), match exhaustiveness with
+  witnesses, and the tree-walking interpreter (COW values, insertion-ordered maps,
+  trapping Int arithmetic, Wizzy stack traces); project-local + `std.*` modules;
+  `wzi run` and `wzi test`. Gate held: every v0.1 example runs against golden output
+  and every corpus test block passes.
 - **Phase 3**: `wzi fmt` (canonical style, idempotent on the corpus).
 
 Language surface in v0.1:

@@ -1,0 +1,1154 @@
+use std::collections::HashMap;
+
+use crate::ast;
+use crate::check::types::*;
+use crate::diagnostics::Diagnostic;
+use crate::span::Span;
+
+#[derive(Debug)]
+pub struct World {
+    pub modules: Vec<ModuleInfo>,
+    pub structs: Vec<StructInfo>,
+    pub enums: Vec<EnumInfo>,
+    pub fns: Vec<FnInfo>,
+    pub consts: Vec<ConstInfo>,
+    pub tests: Vec<TestInfo>,
+    pub builtins: Vec<BuiltinSig>,
+    pub prelude_values: HashMap<&'static str, ValueDef>,
+    pub option: EnumId,
+    pub result: EnumId,
+    pub parse_error: EnumId,
+    pub fs_error: EnumId,
+}
+
+#[derive(Debug)]
+pub struct ModuleInfo {
+    pub name: String,
+    pub types: HashMap<String, TypeDef>,
+    pub values: HashMap<String, ValueDef>,
+    pub imports: HashMap<String, ModuleId>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum TypeDef {
+    Struct(StructId),
+    Enum(EnumId),
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum ValueDef {
+    Fn(FnId),
+    Const(ConstId),
+    Builtins(Vec<BuiltinId>),
+    Variant(EnumId, u32),
+}
+
+#[derive(Debug)]
+pub struct StructInfo {
+    pub module: ModuleId,
+    pub name: String,
+    pub generics: u32,
+    pub fields: Vec<(String, Ty)>,
+    pub is_pub: bool,
+    pub span: Span,
+}
+
+#[derive(Debug)]
+pub struct EnumInfo {
+    pub module: ModuleId,
+    pub name: String,
+    pub generics: u32,
+    pub variants: Vec<(String, Vec<Ty>)>,
+    pub is_pub: bool,
+    pub span: Span,
+}
+
+impl EnumInfo {
+    pub fn variant(&self, name: &str) -> Option<u32> {
+        self.variants
+            .iter()
+            .position(|(v, _)| v == name)
+            .map(|i| i as u32)
+    }
+}
+
+#[derive(Debug)]
+pub struct FnInfo {
+    pub module: ModuleId,
+    pub name: String,
+    pub generics: u32,
+    pub params: Vec<ParamSig>,
+    pub ret: Ty,
+    pub body: ast::ExprId,
+    pub is_pub: bool,
+    pub span: Span,
+}
+
+#[derive(Debug)]
+pub struct ParamSig {
+    pub name: String,
+    pub inout: bool,
+    pub ty: Ty,
+    pub default: Option<ast::ExprId>,
+}
+
+#[derive(Debug)]
+pub struct ConstInfo {
+    pub module: ModuleId,
+    pub name: String,
+    pub annotation: Option<Ty>,
+    pub value: ast::ExprId,
+    pub is_pub: bool,
+    pub span: Span,
+}
+
+#[derive(Debug)]
+pub struct TestInfo {
+    pub module: ModuleId,
+    pub name: String,
+    pub body: ast::ExprId,
+    pub span: Span,
+}
+
+#[derive(Debug)]
+pub struct BuiltinSig {
+    pub name: &'static str,
+    pub generics: u32,
+    pub params: Vec<Ty>,
+    pub ret: Ty,
+    pub first_inout: bool,
+    pub kind: Builtin,
+}
+
+/// Interpreter dispatch tag — one per builtin implementation.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Builtin {
+    Print,
+    Panic,
+    Sqrt,
+    AbsInt,
+    AbsFloat,
+    MinInt,
+    MinFloat,
+    MaxInt,
+    MaxFloat,
+    FloatOf,
+    IntOf,
+    ListPush,
+    ListPop,
+    ListLen,
+    ListContains,
+    ListMap,
+    ListFilter,
+    ListSwap,
+    ListGet,
+    ListJoin,
+    MapLen,
+    MapContainsKey,
+    MapRemove,
+    MapKeys,
+    MapValues,
+    StrLen,
+    StrChars,
+    StrLines,
+    StrSplit,
+    StrTrim,
+    StrContains,
+    StrStartsWith,
+    StrEndsWith,
+    StrReplace,
+    StrToUpper,
+    StrToLower,
+    StrParseInt,
+    StrParseFloat,
+    OptUnwrap,
+    OptUnwrapOr,
+    OptMap,
+    OptIsSome,
+    OptIsNone,
+    ResUnwrap,
+    ResUnwrapOr,
+    ResIsOk,
+    ResIsErr,
+    FsReadText,
+    FsWriteText,
+    FsExists,
+    EnvArgs,
+    IoReadLine,
+}
+
+pub const RESERVED_TYPE_NAMES: &[&str] = &[
+    "Int",
+    "Float",
+    "Bool",
+    "String",
+    "List",
+    "Map",
+    "Option",
+    "Result",
+    "ParseError",
+    "Never",
+];
+
+impl TypeNames for World {
+    fn struct_name(&self, id: StructId) -> &str {
+        &self.structs[id.0 as usize].name
+    }
+
+    fn enum_name(&self, id: EnumId) -> &str {
+        &self.enums[id.0 as usize].name
+    }
+}
+
+impl Default for World {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl World {
+    pub fn struct_info(&self, id: StructId) -> &StructInfo {
+        &self.structs[id.0 as usize]
+    }
+
+    pub fn enum_info(&self, id: EnumId) -> &EnumInfo {
+        &self.enums[id.0 as usize]
+    }
+
+    pub fn fn_info(&self, id: FnId) -> &FnInfo {
+        &self.fns[id.0 as usize]
+    }
+
+    pub fn const_info(&self, id: ConstId) -> &ConstInfo {
+        &self.consts[id.0 as usize]
+    }
+
+    pub fn builtin(&self, id: BuiltinId) -> &BuiltinSig {
+        &self.builtins[id.0 as usize]
+    }
+
+    pub fn module(&self, id: ModuleId) -> &ModuleInfo {
+        &self.modules[id.0 as usize]
+    }
+
+    pub fn option_of(&self, ty: Ty) -> Ty {
+        Ty::Enum(self.option, vec![ty])
+    }
+
+    pub fn result_of(&self, ok: Ty, err: Ty) -> Ty {
+        Ty::Enum(self.result, vec![ok, err])
+    }
+
+    pub fn new() -> World {
+        use Builtin as B;
+        use Ty::{Bool, Float, Int, Param, Str};
+
+        let list = |t: Ty| Ty::List(Box::new(t));
+        let map = |k: Ty, v: Ty| Ty::Map(Box::new(k), Box::new(v));
+        let func = |params: Vec<Ty>, ret: Ty| Ty::Fn(params, Box::new(ret));
+        let unit = Ty::unit();
+
+        let option = EnumId(0);
+        let result = EnumId(1);
+        let parse_error = EnumId(2);
+        let fs_error = EnumId(3);
+        let opt = |t: Ty| Ty::Enum(option, vec![t]);
+        let res = |t: Ty, e: Ty| Ty::Enum(result, vec![t, e]);
+
+        let enums = vec![
+            EnumInfo {
+                module: ModuleId(0),
+                name: "Option".into(),
+                generics: 1,
+                span: Span::new(0, 0),
+                variants: vec![("Some".into(), vec![Param(0)]), ("None".into(), vec![])],
+                is_pub: true,
+            },
+            EnumInfo {
+                module: ModuleId(0),
+                name: "Result".into(),
+                generics: 2,
+                span: Span::new(0, 0),
+                variants: vec![
+                    ("Ok".into(), vec![Param(0)]),
+                    ("Err".into(), vec![Param(1)]),
+                ],
+                is_pub: true,
+            },
+            EnumInfo {
+                module: ModuleId(0),
+                name: "ParseError".into(),
+                generics: 0,
+                span: Span::new(0, 0),
+                variants: vec![("Invalid".into(), vec![Str])],
+                is_pub: true,
+            },
+            EnumInfo {
+                module: ModuleId(1),
+                name: "Error".into(),
+                generics: 0,
+                span: Span::new(0, 0),
+                variants: vec![
+                    ("NotFound".into(), vec![Str]),
+                    ("Permission".into(), vec![Str]),
+                    ("Other".into(), vec![Str]),
+                ],
+                is_pub: true,
+            },
+        ];
+
+        let sig =
+            |name: &'static str, generics: u32, params: Vec<Ty>, ret: Ty, kind: B| BuiltinSig {
+                name,
+                generics,
+                params,
+                ret,
+                first_inout: false,
+                kind,
+            };
+        let sig_inout =
+            |name: &'static str, generics: u32, params: Vec<Ty>, ret: Ty, kind: B| BuiltinSig {
+                name,
+                generics,
+                params,
+                ret,
+                first_inout: true,
+                kind,
+            };
+
+        let builtins = vec![
+            sig("print", 0, vec![Str], unit.clone(), B::Print),
+            sig("panic", 0, vec![Str], Ty::Never, B::Panic),
+            sig("sqrt", 0, vec![Float], Float, B::Sqrt),
+            sig("abs", 0, vec![Int], Int, B::AbsInt),
+            sig("abs", 0, vec![Float], Float, B::AbsFloat),
+            sig("min", 0, vec![Int, Int], Int, B::MinInt),
+            sig("min", 0, vec![Float, Float], Float, B::MinFloat),
+            sig("max", 0, vec![Int, Int], Int, B::MaxInt),
+            sig("max", 0, vec![Float, Float], Float, B::MaxFloat),
+            sig("Float", 0, vec![Int], Float, B::FloatOf),
+            sig("Int", 0, vec![Float], Int, B::IntOf),
+            sig_inout(
+                "push",
+                1,
+                vec![list(Param(0)), Param(0)],
+                unit.clone(),
+                B::ListPush,
+            ),
+            sig_inout("pop", 1, vec![list(Param(0))], opt(Param(0)), B::ListPop),
+            sig("len", 1, vec![list(Param(0))], Int, B::ListLen),
+            sig(
+                "contains",
+                1,
+                vec![list(Param(0)), Param(0)],
+                Bool,
+                B::ListContains,
+            ),
+            sig(
+                "map",
+                2,
+                vec![list(Param(0)), func(vec![Param(0)], Param(1))],
+                list(Param(1)),
+                B::ListMap,
+            ),
+            sig(
+                "filter",
+                1,
+                vec![list(Param(0)), func(vec![Param(0)], Bool)],
+                list(Param(0)),
+                B::ListFilter,
+            ),
+            sig_inout(
+                "swap",
+                1,
+                vec![list(Param(0)), Int, Int],
+                unit.clone(),
+                B::ListSwap,
+            ),
+            sig(
+                "get",
+                1,
+                vec![list(Param(0)), Int],
+                opt(Param(0)),
+                B::ListGet,
+            ),
+            sig("join", 0, vec![list(Str), Str], Str, B::ListJoin),
+            sig("len", 2, vec![map(Param(0), Param(1))], Int, B::MapLen),
+            sig(
+                "contains_key",
+                2,
+                vec![map(Param(0), Param(1)), Param(0)],
+                Bool,
+                B::MapContainsKey,
+            ),
+            sig_inout(
+                "remove",
+                2,
+                vec![map(Param(0), Param(1)), Param(0)],
+                opt(Param(1)),
+                B::MapRemove,
+            ),
+            sig(
+                "keys",
+                2,
+                vec![map(Param(0), Param(1))],
+                list(Param(0)),
+                B::MapKeys,
+            ),
+            sig(
+                "values",
+                2,
+                vec![map(Param(0), Param(1))],
+                list(Param(1)),
+                B::MapValues,
+            ),
+            sig("len", 0, vec![Str], Int, B::StrLen),
+            sig("chars", 0, vec![Str], list(Str), B::StrChars),
+            sig("lines", 0, vec![Str], list(Str), B::StrLines),
+            sig("split", 0, vec![Str, Str], list(Str), B::StrSplit),
+            sig("trim", 0, vec![Str], Str, B::StrTrim),
+            sig("contains", 0, vec![Str, Str], Bool, B::StrContains),
+            sig("starts_with", 0, vec![Str, Str], Bool, B::StrStartsWith),
+            sig("ends_with", 0, vec![Str, Str], Bool, B::StrEndsWith),
+            sig("replace", 0, vec![Str, Str, Str], Str, B::StrReplace),
+            sig("to_upper", 0, vec![Str], Str, B::StrToUpper),
+            sig("to_lower", 0, vec![Str], Str, B::StrToLower),
+            sig(
+                "parse_int",
+                0,
+                vec![Str],
+                res(Int, Ty::Enum(parse_error, vec![])),
+                B::StrParseInt,
+            ),
+            sig(
+                "parse_float",
+                0,
+                vec![Str],
+                res(Float, Ty::Enum(parse_error, vec![])),
+                B::StrParseFloat,
+            ),
+            sig("unwrap", 1, vec![opt(Param(0))], Param(0), B::OptUnwrap),
+            sig(
+                "unwrap_or",
+                1,
+                vec![opt(Param(0)), Param(0)],
+                Param(0),
+                B::OptUnwrapOr,
+            ),
+            sig(
+                "map",
+                2,
+                vec![opt(Param(0)), func(vec![Param(0)], Param(1))],
+                opt(Param(1)),
+                B::OptMap,
+            ),
+            sig("is_some", 1, vec![opt(Param(0))], Bool, B::OptIsSome),
+            sig("is_none", 1, vec![opt(Param(0))], Bool, B::OptIsNone),
+            sig(
+                "unwrap",
+                2,
+                vec![res(Param(0), Param(1))],
+                Param(0),
+                B::ResUnwrap,
+            ),
+            sig(
+                "unwrap_or",
+                2,
+                vec![res(Param(0), Param(1)), Param(0)],
+                Param(0),
+                B::ResUnwrapOr,
+            ),
+            sig("is_ok", 2, vec![res(Param(0), Param(1))], Bool, B::ResIsOk),
+            sig(
+                "is_err",
+                2,
+                vec![res(Param(0), Param(1))],
+                Bool,
+                B::ResIsErr,
+            ),
+            sig(
+                "read_text",
+                0,
+                vec![Str],
+                res(Str, Ty::Enum(fs_error, vec![])),
+                B::FsReadText,
+            ),
+            sig(
+                "write_text",
+                0,
+                vec![Str, Str],
+                res(unit.clone(), Ty::Enum(fs_error, vec![])),
+                B::FsWriteText,
+            ),
+            sig("exists", 0, vec![Str], Bool, B::FsExists),
+            sig("args", 0, vec![], list(Str), B::EnvArgs),
+            sig("read_line", 0, vec![], opt(Str), B::IoReadLine),
+        ];
+
+        let id_of = |kind: B| {
+            BuiltinId(
+                builtins
+                    .iter()
+                    .position(|b| b.kind == kind)
+                    .expect("builtin registered") as u32,
+            )
+        };
+        let ids_of = |name: &str, in_std: bool| {
+            builtins
+                .iter()
+                .enumerate()
+                .filter(|(_, b)| b.name == name && is_std_builtin(b.kind) == in_std)
+                .map(|(i, _)| BuiltinId(i as u32))
+                .collect::<Vec<_>>()
+        };
+
+        let mut prelude_values: HashMap<&'static str, ValueDef> = HashMap::new();
+        for name in [
+            "print",
+            "panic",
+            "sqrt",
+            "abs",
+            "min",
+            "max",
+            "Float",
+            "Int",
+            "push",
+            "pop",
+            "len",
+            "contains",
+            "map",
+            "filter",
+            "swap",
+            "get",
+            "join",
+            "contains_key",
+            "remove",
+            "keys",
+            "values",
+            "chars",
+            "lines",
+            "split",
+            "trim",
+            "starts_with",
+            "ends_with",
+            "replace",
+            "to_upper",
+            "to_lower",
+            "parse_int",
+            "parse_float",
+            "unwrap",
+            "unwrap_or",
+            "is_some",
+            "is_none",
+            "is_ok",
+            "is_err",
+        ] {
+            prelude_values.insert(name, ValueDef::Builtins(ids_of(name, false)));
+        }
+        prelude_values.insert("Some", ValueDef::Variant(option, 0));
+        prelude_values.insert("None", ValueDef::Variant(option, 1));
+        prelude_values.insert("Ok", ValueDef::Variant(result, 0));
+        prelude_values.insert("Err", ValueDef::Variant(result, 1));
+
+        let std_module = |name: &str, fns: &[B], types: &[(&str, TypeDef)]| ModuleInfo {
+            name: name.to_string(),
+            types: types.iter().map(|(n, d)| (n.to_string(), *d)).collect(),
+            values: fns
+                .iter()
+                .map(|k| {
+                    let id = id_of(*k);
+                    (
+                        builtins[id.0 as usize].name.to_string(),
+                        ValueDef::Builtins(vec![id]),
+                    )
+                })
+                .collect(),
+            imports: HashMap::new(),
+        };
+
+        let modules = vec![
+            ModuleInfo {
+                name: "std".into(),
+                types: HashMap::new(),
+                values: HashMap::new(),
+                imports: HashMap::new(),
+            },
+            std_module(
+                "fs",
+                &[B::FsReadText, B::FsWriteText, B::FsExists],
+                &[("Error", TypeDef::Enum(fs_error))],
+            ),
+            std_module("env", &[B::EnvArgs], &[]),
+            std_module("io", &[B::IoReadLine], &[]),
+        ];
+
+        World {
+            modules,
+            structs: Vec::new(),
+            enums,
+            fns: Vec::new(),
+            consts: Vec::new(),
+            tests: Vec::new(),
+            builtins,
+            prelude_values,
+            option,
+            result,
+            parse_error,
+            fs_error,
+        }
+    }
+
+    pub fn std_module_id(&self, name: &str) -> Option<ModuleId> {
+        self.modules[..4]
+            .iter()
+            .position(|m| m.name == name && name != "std")
+            .map(|i| ModuleId(i as u32))
+    }
+
+    /// Registers one user module's item names (pass 1: types and value names).
+    pub fn register_module(
+        &mut self,
+        name: &str,
+        module: &ast::Module,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) -> ModuleId {
+        let module_id = ModuleId(self.modules.len() as u32);
+        let mut info = ModuleInfo {
+            name: name.to_string(),
+            types: HashMap::new(),
+            values: HashMap::new(),
+            imports: HashMap::new(),
+        };
+
+        for item in &module.items {
+            match item {
+                ast::Item::Struct(def) => {
+                    if !self.check_type_name(&def.name, &info, diagnostics) {
+                        continue;
+                    }
+                    let id = StructId(self.structs.len() as u32);
+                    self.structs.push(StructInfo {
+                        module: module_id,
+                        name: def.name.text.clone(),
+                        generics: def.generics.len() as u32,
+                        fields: Vec::new(),
+                        is_pub: def.is_pub,
+                        span: def.span,
+                    });
+                    info.types
+                        .insert(def.name.text.clone(), TypeDef::Struct(id));
+                }
+                ast::Item::Enum(def) => {
+                    if !self.check_type_name(&def.name, &info, diagnostics) {
+                        continue;
+                    }
+                    let id = EnumId(self.enums.len() as u32);
+                    self.enums.push(EnumInfo {
+                        module: module_id,
+                        name: def.name.text.clone(),
+                        generics: def.generics.len() as u32,
+                        variants: Vec::new(),
+                        is_pub: def.is_pub,
+                        span: def.span,
+                    });
+                    info.types.insert(def.name.text.clone(), TypeDef::Enum(id));
+                }
+                ast::Item::Fn(def) => {
+                    if info.values.contains_key(&def.name.text) {
+                        diagnostics.push(Diagnostic::error(
+                            "duplicate-name",
+                            def.name.span,
+                            format!(
+                                "`{}` is already defined in this module â€” one name is one function",
+                                def.name.text
+                            ),
+                        ));
+                        continue;
+                    }
+                    let id = FnId(self.fns.len() as u32);
+                    self.fns.push(FnInfo {
+                        module: module_id,
+                        name: def.name.text.clone(),
+                        generics: def.generics.len() as u32,
+                        params: Vec::new(),
+                        ret: Ty::unit(),
+                        body: def.body,
+                        is_pub: def.is_pub,
+                        span: def.span,
+                    });
+                    info.values.insert(def.name.text.clone(), ValueDef::Fn(id));
+                }
+                ast::Item::Const(def) => {
+                    if info.values.contains_key(&def.name.text) {
+                        diagnostics.push(Diagnostic::error(
+                            "duplicate-name",
+                            def.name.span,
+                            format!("`{}` is already defined in this module", def.name.text),
+                        ));
+                        continue;
+                    }
+                    let id = ConstId(self.consts.len() as u32);
+                    self.consts.push(ConstInfo {
+                        module: module_id,
+                        name: def.name.text.clone(),
+                        annotation: None,
+                        value: def.value,
+                        is_pub: def.is_pub,
+                        span: def.span,
+                    });
+                    info.values
+                        .insert(def.name.text.clone(), ValueDef::Const(id));
+                }
+                ast::Item::Test(def) => {
+                    self.tests.push(TestInfo {
+                        module: module_id,
+                        name: def.name.clone(),
+                        body: def.body,
+                        span: def.span,
+                    });
+                }
+                ast::Item::Import(_) => {}
+            }
+        }
+
+        self.modules.push(info);
+        module_id
+    }
+
+    fn check_type_name(
+        &self,
+        name: &ast::Name,
+        info: &ModuleInfo,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) -> bool {
+        if RESERVED_TYPE_NAMES.contains(&name.text.as_str()) {
+            diagnostics.push(Diagnostic::error(
+                "reserved-type-name",
+                name.span,
+                format!("`{}` is a built-in type name", name.text),
+            ));
+            return false;
+        }
+        if info.types.contains_key(&name.text) {
+            diagnostics.push(Diagnostic::error(
+                "duplicate-name",
+                name.span,
+                format!("type `{}` is already defined in this module", name.text),
+            ));
+            return false;
+        }
+        true
+    }
+
+    /// Resolves one module's imports (pass 2).
+    pub fn resolve_imports(
+        &mut self,
+        module_id: ModuleId,
+        module: &ast::Module,
+        user_modules: &HashMap<String, ModuleId>,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) {
+        for item in &module.items {
+            let ast::Item::Import(import) = item else {
+                continue;
+            };
+            let segments: Vec<&str> = import.path.iter().map(|n| n.text.as_str()).collect();
+            let resolved = match segments.as_slice() {
+                ["std", name] => match self.std_module_id(name) {
+                    Some(id) => Some((name.to_string(), id)),
+                    None => {
+                        diagnostics.push(Diagnostic::error(
+                            "unknown-module",
+                            import.span,
+                            format!("`std.{name}` does not exist in v0.1 (std has: fs, env, io)"),
+                        ));
+                        None
+                    }
+                },
+                [name] => match user_modules.get(*name) {
+                    Some(id) => Some((name.to_string(), *id)),
+                    None => {
+                        diagnostics.push(Diagnostic::error(
+                            "unknown-module",
+                            import.span,
+                            format!("cannot find module `{name}` â€” expected `{name}.wzi` in this project"),
+                        ));
+                        None
+                    }
+                },
+                _ => {
+                    diagnostics.push(Diagnostic::error(
+                        "unknown-module",
+                        import.span,
+                        "imports are `import std.<module>` or `import <project_module>`",
+                    ));
+                    None
+                }
+            };
+            if let Some((alias, id)) = resolved {
+                self.modules[module_id.0 as usize].imports.insert(alias, id);
+            }
+        }
+    }
+
+    /// Lowers signatures (pass 3): field types, variant payloads, fn params and returns.
+    pub fn lower_signatures(
+        &mut self,
+        module_id: ModuleId,
+        module: &ast::Module,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) {
+        for item in &module.items {
+            match item {
+                ast::Item::Struct(def) => {
+                    let Some(TypeDef::Struct(id)) = self.modules[module_id.0 as usize]
+                        .types
+                        .get(&def.name.text)
+                        .copied()
+                    else {
+                        continue;
+                    };
+                    if self.structs[id.0 as usize].span != def.span {
+                        continue;
+                    }
+                    let generics: Vec<String> =
+                        def.generics.iter().map(|g| g.text.clone()).collect();
+                    let mut fields = Vec::new();
+                    for field in &def.fields {
+                        if fields.iter().any(|(n, _)| n == &field.name.text) {
+                            diagnostics.push(Diagnostic::error(
+                                "duplicate-field",
+                                field.name.span,
+                                format!("field `{}` appears twice", field.name.text),
+                            ));
+                            continue;
+                        }
+                        let ty =
+                            self.lower_type(module_id, module, &generics, field.ty, diagnostics);
+                        fields.push((field.name.text.clone(), ty));
+                    }
+                    self.structs[id.0 as usize].fields = fields;
+                }
+                ast::Item::Enum(def) => {
+                    let Some(TypeDef::Enum(id)) = self.modules[module_id.0 as usize]
+                        .types
+                        .get(&def.name.text)
+                        .copied()
+                    else {
+                        continue;
+                    };
+                    if self.enums[id.0 as usize].span != def.span {
+                        continue;
+                    }
+                    let generics: Vec<String> =
+                        def.generics.iter().map(|g| g.text.clone()).collect();
+                    let mut variants = Vec::new();
+                    for variant in &def.variants {
+                        if variants
+                            .iter()
+                            .any(|(n, _): &(String, _)| n == &variant.name.text)
+                        {
+                            diagnostics.push(Diagnostic::error(
+                                "duplicate-variant",
+                                variant.name.span,
+                                format!("variant `{}` appears twice", variant.name.text),
+                            ));
+                            continue;
+                        }
+                        let payload = variant
+                            .payload
+                            .iter()
+                            .map(|&t| self.lower_type(module_id, module, &generics, t, diagnostics))
+                            .collect();
+                        variants.push((variant.name.text.clone(), payload));
+                    }
+                    self.enums[id.0 as usize].variants = variants;
+                }
+                ast::Item::Fn(def) => {
+                    let Some(ValueDef::Fn(id)) = self.modules[module_id.0 as usize]
+                        .values
+                        .get(&def.name.text)
+                        .cloned()
+                    else {
+                        continue;
+                    };
+                    if self.fns[id.0 as usize].body != def.body {
+                        continue;
+                    }
+                    let generics: Vec<String> =
+                        def.generics.iter().map(|g| g.text.clone()).collect();
+                    let mut params = Vec::new();
+                    for param in &def.params {
+                        if params.iter().any(|p: &ParamSig| p.name == param.name.text) {
+                            diagnostics.push(Diagnostic::error(
+                                "duplicate-param",
+                                param.name.span,
+                                format!("parameter `{}` appears twice", param.name.text),
+                            ));
+                            continue;
+                        }
+                        let ty =
+                            self.lower_type(module_id, module, &generics, param.ty, diagnostics);
+                        params.push(ParamSig {
+                            name: param.name.text.clone(),
+                            inout: param.inout,
+                            ty,
+                            default: param.default,
+                        });
+                    }
+                    let ret = match def.ret {
+                        Some(t) => self.lower_type(module_id, module, &generics, t, diagnostics),
+                        None => Ty::unit(),
+                    };
+                    let info = &mut self.fns[id.0 as usize];
+                    info.params = params;
+                    info.ret = ret;
+                }
+                ast::Item::Const(def) => {
+                    let Some(ValueDef::Const(id)) = self.modules[module_id.0 as usize]
+                        .values
+                        .get(&def.name.text)
+                        .cloned()
+                    else {
+                        continue;
+                    };
+                    if self.consts[id.0 as usize].value != def.value {
+                        continue;
+                    }
+                    let annotation = def
+                        .ty
+                        .map(|t| self.lower_type(module_id, module, &[], t, diagnostics));
+                    self.consts[id.0 as usize].annotation = annotation;
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// TypeRef â†’ Ty within a module and a generic scope.
+    pub fn lower_type(
+        &self,
+        module_id: ModuleId,
+        module: &ast::Module,
+        generics: &[String],
+        ty: ast::TypeId,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) -> Ty {
+        let type_ref = module.ty(ty);
+        match &type_ref.kind {
+            ast::TypeRefKind::Missing => Ty::Error,
+            ast::TypeRefKind::Tuple(elems) => Ty::Tuple(
+                elems
+                    .iter()
+                    .map(|&t| self.lower_type(module_id, module, generics, t, diagnostics))
+                    .collect(),
+            ),
+            ast::TypeRefKind::Fn { params, ret } => Ty::Fn(
+                params
+                    .iter()
+                    .map(|&t| self.lower_type(module_id, module, generics, t, diagnostics))
+                    .collect(),
+                Box::new(match ret {
+                    Some(r) => self.lower_type(module_id, module, generics, *r, diagnostics),
+                    None => Ty::unit(),
+                }),
+            ),
+            ast::TypeRefKind::Path { segments, args } => {
+                let args: Vec<Ty> = args
+                    .iter()
+                    .map(|&t| self.lower_type(module_id, module, generics, t, diagnostics))
+                    .collect();
+                self.lower_path_type(
+                    module_id,
+                    generics,
+                    segments,
+                    args,
+                    type_ref.span,
+                    diagnostics,
+                )
+            }
+        }
+    }
+
+    fn lower_path_type(
+        &self,
+        module_id: ModuleId,
+        generics: &[String],
+        segments: &[ast::Name],
+        args: Vec<Ty>,
+        span: Span,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) -> Ty {
+        let arity = |expected: usize, name: &str, diagnostics: &mut Vec<Diagnostic>| {
+            if args.len() != expected {
+                diagnostics.push(Diagnostic::error(
+                    "type-arity",
+                    span,
+                    format!(
+                        "`{name}` takes {expected} type argument{}, found {}",
+                        if expected == 1 { "" } else { "s" },
+                        args.len()
+                    ),
+                ));
+                return false;
+            }
+            true
+        };
+
+        match segments {
+            [single] => {
+                let name = single.text.as_str();
+                if let Some(i) = generics.iter().position(|g| g == name) {
+                    if !args.is_empty() {
+                        diagnostics.push(Diagnostic::error(
+                            "type-arity",
+                            span,
+                            format!("type parameter `{name}` takes no arguments"),
+                        ));
+                    }
+                    return Ty::Param(i as u32);
+                }
+                match name {
+                    "Int" => return Ty::Int,
+                    "Float" => return Ty::Float,
+                    "Bool" => return Ty::Bool,
+                    "String" => return Ty::Str,
+                    "List" => {
+                        if !arity(1, "List", diagnostics) {
+                            return Ty::Error;
+                        }
+                        return Ty::List(Box::new(args.into_iter().next().unwrap()));
+                    }
+                    "Map" => {
+                        if !arity(2, "Map", diagnostics) {
+                            return Ty::Error;
+                        }
+                        let mut it = args.into_iter();
+                        return Ty::Map(Box::new(it.next().unwrap()), Box::new(it.next().unwrap()));
+                    }
+                    "Option" => {
+                        if !arity(1, "Option", diagnostics) {
+                            return Ty::Error;
+                        }
+                        return Ty::Enum(self.option, args);
+                    }
+                    "Result" => {
+                        if !arity(2, "Result", diagnostics) {
+                            return Ty::Error;
+                        }
+                        return Ty::Enum(self.result, args);
+                    }
+                    "ParseError" => {
+                        if !arity(0, "ParseError", diagnostics) {
+                            return Ty::Error;
+                        }
+                        return Ty::Enum(self.parse_error, vec![]);
+                    }
+                    _ => {}
+                }
+                match self.module(module_id).types.get(name) {
+                    Some(def) => self.check_def_arity(*def, args, span, diagnostics),
+                    None => {
+                        diagnostics.push(Diagnostic::error(
+                            "unknown-type",
+                            span,
+                            format!("cannot find type `{name}`"),
+                        ));
+                        Ty::Error
+                    }
+                }
+            }
+            [alias, type_name] => {
+                let Some(&target) = self.module(module_id).imports.get(&alias.text) else {
+                    diagnostics.push(Diagnostic::error(
+                        "unknown-module",
+                        span,
+                        format!("`{}` is not an imported module", alias.text),
+                    ));
+                    return Ty::Error;
+                };
+                match self.module(target).types.get(&type_name.text) {
+                    Some(def) => {
+                        let visible = match *def {
+                            TypeDef::Struct(id) => self.struct_info(id).is_pub,
+                            TypeDef::Enum(id) => self.enum_info(id).is_pub,
+                        };
+                        if !visible {
+                            diagnostics.push(Diagnostic::error(
+                                "private-item",
+                                span,
+                                format!(
+                                    "`{}.{}` is private â€” mark it `pub` to use it here",
+                                    alias.text, type_name.text
+                                ),
+                            ));
+                        }
+                        self.check_def_arity(*def, args, span, diagnostics)
+                    }
+                    None => {
+                        diagnostics.push(Diagnostic::error(
+                            "unknown-type",
+                            span,
+                            format!("no type `{}` in module `{}`", type_name.text, alias.text),
+                        ));
+                        Ty::Error
+                    }
+                }
+            }
+            _ => {
+                diagnostics.push(Diagnostic::error(
+                    "unknown-type",
+                    span,
+                    "types are `Name` or `module.Name`",
+                ));
+                Ty::Error
+            }
+        }
+    }
+
+    fn check_def_arity(
+        &self,
+        def: TypeDef,
+        args: Vec<Ty>,
+        span: Span,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) -> Ty {
+        let (expected, name) = match def {
+            TypeDef::Struct(id) => {
+                let info = self.struct_info(id);
+                (info.generics as usize, info.name.clone())
+            }
+            TypeDef::Enum(id) => {
+                let info = self.enum_info(id);
+                (info.generics as usize, info.name.clone())
+            }
+        };
+        if args.len() != expected {
+            diagnostics.push(Diagnostic::error(
+                "type-arity",
+                span,
+                format!(
+                    "`{name}` takes {expected} type argument{}, found {}",
+                    if expected == 1 { "" } else { "s" },
+                    args.len()
+                ),
+            ));
+            return Ty::Error;
+        }
+        match def {
+            TypeDef::Struct(id) => Ty::Struct(id, args),
+            TypeDef::Enum(id) => Ty::Enum(id, args),
+        }
+    }
+}
+
+fn is_std_builtin(kind: Builtin) -> bool {
+    matches!(
+        kind,
+        Builtin::FsReadText
+            | Builtin::FsWriteText
+            | Builtin::FsExists
+            | Builtin::EnvArgs
+            | Builtin::IoReadLine
+    )
+}

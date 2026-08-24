@@ -1,0 +1,330 @@
+pub mod exhaust;
+pub mod infer;
+pub mod types;
+pub mod world;
+
+use std::collections::{HashMap, HashSet};
+
+use crate::ast;
+use crate::diagnostics::Diagnostic;
+use types::{ConstId, EnumId, FnId, ModuleId, StructId, Ty};
+use world::World;
+
+/// A whole checked program: the entry module plus everything it imports.
+#[derive(Debug)]
+pub struct Checked {
+    pub world: World,
+    pub module_tables: Vec<ModuleTables>,
+    pub const_tys: Vec<Ty>,
+    pub entry: ModuleId,
+}
+
+impl Checked {
+    pub fn tables(&self, module: ModuleId) -> &ModuleTables {
+        // User modules start after the 4 std entries; tables are indexed from there.
+        &self.module_tables[module.0 as usize - 4]
+    }
+
+    pub fn has_errors(&self) -> bool {
+        self.module_tables.iter().any(|t| !t.diagnostics.is_empty())
+    }
+}
+
+/// Everything the interpreter needs to run one module's bodies without
+/// re-resolving names or types.
+#[derive(Debug, Default)]
+pub struct ModuleTables {
+    pub diagnostics: Vec<Diagnostic>,
+    pub name_res: HashMap<ast::ExprId, NameRes>,
+    pub call_res: HashMap<ast::ExprId, CallRes>,
+    pub field_res: HashMap<ast::ExprId, u32>,
+    pub index_kind: HashMap<ast::ExprId, IndexKind>,
+    pub pat_res: HashMap<ast::PatId, PatRes>,
+    pub bodies: HashMap<ast::ExprId, BodyInfo>,
+    pub closures: HashMap<ast::ExprId, ClosureInfo>,
+    /// For `?.` field/method exprs: the member already produces an Option, so
+    /// the chain result is not wrapped again (Swift's flattening rule).
+    pub opt_flatten: HashMap<ast::ExprId, bool>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum NameRes {
+    Local(u32),
+    Capture(u32),
+    Const(ConstId),
+    Fn(FnId),
+    Builtin(types::BuiltinId),
+    Variant(EnumId, u32),
+    StructCtor(StructId),
+}
+
+#[derive(Clone, Debug)]
+pub struct CallRes {
+    pub target: CallTarget,
+    /// One entry per callee parameter, in parameter order.
+    pub args: Vec<ArgSource>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum CallTarget {
+    Fn(FnId),
+    Builtin(types::BuiltinId),
+    StructCtor(StructId),
+    Variant(EnumId, u32),
+    /// The callee expression evaluates to a function value.
+    Value,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ArgSource {
+    Receiver,
+    Given(u32),
+    Default(ast::ExprId),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum IndexKind {
+    ListIndex,
+    ListSlice,
+    MapKey,
+    StrSlice,
+}
+
+#[derive(Clone, Debug)]
+pub enum PatRes {
+    Binding(u32),
+    Variant {
+        enm: EnumId,
+        variant: u32,
+    },
+    Struct {
+        id: StructId,
+        fields: Vec<(u32, ast::PatId)>,
+    },
+}
+
+/// Frame layout for one body (function, test, or closure).
+#[derive(Clone, Debug, Default)]
+pub struct BodyInfo {
+    pub slots: u32,
+    /// Slots shared with non-escaping closures live in reference cells.
+    pub cells: HashSet<u32>,
+}
+
+#[derive(Clone, Debug)]
+pub struct ClosureInfo {
+    pub escaping: bool,
+    pub captures: Vec<CaptureSource>,
+    pub capture_cells: HashSet<u32>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum CaptureSource {
+    Local(u32),
+    Capture(u32),
+}
+
+/// Checks a loaded program. `modules` come in dependency-safe order with the
+/// entry last is not required — imports are resolved by name.
+pub fn check_program(modules: &[(String, &ast::Module)], entry: usize) -> Checked {
+    let mut world = World::new();
+    let mut module_diags: Vec<Vec<Diagnostic>> = vec![Vec::new(); modules.len()];
+    let mut ids = Vec::new();
+
+    for ((name, module), diags) in modules.iter().zip(&mut module_diags) {
+        ids.push(world.register_module(name, module, diags));
+    }
+    let by_name: HashMap<String, ModuleId> = modules
+        .iter()
+        .zip(&ids)
+        .map(|((name, _), id)| (name.clone(), *id))
+        .collect();
+    for (((_, module), id), diags) in modules.iter().zip(&ids).zip(&mut module_diags) {
+        world.resolve_imports(*id, module, &by_name, diags);
+    }
+    for (((_, module), id), diags) in modules.iter().zip(&ids).zip(&mut module_diags) {
+        world.lower_signatures(*id, module, diags);
+    }
+
+    let mut tables: Vec<ModuleTables> = module_diags
+        .into_iter()
+        .map(|diagnostics| ModuleTables {
+            diagnostics,
+            ..ModuleTables::default()
+        })
+        .collect();
+
+    let module_of = |id: ModuleId| -> &ast::Module { modules[id.0 as usize - 4].1 };
+    let table_index = |id: ModuleId| id.0 as usize - 4;
+
+    // Consts first, in dependency order: their types feed everything else.
+    let const_order = check_const_cycles(&world, modules, &mut tables);
+    let mut const_tys = vec![Ty::Error; world.consts.len()];
+    for i in const_order {
+        let info = &world.consts[i];
+        let (module_id, value) = (info.module, info.value);
+        let ast = module_of(module_id);
+        let ty = infer::check_const_body(
+            &world,
+            module_id,
+            ast,
+            ConstId(i as u32),
+            value,
+            &const_tys,
+            &mut tables[table_index(module_id)],
+        );
+        const_tys[i] = ty;
+    }
+
+    for i in 0..world.fns.len() {
+        let module_id = world.fns[i].module;
+        let ast = module_of(module_id);
+        infer::check_fn_body(
+            &world,
+            module_id,
+            ast,
+            FnId(i as u32),
+            &const_tys,
+            &mut tables[table_index(module_id)],
+        );
+    }
+    for i in 0..world.tests.len() {
+        let module_id = world.tests[i].module;
+        let ast = module_of(module_id);
+        infer::check_test_body(
+            &world,
+            module_id,
+            ast,
+            i,
+            &const_tys,
+            &mut tables[table_index(module_id)],
+        );
+    }
+
+    let entry_id = ids[entry];
+    validate_main(&world, entry_id, &mut tables[entry]);
+
+    Checked {
+        world,
+        module_tables: tables,
+        const_tys,
+        entry: entry_id,
+    }
+}
+
+fn validate_main(world: &World, entry: ModuleId, tables: &mut ModuleTables) {
+    let Some(world::ValueDef::Fn(id)) = world.module(entry).values.get("main") else {
+        return;
+    };
+    let info = world.fn_info(*id);
+    if !info.params.is_empty() || info.generics > 0 || !info.ret.is_unit() {
+        tables.diagnostics.push(Diagnostic::error(
+            "main-signature",
+            info.span,
+            "`main` takes no parameters and returns nothing — arguments come from std.env",
+        ));
+    }
+}
+
+/// Top-level consts must form a DAG; returns them in dependency order
+/// (dependencies before dependents) and reports any cycle.
+fn check_const_cycles(
+    world: &World,
+    modules: &[(String, &ast::Module)],
+    tables: &mut [ModuleTables],
+) -> Vec<usize> {
+    let deps: Vec<Vec<ConstId>> = (0..world.consts.len())
+        .map(|i| {
+            let info = &world.consts[i];
+            let ast = modules[info.module.0 as usize - 4].1;
+            let mut out = Vec::new();
+            collect_const_deps(world, info.module, ast, info.value, &mut out);
+            out
+        })
+        .collect();
+
+    let mut order = Vec::with_capacity(deps.len());
+    let mut state = vec![0u8; deps.len()];
+    for start in 0..deps.len() {
+        if visit(&deps, &mut state, start, &mut order) {
+            let info = &world.consts[start];
+            tables[info.module.0 as usize - 4]
+                .diagnostics
+                .push(Diagnostic::error(
+                    "const-cycle",
+                    info.span,
+                    format!("`{}` depends on itself through other constants", info.name),
+                ));
+        }
+    }
+    order
+}
+
+fn visit(deps: &[Vec<ConstId>], state: &mut [u8], node: usize, order: &mut Vec<usize>) -> bool {
+    match state[node] {
+        1 => return true,
+        2 => return false,
+        _ => {}
+    }
+    state[node] = 1;
+    let mut found = false;
+    for d in &deps[node] {
+        found |= visit(deps, state, d.0 as usize, order);
+    }
+    state[node] = 2;
+    order.push(node);
+    found
+}
+
+fn collect_const_deps(
+    world: &World,
+    module_id: ModuleId,
+    ast: &ast::Module,
+    expr: ast::ExprId,
+    out: &mut Vec<ConstId>,
+) {
+    let mut walk = |e: ast::ExprId| collect_const_deps(world, module_id, ast, e, out);
+    match &ast.expr(expr).kind {
+        ast::ExprKind::Name(name) => {
+            if let Some(world::ValueDef::Const(id)) = world.module(module_id).values.get(name) {
+                out.push(*id);
+            }
+        }
+        ast::ExprKind::Unary { operand, .. } => walk(*operand),
+        ast::ExprKind::Binary { lhs, rhs, .. } => {
+            walk(*lhs);
+            walk(*rhs);
+        }
+        ast::ExprKind::Tuple(elems) | ast::ExprKind::List(elems) => {
+            for &e in elems {
+                walk(e);
+            }
+        }
+        ast::ExprKind::MapLit(entries) => {
+            for (k, v) in entries {
+                walk(*k);
+                walk(*v);
+            }
+        }
+        ast::ExprKind::Call { callee, args } => {
+            walk(*callee);
+            for arg in args {
+                walk(arg.value);
+            }
+        }
+        ast::ExprKind::MethodCall { base, args, .. } => {
+            walk(*base);
+            for arg in args {
+                walk(arg.value);
+            }
+        }
+        ast::ExprKind::Str(parts) => {
+            for part in parts {
+                if let ast::StrPart::Hole { expr, .. } = part {
+                    walk(*expr);
+                }
+            }
+        }
+        _ => {}
+    }
+}

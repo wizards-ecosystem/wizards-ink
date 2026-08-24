@@ -1,0 +1,155 @@
+//! Loading a program from disk: the entry file plus project-local imports
+//! (`import name` → `name.wzi` beside the importer, or in a sibling `src/`).
+
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+
+use crate::ast;
+use crate::check::{self, Checked};
+use crate::diagnostics::Diagnostic;
+use crate::lower::{self, Lowered};
+use crate::syntax::lexer::{self, Lexed};
+use crate::syntax::parser::{self, Parsed};
+
+pub struct ModuleData {
+    pub name: String,
+    pub path: String,
+    pub source: String,
+    pub lexed: Lexed,
+    pub parsed: Parsed,
+    pub lowered: Lowered,
+}
+
+impl ModuleData {
+    pub fn syntax_diagnostics(&self) -> Vec<Diagnostic> {
+        let mut out = self.lexed.diagnostics.clone();
+        out.extend(self.parsed.diagnostics.iter().cloned());
+        if out.is_empty() {
+            out.extend(self.lowered.diagnostics.iter().cloned());
+        }
+        out.sort_by_key(|d| (d.span.start, d.span.end));
+        out
+    }
+}
+
+pub fn analyze_source(name: &str, path: &str, source: String) -> ModuleData {
+    let lexed = lexer::lex(&source);
+    let parsed = parser::parse(&source, &lexed);
+    let lowered = lower::lower(&source, &lexed, &parsed.tree);
+    ModuleData {
+        name: name.to_string(),
+        path: path.to_string(),
+        source,
+        lexed,
+        parsed,
+        lowered,
+    }
+}
+
+/// Loads the entry file and, transitively, every project-local import that
+/// exists on disk. Missing modules surface as `unknown-module` at check time.
+/// The entry module is always first.
+pub fn load_program(entry: &Path) -> Result<Vec<ModuleData>, String> {
+    let source = std::fs::read_to_string(entry)
+        .map_err(|e| format!("cannot read {}: {e}", entry.display()))?;
+    let name = module_name(entry);
+    let entry_module = analyze_source(&name, &entry.display().to_string(), source);
+
+    let mut search_dirs: Vec<PathBuf> = Vec::new();
+    if let Some(dir) = entry.parent() {
+        search_dirs.push(dir.to_path_buf());
+        if dir.file_name().is_some_and(|n| n == "tests")
+            && let Some(root) = dir.parent()
+        {
+            search_dirs.push(root.join("src"));
+        }
+    }
+
+    let mut modules = vec![entry_module];
+    let mut loaded: HashSet<String> = HashSet::from([name]);
+    let mut cursor = 0;
+    while cursor < modules.len() {
+        let wanted = local_imports(&modules[cursor].lowered.module);
+        cursor += 1;
+        for import in wanted {
+            if loaded.contains(&import) {
+                continue;
+            }
+            let Some(path) = search_dirs
+                .iter()
+                .map(|d| d.join(format!("{import}.wzi")))
+                .find(|p| p.is_file())
+            else {
+                continue;
+            };
+            let source = std::fs::read_to_string(&path)
+                .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+            loaded.insert(import.clone());
+            modules.push(analyze_source(&import, &path.display().to_string(), source));
+        }
+    }
+    Ok(modules)
+}
+
+/// Loads a whole project directory: every `.wzi` under `src/` and `tests/`.
+/// The entry is `src/main.wzi` when present, otherwise the first module.
+pub fn load_project(root: &Path) -> Result<(Vec<ModuleData>, usize), String> {
+    let mut modules = Vec::new();
+    for dir in ["src", "tests"] {
+        let dir = root.join(dir);
+        if !dir.is_dir() {
+            continue;
+        }
+        let mut paths: Vec<PathBuf> = std::fs::read_dir(&dir)
+            .map_err(|e| format!("cannot read {}: {e}", dir.display()))?
+            .filter_map(|entry| entry.ok().map(|e| e.path()))
+            .filter(|p| p.extension().is_some_and(|e| e == "wzi"))
+            .collect();
+        paths.sort();
+        for path in paths {
+            let source = std::fs::read_to_string(&path)
+                .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+            modules.push(analyze_source(
+                &module_name(&path),
+                &path.display().to_string(),
+                source,
+            ));
+        }
+    }
+    if modules.is_empty() {
+        return Err(format!(
+            "no .wzi files under {}/src or {}/tests",
+            root.display(),
+            root.display()
+        ));
+    }
+    let entry = modules.iter().position(|m| m.name == "main").unwrap_or(0);
+    Ok((modules, entry))
+}
+
+pub fn check_modules(modules: &[ModuleData], entry: usize) -> Checked {
+    let refs: Vec<(String, &ast::Module)> = modules
+        .iter()
+        .map(|m| (m.name.clone(), &m.lowered.module))
+        .collect();
+    check::check_program(&refs, entry)
+}
+
+fn module_name(path: &Path) -> String {
+    path.file_stem()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_else(|| "main".to_string())
+}
+
+fn local_imports(module: &ast::Module) -> Vec<String> {
+    module
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            ast::Item::Import(import) if import.path.len() == 1 => {
+                Some(import.path[0].text.clone())
+            }
+            _ => None,
+        })
+        .collect()
+}

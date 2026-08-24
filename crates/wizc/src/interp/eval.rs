@@ -1,0 +1,1377 @@
+use std::cell::RefCell;
+use std::collections::HashSet;
+use std::io::Write;
+use std::rc::Rc;
+
+use crate::ast::{self, BinOp, ExprId, PatId, StrPart, UnOp};
+use crate::check::types::{ConstId, FnId, ModuleId};
+use crate::check::{
+    ArgSource, CallRes, CallTarget, CaptureSource, Checked, IndexKind, ModuleTables, NameRes,
+    PatRes,
+};
+use crate::interp::value::{
+    Capture, ClosureValue, MapKey, Value, WzMap, format_value, render_display, values_equal,
+};
+use crate::interp::{ModuleUnit, Panic, StackEntry};
+use crate::span::Span;
+
+pub enum Signal {
+    Return(Value),
+    Break,
+    Continue,
+    Panic(Panic),
+}
+
+pub type Flow<T> = Result<T, Box<Signal>>;
+
+const MAX_CALL_DEPTH: usize = 4000;
+
+pub struct Interp<'a> {
+    checked: &'a Checked,
+    units: &'a [ModuleUnit<'a>],
+    args: Vec<String>,
+    consts: Vec<Option<Value>>,
+    stack: Vec<StackEntry>,
+    pub(crate) out: &'a mut dyn Write,
+}
+
+struct Frame {
+    module: ModuleId,
+    slots: Vec<Slot>,
+    cells: HashSet<u32>,
+    captures: Vec<Capture>,
+}
+
+enum Slot {
+    Uninit,
+    Direct(Value),
+    Cell(Rc<RefCell<Value>>),
+}
+
+#[derive(Clone)]
+enum Proj {
+    Field(u32),
+    ListIdx(i64),
+    Key(MapKey),
+    Slice(i64, i64),
+}
+
+struct Place {
+    root: NameRes,
+    projs: Vec<Proj>,
+    span: Span,
+}
+
+impl<'a> Interp<'a> {
+    pub fn new(
+        checked: &'a Checked,
+        units: &'a [ModuleUnit<'a>],
+        args: Vec<String>,
+        out: &'a mut dyn Write,
+    ) -> Self {
+        Interp {
+            checked,
+            units,
+            args,
+            consts: vec![None; checked.world.consts.len()],
+            stack: Vec::new(),
+            out,
+        }
+    }
+
+    pub(crate) fn world(&self) -> &'a crate::check::world::World {
+        &self.checked.world
+    }
+
+    pub(crate) fn cli_args(&self) -> &[String] {
+        &self.args
+    }
+
+    fn ast(&self, module: ModuleId) -> &'a ast::Module {
+        self.units[module.0 as usize - 4].ast
+    }
+
+    fn tables(&self, module: ModuleId) -> &'a ModuleTables {
+        self.checked.tables(module)
+    }
+
+    pub(crate) fn panic_at(
+        &self,
+        module: ModuleId,
+        span: Span,
+        message: impl Into<String>,
+    ) -> Box<Signal> {
+        Box::new(Signal::Panic(Panic {
+            message: message.into(),
+            module,
+            span,
+            stack: self.stack.clone(),
+        }))
+    }
+
+    // ---- entry points ----
+
+    pub fn call_named_fn(&mut self, id: FnId) -> Flow<Value> {
+        let info = self.world().fn_info(id);
+        let span = info.span;
+        let module = info.module;
+        self.call_fn(id, Vec::new(), module, span)
+    }
+
+    pub fn call_test(&mut self, index: usize) -> Flow<()> {
+        let test = &self.world().tests[index];
+        let (module, body, span) = (test.module, test.body, test.span);
+        let mut frame = self.new_frame(module, body);
+        self.stack.push(StackEntry {
+            name: format!("test \"{}\"", self.world().tests[index].name),
+            module,
+            span,
+        });
+        self.eval_expr(&mut frame, body)?;
+        self.stack.pop();
+        Ok(())
+    }
+
+    // ---- frames ----
+
+    fn new_frame(&self, module: ModuleId, body: ExprId) -> Frame {
+        let info = self.tables(module).bodies.get(&body);
+        let slots = info.map(|b| b.slots).unwrap_or(0) as usize;
+        let cells = info.map(|b| b.cells.clone()).unwrap_or_default();
+        Frame {
+            module,
+            slots: (0..slots).map(|_| Slot::Uninit).collect(),
+            cells,
+            captures: Vec::new(),
+        }
+    }
+
+    fn write_slot(&self, frame: &mut Frame, slot: u32, value: Value) {
+        let entry = &mut frame.slots[slot as usize];
+        match entry {
+            Slot::Cell(cell) => *cell.borrow_mut() = value,
+            _ if frame.cells.contains(&slot) => {
+                *entry = Slot::Cell(Rc::new(RefCell::new(value)));
+            }
+            _ => *entry = Slot::Direct(value),
+        }
+    }
+
+    fn read_slot(&self, frame: &Frame, slot: u32) -> Value {
+        match &frame.slots[slot as usize] {
+            Slot::Direct(value) => value.clone(),
+            Slot::Cell(cell) => cell.borrow().clone(),
+            Slot::Uninit => unreachable!("checker guarantees definite assignment"),
+        }
+    }
+
+    // ---- constants ----
+
+    fn const_value(&mut self, id: ConstId) -> Flow<Value> {
+        if let Some(value) = &self.consts[id.0 as usize] {
+            return Ok(value.clone());
+        }
+        let info = self.world().const_info(id);
+        let (module, expr) = (info.module, info.value);
+        let mut frame = self.new_frame(module, expr);
+        let value = self.eval_expr(&mut frame, expr)?;
+        self.consts[id.0 as usize] = Some(value.clone());
+        Ok(value)
+    }
+
+    // ---- expressions ----
+
+    fn eval_expr(&mut self, frame: &mut Frame, expr: ExprId) -> Flow<Value> {
+        let module = frame.module;
+        let span = self.ast(module).expr(expr).span;
+        let kind = self.ast(module).expr(expr).kind.clone();
+        match kind {
+            ast::ExprKind::Missing => {
+                unreachable!("missing expressions never survive checking")
+            }
+            ast::ExprKind::Int(n) => Ok(Value::Int(n)),
+            ast::ExprKind::Float(f) => Ok(Value::Float(f)),
+            ast::ExprKind::Bool(b) => Ok(Value::Bool(b)),
+            ast::ExprKind::Str(parts) => {
+                let mut text = String::new();
+                for part in &parts {
+                    match part {
+                        StrPart::Text(t) => text.push_str(t),
+                        StrPart::Hole { expr, format, .. } => {
+                            let value = self.eval_expr(frame, *expr)?;
+                            match format {
+                                Some(spec) => {
+                                    text.push_str(&format_value(&value, spec, self.world()));
+                                }
+                                None => text.push_str(&render_display(&value, self.world())),
+                            }
+                        }
+                    }
+                }
+                Ok(Value::str(text))
+            }
+            ast::ExprKind::Name(_) => self.eval_resolved_name(frame, expr),
+            ast::ExprKind::Field {
+                base,
+                name: _,
+                optional,
+            } => {
+                if self.tables(module).name_res.contains_key(&expr) {
+                    return self.eval_resolved_name(frame, expr);
+                }
+                let base_value = self.eval_expr(frame, base)?;
+                let target = if optional {
+                    match self.expect_option(base_value) {
+                        Some(inner) => inner,
+                        None => return Ok(self.none_value()),
+                    }
+                } else {
+                    base_value
+                };
+                let idx = self.tables(module).field_res[&expr];
+                let field = match &target {
+                    Value::Struct { fields, .. } => fields[idx as usize].clone(),
+                    _ => unreachable!("field access on non-struct survived checking"),
+                };
+                if optional {
+                    Ok(self.rewrap_optional(module, expr, field))
+                } else {
+                    Ok(field)
+                }
+            }
+            ast::ExprKind::MethodCall {
+                base,
+                args,
+                optional,
+                ..
+            } => self.eval_call(frame, expr, Some(base), &args, optional, span),
+            ast::ExprKind::Call { callee, args } => {
+                if self
+                    .tables(module)
+                    .call_res
+                    .get(&expr)
+                    .is_some_and(|r| !matches!(r.target, CallTarget::Value))
+                {
+                    self.eval_call(frame, expr, None, &args, false, span)
+                } else {
+                    let callee_value = self.eval_expr(frame, callee)?;
+                    let mut arg_values = Vec::with_capacity(args.len());
+                    for arg in &args {
+                        arg_values.push(self.eval_expr(frame, arg.value)?);
+                    }
+                    self.call_value(callee_value, arg_values, module, span)
+                }
+            }
+            ast::ExprKind::Index { base, index } => {
+                let base_value = self.eval_expr(frame, base)?;
+                self.eval_index(frame, expr, base_value, index, span)
+            }
+            ast::ExprKind::Range { .. } => {
+                unreachable!("bare ranges are rejected by the checker")
+            }
+            ast::ExprKind::Unary { op, operand } => {
+                let value = self.eval_expr(frame, operand)?;
+                match (op, value) {
+                    (UnOp::Not, Value::Bool(b)) => Ok(Value::Bool(!b)),
+                    (UnOp::Neg, Value::Int(n)) => n
+                        .checked_neg()
+                        .map(Value::Int)
+                        .ok_or_else(|| self.panic_at(module, span, "Int overflow in negation")),
+                    (UnOp::Neg, Value::Float(f)) => Ok(Value::Float(canonical(-f))),
+                    _ => unreachable!("unary operand type survived checking"),
+                }
+            }
+            ast::ExprKind::Binary { op, lhs, rhs } => self.eval_binary(frame, op, lhs, rhs, span),
+            ast::ExprKind::If {
+                cond,
+                then_branch,
+                else_branch,
+            } => {
+                let c = self.eval_expr(frame, cond)?;
+                if matches!(c, Value::Bool(true)) {
+                    self.eval_expr(frame, then_branch)
+                } else {
+                    match else_branch {
+                        Some(e) => self.eval_expr(frame, e),
+                        None => Ok(Value::unit()),
+                    }
+                }
+            }
+            ast::ExprKind::Match { scrutinee, arms } => {
+                let value = self.eval_expr(frame, scrutinee)?;
+                for arm in &arms {
+                    if self.match_pattern(frame, arm.pat, &value) {
+                        if let Some(guard) = arm.guard {
+                            let g = self.eval_expr(frame, guard)?;
+                            if !matches!(g, Value::Bool(true)) {
+                                continue;
+                            }
+                        }
+                        return self.eval_expr(frame, arm.body);
+                    }
+                }
+                unreachable!("exhaustiveness was proven at check time")
+            }
+            ast::ExprKind::Block(block) => self.eval_block(frame, &block),
+            ast::ExprKind::Closure { .. } => Ok(self.make_closure(frame, expr)),
+            ast::ExprKind::Try(operand) => {
+                let value = self.eval_expr(frame, operand)?;
+                match value {
+                    Value::Enum {
+                        id,
+                        variant,
+                        payload,
+                    } if id == self.world().result => {
+                        if variant == 0 {
+                            Ok(payload[0].clone())
+                        } else {
+                            Err(Box::new(Signal::Return(Value::Enum {
+                                id,
+                                variant,
+                                payload,
+                            })))
+                        }
+                    }
+                    _ => unreachable!("try operand type survived checking"),
+                }
+            }
+            ast::ExprKind::List(elems) => {
+                let mut values = Vec::with_capacity(elems.len());
+                for e in elems {
+                    values.push(self.eval_expr(frame, e)?);
+                }
+                Ok(Value::List(Rc::new(values)))
+            }
+            ast::ExprKind::MapLit(entries) => {
+                let mut map = WzMap::default();
+                for (k, v) in entries {
+                    let key = self.eval_expr(frame, k)?;
+                    let value = self.eval_expr(frame, v)?;
+                    let key = MapKey::of(&key).expect("map key type survived checking");
+                    map.insert(key, value);
+                }
+                Ok(Value::Map(Rc::new(map)))
+            }
+            ast::ExprKind::Tuple(elems) => {
+                let mut values = Vec::with_capacity(elems.len());
+                for e in elems {
+                    values.push(self.eval_expr(frame, e)?);
+                }
+                Ok(Value::Tuple(Rc::new(values)))
+            }
+        }
+    }
+
+    fn eval_resolved_name(&mut self, frame: &mut Frame, expr: ExprId) -> Flow<Value> {
+        let module = frame.module;
+        let res = self.tables(module).name_res[&expr];
+        match res {
+            NameRes::Local(slot) => Ok(self.read_slot(frame, slot)),
+            NameRes::Capture(idx) => Ok(frame.captures[idx as usize].read()),
+            NameRes::Const(id) => self.const_value(id),
+            NameRes::Fn(id) => Ok(Value::Fn(id)),
+            NameRes::Builtin(id) => Ok(Value::Builtin(id)),
+            NameRes::StructCtor(id) => Ok(Value::StructCtor(id)),
+            NameRes::Variant(enm, idx) => {
+                let payload_len = self.world().enum_info(enm).variants[idx as usize].1.len();
+                if payload_len == 0 {
+                    Ok(Value::Enum {
+                        id: enm,
+                        variant: idx,
+                        payload: Rc::new(Vec::new()),
+                    })
+                } else {
+                    Ok(Value::VariantCtor(enm, idx))
+                }
+            }
+        }
+    }
+
+    // ---- calls ----
+
+    fn eval_call(
+        &mut self,
+        frame: &mut Frame,
+        expr: ExprId,
+        receiver: Option<ExprId>,
+        args: &[ast::Arg],
+        optional: bool,
+        span: Span,
+    ) -> Flow<Value> {
+        let module = frame.module;
+        let res: CallRes = self.tables(module).call_res[&expr].clone();
+
+        // Receiver first (leftmost in source). `?.` short-circuits on None
+        // before any argument is evaluated. A base that names a type or module
+        // (`Shape.Circle(..)`, `fs.read_text(..)`) is not a receiver at all.
+        let takes_receiver = res.args.iter().any(|s| matches!(s, ArgSource::Receiver));
+        let mut receiver_value: Option<Value> = None;
+        let mut receiver_place: Option<Place> = None;
+        if let Some(base) = receiver.filter(|_| takes_receiver) {
+            let first_inout = match res.target {
+                CallTarget::Fn(id) => self
+                    .world()
+                    .fn_info(id)
+                    .params
+                    .first()
+                    .is_some_and(|p| p.inout),
+                CallTarget::Builtin(id) => self.world().builtin(id).first_inout,
+                _ => false,
+            };
+            if first_inout {
+                let place = self.eval_place(frame, base)?;
+                receiver_value = Some(self.place_read(frame, &place)?);
+                receiver_place = Some(place);
+            } else {
+                let value = self.eval_expr(frame, base)?;
+                receiver_value = Some(if optional {
+                    match self.expect_option(value) {
+                        Some(inner) => inner,
+                        None => return Ok(self.none_value()),
+                    }
+                } else {
+                    value
+                });
+            }
+        }
+
+        // Given arguments in source order; inout arguments become places.
+        let mut given_values: Vec<Option<Value>> = vec![None; args.len()];
+        let mut given_places: Vec<Option<Place>> = (0..args.len()).map(|_| None).collect();
+        for (i, arg) in args.iter().enumerate() {
+            if arg.is_ref {
+                let place = self.eval_place(frame, arg.value)?;
+                given_values[i] = Some(self.place_read(frame, &place)?);
+                given_places[i] = Some(place);
+            } else {
+                given_values[i] = Some(self.eval_expr(frame, arg.value)?);
+            }
+        }
+
+        // Assemble parameter values in parameter order.
+        let mut param_values = Vec::with_capacity(res.args.len());
+        let mut writebacks: Vec<(usize, Place)> = Vec::new();
+        for (param_idx, source) in res.args.iter().enumerate() {
+            match source {
+                ArgSource::Receiver => {
+                    param_values.push(receiver_value.clone().expect("receiver present"));
+                    if let Some(place) = receiver_place.take() {
+                        writebacks.push((param_idx, place));
+                    }
+                }
+                ArgSource::Given(i) => {
+                    let i = *i as usize;
+                    param_values.push(given_values[i].clone().expect("argument evaluated"));
+                    if let Some(place) = given_places[i].take() {
+                        writebacks.push((param_idx, place));
+                    }
+                }
+                ArgSource::Default(default) => {
+                    let callee_module = match res.target {
+                        CallTarget::Fn(id) => self.world().fn_info(id).module,
+                        _ => module,
+                    };
+                    let mut const_frame = self.new_frame(callee_module, *default);
+                    let value = self.eval_expr(&mut const_frame, *default)?;
+                    param_values.push(value);
+                }
+            }
+        }
+
+        let result = match res.target {
+            CallTarget::Fn(id) => {
+                self.stack.push(StackEntry {
+                    name: self.world().fn_info(id).name.clone(),
+                    module,
+                    span,
+                });
+                let (result, finals) = self.call_fn_with_writeback(id, param_values)?;
+                self.stack.pop();
+                for (param_idx, place) in &writebacks {
+                    self.place_write(frame, place, finals[*param_idx].clone())?;
+                }
+                result
+            }
+            CallTarget::Builtin(id) => {
+                let kind = self.world().builtin(id).kind;
+                let (result, writeback) = self.builtin(kind, param_values, module, span)?;
+                if let Some(new_first) = writeback {
+                    let (_, place) = writebacks.first().expect("inout builtin has a place");
+                    self.place_write(frame, place, new_first)?;
+                }
+                result
+            }
+            CallTarget::StructCtor(id) => Value::Struct {
+                id,
+                fields: Rc::new(param_values),
+            },
+            CallTarget::Variant(enm, idx) => Value::Enum {
+                id: enm,
+                variant: idx,
+                payload: Rc::new(param_values),
+            },
+            CallTarget::Value => unreachable!("value calls are dispatched separately"),
+        };
+
+        if optional {
+            Ok(self.rewrap_optional(module, expr, result))
+        } else {
+            Ok(result)
+        }
+    }
+
+    /// Runs a user function; returns its value and the final parameter slots
+    /// (for inout copy-out).
+    fn call_fn_with_writeback(
+        &mut self,
+        id: FnId,
+        params: Vec<Value>,
+    ) -> Flow<(Value, Vec<Value>)> {
+        let info = self.world().fn_info(id);
+        let (module, body, span) = (info.module, info.body, info.span);
+        if self.stack.len() > MAX_CALL_DEPTH {
+            return Err(self.panic_at(module, span, "call depth limit reached"));
+        }
+        let param_count = params.len();
+        let mut frame = self.new_frame(module, body);
+        for (i, value) in params.into_iter().enumerate() {
+            self.write_slot(&mut frame, i as u32, value);
+        }
+        let result = match self.eval_expr(&mut frame, body) {
+            Ok(value) => value,
+            Err(signal) => match *signal {
+                Signal::Return(value) => value,
+                other => return Err(Box::new(other)),
+            },
+        };
+        let finals = (0..param_count)
+            .map(|i| self.read_slot(&frame, i as u32))
+            .collect();
+        Ok((result, finals))
+    }
+
+    fn call_fn(
+        &mut self,
+        id: FnId,
+        params: Vec<Value>,
+        caller_module: ModuleId,
+        call_span: Span,
+    ) -> Flow<Value> {
+        self.stack.push(StackEntry {
+            name: self.world().fn_info(id).name.clone(),
+            module: caller_module,
+            span: call_span,
+        });
+        let (result, _) = self.call_fn_with_writeback(id, params)?;
+        self.stack.pop();
+        Ok(result)
+    }
+
+    /// Calls a function value: closure, named function, constructor, builtin.
+    pub(crate) fn call_value(
+        &mut self,
+        callee: Value,
+        args: Vec<Value>,
+        module: ModuleId,
+        span: Span,
+    ) -> Flow<Value> {
+        match callee {
+            Value::Closure(closure) => self.call_closure(&closure, args, module, span),
+            Value::Fn(id) => self.call_fn(id, args, module, span),
+            Value::Builtin(id) => {
+                let kind = self.world().builtin(id).kind;
+                let (result, writeback) = self.builtin(kind, args, module, span)?;
+                debug_assert!(writeback.is_none(), "inout builtins are not values");
+                Ok(result)
+            }
+            Value::StructCtor(id) => Ok(Value::Struct {
+                id,
+                fields: Rc::new(args),
+            }),
+            Value::VariantCtor(enm, idx) => Ok(Value::Enum {
+                id: enm,
+                variant: idx,
+                payload: Rc::new(args),
+            }),
+            _ => unreachable!("non-callable value survived checking"),
+        }
+    }
+
+    fn call_closure(
+        &mut self,
+        closure: &ClosureValue,
+        args: Vec<Value>,
+        caller_module: ModuleId,
+        call_span: Span,
+    ) -> Flow<Value> {
+        if self.stack.len() > MAX_CALL_DEPTH {
+            return Err(self.panic_at(caller_module, call_span, "call depth limit reached"));
+        }
+        self.stack.push(StackEntry {
+            name: "fn(..)".to_string(),
+            module: caller_module,
+            span: call_span,
+        });
+        let mut frame = self.new_frame(closure.module, closure.expr);
+        frame.captures = closure.captures.clone();
+        for (i, value) in args.into_iter().enumerate() {
+            self.write_slot(&mut frame, i as u32, value);
+        }
+        let ast::ExprKind::Closure { body, .. } =
+            self.ast(closure.module).expr(closure.expr).kind.clone()
+        else {
+            unreachable!("closure value points at a closure expression");
+        };
+        let result = match self.eval_expr(&mut frame, body) {
+            Ok(value) => value,
+            Err(signal) => match *signal {
+                Signal::Return(value) => value,
+                other => return Err(Box::new(other)),
+            },
+        };
+        self.stack.pop();
+        Ok(result)
+    }
+
+    fn make_closure(&mut self, frame: &Frame, expr: ExprId) -> Value {
+        let module = frame.module;
+        let info = &self.tables(module).closures[&expr];
+        let captures = info
+            .captures
+            .iter()
+            .enumerate()
+            .map(|(i, source)| {
+                let needs_cell = !info.escaping || info.capture_cells.contains(&(i as u32));
+                match source {
+                    CaptureSource::Local(slot) => {
+                        if !info.escaping {
+                            match &frame.slots[*slot as usize] {
+                                Slot::Cell(cell) => Capture::Cell(Rc::clone(cell)),
+                                _ => unreachable!("shared capture slots live in cells"),
+                            }
+                        } else {
+                            let value = self.read_slot(frame, *slot);
+                            if needs_cell {
+                                Capture::Cell(Rc::new(RefCell::new(value)))
+                            } else {
+                                Capture::Snapshot(value)
+                            }
+                        }
+                    }
+                    CaptureSource::Capture(idx) => {
+                        let parent = &frame.captures[*idx as usize];
+                        if !info.escaping {
+                            match parent {
+                                Capture::Cell(cell) => Capture::Cell(Rc::clone(cell)),
+                                Capture::Snapshot(_) => {
+                                    unreachable!("shared capture sources live in cells")
+                                }
+                            }
+                        } else {
+                            let value = parent.read();
+                            if needs_cell {
+                                Capture::Cell(Rc::new(RefCell::new(value)))
+                            } else {
+                                Capture::Snapshot(value)
+                            }
+                        }
+                    }
+                }
+            })
+            .collect();
+        Value::Closure(Rc::new(ClosureValue {
+            module,
+            expr,
+            captures,
+        }))
+    }
+
+    // ---- option plumbing ----
+
+    fn none_value(&self) -> Value {
+        Value::Enum {
+            id: self.world().option,
+            variant: 1,
+            payload: Rc::new(Vec::new()),
+        }
+    }
+
+    pub(crate) fn some_value(&self, inner: Value) -> Value {
+        Value::Enum {
+            id: self.world().option,
+            variant: 0,
+            payload: Rc::new(vec![inner]),
+        }
+    }
+
+    /// Unwraps an Option value: Some(inner) → Some, None → None.
+    fn expect_option(&self, value: Value) -> Option<Value> {
+        match value {
+            Value::Enum {
+                id,
+                variant,
+                payload,
+            } if id == self.world().option => {
+                if variant == 0 {
+                    Some(payload[0].clone())
+                } else {
+                    None
+                }
+            }
+            _ => unreachable!("?. base type survived checking"),
+        }
+    }
+
+    fn rewrap_optional(&self, module: ModuleId, expr: ExprId, value: Value) -> Value {
+        let flattens = self
+            .tables(module)
+            .opt_flatten
+            .get(&expr)
+            .copied()
+            .unwrap_or(false);
+        if flattens {
+            value
+        } else {
+            self.some_value(value)
+        }
+    }
+
+    // ---- operators ----
+
+    fn eval_binary(
+        &mut self,
+        frame: &mut Frame,
+        op: BinOp,
+        lhs: ExprId,
+        rhs: ExprId,
+        span: Span,
+    ) -> Flow<Value> {
+        let module = frame.module;
+        match op {
+            BinOp::And => {
+                let l = self.eval_expr(frame, lhs)?;
+                if matches!(l, Value::Bool(false)) {
+                    return Ok(Value::Bool(false));
+                }
+                return self.eval_expr(frame, rhs);
+            }
+            BinOp::Or => {
+                let l = self.eval_expr(frame, lhs)?;
+                if matches!(l, Value::Bool(true)) {
+                    return Ok(Value::Bool(true));
+                }
+                return self.eval_expr(frame, rhs);
+            }
+            BinOp::OrElse => {
+                let l = self.eval_expr(frame, lhs)?;
+                return match self.expect_option(l) {
+                    Some(inner) => Ok(inner),
+                    None => self.eval_expr(frame, rhs),
+                };
+            }
+            _ => {}
+        }
+        let l = self.eval_expr(frame, lhs)?;
+        let r = self.eval_expr(frame, rhs)?;
+        self.apply_binop(op, l, r, module, span)
+    }
+
+    pub(crate) fn apply_binop(
+        &self,
+        op: BinOp,
+        l: Value,
+        r: Value,
+        module: ModuleId,
+        span: Span,
+    ) -> Flow<Value> {
+        use BinOp::*;
+        Ok(match (op, &l, &r) {
+            (Eq, ..) => Value::Bool(values_equal(&l, &r)),
+            (Ne, ..) => Value::Bool(!values_equal(&l, &r)),
+            (op, Value::Int(a), Value::Int(b)) => {
+                let (a, b) = (*a, *b);
+                match op {
+                    Add => Value::Int(
+                        a.checked_add(b)
+                            .ok_or_else(|| self.panic_at(module, span, "Int overflow in `+`"))?,
+                    ),
+                    Sub => Value::Int(
+                        a.checked_sub(b)
+                            .ok_or_else(|| self.panic_at(module, span, "Int overflow in `-`"))?,
+                    ),
+                    Mul => Value::Int(
+                        a.checked_mul(b)
+                            .ok_or_else(|| self.panic_at(module, span, "Int overflow in `*`"))?,
+                    ),
+                    Div => {
+                        if b == 0 {
+                            return Err(self.panic_at(module, span, "division by zero"));
+                        }
+                        Value::Int(
+                            a.checked_div(b).ok_or_else(|| {
+                                self.panic_at(module, span, "Int overflow in `/`")
+                            })?,
+                        )
+                    }
+                    Rem => {
+                        if b == 0 {
+                            return Err(self.panic_at(module, span, "modulo by zero"));
+                        }
+                        Value::Int(
+                            a.checked_rem(b).ok_or_else(|| {
+                                self.panic_at(module, span, "Int overflow in `%`")
+                            })?,
+                        )
+                    }
+                    Lt => Value::Bool(a < b),
+                    Le => Value::Bool(a <= b),
+                    Gt => Value::Bool(a > b),
+                    Ge => Value::Bool(a >= b),
+                    _ => unreachable!("Int operator survived checking"),
+                }
+            }
+            (op, Value::Float(a), Value::Float(b)) => {
+                let (a, b) = (*a, *b);
+                match op {
+                    Add => Value::Float(canonical(a + b)),
+                    Sub => Value::Float(canonical(a - b)),
+                    Mul => Value::Float(canonical(a * b)),
+                    Div => Value::Float(canonical(a / b)),
+                    Rem => Value::Float(canonical(a % b)),
+                    Lt => Value::Bool(a < b),
+                    Le => Value::Bool(a <= b),
+                    Gt => Value::Bool(a > b),
+                    Ge => Value::Bool(a >= b),
+                    _ => unreachable!("Float operator survived checking"),
+                }
+            }
+            (op, Value::Str(a), Value::Str(b)) => match op {
+                Lt => Value::Bool(a < b),
+                Le => Value::Bool(a <= b),
+                Gt => Value::Bool(a > b),
+                Ge => Value::Bool(a >= b),
+                _ => unreachable!("String operator survived checking"),
+            },
+            _ => unreachable!("operand types survived checking"),
+        })
+    }
+
+    // ---- indexing ----
+
+    fn eval_index(
+        &mut self,
+        frame: &mut Frame,
+        expr: ExprId,
+        base: Value,
+        index: ExprId,
+        span: Span,
+    ) -> Flow<Value> {
+        let module = frame.module;
+        match self.tables(module).index_kind[&expr] {
+            IndexKind::ListIndex => {
+                let i = self.eval_int(frame, index)?;
+                let Value::List(items) = &base else {
+                    unreachable!()
+                };
+                let idx = usize::try_from(i).ok().filter(|&i| i < items.len());
+                match idx {
+                    Some(i) => Ok(items[i].clone()),
+                    None => Err(self.panic_at(
+                        module,
+                        span,
+                        format!("index {i} is out of bounds (length {})", items.len()),
+                    )),
+                }
+            }
+            IndexKind::MapKey => {
+                let key = self.eval_expr(frame, index)?;
+                let key = MapKey::of(&key).expect("map key type survived checking");
+                let Value::Map(map) = &base else {
+                    unreachable!()
+                };
+                Ok(match map.get(&key) {
+                    Some(value) => self.some_value(value.clone()),
+                    None => self.none_value(),
+                })
+            }
+            IndexKind::ListSlice => {
+                let (start, end) = self.eval_range(frame, index)?;
+                let Value::List(items) = &base else {
+                    unreachable!()
+                };
+                let (a, b) = self.slice_bounds(start, end, items.len(), module, span)?;
+                Ok(Value::List(Rc::new(items[a..b].to_vec())))
+            }
+            IndexKind::StrSlice => {
+                let (start, end) = self.eval_range(frame, index)?;
+                let Value::Str(s) = &base else { unreachable!() };
+                let (a, b) = self.slice_bounds(start, end, s.len(), module, span)?;
+                if !s.is_char_boundary(a) || !s.is_char_boundary(b) {
+                    return Err(self.panic_at(
+                        module,
+                        span,
+                        "string slice does not fall on character boundaries",
+                    ));
+                }
+                Ok(Value::str(&s[a..b]))
+            }
+        }
+    }
+
+    fn slice_bounds(
+        &self,
+        start: i64,
+        end: i64,
+        len: usize,
+        module: ModuleId,
+        span: Span,
+    ) -> Flow<(usize, usize)> {
+        let ok = start >= 0 && end >= start && (end as usize) <= len;
+        if !ok {
+            return Err(self.panic_at(
+                module,
+                span,
+                format!("slice {start}..{end} is out of bounds (length {len})"),
+            ));
+        }
+        Ok((start as usize, end as usize))
+    }
+
+    fn eval_int(&mut self, frame: &mut Frame, expr: ExprId) -> Flow<i64> {
+        match self.eval_expr(frame, expr)? {
+            Value::Int(n) => Ok(n),
+            _ => unreachable!("Int type survived checking"),
+        }
+    }
+
+    /// Evaluates a range expression to half-open `(start, end)`.
+    fn eval_range(&mut self, frame: &mut Frame, expr: ExprId) -> Flow<(i64, i64)> {
+        let module = frame.module;
+        let span = self.ast(module).expr(expr).span;
+        let ast::ExprKind::Range {
+            start,
+            end,
+            inclusive,
+        } = self.ast(module).expr(expr).kind.clone()
+        else {
+            unreachable!("range position survived checking");
+        };
+        let s = self.eval_int(frame, start)?;
+        let e = self.eval_int(frame, end)?;
+        let e = if inclusive {
+            e.checked_add(1)
+                .ok_or_else(|| self.panic_at(module, span, "Int overflow in `..=`"))?
+        } else {
+            e
+        };
+        Ok((s, e))
+    }
+
+    // ---- patterns ----
+
+    fn match_pattern(&mut self, frame: &mut Frame, pat: PatId, value: &Value) -> bool {
+        let module = frame.module;
+        match self.ast(module).pat(pat).kind.clone() {
+            ast::PatKind::Missing | ast::PatKind::Wildcard => true,
+            ast::PatKind::LitInt(n) => matches!(value, Value::Int(v) if *v == n),
+            ast::PatKind::LitBool(b) => matches!(value, Value::Bool(v) if *v == b),
+            ast::PatKind::LitStr(s) => matches!(value, Value::Str(v) if v.as_ref() == s),
+            ast::PatKind::Range { lo, hi, inclusive } => match value {
+                Value::Int(v) => *v >= lo && if inclusive { *v <= hi } else { *v < hi },
+                _ => false,
+            },
+            ast::PatKind::Tuple(elems) => match value {
+                Value::Tuple(values) => elems
+                    .iter()
+                    .zip(values.iter())
+                    .all(|(p, v)| self.match_pattern(frame, *p, v)),
+                _ => false,
+            },
+            ast::PatKind::Or(alts) => alts.iter().any(|p| self.match_pattern(frame, *p, value)),
+            ast::PatKind::Path { args, .. } => {
+                match self.tables(module).pat_res.get(&pat).cloned() {
+                    Some(PatRes::Binding(slot)) => {
+                        self.write_slot(frame, slot, value.clone());
+                        true
+                    }
+                    Some(PatRes::Variant { enm, variant }) => match value {
+                        Value::Enum {
+                            id,
+                            variant: v,
+                            payload,
+                        } if *id == enm && *v == variant => match args {
+                            Some(pat_args) => pat_args
+                                .args
+                                .iter()
+                                .zip(payload.iter())
+                                .all(|(a, v)| self.match_pattern(frame, a.pat, v)),
+                            None => true,
+                        },
+                        _ => false,
+                    },
+                    Some(PatRes::Struct { fields, .. }) => match value {
+                        Value::Struct { fields: values, .. } => fields
+                            .iter()
+                            .all(|(idx, p)| self.match_pattern(frame, *p, &values[*idx as usize])),
+                        _ => false,
+                    },
+                    None => true,
+                }
+            }
+        }
+    }
+
+    // ---- blocks and statements ----
+
+    fn eval_block(&mut self, frame: &mut Frame, block: &ast::Block) -> Flow<Value> {
+        for stmt in &block.stmts {
+            self.exec_stmt(frame, stmt)?;
+        }
+        match block.tail {
+            Some(tail) => self.eval_expr(frame, tail),
+            None => Ok(Value::unit()),
+        }
+    }
+
+    fn exec_stmt(&mut self, frame: &mut Frame, stmt: &ast::Stmt) -> Flow<()> {
+        let module = frame.module;
+        match &stmt.kind {
+            ast::StmtKind::Let { target, value, .. } => {
+                let v = self.eval_expr(frame, *value)?;
+                self.bind_irrefutable(frame, *target, v);
+                Ok(())
+            }
+            ast::StmtKind::Assign { target, op, value } => {
+                self.exec_assign(frame, *target, *op, *value, stmt.span)
+            }
+            ast::StmtKind::Expr(expr) => {
+                self.eval_expr(frame, *expr)?;
+                Ok(())
+            }
+            ast::StmtKind::For(for_loop) => self.exec_for(frame, for_loop),
+            ast::StmtKind::Break => Err(Box::new(Signal::Break)),
+            ast::StmtKind::Continue => Err(Box::new(Signal::Continue)),
+            ast::StmtKind::Return(value) => {
+                let v = match value {
+                    Some(e) => self.eval_expr(frame, *e)?,
+                    None => Value::unit(),
+                };
+                Err(Box::new(Signal::Return(v)))
+            }
+            ast::StmtKind::Assert { cond, message } => {
+                let c = self.eval_expr(frame, *cond)?;
+                if matches!(c, Value::Bool(true)) {
+                    return Ok(());
+                }
+                let text = match message {
+                    Some(m) => match self.eval_expr(frame, *m)? {
+                        Value::Str(s) => s.to_string(),
+                        _ => unreachable!("assert message type survived checking"),
+                    },
+                    None => "assertion failed".to_string(),
+                };
+                Err(self.panic_at(module, stmt.span, text))
+            }
+        }
+    }
+
+    fn bind_irrefutable(&mut self, frame: &mut Frame, pat: PatId, value: Value) {
+        let module = frame.module;
+        match self.ast(module).pat(pat).kind.clone() {
+            ast::PatKind::Wildcard | ast::PatKind::Missing => {}
+            ast::PatKind::Tuple(elems) => {
+                let Value::Tuple(values) = value else {
+                    unreachable!("tuple binding type survived checking")
+                };
+                for (p, v) in elems.iter().zip(values.iter()) {
+                    self.bind_irrefutable(frame, *p, v.clone());
+                }
+            }
+            _ => {
+                if let Some(PatRes::Binding(slot)) = self.tables(module).pat_res.get(&pat) {
+                    self.write_slot(frame, *slot, value);
+                }
+            }
+        }
+    }
+
+    fn exec_for(&mut self, frame: &mut Frame, for_loop: &ast::ForLoop) -> Flow<()> {
+        match for_loop {
+            ast::ForLoop::Iter {
+                pat,
+                iterable,
+                body,
+            } => {
+                let module = frame.module;
+                let items: Vec<Value> =
+                    if let ast::ExprKind::Range { .. } = self.ast(module).expr(*iterable).kind {
+                        let (start, end) = self.eval_range(frame, *iterable)?;
+                        (start..end).map(Value::Int).collect()
+                    } else {
+                        match self.eval_expr(frame, *iterable)? {
+                            Value::List(items) => items.to_vec(),
+                            Value::Map(map) => map
+                                .iter()
+                                .map(|(k, v)| Value::Tuple(Rc::new(vec![k.to_value(), v.clone()])))
+                                .collect(),
+                            _ => unreachable!("iterable type survived checking"),
+                        }
+                    };
+                for item in items {
+                    self.bind_irrefutable(frame, *pat, item);
+                    match self.run_loop_body(frame, *body)? {
+                        LoopFlow::Continue => {}
+                        LoopFlow::Break => break,
+                    }
+                }
+                Ok(())
+            }
+            ast::ForLoop::While { cond, body } => {
+                loop {
+                    let c = self.eval_expr(frame, *cond)?;
+                    if !matches!(c, Value::Bool(true)) {
+                        break;
+                    }
+                    match self.run_loop_body(frame, *body)? {
+                        LoopFlow::Continue => {}
+                        LoopFlow::Break => break,
+                    }
+                }
+                Ok(())
+            }
+            ast::ForLoop::Infinite { body } => {
+                while let LoopFlow::Continue = self.run_loop_body(frame, *body)? {}
+                Ok(())
+            }
+        }
+    }
+
+    fn run_loop_body(&mut self, frame: &mut Frame, body: ExprId) -> Flow<LoopFlow> {
+        match self.eval_expr(frame, body) {
+            Ok(_) => Ok(LoopFlow::Continue),
+            Err(signal) => match *signal {
+                Signal::Break => Ok(LoopFlow::Break),
+                Signal::Continue => Ok(LoopFlow::Continue),
+                other => Err(Box::new(other)),
+            },
+        }
+    }
+
+    // ---- assignment and places ----
+
+    fn exec_assign(
+        &mut self,
+        frame: &mut Frame,
+        target: ExprId,
+        op: Option<BinOp>,
+        value: ExprId,
+        span: Span,
+    ) -> Flow<()> {
+        let module = frame.module;
+        if let ast::ExprKind::Tuple(targets) = self.ast(module).expr(target).kind.clone() {
+            let Value::Tuple(values) = self.eval_expr(frame, value)? else {
+                unreachable!("tuple assignment type survived checking")
+            };
+            for (t, v) in targets.iter().zip(values.iter()) {
+                let place = self.eval_place(frame, *t)?;
+                self.place_write(frame, &place, v.clone())?;
+            }
+            return Ok(());
+        }
+        let place = self.eval_place(frame, target)?;
+        let new = match op {
+            None => self.eval_expr(frame, value)?,
+            Some(op) => {
+                let current = self.place_read(frame, &place)?;
+                let rhs = self.eval_expr(frame, value)?;
+                self.apply_binop(op, current, rhs, module, span)?
+            }
+        };
+        self.place_write(frame, &place, new)
+    }
+
+    fn eval_place(&mut self, frame: &mut Frame, expr: ExprId) -> Flow<Place> {
+        let module = frame.module;
+        let span = self.ast(module).expr(expr).span;
+        let mut projs = Vec::new();
+        let mut current = expr;
+        loop {
+            match self.ast(module).expr(current).kind.clone() {
+                ast::ExprKind::Name(_) => {
+                    let root = self.tables(module).name_res[&current];
+                    projs.reverse();
+                    return Ok(Place { root, projs, span });
+                }
+                ast::ExprKind::Field { base, .. } => {
+                    projs.push(Proj::Field(self.tables(module).field_res[&current]));
+                    current = base;
+                }
+                ast::ExprKind::Index { base, index } => {
+                    match self.tables(module).index_kind[&current] {
+                        IndexKind::ListIndex => {
+                            let i = self.eval_int(frame, index)?;
+                            projs.push(Proj::ListIdx(i));
+                        }
+                        IndexKind::MapKey => {
+                            let key = self.eval_expr(frame, index)?;
+                            projs.push(Proj::Key(
+                                MapKey::of(&key).expect("map key type survived checking"),
+                            ));
+                        }
+                        IndexKind::ListSlice => {
+                            let (start, end) = self.eval_range(frame, index)?;
+                            projs.push(Proj::Slice(start, end));
+                        }
+                        IndexKind::StrSlice => {
+                            unreachable!("string slices are not places")
+                        }
+                    }
+                    current = base;
+                }
+                _ => unreachable!("place shape survived checking"),
+            }
+        }
+    }
+
+    fn place_read(&mut self, frame: &Frame, place: &Place) -> Flow<Value> {
+        let module = frame.module;
+        let mut value = match place.root {
+            NameRes::Local(slot) => self.read_slot(frame, slot),
+            NameRes::Capture(idx) => frame.captures[idx as usize].read(),
+            _ => unreachable!("place root survived checking"),
+        };
+        for proj in &place.projs {
+            value = match (proj, &value) {
+                (Proj::Field(idx), Value::Struct { fields, .. }) => fields[*idx as usize].clone(),
+                (Proj::ListIdx(i), Value::List(items)) => {
+                    let idx = usize::try_from(*i).ok().filter(|&i| i < items.len());
+                    match idx {
+                        Some(i) => items[i].clone(),
+                        None => {
+                            return Err(self.panic_at(
+                                module,
+                                place.span,
+                                format!("index {i} is out of bounds (length {})", items.len()),
+                            ));
+                        }
+                    }
+                }
+                (Proj::Key(key), Value::Map(map)) => match map.get(key) {
+                    Some(v) => v.clone(),
+                    None => {
+                        return Err(self.panic_at(module, place.span, "no value for this key"));
+                    }
+                },
+                (Proj::Slice(start, end), Value::List(items)) => {
+                    let (a, b) =
+                        self.slice_bounds(*start, *end, items.len(), module, place.span)?;
+                    Value::List(Rc::new(items[a..b].to_vec()))
+                }
+                _ => unreachable!("place projection survived checking"),
+            };
+        }
+        Ok(value)
+    }
+
+    fn place_write(&mut self, frame: &mut Frame, place: &Place, new: Value) -> Flow<()> {
+        let module = frame.module;
+        let mut root = match place.root {
+            NameRes::Local(slot) => self.read_slot(frame, slot),
+            NameRes::Capture(idx) => frame.captures[idx as usize].read(),
+            _ => unreachable!("place root survived checking"),
+        };
+        self.write_projected(&mut root, &place.projs, new, module, place.span)?;
+        match place.root {
+            NameRes::Local(slot) => self.write_slot(frame, slot, root),
+            NameRes::Capture(idx) => match &frame.captures[idx as usize] {
+                Capture::Cell(cell) => *cell.borrow_mut() = root,
+                Capture::Snapshot(_) => unreachable!("checker rejects snapshot mutation"),
+            },
+            _ => unreachable!(),
+        }
+        Ok(())
+    }
+
+    fn write_projected(
+        &self,
+        target: &mut Value,
+        projs: &[Proj],
+        new: Value,
+        module: ModuleId,
+        span: Span,
+    ) -> Flow<()> {
+        let Some((first, rest)) = projs.split_first() else {
+            *target = new;
+            return Ok(());
+        };
+        match (first, target) {
+            (Proj::Field(idx), Value::Struct { fields, .. }) => {
+                let fields = Rc::make_mut(fields);
+                self.write_projected(&mut fields[*idx as usize], rest, new, module, span)
+            }
+            (Proj::ListIdx(i), Value::List(items)) => {
+                let len = items.len();
+                let idx = usize::try_from(*i).ok().filter(|&i| i < len);
+                match idx {
+                    Some(i) => {
+                        let items = Rc::make_mut(items);
+                        self.write_projected(&mut items[i], rest, new, module, span)
+                    }
+                    None => Err(self.panic_at(
+                        module,
+                        span,
+                        format!("index {i} is out of bounds (length {len})"),
+                    )),
+                }
+            }
+            (Proj::Key(key), Value::Map(map)) => {
+                let map = Rc::make_mut(map);
+                if rest.is_empty() {
+                    map.insert(key.clone(), new);
+                    Ok(())
+                } else {
+                    match map.get(key) {
+                        Some(existing) => {
+                            let mut inner = existing.clone();
+                            self.write_projected(&mut inner, rest, new, module, span)?;
+                            map.insert(key.clone(), inner);
+                            Ok(())
+                        }
+                        None => Err(self.panic_at(module, span, "no value for this key")),
+                    }
+                }
+            }
+            (Proj::Slice(start, end), Value::List(items)) => {
+                let len = items.len();
+                let (a, b) = self.slice_bounds(*start, *end, len, module, span)?;
+                if rest.is_empty() {
+                    let Value::List(seg) = new else {
+                        unreachable!("slice assignment type survived checking")
+                    };
+                    let items = Rc::make_mut(items);
+                    items.splice(a..b, seg.iter().cloned());
+                    Ok(())
+                } else {
+                    let mut inner = Value::List(Rc::new(items[a..b].to_vec()));
+                    self.write_projected(&mut inner, rest, new, module, span)?;
+                    let Value::List(seg) = inner else {
+                        unreachable!()
+                    };
+                    let items = Rc::make_mut(items);
+                    items.splice(a..b, seg.iter().cloned());
+                    Ok(())
+                }
+            }
+            _ => unreachable!("place projection survived checking"),
+        }
+    }
+}
+
+enum LoopFlow {
+    Continue,
+    Break,
+}
+
+pub(crate) fn canonical(f: f64) -> f64 {
+    if f.is_nan() { f64::NAN } else { f }
+}

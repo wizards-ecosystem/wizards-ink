@@ -1,0 +1,3241 @@
+use std::collections::HashSet;
+
+use crate::ast::{self, BinOp, ExprId, ExprKind, PatId, StrPart, UnOp};
+use crate::check::exhaust;
+use crate::check::types::*;
+use crate::check::world::{TypeDef, ValueDef, World};
+use crate::check::{
+    ArgSource, BodyInfo, CallRes, CallTarget, CaptureSource, ClosureInfo, IndexKind, ModuleTables,
+    NameRes, PatRes,
+};
+use crate::diagnostics::Diagnostic;
+use crate::span::Span;
+
+pub fn check_fn_body(
+    world: &World,
+    module_id: ModuleId,
+    ast: &ast::Module,
+    fn_id: FnId,
+    const_tys: &[Ty],
+    tables: &mut ModuleTables,
+) {
+    let info = world.fn_info(fn_id);
+    let generics: Vec<String> = (0..info.generics).map(|i| format!("T{i}")).collect();
+    let mut checker = Checker::new(world, module_id, ast, const_tys, tables, generics);
+    checker.generic_names = fn_generic_names(ast, info.body, info.span);
+
+    checker.push_body(info.body, info.ret.clone(), false, false);
+    for param in &info.params {
+        checker.declare_param(&param.name, param.inout, param.ty.clone(), info.span);
+    }
+    for param in &info.params {
+        if let Some(default) = param.default {
+            checker.const_mode = true;
+            checker.infer_expr(default, Some(&param.ty));
+            checker.const_mode = false;
+        }
+    }
+    let body_ty = checker.infer_expr(info.body, None);
+    checker.check_body_result(info.body, &body_ty, &info.ret.clone());
+    checker.pop_body();
+    checker.finish();
+}
+
+pub fn check_test_body(
+    world: &World,
+    module_id: ModuleId,
+    ast: &ast::Module,
+    test_index: usize,
+    const_tys: &[Ty],
+    tables: &mut ModuleTables,
+) {
+    let body = world.tests[test_index].body;
+    let mut checker = Checker::new(world, module_id, ast, const_tys, tables, Vec::new());
+    checker.push_body(body, Ty::unit(), false, false);
+    let body_ty = checker.infer_expr(body, None);
+    checker.check_body_result(body, &body_ty, &Ty::unit());
+    checker.pop_body();
+    checker.finish();
+}
+
+pub fn check_const_body(
+    world: &World,
+    module_id: ModuleId,
+    ast: &ast::Module,
+    const_id: ConstId,
+    value: ExprId,
+    const_tys: &[Ty],
+    tables: &mut ModuleTables,
+) -> Ty {
+    let annotation = world.const_info(const_id).annotation.clone();
+    let mut checker = Checker::new(world, module_id, ast, const_tys, tables, Vec::new());
+    checker.push_body(value, Ty::unit(), false, false);
+    checker.const_mode = true;
+    let ty = checker.infer_expr(value, annotation.as_ref());
+    checker.const_mode = false;
+    let resolved = checker.u.resolve(&ty);
+    checker.pop_body();
+    checker.finish();
+    resolved
+}
+
+fn fn_generic_names(ast: &ast::Module, body: ExprId, span: Span) -> Vec<String> {
+    for item in &ast.items {
+        if let ast::Item::Fn(def) = item
+            && def.body == body
+            && def.span == span
+        {
+            return def.generics.iter().map(|g| g.text.clone()).collect();
+        }
+    }
+    Vec::new()
+}
+
+struct LocalInfo {
+    assignable: bool,
+    is_param: bool,
+    ty: Ty,
+}
+
+struct CaptureInfo {
+    source: CaptureSource,
+    name: String,
+    ty: Ty,
+    can_mutate: bool,
+    is_fn_param: bool,
+}
+
+struct BodyCtx {
+    key: ExprId,
+    ret: Ty,
+    escaping: bool,
+    locals: Vec<LocalInfo>,
+    scopes: Vec<Vec<(String, u32)>>,
+    captures: Vec<CaptureInfo>,
+    cells: HashSet<u32>,
+    capture_cells: HashSet<u32>,
+    loop_depth: u32,
+}
+
+struct HoleCheck {
+    ty: Ty,
+    format: Option<ast::FormatSpec>,
+    span: Span,
+}
+
+enum Resolved {
+    Value(NameRes, Ty),
+    EnumType(EnumId),
+    StructType(StructId),
+    Module(ModuleId),
+    AmbiguousBuiltin,
+    Unknown,
+}
+
+struct Checker<'a> {
+    world: &'a World,
+    module_id: ModuleId,
+    ast: &'a ast::Module,
+    const_tys: &'a [Ty],
+    tables: &'a mut ModuleTables,
+    u: Unifier,
+    bodies: Vec<BodyCtx>,
+    generic_names: Vec<String>,
+    /// (expr span, ty) for every inferred expression — resolution audited at the end.
+    audit: Vec<(Span, Ty)>,
+    holes: Vec<HoleCheck>,
+    stmt_results: Vec<(Span, Ty)>,
+    map_keys: Vec<(Span, Ty)>,
+    const_mode: bool,
+    allow_fn_param: bool,
+}
+
+impl<'a> Checker<'a> {
+    fn new(
+        world: &'a World,
+        module_id: ModuleId,
+        ast: &'a ast::Module,
+        const_tys: &'a [Ty],
+        tables: &'a mut ModuleTables,
+        generic_names: Vec<String>,
+    ) -> Self {
+        Checker {
+            world,
+            module_id,
+            ast,
+            const_tys,
+            tables,
+            u: Unifier::default(),
+            bodies: Vec::new(),
+            generic_names,
+            audit: Vec::new(),
+            holes: Vec::new(),
+            stmt_results: Vec::new(),
+            map_keys: Vec::new(),
+            const_mode: false,
+            allow_fn_param: false,
+        }
+    }
+
+    // ---- diagnostics ----
+
+    fn error(&mut self, code: &'static str, span: Span, message: impl Into<String>) {
+        self.tables
+            .diagnostics
+            .push(Diagnostic::error(code, span, message));
+    }
+
+    fn show(&self, ty: &Ty) -> String {
+        display(&self.u.resolve(ty), self.world)
+    }
+
+    /// A unit-returning body treats a non-unit final value as an unused
+    /// result, not a return-type mismatch — the fix is different.
+    fn check_body_result(&mut self, body: ExprId, body_ty: &Ty, ret: &Ty) {
+        if ret.is_unit() {
+            let span = match &self.ast.expr(body).kind {
+                ExprKind::Block(block) => block
+                    .tail
+                    .map(|t| self.ast.expr(t).span)
+                    .unwrap_or(self.ast.expr(body).span),
+                _ => self.ast.expr(body).span,
+            };
+            self.stmt_results.push((span, body_ty.clone()));
+        } else {
+            let span = self.ast.expr(body).span;
+            self.unify_at(body_ty, ret, span, "this function's body");
+        }
+    }
+
+    fn const_call_error(&mut self, span: Span) -> Ty {
+        self.error(
+            "const-expr",
+            span,
+            "compile-time expressions can construct values but not call functions",
+        );
+        Ty::Error
+    }
+
+    fn unify_at(&mut self, found: &Ty, expected: &Ty, span: Span, what: &str) {
+        if let Err((a, b)) = self.u.unify(found, expected) {
+            let found = display(&self.u.resolve(&a), self.world);
+            let expected = display(&self.u.resolve(&b), self.world);
+            self.error(
+                "type-mismatch",
+                span,
+                format!("{what} has type {found}, but {expected} is required here"),
+            );
+        }
+    }
+
+    // ---- bodies, scopes, locals ----
+
+    fn push_body(&mut self, key: ExprId, ret: Ty, is_closure: bool, escaping: bool) {
+        let _ = is_closure;
+        self.bodies.push(BodyCtx {
+            key,
+            ret,
+            escaping,
+            locals: Vec::new(),
+            scopes: vec![Vec::new()],
+            captures: Vec::new(),
+            cells: HashSet::new(),
+            capture_cells: HashSet::new(),
+            loop_depth: 0,
+        });
+    }
+
+    fn pop_body(&mut self) {
+        let body = self.bodies.pop().expect("body");
+        self.tables.bodies.insert(
+            body.key,
+            BodyInfo {
+                slots: body.locals.len() as u32,
+                cells: body.cells,
+            },
+        );
+        if !self.bodies.is_empty() {
+            self.tables.closures.insert(
+                body.key,
+                ClosureInfo {
+                    escaping: body.escaping,
+                    captures: body.captures.iter().map(|c| c.source).collect(),
+                    capture_cells: body.capture_cells,
+                },
+            );
+        }
+    }
+
+    fn body(&mut self) -> &mut BodyCtx {
+        self.bodies.last_mut().expect("body")
+    }
+
+    fn push_scope(&mut self) {
+        self.body().scopes.push(Vec::new());
+    }
+
+    fn pop_scope(&mut self) {
+        self.body().scopes.pop();
+    }
+
+    fn declare_param(&mut self, name: &str, inout: bool, ty: Ty, span: Span) -> u32 {
+        self.declare(name, inout, true, ty, span)
+    }
+
+    fn declare_local(&mut self, name: &str, mutable: bool, ty: Ty, span: Span) -> u32 {
+        self.declare(name, mutable, false, ty, span)
+    }
+
+    fn declare(&mut self, name: &str, assignable: bool, is_param: bool, ty: Ty, span: Span) -> u32 {
+        let body = self.bodies.last_mut().expect("body");
+        let scope = body.scopes.last().expect("scope");
+        if name != "_" && scope.iter().any(|(n, _)| n == name) {
+            let message =
+                format!("`{name}` is already defined in this scope — shadowing needs a new scope");
+            self.error("duplicate-binding", span, message);
+        }
+        let body = self.bodies.last_mut().expect("body");
+        let slot = body.locals.len() as u32;
+        body.locals.push(LocalInfo {
+            assignable,
+            is_param,
+            ty,
+        });
+        body.scopes
+            .last_mut()
+            .expect("scope")
+            .push((name.to_string(), slot));
+        slot
+    }
+
+    /// Finds a name in the local scopes of the current or an enclosing body,
+    /// threading captures through every closure in between.
+    fn lookup_local(&mut self, name: &str) -> Option<(NameRes, Ty, bool, bool, bool)> {
+        let top = self.bodies.len() - 1;
+
+        // Already captured by the innermost closure?
+        if let Some(idx) = self.bodies[top]
+            .captures
+            .iter()
+            .position(|c| c.name == name)
+        {
+            let c = &self.bodies[top].captures[idx];
+            return Some((
+                NameRes::Capture(idx as u32),
+                c.ty.clone(),
+                c.can_mutate,
+                c.is_fn_param,
+                true,
+            ));
+        }
+
+        let mut owner = None;
+        for level in (0..=top).rev() {
+            let body = &self.bodies[level];
+            let found = body
+                .scopes
+                .iter()
+                .rev()
+                .find_map(|scope| scope.iter().rev().find(|(n, _)| n == name))
+                .map(|(_, slot)| *slot);
+            if let Some(slot) = found {
+                owner = Some((level, slot));
+                break;
+            }
+        }
+        let (level, slot) = owner?;
+
+        if level == top {
+            let local = &self.bodies[level].locals[slot as usize];
+            return Some((
+                NameRes::Local(slot),
+                local.ty.clone(),
+                local.assignable,
+                local.is_param && matches!(self.u.shallow(&local.ty), Ty::Fn(..)),
+                false,
+            ));
+        }
+
+        // Capture chain: every body between the owner and here is a closure.
+        let assignable = self.bodies[level].locals[slot as usize].assignable;
+        let ty = self.bodies[level].locals[slot as usize].ty.clone();
+        let is_fn_param = self.bodies[level].locals[slot as usize].is_param
+            && matches!(self.u.shallow(&ty), Ty::Fn(..));
+        let all_nonescaping = self.bodies[level + 1..=top].iter().all(|b| !b.escaping);
+        let can_mutate = assignable && all_nonescaping;
+
+        let mut source = CaptureSource::Local(slot);
+        let mut idx = 0u32;
+        for i in level + 1..=top {
+            let existing = self.bodies[i].captures.iter().position(|c| c.name == name);
+            idx = match existing {
+                Some(found) => found as u32,
+                None => {
+                    // A non-escaping closure shares its source, which must live in a cell.
+                    if !self.bodies[i].escaping {
+                        match source {
+                            CaptureSource::Local(s) => {
+                                self.bodies[i - 1].cells.insert(s);
+                            }
+                            CaptureSource::Capture(c) => {
+                                self.bodies[i - 1].capture_cells.insert(c);
+                            }
+                        }
+                    }
+                    self.bodies[i].captures.push(CaptureInfo {
+                        source,
+                        name: name.to_string(),
+                        ty: ty.clone(),
+                        can_mutate,
+                        is_fn_param,
+                    });
+                    self.bodies[i].captures.len() as u32 - 1
+                }
+            };
+            source = CaptureSource::Capture(idx);
+        }
+        Some((NameRes::Capture(idx), ty, can_mutate, is_fn_param, true))
+    }
+
+    // ---- name resolution ----
+
+    fn resolve_name(&mut self, name: &str) -> Resolved {
+        if let Some((res, ty, _, is_fn_param, _)) = self.lookup_local(name) {
+            if is_fn_param && !self.allow_fn_param {
+                // Reported at the use site by the caller via Resolved::Value check.
+            }
+            return Resolved::Value(res, ty);
+        }
+        let module = self.world.module(self.module_id);
+        if let Some(def) = module.values.get(name) {
+            return self.value_def_to_resolved(def.clone());
+        }
+        if let Some(def) = self.world.prelude_values.get(name) {
+            return self.value_def_to_resolved(def.clone());
+        }
+        if let Some(def) = module.types.get(name) {
+            return match *def {
+                TypeDef::Enum(id) => Resolved::EnumType(id),
+                TypeDef::Struct(id) => Resolved::StructType(id),
+            };
+        }
+        match name {
+            "Option" => return Resolved::EnumType(self.world.option),
+            "Result" => return Resolved::EnumType(self.world.result),
+            "ParseError" => return Resolved::EnumType(self.world.parse_error),
+            _ => {}
+        }
+        if let Some(&id) = module.imports.get(name) {
+            return Resolved::Module(id);
+        }
+        Resolved::Unknown
+    }
+
+    fn value_def_to_resolved(&mut self, def: ValueDef) -> Resolved {
+        match def {
+            ValueDef::Fn(id) => {
+                let info = self.world.fn_info(id);
+                if info.params.iter().any(|p| p.inout) {
+                    // Callable, but not a first-class value; callers decide.
+                }
+                let args = self.u.fresh_many(info.generics as usize);
+                let params: Vec<Ty> = info
+                    .params
+                    .iter()
+                    .map(|p| p.ty.instantiate(&args))
+                    .collect();
+                let ret = info.ret.instantiate(&args);
+                Resolved::Value(NameRes::Fn(id), Ty::Fn(params, Box::new(ret)))
+            }
+            ValueDef::Const(id) => {
+                let ty = self
+                    .const_tys
+                    .get(id.0 as usize)
+                    .cloned()
+                    .unwrap_or(Ty::Error);
+                Resolved::Value(NameRes::Const(id), ty)
+            }
+            ValueDef::Builtins(set) => {
+                if set.len() == 1 {
+                    let sig = self.world.builtin(set[0]);
+                    let args = self.u.fresh_many(sig.generics as usize);
+                    let params: Vec<Ty> = sig.params.iter().map(|p| p.instantiate(&args)).collect();
+                    let ret = sig.ret.instantiate(&args);
+                    Resolved::Value(NameRes::Builtin(set[0]), Ty::Fn(params, Box::new(ret)))
+                } else {
+                    Resolved::AmbiguousBuiltin
+                }
+            }
+            ValueDef::Variant(enm, idx) => {
+                let info = self.world.enum_info(enm);
+                let args = self.u.fresh_many(info.generics as usize);
+                let payload: Vec<Ty> = info.variants[idx as usize]
+                    .1
+                    .iter()
+                    .map(|t| t.instantiate(&args))
+                    .collect();
+                let enum_ty = Ty::Enum(enm, args);
+                let ty = if payload.is_empty() {
+                    enum_ty
+                } else {
+                    Ty::Fn(payload, Box::new(enum_ty))
+                };
+                Resolved::Value(NameRes::Variant(enm, idx), ty)
+            }
+        }
+    }
+
+    fn suggest(&self, name: &str) -> Option<String> {
+        let mut candidates: Vec<String> = Vec::new();
+        for body in &self.bodies {
+            for scope in &body.scopes {
+                candidates.extend(scope.iter().map(|(n, _)| n.clone()));
+            }
+        }
+        candidates.extend(self.world.module(self.module_id).values.keys().cloned());
+        candidates.extend(self.world.prelude_values.keys().map(|k| k.to_string()));
+        candidates
+            .into_iter()
+            .filter(|c| c != name && edit_distance(c, name) <= 2 && name.len() > 2)
+            .min_by_key(|c| edit_distance(c, name))
+    }
+
+    // ---- expressions ----
+
+    fn infer_expr(&mut self, expr: ExprId, expected: Option<&Ty>) -> Ty {
+        let span = self.ast.expr(expr).span;
+        let ty = self.infer_expr_inner(expr, expected);
+        if let Some(exp) = expected {
+            self.unify_at(&ty, exp, span, "this expression");
+        }
+        self.audit.push((span, ty.clone()));
+        ty
+    }
+
+    fn infer_expr_inner(&mut self, expr: ExprId, expected: Option<&Ty>) -> Ty {
+        let span = self.ast.expr(expr).span;
+        let kind = self.ast.expr(expr).kind.clone();
+        if self.const_mode && !const_allowed(&kind) {
+            self.error(
+                "const-expr",
+                span,
+                "this must be compile-time evaluable: literals, constants, constructors, \
+                 arithmetic, and collections of those",
+            );
+            return Ty::Error;
+        }
+        match kind {
+            ExprKind::Missing => Ty::Error,
+            ExprKind::Int(_) => Ty::Int,
+            ExprKind::Float(_) => Ty::Float,
+            ExprKind::Bool(_) => Ty::Bool,
+            ExprKind::Str(parts) => {
+                for part in &parts {
+                    if let StrPart::Hole { expr, format, .. } = part {
+                        let hole_span = self.ast.expr(*expr).span;
+                        let ty = self.infer_expr(*expr, None);
+                        self.holes.push(HoleCheck {
+                            ty,
+                            format: *format,
+                            span: hole_span,
+                        });
+                    }
+                }
+                Ty::Str
+            }
+            ExprKind::Name(name) => self.infer_name(expr, &name, span),
+            ExprKind::Field {
+                base,
+                name,
+                optional,
+            } => self.infer_field(expr, base, &name, optional, span),
+            ExprKind::MethodCall {
+                base,
+                name,
+                args,
+                optional,
+            } => self.infer_method_call(expr, base, &name, &args, optional, span),
+            ExprKind::Call { callee, args } => self.infer_call(expr, callee, &args, span),
+            ExprKind::Index { base, index } => self.infer_index(expr, base, index, false, span).0,
+            ExprKind::Range { .. } => {
+                self.error(
+                    "range-position",
+                    span,
+                    "ranges appear only in `for` headers and index positions in v0.1",
+                );
+                Ty::Error
+            }
+            ExprKind::Unary { op, operand } => {
+                let ty = self.infer_expr(operand, None);
+                match op {
+                    UnOp::Not => {
+                        self.unify_at(&ty, &Ty::Bool, span, "the operand of `!`");
+                        Ty::Bool
+                    }
+                    UnOp::Neg => match self.u.shallow(&ty) {
+                        Ty::Int => Ty::Int,
+                        Ty::Float => Ty::Float,
+                        Ty::Error | Ty::Never => Ty::Error,
+                        other => {
+                            let shown = display(&self.u.resolve(&other), self.world);
+                            self.error(
+                                "numeric-op",
+                                span,
+                                format!("`-` negates Int or Float, not {shown}"),
+                            );
+                            Ty::Error
+                        }
+                    },
+                }
+            }
+            ExprKind::Binary { op, lhs, rhs } => self.infer_binary(op, lhs, rhs, span),
+            ExprKind::If {
+                cond,
+                then_branch,
+                else_branch,
+            } => {
+                let cond_span = self.ast.expr(cond).span;
+                let cond_ty = self.infer_expr(cond, None);
+                self.unify_at(&cond_ty, &Ty::Bool, cond_span, "an `if` condition");
+                let then_ty = self.infer_expr(then_branch, expected);
+                match else_branch {
+                    Some(else_branch) => {
+                        let else_ty = self.infer_expr(else_branch, expected);
+                        let else_span = self.ast.expr(else_branch).span;
+                        self.unify_at(&else_ty, &then_ty, else_span, "the `else` branch");
+                        self.u.join(&then_ty, &else_ty)
+                    }
+                    None => {
+                        let then_span = self.ast.expr(then_branch).span;
+                        self.unify_at(
+                            &then_ty,
+                            &Ty::unit(),
+                            then_span,
+                            "an `if` without `else` produces no value, so its body",
+                        );
+                        Ty::unit()
+                    }
+                }
+            }
+            ExprKind::Match { scrutinee, arms } => {
+                self.infer_match(scrutinee, &arms, expected, span)
+            }
+            ExprKind::Block(block) => self.infer_block(&block, expected),
+            ExprKind::Closure { .. } => self.infer_closure(expr, expected, true),
+            ExprKind::Try(operand) => {
+                let operand_span = self.ast.expr(operand).span;
+                let operand_ty = self.infer_expr(operand, None);
+                let ok = self.u.fresh();
+                let err = self.u.fresh();
+                let result_ty = self.world.result_of(ok.clone(), err.clone());
+                if self.u.unify(&operand_ty, &result_ty).is_err() {
+                    let shown = self.show(&operand_ty);
+                    self.error(
+                        "try-operand",
+                        operand_span,
+                        format!("`try` unwraps a Result, but this has type {shown}"),
+                    );
+                    return Ty::Error;
+                }
+                let ret = self.bodies.last().expect("body").ret.clone();
+                let ret_ok = self.u.fresh();
+                let fn_result = self.world.result_of(ret_ok, err);
+                if self.u.unify(&ret, &fn_result).is_err() {
+                    self.error(
+                        "try-needs-result",
+                        span,
+                        "`try` propagates the error, so the enclosing function must return \
+                         Result with the same error type",
+                    );
+                }
+                ok
+            }
+            ExprKind::List(elems) => {
+                let elem = self.u.fresh();
+                let ty = Ty::List(Box::new(elem.clone()));
+                if let Some(exp) = expected {
+                    let _ = self.u.unify(&ty, exp);
+                }
+                for e in elems {
+                    self.infer_expr(e, Some(&elem));
+                }
+                ty
+            }
+            ExprKind::MapLit(entries) => {
+                let key = self.u.fresh();
+                let value = self.u.fresh();
+                let ty = Ty::Map(Box::new(key.clone()), Box::new(value.clone()));
+                if let Some(exp) = expected {
+                    let _ = self.u.unify(&ty, exp);
+                }
+                for (k, v) in entries {
+                    self.infer_expr(k, Some(&key));
+                    self.infer_expr(v, Some(&value));
+                }
+                self.map_keys.push((span, key));
+                ty
+            }
+            ExprKind::Tuple(elems) => {
+                let elem_expects: Vec<Option<Ty>> = match expected.map(|e| self.u.shallow(e)) {
+                    Some(Ty::Tuple(exps)) if exps.len() == elems.len() => {
+                        exps.into_iter().map(Some).collect()
+                    }
+                    _ => vec![None; elems.len()],
+                };
+                Ty::Tuple(
+                    elems
+                        .iter()
+                        .zip(elem_expects)
+                        .map(|(&e, exp)| self.infer_expr(e, exp.as_ref()))
+                        .collect(),
+                )
+            }
+        }
+    }
+
+    fn infer_name(&mut self, expr: ExprId, name: &str, span: Span) -> Ty {
+        match self.resolve_name(name) {
+            Resolved::Value(res, ty) => {
+                if let NameRes::Fn(id) = res {
+                    let info = self.world.fn_info(id);
+                    if info.params.iter().any(|p| p.inout) {
+                        self.error(
+                            "inout-fn-value",
+                            span,
+                            format!(
+                                "`{name}` has an inout parameter, so it can only be called \
+                                 directly, not passed as a value"
+                            ),
+                        );
+                    }
+                }
+                if !self.allow_fn_param
+                    && let Some((_, _, _, true, _)) = self.lookup_local(name)
+                {
+                    self.error(
+                        "escaping-fn-param",
+                        span,
+                        format!(
+                            "`{name}` is a non-escaping function parameter — call it or \
+                             pass it along; storing or returning it arrives with effects \
+                             in v0.2"
+                        ),
+                    );
+                }
+                self.tables.name_res.insert(expr, res);
+                ty
+            }
+            Resolved::StructType(id) => {
+                self.tables.name_res.insert(expr, NameRes::StructCtor(id));
+                let info = self.world.struct_info(id);
+                let args = self.u.fresh_many(info.generics as usize);
+                let fields: Vec<Ty> = info
+                    .fields
+                    .iter()
+                    .map(|(_, t)| t.instantiate(&args))
+                    .collect();
+                Ty::Fn(fields, Box::new(Ty::Struct(id, args)))
+            }
+            Resolved::EnumType(id) => {
+                let enum_name = &self.world.enum_info(id).name;
+                self.error(
+                    "type-as-value",
+                    span,
+                    format!("`{enum_name}` is a type — construct a value with `{enum_name}.Variant(...)`"),
+                );
+                Ty::Error
+            }
+            Resolved::Module(_) => {
+                self.error(
+                    "module-as-value",
+                    span,
+                    format!("`{name}` is a module — use one of its items, like `{name}.item`"),
+                );
+                Ty::Error
+            }
+            Resolved::AmbiguousBuiltin => {
+                self.error(
+                    "ambiguous-builtin",
+                    span,
+                    format!(
+                        "`{name}` names several built-in functions — call it directly, or wrap \
+                         it: fn(x) {{ {name}(x) }}"
+                    ),
+                );
+                Ty::Error
+            }
+            Resolved::Unknown => {
+                let mut message = format!("cannot find `{name}`");
+                if let Some(suggestion) = self.suggest(name) {
+                    message.push_str(&format!(" — did you mean `{suggestion}`?"));
+                }
+                self.error("unknown-name", span, message);
+                Ty::Error
+            }
+        }
+    }
+
+    fn infer_field(
+        &mut self,
+        expr: ExprId,
+        base: ExprId,
+        name: &ast::Name,
+        optional: bool,
+        span: Span,
+    ) -> Ty {
+        // `module.item` and `Enum.Variant` read as field syntax; resolve those first.
+        if let ExprKind::Name(base_name) = &self.ast.expr(base).kind
+            && !optional
+        {
+            match self.resolve_name(base_name) {
+                Resolved::Module(id) => {
+                    return self.module_member(expr, id, name, span);
+                }
+                Resolved::EnumType(id) => {
+                    return self.variant_value(expr, id, name, span);
+                }
+                _ => {}
+            }
+        }
+        if !optional && let Some((enm, _)) = self.module_enum_base(base) {
+            return self.variant_value(expr, enm, name, span);
+        }
+        if self.const_mode {
+            self.error(
+                "const-expr",
+                span,
+                "compile-time expressions cannot read fields of runtime values",
+            );
+            return Ty::Error;
+        }
+
+        let base_ty = self.infer_expr(base, None);
+        let inner = if optional {
+            let elem = self.u.fresh();
+            let opt = self.world.option_of(elem.clone());
+            let base_span = self.ast.expr(base).span;
+            self.unify_at(&base_ty, &opt, base_span, "`?.` needs an Option, but this");
+            elem
+        } else {
+            base_ty
+        };
+
+        let field_ty = match self.u.shallow(&inner) {
+            Ty::Struct(id, args) => {
+                let info = self.world.struct_info(id);
+                match info.fields.iter().position(|(n, _)| n == &name.text) {
+                    Some(idx) => {
+                        self.tables.field_res.insert(expr, idx as u32);
+                        info.fields[idx].1.instantiate(&args)
+                    }
+                    None => {
+                        let struct_name = &info.name;
+                        self.error(
+                            "unknown-field",
+                            name.span,
+                            format!("`{struct_name}` has no field `{}`", name.text),
+                        );
+                        Ty::Error
+                    }
+                }
+            }
+            Ty::Error | Ty::Never => Ty::Error,
+            Ty::Var(_) => {
+                self.error(
+                    "cannot-infer",
+                    span,
+                    "the type here isn't known yet — add an annotation",
+                );
+                Ty::Error
+            }
+            other => {
+                let shown = display(&self.u.resolve(&other), self.world);
+                self.error(
+                    "unknown-field",
+                    name.span,
+                    format!("{shown} has no fields — functions are called with `()`"),
+                );
+                Ty::Error
+            }
+        };
+
+        if optional {
+            self.wrap_optional(expr, field_ty)
+        } else {
+            field_ty
+        }
+    }
+
+    fn wrap_optional(&mut self, expr: ExprId, member_ty: Ty) -> Ty {
+        let flattens = matches!(
+            self.u.shallow(&member_ty),
+            Ty::Enum(id, _) if id == self.world.option
+        );
+        self.tables.opt_flatten.insert(expr, flattens);
+        if flattens {
+            member_ty
+        } else {
+            self.world.option_of(member_ty)
+        }
+    }
+
+    /// `base` shaped like `module.EnumName` — the qualified enum for
+    /// cross-module variant access.
+    fn module_enum_base(&mut self, base: ExprId) -> Option<(EnumId, ModuleId)> {
+        let ExprKind::Field {
+            base: inner,
+            name,
+            optional: false,
+        } = &self.ast.expr(base).kind
+        else {
+            return None;
+        };
+        let ExprKind::Name(module_name) = &self.ast.expr(*inner).kind else {
+            return None;
+        };
+        let module_name = module_name.clone();
+        let type_name = name.text.clone();
+        let Resolved::Module(module) = self.resolve_name(&module_name) else {
+            return None;
+        };
+        match self.world.module(module).types.get(&type_name).copied() {
+            Some(TypeDef::Enum(id)) => {
+                self.check_type_visibility(
+                    TypeDef::Enum(id),
+                    &module_name,
+                    self.ast.expr(base).span,
+                );
+                Some((id, module))
+            }
+            _ => None,
+        }
+    }
+
+    fn check_type_visibility(&mut self, def: TypeDef, module_name: &str, span: Span) {
+        let (is_pub, name) = match def {
+            TypeDef::Struct(id) => {
+                let info = self.world.struct_info(id);
+                (info.is_pub, info.name.clone())
+            }
+            TypeDef::Enum(id) => {
+                let info = self.world.enum_info(id);
+                (info.is_pub, info.name.clone())
+            }
+        };
+        if !is_pub {
+            self.error(
+                "private-item",
+                span,
+                format!("`{module_name}.{name}` is private — mark it `pub`"),
+            );
+        }
+    }
+
+    fn module_member(
+        &mut self,
+        expr: ExprId,
+        module: ModuleId,
+        name: &ast::Name,
+        span: Span,
+    ) -> Ty {
+        let module_name = self.world.module(module).name.clone();
+        match self.world.module(module).types.get(&name.text).copied() {
+            Some(TypeDef::Struct(id)) => {
+                self.check_type_visibility(TypeDef::Struct(id), &module_name, span);
+                self.tables.name_res.insert(expr, NameRes::StructCtor(id));
+                let info = self.world.struct_info(id);
+                let args = self.u.fresh_many(info.generics as usize);
+                let fields: Vec<Ty> = info
+                    .fields
+                    .iter()
+                    .map(|(_, t)| t.instantiate(&args))
+                    .collect();
+                return Ty::Fn(fields, Box::new(Ty::Struct(id, args)));
+            }
+            Some(TypeDef::Enum(_)) => {
+                self.error(
+                    "type-as-value",
+                    span,
+                    format!(
+                        "`{module_name}.{0}` is an enum — write `{module_name}.{0}.Variant`",
+                        name.text
+                    ),
+                );
+                return Ty::Error;
+            }
+            None => {}
+        }
+        match self.world.module(module).values.get(&name.text).cloned() {
+            Some(def) => {
+                let private = match &def {
+                    ValueDef::Fn(id) => !self.world.fn_info(*id).is_pub,
+                    ValueDef::Const(id) => !self.world.const_info(*id).is_pub,
+                    _ => false,
+                };
+                if private {
+                    self.error(
+                        "private-item",
+                        span,
+                        format!("`{module_name}.{}` is private — mark it `pub`", name.text),
+                    );
+                }
+                match self.value_def_to_resolved(def) {
+                    Resolved::Value(res, ty) => {
+                        self.tables.name_res.insert(expr, res);
+                        ty
+                    }
+                    _ => Ty::Error,
+                }
+            }
+            None => {
+                self.error(
+                    "unknown-name",
+                    span,
+                    format!("module `{module_name}` has no `{}`", name.text),
+                );
+                Ty::Error
+            }
+        }
+    }
+
+    fn variant_value(&mut self, expr: ExprId, id: EnumId, name: &ast::Name, span: Span) -> Ty {
+        let info = self.world.enum_info(id);
+        match info.variant(&name.text) {
+            Some(idx) => {
+                self.tables.name_res.insert(expr, NameRes::Variant(id, idx));
+                let args = self.u.fresh_many(info.generics as usize);
+                let payload: Vec<Ty> = info.variants[idx as usize]
+                    .1
+                    .iter()
+                    .map(|t| t.instantiate(&args))
+                    .collect();
+                let enum_ty = Ty::Enum(id, args);
+                if payload.is_empty() {
+                    enum_ty
+                } else {
+                    Ty::Fn(payload, Box::new(enum_ty))
+                }
+            }
+            None => {
+                let enum_name = &info.name;
+                self.error(
+                    "unknown-variant",
+                    span,
+                    format!("`{enum_name}` has no variant `{}`", name.text),
+                );
+                Ty::Error
+            }
+        }
+    }
+
+    // ---- calls ----
+
+    fn infer_call(&mut self, expr: ExprId, callee: ExprId, args: &[ast::Arg], span: Span) -> Ty {
+        if let ExprKind::Name(name) = self.ast.expr(callee).kind.clone() {
+            match self.resolve_name(&name) {
+                Resolved::Value(NameRes::Fn(id), _) => {
+                    if self.const_mode {
+                        return self.const_call_error(span);
+                    }
+                    return self.check_fn_call(expr, CallTarget::Fn(id), args, None, span);
+                }
+                Resolved::Value(NameRes::Variant(enm, idx), _) => {
+                    return self.check_variant_call(expr, enm, idx, args, span);
+                }
+                Resolved::Value(NameRes::Builtin(id), _) => {
+                    if self.const_mode {
+                        return self.const_call_error(span);
+                    }
+                    return self.check_fn_call(expr, CallTarget::Builtin(id), args, None, span);
+                }
+                Resolved::AmbiguousBuiltin => {
+                    if self.const_mode {
+                        return self.const_call_error(span);
+                    }
+                    return self.check_builtin_overload(expr, &name, args, None, span);
+                }
+                Resolved::StructType(id) => {
+                    return self.check_struct_call(expr, id, args, span);
+                }
+                Resolved::EnumType(id) => {
+                    let enum_name = self.world.enum_info(id).name.clone();
+                    self.error(
+                        "type-as-value",
+                        span,
+                        format!("`{enum_name}` is constructed with `{enum_name}.Variant(...)`"),
+                    );
+                    return Ty::Error;
+                }
+                _ => {}
+            }
+        }
+        if self.const_mode {
+            // Only constructors remain valid in const position; those were
+            // handled above (variants) or arrive as method calls (Enum.Variant).
+            if !matches!(
+                self.ast.expr(callee).kind,
+                ExprKind::Name(_) | ExprKind::Field { .. }
+            ) {
+                return self.const_call_error(span);
+            }
+        }
+        // Anything else: the callee is a value of function type.
+        let saved = std::mem::replace(&mut self.allow_fn_param, true);
+        let callee_ty = self.infer_expr(callee, None);
+        self.allow_fn_param = saved;
+        self.check_value_call(expr, callee, callee_ty, args, span)
+    }
+
+    fn check_value_call(
+        &mut self,
+        expr: ExprId,
+        callee: ExprId,
+        callee_ty: Ty,
+        args: &[ast::Arg],
+        span: Span,
+    ) -> Ty {
+        match self.u.shallow(&callee_ty) {
+            Ty::Fn(params, ret) => {
+                if args.len() != params.len() {
+                    self.error(
+                        "arity",
+                        span,
+                        format!(
+                            "this function takes {} argument{}, found {}",
+                            params.len(),
+                            if params.len() == 1 { "" } else { "s" },
+                            args.len()
+                        ),
+                    );
+                }
+                let mut sources = Vec::new();
+                for (i, (arg, param)) in args.iter().zip(&params).enumerate() {
+                    if arg.label.is_some() {
+                        self.error(
+                            "unexpected-label",
+                            self.ast.expr(arg.value).span,
+                            "function values take positional arguments",
+                        );
+                    }
+                    if arg.is_ref {
+                        self.error(
+                            "unexpected-ref",
+                            self.ast.expr(arg.value).span,
+                            "`&` marks inout parameters; function values have none",
+                        );
+                    }
+                    self.infer_arg(arg.value, Some(param));
+                    sources.push(ArgSource::Given(i as u32));
+                }
+                for arg in args.iter().skip(params.len()) {
+                    self.infer_arg(arg.value, None);
+                }
+                self.tables.call_res.insert(
+                    expr,
+                    CallRes {
+                        target: CallTarget::Value,
+                        args: sources,
+                    },
+                );
+                let _ = callee;
+                (*ret).clone()
+            }
+            Ty::Error | Ty::Never => Ty::Error,
+            other => {
+                let shown = display(&self.u.resolve(&other), self.world);
+                self.error(
+                    "not-callable",
+                    span,
+                    format!("this has type {shown}, which is not callable"),
+                );
+                for arg in args {
+                    self.infer_arg(arg.value, None);
+                }
+                Ty::Error
+            }
+        }
+    }
+
+    fn check_variant_call(
+        &mut self,
+        expr: ExprId,
+        enm: EnumId,
+        idx: u32,
+        args: &[ast::Arg],
+        span: Span,
+    ) -> Ty {
+        let info = self.world.enum_info(enm);
+        let variant_name = info.variants[idx as usize].0.clone();
+        let generic_args = self.u.fresh_many(info.generics as usize);
+        let payload: Vec<Ty> = info.variants[idx as usize]
+            .1
+            .iter()
+            .map(|t| t.instantiate(&generic_args))
+            .collect();
+        if args.len() != payload.len() {
+            self.error(
+                "arity",
+                span,
+                format!(
+                    "`{variant_name}` carries {} value{}, found {}",
+                    payload.len(),
+                    if payload.len() == 1 { "" } else { "s" },
+                    args.len()
+                ),
+            );
+        }
+        let mut sources = Vec::new();
+        for (i, arg) in args.iter().enumerate() {
+            if arg.label.is_some() {
+                self.error(
+                    "unexpected-label",
+                    self.ast.expr(arg.value).span,
+                    "enum variants take positional values",
+                );
+            }
+            self.infer_arg(arg.value, payload.get(i));
+            sources.push(ArgSource::Given(i as u32));
+        }
+        self.tables.call_res.insert(
+            expr,
+            CallRes {
+                target: CallTarget::Variant(enm, idx),
+                args: sources,
+            },
+        );
+        Ty::Enum(enm, generic_args)
+    }
+
+    fn check_struct_call(
+        &mut self,
+        expr: ExprId,
+        id: StructId,
+        args: &[ast::Arg],
+        span: Span,
+    ) -> Ty {
+        let info = self.world.struct_info(id);
+        let struct_name = info.name.clone();
+        let generic_args = self.u.fresh_many(info.generics as usize);
+        let fields: Vec<(String, Ty)> = info
+            .fields
+            .iter()
+            .map(|(n, t)| (n.clone(), t.instantiate(&generic_args)))
+            .collect();
+
+        let mut sources: Vec<Option<ArgSource>> = vec![None; fields.len()];
+        for (i, arg) in args.iter().enumerate() {
+            let arg_span = self.ast.expr(arg.value).span;
+            let Some(label) = &arg.label else {
+                self.error(
+                    "labels-required",
+                    arg_span,
+                    format!("`{struct_name}` construction labels every field — `{struct_name}(field: value)`"),
+                );
+                self.infer_arg(arg.value, None);
+                continue;
+            };
+            match fields.iter().position(|(n, _)| n == &label.text) {
+                Some(idx) => {
+                    if sources[idx].is_some() {
+                        self.error(
+                            "duplicate-arg",
+                            label.span,
+                            format!("field `{}` is given twice", label.text),
+                        );
+                    }
+                    self.infer_arg(arg.value, Some(&fields[idx].1.clone()));
+                    sources[idx] = Some(ArgSource::Given(i as u32));
+                }
+                None => {
+                    self.error(
+                        "unknown-field",
+                        label.span,
+                        format!("`{struct_name}` has no field `{}`", label.text),
+                    );
+                    self.infer_arg(arg.value, None);
+                }
+            }
+        }
+        let missing: Vec<&str> = fields
+            .iter()
+            .zip(&sources)
+            .filter(|(_, s)| s.is_none())
+            .map(|((n, _), _)| n.as_str())
+            .collect();
+        if !missing.is_empty() {
+            self.error(
+                "missing-fields",
+                span,
+                format!("`{struct_name}` is missing: {}", missing.join(", ")),
+            );
+        }
+        self.tables.call_res.insert(
+            expr,
+            CallRes {
+                target: CallTarget::StructCtor(id),
+                args: sources.into_iter().flatten().collect(),
+            },
+        );
+        Ty::Struct(id, generic_args)
+    }
+
+    /// Calls where the target has named parameters: user functions and builtins.
+    /// `receiver` is the dot-form base, filling the first parameter.
+    fn check_fn_call(
+        &mut self,
+        expr: ExprId,
+        target: CallTarget,
+        args: &[ast::Arg],
+        receiver: Option<(ExprId, Ty)>,
+        span: Span,
+    ) -> Ty {
+        struct ParamView {
+            name: Option<String>,
+            inout: bool,
+            ty: Ty,
+            default: Option<ExprId>,
+        }
+        let params: Vec<ParamView>;
+        let ret: Ty;
+        match target {
+            CallTarget::Fn(id) => {
+                let info = self.world.fn_info(id);
+                if info.module != self.module_id && !info.is_pub {
+                    self.error(
+                        "private-item",
+                        span,
+                        format!("`{}` is private to its module — mark it `pub`", info.name),
+                    );
+                }
+                let generic_args = self.u.fresh_many(info.generics as usize);
+                params = info
+                    .params
+                    .iter()
+                    .map(|p| ParamView {
+                        name: Some(p.name.clone()),
+                        inout: p.inout,
+                        ty: p.ty.instantiate(&generic_args),
+                        default: p.default,
+                    })
+                    .collect();
+                ret = info.ret.instantiate(&generic_args);
+            }
+            CallTarget::Builtin(id) => {
+                let sig = self.world.builtin(id);
+                let generic_args = self.u.fresh_many(sig.generics as usize);
+                params = sig
+                    .params
+                    .iter()
+                    .enumerate()
+                    .map(|(i, t)| ParamView {
+                        name: None,
+                        inout: i == 0 && sig.first_inout,
+                        ty: t.instantiate(&generic_args),
+                        default: None,
+                    })
+                    .collect();
+                ret = sig.ret.instantiate(&generic_args);
+            }
+            _ => unreachable!("check_fn_call handles fns and builtins"),
+        }
+
+        // Map arguments to parameters: positional first, then labeled in any order.
+        let offset = usize::from(receiver.is_some());
+        let mut filled: Vec<Option<ArgSource>> = vec![None; params.len()];
+        if let Some((recv_expr, recv_ty)) = &receiver {
+            if params.is_empty() {
+                self.error("arity", span, "this function takes no arguments");
+            } else {
+                let recv_span = self.ast.expr(*recv_expr).span;
+                self.unify_at(recv_ty, &params[0].ty.clone(), recv_span, "the receiver");
+                filled[0] = Some(ArgSource::Receiver);
+            }
+        }
+        let mut seen_label = false;
+        for (i, arg) in args.iter().enumerate() {
+            let arg_span = self.ast.expr(arg.value).span;
+            let param_idx = match &arg.label {
+                None => {
+                    if seen_label {
+                        self.error(
+                            "positional-after-label",
+                            arg_span,
+                            "positional arguments go before labeled ones",
+                        );
+                    }
+                    let idx = i + offset;
+                    if idx >= params.len() {
+                        self.error("arity", arg_span, "too many arguments");
+                        self.infer_arg(arg.value, None);
+                        continue;
+                    }
+                    idx
+                }
+                Some(label) => {
+                    seen_label = true;
+                    match params
+                        .iter()
+                        .position(|p| p.name.as_deref() == Some(&label.text))
+                    {
+                        Some(idx) => idx,
+                        None => {
+                            let mut message = format!("no parameter named `{}`", label.text);
+                            let names: Vec<&str> =
+                                params.iter().filter_map(|p| p.name.as_deref()).collect();
+                            if params.iter().all(|p| p.name.is_none()) {
+                                message =
+                                    "built-in functions take positional arguments".to_string();
+                            } else if !names.is_empty() {
+                                message
+                                    .push_str(&format!(" — parameters are: {}", names.join(", ")));
+                            }
+                            self.error("unknown-label", label.span, message);
+                            self.infer_arg(arg.value, None);
+                            continue;
+                        }
+                    }
+                }
+            };
+            if filled[param_idx].is_some() {
+                self.error("duplicate-arg", arg_span, "this parameter is already given");
+                self.infer_arg(arg.value, None);
+                continue;
+            }
+            let param = &params[param_idx];
+            if param.inout && !arg.is_ref {
+                self.error(
+                    "inout-needs-ref",
+                    arg_span,
+                    "this parameter is inout — pass it as `&name` so the mutation is visible",
+                );
+            }
+            if !param.inout && arg.is_ref {
+                self.error(
+                    "ref-not-inout",
+                    arg_span,
+                    "`&` is only for inout parameters",
+                );
+            }
+            let expected = param.ty.clone();
+            if arg.is_ref {
+                let place_ty = self.check_place(arg.value, true);
+                self.unify_at(&place_ty, &expected, arg_span, "this inout argument");
+            } else {
+                self.infer_arg(arg.value, Some(&expected));
+            }
+            filled[param_idx] = Some(ArgSource::Given(i as u32));
+        }
+
+        let mut sources = Vec::new();
+        for (i, (param, slot)) in params.iter().zip(&filled).enumerate() {
+            match slot {
+                Some(source) => sources.push(*source),
+                None => match param.default {
+                    Some(default) => sources.push(ArgSource::Default(default)),
+                    None => {
+                        let what = param.name.clone().unwrap_or_else(|| format!("#{}", i + 1));
+                        self.error("missing-arg", span, format!("missing argument `{what}`"));
+                        sources.push(ArgSource::Given(u32::MAX));
+                    }
+                },
+            }
+        }
+
+        self.check_exclusivity(args, receiver.as_ref().map(|(e, _)| *e), span);
+        self.tables.call_res.insert(
+            expr,
+            CallRes {
+                target,
+                args: sources,
+            },
+        );
+        ret
+    }
+
+    /// Overloaded builtin names resolve on the first argument's type.
+    fn check_builtin_overload(
+        &mut self,
+        expr: ExprId,
+        name: &str,
+        args: &[ast::Arg],
+        receiver: Option<(ExprId, Ty)>,
+        span: Span,
+    ) -> Ty {
+        let set: Vec<BuiltinId> = match self.world.prelude_values.get(name) {
+            Some(ValueDef::Builtins(set)) => set.clone(),
+            _ => Vec::new(),
+        };
+        let first_ty = match &receiver {
+            Some((_, ty)) => ty.clone(),
+            None => match args.first() {
+                Some(arg) if arg.label.is_none() => {
+                    if arg.is_ref {
+                        self.check_place(arg.value, true)
+                    } else {
+                        self.infer_arg(arg.value, None)
+                    }
+                }
+                _ => {
+                    self.error(
+                        "ambiguous-builtin",
+                        span,
+                        format!("`{name}` needs a first argument to pick an overload"),
+                    );
+                    return Ty::Error;
+                }
+            },
+        };
+        if !self.u.is_resolved(&first_ty) {
+            self.error(
+                "cannot-infer",
+                span,
+                format!(
+                    "the type here isn't known yet, so `{name}` can't be resolved — annotate it"
+                ),
+            );
+            return Ty::Error;
+        }
+        let matches: Vec<BuiltinId> = set
+            .iter()
+            .copied()
+            .filter(|id| {
+                let sig = self.world.builtin(*id);
+                let generic_args: Vec<Ty> = (0..sig.generics).map(|_| Ty::Error).collect();
+                let mut probe_args: Vec<Ty> = Vec::new();
+                for _ in 0..sig.generics {
+                    probe_args.push(self.u.fresh());
+                }
+                let _ = generic_args;
+                match sig.params.first() {
+                    Some(p) => self.u.probe(&first_ty, &p.instantiate(&probe_args)),
+                    None => false,
+                }
+            })
+            .collect();
+        match matches.as_slice() {
+            [] => {
+                let shown = self.show(&first_ty);
+                self.error(
+                    "no-overload",
+                    span,
+                    format!("`{name}` does not accept {shown}"),
+                );
+                for arg in args.iter().skip(usize::from(receiver.is_none())) {
+                    self.infer_arg(arg.value, None);
+                }
+                Ty::Error
+            }
+            [id] => {
+                let id = *id;
+                match receiver {
+                    Some(r) => {
+                        self.check_fn_call(expr, CallTarget::Builtin(id), args, Some(r), span)
+                    }
+                    None => {
+                        // First argument is already inferred; re-run mapping with the rest.
+                        let sig = self.world.builtin(id);
+                        let generic_args = self.u.fresh_many(sig.generics as usize);
+                        let params: Vec<Ty> = sig
+                            .params
+                            .iter()
+                            .map(|t| t.instantiate(&generic_args))
+                            .collect();
+                        if sig.first_inout {
+                            match args.first() {
+                                Some(arg) if arg.is_ref => {}
+                                Some(arg) => {
+                                    self.error(
+                                        "inout-needs-ref",
+                                        self.ast.expr(arg.value).span,
+                                        "this parameter is inout — pass it as `&name`",
+                                    );
+                                }
+                                None => {}
+                            }
+                        } else if args.first().is_some_and(|a| a.is_ref) {
+                            self.error(
+                                "ref-not-inout",
+                                self.ast.expr(args[0].value).span,
+                                "`&` is only for inout parameters",
+                            );
+                        }
+                        if let Some(p) = params.first() {
+                            self.unify_at(&first_ty, &p.clone(), span, "the first argument");
+                        }
+                        if args.len() != params.len() {
+                            self.error(
+                                "arity",
+                                span,
+                                format!(
+                                    "`{name}` takes {} argument{}, found {}",
+                                    params.len(),
+                                    if params.len() == 1 { "" } else { "s" },
+                                    args.len()
+                                ),
+                            );
+                        }
+                        let mut sources = vec![ArgSource::Given(0)];
+                        for (i, (arg, param)) in args.iter().zip(&params).enumerate().skip(1) {
+                            if arg.label.is_some() {
+                                self.error(
+                                    "unknown-label",
+                                    self.ast.expr(arg.value).span,
+                                    "built-in functions take positional arguments",
+                                );
+                            }
+                            self.infer_arg(arg.value, Some(param));
+                            sources.push(ArgSource::Given(i as u32));
+                        }
+                        for arg in args.iter().skip(params.len().max(1)) {
+                            self.infer_arg(arg.value, None);
+                        }
+                        self.check_exclusivity(args, None, span);
+                        self.tables.call_res.insert(
+                            expr,
+                            CallRes {
+                                target: CallTarget::Builtin(id),
+                                args: sources,
+                            },
+                        );
+                        sig.ret.instantiate(&generic_args)
+                    }
+                }
+            }
+            _ => {
+                self.error(
+                    "ambiguous-call",
+                    span,
+                    format!("`{name}` is ambiguous here — qualify or annotate the argument"),
+                );
+                Ty::Error
+            }
+        }
+    }
+
+    fn infer_method_call(
+        &mut self,
+        expr: ExprId,
+        base: ExprId,
+        name: &ast::Name,
+        args: &[ast::Arg],
+        optional: bool,
+        span: Span,
+    ) -> Ty {
+        // `module.f(...)`, `module.Type(...)`, and `Enum.Variant(...)` first.
+        if let ExprKind::Name(base_name) = self.ast.expr(base).kind.clone()
+            && !optional
+        {
+            match self.resolve_name(&base_name) {
+                Resolved::Module(module) => {
+                    let module_name = self.world.module(module).name.clone();
+                    match self.world.module(module).types.get(&name.text).copied() {
+                        Some(TypeDef::Struct(id)) => {
+                            self.check_type_visibility(TypeDef::Struct(id), &module_name, span);
+                            return self.check_struct_call(expr, id, args, span);
+                        }
+                        Some(TypeDef::Enum(_)) => {
+                            self.error(
+                                "type-as-value",
+                                span,
+                                format!(
+                                    "`{module_name}.{0}` is an enum — construct it with \
+                                         `{module_name}.{0}.Variant(...)`",
+                                    name.text
+                                ),
+                            );
+                            return Ty::Error;
+                        }
+                        None => {}
+                    }
+                    if self.const_mode {
+                        return self.const_call_error(span);
+                    }
+                    match self.world.module(module).values.get(&name.text).cloned() {
+                        Some(ValueDef::Fn(id)) => {
+                            return self.check_fn_call(expr, CallTarget::Fn(id), args, None, span);
+                        }
+                        Some(ValueDef::Builtins(set)) if set.len() == 1 => {
+                            return self.check_fn_call(
+                                expr,
+                                CallTarget::Builtin(set[0]),
+                                args,
+                                None,
+                                span,
+                            );
+                        }
+                        Some(_) => {
+                            self.error(
+                                "not-callable",
+                                span,
+                                format!("`{module_name}.{}` is not a function", name.text),
+                            );
+                            return Ty::Error;
+                        }
+                        None => {
+                            self.error(
+                                "unknown-name",
+                                span,
+                                format!("module `{module_name}` has no `{}`", name.text),
+                            );
+                            return Ty::Error;
+                        }
+                    }
+                }
+                Resolved::EnumType(id) => {
+                    let info = self.world.enum_info(id);
+                    match info.variant(&name.text) {
+                        Some(idx) => return self.check_variant_call(expr, id, idx, args, span),
+                        None => {
+                            let enum_name = info.name.clone();
+                            self.error(
+                                "unknown-variant",
+                                name.span,
+                                format!("`{enum_name}` has no variant `{}`", name.text),
+                            );
+                            return Ty::Error;
+                        }
+                    }
+                }
+                Resolved::StructType(_) => {
+                    self.error(
+                        "type-as-value",
+                        span,
+                        format!("`{base_name}` is a struct type — construct it with labels"),
+                    );
+                    return Ty::Error;
+                }
+                _ => {}
+            }
+        }
+        // `module.Enum.Variant(...)`.
+        if let Some((enm, _)) = self.module_enum_base(base) {
+            let info = self.world.enum_info(enm);
+            match info.variant(&name.text) {
+                Some(idx) => return self.check_variant_call(expr, enm, idx, args, span),
+                None => {
+                    let enum_name = info.name.clone();
+                    self.error(
+                        "unknown-variant",
+                        name.span,
+                        format!("`{enum_name}` has no variant `{}`", name.text),
+                    );
+                    return Ty::Error;
+                }
+            }
+        }
+        if self.const_mode {
+            return self.const_call_error(span);
+        }
+
+        // UFCS: candidates are in-scope functions whose first parameter fits.
+        let base_ty = self.infer_expr(base, None);
+        let recv_ty = if optional {
+            let elem = self.u.fresh();
+            let opt = self.world.option_of(elem.clone());
+            let base_span = self.ast.expr(base).span;
+            self.unify_at(&base_ty, &opt, base_span, "`?.` needs an Option, but this");
+            elem
+        } else {
+            base_ty
+        };
+
+        if !self.u.is_resolved(&recv_ty) {
+            self.error(
+                "cannot-infer",
+                span,
+                "the receiver's type isn't known yet — add an annotation",
+            );
+            return Ty::Error;
+        }
+
+        let mut candidates: Vec<CallTarget> = Vec::new();
+        if let Some(ValueDef::Fn(id)) = self.world.module(self.module_id).values.get(&name.text) {
+            let info = self.world.fn_info(*id);
+            if let Some(first) = info.params.first() {
+                let generic_args = self.u.fresh_many(info.generics as usize);
+                if self.u.probe(&recv_ty, &first.ty.instantiate(&generic_args)) {
+                    candidates.push(CallTarget::Fn(*id));
+                }
+            }
+        }
+        if let Some(ValueDef::Builtins(set)) = self.world.prelude_values.get(&name.text.as_str()) {
+            for id in set {
+                let sig = self.world.builtin(*id);
+                if let Some(first) = sig.params.first() {
+                    let generic_args = self.u.fresh_many(sig.generics as usize);
+                    if self.u.probe(&recv_ty, &first.instantiate(&generic_args)) {
+                        candidates.push(CallTarget::Builtin(*id));
+                    }
+                }
+            }
+        }
+
+        let result_ty = match candidates.as_slice() {
+            [] => {
+                let shown = self.show(&recv_ty);
+                let mut message =
+                    format!("no in-scope function `{}` takes {shown} first", name.text);
+                if let Some(suggestion) = self.suggest(&name.text) {
+                    message.push_str(&format!(" — did you mean `{suggestion}`?"));
+                }
+                self.error("unknown-method", name.span, message);
+                for arg in args {
+                    self.infer_arg(arg.value, None);
+                }
+                return Ty::Error;
+            }
+            [target] => {
+                let target = *target;
+                let inout_first = match target {
+                    CallTarget::Fn(id) => self
+                        .world
+                        .fn_info(id)
+                        .params
+                        .first()
+                        .is_some_and(|p| p.inout),
+                    CallTarget::Builtin(id) => self.world.builtin(id).first_inout,
+                    _ => false,
+                };
+                if inout_first {
+                    if optional {
+                        self.error(
+                            "inout-through-optional",
+                            span,
+                            "`?.` cannot mutate through an Option — match on it first",
+                        );
+                    } else {
+                        self.check_place(base, true);
+                    }
+                }
+                self.check_fn_call(expr, target, args, Some((base, recv_ty)), span)
+            }
+            _ => {
+                self.error(
+                    "ambiguous-call",
+                    name.span,
+                    format!(
+                        "`{}` matches more than one in-scope function — qualify the call",
+                        name.text
+                    ),
+                );
+                return Ty::Error;
+            }
+        };
+
+        if optional {
+            self.wrap_optional(expr, result_ty)
+        } else {
+            result_ty
+        }
+    }
+
+    /// Argument inference: closures passed directly are non-escaping.
+    fn infer_arg(&mut self, expr: ExprId, expected: Option<&Ty>) -> Ty {
+        if matches!(self.ast.expr(expr).kind, ExprKind::Closure { .. }) {
+            let ty = self.infer_closure(expr, expected, false);
+            if let Some(exp) = expected {
+                self.unify_at(&ty, exp, self.ast.expr(expr).span, "this closure");
+            }
+            self.audit.push((self.ast.expr(expr).span, ty.clone()));
+            return ty;
+        }
+        let saved = std::mem::replace(&mut self.allow_fn_param, true);
+        let ty = self.infer_expr(expr, expected);
+        self.allow_fn_param = saved;
+        ty
+    }
+
+    fn infer_closure(&mut self, expr: ExprId, expected: Option<&Ty>, escaping: bool) -> Ty {
+        let ExprKind::Closure { params, ret, body } = self.ast.expr(expr).kind.clone() else {
+            return Ty::Error;
+        };
+        let span = self.ast.expr(expr).span;
+
+        let expected_sig = expected.map(|e| self.u.shallow(e));
+        let (expected_params, expected_ret) = match &expected_sig {
+            Some(Ty::Fn(ps, r)) => (Some(ps.clone()), Some((**r).clone())),
+            _ => (None, None),
+        };
+        if let Some(ps) = &expected_params
+            && ps.len() != params.len()
+        {
+            self.error(
+                "arity",
+                span,
+                format!(
+                    "this closure takes {} parameter{}, but {} expected here",
+                    params.len(),
+                    if params.len() == 1 { "" } else { "s" },
+                    ps.len()
+                ),
+            );
+        }
+
+        let param_tys: Vec<Ty> = params
+            .iter()
+            .enumerate()
+            .map(|(i, p)| match p.ty {
+                Some(t) => self.lower_type(t),
+                None => match expected_params.as_ref().and_then(|ps| ps.get(i)) {
+                    Some(t) => t.clone(),
+                    None => self.u.fresh(),
+                },
+            })
+            .collect();
+        let ret_ty = match ret {
+            Some(t) => self.lower_type(t),
+            None => expected_ret.unwrap_or_else(|| self.u.fresh()),
+        };
+
+        self.push_body(expr, ret_ty.clone(), true, escaping);
+        for (p, ty) in params.iter().zip(&param_tys) {
+            self.declare_param(&p.name.text, false, ty.clone(), p.name.span);
+        }
+        let body_ty = self.infer_expr(body, None);
+        let body_span = self.ast.expr(body).span;
+        self.unify_at(&body_ty, &ret_ty.clone(), body_span, "this closure's body");
+        self.pop_body();
+
+        Ty::Fn(param_tys, Box::new(ret_ty))
+    }
+
+    // ---- operators, indexing ----
+
+    fn infer_binary(&mut self, op: BinOp, lhs: ExprId, rhs: ExprId, span: Span) -> Ty {
+        use BinOp::*;
+        match op {
+            Add | Sub | Mul | Div | Rem => {
+                let lhs_ty = self.infer_expr(lhs, None);
+                let rhs_ty = self.infer_expr(rhs, Some(&lhs_ty));
+                let _ = rhs_ty;
+                match self.u.shallow(&lhs_ty) {
+                    Ty::Int => Ty::Int,
+                    Ty::Float => Ty::Float,
+                    Ty::Str if op == Add => {
+                        self.error(
+                            "no-string-plus",
+                            span,
+                            "`+` is numeric — combine strings with interpolation: \"{a}{b}\"",
+                        );
+                        Ty::Error
+                    }
+                    Ty::Error | Ty::Never => Ty::Error,
+                    Ty::Var(_) => {
+                        self.error(
+                            "cannot-infer",
+                            span,
+                            "the operand types aren't known yet — add an annotation",
+                        );
+                        Ty::Error
+                    }
+                    other => {
+                        let shown = display(&self.u.resolve(&other), self.world);
+                        self.error(
+                            "numeric-op",
+                            span,
+                            format!(
+                                "arithmetic works on Int or Float, not {shown} — \
+                                 Int and Float never mix implicitly"
+                            ),
+                        );
+                        Ty::Error
+                    }
+                }
+            }
+            Eq | Ne => {
+                let lhs_ty = self.infer_expr(lhs, None);
+                self.infer_expr(rhs, Some(&lhs_ty));
+                let resolved = self.u.resolve(&lhs_ty);
+                if !equatable(&resolved) {
+                    let shown = display(&resolved, self.world);
+                    self.error(
+                        "not-comparable",
+                        span,
+                        format!("{shown} has no `==` — function types and unbounded type parameters aren't comparable"),
+                    );
+                }
+                Ty::Bool
+            }
+            Lt | Le | Gt | Ge => {
+                let lhs_ty = self.infer_expr(lhs, None);
+                self.infer_expr(rhs, Some(&lhs_ty));
+                match self.u.shallow(&lhs_ty) {
+                    Ty::Int | Ty::Float | Ty::Str | Ty::Error | Ty::Never => {}
+                    other => {
+                        let shown = display(&self.u.resolve(&other), self.world);
+                        self.error(
+                            "not-comparable",
+                            span,
+                            format!("`<` compares Int, Float, or String, not {shown}"),
+                        );
+                    }
+                }
+                Ty::Bool
+            }
+            And | Or => {
+                let lhs_span = self.ast.expr(lhs).span;
+                let rhs_span = self.ast.expr(rhs).span;
+                let l = self.infer_expr(lhs, None);
+                self.unify_at(&l, &Ty::Bool, lhs_span, "the left side");
+                let r = self.infer_expr(rhs, None);
+                self.unify_at(&r, &Ty::Bool, rhs_span, "the right side");
+                Ty::Bool
+            }
+            OrElse => {
+                let inner = self.u.fresh();
+                let opt = self.world.option_of(inner.clone());
+                let lhs_span = self.ast.expr(lhs).span;
+                let lhs_ty = self.infer_expr(lhs, None);
+                self.unify_at(&lhs_ty, &opt, lhs_span, "`??` unwraps an Option, but this");
+                self.infer_expr(rhs, Some(&inner));
+                inner
+            }
+        }
+    }
+
+    fn infer_index(
+        &mut self,
+        expr: ExprId,
+        base: ExprId,
+        index: ExprId,
+        write: bool,
+        span: Span,
+    ) -> (Ty, bool) {
+        let base_ty = self.infer_expr(base, None);
+        let is_range = matches!(self.ast.expr(index).kind, ExprKind::Range { .. });
+
+        match self.u.shallow(&base_ty) {
+            Ty::List(elem) => {
+                if is_range {
+                    self.check_range_bounds(index);
+                    self.tables.index_kind.insert(expr, IndexKind::ListSlice);
+                    (Ty::List(elem), true)
+                } else {
+                    let idx_span = self.ast.expr(index).span;
+                    let idx_ty = self.infer_expr(index, None);
+                    self.unify_at(&idx_ty, &Ty::Int, idx_span, "a list index");
+                    self.tables.index_kind.insert(expr, IndexKind::ListIndex);
+                    ((*elem).clone(), true)
+                }
+            }
+            Ty::Map(key, value) => {
+                if is_range {
+                    self.error("bad-index", span, "maps are indexed by key, not by range");
+                    return (Ty::Error, false);
+                }
+                self.infer_expr(index, Some(&key));
+                self.tables.index_kind.insert(expr, IndexKind::MapKey);
+                if write {
+                    ((*value).clone(), true)
+                } else {
+                    (self.world.option_of((*value).clone()), true)
+                }
+            }
+            Ty::Str => {
+                if is_range && !write {
+                    self.check_range_bounds(index);
+                    self.tables.index_kind.insert(expr, IndexKind::StrSlice);
+                    (Ty::Str, true)
+                } else if write {
+                    self.error("bad-index", span, "strings are immutable");
+                    (Ty::Error, false)
+                } else {
+                    self.error(
+                        "no-string-index",
+                        span,
+                        "strings aren't indexable by position — iterate `chars()` or slice `s[a..b]`",
+                    );
+                    (Ty::Error, false)
+                }
+            }
+            Ty::Error | Ty::Never => (Ty::Error, false),
+            Ty::Var(_) => {
+                self.error(
+                    "cannot-infer",
+                    span,
+                    "the type here isn't known yet — add an annotation",
+                );
+                (Ty::Error, false)
+            }
+            other => {
+                let shown = display(&self.u.resolve(&other), self.world);
+                self.error("bad-index", span, format!("{shown} is not indexable"));
+                (Ty::Error, false)
+            }
+        }
+    }
+
+    fn check_range_bounds(&mut self, range: ExprId) {
+        if let ExprKind::Range { start, end, .. } = self.ast.expr(range).kind.clone() {
+            let start_span = self.ast.expr(start).span;
+            let end_span = self.ast.expr(end).span;
+            let s = self.infer_expr(start, None);
+            self.unify_at(&s, &Ty::Int, start_span, "a range bound");
+            let e = self.infer_expr(end, None);
+            self.unify_at(&e, &Ty::Int, end_span, "a range bound");
+        }
+    }
+
+    // ---- match ----
+
+    fn infer_match(
+        &mut self,
+        scrutinee: ExprId,
+        arms: &[ast::MatchArm],
+        expected: Option<&Ty>,
+        span: Span,
+    ) -> Ty {
+        let scrut_ty = self.infer_expr(scrutinee, None);
+        let scrut_resolved = self.u.resolve(&scrut_ty);
+
+        let mut result = Ty::Never;
+        let mut first = true;
+        for arm in arms {
+            self.push_scope();
+            self.bind_pattern(arm.pat, &scrut_ty, None);
+            if let Some(guard) = arm.guard {
+                let guard_span = self.ast.expr(guard).span;
+                let g = self.infer_expr(guard, None);
+                self.unify_at(&g, &Ty::Bool, guard_span, "a match guard");
+            }
+            let body_ty = self.infer_expr(arm.body, expected);
+            if first {
+                result = body_ty;
+                first = false;
+            } else {
+                let body_span = self.ast.expr(arm.body).span;
+                self.unify_at(&body_ty, &result, body_span, "this arm");
+                result = self.u.join(&result, &body_ty);
+            }
+            self.pop_scope();
+        }
+
+        if arms.is_empty() {
+            self.error("empty-match", span, "match needs at least one arm");
+            return Ty::Error;
+        }
+
+        if !matches!(scrut_resolved, Ty::Error) {
+            exhaust::check_match(
+                self.world,
+                self.ast,
+                &self.tables.pat_res,
+                &scrut_resolved,
+                arms,
+                span,
+                &mut self.tables.diagnostics,
+            );
+        }
+        result
+    }
+
+    fn bind_pattern(&mut self, pat: PatId, expected: &Ty, shared: Option<&[(String, u32)]>) {
+        let span = self.ast.pat(pat).span;
+        let kind = self.ast.pat(pat).kind.clone();
+        match kind {
+            ast::PatKind::Missing | ast::PatKind::Wildcard => {}
+            ast::PatKind::LitInt(_) => {
+                self.unify_at(&Ty::Int, expected, span, "this pattern");
+            }
+            ast::PatKind::LitBool(_) => {
+                self.unify_at(&Ty::Bool, expected, span, "this pattern");
+            }
+            ast::PatKind::LitStr(_) => {
+                self.unify_at(&Ty::Str, expected, span, "this pattern");
+            }
+            ast::PatKind::Range { .. } => {
+                self.unify_at(&Ty::Int, expected, span, "a range pattern");
+            }
+            ast::PatKind::Tuple(elems) => {
+                let elem_tys = self.u.fresh_many(elems.len());
+                let tuple = Ty::Tuple(elem_tys.clone());
+                self.unify_at(&tuple, expected, span, "this tuple pattern");
+                for (p, t) in elems.iter().zip(&elem_tys) {
+                    self.bind_pattern(*p, t, shared);
+                }
+            }
+            ast::PatKind::Or(alts) => {
+                let mut first_bindings: Vec<(String, u32)> = Vec::new();
+                for (i, alt) in alts.iter().enumerate() {
+                    if i == 0 {
+                        let before: Vec<(String, u32)> = self.current_scope_bindings();
+                        self.bind_pattern(*alt, expected, shared);
+                        let after = self.current_scope_bindings();
+                        first_bindings =
+                            after.into_iter().filter(|b| !before.contains(b)).collect();
+                    } else {
+                        self.bind_pattern(*alt, expected, Some(&first_bindings));
+                    }
+                }
+            }
+            ast::PatKind::Path { segments, args } => {
+                self.bind_path_pattern(pat, &segments, args.as_ref(), expected, shared, span);
+            }
+        }
+    }
+
+    fn current_scope_bindings(&mut self) -> Vec<(String, u32)> {
+        self.body().scopes.last().cloned().unwrap_or_default()
+    }
+
+    fn bind_name(
+        &mut self,
+        pat: PatId,
+        name: &str,
+        ty: &Ty,
+        shared: Option<&[(String, u32)]>,
+        span: Span,
+    ) {
+        match shared {
+            Some(bindings) => match bindings.iter().find(|(n, _)| n == name) {
+                Some((_, slot)) => {
+                    let slot_ty = self.body().locals[*slot as usize].ty.clone();
+                    self.unify_at(ty, &slot_ty, span, "this or-pattern binding");
+                    self.tables.pat_res.insert(pat, PatRes::Binding(*slot));
+                }
+                None => {
+                    self.error(
+                        "or-pattern-bindings",
+                        span,
+                        format!("`{name}` is not bound by every alternative of this or-pattern"),
+                    );
+                }
+            },
+            None => {
+                let slot = self.declare_local(name, false, ty.clone(), span);
+                self.tables.pat_res.insert(pat, PatRes::Binding(slot));
+            }
+        }
+    }
+
+    fn bind_path_pattern(
+        &mut self,
+        pat: PatId,
+        segments: &[ast::Name],
+        args: Option<&ast::PatArgs>,
+        expected: &Ty,
+        shared: Option<&[(String, u32)]>,
+        span: Span,
+    ) {
+        let scrut = self.u.shallow(expected);
+
+        // Qualified variant: `Shape.Circle(...)`.
+        if segments.len() == 2 {
+            let (enm, enum_args) = match &scrut {
+                Ty::Enum(id, targs) => (*id, targs.clone()),
+                Ty::Error | Ty::Never => return,
+                other => {
+                    let shown = display(&self.u.resolve(other), self.world);
+                    self.error(
+                        "pattern-type",
+                        span,
+                        format!("this pattern names an enum variant, but the value is {shown}"),
+                    );
+                    return;
+                }
+            };
+            let info = self.world.enum_info(enm);
+            if info.name != segments[0].text {
+                self.error(
+                    "pattern-type",
+                    segments[0].span,
+                    format!(
+                        "the value here is `{}`, not `{}`",
+                        info.name, segments[0].text
+                    ),
+                );
+                return;
+            }
+            self.bind_variant_pattern(pat, enm, &enum_args, &segments[1], args, shared);
+            return;
+        }
+        if segments.len() > 2 {
+            self.error(
+                "pattern-type",
+                span,
+                "patterns are `Name` or `Enum.Variant`",
+            );
+            return;
+        }
+
+        let name = &segments[0];
+        match (&scrut, args) {
+            // Bare name, no args: a variant of the scrutinee's enum, else a binding.
+            (Ty::Enum(id, _), None) => {
+                let info = self.world.enum_info(*id);
+                match info.variant(&name.text) {
+                    Some(idx) => {
+                        if !info.variants[idx as usize].1.is_empty() {
+                            let n = info.variants[idx as usize].1.len();
+                            self.error(
+                                "variant-arity",
+                                span,
+                                format!(
+                                    "`{}` carries {n} value{} — match `{}(...)`",
+                                    name.text,
+                                    if n == 1 { "" } else { "s" },
+                                    name.text
+                                ),
+                            );
+                        }
+                        self.tables.pat_res.insert(
+                            pat,
+                            PatRes::Variant {
+                                enm: *id,
+                                variant: idx,
+                            },
+                        );
+                    }
+                    None => self.bind_name(pat, &name.text, expected, shared, span),
+                }
+            }
+            (_, None) => self.bind_name(pat, &name.text, expected, shared, span),
+            // With args: a variant, or the scrutinee struct destructured.
+            (Ty::Enum(id, targs), Some(_)) => {
+                let (id, targs) = (*id, targs.clone());
+                self.bind_variant_pattern(pat, id, &targs, name, args, shared);
+            }
+            (Ty::Struct(id, targs), Some(pat_args)) => {
+                let (id, targs) = (*id, targs.clone());
+                let info = self.world.struct_info(id);
+                if info.name != name.text {
+                    self.error(
+                        "pattern-type",
+                        name.span,
+                        format!("the value here is `{}`, not `{}`", info.name, name.text),
+                    );
+                    return;
+                }
+                self.bind_struct_pattern(pat, id, &targs, pat_args, shared, span);
+            }
+            (Ty::Error | Ty::Never, _) => {}
+            (other, Some(_)) => {
+                let shown = display(&self.u.resolve(other), self.world);
+                self.error(
+                    "pattern-type",
+                    span,
+                    format!("this pattern destructures, but the value is {shown}"),
+                );
+            }
+        }
+    }
+
+    fn bind_variant_pattern(
+        &mut self,
+        pat: PatId,
+        enm: EnumId,
+        enum_args: &[Ty],
+        variant_name: &ast::Name,
+        args: Option<&ast::PatArgs>,
+        shared: Option<&[(String, u32)]>,
+    ) {
+        let span = variant_name.span;
+        let info = self.world.enum_info(enm);
+        let Some(idx) = info.variant(&variant_name.text) else {
+            let enum_name = info.name.clone();
+            self.error(
+                "unknown-variant",
+                variant_name.span,
+                format!("`{enum_name}` has no variant `{}`", variant_name.text),
+            );
+            return;
+        };
+        let payload: Vec<Ty> = info.variants[idx as usize]
+            .1
+            .iter()
+            .map(|t| t.instantiate(enum_args))
+            .collect();
+        self.tables
+            .pat_res
+            .insert(pat, PatRes::Variant { enm, variant: idx });
+
+        let Some(pat_args) = args else {
+            if !payload.is_empty() {
+                self.error(
+                    "variant-arity",
+                    span,
+                    format!("`{}` carries {} value(s)", variant_name.text, payload.len()),
+                );
+            }
+            return;
+        };
+        if pat_args.has_rest {
+            self.error(
+                "rest-in-variant",
+                span,
+                "`..` is for struct patterns — variant payloads are positional",
+            );
+        }
+        if pat_args.args.iter().any(|a| a.label.is_some()) {
+            self.error(
+                "label-in-variant",
+                span,
+                "variant payloads are positional — labels are for struct patterns",
+            );
+        }
+        if pat_args.args.len() != payload.len() {
+            self.error(
+                "variant-arity",
+                span,
+                format!(
+                    "`{}` carries {} value{}, this pattern has {}",
+                    variant_name.text,
+                    payload.len(),
+                    if payload.len() == 1 { "" } else { "s" },
+                    pat_args.args.len()
+                ),
+            );
+        }
+        for (arg, ty) in pat_args.args.iter().zip(&payload) {
+            self.bind_pattern(arg.pat, ty, shared);
+        }
+        for arg in pat_args.args.iter().skip(payload.len()) {
+            self.bind_pattern(arg.pat, &Ty::Error, shared);
+        }
+    }
+
+    fn bind_struct_pattern(
+        &mut self,
+        pat: PatId,
+        id: StructId,
+        targs: &[Ty],
+        pat_args: &ast::PatArgs,
+        shared: Option<&[(String, u32)]>,
+        span: Span,
+    ) {
+        let info = self.world.struct_info(id);
+        let struct_name = info.name.clone();
+        let fields: Vec<(String, Ty)> = info
+            .fields
+            .iter()
+            .map(|(n, t)| (n.clone(), t.instantiate(targs)))
+            .collect();
+
+        let mut mapping: Vec<(u32, PatId)> = Vec::new();
+        let mut covered: HashSet<usize> = HashSet::new();
+        for arg in &pat_args.args {
+            let field_name = match &arg.label {
+                Some(label) => label.text.clone(),
+                None => match &self.ast.pat(arg.pat).kind {
+                    ast::PatKind::Path {
+                        segments,
+                        args: None,
+                    } if segments.len() == 1 => segments[0].text.clone(),
+                    _ => {
+                        let arg_span = self.ast.pat(arg.pat).span;
+                        self.error(
+                            "struct-pattern-field",
+                            arg_span,
+                            "struct patterns take `field` or `field: pattern`",
+                        );
+                        continue;
+                    }
+                },
+            };
+            match fields.iter().position(|(n, _)| n == &field_name) {
+                Some(idx) => {
+                    if !covered.insert(idx) {
+                        self.error(
+                            "duplicate-field",
+                            self.ast.pat(arg.pat).span,
+                            format!("field `{field_name}` matched twice"),
+                        );
+                        continue;
+                    }
+                    self.bind_pattern(arg.pat, &fields[idx].1.clone(), shared);
+                    mapping.push((idx as u32, arg.pat));
+                }
+                None => {
+                    self.error(
+                        "unknown-field",
+                        self.ast.pat(arg.pat).span,
+                        format!("`{struct_name}` has no field `{field_name}`"),
+                    );
+                }
+            }
+        }
+        if !pat_args.has_rest {
+            let missing: Vec<&str> = fields
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| !covered.contains(i))
+                .map(|(_, (n, _))| n.as_str())
+                .collect();
+            if !missing.is_empty() {
+                self.error(
+                    "missing-fields",
+                    span,
+                    format!(
+                        "pattern for `{struct_name}` is missing: {} — or add `..`",
+                        missing.join(", ")
+                    ),
+                );
+            }
+        }
+        self.tables.pat_res.insert(
+            pat,
+            PatRes::Struct {
+                id,
+                fields: mapping,
+            },
+        );
+    }
+
+    // ---- blocks and statements ----
+
+    fn infer_block(&mut self, block: &ast::Block, expected: Option<&Ty>) -> Ty {
+        self.push_scope();
+        let mut diverged = false;
+        for stmt in &block.stmts {
+            let d = self.check_stmt(stmt);
+            diverged = diverged || d;
+        }
+        let ty = match block.tail {
+            Some(tail) => self.infer_expr(tail, expected),
+            None if diverged => Ty::Never,
+            None => Ty::unit(),
+        };
+        self.pop_scope();
+        ty
+    }
+
+    /// Returns whether the statement diverges.
+    fn check_stmt(&mut self, stmt: &ast::Stmt) -> bool {
+        match &stmt.kind {
+            ast::StmtKind::Let {
+                mutable,
+                target,
+                ty,
+                value,
+            } => {
+                let annotation = ty.map(|t| self.lower_type(t));
+                let value_ty = self.infer_expr(*value, annotation.as_ref());
+                let bind_ty = annotation.unwrap_or(value_ty.clone());
+                self.bind_let_pattern(*target, &bind_ty, *mutable);
+                matches!(self.u.shallow(&value_ty), Ty::Never)
+            }
+            ast::StmtKind::Assign { target, op, value } => {
+                self.check_assign(*target, *op, *value, stmt.span);
+                false
+            }
+            ast::StmtKind::Expr(expr) => {
+                let ty = self.infer_expr(*expr, None);
+                let span = self.ast.expr(*expr).span;
+                self.stmt_results.push((span, ty.clone()));
+                matches!(self.u.shallow(&ty), Ty::Never)
+            }
+            ast::StmtKind::For(for_loop) => {
+                self.check_for(for_loop);
+                false
+            }
+            ast::StmtKind::Break | ast::StmtKind::Continue => {
+                if self.body().loop_depth == 0 {
+                    let what = if matches!(stmt.kind, ast::StmtKind::Break) {
+                        "break"
+                    } else {
+                        "continue"
+                    };
+                    self.error(
+                        "outside-loop",
+                        stmt.span,
+                        format!("`{what}` only makes sense inside a loop"),
+                    );
+                }
+                true
+            }
+            ast::StmtKind::Return(value) => {
+                let ret = self.bodies.last().expect("body").ret.clone();
+                match value {
+                    Some(v) => {
+                        self.infer_expr(*v, Some(&ret));
+                    }
+                    None => {
+                        self.unify_at(&Ty::unit(), &ret, stmt.span, "a bare `return`");
+                    }
+                }
+                true
+            }
+            ast::StmtKind::Assert { cond, message } => {
+                let cond_span = self.ast.expr(*cond).span;
+                let c = self.infer_expr(*cond, None);
+                self.unify_at(&c, &Ty::Bool, cond_span, "an `assert` condition");
+                if let Some(message) = message {
+                    self.infer_expr(*message, Some(&Ty::Str));
+                }
+                false
+            }
+        }
+    }
+
+    fn bind_let_pattern(&mut self, pat: PatId, ty: &Ty, mutable: bool) {
+        let span = self.ast.pat(pat).span;
+        match self.ast.pat(pat).kind.clone() {
+            ast::PatKind::Wildcard | ast::PatKind::Missing => {}
+            ast::PatKind::Path {
+                segments,
+                args: None,
+            } if segments.len() == 1 => {
+                let slot = self.declare_local(&segments[0].text, mutable, ty.clone(), span);
+                self.tables.pat_res.insert(pat, PatRes::Binding(slot));
+            }
+            ast::PatKind::Tuple(elems) => {
+                let elem_tys = self.u.fresh_many(elems.len());
+                self.unify_at(&Ty::Tuple(elem_tys.clone()), ty, span, "this tuple binding");
+                for (p, t) in elems.iter().zip(&elem_tys) {
+                    self.bind_let_pattern(*p, t, mutable);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn check_for(&mut self, for_loop: &ast::ForLoop) {
+        match for_loop {
+            ast::ForLoop::Iter {
+                pat,
+                iterable,
+                body,
+            } => {
+                let elem_ty = if let ExprKind::Range { .. } = self.ast.expr(*iterable).kind {
+                    self.check_range_bounds(*iterable);
+                    Ty::Int
+                } else {
+                    let span = self.ast.expr(*iterable).span;
+                    let ty = self.infer_expr(*iterable, None);
+                    match self.u.shallow(&ty) {
+                        Ty::List(elem) => (*elem).clone(),
+                        Ty::Map(k, v) => Ty::Tuple(vec![(*k).clone(), (*v).clone()]),
+                        Ty::Error | Ty::Never => Ty::Error,
+                        other => {
+                            let shown = display(&self.u.resolve(&other), self.world);
+                            self.error(
+                                "not-iterable",
+                                span,
+                                format!("`for` iterates a List, Map, or range, not {shown}"),
+                            );
+                            Ty::Error
+                        }
+                    }
+                };
+                self.push_scope();
+                self.bind_let_pattern(*pat, &elem_ty, false);
+                self.check_loop_body(*body);
+                self.pop_scope();
+            }
+            ast::ForLoop::While { cond, body } => {
+                let span = self.ast.expr(*cond).span;
+                let c = self.infer_expr(*cond, None);
+                self.unify_at(&c, &Ty::Bool, span, "a `for` condition");
+                self.check_loop_body(*body);
+            }
+            ast::ForLoop::Infinite { body } => {
+                self.check_loop_body(*body);
+            }
+        }
+    }
+
+    fn check_loop_body(&mut self, body: ExprId) {
+        self.body().loop_depth += 1;
+        let ty = self.infer_expr(body, None);
+        if let ExprKind::Block(block) = &self.ast.expr(body).kind
+            && let Some(tail) = block.tail
+        {
+            let resolved = self.u.shallow(&ty);
+            if !(resolved.is_unit() || matches!(resolved, Ty::Never | Ty::Error)) {
+                let span = self.ast.expr(tail).span;
+                self.stmt_results.push((span, ty));
+            }
+        }
+        self.body().loop_depth -= 1;
+    }
+
+    fn check_assign(&mut self, target: ExprId, op: Option<BinOp>, value: ExprId, span: Span) {
+        let target_ty = self.check_assign_target(target, op.is_some());
+        if op.is_some() {
+            match self.u.shallow(&target_ty) {
+                Ty::Int | Ty::Float | Ty::Error | Ty::Never => {}
+                other => {
+                    let shown = display(&self.u.resolve(&other), self.world);
+                    self.error(
+                        "numeric-op",
+                        span,
+                        format!("compound assignment is numeric — this target is {shown}"),
+                    );
+                }
+            }
+        }
+        self.infer_expr(value, Some(&target_ty));
+    }
+
+    fn check_assign_target(&mut self, target: ExprId, compound: bool) -> Ty {
+        let span = self.ast.expr(target).span;
+        match self.ast.expr(target).kind.clone() {
+            ExprKind::Name(_) => self.check_place(target, true),
+            ExprKind::Field { .. } | ExprKind::Index { .. } => {
+                let ty = self.check_place(target, true);
+                if compound
+                    && matches!(self.ast.expr(target).kind, ExprKind::Index { .. })
+                    && self.tables.index_kind.get(&target) == Some(&IndexKind::MapKey)
+                {
+                    self.error(
+                        "map-compound",
+                        span,
+                        "map entries update with `m[k] = ...` — a compound read could find nothing",
+                    );
+                }
+                ty
+            }
+            ExprKind::Tuple(elems) => {
+                if compound {
+                    self.error(
+                        "tuple-compound",
+                        span,
+                        "compound assignment needs a single target",
+                    );
+                }
+                Ty::Tuple(
+                    elems
+                        .iter()
+                        .map(|&e| self.check_assign_target(e, false))
+                        .collect(),
+                )
+            }
+            ExprKind::Missing => Ty::Error,
+            _ => {
+                self.error(
+                    "invalid-assign-target",
+                    span,
+                    "only a variable, a field path, an index, or a tuple of those can be assigned",
+                );
+                Ty::Error
+            }
+        }
+    }
+
+    /// Types an lvalue path and (optionally) enforces that its root is mutable.
+    fn check_place(&mut self, expr: ExprId, need_mut: bool) -> Ty {
+        let span = self.ast.expr(expr).span;
+        match self.ast.expr(expr).kind.clone() {
+            ExprKind::Name(name) => match self.resolve_name(&name) {
+                Resolved::Value(res, ty) => {
+                    self.tables.name_res.insert(expr, res);
+                    if need_mut {
+                        let ok = match res {
+                            NameRes::Local(slot) => self.body().locals[slot as usize].assignable,
+                            NameRes::Capture(idx) => self.body().captures[idx as usize].can_mutate,
+                            _ => false,
+                        };
+                        if !ok {
+                            let message = match res {
+                                NameRes::Local(_) | NameRes::Capture(_) => format!(
+                                    "`{name}` is immutable — declare it with `var` to mutate it"
+                                ),
+                                NameRes::Const(_) => {
+                                    format!("`{name}` is a constant and can never change")
+                                }
+                                _ => format!("`{name}` is not a variable"),
+                            };
+                            self.error("immutable", span, message);
+                        }
+                    }
+                    self.audit.push((span, ty.clone()));
+                    ty
+                }
+                _ => {
+                    self.error("unknown-name", span, format!("cannot find `{name}`"));
+                    Ty::Error
+                }
+            },
+            ExprKind::Field {
+                base,
+                name,
+                optional,
+            } => {
+                if optional {
+                    self.error("optional-place", span, "`?.` paths cannot be mutated");
+                }
+                let base_ty = self.check_place(base, need_mut);
+                let field_ty = match self.u.shallow(&base_ty) {
+                    Ty::Struct(id, args) => {
+                        let info = self.world.struct_info(id);
+                        match info.fields.iter().position(|(n, _)| n == &name.text) {
+                            Some(idx) => {
+                                self.tables.field_res.insert(expr, idx as u32);
+                                info.fields[idx].1.instantiate(&args)
+                            }
+                            None => {
+                                let struct_name = info.name.clone();
+                                self.error(
+                                    "unknown-field",
+                                    name.span,
+                                    format!("`{struct_name}` has no field `{}`", name.text),
+                                );
+                                Ty::Error
+                            }
+                        }
+                    }
+                    Ty::Error | Ty::Never => Ty::Error,
+                    other => {
+                        let shown = display(&self.u.resolve(&other), self.world);
+                        self.error("unknown-field", name.span, format!("{shown} has no fields"));
+                        Ty::Error
+                    }
+                };
+                self.audit.push((span, field_ty.clone()));
+                field_ty
+            }
+            ExprKind::Index { base, index } => {
+                let base_place_ty = self.check_place(base, need_mut);
+                let _ = base_place_ty;
+                // Re-type the index against the base type computed as a place.
+                let (ty, _) = self.infer_index_on_place(expr, base, index, span);
+                self.audit.push((span, ty.clone()));
+                ty
+            }
+            _ => {
+                self.error(
+                    "invalid-place",
+                    span,
+                    "expected a variable, field path, or index",
+                );
+                Ty::Error
+            }
+        }
+    }
+
+    fn infer_index_on_place(
+        &mut self,
+        expr: ExprId,
+        base: ExprId,
+        index: ExprId,
+        span: Span,
+    ) -> (Ty, bool) {
+        // The base was already typed by check_place; look its type up again
+        // without re-walking mutability.
+        let base_ty = match self.ast.expr(base).kind.clone() {
+            ExprKind::Name(name) => match self.resolve_name(&name) {
+                Resolved::Value(_, ty) => ty,
+                _ => Ty::Error,
+            },
+            _ => {
+                // Field/index chains: retype structurally (no side effects on
+                // resolution tables beyond idempotent inserts).
+                self.place_type_only(base)
+            }
+        };
+        let is_range = matches!(self.ast.expr(index).kind, ExprKind::Range { .. });
+        match self.u.shallow(&base_ty) {
+            Ty::List(elem) => {
+                if is_range {
+                    self.check_range_bounds(index);
+                    self.tables.index_kind.insert(expr, IndexKind::ListSlice);
+                    (Ty::List(elem), true)
+                } else {
+                    let idx_span = self.ast.expr(index).span;
+                    let t = self.infer_expr(index, None);
+                    self.unify_at(&t, &Ty::Int, idx_span, "a list index");
+                    self.tables.index_kind.insert(expr, IndexKind::ListIndex);
+                    ((*elem).clone(), true)
+                }
+            }
+            Ty::Map(key, value) => {
+                self.infer_expr(index, Some(&key));
+                self.tables.index_kind.insert(expr, IndexKind::MapKey);
+                ((*value).clone(), true)
+            }
+            Ty::Str => {
+                self.error("bad-index", span, "strings are immutable");
+                (Ty::Error, false)
+            }
+            Ty::Error | Ty::Never => (Ty::Error, false),
+            other => {
+                let shown = display(&self.u.resolve(&other), self.world);
+                self.error("bad-index", span, format!("{shown} is not indexable"));
+                (Ty::Error, false)
+            }
+        }
+    }
+
+    fn place_type_only(&mut self, expr: ExprId) -> Ty {
+        match self.ast.expr(expr).kind.clone() {
+            ExprKind::Name(name) => match self.resolve_name(&name) {
+                Resolved::Value(_, ty) => ty,
+                _ => Ty::Error,
+            },
+            ExprKind::Field { base, name, .. } => {
+                let base_ty = self.place_type_only(base);
+                match self.u.shallow(&base_ty) {
+                    Ty::Struct(id, args) => {
+                        let info = self.world.struct_info(id);
+                        info.fields
+                            .iter()
+                            .find(|(n, _)| n == &name.text)
+                            .map(|(_, t)| t.instantiate(&args))
+                            .unwrap_or(Ty::Error)
+                    }
+                    _ => Ty::Error,
+                }
+            }
+            ExprKind::Index { base, .. } => {
+                let base_ty = self.place_type_only(base);
+                match self.u.shallow(&base_ty) {
+                    Ty::List(elem) => (*elem).clone(),
+                    Ty::Map(_, v) => (*v).clone(),
+                    _ => Ty::Error,
+                }
+            }
+            _ => Ty::Error,
+        }
+    }
+
+    // ---- exclusivity ----
+
+    fn check_exclusivity(&mut self, args: &[ast::Arg], receiver: Option<ExprId>, span: Span) {
+        #[derive(PartialEq, Clone)]
+        enum Seg {
+            Field(String),
+            Index,
+        }
+        let path_of = |checker: &Checker, mut expr: ExprId| -> Option<(String, Vec<Seg>)> {
+            let mut segs = Vec::new();
+            loop {
+                match &checker.ast.expr(expr).kind {
+                    ExprKind::Name(name) => {
+                        segs.reverse();
+                        return Some((name.clone(), segs));
+                    }
+                    ExprKind::Field { base, name, .. } => {
+                        segs.push(Seg::Field(name.text.clone()));
+                        expr = *base;
+                    }
+                    ExprKind::Index { base, .. } => {
+                        segs.push(Seg::Index);
+                        expr = *base;
+                    }
+                    _ => return None,
+                }
+            }
+        };
+
+        let mut refs: Vec<(String, Vec<Seg>)> = Vec::new();
+        let mut ref_exprs: Vec<ExprId> = Vec::new();
+        if let Some(recv) = receiver
+            && let Some(path) = path_of(self, recv)
+        {
+            refs.push(path);
+            ref_exprs.push(recv);
+        }
+        for arg in args.iter().filter(|a| a.is_ref) {
+            if let Some(path) = path_of(self, arg.value) {
+                refs.push(path);
+            }
+            ref_exprs.push(arg.value);
+        }
+
+        for i in 0..refs.len() {
+            for j in i + 1..refs.len() {
+                let (root_a, segs_a) = &refs[i];
+                let (root_b, segs_b) = &refs[j];
+                if root_a != root_b {
+                    continue;
+                }
+                let disjoint = segs_a
+                    .iter()
+                    .zip(segs_b.iter())
+                    .any(|(a, b)| matches!((a, b), (Seg::Field(x), Seg::Field(y)) if x != y));
+                if !disjoint {
+                    self.error(
+                        "exclusivity",
+                        span,
+                        format!(
+                            "`{root_a}` is passed inout twice with overlapping paths — \
+                             two inout paths must be statically disjoint fields"
+                        ),
+                    );
+                }
+            }
+        }
+
+        // A variable passed inout may not be read elsewhere in the same call.
+        let ref_roots: HashSet<&String> = refs.iter().map(|(r, _)| r).collect();
+        if ref_roots.is_empty() {
+            return;
+        }
+        for arg in args.iter().filter(|a| !a.is_ref) {
+            self.check_no_mention(arg.value, &ref_roots, span);
+        }
+    }
+
+    fn check_no_mention(&mut self, expr: ExprId, roots: &HashSet<&String>, call_span: Span) {
+        let mut hits: Vec<String> = Vec::new();
+        collect_mentions(self.ast, expr, &mut |name| {
+            if roots.contains(&name.to_string()) {
+                hits.push(name.to_string());
+            }
+        });
+        for name in hits {
+            self.error(
+                "exclusivity",
+                call_span,
+                format!("`{name}` is passed inout in this call, so it cannot also be read here"),
+            );
+        }
+    }
+
+    // ---- type lowering within a body ----
+
+    fn lower_type(&mut self, ty: ast::TypeId) -> Ty {
+        let mut diags = Vec::new();
+        let generics = self.generic_names.clone();
+        let lowered = self
+            .world
+            .lower_type(self.module_id, self.ast, &generics, ty, &mut diags);
+        self.tables.diagnostics.extend(diags);
+        lowered
+    }
+
+    // ---- end-of-body validation ----
+
+    fn finish(mut self) {
+        let mut reported: Vec<Span> = Vec::new();
+        let audits = std::mem::take(&mut self.audit);
+        for (span, ty) in audits {
+            if !self.u.is_resolved(&ty)
+                && !reported
+                    .iter()
+                    .any(|r| span.start <= r.start && r.end <= span.end)
+            {
+                reported.push(span);
+                self.error(
+                    "cannot-infer",
+                    span,
+                    "the type here can't be inferred — add an annotation",
+                );
+            }
+        }
+
+        let results = std::mem::take(&mut self.stmt_results);
+        for (span, ty) in results {
+            let resolved = self.u.resolve(&ty);
+            if !(resolved.is_unit() || matches!(resolved, Ty::Never | Ty::Error)) {
+                let shown = display(&resolved, self.world);
+                self.error(
+                    "unused-result",
+                    span,
+                    format!(
+                        "this {shown} value is unused — a discarded value is written `let _ = ...`"
+                    ),
+                );
+            }
+        }
+
+        let holes = std::mem::take(&mut self.holes);
+        for hole in holes {
+            let ty = self.u.resolve(&hole.ty);
+            let mut seen = HashSet::new();
+            if !self.displayable(&ty, &mut seen) {
+                let shown = display(&ty, self.world);
+                self.error(
+                    "not-displayable",
+                    hole.span,
+                    format!("{shown} has no text form — interpolation shows scalars, collections, structs, and enums"),
+                );
+            }
+            if let Some(spec) = hole.format {
+                self.check_format(&ty, &spec, hole.span);
+            }
+        }
+
+        let map_keys = std::mem::take(&mut self.map_keys);
+        for (span, key) in map_keys {
+            let resolved = self.u.resolve(&key);
+            if !matches!(resolved, Ty::Int | Ty::Str | Ty::Bool | Ty::Error) {
+                let shown = display(&resolved, self.world);
+                self.error(
+                    "map-key-type",
+                    span,
+                    format!("map keys are Int, String, or Bool in v0.1 — not {shown}"),
+                );
+            }
+        }
+    }
+
+    fn displayable(&self, ty: &Ty, seen: &mut HashSet<(bool, u32)>) -> bool {
+        match ty {
+            Ty::Int | Ty::Float | Ty::Bool | Ty::Str | Ty::Error => true,
+            Ty::Never => true,
+            Ty::List(t) => self.displayable(t, seen),
+            Ty::Map(k, v) => self.displayable(k, seen) && self.displayable(v, seen),
+            Ty::Tuple(elems) => elems.iter().all(|t| self.displayable(t, seen)),
+            Ty::Struct(id, args) => {
+                if !seen.insert((true, id.0)) {
+                    return true;
+                }
+                self.world
+                    .struct_info(*id)
+                    .fields
+                    .iter()
+                    .all(|(_, t)| self.displayable(&t.instantiate(args), seen))
+            }
+            Ty::Enum(id, args) => {
+                if !seen.insert((false, id.0)) {
+                    return true;
+                }
+                self.world
+                    .enum_info(*id)
+                    .variants
+                    .iter()
+                    .all(|(_, payload)| {
+                        payload
+                            .iter()
+                            .all(|t| self.displayable(&t.instantiate(args), seen))
+                    })
+            }
+            Ty::Fn(..) | Ty::Param(_) | Ty::Var(_) => false,
+        }
+    }
+
+    fn check_format(&mut self, ty: &Ty, spec: &ast::FormatSpec, span: Span) {
+        let is_int = matches!(ty, Ty::Int);
+        let is_float = matches!(ty, Ty::Float);
+        let is_num = is_int || is_float;
+        if matches!(ty, Ty::Error) {
+            return;
+        }
+        let shown = display(ty, self.world);
+        if spec.precision.is_some() && !is_float {
+            self.error(
+                "bad-format-for-type",
+                span,
+                format!("`.N` fixes decimal digits on Float — this is {shown}"),
+            );
+        }
+        match spec.kind {
+            Some(ast::FmtKind::HexLower | ast::FmtKind::HexUpper | ast::FmtKind::Binary)
+                if !is_int =>
+            {
+                self.error(
+                    "bad-format-for-type",
+                    span,
+                    format!("hex and binary formats need Int — this is {shown}"),
+                );
+            }
+            Some(ast::FmtKind::Scientific | ast::FmtKind::Percent) if !is_float => {
+                self.error(
+                    "bad-format-for-type",
+                    span,
+                    format!("`e` and `%` formats need Float — this is {shown}"),
+                );
+            }
+            _ => {}
+        }
+        if (spec.comma || spec.plus || spec.zero) && !is_num {
+            self.error(
+                "bad-format-for-type",
+                span,
+                format!("`,`, `+`, and zero-padding are numeric — this is {shown}"),
+            );
+        }
+    }
+}
+
+fn collect_mentions(ast: &ast::Module, expr: ExprId, f: &mut impl FnMut(&str)) {
+    match &ast.expr(expr).kind {
+        ExprKind::Name(name) => f(name),
+        ExprKind::Field { base, .. } => collect_mentions(ast, *base, f),
+        ExprKind::MethodCall { base, args, .. } => {
+            collect_mentions(ast, *base, f);
+            for arg in args {
+                collect_mentions(ast, arg.value, f);
+            }
+        }
+        ExprKind::Call { callee, args } => {
+            collect_mentions(ast, *callee, f);
+            for arg in args {
+                collect_mentions(ast, arg.value, f);
+            }
+        }
+        ExprKind::Index { base, index } => {
+            collect_mentions(ast, *base, f);
+            collect_mentions(ast, *index, f);
+        }
+        ExprKind::Range { start, end, .. } => {
+            collect_mentions(ast, *start, f);
+            collect_mentions(ast, *end, f);
+        }
+        ExprKind::Unary { operand, .. } => collect_mentions(ast, *operand, f),
+        ExprKind::Binary { lhs, rhs, .. } => {
+            collect_mentions(ast, *lhs, f);
+            collect_mentions(ast, *rhs, f);
+        }
+        ExprKind::Tuple(elems) | ExprKind::List(elems) => {
+            for &e in elems {
+                collect_mentions(ast, e, f);
+            }
+        }
+        ExprKind::MapLit(entries) => {
+            for (k, v) in entries {
+                collect_mentions(ast, *k, f);
+                collect_mentions(ast, *v, f);
+            }
+        }
+        ExprKind::Str(parts) => {
+            for part in parts {
+                if let StrPart::Hole { expr, .. } = part {
+                    collect_mentions(ast, *expr, f);
+                }
+            }
+        }
+        ExprKind::Try(inner) => collect_mentions(ast, *inner, f),
+        _ => {}
+    }
+}
+
+fn const_allowed(kind: &ExprKind) -> bool {
+    matches!(
+        kind,
+        ExprKind::Int(_)
+            | ExprKind::Float(_)
+            | ExprKind::Bool(_)
+            | ExprKind::Str(_)
+            | ExprKind::Name(_)
+            | ExprKind::Unary { .. }
+            | ExprKind::Binary { .. }
+            | ExprKind::Tuple(_)
+            | ExprKind::List(_)
+            | ExprKind::MapLit(_)
+            | ExprKind::Call { .. }
+            | ExprKind::MethodCall { .. }
+            | ExprKind::Field { .. }
+            | ExprKind::Missing
+    )
+}
+
+fn equatable(ty: &Ty) -> bool {
+    match ty {
+        Ty::Int | Ty::Float | Ty::Bool | Ty::Str | Ty::Error | Ty::Never => true,
+        Ty::Tuple(elems) => elems.iter().all(equatable),
+        Ty::List(t) => equatable(t),
+        Ty::Map(k, v) => equatable(k) && equatable(v),
+        // Struct/enum equality is structural and derived; payload checks
+        // happen where the type is defined, so accept them here.
+        Ty::Struct(..) | Ty::Enum(..) => true,
+        Ty::Fn(..) | Ty::Param(_) | Ty::Var(_) => false,
+    }
+}
+
+fn edit_distance(a: &str, b: &str) -> usize {
+    let a: Vec<char> = a.chars().collect();
+    let b: Vec<char> = b.chars().collect();
+    let mut prev: Vec<usize> = (0..=b.len()).collect();
+    let mut cur = vec![0; b.len() + 1];
+    for i in 1..=a.len() {
+        cur[0] = i;
+        for j in 1..=b.len() {
+            let cost = usize::from(a[i - 1] != b[j - 1]);
+            cur[j] = (prev[j] + 1).min(cur[j - 1] + 1).min(prev[j - 1] + cost);
+        }
+        std::mem::swap(&mut prev, &mut cur);
+    }
+    prev[b.len()]
+}

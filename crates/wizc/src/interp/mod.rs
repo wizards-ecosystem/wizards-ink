@@ -1,0 +1,112 @@
+pub mod builtins;
+pub mod eval;
+pub mod value;
+
+use std::io::Write;
+
+use crate::ast;
+use crate::check::Checked;
+use crate::check::types::ModuleId;
+use crate::check::world::ValueDef;
+use crate::span::Span;
+use eval::{Interp, Signal};
+
+/// One loaded module: name, on-disk path, source, and lowered AST.
+pub struct ModuleUnit<'a> {
+    pub name: String,
+    pub path: String,
+    pub source: &'a str,
+    pub ast: &'a ast::Module,
+}
+
+pub struct Panic {
+    pub message: String,
+    pub module: ModuleId,
+    pub span: Span,
+    pub stack: Vec<StackEntry>,
+}
+
+#[derive(Clone)]
+pub struct StackEntry {
+    pub name: String,
+    pub module: ModuleId,
+    pub span: Span,
+}
+
+pub struct TestOutcome {
+    pub passed: Vec<String>,
+    pub failed: Vec<(String, String)>,
+}
+
+/// Runs `fn main()` of the entry module. `Err` is a rendered panic report.
+pub fn run_main(
+    checked: &Checked,
+    units: &[ModuleUnit],
+    args: Vec<String>,
+    out: &mut dyn Write,
+) -> Result<(), String> {
+    let entry = checked.entry;
+    let Some(ValueDef::Fn(main)) = checked.world.module(entry).values.get("main").cloned() else {
+        return Err(format!(
+            "error: `{}` has no `fn main()`",
+            unit_of(units, entry).path
+        ));
+    };
+    let mut interp = Interp::new(checked, units, args, out);
+    match interp.call_named_fn(main) {
+        Ok(_) => Ok(()),
+        Err(signal) => match *signal {
+            Signal::Panic(panic) => Err(render_panic(&panic, units)),
+            _ => unreachable!("only panics escape a top-level call"),
+        },
+    }
+}
+
+/// Runs every `test` block in every loaded module.
+pub fn run_tests(checked: &Checked, units: &[ModuleUnit], out: &mut dyn Write) -> TestOutcome {
+    let mut outcome = TestOutcome {
+        passed: Vec::new(),
+        failed: Vec::new(),
+    };
+    for index in 0..checked.world.tests.len() {
+        let name = checked.world.tests[index].name.clone();
+        let mut interp = Interp::new(checked, units, Vec::new(), out);
+        match interp.call_test(index) {
+            Ok(()) => outcome.passed.push(name),
+            Err(signal) => match *signal {
+                Signal::Panic(panic) => {
+                    outcome.failed.push((name, render_panic(&panic, units)));
+                }
+                _ => unreachable!("only panics escape a test"),
+            },
+        }
+    }
+    outcome
+}
+
+fn unit_of<'a>(units: &'a [ModuleUnit<'a>], module: ModuleId) -> &'a ModuleUnit<'a> {
+    &units[module.0 as usize - 4]
+}
+
+fn render_panic(panic: &Panic, units: &[ModuleUnit]) -> String {
+    let mut out = format!("panic: {}\n", panic.message);
+    out.push_str(&format!(
+        "  --> {}\n",
+        locate(units, panic.module, panic.span)
+    ));
+    for entry in panic.stack.iter().rev() {
+        out.push_str(&format!(
+            "  in {} at {}\n",
+            entry.name,
+            locate(units, entry.module, entry.span)
+        ));
+    }
+    out
+}
+
+fn locate(units: &[ModuleUnit], module: ModuleId, span: Span) -> String {
+    let unit = unit_of(units, module);
+    let index = line_index::LineIndex::new(unit.source);
+    let pos = index.line_col(line_index::TextSize::new(span.start));
+    format!("{}:{}:{}", unit.path, pos.line + 1, pos.col + 1)
+}
