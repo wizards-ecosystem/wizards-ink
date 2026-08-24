@@ -28,3 +28,4 @@ ADR citing new evidence.
 | [0020](0020-simplicity-triple.md) | No string `+`; UFCS (`a.f(b)` ≡ `f(a, b)`); tuples stay minimal |
 | [0021](0021-calls-and-constants.md) | No operator overloading; optional labels; constant defaults; top-level `let` |
 | [0022](0022-shortcuts.md) | `??` and `?.` Option sugar; tuple assignment; no `++`; `List` confirmed |
+| [0023](0023-theory-first.md) | Theory-first stance: capture-set effect core; mechanized theory track; mode-framed memory |

@@ -27,6 +27,17 @@ share of code is written or modified by AI agents, the language that wins is the
 compiler can *answer questions* ("what can legally appear here?", "what does this function
 touch?") instead of forcing every reader — human or machine — to guess.
 
+## Theory-first, adoption-agnostic
+
+Recorded stance ([ADR-0023](decisions/0023-theory-first.md)): Wizzy does **not** chase
+incumbents or market share. Success means: (1) a formally specified core with its
+central guarantees **mechanically proven** ([design/formal.md](design/formal.md));
+(2) code that is maximally readable to humans first and AI second; (3) every tool fully
+serving an engineer who never touches AI — AI interfaces are *clients* of the compiler,
+never dependencies; (4) a design that keeps building on the research frontier
+(capture-set effects, mutable value semantics, Perceus-line memory, typed holes) rather
+than averaging incumbent conventions. Adoption is welcome, never steering.
+
 ## Goals
 
 Statically typed · aggressively inferred · memory safe · data-race safe · pleasant to

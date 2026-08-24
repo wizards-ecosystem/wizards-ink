@@ -89,6 +89,23 @@ run with attenuated authority end-to-end.
   refinement/contract checking, metaprogramming (typed derives first), Nim-ORC-style cycle
   collector for `Shared<T>` (only if the debug detector shows real-world leaks)
 
+## Theory track (parallel to all versions — ADR-0023)
+
+Runs alongside implementation; each theorem lands before or with its feature
+([docs/design/formal.md](docs/design/formal.md)):
+
+- **With v0.1-v0.2**: Wizzy Core calculus written alongside the interpreter; mechanized
+  (Lean 4) type soundness; effect soundness with Dial-3 enforcement; exclusivity/COW
+  aliasing theorem
+- **Before structured concurrency ships**: machine-checked **data-race freedom** for
+  inout + COW values + green threads (template: DRF-à-la-Mode, POPL 2025)
+- **v0.2+**: fuel-scheduling latency/starvation bounds — a publishable contribution
+  (currently BEAM folklore with no academic treatment)
+- **v0.3**: manifest-soundness theorem (derived capability categories are sound
+  over-approximations; capture tracking graduates scopes)
+- Imported, not re-proven: Perceus garbage-freedom, drop-guided reuse, TRMC (the Koka
+  line's published proofs cover the algorithms we specified)
+
 ## Explicit non-goals
 
 Unchanged from the vision: not a C replacement for kernels; no dependent types; no

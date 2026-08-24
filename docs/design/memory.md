@@ -109,6 +109,10 @@ statically restricted to `Shared`-containing types, so acyclic types pay nothing
   warnings, a "COW clone happened here" profiler event, and a `unique`-assertion
   annotation (FIP-style) — Swift's decade of COW folklore is mostly an observability
   failure.
+- **The analysis is specified as inferred modes** ([ADR-0023](../decisions/0023-theory-first.md)):
+  uniqueness/borrow/locality facts are stated in mode-system vocabulary (OxCaml ICFP
+  2024; Lorenzen's work bridges Perceus and modes), so mode-system results transfer
+  directly and a Perceus+modes hybrid is a core-level evolution, never a rewrite.
 
 ## v0.1 interpreter placeholder
 

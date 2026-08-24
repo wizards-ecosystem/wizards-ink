@@ -88,10 +88,13 @@ cannot lie, because it is derived, not declared. The derivation rule
 - **Categories are sound**: the union of the package's *ground effects* (effects of its
   public API and init code, with effect variables excluded — a `retry(f)` middleware
   does not absorb its callers' effects).
-- **Scopes are best-effort**: recovered by constant-propagating literal arguments to
-  attenuation calls (`caps.net.host("api.example.com")`) and labeled as observed
-  attenuations, never promised sound — Wizzy has no capture checking yet, and honesty
-  beats theater.
+- **Scopes are best-effort — with a committed path to soundness**: recovered today by
+  constant-propagating literal arguments to attenuation calls
+  (`caps.net.host("api.example.com")`) and labeled as observed attenuations. Since
+  effects are capability capture sets at the core ([ADR-0023](../decisions/0023-theory-first.md),
+  [effects.md](effects.md)), capture tracking can graduate scopes to soundness-backed
+  claims — the manifest-soundness theorem in [formal.md](formal.md). Until then,
+  honesty beats theater.
 - **Escape hatches are top-of-lattice**: anything reaching `unsafe.ffi`, `proc.spawn`,
   or dynamic code loading reports as **⊤ full-authority-equivalent**, never as a peer of
   `fs.read` (the exact hole the NDSS Deno study found), and silencing it in the diff

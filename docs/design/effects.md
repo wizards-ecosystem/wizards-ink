@@ -105,15 +105,22 @@ duplicate stack references, which is poison for the non-atomic refcounting memor
 Generators, if ever wanted, arrive as green-thread coroutines instead. (Lands with v0.2
 enforcement.)
 
-## Research watch (from the 2026 alignment audit)
+## The core semantics: effects are capture sets
 
-The 2025-26 literature is converging on **modal effect types** (OOPSLA 2025) and on
-unifying row-effects with capability capture sets — approaches that make most effect
-annotations unnecessary *inside the type theory* rather than via tooling. Wizzy's hedge,
-recorded in [research/alignment.md](../research/alignment.md): the `uses` clause is kept
-a *surface notation* whose underlying semantics can re-target onto a modal or
-capture-set core without source changes. If OCaml ships modal effects ergonomically,
-that re-targeting gets an ADR.
+Committed by [ADR-0023](../decisions/0023-theory-first.md) (upgraded from a watch item):
+internally, **a function's effect is the set of capability values its body may use** —
+its capture set, the direction the 2025-26 literature converged on (Scala Capless,
+OOPSLA 2025; Rows-and-Capabilities-as-Modal-Effects, 2025). The `uses` clause is the
+surface rendering of that set; nothing about the Dial-3 experience changes. What this
+buys:
+
+- Effects and capabilities ([authority.md](authority.md)) are **one theory at the
+  core**, not two coordinated layers — `uses fs.read` means "may use an `fs.read`-class
+  capability," and the effect-soundness theorem ([formal.md](formal.md)) is stated once.
+- Derived manifests gain a path from best-effort scopes to **soundness-backed** scopes
+  via capture tracking — the exact pressure the research predicted.
+- If modal effect types mature (OCaml's line), retargeting is a core swap behind an
+  unchanged surface.
 
 ## What effects are not
 

@@ -55,6 +55,16 @@ inline.
    hybrid is natural); a mechanized DRF theorem for `inout`+COW+green-threads should
    ride along with the v0.2 memory work.
 
+## Owner's stance on the risks (recorded after this audit — ADR-0023)
+
+Risk #1 (the adoption chasm) is **explicitly not the success metric**: Wizzy is
+theory-first and adoption-agnostic — built on the research frontier for human engineers
+(AI-using or not), with human- and AI-readable code. The audit's "watch items" were
+consequently upgraded to commitments: capture-set effect core, a mechanized theory track
+([../design/formal.md](../design/formal.md)), mode-framed memory analysis, and
+generation-time compiler queries. Risks #2 (capability friction) and #3 (RC benchmarks)
+remain live engineering obligations regardless of stance.
+
 ## Bottom line
 
 Of ten decision clusters: **five strongly aligned** with both practice and research
