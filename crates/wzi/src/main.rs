@@ -40,9 +40,23 @@ enum Command {
         #[arg(long, value_enum, default_value_t = Format::Human)]
         format: Format,
     },
+    /// Show what a program is allowed to do, computed from its effects
+    Capabilities {
+        /// Entry file, or a whole project when omitted
+        file: Option<PathBuf>,
+        #[arg(long)]
+        json: bool,
+    },
     /// Run a program's `fn main()`
     Run {
         file: PathBuf,
+        /// Shrink what the program may do: `--allow io --allow fs.read`.
+        /// A grant is a namespace, so `--allow fs` covers both halves of it.
+        #[arg(long)]
+        allow: Vec<String>,
+        /// Grant nothing at all
+        #[arg(long)]
+        deny_all: bool,
         /// Use the tree-walking interpreter instead of the bytecode VM. The
         /// two are gated to produce identical output; this selects the
         /// reference one.
@@ -121,9 +135,12 @@ fn main() -> ExitCode {
         }
         Command::Run {
             file,
+            allow,
+            deny_all,
             tree_walk,
             args,
-        } => run(&file, args, tree_walk),
+        } => run(&file, args, tree_walk, &allow, deny_all),
+        Command::Capabilities { file, json } => capabilities(file.as_deref(), json),
         Command::Test { file, tree_walk } => test(file.as_deref(), tree_walk),
         Command::New { name } => new_project(&name),
         Command::Fmt { paths, check, json } => fmt(&paths, check, json),
@@ -249,6 +266,48 @@ fn analyze(entry: &Path) -> Result<Analyzed, String> {
     Ok(Analyzed { modules, checked })
 }
 
+/// Launch-time attenuation: `--allow` shrinks what the program may do before it
+/// starts. The check is exhaustive because effects are *proved* — `main` takes
+/// no parameters, so nothing it can reach is outside its ground set
+/// ([docs/design/authority.md]).
+fn permitted(analyzed: &Analyzed, allow: &[String], deny_all: bool) -> Result<(), String> {
+    use wizc::authority::{Allowance, AllowanceError};
+    let world = &analyzed.checked.world;
+    let allowance = match Allowance::parse(world, allow, deny_all) {
+        Ok(allowance) => allowance,
+        Err(AllowanceError::Scoped(grant)) => {
+            return Err(format!(
+                "error: `--allow {grant}` narrows an effect to one target, which needs the capability runtime — grant the whole effect for now"
+            ));
+        }
+        Err(AllowanceError::Unknown(grant)) => {
+            return Err(format!(
+                "error: no effect named `{grant}` — `wzi effects` lists what this program declares"
+            ));
+        }
+    };
+    let entry = analyzed.checked.entry;
+    let Some(wizc::check::world::ValueDef::Fn(main)) =
+        world.module(entry).values.get("main").cloned()
+    else {
+        return Ok(());
+    };
+    let needed = &analyzed.checked.effects.fns[main.0 as usize].ground;
+    let missing = allowance.missing(world, needed);
+    if missing.is_empty() {
+        return Ok(());
+    }
+    Err(format!(
+        "error: this program uses {}, which you did not allow\n  = help: add {}, or drop the flags to grant everything it declares",
+        missing.join(", "),
+        missing
+            .iter()
+            .map(|effect| format!("--allow {effect}"))
+            .collect::<Vec<_>>()
+            .join(" ")
+    ))
+}
+
 /// Prints every diagnostic; returns whether the program is clean.
 fn report(analyzed: &Analyzed, json: bool) -> bool {
     let mut all = Vec::new();
@@ -341,7 +400,61 @@ fn check(file: &Path, format: Format) -> ExitCode {
     }
 }
 
-fn run(file: &Path, args: Vec<String>, tree_walk: bool) -> ExitCode {
+fn capabilities(file: Option<&Path>, json: bool) -> ExitCode {
+    let session = match file {
+        Some(file) => Session::open(file),
+        None => Session::open_project(Path::new(".")),
+    };
+    let session = match session {
+        Ok(session) => session,
+        Err(message) => {
+            eprintln!("error: {message}");
+            return ExitCode::FAILURE;
+        }
+    };
+    if session.checked.has_errors() {
+        eprintln!("error: a program that does not check cannot be audited");
+        return ExitCode::FAILURE;
+    }
+    let manifest = wizc::authority::manifest(&session);
+    if json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&manifest).expect("manifest serializes")
+        );
+        return ExitCode::SUCCESS;
+    }
+    let show = |title: &str, requirements: &[wizc::authority::Requirement]| {
+        println!("{title}");
+        if requirements.is_empty() {
+            println!("  nothing — this cannot touch the world");
+            return;
+        }
+        for requirement in requirements {
+            let flag = if requirement.full_authority {
+                "  ⚠ full-authority equivalent"
+            } else {
+                ""
+            };
+            println!("  {}{flag}", requirement.effect);
+            for name in &requirement.reached_by {
+                println!("      via {name}");
+            }
+        }
+    };
+    show("running it can:", &manifest.program);
+    println!();
+    show("calling its public API can:", &manifest.package);
+    ExitCode::SUCCESS
+}
+
+fn run(
+    file: &Path,
+    args: Vec<String>,
+    tree_walk: bool,
+    allow: &[String],
+    deny_all: bool,
+) -> ExitCode {
     let analyzed = match analyze(file) {
         Ok(a) => a,
         Err(message) => {
@@ -350,6 +463,10 @@ fn run(file: &Path, args: Vec<String>, tree_walk: bool) -> ExitCode {
         }
     };
     if !report(&analyzed, false) {
+        return ExitCode::FAILURE;
+    }
+    if let Err(message) = permitted(&analyzed, allow, deny_all) {
+        eprintln!("{message}");
         return ExitCode::FAILURE;
     }
     let mut program_args = vec![file.display().to_string()];

@@ -1,0 +1,194 @@
+//! Authority: what a program may do, computed rather than promised.
+//!
+//! Layer 4 of [docs/design/authority.md] — a manifest is **derived from the
+//! effect system**, so it cannot lie. Layer 3 is the launch flags below, which
+//! shrink what a program is permitted before it starts.
+//!
+//! What is here is the part that needs only proved effects. Capability
+//! *values* — the root `Caps` handed to `main`, attenuated by ordinary
+//! methods — are Layer 2 and arrive with the v0.3 runtime; until they do, a
+//! flag is enforced by refusing to start a program that would exceed it, and
+//! by trapping any primitive that tries.
+
+use std::collections::BTreeSet;
+
+use serde::Serialize;
+
+use crate::api::Session;
+use crate::check::effects::EffectSet;
+use crate::check::types::FnId;
+use crate::check::world::{ValueDef, World};
+
+/// Effects that are not peers of `fs.read`: reaching one is equivalent to
+/// holding every authority there is, so a manifest says so rather than listing
+/// it beside the others (the hole the NDSS Deno study found).
+const FULL_AUTHORITY: &[&str] = &["unsafe", "ffi", "proc"];
+
+#[derive(Clone, Serialize)]
+pub struct Requirement {
+    pub effect: String,
+    /// Whether reaching it is equivalent to full authority.
+    pub full_authority: bool,
+    /// Public functions that need it, so a reader can see where it comes from.
+    pub reached_by: Vec<String>,
+}
+
+#[derive(Clone, Serialize)]
+pub struct Manifest {
+    /// What running `fn main()` can do.
+    pub program: Vec<Requirement>,
+    /// What a caller of this package's public API can cause, which is the
+    /// union of its `pub` functions' ground effects.
+    pub package: Vec<Requirement>,
+    /// True when anything here is full-authority-equivalent.
+    pub full_authority: bool,
+}
+
+/// Computes a program's authority from its effects.
+///
+/// Only **ground** effects count. A `retry(f)` middleware forwards whatever its
+/// caller passes and absorbs nothing, so it contributes nothing — which is why
+/// the categories are sound rather than best-effort.
+pub fn manifest(session: &Session) -> Manifest {
+    let world = &session.checked.world;
+    let entry = world.module(session.checked.entry);
+
+    let main = match entry.values.get("main") {
+        Some(ValueDef::Fn(id)) => ground(session, *id),
+        _ => EffectSet::new(),
+    };
+
+    let mut package = EffectSet::new();
+    let mut reached: Vec<(String, EffectSet)> = Vec::new();
+    for (index, info) in world.fns.iter().enumerate() {
+        if !info.is_pub {
+            continue;
+        }
+        let effects = ground(session, FnId(index as u32));
+        if effects.is_empty() {
+            continue;
+        }
+        package.extend(&effects);
+        reached.push((
+            format!("{}.{}", world.module(info.module).name, info.name),
+            effects,
+        ));
+    }
+    let program = requirements(world, &world.effects.canonical(&main), &reached);
+    let package = requirements(world, &world.effects.canonical(&package), &reached);
+    let full_authority = program
+        .iter()
+        .chain(&package)
+        .any(|requirement| requirement.full_authority);
+    Manifest {
+        program,
+        package,
+        full_authority,
+    }
+}
+
+fn ground(session: &Session, id: FnId) -> EffectSet {
+    session.checked.effects.fns[id.0 as usize].ground.clone()
+}
+
+fn requirements(
+    world: &World,
+    set: &EffectSet,
+    reached: &[(String, EffectSet)],
+) -> Vec<Requirement> {
+    let mut out: Vec<Requirement> = set
+        .iter()
+        .map(|id| {
+            let path = world.effects.path(id).to_string();
+            let mut reached_by: BTreeSet<String> = BTreeSet::new();
+            for (name, effects) in reached {
+                if effects.iter().any(|found| world.effects.covers(id, found)) {
+                    reached_by.insert(name.clone());
+                }
+            }
+            Requirement {
+                full_authority: is_full_authority(&path),
+                effect: path,
+                reached_by: reached_by.into_iter().collect(),
+            }
+        })
+        .collect();
+    out.sort_by(|a, b| a.effect.cmp(&b.effect));
+    out
+}
+
+fn is_full_authority(path: &str) -> bool {
+    FULL_AUTHORITY
+        .iter()
+        .any(|top| path == *top || path.starts_with(&format!("{top}.")))
+}
+
+/// What a launch was allowed to do. `None` means every effect the program
+/// declares — no flag, no attenuation.
+#[derive(Clone, Debug, Default)]
+pub struct Allowance {
+    pub effects: Option<BTreeSet<String>>,
+}
+
+#[derive(Debug)]
+pub enum AllowanceError {
+    /// A scoped grant like `net:api.example.com`, which needs capability
+    /// values to mean anything.
+    Scoped(String),
+    Unknown(String),
+}
+
+impl Allowance {
+    /// Reads `--allow` flags. `deny_all` starts from nothing, so a program with
+    /// any effect at all is refused.
+    pub fn parse(world: &World, allow: &[String], deny_all: bool) -> Result<Self, AllowanceError> {
+        if allow.is_empty() && !deny_all {
+            return Ok(Allowance { effects: None });
+        }
+        let mut effects = BTreeSet::new();
+        for grant in allow {
+            if let Some((path, scope)) = grant.split_once(':') {
+                return Err(AllowanceError::Scoped(format!("{path}:{scope}")));
+            }
+            if world.effects.lookup(grant).is_none() {
+                return Err(AllowanceError::Unknown(grant.clone()));
+            }
+            effects.insert(grant.clone());
+        }
+        Ok(Allowance {
+            effects: Some(effects),
+        })
+    }
+
+    /// Whether an effect is inside what was granted. `--allow fs` covers
+    /// `fs.read`, because a grant is a namespace and not a leaf.
+    pub fn permits(&self, world: &World, effect: &str) -> bool {
+        let Some(granted) = &self.effects else {
+            return true;
+        };
+        granted.iter().any(|grant| {
+            let Some(outer) = world.effects.lookup(grant) else {
+                return false;
+            };
+            let Some(inner) = world.effects.lookup(effect) else {
+                return false;
+            };
+            world.effects.covers(outer, inner)
+        })
+    }
+
+    /// What a program needs and was not given. Empty means it may start.
+    pub fn missing(&self, world: &World, needed: &EffectSet) -> Vec<String> {
+        if self.effects.is_none() {
+            return Vec::new();
+        }
+        let mut out: Vec<String> = needed
+            .iter()
+            .map(|id| world.effects.path(id).to_string())
+            .filter(|path| !self.permits(world, path))
+            .collect();
+        out.sort();
+        out.dedup();
+        out
+    }
+}

@@ -1,5 +1,6 @@
 pub mod api;
 pub mod ast;
+pub mod authority;
 pub mod check;
 pub mod diagnostics;
 pub mod docgen;

@@ -110,6 +110,10 @@ Wizzy is **pre-0.1** — but Wizzy programs run.
   compiler ranks what would fill it — dropping anything whose effects the enclosing
   `uses` clause would not allow. `wzi doc` renders `///` documentation, which the LSP
   also shows on hover.
+  **Authority is computed, not promised**: `wzi capabilities` derives what a program can
+  do from its proved effects — what running it can do, what calling its public API can
+  cause, and where each effect comes from — and `wzi run --allow io --allow fs.read`
+  shrinks that before `main` starts.
 - Next up: the memory engine — RC insertion and elision, drop-guided reuse, and
   `wzi explain-memory`.
   See [ROADMAP.md](ROADMAP.md) for the path from v0.1 through self-hosting.
@@ -133,6 +137,7 @@ cargo run -p wzi -- fmt --check examples/v0.1
 cargo run -p wzi -- effects examples/v0.1/11-read-file.wzi
 cargo run -p wzi -- fix examples/v0.1/12-word-count.wzi
 cargo run -p wzi -- explain missing-effect
+cargo run -p wzi -- capabilities examples/v0.1/12-word-count.wzi
 cargo run -p wzi -- run examples/v0.2/03-concurrency.wzi
 cargo run -p wzi -- run examples/v0.2/04-resources.wzi
 ```

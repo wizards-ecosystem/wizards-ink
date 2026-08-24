@@ -34,7 +34,7 @@ Bikeshedding is spent once, here, never again.
 | Command | Does |
 | --- | --- |
 | `wzi build [--wasm]` | Ahead-of-time artifacts (bytecode image; Wasm module) |
-| `wzi capabilities` | Derived authority manifest ([authority.md](authority.md)) |
+| `wzi capabilities` | Derived authority manifest ([authority.md](authority.md)). **Shipped.** |
 | `wzi add <pkg>` | Add dependency with capability-diff approval |
 | `wzi audit` | Effect/capability/unsafe deltas across dependency updates |
 | `wzi explain-memory [path]` | Show uniqueness/reuse/allocation decisions ([memory.md](memory.md)) |

@@ -136,9 +136,16 @@ optimisation, deliberately not prototyped in either interpreter.
 
 ## v0.3 — Authority + reach
 
-- **Capability runtime**: root capability handed to `main`, attenuation API,
-  `wzi run --allow ...` launch flags (see [docs/design/authority.md](docs/design/authority.md))
-- **Package manifests auto-derived from effects**; install-time approval diffs
+- **Capability runtime**: root capability handed to `main`, attenuation API. The
+  **launch flags are built early** — `wzi run --allow io --allow fs.read` and
+  `--deny-all` shrink what a program may do, checked before `main` runs and exhaustive
+  because effects are proved; a *scoped* grant is refused rather than widened, because
+  narrowing to one target is a capability value (see
+  [docs/design/authority.md](docs/design/authority.md))
+- **Package manifests auto-derived from effects** — `wzi capabilities` is **built**, in
+  both halves (what running it can do, what its public API can cause, each effect naming
+  where it comes from), with full-authority-equivalent effects called out rather than
+  listed as peers. Install-time approval diffs wait for a package system.
 - **WebAssembly backend** (Wasm smoke-tested since v0.2 per the memory benchmark gate)
 - **AI compiler API — mostly done, early** ([spec/04](docs/spec/04-expressions-and-control-flow.md),
   [design/compiler-architecture.md](docs/design/compiler-architecture.md)): typed holes

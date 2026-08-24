@@ -2,7 +2,10 @@
 
 Decision: [ADR-0009](../decisions/0009-layered-authority.md), amended by
 [ADR-0018](../decisions/0018-research-pass-refinements.md) after the research pass
-([research/authority.md](../research/authority.md)). Runtime lands v0.3.
+([research/authority.md](../research/authority.md)).
+
+**Layers 1, 3 and 4 are built**; layer 2 — capability *values* — lands with the v0.3
+runtime, and is what turns a whole-effect grant into a scoped one.
 
 The original draft brief had four overlapping security mechanisms (effect labels,
 capability values, in-language `allow`/`deny` blocks, hand-written package manifests)
@@ -70,9 +73,16 @@ The deleted `allow { } / deny { }` language blocks return as *how you run a prog
 they simply shrink the root capability before `main` sees it:
 
 ```bash
-wzi run app.wzi --allow net:api.example.com --allow fs.read:./data
+wzi run app.wzi --allow io --allow fs.read
 wzi run untrusted.wzi --deny-all            # main's caps grant nothing
 ```
+
+**Built today, whole effects only.** A grant is a namespace — `--allow fs` covers both
+halves of it — and the check happens *before* `main` runs: `main` takes no parameters, so
+nothing it can reach is outside its ground effect set, which makes refusing to start an
+exhaustive attenuation rather than a sampling one. A scoped grant
+(`--allow net:api.example.com`) is **refused with a message** rather than silently widened,
+because narrowing an effect to one target is a capability value and there are none yet.
 
 Normatively: `--allow`/`--deny` **are** pre-`main` attenuation —
 `wzi run --allow net:H` ≡ wrapping `main` with `caps.with(net: caps.net.host(H))`. One
@@ -82,7 +92,9 @@ not include X"), two entry points. Nothing in the language.
 ## Layer 4 — Manifests (computed, never promised)
 
 `wzi capabilities` computes a package's requirement set from the effect system — it
-cannot lie, because it is derived, not declared. The derivation rule
+cannot lie, because it is derived, not declared. **Built**, in both halves: what running
+`fn main()` can do, and what calling the package's public API can cause, each effect
+naming the public functions it comes from. The derivation rule
 ([research/authority.md](../research/authority.md)):
 
 - **Categories are sound**: the union of the package's *ground effects* (effects of its
@@ -99,6 +111,9 @@ cannot lie, because it is derived, not declared. The derivation rule
   or dynamic code loading reports as **⊤ full-authority-equivalent**, never as a peer of
   `fs.read` (the exact hole the NDSS Deno study found), and silencing it in the diff
   requires an explicit audit entry.
+
+Scopes and the install-time diff below are not built: they need a package system, which
+Wizzy does not have yet.
 
 Approval is **diff-based, never list-based** — permission lists get rubber-stamped
 (Android's measured ~84% grant rate); deltas get read:
