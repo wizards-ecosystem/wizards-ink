@@ -59,7 +59,7 @@ pub enum Callee {
     Value(Reg),
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Op {
     // ---- literals and moves ----
     Int(Reg, i64),

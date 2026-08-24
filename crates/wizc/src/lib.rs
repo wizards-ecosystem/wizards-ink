@@ -10,6 +10,7 @@ pub mod interp;
 pub mod lower;
 pub mod merge;
 pub mod project;
+pub mod repl;
 pub mod span;
 pub mod syntax;
 pub mod vm;

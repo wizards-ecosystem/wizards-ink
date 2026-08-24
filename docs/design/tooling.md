@@ -27,7 +27,7 @@ Bikeshedding is spent once, here, never again.
 | `wzi lsp` | The Language Server Protocol, over the same queries. **Shipped.** |
 | `wzi mcp` | The Model Context Protocol, over the same queries. **Shipped.** |
 | `wzi doc` | Render `///` docs to one self-contained HTML page. **Shipped.** |
-| `wzi repl` | Interactive session on the VM |
+| `wzi repl` | Interactive session on the VM. **Shipped.** |
 
 ## v0.3 commands
 

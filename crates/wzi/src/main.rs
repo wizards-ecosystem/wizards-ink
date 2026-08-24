@@ -123,6 +123,8 @@ enum Command {
         #[arg(long)]
         list: bool,
     },
+    /// An interactive session on the bytecode VM
+    Repl,
     /// Answer compiler queries over stdio: one JSON object per line
     Serve,
     /// Speak the Language Server Protocol over stdio
@@ -169,6 +171,7 @@ fn main() -> ExitCode {
             out,
         } => merge(&base, &ours, &theirs, out.as_deref()),
         Command::Explain { code, list } => explain(code.as_deref(), list),
+        Command::Repl => stdio(wizc::repl::run),
         Command::Serve => stdio(serve::run),
         Command::Lsp => stdio(lsp::run),
         Command::Mcp => stdio(mcp::run),

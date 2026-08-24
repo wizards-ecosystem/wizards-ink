@@ -8,7 +8,7 @@
 
 pub mod code;
 mod compile;
-mod exec;
+pub mod exec;
 
 use std::io::Write;
 

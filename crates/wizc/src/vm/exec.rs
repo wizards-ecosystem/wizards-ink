@@ -55,7 +55,8 @@ struct Ret {
     named: bool,
 }
 
-enum Slot {
+#[derive(Clone)]
+pub enum Slot {
     Uninit,
     Direct(Value),
     Cell(Rc<RefCell<Value>>),
@@ -141,6 +142,8 @@ pub struct Vm<'a> {
     nested: u32,
     /// The builtin whose callback is running, for the message that says so.
     in_builtin: Option<&'static str>,
+    /// The outermost frame's registers, kept for a session that continues.
+    saved_regs: Vec<Slot>,
 }
 
 impl<'a> Vm<'a> {
@@ -175,6 +178,7 @@ impl<'a> Vm<'a> {
             fuel: FUEL,
             nested: 0,
             in_builtin: None,
+            saved_regs: Vec::new(),
         }
     }
 
@@ -186,6 +190,52 @@ impl<'a> Vm<'a> {
         let result = self.run_root(body);
         self.stack.pop();
         result
+    }
+
+    /// Runs one entry of a session: the *new* instructions of `fn main()`,
+    /// on the registers the last entry left behind.
+    ///
+    /// A session's `main` only ever grows at the end, and the checker numbers
+    /// slots in declaration order, so an entry's instructions are a suffix and
+    /// its bindings are the registers past the ones already filled. That is
+    /// what makes a REPL a query over the same compiler rather than a second
+    /// implementation of it ([crate::api]).
+    pub fn resume_main(&mut self, id: FnId, from: usize, regs: Vec<Slot>) -> Trap<Vec<Slot>> {
+        let info = self.checked.world.fn_info(id);
+        let (module, span, name) = (info.module, info.span, info.name.clone());
+        let body = self.program.fns[id.0 as usize];
+        let registers = self.program.body(body).registers as usize;
+        self.stack.push(StackEntry { name, module, span });
+
+        self.regs = regs;
+        self.regs.resize_with(registers, || Slot::Uninit);
+        let cells: HashSet<u32> = self.program.body(body).cells.iter().copied().collect();
+        self.frames.push(Frame {
+            body,
+            base: 0,
+            pc: from,
+            dst: 0,
+            caller_base: usize::MAX,
+            writebacks: 0,
+            named: false,
+            captures: Vec::new(),
+            cells,
+        });
+        loop {
+            match self.step() {
+                Ok(Some(_)) if self.frames.is_empty() => break,
+                Ok(_) => {}
+                Err(panic) => {
+                    while !self.frames.is_empty() {
+                        self.pop_frame();
+                    }
+                    self.stack.pop();
+                    return Err(panic);
+                }
+            }
+        }
+        self.stack.pop();
+        Ok(std::mem::take(&mut self.saved_regs))
     }
 
     pub fn call_test(&mut self, index: usize) -> Trap<()> {
@@ -379,6 +429,11 @@ impl<'a> Vm<'a> {
 
     fn pop_frame(&mut self) -> Frame {
         let frame = self.frames.pop().expect("a frame");
+        if frame.base == 0 && frame.caller_base == usize::MAX {
+            // A session continues where this frame stopped, so its bindings
+            // outlive it.
+            self.saved_regs = self.regs.clone();
+        }
         self.regs.truncate(frame.base);
         if frame.named {
             self.stack.pop();
