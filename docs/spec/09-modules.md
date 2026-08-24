@@ -39,7 +39,7 @@ import geometry        // project-local module (src/geometry.wzi)
 - An import binds the last path segment: after `import std.fs`, use `fs.read_text(...)`.
 - No glob imports, no renaming in v0.1.
 
-## Visibility
+## Visibility and module-level constants
 
 Items are module-private by default; `pub` exports:
 
@@ -49,6 +49,19 @@ pub struct Point { x: Float, y: Float }
 pub fn area(p: Polygon) -> Float { ... }
 
 fn helper() { ... }        // private to this module
+```
+
+Constants are **top-level `let`** ([ADR-0021](../decisions/0021-calls-and-constants.md))
+— restricted to compile-time-evaluable expressions, so no initialization order exists;
+convention is `UPPER_SNAKE_CASE` (a `wzi fmt` warning). Top-level `var` does not exist:
+global mutable state is impossible.
+
+```wzi
+let MAX_RETRIES = 3
+pub let DEFAULT_PORT = 443
+let ORIGIN = Point(x: 0.0, y: 0.0)
+
+let t = now()      // error: top-level let must be compile-time evaluable
 ```
 
 ## v0.1 standard library inventory

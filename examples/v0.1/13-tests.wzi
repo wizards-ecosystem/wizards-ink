@@ -6,7 +6,8 @@ fn percentage(part: Int, whole: Int) -> Int {
     part * 100 / whole
 }
 
-fn clamp(x: Int, low: Int, high: Int) -> Int {
+// default values + optional labels: callers pass only what differs
+fn clamp(x: Int, low: Int = 0, high: Int = 100) -> Int {
     assert low <= high
     if x < low { low } else if x > high { high } else { x }
 }
@@ -17,9 +18,9 @@ test "percentage" {
 }
 
 test "clamp" {
-    assert clamp(5, 0, 10) == 5
-    assert clamp(-5, 0, 10) == 0
-    assert clamp(50, 0, 10) == 10
+    assert clamp(5, 0, 10) == 5          // positional
+    assert clamp(-5) == 0                // defaults
+    assert clamp(50, high: 10) == 10     // label to skip the middle
 }
 
 fn main() uses io {

@@ -144,3 +144,10 @@ mainly to serve multiple returns and map iteration.
 ```
 
 Comparison operators do not chain (`a < b < c` is a compile error).
+
+**Operators never run user-written code**
+([ADR-0021](../decisions/0021-calls-and-constants.md)): arithmetic operators are
+built-in and purely numeric; comparison operators are structural, supplied by the
+compiler's auto-derived `Eq`/`Ord` — so `p1 == p2` and `points.sort()` work for your
+structs, but there is no operator overloading. Math-flavored APIs read via UFCS:
+`v1.plus(v2)`, `p.offset(d).scaled(2.0)`.

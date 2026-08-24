@@ -13,10 +13,38 @@ fn distance(a: Point, b: Point) -> Float {
 - Parameter types are always written (inference is local to bodies, not signatures —
   signatures are contracts, for humans and tools alike).
 - `-> Type` is omitted for unit-returning functions.
-- Arguments are passed positionally in v0.1 (struct construction is the one labeled
-  exception, [ADR-0017](../decisions/0017-call-syntax-constructors.md)).
 - Parameters are immutable inside the body unless declared `inout`
   ([chapter 2](02-bindings-and-mutation.md)).
+- One name = one function per scope — there is no overloading
+  ([ADR-0020](../decisions/0020-simplicity-triple.md)); defaults (below) cover what
+  overloads are usually for.
+
+## Argument labels and defaults
+
+Any argument may be **labeled** with the parameter's real name — the caller's choice,
+never required ([ADR-0021](../decisions/0021-calls-and-constants.md)):
+
+```wzi
+resize(img, width: 300, height: 500, crop: true)   // labels where they help
+max(a, b)                                          // none where they don't
+```
+
+Labeled arguments follow the positional ones and may appear in any order among
+themselves. A wrong label is a compile error with a did-you-mean. Struct construction
+([ADR-0017](../decisions/0017-call-syntax-constructors.md)) is simply a call where
+labels are required.
+
+Parameters may carry **default values**, restricted to compile-time-constant
+expressions:
+
+```wzi
+fn connect(host: String, port: Int = 443, timeout: Int = 30) -> Result<Conn, Error>
+    uses net
+{ ... }
+
+try connect("db.local")               // both defaults
+try connect("db.local", timeout: 5)   // skip the middle one by label
+```
 
 ## Uniform function call syntax — there are no methods
 

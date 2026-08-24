@@ -60,7 +60,8 @@ Every foundational fork has been decided and recorded — see
 | Data model | Value semantics + explicit `inout`; no shared mutable aliasing by accident |
 | Errors | `Result` + `try` prefix; panics for bugs, untracked |
 | Loops | One unified `for` (iterate / condition / infinite) + plain `break`/`continue`; no while/do-while |
-| Calls | UFCS: `a.f(b)` ≡ `f(a, b)` — methods and functions are one mechanism; no string `+` (interpolation + `join` only); tuples minimal |
+| Calls | UFCS: `a.f(b)` ≡ `f(a, b)` — methods and functions are one mechanism; optional labels + constant defaults; no overloading; no string `+`; tuples minimal |
+| Operators | Never run user code: arithmetic is built-in numeric; comparison is derived structural Eq/Ord; constants are top-level `let` |
 | Concurrency | Colorless (no async/await); green threads; `spawn` + structured `scope` |
 | Strings | Always-on `{}` interpolation; tag prefixes hand structure to libraries |
 | Effects | Machine-maintained `uses` clauses on every effectful signature; bare = pure |

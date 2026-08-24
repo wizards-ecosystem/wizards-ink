@@ -26,3 +26,4 @@ ADR citing new evidence.
 | [0018](0018-research-pass-refinements.md) | Research-pass refinements (batch amendment) |
 | [0019](0019-one-loop.md) | One loop: unified `for`; plain break/continue; no while/do-while |
 | [0020](0020-simplicity-triple.md) | No string `+`; UFCS (`a.f(b)` ≡ `f(a, b)`); tuples stay minimal |
+| [0021](0021-calls-and-constants.md) | No operator overloading; optional labels; constant defaults; top-level `let` |
