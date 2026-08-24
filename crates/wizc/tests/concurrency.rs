@@ -289,3 +289,13 @@ fn a_task_is_not_a_constant() {
     let found = diagnostics("const T = scope { 1 }\nfn main() {\n    let x = T\n}\n");
     assert!(!found.is_empty(), "a scope is not a constant expression");
 }
+
+#[test]
+fn a_failing_task_cancels_what_it_started_itself() {
+    let (out, panic) = run(
+        "fn a() -> Int uses io {\n    scope {\n        let g = spawn print(\"grandchild ran\")\n        panic(\"boom\")\n    }\n}\nfn main() uses io {\n    scope {\n        let ta = spawn a()\n        let _ = ta.join()\n    }\n}\n",
+    );
+    // Nothing a dying task started may outlive the frame that started it.
+    assert_eq!(out, "");
+    assert!(panic.starts_with("panic: boom"), "{panic}");
+}

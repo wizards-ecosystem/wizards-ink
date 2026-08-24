@@ -1012,16 +1012,7 @@ impl<'a> Builder<'a> {
     /// starts an indented continuation.
     fn assigned_value(&mut self, node: NodeId) -> DocId {
         let value = self.expr(node, false);
-        if matches!(
-            self.tree.kind(node),
-            K::MatchExpr
-                | K::IfExpr
-                | K::ListExpr
-                | K::MapExpr
-                | K::TupleExpr
-                | K::CallExpr
-                | K::Block
-        ) {
+        if self.breaks_itself(node) {
             let space = self.arena.text(" ");
             return self.arena.concat(vec![space, value]);
         }
@@ -1029,6 +1020,31 @@ impl<'a> Builder<'a> {
         let inner = self.arena.concat(vec![line, value]);
         let inner = self.arena.indent(inner);
         self.arena.group(inner)
+    }
+
+    /// Whether a value already carries its own break points, so putting it
+    /// after `=` needs no second one. A prefix keeps whatever its operand had:
+    /// `spawn f(x)` breaks exactly where `f(x)` would.
+    fn breaks_itself(&self, node: NodeId) -> bool {
+        match self.tree.kind(node) {
+            K::MatchExpr
+            | K::IfExpr
+            | K::ListExpr
+            | K::MapExpr
+            | K::TupleExpr
+            | K::CallExpr
+            | K::Block => true,
+            K::UnaryExpr | K::RefExpr | K::TryExpr | K::SpawnExpr | K::ScopeExpr => self
+                .kids(node)
+                .into_iter()
+                .filter_map(|kid| match kid {
+                    Kid::Node(inner) => Some(inner),
+                    Kid::Tok(_) => None,
+                })
+                .next_back()
+                .is_some_and(|inner| self.breaks_itself(inner)),
+            _ => false,
+        }
     }
 
     fn assign_stmt(&mut self, node: NodeId) -> DocId {

@@ -308,7 +308,31 @@ a new discipline: the 20-year session-types literature is explicitly *not* the p
 committed DRF theorem. The typing rule is cheap to add while channels are young and
 expensive to retrofit after code exists.
 
-## 7. Memory theorems: heap acyclicity, `Shared` cycles, allocation badges
+### 6b. Do channel operations carry an effect? (raised by the v0.2 concurrency audit)
+
+**The gap.** `ch.send(v)` and `ch.receive()` carry **no** effect in v0.2, so a function
+that does nothing but read a channel is a compiler-verified proof of purity — and adding
+`uses io` to it is rejected as a dead clause. Yet `receive` returns a different value on
+each call, can suspend indefinitely, and is the one place two green threads share
+anything. Three subsystems already disagree about what a channel is: the effect system
+calls it pure, the exclusivity checker models it as `inout`, and the runtime gives it
+reference semantics. `Shared<T>` is slated to carry a `state` effect
+([design/concurrency.md](design/concurrency.md)), which makes the silence about channels
+look like an oversight rather than a decision.
+
+**The two coherent answers.** Either (a) channel operations carry `state`, matching
+`Shared<T>` and making "this function talks to other threads" visible in every signature
+that does; or (b) they carry nothing, because a channel is a *value you must be handed* —
+the same reason `xs.push(x)` needs no effect — and effects in Wizzy are about ambient
+authority rather than about mutation. Answer (b) then owes `Shared<T>` an explanation for
+why it is different, and (a) owes an answer for the churn `uses state` would spread
+through concurrent code.
+
+**Decide when** the capability runtime lands in v0.3, since that is where the
+authority-versus-mutation line gets drawn for everything else at once.
+
+## 7. Memory theorems:
+ heap acyclicity, `Shared` cycles, allocation badges
 
 **The gap.** The entire no-tracing-GC identity rests on reference counting being a
 *complete* collector, which requires acyclic heaps — and the Perceus line **assumes**

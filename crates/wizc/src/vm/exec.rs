@@ -14,8 +14,8 @@ use crate::check::types::{ConstId, FnId, ModuleId};
 use crate::check::{Checked, world};
 use crate::interp::builtins::Host;
 use crate::interp::value::{
-    Capture, ClosureValue, MapKey, Value, WzMap, compare_values, format_value, render_display,
-    values_equal,
+    Capture, ChanState, ClosureValue, MapKey, TaskResult, Value, WzMap, compare_values,
+    format_value, render_display, values_equal,
 };
 use crate::interp::{Panic, StackEntry};
 use crate::span::Span;
@@ -29,9 +29,9 @@ const FUEL: u32 = 4000;
 
 const DEADLOCK: &str = "every task is blocked: the program cannot make progress";
 
-fn chan_id(handle: &Value) -> usize {
+fn chan_of(handle: &Value) -> Rc<RefCell<ChanState>> {
     match handle {
-        Value::Chan(id) => *id as usize,
+        Value::Chan(state) => Rc::clone(state),
         other => unreachable!("a channel op takes a channel, found {other:?}"),
     }
 }
@@ -86,11 +86,12 @@ struct Saved {
     fuel: u32,
 }
 
+/// Where a live scheduler slot is. A finished thread has no slot at all —
+/// its answer moved into the handle callers hold.
 enum TaskState {
     Running,
     Ready(Saved),
     Blocked(Saved),
-    Done(Value),
     Cancelled,
 }
 
@@ -101,7 +102,10 @@ struct Task {
     /// Scopes this task has opened, innermost last.
     open: Vec<usize>,
     /// Threads parked in `join()` on this one.
-    joiners: Vec<usize>,
+    joiners: Vec<u32>,
+    /// The handle callers hold. It outlives this slot, which is why the slot
+    /// can be recycled the moment the thread retires.
+    handle: Rc<RefCell<TaskResult>>,
 }
 
 /// One `scope { }` block: the tasks it started, and the failure that killed it.
@@ -110,14 +114,6 @@ struct Scope {
     children: Vec<usize>,
     live: usize,
     failure: Option<Box<Panic>>,
-}
-
-struct Chan {
-    capacity: usize,
-    queue: VecDeque<Value>,
-    closed: bool,
-    senders: Vec<usize>,
-    receivers: Vec<usize>,
 }
 
 pub struct Vm<'a> {
@@ -130,9 +126,12 @@ pub struct Vm<'a> {
     frames: Vec<Frame>,
     regs: Vec<Slot>,
     rng: u64,
-    tasks: Vec<Task>,
-    scopes: Vec<Scope>,
-    chans: Vec<Chan>,
+    /// Scheduler slots. A retired thread's slot is emptied and reused, so a
+    /// program that spawns forever does not grow forever.
+    tasks: Vec<Option<Task>>,
+    free_tasks: Vec<usize>,
+    scopes: Vec<Option<Scope>>,
+    free_scopes: Vec<usize>,
     current: usize,
     ready: VecDeque<usize>,
     fuel: u32,
@@ -161,14 +160,16 @@ impl<'a> Vm<'a> {
             frames: Vec::new(),
             regs: Vec::new(),
             rng: crate::interp::eval::seed_rng(),
-            tasks: vec![Task {
+            tasks: vec![Some(Task {
                 state: TaskState::Running,
                 scope: None,
                 open: Vec::new(),
                 joiners: Vec::new(),
-            }],
+                handle: Rc::new(RefCell::new(TaskResult::Running(0))),
+            })],
+            free_tasks: Vec::new(),
             scopes: Vec::new(),
-            chans: Vec::new(),
+            free_scopes: Vec::new(),
             current: 0,
             ready: VecDeque::new(),
             fuel: FUEL,
@@ -604,8 +605,8 @@ impl<'a> Vm<'a> {
 
             Op::Spawn(dst, src) => {
                 let thunk = self.read_reg(base, src);
-                let id = self.start_task(thunk, Site { module, span })?;
-                self.set_reg(base, dst, Value::Task(id));
+                let task = self.start_task(thunk, Site { module, span })?;
+                self.set_reg(base, dst, task);
             }
             Op::ScopeEnter => self.open_scope(),
             Op::ScopeExit => {
@@ -1241,6 +1242,22 @@ impl<'a> Vm<'a> {
 
     // ---- green threads ----
 
+    fn task(&self, id: usize) -> &Task {
+        self.tasks[id].as_ref().expect("a live thread")
+    }
+
+    fn task_mut(&mut self, id: usize) -> &mut Task {
+        self.tasks[id].as_mut().expect("a live thread")
+    }
+
+    fn scope(&self, id: usize) -> &Scope {
+        self.scopes[id].as_ref().expect("an open scope")
+    }
+
+    fn scope_mut(&mut self, id: usize) -> &mut Scope {
+        self.scopes[id].as_mut().expect("an open scope")
+    }
+
     fn take_state(&mut self) -> Saved {
         Saved {
             frames: std::mem::take(&mut self.frames),
@@ -1265,9 +1282,16 @@ impl<'a> Vm<'a> {
     }
 
     fn runnable(&self) -> bool {
-        self.ready
-            .iter()
-            .any(|id| matches!(self.tasks[*id].state, TaskState::Ready(_)))
+        self.ready.iter().any(|id| {
+            self.tasks[*id]
+                .as_ref()
+                .is_some_and(|task| matches!(task.state, TaskState::Ready(_)))
+        })
+    }
+
+    /// Whether any of these slots still holds a thread that could act.
+    fn any_live(&self, slots: &[u32]) -> bool {
+        slots.iter().any(|id| self.tasks[*id as usize].is_some())
     }
 
     fn park(&mut self, blocked: bool, site: Site) -> Trap<()> {
@@ -1285,7 +1309,7 @@ impl<'a> Vm<'a> {
         }
         let saved = self.take_state();
         let current = self.current;
-        self.tasks[current].state = if blocked {
+        self.task_mut(current).state = if blocked {
             TaskState::Blocked(saved)
         } else {
             self.ready.push_back(current);
@@ -1296,11 +1320,13 @@ impl<'a> Vm<'a> {
 
     fn schedule(&mut self, site: Site) -> Trap<()> {
         while let Some(id) = self.ready.pop_front() {
-            if !matches!(self.tasks[id].state, TaskState::Ready(_)) {
+            let Some(task) = self.tasks[id].as_mut() else {
+                continue;
+            };
+            if !matches!(task.state, TaskState::Ready(_)) {
                 continue;
             }
-            let TaskState::Ready(saved) =
-                std::mem::replace(&mut self.tasks[id].state, TaskState::Running)
+            let TaskState::Ready(saved) = std::mem::replace(&mut task.state, TaskState::Running)
             else {
                 unreachable!("just matched")
             };
@@ -1312,38 +1338,52 @@ impl<'a> Vm<'a> {
     }
 
     fn wake(&mut self, id: usize) {
-        if matches!(self.tasks[id].state, TaskState::Blocked(_)) {
-            let TaskState::Blocked(saved) =
-                std::mem::replace(&mut self.tasks[id].state, TaskState::Running)
-            else {
-                unreachable!("just matched")
-            };
-            self.tasks[id].state = TaskState::Ready(saved);
-            self.ready.push_back(id);
+        let Some(task) = self.tasks[id].as_mut() else {
+            return;
+        };
+        if !matches!(task.state, TaskState::Blocked(_)) {
+            return;
         }
+        let TaskState::Blocked(saved) = std::mem::replace(&mut task.state, TaskState::Running)
+        else {
+            unreachable!("just matched")
+        };
+        task.state = TaskState::Ready(saved);
+        self.ready.push_back(id);
     }
 
-    fn wake_all(&mut self, ids: Vec<usize>) {
+    fn wake_all(&mut self, ids: Vec<u32>) {
         for id in ids {
-            self.wake(id);
+            self.wake(id as usize);
         }
     }
 
-    fn start_task(&mut self, thunk: Value, site: Site) -> Trap<u32> {
+    fn start_task(&mut self, thunk: Value, site: Site) -> Trap<Value> {
         let parent = self.current;
-        let scope = *self.tasks[parent]
+        let scope = *self
+            .task(parent)
             .open
             .last()
             .expect("the checker requires an enclosing scope");
-        let id = self.tasks.len();
-        self.tasks.push(Task {
+        let handle = Rc::new(RefCell::new(TaskResult::Cancelled));
+        let id = match self.free_tasks.pop() {
+            Some(id) => id,
+            None => {
+                self.tasks.push(None);
+                self.tasks.len() - 1
+            }
+        };
+        *handle.borrow_mut() = TaskResult::Running(id as u32);
+        self.tasks[id] = Some(Task {
             state: TaskState::Running,
             scope: Some(scope),
             open: Vec::new(),
             joiners: Vec::new(),
+            handle: Rc::clone(&handle),
         });
-        self.scopes[scope].children.push(id);
-        self.scopes[scope].live += 1;
+        let s = self.scope_mut(scope);
+        s.children.push(id);
+        s.live += 1;
 
         let saved = self.take_state();
         self.frames = Vec::new();
@@ -1359,14 +1399,13 @@ impl<'a> Vm<'a> {
         self.current = parent;
         if let Err(panic) = entered {
             // The scope must not keep waiting for a task that never started.
-            self.tasks[id].state = TaskState::Cancelled;
-            self.scopes[scope].live -= 1;
-            self.scopes[scope].children.pop();
+            self.retire(id);
+            self.free_task(id);
             return Err(panic);
         }
-        self.tasks[id].state = TaskState::Ready(child);
+        self.task_mut(id).state = TaskState::Ready(child);
         self.ready.push_back(id);
-        Ok(id as u32)
+        Ok(Value::Task(handle))
     }
 
     /// Pushes a spawned thunk's frame as the root of a fresh green thread.
@@ -1388,14 +1427,33 @@ impl<'a> Vm<'a> {
     }
 
     fn open_scope(&mut self) {
-        let id = self.scopes.len();
-        self.scopes.push(Scope {
+        let scope = Scope {
             owner: self.current,
             children: Vec::new(),
             live: 0,
             failure: None,
-        });
-        self.tasks[self.current].open.push(id);
+        };
+        let id = match self.free_scopes.pop() {
+            Some(id) => {
+                self.scopes[id] = Some(scope);
+                id
+            }
+            None => {
+                self.scopes.push(Some(scope));
+                self.scopes.len() - 1
+            }
+        };
+        self.task_mut(self.current).open.push(id);
+    }
+
+    fn free_scope(&mut self, id: usize) {
+        self.scopes[id] = None;
+        self.free_scopes.push(id);
+    }
+
+    fn free_task(&mut self, id: usize) {
+        self.tasks[id] = None;
+        self.free_tasks.push(id);
     }
 
     /// Leaves the innermost scope, once every task it started has finished.
@@ -1404,16 +1462,15 @@ impl<'a> Vm<'a> {
         if let Some(panic) = self.pending_failure() {
             return Err(panic);
         }
-        let scope = *self.tasks[self.current]
-            .open
-            .last()
-            .expect("a scope to close");
-        if self.scopes[scope].live > 0 {
+        let current = self.current;
+        let scope = *self.task(current).open.last().expect("a scope to close");
+        if self.scope(scope).live > 0 {
             self.retry();
             self.park(true, site)?;
             return Ok(false);
         }
-        self.tasks[self.current].open.pop();
+        self.task_mut(current).open.pop();
+        self.free_scope(scope);
         Ok(true)
     }
 
@@ -1421,26 +1478,35 @@ impl<'a> Vm<'a> {
     /// its owner at the owner's *next* checkpoint, not only at scope exit, so
     /// a thread parked somewhere else still learns about it.
     fn pending_failure(&mut self) -> Option<Box<Panic>> {
-        let open = self.tasks[self.current].open.clone();
+        let open = self.task(self.current).open.clone();
         let hit = open
             .iter()
-            .position(|scope| self.scopes[*scope].failure.is_some())?;
+            .position(|scope| self.scope(*scope).failure.is_some())?;
         // Leaving through a failed scope abandons everything nested in it.
         for scope in &open[hit..] {
-            for child in self.scopes[*scope].children.clone() {
+            for child in self.scope(*scope).children.clone() {
                 self.cancel_task(child);
             }
         }
-        self.tasks[self.current].open.truncate(hit);
-        self.scopes[open[hit]].failure.take()
+        let current = self.current;
+        self.task_mut(current).open.truncate(hit);
+        let panic = self.scope_mut(open[hit]).failure.take();
+        for scope in &open[hit..] {
+            self.free_scope(*scope);
+        }
+        panic
     }
 
+    /// Takes a finished thread out of its scope's ledger and wakes whoever is
+    /// waiting on that scope.
     fn retire(&mut self, id: usize) {
-        let Some(scope) = self.tasks[id].scope else {
+        let Some(scope) = self.task(id).scope else {
             return;
         };
-        self.scopes[scope].live -= 1;
-        let owner = self.scopes[scope].owner;
+        let entry = self.scope_mut(scope);
+        entry.live -= 1;
+        entry.children.retain(|child| *child != id);
+        let owner = self.scope(scope).owner;
         self.wake(owner);
     }
 
@@ -1448,10 +1514,11 @@ impl<'a> Vm<'a> {
         let id = self.current;
         self.regs.clear();
         self.stack.clear();
-        self.tasks[id].state = TaskState::Done(value);
-        let joiners = std::mem::take(&mut self.tasks[id].joiners);
+        *self.task(id).handle.borrow_mut() = TaskResult::Done(value);
+        let joiners = std::mem::take(&mut self.task_mut(id).joiners);
         self.wake_all(joiners);
         self.retire(id);
+        self.free_task(id);
         self.schedule(site)
     }
 
@@ -1464,53 +1531,46 @@ impl<'a> Vm<'a> {
         self.frames.clear();
         self.regs.clear();
         self.stack.clear();
-        self.tasks[id].state = TaskState::Cancelled;
-        let joiners = std::mem::take(&mut self.tasks[id].joiners);
-        self.wake_all(joiners);
-        // A dying task takes its own scopes with it: nothing it started may
-        // outlive the frame that started it, failure included.
-        for scope in std::mem::take(&mut self.tasks[id].open) {
-            for child in self.scopes[scope].children.clone() {
-                self.cancel_task(child);
-            }
-        }
-        let scope = self.tasks[id].scope.expect("a spawned task has a scope");
-        self.retire(id);
+        let scope = self.task(id).scope.expect("a spawned task has a scope");
+        self.end_task(id);
         // The first failure owns the scope; siblings are cancelled at once, so
         // there is never a second one to aggregate with.
-        if self.scopes[scope].failure.is_none() {
-            self.scopes[scope].failure = Some(panic);
+        if self.scope(scope).failure.is_none() {
+            self.scope_mut(scope).failure = Some(panic);
         }
-        for child in self.scopes[scope].children.clone() {
+        for child in self.scope(scope).children.clone() {
             self.cancel_task(child);
         }
-        let owner = self.scopes[scope].owner;
+        let owner = self.scope(scope).owner;
         self.wake(owner);
         self.schedule(site)
     }
 
     fn cancel_task(&mut self, id: usize) {
-        if !matches!(
-            self.tasks[id].state,
-            TaskState::Ready(_) | TaskState::Blocked(_)
-        ) {
+        let Some(task) = self.tasks[id].as_ref() else {
+            return;
+        };
+        if !matches!(task.state, TaskState::Ready(_) | TaskState::Blocked(_)) {
             return;
         }
-        self.tasks[id].state = TaskState::Cancelled;
-        for scope in self.tasks[id].open.clone() {
-            for child in self.scopes[scope].children.clone() {
+        self.end_task(id);
+    }
+
+    /// Ends a thread that will never produce a value: its own scopes go with
+    /// it, so nothing it started outlives the frame that started it.
+    fn end_task(&mut self, id: usize) {
+        *self.task(id).handle.borrow_mut() = TaskResult::Cancelled;
+        self.task_mut(id).state = TaskState::Cancelled;
+        for scope in std::mem::take(&mut self.task_mut(id).open) {
+            for child in self.scope(scope).children.clone() {
                 self.cancel_task(child);
             }
+            self.free_scope(scope);
         }
-        let joiners = std::mem::take(&mut self.tasks[id].joiners);
+        let joiners = std::mem::take(&mut self.task_mut(id).joiners);
         self.wake_all(joiners);
-        // A dead thread must not still look like a waiting partner, or a
-        // rendezvous send would hand its message to nobody.
-        for chan in &mut self.chans {
-            chan.senders.retain(|waiter| *waiter != id);
-            chan.receivers.retain(|waiter| *waiter != id);
-        }
         self.retire(id);
+        self.free_task(id);
     }
 
     // ---- the scheduling builtins ----
@@ -1545,27 +1605,27 @@ impl<'a> Vm<'a> {
     }
 
     fn join_task(&mut self, handle: &Value, site: Site) -> Trap<Option<Value>> {
-        let Value::Task(id) = handle else {
+        let Value::Task(handle) = handle else {
             unreachable!("join takes a task")
         };
-        let id = *id as usize;
-        match &self.tasks[id].state {
-            TaskState::Done(value) => Ok(Some(value.clone())),
-            TaskState::Cancelled => Err(self.raise_boxed(
-                site.module,
-                site.span,
-                "joined a task that its scope cancelled".to_string(),
-            )),
-            _ => {
-                let current = self.current;
-                if !self.tasks[id].joiners.contains(&current) {
-                    self.tasks[id].joiners.push(current);
-                }
-                self.retry();
-                self.park(true, site)?;
-                Ok(None)
+        let running = match &*handle.borrow() {
+            TaskResult::Done(value) => return Ok(Some(value.clone())),
+            TaskResult::Cancelled => {
+                return Err(self.raise_boxed(
+                    site.module,
+                    site.span,
+                    "joined a task that its scope cancelled".to_string(),
+                ));
             }
+            TaskResult::Running(id) => *id as usize,
+        };
+        let current = self.current as u32;
+        if !self.task(running).joiners.contains(&current) {
+            self.task_mut(running).joiners.push(current);
         }
+        self.retry();
+        self.park(true, site)?;
+        Ok(None)
     }
 
     fn new_chan(&mut self, capacity: &Value, site: Site) -> Trap<Option<Value>> {
@@ -1579,65 +1639,79 @@ impl<'a> Vm<'a> {
                 format!("channel capacity {capacity} is negative"),
             ));
         }
-        let id = self.chans.len();
-        self.chans.push(Chan {
+        Ok(Some(Value::Chan(Rc::new(RefCell::new(ChanState {
             capacity: *capacity as usize,
             queue: VecDeque::new(),
             closed: false,
             senders: Vec::new(),
             receivers: Vec::new(),
-        });
-        Ok(Some(Value::Chan(id as u32)))
+        })))))
     }
 
     fn chan_send(&mut self, handle: &Value, value: Value, site: Site) -> Trap<Option<Value>> {
-        let id = chan_id(handle);
-        if self.chans[id].closed {
+        let chan = chan_of(handle);
+        if chan.borrow().closed {
             return Err(self.raise_boxed(
                 site.module,
                 site.span,
                 "sent on a closed channel".to_string(),
             ));
         }
-        let chan = &self.chans[id];
         // Capacity 0 is a rendezvous: the send completes only once a receiver
         // is already waiting for it.
-        let room = if chan.capacity == 0 {
-            chan.queue.is_empty() && !chan.receivers.is_empty()
-        } else {
-            chan.queue.len() < chan.capacity
+        let room = {
+            let state = chan.borrow();
+            if state.capacity == 0 {
+                state.queue.is_empty() && self.any_live(&state.receivers)
+            } else {
+                state.queue.len() < state.capacity
+            }
         };
         if !room {
-            let current = self.current;
-            if !self.chans[id].senders.contains(&current) {
-                self.chans[id].senders.push(current);
+            let current = self.current as u32;
+            let mut state = chan.borrow_mut();
+            if !state.senders.contains(&current) {
+                state.senders.push(current);
             }
+            drop(state);
             self.retry();
             self.park(true, site)?;
             return Ok(None);
         }
-        self.chans[id].queue.push_back(value);
-        let waiting = std::mem::take(&mut self.chans[id].receivers);
+        let waiting = {
+            let mut state = chan.borrow_mut();
+            state.queue.push_back(value);
+            std::mem::take(&mut state.receivers)
+        };
         self.wake_all(waiting);
         Ok(Some(Value::unit()))
     }
 
     fn chan_receive(&mut self, handle: &Value, site: Site) -> Trap<Option<Value>> {
-        let id = chan_id(handle);
-        if let Some(value) = self.chans[id].queue.pop_front() {
-            let waiting = std::mem::take(&mut self.chans[id].senders);
+        let chan = chan_of(handle);
+        let taken = {
+            let mut state = chan.borrow_mut();
+            state
+                .queue
+                .pop_front()
+                .map(|value| (value, std::mem::take(&mut state.senders)))
+        };
+        if let Some((value, waiting)) = taken {
             self.wake_all(waiting);
             return Ok(Some(self.some(value)));
         }
-        if self.chans[id].closed {
+        if chan.borrow().closed {
             return Ok(Some(self.none()));
         }
-        let current = self.current;
-        if !self.chans[id].receivers.contains(&current) {
-            self.chans[id].receivers.push(current);
-        }
-        // A waiting receiver is exactly what a rendezvous send waits for.
-        let waiting = std::mem::take(&mut self.chans[id].senders);
+        let waiting = {
+            let current = self.current as u32;
+            let mut state = chan.borrow_mut();
+            if !state.receivers.contains(&current) {
+                state.receivers.push(current);
+            }
+            // A waiting receiver is exactly what a rendezvous send waits for.
+            std::mem::take(&mut state.senders)
+        };
         self.wake_all(waiting);
         self.retry();
         self.park(true, site)?;
@@ -1645,10 +1719,14 @@ impl<'a> Vm<'a> {
     }
 
     fn chan_close(&mut self, handle: &Value) -> Trap<Option<Value>> {
-        let id = chan_id(handle);
-        self.chans[id].closed = true;
-        let mut waiting: Vec<usize> = self.chans[id].senders.drain(..).collect();
-        waiting.append(&mut self.chans[id].receivers);
+        let chan = chan_of(handle);
+        let waiting = {
+            let mut state = chan.borrow_mut();
+            state.closed = true;
+            let mut waiting: Vec<u32> = state.senders.drain(..).collect();
+            waiting.append(&mut state.receivers);
+            waiting
+        };
         self.wake_all(waiting);
         Ok(Some(Value::unit()))
     }
@@ -1763,5 +1841,64 @@ impl<'a> Host for Vm<'a> {
 
     fn raise(&self, module: ModuleId, span: Span, message: String) -> Box<Panic> {
         self.raise_boxed(module, span, message)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::interp::ModuleUnit;
+    use crate::project;
+
+    /// Runs a program and reports how many scheduler slots it ever needed.
+    fn slots(source: &str) -> (usize, usize) {
+        let modules = vec![project::analyze_source(
+            "main",
+            "main.wzi",
+            source.to_string(),
+        )];
+        let checked = project::check_modules(&modules, 0);
+        assert!(
+            checked.module_tables[0].diagnostics.is_empty(),
+            "{:?}",
+            checked.module_tables[0].diagnostics
+        );
+        let units: Vec<ModuleUnit> = modules
+            .iter()
+            .map(|m| ModuleUnit {
+                name: m.name.clone(),
+                path: m.path.clone(),
+                source: &m.source,
+                ast: &m.lowered.module,
+            })
+            .collect();
+        let program = crate::vm::compile(&checked, &units);
+        let mut out = Vec::new();
+        let main = match checked.world.module(checked.entry).values.get("main") {
+            Some(world::ValueDef::Fn(id)) => *id,
+            _ => unreachable!("a main"),
+        };
+        let mut vm = Vm::new(&program, &checked, Vec::new(), &mut out);
+        assert!(vm.call_named_fn(main).is_ok(), "the program panicked");
+        (vm.tasks.len(), vm.scopes.len())
+    }
+
+    #[test]
+    fn a_retired_thread_gives_its_slot_back() {
+        // Two hundred spawns, one at a time: `main` plus one child is all the
+        // scheduler should ever have needed.
+        let (tasks, scopes) = slots(
+            "fn main() {\n    var total = 0\n    for i in 1..=200 {\n        scope {\n            let t = spawn i\n            total += t.join()\n        }\n    }\n}\n",
+        );
+        assert_eq!(tasks, 2);
+        assert_eq!(scopes, 1);
+    }
+
+    #[test]
+    fn concurrent_threads_get_their_own_slots() {
+        let (tasks, _) = slots(
+            "fn main() {\n    scope {\n        let a = spawn 1\n        let b = spawn 2\n        let c = spawn 3\n        let _ = a.join() + b.join() + c.join()\n    }\n}\n",
+        );
+        assert_eq!(tasks, 4);
     }
 }

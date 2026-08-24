@@ -30,10 +30,13 @@ pub enum Value {
     StructCtor(StructId),
     VariantCtor(EnumId, u32),
     Closure(Rc<ClosureValue>),
-    /// A handle to a green thread. Only the scheduler can make one, so it is
-    /// always the VM that owns what the index means.
-    Task(u32),
-    Chan(u32),
+    /// A handle to a green thread. The result outlives the thread, so the
+    /// handle owns it: the scheduler's own slot is recycled the moment the
+    /// thread retires.
+    Task(Rc<RefCell<TaskResult>>),
+    /// A channel is the one reference-semantic value in the language: it is
+    /// how two green threads share anything at all.
+    Chan(Rc<RefCell<ChanState>>),
 }
 
 impl Value {
@@ -44,6 +47,25 @@ impl Value {
     pub fn str(s: impl AsRef<str>) -> Value {
         Value::Str(Rc::from(s.as_ref()))
     }
+}
+
+/// What a `Task<T>` handle holds. `Running` names the scheduler's slot; once
+/// the thread is done the slot is gone and the answer lives here.
+#[derive(Debug)]
+pub enum TaskResult {
+    Running(u32),
+    Done(Value),
+    Cancelled,
+}
+
+#[derive(Debug)]
+pub struct ChanState {
+    pub capacity: usize,
+    pub queue: std::collections::VecDeque<Value>,
+    pub closed: bool,
+    /// Threads parked in `send` and `receive`, by scheduler slot.
+    pub senders: Vec<u32>,
+    pub receivers: Vec<u32>,
 }
 
 #[derive(Debug)]

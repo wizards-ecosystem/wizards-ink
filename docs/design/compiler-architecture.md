@@ -53,7 +53,10 @@ Backend specifics decided by the research pass ([research/runtime.md](../researc
   resume point and a spurious one costs nothing. The one remaining host-stack edge is a
   builtin that calls back into Wizzy (`map`, `filter`), which is why suspending inside one
   is a clear refusal rather than a corrupt machine; it closes when those move into a Wizzy
-  prelude. Native stackful coroutines appear only at host-reentrancy edges.
+  prelude. Native stackful coroutines appear only at host-reentrancy edges. Scheduler
+  slots are **recycled**: a `Task<T>` handle owns the answer, so the moment a thread
+  retires its slot goes back on a free list, and a program that spawns forever does not
+  grow forever. Channels are reference-counted like any other value.
 - **Cranelift's division of labor**: it contributes register allocation and local
   optimization only; every ownership-aware transform — RC insertion and elision, borrow
   inference, drop specialization, drop-guided reuse — happens in **WIR-M before
