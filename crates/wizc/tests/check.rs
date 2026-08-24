@@ -219,6 +219,17 @@ fn exclusivity_is_about_storage_not_about_names() {
          fn f() {\n    var xs = [1, 2, 3]\n    var ys = [[9], [8]]\n    two(&xs, &ys[xs.len() - 3])\n}\n",
         "exclusivity",
     );
+    // A receiver taken by value is not storage the call holds, so reading it
+    // again is not a violation — it used to be one for any dot-call.
+    assert_clean(
+        "fn tally(xs: List<Int>, n: Int) -> Int {\n    xs.len() + n\n}\n\
+         fn f() -> Int {\n    let xs = [1, 2, 3]\n    xs.tally(xs.len())\n}\n",
+    );
+    // An `inout` receiver still is.
+    assert_code(
+        "fn f() {\n    var xs = [1, 2, 3]\n    xs.push(xs.len())\n}\n",
+        "exclusivity",
+    );
     // Reading the whole thing overlaps every path into it.
     assert_code(
         "struct P {\n    x: Int\n    y: Int\n}\nfn take(n: inout Int, p: P) {\n    n += p.y\n}\n\

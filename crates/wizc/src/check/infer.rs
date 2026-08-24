@@ -1592,7 +1592,13 @@ impl<'a> Checker<'a> {
             }
         }
 
-        self.check_exclusivity(args, receiver.as_ref().map(|(e, _)| *e), span);
+        // Only an `inout` receiver is storage the call takes; a receiver by
+        // value is an ordinary read like any other argument.
+        let held_receiver = receiver
+            .as_ref()
+            .filter(|_| params.first().is_some_and(|p| p.inout))
+            .map(|(e, _)| *e);
+        self.check_exclusivity(args, held_receiver, span);
         self.tables.call_res.insert(
             expr,
             CallRes {
@@ -3087,20 +3093,19 @@ impl<'a> Checker<'a> {
     fn check_exclusivity(&mut self, args: &[ast::Arg], receiver: Option<ExprId>, span: Span) {
         let path_of = |checker: &Checker, expr: ExprId| access_path(checker.ast, expr);
 
-        let mut refs: Vec<(String, Vec<Seg>)> = Vec::new();
-        let mut ref_exprs: Vec<ExprId> = Vec::new();
-        if let Some(recv) = receiver
-            && let Some(path) = path_of(self, recv)
-        {
-            refs.push(path);
-            ref_exprs.push(recv);
-        }
-        for arg in args.iter().filter(|a| a.is_ref) {
-            if let Some(path) = path_of(self, arg.value) {
-                refs.push(path);
+        // Each place, paired with the path it names — an expression that names
+        // no path is not one anything here can reason about.
+        let mut taken: Vec<(ExprId, (String, Vec<Seg>))> = Vec::new();
+        let places = receiver
+            .filter(|_| receiver.is_some())
+            .into_iter()
+            .chain(args.iter().filter(|a| a.is_ref).map(|a| a.value));
+        for place in places {
+            if let Some(path) = path_of(self, place) {
+                taken.push((place, path));
             }
-            ref_exprs.push(arg.value);
         }
+        let refs: Vec<(String, Vec<Seg>)> = taken.iter().map(|(_, path)| path.clone()).collect();
 
         for i in 0..refs.len() {
             for j in i + 1..refs.len() {
@@ -3132,8 +3137,8 @@ impl<'a> Checker<'a> {
         for arg in args.iter().filter(|a| !a.is_ref) {
             self.check_no_read(arg.value, &refs, None, span);
         }
-        for (place, held) in ref_exprs.iter().zip(&refs) {
-            self.check_no_read(*place, &refs, Some(held), span);
+        for (place, own) in &taken {
+            self.check_no_read(*place, &refs, Some(own), span);
         }
     }
 
