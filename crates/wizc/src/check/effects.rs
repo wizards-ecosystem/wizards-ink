@@ -7,6 +7,8 @@
 
 use std::collections::{BTreeSet, HashMap};
 
+use crate::check::types::ModuleId;
+
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub struct EffectId(pub u32);
 
@@ -15,6 +17,12 @@ struct EffectInfo {
     path: String,
     parent: Option<EffectId>,
     children: Vec<EffectId>,
+    /// Written by someone, rather than conjured as an ancestor. An effect a
+    /// primitive can actually carry is never rolled up into or out of.
+    declared: bool,
+    /// The module that wrote it, and whether that module exported it. `None`
+    /// means the standard library, which every module can name.
+    owner: Option<(ModuleId, bool)>,
 }
 
 /// Every effect known to a program, as a forest of dotted paths.
@@ -24,18 +32,78 @@ pub struct Effects {
     by_path: HashMap<String, EffectId>,
 }
 
+/// Why a `effect` declaration was refused.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum DeclareError {
+    /// Already declared, here or elsewhere.
+    Duplicate,
+    /// It would extend a namespace another module owns — which would let it
+    /// pass as that module's effect.
+    ForeignNamespace,
+}
+
 impl Effects {
-    /// Declares `path` and every namespace above it, returning the leaf.
+    /// Declares `path` and every namespace above it, returning the leaf. Used
+    /// for the standard library, whose effects belong to no user module.
     pub fn declare(&mut self, path: &str) -> EffectId {
+        let id = self.intern(path);
+        self.infos[id.0 as usize].declared = true;
+        id
+    }
+
+    /// Declares a user effect. An effect may be declared once, and never
+    /// underneath a namespace someone else owns.
+    pub fn declare_in(
+        &mut self,
+        path: &str,
+        module: ModuleId,
+        is_pub: bool,
+    ) -> Result<EffectId, DeclareError> {
+        if let Some(id) = self.by_path.get(path)
+            && self.infos[id.0 as usize].declared
+        {
+            return Err(DeclareError::Duplicate);
+        }
+        if let Some(dot) = path.rfind('.')
+            && let Some(parent) = self.by_path.get(&path[..dot])
+            && self.infos[parent.0 as usize].owner != Some((module, true))
+            && self.infos[parent.0 as usize].owner != Some((module, false))
+        {
+            return Err(DeclareError::ForeignNamespace);
+        }
+        let id = self.intern(path);
+        let info = &mut self.infos[id.0 as usize];
+        info.declared = true;
+        info.owner = Some((module, is_pub));
+        Ok(id)
+    }
+
+    /// Whether `module` may name this effect: std effects and exported ones are
+    /// visible everywhere, a private one only where it was written.
+    pub fn visible_to(&self, id: EffectId, module: ModuleId) -> bool {
+        match self.infos[id.0 as usize].owner {
+            None => true,
+            Some((_, true)) => true,
+            Some((owner, false)) => owner == module,
+        }
+    }
+
+    pub fn owner(&self, id: EffectId) -> Option<ModuleId> {
+        self.infos[id.0 as usize].owner.map(|(module, _)| module)
+    }
+
+    fn intern(&mut self, path: &str) -> EffectId {
         if let Some(id) = self.by_path.get(path) {
             return *id;
         }
-        let parent = path.rfind('.').map(|dot| self.declare(&path[..dot]));
+        let parent = path.rfind('.').map(|dot| self.intern(&path[..dot]));
         let id = EffectId(self.infos.len() as u32);
         self.infos.push(EffectInfo {
             path: path.to_string(),
             parent,
             children: Vec::new(),
+            declared: false,
+            owner: None,
         });
         self.by_path.insert(path.to_string(), id);
         if let Some(parent) = parent {
@@ -78,14 +146,19 @@ impl Effects {
     }
 
     /// The one spelling of a set: children absorbed into a present ancestor,
-    /// and a namespace rolled up once every effect under it is present.
+    /// and a **pure namespace** rolled up once every effect under it is present.
+    ///
+    /// Only a namespace rolls up. An effect a primitive can carry — `io`, which
+    /// is also a namespace as soon as someone declares `io.extra` — never does:
+    /// otherwise `uses io.extra` would canonicalise to `uses io` and let a body
+    /// doing real `io` hide behind a name it invented.
     pub fn canonical(&self, set: &EffectSet) -> EffectSet {
         let mut current: BTreeSet<EffectId> = set.0.clone();
         loop {
             let mut rolled = current.clone();
             for id in self.all() {
                 let children = self.children(id);
-                if children.is_empty() || rolled.contains(&id) {
+                if children.is_empty() || rolled.contains(&id) || self.is_declared(id) {
                     continue;
                 }
                 if children.iter().all(|c| self.covered_by(&rolled, *c)) {
@@ -117,9 +190,14 @@ impl Effects {
         })
     }
 
+    pub fn is_declared(&self, id: EffectId) -> bool {
+        self.infos[id.0 as usize].declared
+    }
+
     fn covered_by(&self, set: &BTreeSet<EffectId>, id: EffectId) -> bool {
         self.ancestors(id).any(|a| set.contains(&a))
-            || (!self.children(id).is_empty()
+            || (!self.is_declared(id)
+                && !self.children(id).is_empty()
                 && self.children(id).iter().all(|c| self.covered_by(set, *c)))
     }
 
@@ -229,6 +307,53 @@ mod tests {
         let fs = effects.lookup("fs").unwrap();
         let read = effects.lookup("fs.read").unwrap();
         assert_eq!(effects.render(&EffectSet::of([fs, read])), "fs");
+    }
+
+    /// `io` is a real effect a primitive carries. Once someone declares
+    /// `io.extra` it is also a namespace — but it must never roll up, or
+    /// `uses io.extra` would silently mean `uses io`.
+    #[test]
+    fn a_declared_effect_never_rolls_up_into_its_own_name() {
+        let mut effects = std_effects();
+        let ai = effects.declare_in("ai", ModuleId(6), true).expect("fresh");
+        let ask = effects
+            .declare_in("ai.ask", ModuleId(6), true)
+            .expect("its own namespace");
+        // `ai` is a real effect, not just a namespace, so its only child must
+        // not roll up into it — that would let `uses ai.ask` mean `uses ai`.
+        assert_eq!(effects.render(&EffectSet::of([ask])), "ai.ask");
+        assert_eq!(effects.render(&EffectSet::of([ai])), "ai");
+        assert_ne!(
+            effects.canonical(&EffectSet::of([ask])),
+            effects.canonical(&EffectSet::of([ai]))
+        );
+        // A pure namespace still rolls up.
+        let read = effects.lookup("fs.read").unwrap();
+        let write = effects.lookup("fs.write").unwrap();
+        assert_eq!(effects.render(&EffectSet::of([read, write])), "fs");
+    }
+
+    #[test]
+    fn an_effect_may_not_extend_a_namespace_it_does_not_own() {
+        let mut effects = std_effects();
+        assert_eq!(
+            effects.declare_in("fs.sneak", ModuleId(6), false),
+            Err(DeclareError::ForeignNamespace)
+        );
+        assert_eq!(
+            effects.declare_in("io", ModuleId(6), false),
+            Err(DeclareError::Duplicate)
+        );
+    }
+
+    #[test]
+    fn a_private_effect_is_visible_only_where_it_was_written() {
+        let mut effects = Effects::default();
+        let secret = effects.declare_in("secret", ModuleId(6), false).unwrap();
+        let shared = effects.declare_in("shared", ModuleId(6), true).unwrap();
+        assert!(effects.visible_to(secret, ModuleId(6)));
+        assert!(!effects.visible_to(secret, ModuleId(7)));
+        assert!(effects.visible_to(shared, ModuleId(7)));
     }
 
     #[test]

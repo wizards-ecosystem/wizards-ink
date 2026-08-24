@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use crate::ast;
 use std::collections::BTreeSet;
 
-use crate::check::effects::{EffectSet, Effects};
+use crate::check::effects::{self, EffectSet, Effects};
 use crate::check::traits::{self, Trait};
 use crate::check::types::*;
 use crate::diagnostics::Diagnostic;
@@ -801,7 +801,19 @@ impl World {
                     if path.is_empty() {
                         continue;
                     }
-                    self.effects.declare(&path.join("."));
+                    let path = path.join(".");
+                    if let Err(problem) = self.effects.declare_in(&path, module_id, def.is_pub) {
+                        let message = match problem {
+                            effects::DeclareError::Duplicate => {
+                                format!("effect `{path}` is already declared")
+                            }
+                            effects::DeclareError::ForeignNamespace => format!(
+                                "`{path}` would extend an effect namespace this module does not \
+                                 own — a module may only add effects under its own"
+                            ),
+                        };
+                        diagnostics.push(Diagnostic::error("duplicate-effect", def.span, message));
+                    }
                 }
                 ast::Item::Test(def) => {
                     self.tests.push(TestInfo {
@@ -864,7 +876,9 @@ impl World {
                         diagnostics.push(Diagnostic::error(
                             "unknown-module",
                             import.span,
-                            format!("`std.{name}` does not exist in v0.1 (std has: fs, env, io)"),
+                            format!(
+                                "`std.{name}` does not exist yet — std has fs, env, io, time, random"
+                            ),
                         ));
                         None
                     }
@@ -1030,7 +1044,8 @@ impl World {
                         }
                         None => Ty::unit(),
                     };
-                    let declared_effects = self.resolve_uses(def.uses.as_ref(), diagnostics);
+                    let declared_effects =
+                        self.resolve_uses(module_id, def.uses.as_ref(), diagnostics);
                     let effect_params = params
                         .iter()
                         .enumerate()
@@ -1096,6 +1111,7 @@ impl World {
     /// Resolves a written `uses` clause against the declared effect forest.
     fn resolve_uses(
         &self,
+        module_id: ModuleId,
         clause: Option<&ast::UsesClause>,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> EffectSet {
@@ -1104,6 +1120,21 @@ impl World {
         for path in &clause.effects {
             let text = path.text();
             match self.effects.lookup(&text) {
+                Some(id) if !self.effects.visible_to(id, module_id) => {
+                    let owner = self
+                        .effects
+                        .owner(id)
+                        .map(|m| self.module(m).name.clone())
+                        .unwrap_or_default();
+                    diagnostics.push(Diagnostic::error(
+                        "private-effect",
+                        path.span,
+                        format!(
+                            "effect `{text}` is private to module `{owner}` — mark it \
+                             `pub effect {text}` to use it here"
+                        ),
+                    ));
+                }
                 Some(id) => {
                     set.insert(id);
                 }

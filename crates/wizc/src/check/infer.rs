@@ -770,8 +770,8 @@ impl<'a> Checker<'a> {
                         span,
                         format!(
                             "`{name}` is a non-escaping function parameter — call it or \
-                             pass it along; storing or returning it arrives with effects \
-                             in v0.2"
+                             pass it along; storing or returning one needs an effect row \
+                             in its type, which arrives in v0.3"
                         ),
                     );
                 }

@@ -61,32 +61,66 @@ pub fn check(
         tests: vec![EffectSet::new(); world.tests.len()],
     };
 
-    // Fixpoint: recursion and mutual recursion both settle by iteration, and
-    // each pass can only add effects, so it terminates.
-    loop {
-        let mut changed = false;
-        for index in 0..world.fns.len() {
-            let info = &world.fns[index];
-            let module = module_ast(modules, info.module);
-            let mut walker = Walker::new(world, module, &analysis, tables_of(tables, info.module));
-            walker.enter_fn(FnId(index as u32));
-            walker.expr(info.body, Position::Value);
-            let found = walker.finish();
-            let mut merged = analysis.fns[index].clone();
-            changed |= merged.absorb(&found);
-            analysis.fns[index] = merged;
+    // A worklist over the call graph, re-walking only what a change can reach —
+    // rather than every body on every pass, which is quadratic in call depth.
+    // Each function's slot table is carried between walks so it converges too.
+    // Everything here only ever adds effects, so it terminates.
+    let mut slots: Vec<SlotEffects> = vec![SlotEffects::new(); world.fns.len()];
+    let mut callers: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); world.fns.len()];
+    let mut queue: Vec<usize> = (0..world.fns.len()).collect();
+    let mut queued: Vec<bool> = vec![true; world.fns.len()];
+
+    while let Some(index) = queue.pop() {
+        queued[index] = false;
+        let info = &world.fns[index];
+        let module = module_ast(modules, info.module);
+        let mut walker = Walker::new(
+            world,
+            module,
+            &analysis,
+            tables_of(tables, info.module),
+            std::mem::take(&mut slots[index]),
+        );
+        walker.enter_fn(FnId(index as u32));
+        walker.expr(info.body, Position::Value);
+        let outcome = walker.finish();
+        for callee in &outcome.calls {
+            callers[callee.0 as usize].insert(index);
         }
-        if !changed {
-            break;
+        slots[index] = outcome.slots;
+
+        let mut merged = analysis.fns[index].clone();
+        let grew = merged.absorb(&outcome.effects);
+        analysis.fns[index] = merged;
+        let wake = |target: usize, queue: &mut Vec<usize>, queued: &mut Vec<bool>| {
+            if !queued[target] {
+                queued[target] = true;
+                queue.push(target);
+            }
+        };
+        // A body whose own slots grew may see more of itself next time.
+        if outcome.slots_grew {
+            wake(index, &mut queue, &mut queued);
+        }
+        if grew {
+            for caller in callers[index].clone() {
+                wake(caller, &mut queue, &mut queued);
+            }
         }
     }
 
     // A second, diagnostic-producing pass: the fixpoint above runs many times,
     // so it must stay silent.
-    for index in 0..world.fns.len() {
+    for (index, settled) in slots.into_iter().enumerate() {
         let info = &world.fns[index];
         let module = module_ast(modules, info.module);
-        let mut walker = Walker::new(world, module, &analysis, tables_of(tables, info.module));
+        let mut walker = Walker::new(
+            world,
+            module,
+            &analysis,
+            tables_of(tables, info.module),
+            settled,
+        );
         walker.enter_fn(FnId(index as u32));
         walker.expr(info.body, Position::Value);
         let diagnostics = walker.take_diagnostics();
@@ -94,30 +128,53 @@ pub fn check(
             .diagnostics
             .extend(diagnostics);
     }
+
     for index in 0..world.tests.len() {
         let info = &world.tests[index];
         let module = module_ast(modules, info.module);
-        let mut walker = Walker::new(world, module, &analysis, tables_of(tables, info.module));
-        walker.enter_test();
-        walker.expr(info.body, Position::Value);
-        let found = walker.effects.clone();
-        let diagnostics = walker.take_diagnostics();
-        analysis.tests[index] = found.ground;
+        // A test block settles its own slots first, then reports: the settling
+        // walks must stay silent for the same reason.
+        let mut carried = SlotEffects::new();
+        let mut diagnostics;
+        loop {
+            let mut walker = Walker::new(
+                world,
+                module,
+                &analysis,
+                tables_of(tables, info.module),
+                std::mem::take(&mut carried),
+            );
+            walker.enter_test();
+            walker.expr(info.body, Position::Value);
+            diagnostics = walker.take_diagnostics();
+            let outcome = walker.finish();
+            analysis.tests[index] = outcome.effects.ground.clone();
+            carried = outcome.slots;
+            if !outcome.slots_grew {
+                break;
+            }
+        }
         tables_mut(tables, info.module)
             .diagnostics
             .extend(diagnostics);
     }
+
     verify_clauses(world, &analysis, tables);
     analysis
 }
 
-/// The contract, checked in both directions at once: a clause must render
-/// exactly the canonical form of what the body does.
+/// The contract, checked in both directions at once: a clause must be spelled
+/// exactly as the canonical form of what the body does.
+///
+/// The comparison is against the clause *as written*, not against its
+/// canonical form, so `uses fs.read, fs.write` is corrected to `uses fs` rather
+/// than quietly accepted. One effect set, one spelling — which is what lets
+/// `wzi fmt` and `wzi fix` agree without `wzi fmt` knowing the effect forest.
 fn verify_clauses(world: &World, analysis: &EffectAnalysis, tables: &mut [ModuleTables]) {
     for index in 0..world.fns.len() {
         let info = &world.fns[index];
         let actual = world.effects.canonical(&analysis.fns[index].ground);
-        let declared = world.effects.canonical(&info.declared_effects);
+        let declared = info.declared_effects.clone();
         if actual == declared {
             continue;
         }
@@ -136,19 +193,32 @@ fn verify_clauses(world: &World, analysis: &EffectAnalysis, tables: &mut [Module
             replacement,
         };
 
+        // Which effects are genuinely new or genuinely gone is a question about
+        // the sets, not their spelling.
+        let declared_set = world.effects.canonical(&info.declared_effects);
         let missing: Vec<&str> = actual
             .iter()
-            .filter(|id| !declared.contains(*id))
+            .filter(|id| !declared_set.contains(*id))
             .map(|id| world.effects.path(id))
             .collect();
-        let dead: Vec<&str> = declared
+        let dead: Vec<&str> = declared_set
             .iter()
             .filter(|id| !actual.contains(*id))
             .map(|id| world.effects.path(id))
             .collect();
 
         let span = info.uses_span.unwrap_or(info.span);
-        let (code, message) = if dead.is_empty() {
+        // Same set, different spelling: `uses fs.read, fs.write` for `uses fs`.
+        let (code, message) = if missing.is_empty() && dead.is_empty() {
+            (
+                "uncanonical-effects",
+                format!(
+                    "`{}` spells its effects the long way — every effect under `{}` applies",
+                    info.name,
+                    world.effects.render(&actual)
+                ),
+            )
+        } else if dead.is_empty() {
             (
                 "missing-effect",
                 format!(
@@ -220,11 +290,31 @@ enum Position {
 }
 
 struct Scope {
-    /// Slots holding function values, and what those values do.
-    locals: HashMap<u32, FnEffects>,
+    /// Which body this scope belongs to — `None` for a named function's own
+    /// frame, `Some(closure)` for a closure's. It keys the carried slot table.
+    body: Option<ExprId>,
     captures: Vec<crate::check::CaptureSource>,
     /// Set only for the outermost scope of a named function.
     fn_id: Option<FnId>,
+}
+
+/// What every function-valued local slot in one function's bodies does.
+///
+/// This is carried **across** walks of the same function and only ever grows,
+/// which is what makes the analysis flow-insensitive rather than
+/// source-order-sensitive: a slot assigned late in a loop body is still known
+/// to be effectful when the loop runs again. A single linear walk would call it
+/// pure, and a bare signature would then be a lie.
+pub type SlotEffects = HashMap<(Option<ExprId>, u32), FnEffects>;
+
+/// What one walk of one body learned.
+struct Outcome {
+    effects: FnEffects,
+    slots: SlotEffects,
+    /// Whether the slot table grew, which means another walk may see more.
+    slots_grew: bool,
+    /// The named functions this body calls, for the call-graph worklist.
+    calls: BTreeSet<FnId>,
 }
 
 struct Walker<'a> {
@@ -234,6 +324,10 @@ struct Walker<'a> {
     tables: &'a ModuleTables,
     scopes: Vec<Scope>,
     effects: FnEffects,
+    /// Grows across walks; never reset, so it is a fixpoint, not a snapshot.
+    slots: SlotEffects,
+    slots_grew: bool,
+    calls: BTreeSet<FnId>,
     diagnostics: Vec<Diagnostic>,
 }
 
@@ -243,6 +337,7 @@ impl<'a> Walker<'a> {
         module: &'a ast::Module,
         analysis: &'a EffectAnalysis,
         tables: &'a ModuleTables,
+        slots: SlotEffects,
     ) -> Self {
         Walker {
             world,
@@ -251,13 +346,16 @@ impl<'a> Walker<'a> {
             tables,
             scopes: Vec::new(),
             effects: FnEffects::default(),
+            slots,
+            slots_grew: false,
+            calls: BTreeSet::new(),
             diagnostics: Vec::new(),
         }
     }
 
     fn enter_fn(&mut self, id: FnId) {
         self.scopes.push(Scope {
-            locals: HashMap::new(),
+            body: None,
             captures: Vec::new(),
             fn_id: Some(id),
         });
@@ -265,14 +363,19 @@ impl<'a> Walker<'a> {
 
     fn enter_test(&mut self) {
         self.scopes.push(Scope {
-            locals: HashMap::new(),
+            body: None,
             captures: Vec::new(),
             fn_id: None,
         });
     }
 
-    fn finish(self) -> FnEffects {
-        self.effects
+    fn finish(self) -> Outcome {
+        Outcome {
+            effects: self.effects,
+            slots: self.slots,
+            slots_grew: self.slots_grew,
+            calls: self.calls,
+        }
     }
 
     fn take_diagnostics(&mut self) -> Vec<Diagnostic> {
@@ -362,9 +465,8 @@ impl<'a> Walker<'a> {
                 params: BTreeSet::from([slot]),
             };
         }
-        self.scopes[scope]
-            .locals
-            .get(&slot)
+        self.slots
+            .get(&(self.scopes[scope].body, slot))
             .cloned()
             .unwrap_or_default()
     }
@@ -390,7 +492,7 @@ impl<'a> Walker<'a> {
             .unwrap_or_default();
         let outer = std::mem::take(&mut self.effects);
         self.scopes.push(Scope {
-            locals: HashMap::new(),
+            body: Some(expr),
             captures,
             fn_id: None,
         });
@@ -505,12 +607,8 @@ impl<'a> Walker<'a> {
                 self.effects.absorb(&found);
             }
             Position::Bind(slot) => {
-                let scope = self.scopes.len() - 1;
-                self.scopes[scope]
-                    .locals
-                    .entry(slot)
-                    .or_default()
-                    .absorb(&found);
+                let key = (self.scopes[self.scopes.len() - 1].body, slot);
+                self.slots_grew |= self.slots.entry(key).or_default().absorb(&found);
             }
             Position::Value => {
                 let clause = self.world.effects.render(&found.ground);
@@ -548,10 +646,14 @@ impl<'a> Walker<'a> {
                     Some(NameRes::Local(slot)) => Some(*slot),
                     _ => None,
                 };
-                self.expr(*target, Position::Value);
                 match slot {
+                    // A bare name on the left is a place, not a read: walking it
+                    // as a value would call the binding an escaping function.
                     Some(slot) => self.expr(*value, Position::Bind(slot)),
-                    None => self.expr(*value, Position::Value),
+                    None => {
+                        self.expr(*target, Position::Value);
+                        self.expr(*value, Position::Value)
+                    }
                 }
             }
             StmtKind::Expr(expr) => self.expr(*expr, Position::Value),
@@ -606,9 +708,26 @@ impl<'a> Walker<'a> {
             None => Vec::new(),
         };
 
+        // `a.f(b)` is exactly `f(a, b)`, so a receiver feeding an
+        // effect-polymorphic parameter is a polymorphic argument like any other.
+        let receiver_is_poly = match &resolved {
+            Some(res) => poly.iter().any(|p| {
+                matches!(
+                    res.args.get(*p as usize),
+                    Some(crate::check::ArgSource::Receiver)
+                )
+            }),
+            None => false,
+        };
+
         // Argument sub-expressions run first, in source order.
         if let Some(base) = receiver {
-            self.expr(base, Position::Value);
+            let position = if receiver_is_poly {
+                Position::PolyArg
+            } else {
+                Position::Value
+            };
+            self.expr(base, position);
         }
         let poly_args: Vec<usize> = match &resolved {
             Some(res) => poly
@@ -629,28 +748,20 @@ impl<'a> Walker<'a> {
             self.expr(arg.value, position);
         }
 
-        // A polymorphic parameter fed by the receiver, or by a default, still
-        // contributes what it does.
+        // A polymorphic parameter filled by a default still contributes what it
+        // does; the receiver already did, above.
         if let Some(res) = &resolved {
             for p in &poly {
-                match res.args.get(*p as usize) {
-                    Some(crate::check::ArgSource::Receiver) => {
-                        if let Some(base) = receiver {
-                            let found = self.fn_value_effects(base);
-                            self.effects.absorb(&found);
-                        }
-                    }
-                    Some(crate::check::ArgSource::Default(default)) => {
-                        let found = self.fn_value_effects(*default);
-                        self.effects.absorb(&found);
-                    }
-                    _ => {}
+                if let Some(crate::check::ArgSource::Default(default)) = res.args.get(*p as usize) {
+                    let found = self.fn_value_effects(*default);
+                    self.effects.absorb(&found);
                 }
             }
         }
 
         match resolved.as_ref().map(|r| r.target) {
             Some(CallTarget::Fn(id)) => {
+                self.calls.insert(id);
                 let ground = self.analysis.fns[id.0 as usize].ground.clone();
                 self.effects.ground.extend(&ground);
             }

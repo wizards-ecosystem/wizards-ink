@@ -60,6 +60,17 @@ which is Wizzy's core thesis operating as designed.
   library declares `effect ai` and its `ask` primitives carry `uses ai` — the language
   never hard-codes `ai` (or anything else). New domains extend the system without
   compiler changes.
+- **An effect belongs to the module that declared it.** It may be declared once; `pub
+  effect` exports the name, and a private one is only nameable where it was written. A
+  module may not declare an effect under a namespace it does not own — otherwise
+  `effect io.extra` would let a body doing real `io` hide behind a name it invented.
+  For the same reason, **only a pure namespace rolls up**: `fs` is a namespace, so
+  `fs.read` + `fs.write` renders as `fs`, but `io` is an effect a primitive carries, so
+  a declared `io.ask` never renders as `io`.
+- **One effect set has one spelling.** A clause is checked against the canonical
+  rendering as written, so `uses fs.read, fs.write` is corrected to `uses fs` — which is
+  what lets `wzi fmt` (which sorts) and `wzi fix` (which rolls up) agree without the
+  formatter knowing the effect forest.
 - Higher-order functions are effect-polymorphic implicitly: `map(f)` has whatever effects
   `f` has. The programmer writes nothing; the machinery (set-based effect inference —
   sound and decidable at rank 1, per Koka/Flix) lives in the compiler. Explicit

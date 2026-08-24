@@ -354,9 +354,9 @@ fn effects(file: Option<&Path>, json: bool) -> ExitCode {
     };
     let checked = project::check_modules(&modules, entry);
     let analyzed = Analyzed { modules, checked };
-    if !report(&analyzed, false) {
-        return ExitCode::FAILURE;
-    }
+    // Diagnostics are printed, but the tree still goes out: `missing-effect` is
+    // exactly when someone wants to see what the compiler thinks a function does.
+    let clean = report(&analyzed, false);
     let world = &analyzed.checked.world;
 
     let mut rows: Vec<serde_json::Value> = Vec::new();
@@ -423,7 +423,11 @@ fn effects(file: Option<&Path>, json: bool) -> ExitCode {
     if rows.is_empty() {
         println!("no functions");
     }
-    ExitCode::SUCCESS
+    if clean {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
 }
 
 /// Every `.wzi` file under `paths`, or under `src/` and `tests/` by default.

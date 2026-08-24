@@ -9,7 +9,7 @@ pub mod world;
 use std::collections::{HashMap, HashSet};
 
 use crate::ast;
-use crate::diagnostics::Diagnostic;
+use crate::diagnostics::{Diagnostic, Severity};
 use types::{ConstId, EnumId, FnId, ModuleId, StructId, Ty};
 use world::World;
 
@@ -212,8 +212,12 @@ pub fn check_program(modules: &[(String, &ast::Module)], entry: usize) -> Checke
 
     // Effects read the resolution tables, so they are only meaningful once
     // names and types check out; running them over a broken program would
-    // report effects nobody wrote.
-    let effects = if tables.iter().all(|t| t.diagnostics.is_empty()) {
+    // report effects nobody wrote. The gate is on *errors*: a warning must
+    // never silently switch effect checking off.
+    let effects = if tables
+        .iter()
+        .all(|t| t.diagnostics.iter().all(|d| d.severity != Severity::Error))
+    {
         effect_check::check(&world, modules, &mut tables)
     } else {
         effect_check::EffectAnalysis::default()

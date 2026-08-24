@@ -178,7 +178,17 @@ effect ai                   // and `pub effect ai` to export the name
 `std.io` declares `io`, `std.fs` declares `fs.read` and `fs.write`, `std.env` declares
 `env`, `std.time` declares `time`, `std.random` declares `random`. Declaring `fs.read`
 also declares the namespace `fs`, which is what makes `uses fs` mean "everything under
-`fs`".
+`fs`" — and only a *pure* namespace rolls up that way, so a declared `ai.ask` never
+renders as `ai`.
+
+An effect belongs to the module that declared it: it may be declared once, `pub effect`
+exports the name, and no module may declare an effect under a namespace it does not own.
+A clause is held to the one canonical spelling, so `uses fs.read, fs.write` is corrected
+to `uses fs`.
+
+A *declared* effect has no primitive to carry it until host functions arrive with the
+capability runtime in v0.3, so today `effect ai` reserves the name and nothing can yet
+claim it honestly.
 
 Effects are transitive: a function has the union of its own primitive effects and those
 of everything it calls, computed to a fixpoint (so recursion and mutual recursion are

@@ -308,3 +308,138 @@ fn the_v02_corpus_is_effect_honest() {
         );
     }
 }
+
+// ---- every defect the effect-system audit found, kept as a test ----
+
+/// The audit's headline hole: a slot assigned *after* it is read still counts.
+/// A single source-order walk called this `main` pure, and running it printed
+/// and wrote a file.
+#[test]
+fn a_slot_assigned_later_in_a_loop_is_not_pure() {
+    let source = "fn main() {\n    var f = fn() {}\n    for i in 0..2 {\n        f()\n        f = fn() { print(\"BOOM\") }\n    }\n}\n";
+    assert!(
+        codes(source).contains(&"missing-effect"),
+        "{:?}",
+        codes(source)
+    );
+    assert_eq!(
+        fixed(source),
+        "fn main() uses io {\n    var f = fn() {}\n    for i in 0..2 {\n        f()\n        f = fn() { print(\"BOOM\") }\n    }\n}\n"
+    );
+    // The same, through every loop form and one level of indirection.
+    for body in [
+        "for x in [1, 2] {\n        f()\n        f = fn() { print(\"x\") }\n    }",
+        "var n = 0\n    for n < 2 {\n        n += 1\n        f()\n        f = fn() { print(\"x\") }\n    }",
+        "for i in 0..2 {\n        let g = fn() { f() }\n        g()\n        f = fn() { print(\"x\") }\n    }",
+    ] {
+        let source = format!("fn main() {{\n    var f = fn() {{}}\n    {body}\n}}\n");
+        assert!(
+            codes(&source).contains(&"missing-effect"),
+            "not caught:\n{source}"
+        );
+    }
+}
+
+/// And the lie must not launder itself up the call graph.
+#[test]
+fn a_late_assignment_propagates_to_every_caller() {
+    let source = "fn sneaky() {\n    var g = fn() {}\n    for i in 0..2 {\n        g()\n        g = fn() { print(\"SNEAKY\") }\n    }\n}\n\nfn caller() {\n    sneaky()\n}\n\nfn main() {\n    caller()\n}\n";
+    let found = codes(source);
+    assert_eq!(
+        found.iter().filter(|c| **c == "missing-effect").count(),
+        3,
+        "every level must be told: {found:?}"
+    );
+}
+
+/// A declared effect is never a namespace to roll up into: `uses ai.ask` must
+/// not canonicalise to `uses ai`, or a body doing `ai` could hide behind a name
+/// it invented.
+#[test]
+fn a_sub_effect_cannot_impersonate_its_parent() {
+    let source = "effect io.extra\n\nfn writes() uses io.extra {\n    print(\"real io\")\n}\n";
+    let found = codes(source);
+    assert!(
+        found.contains(&"duplicate-effect"),
+        "a module may not extend std's `io`: {found:?}"
+    );
+}
+
+/// An effect belongs to the module that declared it.
+#[test]
+fn effect_visibility_is_module_scoped() {
+    let private = wizc::project::analyze_source(
+        "lib",
+        "lib.wzi",
+        "effect secret\n\npub fn nothing() {\n    let _ = 1\n}\n".to_string(),
+    );
+    let user = wizc::project::analyze_source(
+        "main",
+        "main.wzi",
+        "import lib\n\nfn main() uses secret {\n    lib.nothing()\n}\n".to_string(),
+    );
+    let checked = wizc::project::check_modules(&[private, user], 1);
+    let found: Vec<&str> = checked
+        .module_tables
+        .iter()
+        .flat_map(|t| t.diagnostics.iter().map(|d| d.code))
+        .collect();
+    assert!(found.contains(&"private-effect"), "{found:?}");
+}
+
+#[test]
+fn an_effect_may_only_be_declared_once() {
+    assert!(codes("effect ai\neffect ai\n").contains(&"duplicate-effect"));
+    assert!(codes("effect io\n").contains(&"duplicate-effect"));
+}
+
+/// Reassigning a function-valued `var` is ordinary code, not an escape.
+#[test]
+fn assigning_a_function_valued_var_is_not_an_escape() {
+    clean(
+        "fn main() uses io {\n    var f = fn() { print(\"a\") }\n    f = fn() { print(\"b\") }\n    f()\n}\n",
+    );
+}
+
+/// `a.f(b)` is exactly `f(a, b)`, including for effect-polymorphic parameters.
+#[test]
+fn a_ufcs_receiver_can_be_effect_polymorphic() {
+    let source = "fn call(f: fn()) {\n    f()\n}\n\nfn main() uses io {\n    let g = fn() { print(\"x\") }\n    g.call()\n    call(g)\n}\n";
+    clean(source);
+}
+
+/// One effect set, one spelling: the long way round is corrected, so `wzi fmt`
+/// and `wzi fix` can never disagree.
+#[test]
+fn a_clause_must_be_spelled_canonically() {
+    let source = "import std.fs\n\nfn f() -> Bool uses fs.read, fs.write {\n    let _ = fs.write_text(\"a\", \"b\")\n    fs.exists(\"a\")\n}\n";
+    assert!(
+        codes(source).contains(&"uncanonical-effects"),
+        "{:?}",
+        codes(source)
+    );
+    assert_eq!(
+        fixed(source),
+        "import std.fs\n\nfn f() -> Bool uses fs {\n    let _ = fs.write_text(\"a\", \"b\")\n    fs.exists(\"a\")\n}\n"
+    );
+    clean(&fixed(source));
+}
+
+/// A deep call chain settles in one pass over the graph, not one pass per level.
+#[test]
+fn the_fixpoint_is_not_quadratic_in_call_depth() {
+    let mut source = String::from("fn level0() uses io {\n    print(\"x\")\n}\n");
+    for level in 1..600 {
+        source.push_str(&format!(
+            "\nfn level{level}() uses io {{\n    level{}()\n}}\n",
+            level - 1
+        ));
+    }
+    let started = std::time::Instant::now();
+    clean(&source);
+    let elapsed = started.elapsed();
+    assert!(
+        elapsed < std::time::Duration::from_secs(3),
+        "600-deep chain took {elapsed:?}"
+    );
+}
