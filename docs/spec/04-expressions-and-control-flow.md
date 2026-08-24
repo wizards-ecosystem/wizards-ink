@@ -63,15 +63,13 @@ let area = match shape {
 }
 ```
 
-## Loops
+## The loop — there is exactly one
+
+Wizzy has a single loop keyword, `for`, with three forms
+([ADR-0019](../decisions/0019-one-loop.md)); `while` and do-while do not exist:
 
 ```wzi
-var i = 0
-while i < 10 {
-    print("{i}")
-    i += 1
-}
-
+// 1. Iteration — by far the most common form
 for user in users {
     print(user.name)
 }
@@ -79,12 +77,47 @@ for user in users {
 for i in 0..10 {       // range: 0,1,...,9 (end-exclusive). `..=` is end-inclusive.
     print("{i}")
 }
+
+// 2. Condition loop — check before each pass (what `while` is elsewhere)
+var count = 0
+for count < limit {
+    count += 1
+}
+
+// 3. Infinite loop — exit from the middle with break
+for {
+    let msg = inbox.receive()
+    if msg.is_done() { break }
+    handle(msg)
+}
 ```
 
+Form 3 with a `break` in the middle also covers everything do-while ever did
+(run-body-first loops), more readably.
+
 `for x in e` iterates a `List<T>` (binding each element by value), a range, or a
-`Map<K, V>` (binding `(key, value)` — see tuple note below). Loops evaluate to `()`.
-`break`/`continue` are reserved words but **not in v0.1** — restructure with `while` +
-conditions or early `return`.
+`Map<K, V>` (binding `(key, value)` in insertion order — see tuple note below). Loops
+are statements and evaluate to `()`.
+
+## `break` and `continue`
+
+- `break` exits the nearest enclosing loop.
+- `continue` skips to the next pass (in a condition loop, the condition is re-checked;
+  in iteration, the next element is bound).
+- Both are plain statements — no values, **no labels**. Exiting an *outer* loop from a
+  nested one means extracting a function and using `return`, which is nearly always the
+  more readable program anyway:
+
+```wzi
+fn find_marked(grid: Grid) -> Option<Cell> {
+    for row in grid.rows {
+        for cell in row {
+            if cell.marked { return Some(cell) }
+        }
+    }
+    None
+}
+```
 
 ## Ranges
 

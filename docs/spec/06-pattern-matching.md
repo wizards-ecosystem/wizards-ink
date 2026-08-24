@@ -60,6 +60,7 @@ patterns are bugs.
 
 ## `if let` — deliberately absent
 
-v0.1 has no `if let` / `while let` sugar. `match` with a `_` arm covers the need; sugar
-is added only if the example corpus shows it earning its complexity (see
+v0.1 has no `if let` sugar (and no `while let` — there is no `while`,
+[spec/04](04-expressions-and-control-flow.md)). `match` with a `_` arm covers the need;
+sugar is added only if the example corpus shows it earning its complexity (see
 [CONTRIBUTING.md](../../CONTRIBUTING.md) rule 4).

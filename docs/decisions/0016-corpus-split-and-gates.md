@@ -1,6 +1,6 @@
 # ADR-0016: Example Corpus Split and Evidence-Gated Roadmap
 
-- Status: accepted
+- Status: accepted (amended by ADR-0019)
 - Date: 2026-08-23
 
 ## Problem

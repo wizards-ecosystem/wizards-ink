@@ -59,18 +59,26 @@ draft's ambiguous "two spaces" separator does not exist.)
 Reserved in v0.1:
 
 ```
-fn let var struct enum match if else while for in return
-try import pub inout true false test assert
+fn let var struct enum match if else for in break continue
+return try import pub inout true false test assert
 ```
 
 Reserved for future versions (cannot be used as identifiers now):
 
 ```
 trait impl resource uses spawn scope actor shared unsafe
-extern where effect defer break continue
+extern where effect defer while do loop
 ```
 
-`break` and `continue` are reserved but **not implemented** in v0.1 loops.
+`while`, `do`, and `loop` are reserved **solely to power the diagnostic** — Wizzy has
+exactly one loop ([spec/04](04-expressions-and-control-flow.md)), and writing
+`while cond {` produces:
+
+```text
+error: Wizzy has one loop keyword
+   3 │ while count < limit {
+       ^^^^^ write `for count < limit {`
+```
 
 ## Identifiers
 

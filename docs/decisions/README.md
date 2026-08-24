@@ -24,3 +24,4 @@ ADR citing new evidence.
 | [0016](0016-corpus-split-and-gates.md) | Example corpus split; evidence-gated roadmap |
 | [0017](0017-call-syntax-constructors.md) | Call-syntax constructors `Point(x: 1)` |
 | [0018](0018-research-pass-refinements.md) | Research-pass refinements (batch amendment) |
+| [0019](0019-one-loop.md) | One loop: unified `for`; plain break/continue; no while/do-while |

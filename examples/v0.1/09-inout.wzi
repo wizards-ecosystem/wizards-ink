@@ -3,9 +3,9 @@
 fn sort(list: inout List<Int>) {
     // Insertion sort, in place
     var i = 1
-    while i < list.len() {
+    for i < list.len() {
         var j = i
-        while j > 0 && list[j - 1] > list[j] {
+        for j > 0 && list[j - 1] > list[j] {
             let tmp = list[j]
             list[j] = list[j - 1]
             list[j - 1] = tmp

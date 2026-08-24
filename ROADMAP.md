@@ -21,7 +21,7 @@ Language surface in v0.1:
 - `Int` (64-bit, overflow traps), `Float` (f64, canonical NaN), `Bool`, `String`
 - Structs (call-syntax construction, ADR-0017), enums, **restricted generics** (no trait
   bounds, type-erased execution), `Option`, `Result`
-- Control flow: `if`/`else` and `match` as expressions, `while`, `for-in`
+- Control flow: `if`/`else` and `match` as expressions, one unified `for` loop with `break`/`continue` (ADR-0019)
 - Pattern matching with exhaustiveness checking
 - `try` propagation, panics, `assert`
 - Always-on `{}` string interpolation with format specs
