@@ -285,7 +285,9 @@ fn report(analyzed: &Analyzed, json: bool) -> bool {
             println!("{}\n", wizc::diagnostics::render(d, path, source));
         }
     }
-    all.is_empty()
+    // A warning is worth printing and not worth stopping for.
+    all.iter()
+        .all(|(_, _, d)| d.severity != wizc::diagnostics::Severity::Error)
 }
 
 fn units(modules: &[ModuleData]) -> Vec<ModuleUnit<'_>> {

@@ -798,6 +798,11 @@ impl<'s> Parser<'s> {
                 self.advance();
                 self.close(m, NameExpr)
             }
+            T::Hole => {
+                let m = self.open();
+                self.advance();
+                self.close(m, HoleExpr)
+            }
             T::StringOpen => self.string_expr(),
             T::LParen => self.paren_or_tuple(),
             T::LBracket => self.list_or_map(),

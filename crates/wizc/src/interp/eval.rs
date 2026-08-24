@@ -4,7 +4,7 @@ use std::io::Write;
 use std::rc::Rc;
 
 use crate::ast::{self, BinOp, ExprId, PatId, StrPart, UnOp};
-use crate::check::types::{ConstId, FnId, ModuleId};
+use crate::check::types::{ConstId, FnId, ModuleId, Ty};
 use crate::check::{
     ArgSource, CallRes, CallTarget, CaptureSource, Checked, IndexKind, ModuleTables, NameRes,
     PatRes,
@@ -348,6 +348,10 @@ impl<'a> Interp<'a> {
             }
             ast::ExprKind::Block(block) => self.eval_block(frame, &block),
             ast::ExprKind::Closure { .. } => Ok(self.make_closure(frame, expr)),
+            ast::ExprKind::Hole => {
+                let expected = self.tables(module).expr_tys.get(&expr).cloned();
+                Err(self.panic_at(module, span, hole_message(self.world(), expected.as_ref())))
+            }
             ast::ExprKind::Spawn(_) | ast::ExprKind::Scope(_) => {
                 Err(self.panic_at(module, span, crate::interp::VM_ONLY))
             }
@@ -1491,5 +1495,17 @@ impl<'a> crate::interp::builtins::Host for Interp<'a> {
             span,
             stack: self.stack.clone(),
         })
+    }
+}
+
+/// What a hole says when a program actually reaches one. The type is the whole
+/// point: a hole is not "unimplemented", it is "this is what belongs here".
+pub fn hole_message(world: &crate::check::world::World, expected: Option<&Ty>) -> String {
+    match expected {
+        Some(ty) => format!(
+            "reached a hole: `???` here has to be {}",
+            crate::check::types::display(ty, world)
+        ),
+        None => "reached a hole".to_string(),
     }
 }

@@ -119,7 +119,40 @@ fn find_marked(grid: Grid) -> Option<Cell> {
 }
 ```
 
+## Typed holes
+
+`???` is an expression you have not written yet, and the compiler treats it as the type
+that belongs there rather than as a mistake:
+
+```wzi
+fn lookup(id: Int, fallback: User) -> User {
+    ???
+}
+```
+
+```text
+warning[hole]: `???` here is User
+```
+
+A hole is a **warning**, not an error: the program still checks, and one hole never
+cascades into errors about the code around it, because a hole takes the expected type
+instead of producing one. A `uses` clause on a function that still has a hole is not
+checked in either direction — a clause is a proof about a body, and this body is not
+written yet.
+
+Running a program until it *reaches* a hole is a panic that says what belonged there:
+
+```text
+panic: reached a hole: `???` here has to be User
+```
+
+Ask what would fill it with the `fits` query ([design/compiler-architecture.md](../design/compiler-architecture.md)):
+what already has the type comes first, then what would have it after a call, smallest and
+quietest first — and a candidate whose effects the enclosing clause does not allow is not
+a fit at all, however well it types.
+
 ## Ranges
+
 
 `a..b` (exclusive) and `a..=b` (inclusive) over `Int`, usable in `for` and in `match`
 range patterns. Ranges are not first-class values in v0.1 — they appear only in those two

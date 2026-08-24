@@ -559,6 +559,15 @@ impl<'a> Compiler<'a> {
                 let captures = self.program.intern_captures(sources);
                 self.emit(Op::Closure(dst, body, captures), span);
             }
+            ExprKind::Hole => {
+                let expected = self.checked.tables(module).expr_tys.get(&expr).cloned();
+                let text =
+                    crate::interp::eval::hole_message(&self.checked.world, expected.as_ref());
+                let pool = self.program.intern_string(&text);
+                let reg = self.temp();
+                self.emit(Op::Str(reg, pool), span);
+                self.emit(Op::Panic(reg), span);
+            }
             ExprKind::Spawn(thunk) => {
                 let mark = self.mark();
                 let f = self.expr_temp(thunk);

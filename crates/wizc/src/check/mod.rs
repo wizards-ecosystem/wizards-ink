@@ -31,7 +31,9 @@ impl Checked {
     }
 
     pub fn has_errors(&self) -> bool {
-        self.module_tables.iter().any(|t| !t.diagnostics.is_empty())
+        self.module_tables
+            .iter()
+            .any(|t| t.diagnostics.iter().any(|d| d.severity == Severity::Error))
     }
 }
 
@@ -65,10 +67,21 @@ pub struct ModuleTables {
     /// Every binding the module introduces, with the range it is visible
     /// over — what a query needs to answer "what is in scope here".
     pub bindings: Vec<Binding>,
+    /// Every `???` in the module, and the type that belongs there.
+    pub holes: Vec<Hole>,
     /// The resolved type of every expression and every pattern binding, so a
     /// tool never re-derives one.
     pub expr_tys: HashMap<ast::ExprId, types::Ty>,
     pub pat_tys: HashMap<ast::PatId, types::Ty>,
+}
+
+/// A `???`: a place the program does not fill in yet, and the type that
+/// belongs there ([docs/design/compiler-architecture.md]).
+#[derive(Clone, Debug)]
+pub struct Hole {
+    pub expr: ast::ExprId,
+    pub span: crate::span::Span,
+    pub ty: types::Ty,
 }
 
 /// One name a body introduces: a `let`, a `var`, a parameter, or a pattern

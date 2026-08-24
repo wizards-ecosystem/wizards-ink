@@ -104,6 +104,12 @@ Wizzy is **pre-0.1** — but Wizzy programs run.
   cannot. Ask for diagnostics with fix-its, the type at a position, what is in scope,
   where a name was written, or what a function here is allowed to do. `wzi explain <code>`
   is the long-form answer for a diagnostic, and `wzi check --format sarif` feeds CI.
+  **`???` is a typed hole**, arrived early because the queries are what make it worth
+  having: it checks as the type that belongs there, warns rather than errors, never
+  cascades, and traps with that type if a running program reaches it. Ask `fits` and the
+  compiler ranks what would fill it — dropping anything whose effects the enclosing
+  `uses` clause would not allow. `wzi doc` renders `///` documentation, which the LSP
+  also shows on hover.
 - Next up: the memory engine — RC insertion and elision, drop-guided reuse, and
   `wzi explain-memory`.
   See [ROADMAP.md](ROADMAP.md) for the path from v0.1 through self-hosting.

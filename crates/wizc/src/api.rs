@@ -29,7 +29,7 @@ pub struct Session {
 }
 
 /// A point in a file, as an editor thinks of it.
-#[derive(Clone, Copy, Serialize)]
+#[derive(Clone, Copy, Debug, Serialize)]
 pub struct At {
     pub line: u32,
     pub column: u32,
@@ -43,7 +43,7 @@ pub struct Location {
     pub end: At,
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 pub struct FileDiagnostic {
     pub file: String,
     pub start: At,
@@ -97,6 +97,29 @@ pub struct FnEffects {
     pub effects: Vec<String>,
     /// Parameters this function forwards its callers' effects through.
     pub forwards: Vec<String>,
+}
+
+/// One way to fill a hole, ranked.
+#[derive(Clone, Serialize)]
+pub struct Fit {
+    /// What to write.
+    pub text: String,
+    /// `exact` when it already has the type, `refine` when calling it does.
+    pub kind: &'static str,
+    pub ty: String,
+    pub effects: Vec<String>,
+}
+
+/// Everything the compiler can say about a `???`.
+#[derive(Clone, Serialize)]
+pub struct HoleAt {
+    pub at: Location,
+    pub expected: String,
+    /// What a function written here may do — the enclosing `uses` clause.
+    pub allowed_effects: Vec<String>,
+    pub in_scope: Vec<Symbol>,
+    /// Ranked: what already has the type first, then what would after a call.
+    pub fits: Vec<Fit>,
 }
 
 impl Session {
@@ -529,6 +552,138 @@ impl Session {
         })
     }
 
+    /// Every `???` in the program, with what belongs there.
+    pub fn holes(&self) -> Vec<HoleAt> {
+        let mut out = Vec::new();
+        for index in 0..self.modules.len() {
+            for hole in self.checked.module_tables[index].holes.clone() {
+                out.push(self.describe_hole(index, &hole));
+            }
+        }
+        out
+    }
+
+    /// The hole at a position, if the cursor is on one.
+    pub fn fits(&self, file: &str, offset: u32) -> Option<HoleAt> {
+        let index = self.index_of(file)?;
+        let hole = self.checked.module_tables[index]
+            .holes
+            .iter()
+            .find(|hole| hole.span.start <= offset && offset <= hole.span.end)?
+            .clone();
+        Some(self.describe_hole(index, &hole))
+    }
+
+    fn describe_hole(&self, index: usize, hole: &crate::check::Hole) -> HoleAt {
+        let file = self.modules[index].path.clone();
+        let offset = hole.span.start;
+        let allowed = self.allowed_effects(&file, offset);
+        let in_scope = self.symbols(&file, offset);
+        HoleAt {
+            at: self.locate(index, hole.span),
+            expected: self.show(&hole.ty),
+            fits: self.rank_fits(&hole.ty, &in_scope, &allowed, self.fn_at(index, offset)),
+            allowed_effects: allowed,
+            in_scope,
+        }
+    }
+
+    /// GHC's shape, with Wizzy's extra question: a candidate whose effects the
+    /// enclosing clause does not allow is not a fit, however well it types.
+    fn rank_fits(
+        &self,
+        expected: &Ty,
+        in_scope: &[Symbol],
+        allowed: &[String],
+        enclosing: Option<FnId>,
+    ) -> Vec<Fit> {
+        // Filling a hole with a call to the function it is in is a suggestion
+        // nobody wanted.
+        let itself = enclosing.map(|id| self.checked.world.fn_info(id).name.clone());
+        let mut exact = Vec::new();
+        let mut refine = Vec::new();
+        for symbol in in_scope {
+            let Some(shown) = &symbol.ty else { continue };
+            if itself.as_deref() == Some(symbol.name.as_str()) {
+                continue;
+            }
+            if symbol
+                .effects
+                .iter()
+                .any(|effect| !allowed.iter().any(|ok| effect == ok))
+            {
+                continue;
+            }
+            let Some(ty) = self.lookup_ty(symbol) else {
+                continue;
+            };
+            if matches(&ty, expected) {
+                exact.push(Fit {
+                    text: symbol.name.clone(),
+                    kind: "exact",
+                    ty: shown.clone(),
+                    effects: symbol.effects.clone(),
+                });
+                continue;
+            }
+            // A refinement fit is one call away, and only worth offering while
+            // the call is small enough to read.
+            if let Ty::Fn(params, ret) = &ty
+                && params.len() <= 2
+                && matches(ret, expected)
+            {
+                let holes: Vec<&str> = params.iter().map(|_| "_").collect();
+                // Fewer arguments first, then fewer effects: the smallest and
+                // quietest thing that would work.
+                refine.push((
+                    (params.len(), symbol.effects.len()),
+                    Fit {
+                        text: format!("{}({})", symbol.name, holes.join(", ")),
+                        kind: "refine",
+                        ty: shown.clone(),
+                        effects: symbol.effects.clone(),
+                    },
+                ));
+            }
+        }
+        exact.sort_by(|a, b| a.text.cmp(&b.text));
+        refine.sort_by(|a, b| (a.0, &a.1.text).cmp(&(b.0, &b.1.text)));
+        exact
+            .into_iter()
+            .chain(refine.into_iter().map(|(_, fit)| fit))
+            .take(20)
+            .collect()
+    }
+
+    /// The type behind a symbol, as the checker knows it rather than as it was
+    /// rendered.
+    fn lookup_ty(&self, symbol: &Symbol) -> Option<Ty> {
+        let world = &self.checked.world;
+        match symbol.kind {
+            SymbolKind::Binding | SymbolKind::Parameter => {
+                let at = symbol.declared_at.as_ref()?;
+                let index = self.index_of(&at.file)?;
+                self.checked.module_tables[index]
+                    .bindings
+                    .iter()
+                    .find(|b| b.decl == at.span)
+                    .map(|b| b.ty.clone())
+            }
+            SymbolKind::Function => world.fns.iter().find(|f| f.name == symbol.name).map(|f| {
+                Ty::Fn(
+                    f.params.iter().map(|p| p.ty.clone()).collect(),
+                    Box::new(f.ret.clone()),
+                )
+            }),
+            SymbolKind::Constant => world
+                .consts
+                .iter()
+                .position(|c| c.name == symbol.name)
+                .map(|index| self.checked.const_tys[index].clone()),
+            _ => None,
+        }
+    }
+
     /// What every function in the program can do.
     pub fn effects(&self) -> Vec<FnEffects> {
         let world = &self.checked.world;
@@ -695,6 +850,31 @@ pub fn sarif(found: &[FileDiagnostic]) -> serde_json::Value {
             "results": results,
         }],
     })
+}
+
+/// Whether a candidate type would satisfy an expected one. A type parameter in
+/// the candidate stands for anything, because instantiating it is free.
+fn matches(candidate: &Ty, expected: &Ty) -> bool {
+    match (candidate, expected) {
+        (Ty::Param(_), _) | (_, Ty::Param(_)) | (Ty::Error, _) | (_, Ty::Error) => true,
+        (Ty::List(a), Ty::List(b)) | (Ty::Task(a), Ty::Task(b)) | (Ty::Chan(a), Ty::Chan(b)) => {
+            matches(a, b)
+        }
+        (Ty::Map(ak, av), Ty::Map(bk, bv)) => matches(ak, bk) && matches(av, bv),
+        (Ty::Tuple(a), Ty::Tuple(b)) => {
+            a.len() == b.len() && a.iter().zip(b).all(|(a, b)| matches(a, b))
+        }
+        (Ty::Fn(ap, ar), Ty::Fn(bp, br)) => {
+            ap.len() == bp.len() && ap.iter().zip(bp).all(|(a, b)| matches(a, b)) && matches(ar, br)
+        }
+        (Ty::Struct(a, aa), Ty::Struct(b, ba)) => {
+            a == b && aa.len() == ba.len() && aa.iter().zip(ba).all(|(a, b)| matches(a, b))
+        }
+        (Ty::Enum(a, aa), Ty::Enum(b, ba)) => {
+            a == b && aa.len() == ba.len() && aa.iter().zip(ba).all(|(a, b)| matches(a, b))
+        }
+        _ => candidate == expected,
+    }
 }
 
 fn at(lines: &LineIndex, offset: u32) -> At {

@@ -37,7 +37,7 @@ pub fn check_fn_body(
 
     checker.push_body(info.body, info.ret.clone(), false, false);
     for param in &info.params {
-        checker.declare_param(&param.name, param.inout, param.ty.clone(), info.span);
+        checker.declare_param(&param.name, param.inout, param.ty.clone(), param.span);
     }
     for param in &info.params {
         if let Some(default) = param.default {
@@ -191,6 +191,8 @@ struct Checker<'a> {
     /// The source range each open scope covers, so a query can ask what is
     /// visible at a position without guessing.
     scope_spans: Vec<Span>,
+    /// Every `???` and the type it has to have.
+    holes_found: Vec<(ExprId, Ty)>,
     holes: Vec<HoleCheck>,
     stmt_results: Vec<(Span, Ty)>,
     map_keys: Vec<(Span, Ty)>,
@@ -227,6 +229,7 @@ impl<'a> Checker<'a> {
             expr_tys: Vec::new(),
             pat_tys: Vec::new(),
             scope_spans: Vec::new(),
+            holes_found: Vec::new(),
             holes: Vec::new(),
             stmt_results: Vec::new(),
             map_keys: Vec::new(),
@@ -606,6 +609,17 @@ impl<'a> Checker<'a> {
         }
         match kind {
             ExprKind::Missing => Ty::Error,
+            ExprKind::Hole => {
+                // A hole is whatever belongs here: it takes the expected type
+                // rather than producing one, so one hole never cascades.
+                let ty = match expected {
+                    Some(ty) => ty.clone(),
+                    None => self.u.fresh(),
+                };
+                self.holes_found.push((expr, ty.clone()));
+                ty
+            }
+
             ExprKind::Int(_) => Ty::Int,
             ExprKind::Float(_) => Ty::Float,
             ExprKind::Bool(_) => Ty::Bool,
@@ -3211,6 +3225,26 @@ impl<'a> Checker<'a> {
                     ),
                 );
             }
+        }
+
+        for (expr, ty) in std::mem::take(&mut self.holes_found) {
+            let ty = self.u.resolve(&ty);
+            let span = self.ast.expr(expr).span;
+            let shown = display(&ty, self.world);
+            // A hole is not an error: it is a question the compiler can answer,
+            // and the program still runs until it reaches one.
+            let mut diagnostic = Diagnostic::error("hole", span, format!("`???` here is {shown}"));
+            diagnostic.severity = crate::diagnostics::Severity::Warning;
+            diagnostic.fixits.push(crate::diagnostics::FixIt {
+                message: "`wzi serve` and `wzi mcp` answer `fits` with what would go here"
+                    .to_string(),
+                edits: Vec::new(),
+                applicability: crate::diagnostics::Applicability::MaybeIncorrect,
+            });
+            self.tables.diagnostics.push(diagnostic);
+            self.tables
+                .holes
+                .push(crate::check::Hole { expr, span, ty });
         }
 
         let holes = std::mem::take(&mut self.holes);

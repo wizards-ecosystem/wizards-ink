@@ -1,0 +1,155 @@
+//! Typed holes: `???` is a question the compiler answers.
+
+use wizc::api::Session;
+use wizc::project;
+
+fn session(source: &str) -> Session {
+    let modules = vec![project::analyze_source(
+        "main",
+        "main.wzi",
+        source.to_string(),
+    )];
+    Session::from_modules(modules, 0)
+}
+
+const PROGRAM: &str = "\
+import std.io
+
+struct User {
+    id: Int
+    name: String
+}
+
+fn ask(id: Int) -> User uses io {
+    print(\"asking\")
+    User(id: id, name: \"u\")
+}
+
+fn quiet(id: Int) -> User {
+    User(id: id, name: \"q\")
+}
+
+fn pure_lookup(id: Int, fallback: User) -> User {
+    ???
+}
+
+fn loud_lookup(id: Int) -> User uses io {
+    ???
+}
+
+fn main() uses io {
+    print(\"{pure_lookup(1, quiet(0)).name}{loud_lookup(2).name}\")
+}
+";
+
+#[test]
+fn a_hole_is_a_warning_not_an_error() {
+    let session = session(PROGRAM);
+    let found = session.diagnostics();
+    assert_eq!(found.len(), 2, "{found:?}");
+    for entry in &found {
+        assert_eq!(entry.diagnostic.code, "hole");
+        assert_eq!(
+            entry.diagnostic.severity,
+            wizc::diagnostics::Severity::Warning
+        );
+        assert_eq!(entry.diagnostic.message, "`???` here is User");
+    }
+    // A program full of holes still checks: the hole is the answer, not a
+    // reason to stop.
+    assert!(!session.checked.has_errors());
+}
+
+#[test]
+fn a_hole_takes_the_type_that_belongs_there() {
+    let holes = session(PROGRAM).holes();
+    assert_eq!(holes.len(), 2);
+    assert_eq!(holes[0].expected, "User");
+    assert_eq!(holes[1].expected, "User");
+}
+
+#[test]
+fn a_hole_knows_what_a_function_here_may_do() {
+    let holes = session(PROGRAM).holes();
+    assert!(holes[0].allowed_effects.is_empty(), "the pure one");
+    assert_eq!(holes[1].allowed_effects, vec!["io".to_string()]);
+}
+
+#[test]
+fn a_hole_knows_what_is_in_scope() {
+    let holes = session(PROGRAM).holes();
+    let names: Vec<&str> = holes[0].in_scope.iter().map(|s| s.name.as_str()).collect();
+    assert!(names.contains(&"id"), "{names:?}");
+    assert!(names.contains(&"fallback"), "{names:?}");
+    assert!(names.contains(&"quiet"), "{names:?}");
+}
+
+#[test]
+fn what_already_has_the_type_is_offered_first() {
+    let holes = session(PROGRAM).holes();
+    let fits = &holes[0].fits;
+    assert_eq!(fits[0].text, "fallback");
+    assert_eq!(fits[0].kind, "exact");
+    // Then what would have it after a call, smallest first.
+    assert!(
+        fits.iter()
+            .any(|f| f.text == "quiet(_)" && f.kind == "refine")
+    );
+}
+
+#[test]
+fn a_fit_the_clause_does_not_allow_is_not_a_fit() {
+    let holes = session(PROGRAM).holes();
+    let pure: Vec<&str> = holes[0].fits.iter().map(|f| f.text.as_str()).collect();
+    assert!(
+        !pure.contains(&"ask(_)"),
+        "`ask` uses io, and this function may not: {pure:?}"
+    );
+    let loud: Vec<&str> = holes[1].fits.iter().map(|f| f.text.as_str()).collect();
+    assert!(loud.contains(&"ask(_)"), "{loud:?}");
+    // Quiet before loud: the smallest and quietest thing that would work.
+    assert!(
+        loud.iter().position(|t| *t == "quiet(_)") < loud.iter().position(|t| *t == "ask(_)"),
+        "{loud:?}"
+    );
+}
+
+#[test]
+fn a_hole_never_suggests_the_function_it_is_in() {
+    let holes = session(PROGRAM).holes();
+    assert!(
+        !holes[0]
+            .fits
+            .iter()
+            .any(|f| f.text.starts_with("pure_lookup")),
+        "{:?}",
+        holes[0].fits.iter().map(|f| &f.text).collect::<Vec<_>>()
+    );
+    assert!(
+        !holes[1]
+            .fits
+            .iter()
+            .any(|f| f.text.starts_with("loud_lookup")),
+        "{:?}",
+        holes[1].fits.iter().map(|f| &f.text).collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn fits_answers_for_the_hole_under_a_cursor() {
+    let session = session(PROGRAM);
+    let offset = PROGRAM.find("???").expect("a hole") as u32;
+    let hole = session.fits("main.wzi", offset + 1).expect("a hole");
+    assert_eq!(hole.expected, "User");
+    assert!(session.fits("main.wzi", 0).is_none(), "not on a hole");
+}
+
+#[test]
+fn one_hole_does_not_cascade() {
+    // A hole takes the expected type rather than producing one, so the code
+    // around it still checks.
+    let found = session("fn main() uses io {\n    let n: Int = ???\n    print(\"{n + 1}\")\n}\n")
+        .diagnostics();
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].diagnostic.message, "`???` here is Int");
+}

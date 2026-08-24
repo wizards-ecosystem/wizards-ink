@@ -71,6 +71,9 @@ trait impl actor shared unsafe
 extern where defer while do loop
 ```
 
+`???` is a typed hole ([chapter 4](04-expressions-and-control-flow.md)), which is why a
+bare `?` is an error rather than something to guess at.
+
 `while`, `do`, and `loop` are reserved **solely to power the diagnostic** — Wizzy has
 exactly one loop ([spec/04](04-expressions-and-control-flow.md)), and writing
 `while cond {` produces:

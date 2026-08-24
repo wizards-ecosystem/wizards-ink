@@ -181,6 +181,9 @@ pub struct Expr {
 #[derive(Clone, Debug)]
 pub enum ExprKind {
     Missing,
+    /// `???` — a typed hole: the compiler knows what belongs here, and says
+    /// so ([docs/design/compiler-architecture.md]).
+    Hole,
     Int(i64),
     Float(f64),
     Bool(bool),

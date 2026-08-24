@@ -272,6 +272,13 @@ impl<'s> Lexer<'s> {
                 }
             }
             '?' => match self.peek() {
+                // `???` is a typed hole, and it has to win over `??` here or
+                // the third `?` would be a bare one.
+                Some('?') if self.peek2() == Some('?') => {
+                    self.bump();
+                    self.bump();
+                    self.emit(TokenKind::Hole, start);
+                }
                 Some('?') => {
                     self.bump();
                     self.emit(TokenKind::QuestionQuestion, start);

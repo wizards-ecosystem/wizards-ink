@@ -140,8 +140,15 @@ optimisation, deliberately not prototyped in either interpreter.
   `wzi run --allow ...` launch flags (see [docs/design/authority.md](docs/design/authority.md))
 - **Package manifests auto-derived from effects**; install-time approval diffs
 - **WebAssembly backend** (Wasm smoke-tested since v0.2 per the memory benchmark gate)
-- **AI compiler API**: typed holes (`???`), partial-program compilation,
-  `expected_type(position)` / `allowed_effects(position)` queries
+- **AI compiler API — mostly done, early** ([spec/04](docs/spec/04-expressions-and-control-flow.md),
+  [design/compiler-architecture.md](docs/design/compiler-architecture.md)): typed holes
+  (`???`) check as the type that belongs there, warn rather than error, never cascade,
+  exempt their function's `uses` clause from checking, and trap identically on both
+  backends when reached; `holes` and `fits` rank what would fill one — what already has
+  the type, then what would after a call — and drop any candidate whose effects the
+  enclosing clause does not allow. `expected_type(position)` and
+  `allowed_effects(position)` shipped with the query API. Still open here:
+  partial-program compilation (running *around* a hole rather than trapping at it).
 - **Effect rows in function types** (`fn() -> T uses net`), so an effectful function
   value can be stored or returned — the rank-1 boundary v0.2 draws
 - **Actors** for isolated shared state; `Shared<T>` + weak references + debug-mode cycle

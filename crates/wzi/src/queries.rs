@@ -100,6 +100,21 @@ pub const QUERIES: &[Query] = &[
         ],
     },
     Query {
+        name: "holes",
+        summary: "Every `???` in the program: the type that belongs there, what a \
+                  function here may do, what is in scope, and ranked ways to fill it.",
+        params: &[],
+    },
+    Query {
+        name: "fits",
+        summary: "The same, for the one hole at a position.",
+        params: &[
+            ("file", true, "path"),
+            ("line", true, "zero-based line"),
+            ("column", true, "zero-based column"),
+        ],
+    },
+    Query {
         name: "effects",
         summary: "What every function in the program can do.",
         params: &[],
@@ -183,6 +198,15 @@ impl Service {
                 let (file, offset) = self.position(params)?;
                 let session = self.open_session()?;
                 Ok(json!(session.definition(&file, offset)))
+            }
+            "holes" => {
+                let session = self.open_session()?;
+                Ok(json!(session.holes()))
+            }
+            "fits" => {
+                let (file, offset) = self.position(params)?;
+                let session = self.open_session()?;
+                Ok(json!(session.fits(&file, offset)))
             }
             "effects" => {
                 let session = self.open_session()?;

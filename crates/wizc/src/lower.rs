@@ -43,6 +43,7 @@ fn is_expr_kind(kind: NodeKind) -> bool {
         kind,
         N::NameExpr
             | N::LiteralExpr
+            | N::HoleExpr
             | N::StringExpr
             | N::ParenExpr
             | N::TupleExpr
@@ -623,6 +624,7 @@ impl<'s> Lowerer<'s> {
                 None => ExprKind::Missing,
             },
             N::LiteralExpr => self.literal(node),
+            N::HoleExpr => ExprKind::Hole,
             N::StringExpr => ExprKind::Str(self.string_parts(node)),
             N::ParenExpr => {
                 return self.lower_expr_opt(self.expr_children(node).first().copied(), span);

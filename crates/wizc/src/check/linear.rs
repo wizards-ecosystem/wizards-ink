@@ -570,6 +570,7 @@ impl<'a> Walk<'a> {
         let span = self.ast.expr(expr).span;
         match self.ast.expr(expr).kind.clone() {
             ExprKind::Missing
+            | ExprKind::Hole
             | ExprKind::Int(_)
             | ExprKind::Float(_)
             | ExprKind::Bool(_)

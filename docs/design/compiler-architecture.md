@@ -136,10 +136,12 @@ structure editors, refactoring tools, `wzi check --watch` — one API, two audie
 ## Partial programs and typed holes
 
 Editors and agents live in broken intermediate states, so the frontend degrades
+
 gracefully — with Hazel's marked-calculus principle adopted from day one: **the checker
 produces a typed result for every parseable program** (error nodes get an error type
 that unifies with everything, so one mistake never cascades into fifty). `???` is a
-first-class **typed hole** (v0.3):
+first-class **typed hole**, **shipped early** — it arrived with the query API rather
+than waiting for v0.3, because the queries are what make it worth having:
 
 ```wzi
 fn get_user(id: Int) -> User {
@@ -155,10 +157,15 @@ fits (ranked): client.fetch_user(id) · refine: client.get(_)
 ```
 
 Hole fits follow GHC's proven design: expected type from bidirectional checking, ranked
-candidates (exact match > instantiable > refinement fits needing ≤2 arguments, capped),
-served as JSON. *Executing* a hole traps with a structured
-`HoleReached { hole_id, expected_type, bindings }` — Hazel-style evaluation *around*
-holes is a v0.3+ research option.
+candidates (exact match first, then refinement fits needing ≤2 arguments, capped), served
+as JSON by the `holes` and `fits` queries. Wizzy adds one question GHC cannot ask: a
+candidate whose effects the enclosing `uses` clause does not allow **is not a fit**,
+however well it types — so the ranking knows the difference between code that would
+compile and code that would compile *here*. A function that still has a hole is exempt
+from clause checking in both directions, because a clause is a proof about a body and
+this body is not written yet. *Executing* a hole traps with the type that belonged there,
+identically on both backends — Hazel-style evaluation *around* holes is a research option
+for later.
 
 ## Diagnostics are data
 

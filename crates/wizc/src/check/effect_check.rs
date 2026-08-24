@@ -23,7 +23,16 @@ use crate::check::{CallTarget, ModuleTables, NameRes, PatRes};
 use crate::diagnostics::{Applicability, Diagnostic, TextEdit};
 use crate::span::Span;
 
+/// Whether a function's body still has a hole in it.
+fn has_hole(tables: &ModuleTables, info: &world::FnInfo) -> bool {
+    tables
+        .holes
+        .iter()
+        .any(|hole| info.span.start <= hole.span.start && hole.span.end <= info.span.end)
+}
+
 /// What one function does: ground effects, plus the parameters it forwards.
+
 #[derive(Clone, Default, PartialEq, Eq, Debug)]
 pub struct FnEffects {
     pub ground: EffectSet,
@@ -173,6 +182,11 @@ pub fn check(
 fn verify_clauses(world: &World, analysis: &EffectAnalysis, tables: &mut [ModuleTables]) {
     for index in 0..world.fns.len() {
         let info = &world.fns[index];
+        // A clause is a proof about a body. A body with a `???` in it is not
+        // written yet, so there is nothing to hold it to in either direction.
+        if has_hole(tables_of(tables, info.module), info) {
+            continue;
+        }
         let actual = world.effects.canonical(&analysis.fns[index].ground);
         let declared = info.declared_effects.clone();
         if actual == declared {
@@ -580,6 +594,8 @@ impl<'a> Walker<'a> {
                     self.expr(tail, Position::Value);
                 }
             }
+            // A hole does nothing yet, so it claims nothing yet.
+            ExprKind::Hole => {}
             ExprKind::Try(inner) => {
                 self.expr(*inner, Position::Value);
                 // A failing `try` closes whatever it leaves behind, and a

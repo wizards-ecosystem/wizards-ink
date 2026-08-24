@@ -80,6 +80,8 @@ pub enum TokenKind {
     PercentEq,
     QuestionQuestion,
     QuestionDot,
+    /// `???` — a typed hole ([docs/design/compiler-architecture.md]).
+    Hole,
     Arrow,
     FatArrow,
     Dot,
