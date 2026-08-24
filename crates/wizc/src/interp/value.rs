@@ -235,6 +235,13 @@ impl WzMap {
         self.index.get(key).map(|&i| &self.entries[i].1)
     }
 
+    /// The value in place, which is what taking one out of a place needs:
+    /// rewriting a key's value keeps its position, and this cannot move it.
+    pub fn get_mut(&mut self, key: &MapKey) -> Option<&mut Value> {
+        let i = *self.index.get(key)?;
+        Some(&mut self.entries[i].1)
+    }
+
     pub fn insert(&mut self, key: MapKey, value: Value) {
         match self.index.get(&key) {
             Some(&i) => self.entries[i].1 = value,

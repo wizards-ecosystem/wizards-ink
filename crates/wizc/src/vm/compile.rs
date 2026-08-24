@@ -926,21 +926,37 @@ impl<'a> Compiler<'a> {
             _ => false,
         };
 
+        // The window comes first so a place can be moved straight into it:
+        // ownership passes to the callee, and the value it mutates is held
+        // nowhere else ([docs/design/memory.md]).
+        let window = self.temps(res.args.len() as u32);
+        let slot_of = |want: &dyn Fn(&ArgSource) -> bool| {
+            res.args
+                .iter()
+                .position(want)
+                .map(|param| (window + param as u32, param as u32))
+        };
+        let mut writebacks = Vec::new();
+        let mut filled: Vec<bool> = vec![false; res.args.len()];
+
         // Receiver first, leftmost in source; `?.` short-circuits here.
         let mut receiver_reg = Option::None;
-        let mut receiver_place = Option::None;
         let mut none_jump = Option::None;
         if let Some(base) = receiver.filter(|_| takes_receiver) {
+            let seat = slot_of(&|s| matches!(s, ArgSource::Receiver));
             if first_inout {
                 // A place trap points at the place, not at the call that took it.
                 let at = self.ast(module).expr(base).span;
                 let (root, path) = self.place_of(base);
-                let reg = self.temp();
-                let base_reg = self.temp();
-                self.emit(Op::Load(base_reg, root), at);
-                self.emit(Op::ReadPlace(reg, base_reg, path), at);
-                receiver_reg = Some(reg);
-                receiver_place = Some((root, path, at));
+                let (slot, param) = seat.expect("an inout receiver is a parameter");
+                self.emit(Op::TakePlace(slot, root, path), at);
+                filled[param as usize] = true;
+                writebacks.push(Writeback {
+                    param,
+                    root,
+                    path,
+                    span: at,
+                });
             } else {
                 let reg = self.expr_temp(base);
                 if optional {
@@ -956,51 +972,38 @@ impl<'a> Compiler<'a> {
 
         // Given arguments, in source order; `&x` becomes a place.
         let mut given: Vec<Reg> = Vec::with_capacity(args.len());
-        let mut given_places: Vec<Option<(Root, u32, Span)>> = Vec::with_capacity(args.len());
-        for arg in args {
+        for (index, arg) in args.iter().enumerate() {
             if arg.is_ref {
                 let at = self.ast(module).expr(arg.value).span;
                 let (root, path) = self.place_of(arg.value);
-                let reg = self.temp();
-                let base_reg = self.temp();
-                self.emit(Op::Load(base_reg, root), at);
-                self.emit(Op::ReadPlace(reg, base_reg, path), at);
-                given.push(reg);
-                given_places.push(Some((root, path, at)));
+                let index = index as u32;
+                let (slot, param) = slot_of(&|s| matches!(s, ArgSource::Given(i) if *i == index))
+                    .expect("a `&` argument is a parameter");
+                self.emit(Op::TakePlace(slot, root, path), at);
+                filled[param as usize] = true;
+                writebacks.push(Writeback {
+                    param,
+                    root,
+                    path,
+                    span: at,
+                });
+                given.push(slot);
             } else {
                 given.push(self.expr_temp(arg.value));
-                given_places.push(Option::None);
             }
         }
 
-        // The argument window, in parameter order.
-        let window = self.temps(res.args.len() as u32);
-        let mut writebacks = Vec::new();
         for (param, source) in res.args.iter().enumerate() {
             let slot = window + param as u32;
+            if filled[param] {
+                continue;
+            }
             match source {
                 ArgSource::Receiver => {
                     self.emit(Op::Move(slot, receiver_reg.expect("receiver")), span);
-                    if let Some((root, path, at)) = receiver_place.take() {
-                        writebacks.push(Writeback {
-                            param: param as u32,
-                            root,
-                            path,
-                            span: at,
-                        });
-                    }
                 }
                 ArgSource::Given(index) => {
-                    let index = *index as usize;
-                    self.emit(Op::Move(slot, given[index]), span);
-                    if let Some((root, path, at)) = given_places[index].take() {
-                        writebacks.push(Writeback {
-                            param: param as u32,
-                            root,
-                            path,
-                            span: at,
-                        });
-                    }
+                    self.emit(Op::Move(slot, given[*index as usize]), span);
                 }
                 ArgSource::Default(default) => {
                     let callee_module = match res.target {

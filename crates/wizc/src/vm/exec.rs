@@ -325,6 +325,32 @@ impl<'a> Vm<'a> {
         }
     }
 
+    /// Moves a register's value out, leaving a hole.
+    ///
+    /// Only for a register the compiler knows is dead: an argument window
+    /// after the call reads it, a place after ownership passes to the callee.
+    fn take_reg(&mut self, base: usize, reg: Reg) -> Value {
+        match &mut self.regs[base + reg as usize] {
+            Slot::Direct(value) => std::mem::replace(value, Value::unit()),
+            Slot::Cell(cell) => std::mem::replace(&mut *cell.borrow_mut(), Value::unit()),
+            Slot::Uninit => unreachable!("the checker guarantees definite assignment"),
+        }
+    }
+
+    fn take_root(&mut self, frame: usize, root: Root) -> Value {
+        let f = &self.frames[frame];
+        match root {
+            Root::Local(slot) => {
+                let base = f.base;
+                self.take_reg(base, slot)
+            }
+            Root::Capture(index) => match &f.captures[index as usize] {
+                Capture::Cell(cell) => std::mem::replace(&mut *cell.borrow_mut(), Value::unit()),
+                Capture::Snapshot(value) => value.clone(),
+            },
+        }
+    }
+
     fn read_root(&self, frame: usize, root: Root) -> Value {
         let f = &self.frames[frame];
         match root {
@@ -609,11 +635,11 @@ impl<'a> Vm<'a> {
             }
 
             Op::List(dst, start, count) => {
-                let items = self.collect(base, start, count);
+                let items = self.collect(base, start, count, false);
                 self.set_reg(base, dst, Value::List(Rc::new(items)));
             }
             Op::Tuple(dst, start, count) => {
-                let items = self.collect(base, start, count);
+                let items = self.collect(base, start, count, false);
                 self.set_reg(base, dst, Value::Tuple(Rc::new(items)));
             }
             Op::MapLit(dst, start, pairs) => {
@@ -641,12 +667,16 @@ impl<'a> Vm<'a> {
                 let value = self.project(value, path, base, Site { module, span }, true)?;
                 self.set_reg(base, dst, value);
             }
+            Op::TakePlace(dst, root, path) => {
+                let mut target = self.take_root(index, root);
+                let projs = self.program.paths[path as usize].clone();
+                let taken = self.take_projected(&mut target, &projs, base, Site { module, span });
+                self.write_root(root, target);
+                self.set_reg(base, dst, taken?);
+            }
             Op::WritePath(root, path, src) => {
                 let new = self.read_reg(base, src);
-                let mut target = self.read_root(index, root);
-                let projs = self.program.paths[path as usize].clone();
-                self.write_projected(&mut target, &projs, new, base, Site { module, span })?;
-                self.write_root(root, target);
+                self.write_place(index, root, path, new, base, Site { module, span })?;
             }
             Op::Project(dst, src, field) => {
                 let value = match self.read_reg(base, src) {
@@ -801,29 +831,43 @@ impl<'a> Vm<'a> {
             return Ok(value);
         }
         for (root, path, at, final_value) in finals {
-            let mut target = self.read_root(self.frames.len() - 1, root);
-            let projs = self.program.paths[path as usize].clone();
+            let frame = self.frames.len() - 1;
             let caller_frame = self.frames.last().expect("caller");
             let caller = caller_frame.base;
             let module = self.program.body(caller_frame.body).module;
             // The callee can invalidate the place it was handed — shortening
-            // the list the inout argument pointed into — so copying back is a
+            // the list the inout argument pointed into — so writing back is a
             // second chance to trap, not a formality.
-            self.write_projected(
-                &mut target,
-                &projs,
+            self.write_place(
+                frame,
+                root,
+                path,
                 final_value,
                 caller,
                 Site { module, span: at },
             )?;
-            self.write_root(root, target);
         }
         self.set_reg(caller_base, dst, value.clone());
         Ok(value)
     }
 
-    fn collect(&self, base: usize, start: Reg, count: u32) -> Vec<Value> {
-        (0..count).map(|i| self.read_reg(base, start + i)).collect()
+    /// Empties the argument window into the call.
+    ///
+    /// A window register is dead the moment the call reads it — writebacks
+    /// read the *callee's* parameters — so moving keeps an argument uniquely
+    /// held all the way to the callee, which is what makes `inout` free. A
+    /// blocking op is the exception: it parks by rewinding onto its own
+    /// instruction, so its window has to survive to be read again.
+    fn collect(&mut self, base: usize, start: Reg, count: u32, restartable: bool) -> Vec<Value> {
+        (0..count)
+            .map(|i| {
+                if restartable {
+                    self.read_reg(base, start + i)
+                } else {
+                    self.take_reg(base, start + i)
+                }
+            })
+            .collect()
     }
 
     fn compare(
@@ -1044,6 +1088,121 @@ impl<'a> Vm<'a> {
         Ok((start as usize, end as usize))
     }
 
+    /// Rewrites the value at a place.
+    ///
+    /// The value comes out of its root first, so what the walk uniquifies is
+    /// held nowhere else and each hop costs nothing — writing through a place
+    /// is the same ownership threading a `&` argument gets. The root is put
+    /// back even when the walk traps, because a trap can be caught by a scope
+    /// above and the place still has to hold a value.
+    fn write_place(
+        &mut self,
+        frame: usize,
+        root: Root,
+        path: u32,
+        new: Value,
+        base: usize,
+        site: Site,
+    ) -> Trap<()> {
+        let mut target = self.take_root(frame, root);
+        let projs = self.program.paths[path as usize].clone();
+        let done = self.write_projected(&mut target, &projs, new, base, site);
+        self.write_root(root, target);
+        done
+    }
+
+    /// Moves the value at a path out of `target`, leaving a hole behind.
+    ///
+    /// Every hop on the way is uniquified exactly once — the design's
+    /// uniquify-chain — so a nested `&a.b[i].c` costs one clone per shared
+    /// hop rather than a copy-out and copy-in of every level.
+    fn take_projected(
+        &mut self,
+        target: &mut Value,
+        projs: &[Proj],
+        base: usize,
+        site: Site,
+    ) -> Trap<Value> {
+        let Site { module, span } = site;
+        let Some((first, rest)) = projs.split_first() else {
+            return Ok(std::mem::replace(target, Value::unit()));
+        };
+        match (first, target) {
+            (Proj::Field(index), Value::Struct { fields, .. }) => {
+                let fields = Rc::make_mut(fields);
+                self.take_projected(&mut fields[*index as usize], rest, base, site)
+            }
+            (Proj::Index(reg), Value::List(items)) => {
+                let Value::Int(at) = self.read_reg(base, *reg) else {
+                    unreachable!()
+                };
+                let len = items.len();
+                match usize::try_from(at).ok().filter(|i| *i < len) {
+                    Some(index) => {
+                        let items = Rc::make_mut(items);
+                        self.take_projected(&mut items[index], rest, base, site)
+                    }
+                    None => Err(self.raise_boxed(
+                        module,
+                        span,
+                        format!("index {at} is out of bounds (length {len})"),
+                    )),
+                }
+            }
+            (Proj::Key(reg), Value::Map(map)) => {
+                let key = self.read_reg(base, *reg);
+                let key = MapKey::of(&key).expect("the checker proved this key hashes");
+                let map = Rc::make_mut(map);
+                match map.get_mut(&key) {
+                    Some(slot) => {
+                        if rest.is_empty() {
+                            return Ok(std::mem::replace(slot, Value::unit()));
+                        }
+                        let mut inner = std::mem::replace(slot, Value::unit());
+                        let taken = self.take_projected(&mut inner, rest, base, site);
+                        if let Some(slot) = map.get_mut(&key) {
+                            *slot = inner;
+                        }
+                        taken
+                    }
+                    None => {
+                        Err(self.raise_boxed(module, span, "no value for this key".to_string()))
+                    }
+                }
+            }
+            // A slice is where ownership threading stops: `xs[a..b]` builds a
+            // fresh list either way, so there is nothing to move out of the
+            // original and the writeback splices the result back in.
+            (Proj::Slice(start, end), Value::List(items)) => {
+                let len = items.len();
+                let (a, b) = self.slice_bounds(base, (*start, *end), len, site)?;
+                if rest.is_empty() {
+                    return Ok(Value::List(Rc::new(items[a..b].to_vec())));
+                }
+                let mut inner = Value::List(Rc::new(items[a..b].to_vec()));
+                let taken = self.take_projected(&mut inner, rest, base, site)?;
+                let Value::List(segment) = inner else {
+                    unreachable!()
+                };
+                let items = Rc::make_mut(items);
+                items.splice(a..b, segment.iter().cloned());
+                Ok(taken)
+            }
+            (Proj::Slice(start, end), Value::Str(text)) => {
+                let (a, b) = self.slice_bounds(base, (*start, *end), text.len(), site)?;
+                if !text.is_char_boundary(a) || !text.is_char_boundary(b) {
+                    return Err(self.raise_boxed(
+                        module,
+                        span,
+                        "string slice does not fall on character boundaries".to_string(),
+                    ));
+                }
+                Ok(Value::str(&text[a..b]))
+            }
+            (proj, value) => unreachable!("{proj:?} through {value:?} survived checking"),
+        }
+    }
+
     fn write_projected(
         &mut self,
         target: &mut Value,
@@ -1137,7 +1296,11 @@ impl<'a> Vm<'a> {
         site: Site,
     ) -> Trap<Option<Value>> {
         let Site { module, span } = site;
-        let args = self.collect(base, window.0, window.1);
+        let restartable = match callee {
+            Callee::Builtin(id) => blocking(self.checked.world.builtin(id).kind),
+            _ => false,
+        };
+        let args = self.collect(base, window.0, window.1, restartable);
         match callee {
             Callee::Fn(id) => {
                 let body = self.program.fns[id.0 as usize];
@@ -1176,10 +1339,7 @@ impl<'a> Vm<'a> {
                         .first()
                         .copied()
                         .expect("an inout builtin has a place");
-                    let mut target = self.read_root(frame, entry.root);
-                    let projs = self.program.paths[entry.path as usize].clone();
-                    self.write_projected(&mut target, &projs, new_first, base, site)?;
-                    self.write_root(entry.root, target);
+                    self.write_place(frame, entry.root, entry.path, new_first, base, site)?;
                 }
                 self.set_reg(base, dst, result);
                 Ok(None)
@@ -1639,13 +1799,10 @@ impl<'a> Vm<'a> {
         args: &[Value],
         site: Site,
     ) -> Option<Trap<Option<Value>>> {
-        use world::Builtin as B;
-        if !matches!(
-            kind,
-            B::TaskJoin | B::ChanNew | B::ChanSend | B::ChanReceive | B::ChanClose
-        ) {
+        if !blocking(kind) {
             return None;
         }
+        use world::Builtin as B;
         if let Some(panic) = self.pending_failure() {
             return Some(Err(panic));
         }
@@ -1897,6 +2054,19 @@ impl<'a> Host for Vm<'a> {
     fn raise(&self, module: ModuleId, span: Span, message: String) -> Box<Panic> {
         self.raise_boxed(module, span, message)
     }
+}
+
+/// Whether a builtin can park, and so can be run more than once.
+///
+/// Every one of these is written to be restartable: waking up re-runs the
+/// instruction rather than resuming inside it, so a spurious wake-up costs
+/// nothing and the scheduler needs no resume points.
+fn blocking(kind: world::Builtin) -> bool {
+    use world::Builtin as B;
+    matches!(
+        kind,
+        B::TaskJoin | B::ChanNew | B::ChanSend | B::ChanReceive | B::ChanClose
+    )
 }
 
 #[cfg(test)]

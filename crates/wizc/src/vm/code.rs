@@ -126,6 +126,11 @@ pub enum Op {
     ReadPlace(Reg, Reg, u32),
     /// Root, path, value — rewrites the binding through the path.
     WritePath(Root, u32, Reg),
+    /// `dst`, root, path — the same walk, but it *moves* the value out and
+    /// leaves a hole the writeback fills. `f(&x)` is ownership threading
+    /// (`x = f(x_owned)`), so what the callee gets is uniquely held and
+    /// mutating it in place is not a copy ([docs/design/memory.md]).
+    TakePlace(Reg, Root, u32),
     /// A constant index into a tuple, struct, or enum payload. Never traps:
     /// the checker already proved the shape.
     Project(Reg, Reg, u32),

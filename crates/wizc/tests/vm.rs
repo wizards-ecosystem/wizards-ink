@@ -31,6 +31,19 @@ fn units(modules: &[ModuleData]) -> Vec<ModuleUnit<'_>> {
 
 /// Runs one program on both backends and returns their (output, panic) pairs.
 fn both(sources: Vec<(String, String)>, args: Vec<String>) -> ((String, String), (String, String)) {
+    run(sources, args, true)
+}
+
+/// The VM alone, for a property only the VM has.
+fn only_vm(sources: Vec<(String, String)>, args: Vec<String>) -> (String, String) {
+    run(sources, args, false).1
+}
+
+fn run(
+    sources: Vec<(String, String)>,
+    args: Vec<String>,
+    walk: bool,
+) -> ((String, String), (String, String)) {
     on_big_stack(move || {
         let modules: Vec<ModuleData> = sources
             .iter()
@@ -54,9 +67,13 @@ fn both(sources: Vec<(String, String)>, args: Vec<String>) -> ((String, String),
         let units = units(&modules);
 
         let mut walked = Vec::new();
-        let walk_panic = interp::run_main(&checked, &units, args.clone(), &mut walked)
-            .err()
-            .unwrap_or_default();
+        let walk_panic = if walk {
+            interp::run_main(&checked, &units, args.clone(), &mut walked)
+                .err()
+                .unwrap_or_default()
+        } else {
+            String::new()
+        };
         let mut compiled = Vec::new();
         let vm_panic = vm::run_main(&checked, &units, args, &mut compiled)
             .err()
@@ -70,6 +87,15 @@ fn both(sources: Vec<(String, String)>, args: Vec<String>) -> ((String, String),
 }
 
 /// Asserts both backends agree, and returns what they printed.
+fn on_vm(label: &str, source: &str) -> String {
+    let compiled = only_vm(
+        vec![("main".to_string(), source.to_string())],
+        vec!["main".to_string()],
+    );
+    assert!(compiled.1.is_empty(), "{label} panicked:\n{}", compiled.1);
+    compiled.0
+}
+
 fn agree(label: &str, source: &str) -> String {
     let (walked, compiled) = both(
         vec![("main".to_string(), source.to_string())],
@@ -451,4 +477,62 @@ fn audited_divergences_stay_fixed() {
             walked.1, compiled.1
         );
     }
+}
+
+#[test]
+fn ownership_threading_leaves_no_hole() {
+    // `f(&x)` moves the value out of its place and the writeback puts it back
+    // ([docs/design/memory.md]). Every route back out has to fill the hole:
+    // an ordinary return, a `return` inside the callee, a failing `try`, and
+    // the cleanup a failing `try` runs on the way past.
+    let out = agree(
+        "ownership threading",
+        "import std.io\n\
+         resource Handle {\n    id: Int\n    log: List<Int>\n}\n\
+         fn close(h: Handle) uses io {\n    match h {\n        Handle(id: id, log: log) => print(\"closed {id} with {log.len()}\")\n    }\n}\n\
+         fn note(h: inout Handle, n: Int) -> Result<Int, String> {\n    if n < 0 {\n        return Err(\"negative\")\n    }\n    h.log.push(n)\n    Ok(n)\n}\n\
+         fn work(n: Int) -> Result<Int, String> uses io {\n    var h = Handle(id: 7, log: [])\n    let got = try note(&h, n)\n    print(\"{h.log}\")\n    h.close()\n    Ok(got)\n}\n\
+         fn main() uses io {\n    match work(3) {\n        Ok(v) => print(\"ok {v}\")\n        Err(e) => print(\"err {e}\")\n    }\n    match work(-1) {\n        Ok(v) => print(\"ok {v}\")\n        Err(e) => print(\"err {e}\")\n    }\n}\n",
+    );
+    assert_eq!(
+        out,
+        "[3]\nclosed 7 with 1\nok 3\nclosed 7 with 0\nerr negative\n"
+    );
+}
+
+#[test]
+fn a_place_taken_from_is_still_a_copy_of_what_shares_it() {
+    // Moving out of a place must not make a shared value's copy follow it:
+    // value semantics is what the uniqueness is *for*.
+    let out = agree(
+        "threading keeps value semantics",
+        "fn add(xs: inout List<Int>, n: Int) {\n    xs.push(n)\n}\n\
+         fn main() uses io {\n\
+         \x20   var g = [1, 2]\n    let h = g\n    add(&g, 3)\n    print(\"{g} {h}\")\n\
+         \x20   var m: Map<String, List<Int>> = [\"a\": [1]]\n    let seen = m\n    add(&m[\"a\"], 2)\n    print(\"{m} {seen}\")\n\
+         \x20   var rows = [[1], [2]]\n    let before = rows\n    add(&rows[1], 7)\n    print(\"{rows} {before}\")\n}\n",
+    );
+    assert_eq!(
+        out,
+        "[1, 2, 3] [1, 2]\n[\"a\": [1, 2]] [\"a\": [1]]\n[[1], [2, 7]] [[1], [2]]\n"
+    );
+}
+
+#[test]
+fn accumulation_is_linear() {
+    // With no ownership threading, reading a list out of its place to pass it
+    // `inout` left a second reference, so every `push` copied the whole list
+    // and accumulation was quadratic. This is small enough to be quick when
+    // that holds and far too slow when it does not.
+    //
+    // The VM alone: ownership threading is an IR-level optimisation, and the
+    // tree-walker is deliberately without one ([docs/design/memory.md]).
+    let out = on_vm(
+        "accumulation",
+        "fn main() uses io {\n\
+         \x20   var xs: List<Int> = []\n    for i in 0..6000 {\n        xs.push(i)\n    }\n\
+         \x20   for i in 0..6000 {\n        xs[i] = xs.len() - i\n    }\n\
+         \x20   print(\"{xs.len()} {xs[0]}\")\n}\n",
+    );
+    assert_eq!(out, "6000 6000\n");
 }
