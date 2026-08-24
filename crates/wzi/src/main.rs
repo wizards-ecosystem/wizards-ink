@@ -32,8 +32,14 @@ enum Command {
     Test { file: Option<PathBuf> },
     /// Scaffold a new Wizzy project
     New { name: String },
-    /// Format source files (arrives in phase 3)
-    Fmt,
+    /// Format source files in the one canonical style
+    Fmt {
+        /// Files or directories; defaults to `src/` and `tests/` of this project
+        paths: Vec<PathBuf>,
+        /// Report which files would change instead of rewriting them
+        #[arg(long)]
+        check: bool,
+    },
 }
 
 fn main() -> ExitCode {
@@ -42,10 +48,7 @@ fn main() -> ExitCode {
         Command::Run { file, args } => on_big_stack(move || run(&file, args)),
         Command::Test { file } => on_big_stack(move || test(file.as_deref())),
         Command::New { name } => new_project(&name),
-        Command::Fmt => {
-            eprintln!("`wzi fmt` arrives in phase 3 of v0.1 (see ROADMAP.md)");
-            ExitCode::from(2)
-        }
+        Command::Fmt { paths, check } => fmt(&paths, check),
     }
 }
 
@@ -211,6 +214,99 @@ fn test(file: Option<&Path>) -> ExitCode {
     } else {
         ExitCode::FAILURE
     }
+}
+
+/// Every `.wzi` file under `paths`, or under `src/` and `tests/` by default.
+fn wzi_files(paths: &[PathBuf]) -> Result<Vec<PathBuf>, String> {
+    let roots: Vec<PathBuf> = if paths.is_empty() {
+        [PathBuf::from("src"), PathBuf::from("tests")]
+            .into_iter()
+            .filter(|p| p.is_dir())
+            .collect()
+    } else {
+        paths.to_vec()
+    };
+    if roots.is_empty() {
+        return Err("no src/ or tests/ here — pass files or directories to format".into());
+    }
+    let mut out = Vec::new();
+    let mut stack = roots;
+    while let Some(path) = stack.pop() {
+        if path.is_dir() {
+            let entries = std::fs::read_dir(&path)
+                .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+            for entry in entries {
+                stack.push(entry.map_err(|e| e.to_string())?.path());
+            }
+        } else if path.extension().is_some_and(|e| e == "wzi") {
+            out.push(path);
+        }
+    }
+    out.sort();
+    Ok(out)
+}
+
+fn fmt(paths: &[PathBuf], check_only: bool) -> ExitCode {
+    let files = match wzi_files(paths) {
+        Ok(files) => files,
+        Err(message) => {
+            eprintln!("error: {message}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let mut changed = 0usize;
+    let mut failed = false;
+    for path in &files {
+        let source = match std::fs::read_to_string(path) {
+            Ok(source) => source,
+            Err(err) => {
+                eprintln!("error: cannot read {}: {err}", path.display());
+                failed = true;
+                continue;
+            }
+        };
+        match wizc::fmt::format(&source) {
+            Ok(formatted) if formatted == source => {}
+            Ok(formatted) => {
+                changed += 1;
+                if check_only {
+                    println!("{}", path.display());
+                } else if let Err(err) = std::fs::write(path, formatted) {
+                    eprintln!("error: cannot write {}: {err}", path.display());
+                    failed = true;
+                } else {
+                    println!("{}", path.display());
+                }
+            }
+            Err(diagnostics) => {
+                failed = true;
+                for diagnostic in &diagnostics {
+                    println!(
+                        "{}\n",
+                        wizc::diagnostics::render(diagnostic, &path.display().to_string(), &source)
+                    );
+                }
+            }
+        }
+    }
+    if failed {
+        return ExitCode::FAILURE;
+    }
+    if check_only && changed > 0 {
+        eprintln!(
+            "{changed} file{} would be reformatted",
+            if changed == 1 { "" } else { "s" }
+        );
+        return ExitCode::FAILURE;
+    }
+    if !check_only {
+        println!(
+            "formatted {changed} of {} file{}",
+            files.len(),
+            if files.len() == 1 { "" } else { "s" }
+        );
+    }
+    ExitCode::SUCCESS
 }
 
 fn new_project(name: &str) -> ExitCode {

@@ -153,10 +153,11 @@ system — [design/effects.md](../design/effects.md).)
 A signature may carry an effect clause:
 
 ```wzi
-fn read_config(path: String) -> Result<Config, fs.Error>
-    uses fs.read
-{ ... }
+fn read_config(path: String) -> Result<Config, fs.Error> uses fs.read { ... }
 ```
+
+`wzi fmt` keeps the clause on the signature line while it fits the 90-column limit, and
+moves it to its own indented line — with the opening brace below it — when it does not.
 
 The v0.1 grammar accepts `uses` clauses so the corpus and all documentation are written
 in final form, but v0.1 does **not** check them. Enforcement — machine-maintained

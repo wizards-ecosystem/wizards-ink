@@ -9,9 +9,9 @@ fn main() uses io {
     print("Hello {name}, that's {qty} items at {price:.2} each")
 
     // Format specs: width, alignment, zero-padding
-    print("{name:<10}|")           // left-aligned in 10 columns
-    print("{qty:5}|")              // right-aligned in 5 columns
-    print("{qty:03}|")             // 003
+    print("{name:<10}|") // left-aligned in 10 columns
+    print("{qty:5}|") // right-aligned in 5 columns
+    print("{qty:03}|") // 003
 
     // Literal braces
     print("set: {{1, 2, 3}}")
@@ -38,5 +38,5 @@ fn main() uses io {
     for i in 1..=3 {
         parts.push("item {i}")
     }
-    print(parts.join(" | "))       // item 1 | item 2 | item 3
+    print(parts.join(" | ")) // item 1 | item 2 | item 3
 }

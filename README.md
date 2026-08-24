@@ -22,9 +22,7 @@ fn distance(a: Point, b: Point) -> Float {
     sqrt(dx * dx + dy * dy)
 }
 
-fn load_names(path: String) -> Result<List<String>, fs.Error>
-    uses fs.read
-{
+fn load_names(path: String) -> Result<List<String>, fs.Error> uses fs.read {
     let text = try fs.read_text(path)
     Ok(text.lines())
 }
@@ -66,17 +64,19 @@ Wizzy is **pre-0.1** — but Wizzy programs run.
 
 - The v0.1 spec ([docs/spec/](docs/spec/)) and acceptance corpus
   ([examples/v0.1/](examples/v0.1/)) are complete.
-- Implementation phases 0–2 are done: a lossless mode-stack lexer, a resilient
+- Implementation phases 0–3 are done: a lossless mode-stack lexer, a resilient
   event-based parser (lossless syntax tree + arena AST), name resolution and type
   inference (generics, closures with escape analysis, UFCS, labeled arguments and
-  defaults, inout exclusivity, match exhaustiveness with witnesses), and a
+  defaults, inout exclusivity, match exhaustiveness with witnesses), a
   tree-walking interpreter with copy-on-write value semantics, insertion-ordered maps,
-  trapping Int arithmetic, and Wizzy-level stack traces. Programs may import
-  project-local modules and `std.fs` / `std.env` / `std.io`.
+  trapping Int arithmetic, and Wizzy-level stack traces, and `wzi fmt` — one canonical
+  style, no options. Programs may import project-local modules and `std.fs` /
+  `std.env` / `std.io`.
 - Tested gates: every `examples/v0.1/` program lexes, parses losslessly, checks clean,
-  runs against golden output, and passes its test blocks.
-- Next up: phase 3, `wzi fmt`. See [ROADMAP.md](ROADMAP.md) for the path from v0.1
-  through self-hosting.
+  runs against golden output, passes its test blocks, and is already in canonical
+  format; formatting is idempotent and never changes a program's syntax tree.
+- Next up: v0.2 — enforced effects, traits, the bytecode VM, structured concurrency.
+  See [ROADMAP.md](ROADMAP.md) for the path from v0.1 through self-hosting.
 
 ## Getting started
 
@@ -93,10 +93,12 @@ cargo run -p wzi -- run examples/v0.1/02-fizzbuzz.wzi
 cargo run -p wzi -- test examples/v0.1/13-tests.wzi
 cargo run -p wzi -- check examples/v0.1/07-errors.wzi --json
 cargo run -p wzi -- new my-project
+cargo run -p wzi -- fmt --check examples/v0.1
 ```
 
 Inside a project scaffolded by `wzi new`, a bare `wzi test` runs every test block under
-`src/` and `tests/`. `wzi fmt` exists as a command but reports that phase 3 delivers it.
+`src/` and `tests/`, and a bare `wzi fmt` formats every file under them. `wzi fmt` takes
+no style options — one canonical style, decided once.
 
 ## Documentation
 

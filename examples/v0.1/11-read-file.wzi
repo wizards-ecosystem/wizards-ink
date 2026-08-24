@@ -3,9 +3,7 @@
 import std.fs
 
 /// Loads a list of names, skipping blank lines.
-fn load_names(path: String) -> Result<List<String>, fs.Error>
-    uses fs.read
-{
+fn load_names(path: String) -> Result<List<String>, fs.Error> uses fs.read {
     let text = try fs.read_text(path)
     Ok(text.lines().filter(fn(line) { line.trim().len() > 0 }))
 }

@@ -1,0 +1,282 @@
+//! A Wadler/Lindig pretty-printing engine: the layout algebra `fmt` builds into.
+//!
+//! A `Group` renders flat when its contents fit the remaining width; a hard
+//! break anywhere inside forces every enclosing group to break, which is how a
+//! comment or a nested block propagates layout outward.
+
+pub const INDENT: usize = 4;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct DocId(u32);
+
+#[derive(Debug)]
+enum Node {
+    Text(String),
+    /// A space when flat, a newline when broken.
+    Line,
+    /// Nothing when flat, a newline when broken.
+    SoftLine,
+    HardLine,
+    /// An always-empty line, then a newline.
+    Blank,
+    /// Renders nothing, but forces every enclosing group to break.
+    BreakParent,
+    /// `(broken, flat)` — a trailing comma that appears only in broken layout.
+    IfBreak(&'static str, &'static str),
+    Concat(Vec<DocId>),
+    Indent(DocId),
+    Group(DocId),
+}
+
+#[derive(Default, Debug)]
+pub struct Arena {
+    nodes: Vec<Node>,
+    hard: Vec<bool>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Mode {
+    Flat,
+    Break,
+}
+
+impl Arena {
+    fn push(&mut self, node: Node, hard: bool) -> DocId {
+        self.nodes.push(node);
+        self.hard.push(hard);
+        DocId(self.nodes.len() as u32 - 1)
+    }
+
+    fn is_hard(&self, id: DocId) -> bool {
+        self.hard[id.0 as usize]
+    }
+
+    pub fn text(&mut self, text: impl Into<String>) -> DocId {
+        self.push(Node::Text(text.into()), false)
+    }
+
+    pub fn line(&mut self) -> DocId {
+        self.push(Node::Line, false)
+    }
+
+    pub fn softline(&mut self) -> DocId {
+        self.push(Node::SoftLine, false)
+    }
+
+    pub fn hardline(&mut self) -> DocId {
+        self.push(Node::HardLine, true)
+    }
+
+    pub fn blank(&mut self) -> DocId {
+        self.push(Node::Blank, true)
+    }
+
+    pub fn if_break(&mut self, broken: &'static str, flat: &'static str) -> DocId {
+        self.push(Node::IfBreak(broken, flat), false)
+    }
+
+    pub fn break_parent(&mut self) -> DocId {
+        self.push(Node::BreakParent, true)
+    }
+
+    pub fn nil(&mut self) -> DocId {
+        self.push(Node::Concat(Vec::new()), false)
+    }
+
+    pub fn concat(&mut self, parts: Vec<DocId>) -> DocId {
+        if parts.len() == 1 {
+            return parts[0];
+        }
+        let hard = parts.iter().any(|p| self.is_hard(*p));
+        self.push(Node::Concat(parts), hard)
+    }
+
+    pub fn indent(&mut self, inner: DocId) -> DocId {
+        let hard = self.is_hard(inner);
+        self.push(Node::Indent(inner), hard)
+    }
+
+    pub fn group(&mut self, inner: DocId) -> DocId {
+        let hard = self.is_hard(inner);
+        self.push(Node::Group(inner), hard)
+    }
+
+    pub fn render(&self, root: DocId, width: usize) -> String {
+        let mut out = String::new();
+        let mut col = 0usize;
+        let mut stack: Vec<(usize, Mode, DocId)> = vec![(0, Mode::Break, root)];
+        while let Some((ind, mode, id)) = stack.pop() {
+            match &self.nodes[id.0 as usize] {
+                Node::Text(text) => {
+                    out.push_str(text);
+                    col += text.chars().count();
+                }
+                Node::Line => {
+                    if mode == Mode::Flat {
+                        out.push(' ');
+                        col += 1;
+                    } else {
+                        newline(&mut out, ind, &mut col);
+                    }
+                }
+                Node::SoftLine => {
+                    if mode == Mode::Break {
+                        newline(&mut out, ind, &mut col);
+                    }
+                }
+                Node::HardLine => newline(&mut out, ind, &mut col),
+                Node::BreakParent => {}
+                Node::Blank => {
+                    trim_spaces(&mut out);
+                    out.push('\n');
+                    newline(&mut out, ind, &mut col);
+                }
+                Node::IfBreak(broken, flat) => {
+                    let text = if mode == Mode::Break { broken } else { flat };
+                    out.push_str(text);
+                    col += text.chars().count();
+                }
+                Node::Concat(ids) => {
+                    for id in ids.iter().rev() {
+                        stack.push((ind, mode, *id));
+                    }
+                }
+                Node::Indent(inner) => stack.push((ind + INDENT, mode, *inner)),
+                Node::Group(inner) => {
+                    let mode = if self.is_hard(id) {
+                        Mode::Break
+                    } else if self.fits(
+                        width as i64 - col as i64,
+                        (ind, Mode::Flat, *inner),
+                        &stack,
+                    ) {
+                        Mode::Flat
+                    } else {
+                        Mode::Break
+                    };
+                    stack.push((ind, mode, *inner));
+                }
+            }
+        }
+        trim_spaces(&mut out);
+        while out.ends_with('\n') {
+            out.pop();
+        }
+        out.push('\n');
+        out
+    }
+
+    /// Whether `start` — and everything after it up to the next real break —
+    /// fits in `remaining` columns.
+    fn fits(
+        &self,
+        mut remaining: i64,
+        start: (usize, Mode, DocId),
+        rest: &[(usize, Mode, DocId)],
+    ) -> bool {
+        let mut work = vec![start];
+        let mut rest_left = rest.len();
+        loop {
+            if remaining < 0 {
+                return false;
+            }
+            let (ind, mode, id) = match work.pop() {
+                Some(item) => item,
+                None => {
+                    if rest_left == 0 {
+                        return true;
+                    }
+                    rest_left -= 1;
+                    rest[rest_left]
+                }
+            };
+            match &self.nodes[id.0 as usize] {
+                Node::Text(text) => remaining -= text.chars().count() as i64,
+                Node::Line => {
+                    if mode == Mode::Break {
+                        return true;
+                    }
+                    remaining -= 1;
+                }
+                Node::SoftLine => {
+                    if mode == Mode::Break {
+                        return true;
+                    }
+                }
+                Node::HardLine | Node::Blank => return true,
+                Node::BreakParent => {}
+                Node::IfBreak(broken, flat) => {
+                    let text = if mode == Mode::Break { broken } else { flat };
+                    remaining -= text.chars().count() as i64;
+                }
+                Node::Concat(ids) => {
+                    for id in ids.iter().rev() {
+                        work.push((ind, mode, *id));
+                    }
+                }
+                Node::Indent(inner) => work.push((ind + INDENT, mode, *inner)),
+                Node::Group(inner) => {
+                    let mode = if self.is_hard(id) { Mode::Break } else { mode };
+                    work.push((ind, mode, *inner));
+                }
+            }
+        }
+    }
+}
+
+fn newline(out: &mut String, indent: usize, col: &mut usize) {
+    trim_spaces(out);
+    out.push('\n');
+    for _ in 0..indent {
+        out.push(' ');
+    }
+    *col = indent;
+}
+
+fn trim_spaces(out: &mut String) {
+    while out.ends_with(' ') {
+        out.pop();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn group_stays_flat_when_it_fits() {
+        let mut a = Arena::default();
+        let open = a.text("f(");
+        let sl = a.softline();
+        let arg = a.text("x");
+        let close = a.text(")");
+        let inner = a.concat(vec![sl, arg]);
+        let inner = a.indent(inner);
+        let sl2 = a.softline();
+        let body = a.concat(vec![open, inner, sl2, close]);
+        let doc = a.group(body);
+        assert_eq!(a.render(doc, 80), "f(x)\n");
+        assert_eq!(a.render(doc, 3), "f(\n    x\n)\n");
+    }
+
+    #[test]
+    fn a_hard_break_forces_every_enclosing_group() {
+        let mut a = Arena::default();
+        let x = a.text("x");
+        let hl = a.hardline();
+        let y = a.text("y");
+        let body = a.concat(vec![x, hl, y]);
+        let doc = a.group(body);
+        assert_eq!(a.render(doc, 1000), "x\ny\n");
+    }
+
+    #[test]
+    fn blank_emits_one_empty_line() {
+        let mut a = Arena::default();
+        let x = a.text("x");
+        let b = a.blank();
+        let y = a.text("y");
+        let doc = a.concat(vec![x, b, y]);
+        assert_eq!(a.render(doc, 80), "x\n\ny\n");
+    }
+}

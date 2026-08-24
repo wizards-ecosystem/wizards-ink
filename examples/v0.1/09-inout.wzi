@@ -22,12 +22,12 @@ fn add_bonus(score: inout Int, bonus: Int) {
 fn main() uses io {
     var scores = [42, 7, 99, 13, 58]
 
-    sort(&scores)                  // the & says: this call mutates scores
+    sort(&scores) // the & says: this call mutates scores
     print("sorted: {scores}")
 
     var total = 90
     add_bonus(&total, 10)
-    print("total: {total}")        // 100
+    print("total: {total}") // 100
 }
 
 test "sort works in place" {

@@ -1,6 +1,7 @@
 pub mod ast;
 pub mod check;
 pub mod diagnostics;
+pub mod fmt;
 pub mod interp;
 pub mod lower;
 pub mod project;

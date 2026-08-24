@@ -1,0 +1,1929 @@
+//! `wzi fmt` — one canonical style, no options.
+//!
+//! The formatter reads the lossless syntax tree and re-emits the program from
+//! scratch: every layout decision is the formatter's, so two programs with the
+//! same syntax always format identically. Comments and blank lines are the only
+//! things carried across from the original text, taken from the raw token
+//! stream as each significant token is emitted.
+//!
+//! Trailing comments get exactly one space and are never column-aligned:
+//! alignment makes an edit to one line rewrite its neighbours, and this
+//! toolchain rewrites `uses` clauses mechanically (docs/design/effects.md), so
+//! comment churn would land in every effect diff.
+
+mod doc;
+
+use doc::{Arena, DocId};
+
+use crate::diagnostics::Diagnostic;
+use crate::syntax::kind::NodeKind as K;
+use crate::syntax::lexer::{self, Lexed};
+use crate::syntax::parser;
+use crate::syntax::token::TokenKind as T;
+use crate::syntax::tree::{Child, NodeId, SyntaxTree, is_trivia};
+
+/// The one column limit. Not configurable — see docs/design/tooling.md.
+pub const MAX_WIDTH: usize = 90;
+
+/// A width nothing reaches — used to render string-hole expressions flat.
+const FLAT_WIDTH: usize = 1 << 24;
+
+/// Formats a source file. Refuses on lexical or syntax errors: a formatter that
+/// guesses at broken input rewrites programs nobody wrote.
+pub fn format(source: &str) -> Result<String, Vec<Diagnostic>> {
+    let lexed = lexer::lex(source);
+    let parsed = parser::parse(source, &lexed);
+    let mut diagnostics = lexed.diagnostics.clone();
+    diagnostics.extend(parsed.diagnostics.iter().cloned());
+    if !diagnostics.is_empty() {
+        diagnostics.sort_by_key(|d| (d.span.start, d.span.end));
+        return Err(diagnostics);
+    }
+    let mut builder = Builder {
+        source,
+        lexed: &lexed,
+        tree: &parsed.tree,
+        arena: Arena::default(),
+        cursor: 0,
+        emitted_any: false,
+    };
+    let root = builder.module();
+    Ok(builder.arena.render(root, MAX_WIDTH))
+}
+
+enum Kid {
+    Tok(usize),
+    Node(NodeId),
+}
+
+struct Comment {
+    text: String,
+    own_line: bool,
+    blank_before: bool,
+}
+
+struct Gap {
+    comments: Vec<Comment>,
+    /// Newlines between the last comment (or the previous token) and the target.
+    newlines: usize,
+}
+
+struct Piece {
+    doc: DocId,
+    blank_before: bool,
+}
+
+struct Builder<'a> {
+    source: &'a str,
+    lexed: &'a Lexed,
+    tree: &'a SyntaxTree,
+    arena: Arena,
+    cursor: usize,
+    emitted_any: bool,
+}
+
+impl<'a> Builder<'a> {
+    // ---- raw token plumbing ----
+
+    fn kind(&self, index: usize) -> T {
+        self.lexed.tokens[index].kind
+    }
+
+    fn token_text(&self, index: usize) -> &'a str {
+        self.lexed.tokens[index].span.text(self.source)
+    }
+
+    /// Significant children in source order — trivia and newlines are dropped,
+    /// because layout is regenerated rather than copied.
+    fn kids(&self, node: NodeId) -> Vec<Kid> {
+        self.tree
+            .node(node)
+            .children
+            .iter()
+            .filter_map(|child| match child {
+                Child::Token(t) => {
+                    let kind = self.kind(*t as usize);
+                    (!is_trivia(kind) && kind != T::Newline && kind != T::Eof)
+                        .then_some(Kid::Tok(*t as usize))
+                }
+                Child::Node(n) => Some(Kid::Node(*n)),
+            })
+            .collect()
+    }
+
+    fn first_tok(&self, node: NodeId) -> Option<usize> {
+        for child in &self.tree.node(node).children {
+            match child {
+                Child::Token(t) => {
+                    let kind = self.kind(*t as usize);
+                    if !is_trivia(kind) && kind != T::Newline && kind != T::Eof {
+                        return Some(*t as usize);
+                    }
+                }
+                Child::Node(n) => {
+                    if let Some(found) = self.first_tok(*n) {
+                        return Some(found);
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    /// Consumes raw tokens up to `target`, collecting the comments and blank
+    /// lines between them.
+    fn gap(&mut self, target: usize) -> Gap {
+        let mut comments = Vec::new();
+        let mut newlines = 0usize;
+        while self.cursor < target {
+            let index = self.cursor;
+            self.cursor += 1;
+            match self.kind(index) {
+                T::Newline => newlines += 1,
+                T::Comment | T::DocComment => {
+                    comments.push(Comment {
+                        text: self.token_text(index).trim_end().to_string(),
+                        own_line: newlines > 0 || !self.emitted_any,
+                        blank_before: newlines >= 2,
+                    });
+                    newlines = 0;
+                }
+                _ => {}
+            }
+        }
+        Gap { comments, newlines }
+    }
+
+    /// Emits one token, preceded by whatever comments sit in front of it.
+    fn tok(&mut self, index: usize) -> DocId {
+        let leading = self.gap_doc(index);
+        self.cursor = index + 1;
+        self.emitted_any = true;
+        let text = self.token_text(index).to_string();
+        let doc = self.arena.text(text);
+        self.arena.concat(vec![leading, doc])
+    }
+
+    /// Consumes a token without emitting its text (canonical separators are
+    /// re-emitted by the caller), keeping any comments in front of it.
+    fn skip(&mut self, index: usize) -> DocId {
+        let leading = self.gap_doc(index);
+        self.cursor = index + 1;
+        self.emitted_any = true;
+        leading
+    }
+
+    /// Fallback rendering for comments that land in the middle of a construct
+    /// rather than between elements of a sequence.
+    fn gap_doc(&mut self, target: usize) -> DocId {
+        let gap = self.gap(target);
+        if gap.comments.is_empty() {
+            return self.arena.nil();
+        }
+        let mut parts = Vec::new();
+        for comment in gap.comments {
+            if comment.own_line {
+                if comment.blank_before {
+                    let blank = self.arena.blank();
+                    parts.push(blank);
+                }
+                let text = self.arena.text(comment.text);
+                let nl = self.arena.hardline();
+                parts.push(text);
+                parts.push(nl);
+            } else {
+                let text = self.arena.text(format!(" {}", comment.text));
+                let nl = self.arena.hardline();
+                parts.push(text);
+                parts.push(nl);
+            }
+        }
+        self.arena.concat(parts)
+    }
+
+    /// Own-line comments in front of `target`, as sequence pieces.
+    fn leading_pieces(&mut self, target: usize, pieces: &mut Vec<Piece>) -> usize {
+        let gap = self.gap(target);
+        for comment in gap.comments {
+            let doc = if comment.own_line {
+                self.arena.text(comment.text)
+            } else {
+                // A same-line comment nobody claimed: keep it, on its own line.
+                self.arena.text(comment.text)
+            };
+            pieces.push(Piece {
+                doc,
+                blank_before: comment.blank_before,
+            });
+        }
+        gap.newlines
+    }
+
+    /// A comment on the same line as what was just emitted.
+    fn trailing_comment(&mut self) -> DocId {
+        let mut index = self.cursor;
+        loop {
+            match self.lexed.tokens.get(index).map(|t| t.kind) {
+                Some(T::Whitespace) => index += 1,
+                Some(T::Comment) | Some(T::DocComment) => {
+                    let text = self.token_text(index).trim_end().to_string();
+                    self.cursor = index + 1;
+                    let text = self.arena.text(format!(" {text}"));
+                    let brk = self.arena.break_parent();
+                    return self.arena.concat(vec![text, brk]);
+                }
+                _ => return self.arena.nil(),
+            }
+        }
+    }
+
+    fn join_pieces(&mut self, pieces: Vec<Piece>) -> DocId {
+        let mut parts = Vec::new();
+        for (i, piece) in pieces.into_iter().enumerate() {
+            if i > 0 {
+                let sep = if piece.blank_before {
+                    self.arena.blank()
+                } else {
+                    self.arena.hardline()
+                };
+                parts.push(sep);
+            }
+            parts.push(piece.doc);
+        }
+        self.arena.concat(parts)
+    }
+
+    /// One newline-separated sequence: statements, items, fields, arms.
+    /// `tail_flag` marks the final element as a block's value-producing tail.
+    fn sequence(
+        &mut self,
+        elements: &[NodeId],
+        emit: fn(&mut Self, NodeId, bool) -> DocId,
+        blank_between: bool,
+        tail_flag: bool,
+    ) -> Vec<Piece> {
+        let mut pieces: Vec<Piece> = Vec::new();
+        let mut prev_element: Option<K> = None;
+        let last = elements.len().saturating_sub(1);
+        for (index, &element) in elements.iter().enumerate() {
+            let Some(first) = self.first_tok(element) else {
+                continue;
+            };
+            // Consecutive imports read as one block, so they are not separated.
+            let separate = blank_between
+                && !(prev_element == Some(K::ImportItem)
+                    && self.tree.kind(element) == K::ImportItem);
+            let before = pieces.len();
+            let newlines = self.leading_pieces(first, &mut pieces);
+            let commented = pieces.len() > before;
+            if separate && prev_element.is_some() && commented {
+                pieces[before].blank_before = true;
+            }
+            let doc = emit(self, element, tail_flag && index == last);
+            let trailing = self.trailing_comment();
+            let doc = self.arena.concat(vec![doc, trailing]);
+            let blank = !pieces.is_empty()
+                && (newlines >= 2 || (separate && prev_element.is_some() && !commented));
+            pieces.push(Piece {
+                doc,
+                blank_before: blank,
+            });
+            prev_element = Some(self.tree.kind(element));
+        }
+        pieces
+    }
+
+    // ---- module and items ----
+
+    fn module(&mut self) -> DocId {
+        let root = self.tree.root;
+        let items: Vec<NodeId> = self.tree.child_nodes(root).collect();
+        let mut pieces = self.sequence(&items, Self::item, true, false);
+        let end = self.lexed.tokens.len();
+        self.leading_pieces(end, &mut pieces);
+        self.join_pieces(pieces)
+    }
+
+    fn item(&mut self, node: NodeId, _tail: bool) -> DocId {
+        match self.tree.kind(node) {
+            K::ImportItem => self.dotted_path(node),
+            K::StructItem => self.struct_item(node),
+            K::EnumItem => self.enum_item(node),
+            K::FnItem => self.fn_item(node),
+            K::ConstItem => self.const_item(node),
+            K::TestItem => self.test_item(node),
+            _ => self.verbatim(node),
+        }
+    }
+
+    /// `import std.fs` and effect paths: keywords spaced, dots flush.
+    fn dotted_path(&mut self, node: NodeId) -> DocId {
+        let mut parts = Vec::new();
+        let mut first = true;
+        for kid in self.kids(node) {
+            let Kid::Tok(index) = kid else { continue };
+            let kind = self.kind(index);
+            let doc = self.tok(index);
+            if !first && !matches!(kind, T::Dot) && !matches!(self.kind(index - 1), T::Dot) {
+                let space = self.arena.text(" ");
+                parts.push(space);
+            }
+            parts.push(doc);
+            first = false;
+        }
+        self.arena.concat(parts)
+    }
+
+    fn struct_item(&mut self, node: NodeId) -> DocId {
+        let mut head = Vec::new();
+        let mut fields = Vec::new();
+        let mut open = None;
+        let mut close = None;
+        for kid in self.kids(node) {
+            match kid {
+                Kid::Tok(index) => match self.kind(index) {
+                    T::LBrace => open = Some(index),
+                    T::RBrace => close = Some(index),
+                    T::Comma => {
+                        let doc = self.skip(index);
+                        head.push(doc);
+                    }
+                    T::Pub | T::Struct => {
+                        let doc = self.tok(index);
+                        head.push(doc);
+                        let space = self.arena.text(" ");
+                        head.push(space);
+                    }
+                    _ => {
+                        let doc = self.tok(index);
+                        head.push(doc);
+                    }
+                },
+                Kid::Node(n) if self.tree.kind(n) == K::FieldDef => fields.push(n),
+                Kid::Node(n) => {
+                    let doc = self.generic_params(n);
+                    head.push(doc);
+                }
+            }
+        }
+        let head = self.arena.concat(head);
+        self.braced_block(head, open, close, &fields, Self::field_def)
+    }
+
+    fn field_def(&mut self, node: NodeId, _tail: bool) -> DocId {
+        let mut parts = Vec::new();
+        for kid in self.kids(node) {
+            match kid {
+                Kid::Tok(index) => {
+                    let is_colon = self.kind(index) == T::Colon;
+                    let doc = self.tok(index);
+                    parts.push(doc);
+                    if is_colon {
+                        let space = self.arena.text(" ");
+                        parts.push(space);
+                    }
+                }
+                Kid::Node(n) => {
+                    let doc = self.type_ref(n);
+                    parts.push(doc);
+                }
+            }
+        }
+        self.arena.concat(parts)
+    }
+
+    fn enum_item(&mut self, node: NodeId) -> DocId {
+        let mut head = Vec::new();
+        let mut variants = Vec::new();
+        let mut open = None;
+        let mut close = None;
+        for kid in self.kids(node) {
+            match kid {
+                Kid::Tok(index) => match self.kind(index) {
+                    T::LBrace => open = Some(index),
+                    T::RBrace => close = Some(index),
+                    T::Comma => {
+                        let doc = self.skip(index);
+                        head.push(doc);
+                    }
+                    T::Pub | T::Enum => {
+                        let doc = self.tok(index);
+                        head.push(doc);
+                        let space = self.arena.text(" ");
+                        head.push(space);
+                    }
+                    _ => {
+                        let doc = self.tok(index);
+                        head.push(doc);
+                    }
+                },
+                Kid::Node(n) if self.tree.kind(n) == K::VariantDef => variants.push(n),
+                Kid::Node(n) => {
+                    let doc = self.generic_params(n);
+                    head.push(doc);
+                }
+            }
+        }
+        let head = self.arena.concat(head);
+        self.braced_block(head, open, close, &variants, Self::variant_def)
+    }
+
+    fn variant_def(&mut self, node: NodeId, _tail: bool) -> DocId {
+        let kids = self.kids(node);
+        let mut parts = Vec::new();
+        let mut payload: Vec<NodeId> = Vec::new();
+        let mut open = None;
+        let mut close = None;
+        for kid in kids {
+            match kid {
+                Kid::Tok(index) => match self.kind(index) {
+                    T::LParen => open = Some(index),
+                    T::RParen => close = Some(index),
+                    T::Comma => {
+                        let doc = self.skip(index);
+                        parts.push(doc);
+                    }
+                    _ => {
+                        let doc = self.tok(index);
+                        parts.push(doc);
+                    }
+                },
+                Kid::Node(n) => payload.push(n),
+            }
+        }
+        let name = self.arena.concat(parts);
+        if open.is_none() {
+            return name;
+        }
+        let list = self.comma_list(Delims::parens(open, close), &payload, Self::type_ref);
+        self.arena.concat(vec![name, list])
+    }
+
+    fn fn_item(&mut self, node: NodeId) -> DocId {
+        let mut sig = Vec::new();
+        let mut uses = None;
+        let mut body = None;
+        let mut after_fn = false;
+        for kid in self.kids(node) {
+            match kid {
+                Kid::Tok(index) => match self.kind(index) {
+                    T::Pub => {
+                        let doc = self.tok(index);
+                        sig.push(doc);
+                        let space = self.arena.text(" ");
+                        sig.push(space);
+                    }
+                    T::Fn => {
+                        let doc = self.tok(index);
+                        sig.push(doc);
+                        let space = self.arena.text(" ");
+                        sig.push(space);
+                        after_fn = true;
+                    }
+                    T::Arrow => {
+                        let space = self.arena.text(" ");
+                        sig.push(space);
+                        let doc = self.tok(index);
+                        sig.push(doc);
+                        let space = self.arena.text(" ");
+                        sig.push(space);
+                    }
+                    _ => {
+                        let doc = self.tok(index);
+                        sig.push(doc);
+                    }
+                },
+                Kid::Node(n) => match self.tree.kind(n) {
+                    K::GenericParamList => {
+                        let doc = self.generic_params(n);
+                        sig.push(doc);
+                    }
+                    K::ParamList => {
+                        let doc = self.param_list(n);
+                        sig.push(doc);
+                    }
+                    K::UsesClause => uses = Some(n),
+                    K::Block => body = Some(n),
+                    _ if after_fn => {
+                        let doc = self.type_ref(n);
+                        sig.push(doc);
+                    }
+                    _ => {
+                        let doc = self.verbatim(n);
+                        sig.push(doc);
+                    }
+                },
+            }
+        }
+        let sig = self.arena.concat(sig);
+        let head = match uses {
+            Some(clause) => {
+                let uses_doc = self.uses_clause(clause);
+                let line = self.arena.line();
+                let inner = self.arena.concat(vec![line, uses_doc]);
+                let inner = self.arena.indent(inner);
+                let tail = self.arena.line();
+                let group = self.arena.concat(vec![sig, inner, tail]);
+                self.arena.group(group)
+            }
+            None => {
+                let space = self.arena.text(" ");
+                self.arena.concat(vec![sig, space])
+            }
+        };
+        let block = match body {
+            Some(block) => self.block(block, false, true),
+            None => self.arena.nil(),
+        };
+        self.arena.concat(vec![head, block])
+    }
+
+    fn uses_clause(&mut self, node: NodeId) -> DocId {
+        let mut parts = Vec::new();
+        let mut first_path = true;
+        for kid in self.kids(node) {
+            match kid {
+                Kid::Tok(index) => match self.kind(index) {
+                    T::Uses => {
+                        let doc = self.tok(index);
+                        parts.push(doc);
+                    }
+                    T::Comma => {
+                        let doc = self.skip(index);
+                        parts.push(doc);
+                        let comma = self.arena.text(",");
+                        parts.push(comma);
+                    }
+                    _ => {
+                        let doc = self.tok(index);
+                        parts.push(doc);
+                    }
+                },
+                Kid::Node(n) => {
+                    let space = self.arena.text(" ");
+                    parts.push(space);
+                    let doc = self.dotted_path(n);
+                    parts.push(doc);
+                    first_path = false;
+                }
+            }
+        }
+        let _ = first_path;
+        self.arena.concat(parts)
+    }
+
+    fn const_item(&mut self, node: NodeId) -> DocId {
+        let mut parts = Vec::new();
+        let mut seen_eq = false;
+        for kid in self.kids(node) {
+            match kid {
+                Kid::Tok(index) => match self.kind(index) {
+                    T::Pub | T::Let => {
+                        let doc = self.tok(index);
+                        parts.push(doc);
+                        let space = self.arena.text(" ");
+                        parts.push(space);
+                    }
+                    T::Colon => {
+                        let doc = self.tok(index);
+                        parts.push(doc);
+                        let space = self.arena.text(" ");
+                        parts.push(space);
+                    }
+                    T::Eq => {
+                        let space = self.arena.text(" ");
+                        parts.push(space);
+                        let doc = self.tok(index);
+                        parts.push(doc);
+                        seen_eq = true;
+                    }
+                    _ => {
+                        let doc = self.tok(index);
+                        parts.push(doc);
+                    }
+                },
+                Kid::Node(n) => {
+                    if seen_eq {
+                        let value = self.expr(n, false);
+                        let line = self.arena.line();
+                        let inner = self.arena.concat(vec![line, value]);
+                        let inner = self.arena.indent(inner);
+                        let doc = self.arena.group(inner);
+                        parts.push(doc);
+                    } else {
+                        let doc = self.type_ref(n);
+                        parts.push(doc);
+                    }
+                }
+            }
+        }
+        self.arena.concat(parts)
+    }
+
+    fn test_item(&mut self, node: NodeId) -> DocId {
+        let mut parts = Vec::new();
+        for kid in self.kids(node) {
+            match kid {
+                Kid::Tok(index) => {
+                    let doc = self.tok(index);
+                    parts.push(doc);
+                    let space = self.arena.text(" ");
+                    parts.push(space);
+                }
+                Kid::Node(n) => match self.tree.kind(n) {
+                    K::Block => {
+                        let doc = self.block(n, false, false);
+                        parts.push(doc);
+                    }
+                    _ => {
+                        let doc = self.expr(n, false);
+                        parts.push(doc);
+                        let space = self.arena.text(" ");
+                        parts.push(space);
+                    }
+                },
+            }
+        }
+        self.arena.concat(parts)
+    }
+
+    fn generic_params(&mut self, node: NodeId) -> DocId {
+        let mut parts = Vec::new();
+        for kid in self.kids(node) {
+            let Kid::Tok(index) = kid else { continue };
+            match self.kind(index) {
+                T::Comma => {
+                    let doc = self.skip(index);
+                    parts.push(doc);
+                    let comma = self.arena.text(", ");
+                    parts.push(comma);
+                }
+                _ => {
+                    let doc = self.tok(index);
+                    parts.push(doc);
+                }
+            }
+        }
+        self.arena.concat(parts)
+    }
+
+    // ---- blocks and statements ----
+
+    /// `head` + `{ ... }` where the braced part holds a newline-separated
+    /// sequence (struct fields, enum variants).
+    fn braced_block(
+        &mut self,
+        head: DocId,
+        open: Option<usize>,
+        close: Option<usize>,
+        elements: &[NodeId],
+        emit: fn(&mut Self, NodeId, bool) -> DocId,
+    ) -> DocId {
+        let Some(open) = open else {
+            return head;
+        };
+        let open_doc = self.tok(open);
+        let space = self.arena.text(" ");
+        let mut pieces = self.sequence(elements, emit, false, false);
+        if let Some(close) = close {
+            self.leading_pieces(close, &mut pieces);
+        }
+        if pieces.is_empty() {
+            let close_doc = match close {
+                Some(close) => self.tok(close),
+                None => self.arena.nil(),
+            };
+            return self.arena.concat(vec![head, space, open_doc, close_doc]);
+        }
+        let body = self.join_pieces(pieces);
+        let nl = self.arena.hardline();
+        let body = self.arena.concat(vec![nl, body]);
+        let body = self.arena.indent(body);
+        let nl = self.arena.hardline();
+        let close_doc = match close {
+            Some(close) => self.tok(close),
+            None => self.arena.nil(),
+        };
+        self.arena
+            .concat(vec![head, space, open_doc, body, nl, close_doc])
+    }
+
+    /// A block. `inline_allowed` permits `{ expr }` on one line when the block
+    /// holds exactly one expression statement and it fits; `value_tail` marks
+    /// blocks whose final expression is their value, so an `if` there is an
+    /// expression rather than a statement.
+    fn block(&mut self, node: NodeId, inline_allowed: bool, value_tail: bool) -> DocId {
+        let kids = self.kids(node);
+        let mut open = None;
+        let mut close = None;
+        let mut stmts = Vec::new();
+        for kid in kids {
+            match kid {
+                Kid::Tok(index) => match self.kind(index) {
+                    T::LBrace => open = Some(index),
+                    T::RBrace => close = Some(index),
+                    _ => {}
+                },
+                Kid::Node(n) => stmts.push(n),
+            }
+        }
+        let open_doc = match open {
+            Some(open) => self.tok(open),
+            None => self.arena.nil(),
+        };
+        let inline = inline_allowed
+            && stmts.len() == 1
+            && self.tree.kind(stmts[0]) == K::ExprStmt
+            && !self.stmt_is_control(stmts[0]);
+        let mut pieces = self.sequence(&stmts, Self::stmt, false, value_tail);
+        if let Some(close) = close {
+            self.leading_pieces(close, &mut pieces);
+        }
+        let close_doc = match close {
+            Some(close) => self.tok(close),
+            None => self.arena.nil(),
+        };
+        if pieces.is_empty() {
+            return self.arena.concat(vec![open_doc, close_doc]);
+        }
+        let body = self.join_pieces(pieces);
+        if inline {
+            let open_line = self.arena.line();
+            let inner = self.arena.concat(vec![open_line, body]);
+            let inner = self.arena.indent(inner);
+            let close_line = self.arena.line();
+            let all = self
+                .arena
+                .concat(vec![open_doc, inner, close_line, close_doc]);
+            return self.arena.group(all);
+        }
+        let nl = self.arena.hardline();
+        let inner = self.arena.concat(vec![nl, body]);
+        let inner = self.arena.indent(inner);
+        let nl = self.arena.hardline();
+        self.arena.concat(vec![open_doc, inner, nl, close_doc])
+    }
+
+    /// Whether a statement is a control-flow form that always takes its own lines.
+    fn stmt_is_control(&self, node: NodeId) -> bool {
+        let Some(Kid::Node(inner)) = self.kids(node).into_iter().next() else {
+            return false;
+        };
+        matches!(
+            self.tree.kind(inner),
+            K::MatchExpr | K::Block | K::ForStmt | K::IfExpr
+        )
+    }
+
+    fn stmt(&mut self, node: NodeId, tail: bool) -> DocId {
+        match self.tree.kind(node) {
+            K::LetStmt => self.let_stmt(node),
+            K::AssignStmt => self.assign_stmt(node),
+            K::ForStmt => self.for_stmt(node),
+            K::ReturnStmt => self.keyword_stmt(node),
+            K::AssertStmt => self.assert_stmt(node),
+            K::BreakStmt | K::ContinueStmt => self.keyword_stmt(node),
+            K::ExprStmt => {
+                let kids = self.kids(node);
+                match kids.into_iter().next() {
+                    Some(Kid::Node(inner)) => self.expr(inner, !tail),
+                    _ => self.verbatim(node),
+                }
+            }
+            _ => self.verbatim(node),
+        }
+    }
+
+    fn let_stmt(&mut self, node: NodeId) -> DocId {
+        let mut parts = Vec::new();
+        let mut seen_eq = false;
+        for kid in self.kids(node) {
+            match kid {
+                Kid::Tok(index) => match self.kind(index) {
+                    T::Let | T::Var => {
+                        let doc = self.tok(index);
+                        parts.push(doc);
+                        let space = self.arena.text(" ");
+                        parts.push(space);
+                    }
+                    T::Colon => {
+                        let doc = self.tok(index);
+                        parts.push(doc);
+                        let space = self.arena.text(" ");
+                        parts.push(space);
+                    }
+                    T::Eq => {
+                        let space = self.arena.text(" ");
+                        parts.push(space);
+                        let doc = self.tok(index);
+                        parts.push(doc);
+                        seen_eq = true;
+                    }
+                    _ => {
+                        let doc = self.tok(index);
+                        parts.push(doc);
+                    }
+                },
+                Kid::Node(n) => {
+                    let doc = if seen_eq {
+                        self.assigned_value(n)
+                    } else if is_type(self.tree.kind(n)) {
+                        self.type_ref(n)
+                    } else {
+                        self.pattern(n)
+                    };
+                    parts.push(doc);
+                }
+            }
+        }
+        self.arena.concat(parts)
+    }
+
+    /// The right-hand side of `=`: stays on the line if it fits, otherwise
+    /// starts an indented continuation.
+    fn assigned_value(&mut self, node: NodeId) -> DocId {
+        let value = self.expr(node, false);
+        if matches!(
+            self.tree.kind(node),
+            K::MatchExpr | K::IfExpr | K::ListExpr | K::MapExpr | K::CallExpr | K::Block
+        ) {
+            let space = self.arena.text(" ");
+            return self.arena.concat(vec![space, value]);
+        }
+        let line = self.arena.line();
+        let inner = self.arena.concat(vec![line, value]);
+        let inner = self.arena.indent(inner);
+        self.arena.group(inner)
+    }
+
+    fn assign_stmt(&mut self, node: NodeId) -> DocId {
+        let mut parts = Vec::new();
+        let mut seen_op = false;
+        for kid in self.kids(node) {
+            match kid {
+                Kid::Tok(index) => {
+                    let space = self.arena.text(" ");
+                    parts.push(space);
+                    let doc = self.tok(index);
+                    parts.push(doc);
+                    seen_op = true;
+                }
+                Kid::Node(n) => {
+                    let doc = if seen_op {
+                        self.assigned_value(n)
+                    } else {
+                        self.expr(n, false)
+                    };
+                    parts.push(doc);
+                }
+            }
+        }
+        self.arena.concat(parts)
+    }
+
+    fn for_stmt(&mut self, node: NodeId) -> DocId {
+        let mut parts = Vec::new();
+        let mut body: Option<NodeId> = None;
+        let kids = self.kids(node);
+        let last_block = kids
+            .iter()
+            .rposition(|kid| matches!(kid, Kid::Node(n) if self.tree.kind(*n) == K::Block));
+        for (i, kid) in kids.into_iter().enumerate() {
+            match kid {
+                Kid::Tok(index) => match self.kind(index) {
+                    T::For => {
+                        let doc = self.tok(index);
+                        parts.push(doc);
+                    }
+                    T::In => {
+                        let space = self.arena.text(" ");
+                        parts.push(space);
+                        let doc = self.tok(index);
+                        parts.push(doc);
+                    }
+                    _ => {
+                        let doc = self.tok(index);
+                        parts.push(doc);
+                    }
+                },
+                Kid::Node(n) => {
+                    if Some(i) == last_block {
+                        body = Some(n);
+                        continue;
+                    }
+                    let space = self.arena.text(" ");
+                    parts.push(space);
+                    let doc = if is_pattern(self.tree.kind(n)) {
+                        self.pattern(n)
+                    } else {
+                        self.expr(n, false)
+                    };
+                    parts.push(doc);
+                }
+            }
+        }
+        if let Some(body) = body {
+            let space = self.arena.text(" ");
+            parts.push(space);
+            let doc = self.block(body, false, false);
+            parts.push(doc);
+        }
+        self.arena.concat(parts)
+    }
+
+    fn keyword_stmt(&mut self, node: NodeId) -> DocId {
+        let mut parts = Vec::new();
+        for kid in self.kids(node) {
+            match kid {
+                Kid::Tok(index) => {
+                    let doc = self.tok(index);
+                    parts.push(doc);
+                }
+                Kid::Node(n) => {
+                    let space = self.arena.text(" ");
+                    parts.push(space);
+                    let doc = self.expr(n, false);
+                    parts.push(doc);
+                }
+            }
+        }
+        self.arena.concat(parts)
+    }
+
+    fn assert_stmt(&mut self, node: NodeId) -> DocId {
+        let mut parts = Vec::new();
+        for kid in self.kids(node) {
+            match kid {
+                Kid::Tok(index) => match self.kind(index) {
+                    T::Comma => {
+                        let doc = self.skip(index);
+                        parts.push(doc);
+                        let comma = self.arena.text(",");
+                        parts.push(comma);
+                    }
+                    _ => {
+                        let doc = self.tok(index);
+                        parts.push(doc);
+                    }
+                },
+                Kid::Node(n) => {
+                    let space = self.arena.text(" ");
+                    parts.push(space);
+                    let doc = self.expr(n, false);
+                    parts.push(doc);
+                }
+            }
+        }
+        self.arena.concat(parts)
+    }
+
+    // ---- expressions ----
+
+    fn expr(&mut self, node: NodeId, stmt_pos: bool) -> DocId {
+        match self.tree.kind(node) {
+            K::NameExpr | K::LiteralExpr => self.tokens_flush(node),
+            K::StringExpr => self.string_expr(node),
+            K::ParenExpr => self.paren_expr(node),
+            K::TupleExpr => self.tuple_expr(node),
+            K::ListExpr => self.list_expr(node),
+            K::MapExpr => self.map_expr(node),
+            K::UnaryExpr => self.unary_expr(node),
+            K::RefExpr => self.unary_expr(node),
+            K::BinaryExpr => self.binary_expr(node),
+            K::RangeExpr => self.range_expr(node),
+            K::TryExpr => self.try_expr(node),
+            K::FieldExpr | K::CallExpr | K::IndexExpr => self.postfix_chain(node),
+            K::IfExpr => self.if_expr(node, stmt_pos),
+            K::MatchExpr => self.match_expr(node),
+            K::ClosureExpr => self.closure_expr(node),
+            K::Block => self.block(node, false, true),
+            _ => self.verbatim(node),
+        }
+    }
+
+    /// Tokens with no spacing between them — names, literals, dotted paths.
+    fn tokens_flush(&mut self, node: NodeId) -> DocId {
+        let mut parts = Vec::new();
+        for kid in self.kids(node) {
+            match kid {
+                Kid::Tok(index) => {
+                    let doc = self.tok(index);
+                    parts.push(doc);
+                }
+                Kid::Node(n) => {
+                    let doc = self.verbatim(n);
+                    parts.push(doc);
+                }
+            }
+        }
+        self.arena.concat(parts)
+    }
+
+    fn paren_expr(&mut self, node: NodeId) -> DocId {
+        let mut parts = Vec::new();
+        for kid in self.kids(node) {
+            match kid {
+                Kid::Tok(index) => {
+                    let doc = self.tok(index);
+                    parts.push(doc);
+                }
+                Kid::Node(n) => {
+                    let doc = self.expr(n, false);
+                    parts.push(doc);
+                }
+            }
+        }
+        self.arena.concat(parts)
+    }
+
+    fn tuple_expr(&mut self, node: NodeId) -> DocId {
+        let (open, close, elements) = self.split_delimited(node);
+        let single = elements.len() == 1;
+        self.comma_list(
+            Delims::parens(open, close).keeping_comma(single),
+            &elements,
+            Self::expr_value,
+        )
+    }
+
+    fn list_expr(&mut self, node: NodeId) -> DocId {
+        let (open, close, elements) = self.split_delimited(node);
+        self.comma_list(Delims::brackets(open, close), &elements, Self::expr_value)
+    }
+
+    fn map_expr(&mut self, node: NodeId) -> DocId {
+        let (open, close, elements) = self.split_delimited(node);
+        if elements.is_empty() {
+            // The empty map literal is `[:]`; its colon is a plain token child.
+            let mut parts = Vec::new();
+            if let Some(open) = open {
+                let doc = self.tok(open);
+                parts.push(doc);
+            }
+            let colon = self.arena.text(":");
+            parts.push(colon);
+            if let Some(close) = close {
+                let doc = self.tok(close);
+                parts.push(doc);
+            }
+            return self.arena.concat(parts);
+        }
+        self.comma_list(Delims::brackets(open, close), &elements, Self::map_entry)
+    }
+
+    fn map_entry(&mut self, node: NodeId) -> DocId {
+        let mut parts = Vec::new();
+        for kid in self.kids(node) {
+            match kid {
+                Kid::Tok(index) => {
+                    let doc = self.tok(index);
+                    parts.push(doc);
+                    let space = self.arena.text(" ");
+                    parts.push(space);
+                }
+                Kid::Node(n) => {
+                    let doc = self.expr(n, false);
+                    parts.push(doc);
+                }
+            }
+        }
+        self.arena.concat(parts)
+    }
+
+    fn expr_value(&mut self, node: NodeId) -> DocId {
+        self.expr(node, false)
+    }
+
+    fn unary_expr(&mut self, node: NodeId) -> DocId {
+        let mut parts = Vec::new();
+        for kid in self.kids(node) {
+            match kid {
+                Kid::Tok(index) => {
+                    let doc = self.tok(index);
+                    parts.push(doc);
+                }
+                Kid::Node(n) => {
+                    let doc = self.expr(n, false);
+                    parts.push(doc);
+                }
+            }
+        }
+        self.arena.concat(parts)
+    }
+
+    fn binary_expr(&mut self, node: NodeId) -> DocId {
+        let kids = self.kids(node);
+        let mut lhs = None;
+        let mut op = Vec::new();
+        let mut rhs = None;
+        for kid in kids {
+            match kid {
+                Kid::Node(n) if lhs.is_none() => lhs = Some(n),
+                Kid::Node(n) => rhs = Some(n),
+                Kid::Tok(index) => op.push(index),
+            }
+        }
+        let mut parts = Vec::new();
+        if let Some(lhs) = lhs {
+            let doc = self.expr(lhs, false);
+            parts.push(doc);
+        }
+        for index in op {
+            let space = self.arena.text(" ");
+            parts.push(space);
+            let doc = self.tok(index);
+            parts.push(doc);
+        }
+        let head = self.arena.concat(parts);
+        let Some(rhs) = rhs else { return head };
+        let value = self.expr(rhs, false);
+        let line = self.arena.line();
+        let tail = self.arena.concat(vec![line, value]);
+        let tail = self.arena.indent(tail);
+        let all = self.arena.concat(vec![head, tail]);
+        self.arena.group(all)
+    }
+
+    fn range_expr(&mut self, node: NodeId) -> DocId {
+        self.unary_expr(node)
+    }
+
+    fn try_expr(&mut self, node: NodeId) -> DocId {
+        let mut parts = Vec::new();
+        for kid in self.kids(node) {
+            match kid {
+                Kid::Tok(index) => {
+                    let doc = self.tok(index);
+                    parts.push(doc);
+                    let space = self.arena.text(" ");
+                    parts.push(space);
+                }
+                Kid::Node(n) => {
+                    let doc = self.expr(n, false);
+                    parts.push(doc);
+                }
+            }
+        }
+        self.arena.concat(parts)
+    }
+
+    /// `a.b(c).d[0]` — a chain of two or more `.` links breaks leading-dot style.
+    fn postfix_chain(&mut self, node: NodeId) -> DocId {
+        let mut spine = vec![node];
+        let mut base = node;
+        loop {
+            let kind = self.tree.kind(base);
+            if !matches!(kind, K::FieldExpr | K::CallExpr | K::IndexExpr) {
+                break;
+            }
+            let Some(Kid::Node(inner)) = self.kids(base).into_iter().next() else {
+                break;
+            };
+            spine.push(inner);
+            base = inner;
+        }
+        let base = spine.pop().expect("chain has a base");
+        spine.reverse();
+        let base_doc = self.expr(base, false);
+
+        let mut links: Vec<(bool, DocId)> = Vec::new();
+        for link in spine {
+            let mut parts = Vec::new();
+            let mut is_dot = false;
+            for (i, kid) in self.kids(link).into_iter().enumerate() {
+                if i == 0 {
+                    continue; // the base, already emitted
+                }
+                match kid {
+                    Kid::Tok(index) => {
+                        if matches!(self.kind(index), T::Dot | T::QuestionDot) {
+                            is_dot = true;
+                        }
+                        let doc = self.tok(index);
+                        parts.push(doc);
+                    }
+                    Kid::Node(n) => {
+                        let doc = match self.tree.kind(n) {
+                            K::ArgList => self.arg_list(n),
+                            _ => self.expr(n, false),
+                        };
+                        parts.push(doc);
+                    }
+                }
+            }
+            let doc = self.arena.concat(parts);
+            links.push((is_dot, doc));
+        }
+
+        let dots = links.iter().filter(|(is_dot, _)| *is_dot).count();
+        if dots < 2 {
+            let mut parts = vec![base_doc];
+            for (_, doc) in links {
+                parts.push(doc);
+            }
+            return self.arena.concat(parts);
+        }
+        let mut parts = Vec::new();
+        for (is_dot, doc) in links {
+            if is_dot {
+                let sl = self.arena.softline();
+                parts.push(sl);
+            }
+            parts.push(doc);
+        }
+        let tail = self.arena.concat(parts);
+        let tail = self.arena.indent(tail);
+        let all = self.arena.concat(vec![base_doc, tail]);
+        self.arena.group(all)
+    }
+
+    fn arg_list(&mut self, node: NodeId) -> DocId {
+        let (open, close, args) = self.split_delimited(node);
+        self.comma_list(Delims::parens(open, close), &args, Self::arg)
+    }
+
+    fn arg(&mut self, node: NodeId) -> DocId {
+        let mut parts = Vec::new();
+        for kid in self.kids(node) {
+            match kid {
+                Kid::Tok(index) => {
+                    let is_colon = self.kind(index) == T::Colon;
+                    let doc = self.tok(index);
+                    parts.push(doc);
+                    if is_colon {
+                        let space = self.arena.text(" ");
+                        parts.push(space);
+                    }
+                }
+                Kid::Node(n) => {
+                    let doc = self.expr(n, false);
+                    parts.push(doc);
+                }
+            }
+        }
+        self.arena.concat(parts)
+    }
+
+    /// An `if` with no `else` has no value, so it is always laid out as a
+    /// statement — that is the syntactic form of "this result is unused".
+    fn if_expr(&mut self, node: NodeId, stmt_pos: bool) -> DocId {
+        let stmt_pos = stmt_pos
+            || !self
+                .kids(node)
+                .iter()
+                .any(|kid| matches!(kid, Kid::Tok(index) if self.kind(*index) == T::Else));
+        let mut parts = Vec::new();
+        for kid in self.kids(node) {
+            match kid {
+                Kid::Tok(index) => match self.kind(index) {
+                    T::If => {
+                        let doc = self.tok(index);
+                        parts.push(doc);
+                        let space = self.arena.text(" ");
+                        parts.push(space);
+                    }
+                    T::Else => {
+                        let space = self.arena.text(" ");
+                        parts.push(space);
+                        let doc = self.tok(index);
+                        parts.push(doc);
+                        let space = self.arena.text(" ");
+                        parts.push(space);
+                    }
+                    _ => {
+                        let doc = self.tok(index);
+                        parts.push(doc);
+                    }
+                },
+                Kid::Node(n) => match self.tree.kind(n) {
+                    K::Block => {
+                        let doc = self.block(n, !stmt_pos, !stmt_pos);
+                        parts.push(doc);
+                    }
+                    K::IfExpr => {
+                        let doc = self.if_expr(n, stmt_pos);
+                        parts.push(doc);
+                    }
+                    _ => {
+                        let doc = self.expr(n, false);
+                        parts.push(doc);
+                        let space = self.arena.text(" ");
+                        parts.push(space);
+                    }
+                },
+            }
+        }
+        self.arena.concat(parts)
+    }
+
+    fn match_expr(&mut self, node: NodeId) -> DocId {
+        let kids = self.kids(node);
+        let mut head = Vec::new();
+        let mut arms = Vec::new();
+        let mut open = None;
+        let mut close = None;
+        let mut scrutinee = None;
+        for kid in kids {
+            match kid {
+                Kid::Tok(index) => match self.kind(index) {
+                    T::LBrace => open = Some(index),
+                    T::RBrace => close = Some(index),
+                    T::Comma => {
+                        let doc = self.skip(index);
+                        head.push(doc);
+                    }
+                    _ => {
+                        let doc = self.tok(index);
+                        head.push(doc);
+                    }
+                },
+                Kid::Node(n) if self.tree.kind(n) == K::MatchArm => arms.push(n),
+                Kid::Node(n) => scrutinee = Some(n),
+            }
+        }
+        if let Some(scrutinee) = scrutinee {
+            let space = self.arena.text(" ");
+            head.push(space);
+            let doc = self.expr(scrutinee, false);
+            head.push(doc);
+        }
+        let head = self.arena.concat(head);
+        self.braced_block(head, open, close, &arms, Self::match_arm)
+    }
+
+    fn match_arm(&mut self, node: NodeId, _tail: bool) -> DocId {
+        let kids = self.kids(node);
+        let mut head = Vec::new();
+        let mut body = None;
+        let mut seen_arrow = false;
+        for kid in kids {
+            match kid {
+                Kid::Tok(index) => {
+                    let space = self.arena.text(" ");
+                    head.push(space);
+                    let doc = self.tok(index);
+                    head.push(doc);
+                    seen_arrow = true;
+                }
+                Kid::Node(n) if seen_arrow => body = Some(n),
+                Kid::Node(n) => match self.tree.kind(n) {
+                    K::MatchGuard => {
+                        let doc = self.match_guard(n);
+                        head.push(doc);
+                    }
+                    _ => {
+                        let doc = self.pattern(n);
+                        head.push(doc);
+                    }
+                },
+            }
+        }
+        let head = self.arena.concat(head);
+        let Some(body) = body else { return head };
+        if self.tree.kind(body) == K::Block {
+            let space = self.arena.text(" ");
+            let doc = self.block(body, false, true);
+            return self.arena.concat(vec![head, space, doc]);
+        }
+        let value = self.expr(body, false);
+        let line = self.arena.line();
+        let tail = self.arena.concat(vec![line, value]);
+        let tail = self.arena.indent(tail);
+        let all = self.arena.concat(vec![head, tail]);
+        self.arena.group(all)
+    }
+
+    fn match_guard(&mut self, node: NodeId) -> DocId {
+        let mut parts = Vec::new();
+        for kid in self.kids(node) {
+            match kid {
+                Kid::Tok(index) => {
+                    let space = self.arena.text(" ");
+                    parts.push(space);
+                    let doc = self.tok(index);
+                    parts.push(doc);
+                }
+                Kid::Node(n) => {
+                    let space = self.arena.text(" ");
+                    parts.push(space);
+                    let doc = self.expr(n, false);
+                    parts.push(doc);
+                }
+            }
+        }
+        self.arena.concat(parts)
+    }
+
+    fn closure_expr(&mut self, node: NodeId) -> DocId {
+        let mut parts = Vec::new();
+        for kid in self.kids(node) {
+            match kid {
+                Kid::Tok(index) => match self.kind(index) {
+                    T::Arrow => {
+                        let space = self.arena.text(" ");
+                        parts.push(space);
+                        let doc = self.tok(index);
+                        parts.push(doc);
+                        let space = self.arena.text(" ");
+                        parts.push(space);
+                    }
+                    _ => {
+                        let doc = self.tok(index);
+                        parts.push(doc);
+                    }
+                },
+                Kid::Node(n) => match self.tree.kind(n) {
+                    K::ParamList => {
+                        let doc = self.param_list(n);
+                        parts.push(doc);
+                    }
+                    K::Block => {
+                        let space = self.arena.text(" ");
+                        parts.push(space);
+                        let doc = self.block(n, true, true);
+                        parts.push(doc);
+                    }
+                    _ => {
+                        let doc = self.type_ref(n);
+                        parts.push(doc);
+                    }
+                },
+            }
+        }
+        self.arena.concat(parts)
+    }
+
+    fn param_list(&mut self, node: NodeId) -> DocId {
+        let (open, close, params) = self.split_delimited(node);
+        self.comma_list(Delims::parens(open, close), &params, Self::param)
+    }
+
+    fn param(&mut self, node: NodeId) -> DocId {
+        let mut parts = Vec::new();
+        let mut seen_eq = false;
+        for kid in self.kids(node) {
+            match kid {
+                Kid::Tok(index) => match self.kind(index) {
+                    T::Colon => {
+                        let doc = self.tok(index);
+                        parts.push(doc);
+                        let space = self.arena.text(" ");
+                        parts.push(space);
+                    }
+                    T::Inout => {
+                        let doc = self.tok(index);
+                        parts.push(doc);
+                        let space = self.arena.text(" ");
+                        parts.push(space);
+                    }
+                    T::Eq => {
+                        let space = self.arena.text(" ");
+                        parts.push(space);
+                        let doc = self.tok(index);
+                        parts.push(doc);
+                        let space = self.arena.text(" ");
+                        parts.push(space);
+                        seen_eq = true;
+                    }
+                    _ => {
+                        let doc = self.tok(index);
+                        parts.push(doc);
+                    }
+                },
+                Kid::Node(n) => {
+                    let doc = if seen_eq {
+                        self.expr(n, false)
+                    } else {
+                        self.type_ref(n)
+                    };
+                    parts.push(doc);
+                }
+            }
+        }
+        self.arena.concat(parts)
+    }
+
+    fn string_expr(&mut self, node: NodeId) -> DocId {
+        let mut parts = Vec::new();
+        for kid in self.kids(node) {
+            match kid {
+                Kid::Tok(index) => {
+                    let doc = self.tok(index);
+                    parts.push(doc);
+                }
+                Kid::Node(n) => {
+                    let doc = self.string_hole(n);
+                    parts.push(doc);
+                }
+            }
+        }
+        self.arena.concat(parts)
+    }
+
+    /// A `{expr:spec}` hole. The expression is formatted, but always flat — a
+    /// string literal never grows a line break.
+    fn string_hole(&mut self, node: NodeId) -> DocId {
+        let mut parts = Vec::new();
+        for kid in self.kids(node) {
+            match kid {
+                Kid::Tok(index) => {
+                    let doc = self.tok(index);
+                    parts.push(doc);
+                }
+                Kid::Node(n) => {
+                    let inner = self.expr(n, false);
+                    let flat = self.arena.render(inner, FLAT_WIDTH);
+                    let doc = self.arena.text(flat.trim_end().replace('\n', " "));
+                    parts.push(doc);
+                }
+            }
+        }
+        self.arena.concat(parts)
+    }
+
+    // ---- patterns ----
+
+    fn pattern(&mut self, node: NodeId) -> DocId {
+        match self.tree.kind(node) {
+            K::PathPat => self.path_pat(node),
+            K::TuplePat => {
+                let (open, close, elements) = self.split_delimited(node);
+                let single = elements.len() == 1;
+                self.comma_list(
+                    Delims::parens(open, close).keeping_comma(single),
+                    &elements,
+                    Self::pattern,
+                )
+            }
+            K::LiteralPat => self.tokens_flush_pat(node),
+            K::RangePat => self.tokens_flush_pat(node),
+            K::OrPat => self.or_pat(node),
+            K::RestPat => self.tokens_flush_pat(node),
+            K::PatArg => self.pat_arg(node),
+            _ => self.verbatim(node),
+        }
+    }
+
+    fn tokens_flush_pat(&mut self, node: NodeId) -> DocId {
+        let mut parts = Vec::new();
+        for kid in self.kids(node) {
+            match kid {
+                Kid::Tok(index) => {
+                    let doc = self.tok(index);
+                    parts.push(doc);
+                }
+                Kid::Node(n) => {
+                    let doc = self.expr(n, false);
+                    parts.push(doc);
+                }
+            }
+        }
+        self.arena.concat(parts)
+    }
+
+    fn path_pat(&mut self, node: NodeId) -> DocId {
+        let mut parts = Vec::new();
+        let mut args: Option<NodeId> = None;
+        for kid in self.kids(node) {
+            match kid {
+                Kid::Tok(index) => {
+                    let doc = self.tok(index);
+                    parts.push(doc);
+                }
+                Kid::Node(n) => args = Some(n),
+            }
+        }
+        let head = self.arena.concat(parts);
+        let Some(args) = args else { return head };
+        let (open, close, items) = self.split_delimited(args);
+        let list = self.comma_list(Delims::parens(open, close), &items, Self::pattern);
+        self.arena.concat(vec![head, list])
+    }
+
+    fn pat_arg(&mut self, node: NodeId) -> DocId {
+        let mut parts = Vec::new();
+        for kid in self.kids(node) {
+            match kid {
+                Kid::Tok(index) => {
+                    let is_colon = self.kind(index) == T::Colon;
+                    let doc = self.tok(index);
+                    parts.push(doc);
+                    if is_colon {
+                        let space = self.arena.text(" ");
+                        parts.push(space);
+                    }
+                }
+                Kid::Node(n) => {
+                    let doc = self.pattern(n);
+                    parts.push(doc);
+                }
+            }
+        }
+        self.arena.concat(parts)
+    }
+
+    fn or_pat(&mut self, node: NodeId) -> DocId {
+        let mut parts = Vec::new();
+        for kid in self.kids(node) {
+            match kid {
+                Kid::Tok(index) => {
+                    let space = self.arena.text(" ");
+                    parts.push(space);
+                    let doc = self.tok(index);
+                    parts.push(doc);
+                    let space = self.arena.text(" ");
+                    parts.push(space);
+                }
+                Kid::Node(n) => {
+                    let doc = self.pattern(n);
+                    parts.push(doc);
+                }
+            }
+        }
+        self.arena.concat(parts)
+    }
+
+    // ---- types ----
+
+    fn type_ref(&mut self, node: NodeId) -> DocId {
+        match self.tree.kind(node) {
+            K::PathType => self.path_type(node),
+            K::TupleType => {
+                let (open, close, elements) = self.split_delimited(node);
+                self.comma_list(Delims::parens(open, close), &elements, Self::type_ref)
+            }
+            K::FnType => self.fn_type(node),
+            _ => self.verbatim(node),
+        }
+    }
+
+    fn path_type(&mut self, node: NodeId) -> DocId {
+        let mut parts = Vec::new();
+        let mut args = None;
+        for kid in self.kids(node) {
+            match kid {
+                Kid::Tok(index) => {
+                    let doc = self.tok(index);
+                    parts.push(doc);
+                }
+                Kid::Node(n) => args = Some(n),
+            }
+        }
+        let head = self.arena.concat(parts);
+        let Some(args) = args else { return head };
+        let (open, close, items) = self.split_delimited(args);
+        let list = self.comma_list(Delims::angles(open, close), &items, Self::type_ref);
+        self.arena.concat(vec![head, list])
+    }
+
+    fn fn_type(&mut self, node: NodeId) -> DocId {
+        let kids = self.kids(node);
+        let mut open = None;
+        let mut close = None;
+        let mut arrow = None;
+        let mut fn_tok = None;
+        let mut params = Vec::new();
+        let mut ret = None;
+        let mut after_arrow = false;
+        for kid in kids {
+            match kid {
+                Kid::Tok(index) => match self.kind(index) {
+                    T::Fn => fn_tok = Some(index),
+                    T::LParen => open = Some(index),
+                    T::RParen => close = Some(index),
+                    T::Arrow => {
+                        arrow = Some(index);
+                        after_arrow = true;
+                    }
+                    _ => {}
+                },
+                Kid::Node(n) => {
+                    if after_arrow {
+                        ret = Some(n);
+                    } else {
+                        params.push(n);
+                    }
+                }
+            }
+        }
+        let mut parts = Vec::new();
+        if let Some(index) = fn_tok {
+            let doc = self.tok(index);
+            parts.push(doc);
+        }
+        let list = self.comma_list(Delims::parens(open, close), &params, Self::type_ref);
+        parts.push(list);
+        if let Some(index) = arrow {
+            let space = self.arena.text(" ");
+            parts.push(space);
+            let doc = self.tok(index);
+            parts.push(doc);
+            let space = self.arena.text(" ");
+            parts.push(space);
+        }
+        if let Some(ret) = ret {
+            let doc = self.type_ref(ret);
+            parts.push(doc);
+        }
+        self.arena.concat(parts)
+    }
+
+    // ---- shared delimiter machinery ----
+
+    /// Splits a delimited node into its opening token, closing token, and
+    /// element nodes; separator commas stay in the token stream for `comma_list`.
+    fn split_delimited(&self, node: NodeId) -> (Option<usize>, Option<usize>, Vec<NodeId>) {
+        let mut open = None;
+        let mut close = None;
+        let mut elements = Vec::new();
+        for kid in self.kids(node) {
+            match kid {
+                Kid::Tok(index) => match self.kind(index) {
+                    T::LParen | T::LBracket | T::Lt if open.is_none() => open = Some(index),
+                    T::RParen | T::RBracket | T::Gt => close = Some(index),
+                    _ => {}
+                },
+                Kid::Node(n) => elements.push(n),
+            }
+        }
+        (open, close, elements)
+    }
+
+    /// `open a, b, c close` — flat when it fits, one element per line with a
+    /// trailing comma when it does not.
+    fn comma_list(
+        &mut self,
+        delims: Delims,
+        elements: &[NodeId],
+        emit: fn(&mut Self, NodeId) -> DocId,
+    ) -> DocId {
+        let Delims {
+            open,
+            close,
+            open_text,
+            close_text,
+            keep_trailing_comma,
+        } = delims;
+        let open_doc = match open {
+            Some(index) => self.tok(index),
+            None => self.arena.text(open_text),
+        };
+        if elements.is_empty() {
+            let mut parts = vec![open_doc];
+            if let Some(index) = close {
+                let doc = self.tok(index);
+                parts.push(doc);
+            } else {
+                let doc = self.arena.text(close_text);
+                parts.push(doc);
+            }
+            return self.arena.concat(parts);
+        }
+
+        let last = elements.len() - 1;
+        let mut parts = Vec::new();
+        for (i, &element) in elements.iter().enumerate() {
+            if i > 0 {
+                let line = self.arena.line();
+                parts.push(line);
+            }
+            let mut piece = Vec::new();
+            if let Some(first) = self.first_tok(element) {
+                let leading = self.gap_doc(first);
+                piece.push(leading);
+            }
+            let doc = emit(self, element);
+            piece.push(doc);
+            let comma = self.next_comma();
+            if let Some(index) = comma {
+                let dropped = self.skip(index);
+                piece.push(dropped);
+            }
+            let sep = if i < last || keep_trailing_comma {
+                self.arena.text(",")
+            } else {
+                self.arena.if_break(",", "")
+            };
+            piece.push(sep);
+            let trailing = self.trailing_comment();
+            piece.push(trailing);
+            let piece = self.arena.concat(piece);
+            parts.push(piece);
+        }
+        let body = self.arena.concat(parts);
+        let sl = self.arena.softline();
+        let body = self.arena.concat(vec![sl, body]);
+        let body = self.arena.indent(body);
+        let mut tail = Vec::new();
+        if let Some(index) = close {
+            let leading = self.gap_doc(index);
+            tail.push(leading);
+        }
+        let sl = self.arena.softline();
+        tail.push(sl);
+        let close_doc = match close {
+            Some(index) => self.tok(index),
+            None => self.arena.text(close_text),
+        };
+        tail.push(close_doc);
+        let tail = self.arena.concat(tail);
+        let all = self.arena.concat(vec![open_doc, body, tail]);
+        self.arena.group(all)
+    }
+
+    /// The comma that separates the element just emitted from the next one, if
+    /// the author wrote one.
+    fn next_comma(&self) -> Option<usize> {
+        let mut index = self.cursor;
+        loop {
+            match self.lexed.tokens.get(index).map(|t| t.kind) {
+                Some(T::Whitespace) | Some(T::Newline) => index += 1,
+                Some(T::Comma) => return Some(index),
+                _ => return None,
+            }
+        }
+    }
+
+    /// Last resort: emit a node's tokens with single spaces. Reached only by
+    /// node kinds the formatter has no rule for, which the parser never
+    /// produces for a clean program.
+    fn verbatim(&mut self, node: NodeId) -> DocId {
+        let mut parts = Vec::new();
+        let mut first = true;
+        for kid in self.kids(node) {
+            let doc = match kid {
+                Kid::Tok(index) => self.tok(index),
+                Kid::Node(n) => self.verbatim(n),
+            };
+            if !first {
+                let space = self.arena.text(" ");
+                parts.push(space);
+            }
+            parts.push(doc);
+            first = false;
+        }
+        self.arena.concat(parts)
+    }
+}
+
+/// The brackets around a comma-separated list, and whether its final comma is
+/// load-bearing (a one-element tuple: `(x,)` is not `(x)`).
+#[derive(Clone, Copy)]
+struct Delims {
+    open: Option<usize>,
+    close: Option<usize>,
+    open_text: &'static str,
+    close_text: &'static str,
+    keep_trailing_comma: bool,
+}
+
+impl Delims {
+    fn parens(open: Option<usize>, close: Option<usize>) -> Self {
+        Self {
+            open,
+            close,
+            open_text: "(",
+            close_text: ")",
+            keep_trailing_comma: false,
+        }
+    }
+
+    fn brackets(open: Option<usize>, close: Option<usize>) -> Self {
+        Self {
+            open,
+            close,
+            open_text: "[",
+            close_text: "]",
+            keep_trailing_comma: false,
+        }
+    }
+
+    fn angles(open: Option<usize>, close: Option<usize>) -> Self {
+        Self {
+            open,
+            close,
+            open_text: "<",
+            close_text: ">",
+            keep_trailing_comma: false,
+        }
+    }
+
+    fn keeping_comma(mut self, keep: bool) -> Self {
+        self.keep_trailing_comma = keep;
+        self
+    }
+}
+
+fn is_type(kind: K) -> bool {
+    matches!(kind, K::PathType | K::TupleType | K::FnType)
+}
+
+fn is_pattern(kind: K) -> bool {
+    matches!(
+        kind,
+        K::PathPat | K::TuplePat | K::LiteralPat | K::RangePat | K::OrPat | K::RestPat
+    )
+}
+
+#[cfg(test)]
+mod tests;

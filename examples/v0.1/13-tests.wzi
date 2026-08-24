@@ -14,13 +14,13 @@ fn clamp(x: Int, low: Int = 0, high: Int = 100) -> Int {
 
 test "percentage" {
     assert percentage(1, 4) == 25
-    assert percentage(2, 3) == 66      // integer division truncates toward zero
+    assert percentage(2, 3) == 66 // integer division truncates toward zero
 }
 
 test "clamp" {
-    assert clamp(5, 0, 10) == 5          // positional
-    assert clamp(-5) == 0                // defaults
-    assert clamp(50, high: 10) == 10     // label to skip the middle
+    assert clamp(5, 0, 10) == 5 // positional
+    assert clamp(-5) == 0 // defaults
+    assert clamp(50, high: 10) == 10 // label to skip the middle
 }
 
 fn main() uses io {

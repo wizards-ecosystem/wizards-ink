@@ -1,0 +1,164 @@
+use super::*;
+
+fn fmt(source: &str) -> String {
+    format(source).expect("formats cleanly")
+}
+
+/// Formatting twice must equal formatting once — the property `wzi fmt` lives on.
+fn idempotent(source: &str) -> String {
+    let once = fmt(source);
+    let twice = fmt(&once);
+    assert_eq!(once, twice, "formatting is not idempotent");
+    once
+}
+
+#[test]
+fn canonical_spacing() {
+    assert_eq!(
+        idempotent("fn  main( ) {\nlet x=1+2\n}\n"),
+        "fn main() {\n    let x = 1 + 2\n}\n"
+    );
+    assert_eq!(idempotent("let  X   =  3\n"), "let X = 3\n");
+    assert_eq!(
+        idempotent("fn f(a:Int,b:inout List<Int>,c:Int=3)->Int {\na\n}\n"),
+        "fn f(a: Int, b: inout List<Int>, c: Int = 3) -> Int {\n    a\n}\n"
+    );
+}
+
+#[test]
+fn blank_lines_collapse_to_one() {
+    assert_eq!(
+        idempotent("fn f() {\n    let a = 1\n\n\n\n    let b = 2\n}\n"),
+        "fn f() {\n    let a = 1\n\n    let b = 2\n}\n"
+    );
+}
+
+#[test]
+fn items_are_separated_by_one_blank_line() {
+    assert_eq!(
+        idempotent("import std.fs\nimport std.env\nfn f() {\n    let a = 1\n}\n"),
+        "import std.fs\nimport std.env\n\nfn f() {\n    let a = 1\n}\n"
+    );
+    // An author's own grouping of imports survives.
+    assert_eq!(
+        idempotent("import std.fs\n\nimport std.env\n"),
+        "import std.fs\n\nimport std.env\n"
+    );
+}
+
+#[test]
+fn comments_survive_in_place() {
+    let source = "// leading\nfn f() {\n    // inside\n    let a = 1 // trailing\n}\n";
+    assert_eq!(idempotent(source), source);
+}
+
+#[test]
+fn doc_comments_stay_attached() {
+    let source = "/// Loads names.\nfn load() {\n    let a = 1\n}\n";
+    assert_eq!(idempotent(source), source);
+}
+
+#[test]
+fn long_calls_break_one_argument_per_line() {
+    let source = "fn f() {\n    let p = some_function_with_a_long_name(alpha_value, beta_value, gamma_value, delta_value)\n}\n";
+    assert_eq!(
+        idempotent(source),
+        "fn f() {\n    let p = some_function_with_a_long_name(\n        alpha_value,\n        beta_value,\n        gamma_value,\n        delta_value,\n    )\n}\n"
+    );
+}
+
+#[test]
+fn long_chains_break_leading_dot() {
+    let source = "fn f() {\n    let x = some_long_receiver_name.first_step_here().second_step_here().third_step_here().fourth_step_here()\n}\n";
+    let out = idempotent(source);
+    assert!(out.contains("\n        .first_step_here()"), "{out}");
+}
+
+#[test]
+fn structs_and_enums_use_newline_separated_members() {
+    assert_eq!(
+        idempotent("struct Point { x: Float, y: Float }\n"),
+        "struct Point {\n    x: Float\n    y: Float\n}\n"
+    );
+    assert_eq!(
+        idempotent("enum Shape { Circle(Float), Rect(Float,Float), Empty }\n"),
+        "enum Shape {\n    Circle(Float)\n    Rect(Float, Float)\n    Empty\n}\n"
+    );
+}
+
+#[test]
+fn match_always_breaks() {
+    assert_eq!(
+        idempotent("fn f(n: Int) -> String {\n    match n { 0 => \"z\", _ => \"o\" }\n}\n"),
+        "fn f(n: Int) -> String {\n    match n {\n        0 => \"z\"\n        _ => \"o\"\n    }\n}\n"
+    );
+}
+
+#[test]
+fn statement_ifs_break_but_expression_ifs_may_not() {
+    assert_eq!(
+        idempotent("fn f(x: Int) {\n    if x > 0 { print(\"hi\") }\n}\n"),
+        "fn f(x: Int) {\n    if x > 0 {\n        print(\"hi\")\n    }\n}\n"
+    );
+    assert_eq!(
+        idempotent("fn f(x: Int) -> Int {\n    if x > 0 { 1 } else { 2 }\n}\n"),
+        "fn f(x: Int) -> Int {\n    if x > 0 { 1 } else { 2 }\n}\n"
+    );
+}
+
+#[test]
+fn uses_clause_breaks_only_when_the_header_is_too_wide() {
+    assert_eq!(
+        idempotent("fn main()uses io{\nlet a = 1\n}\n"),
+        "fn main() uses io {\n    let a = 1\n}\n"
+    );
+    let wide = "fn a_function_with_quite_a_long_name(path: String) -> Result<List<String>, fs.Error> uses fs.read, io {\n    let a = 1\n}\n";
+    let out = idempotent(wide);
+    assert!(out.contains("\n    uses fs.read, io\n{\n"), "{out}");
+}
+
+#[test]
+fn strings_keep_their_holes_and_escapes() {
+    let source = "fn f() {\n    print(\"a {b:.2} {{lit}} {c.d()}\")\n}\n";
+    assert_eq!(idempotent(source), source);
+}
+
+#[test]
+fn empty_map_and_list_literals() {
+    let source = "fn f() {\n    var a: Map<String, Int> = [:]\n    var b: List<Int> = []\n}\n";
+    assert_eq!(idempotent(source), source);
+}
+
+#[test]
+fn refuses_broken_input() {
+    assert!(format("fn f( {\n").is_err());
+}
+
+#[test]
+fn corpus_is_already_canonical() {
+    let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/v0.1");
+    let mut checked = 0;
+    for entry in std::fs::read_dir(root).expect("example corpus") {
+        let path = entry.expect("entry").path();
+        if path.extension().is_none_or(|e| e != "wzi") {
+            continue;
+        }
+        let source = std::fs::read_to_string(&path).expect("read example");
+        let formatted =
+            format(&source).unwrap_or_else(|d| panic!("{} does not format: {d:?}", path.display()));
+        assert_eq!(
+            formatted,
+            source,
+            "{} is not in canonical form",
+            path.display()
+        );
+        assert_eq!(
+            format(&formatted).expect("reformats"),
+            formatted,
+            "{} formatting is not idempotent",
+            path.display()
+        );
+        checked += 1;
+    }
+    assert!(checked >= 13, "expected the whole corpus, saw {checked}");
+}

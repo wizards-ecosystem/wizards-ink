@@ -29,7 +29,10 @@ on the corpus:
   trapping Int arithmetic, Wizzy stack traces); project-local + `std.*` modules;
   `wzi run` and `wzi test`. Gate held: every v0.1 example runs against golden output
   and every corpus test block passes.
-- **Phase 3**: `wzi fmt` (canonical style, idempotent on the corpus).
+- **Phase 3 — done**: `wzi fmt` — a Wadler/Lindig pretty-printer over the lossless
+  syntax tree, one canonical style at 90 columns, comments and blank lines carried
+  across, `--check` for CI. Gate held: the whole corpus is already canonical, formatting
+  is idempotent, and formatting never changes a program's syntax tree.
 
 Language surface in v0.1:
 
