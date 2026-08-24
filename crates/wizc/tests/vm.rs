@@ -593,3 +593,27 @@ fn a_place_is_taken_only_when_nothing_else_can_run() {
         "r = [Err(\"nope\")]\nclosed 7 with []\n"
     );
 }
+
+#[test]
+fn a_runaway_stack_trace_counts_its_middle() {
+    // A recursion that runs away has thousands of identical frames. What is
+    // worth reading is where it stopped and how it started; the rest is a
+    // number. Both backends print the same thing, elision included.
+    let (walked, compiled) = both(
+        vec![(
+            "main".to_string(),
+            "fn down(n: Int) -> Int {\n    if n == 0 { 0 } else { 1 + down(n - 1) }\n}\n\nfn main() uses io {\n    print(\"{down(10000)}\")\n}\n".to_string(),
+        )],
+        vec!["main".to_string()],
+    );
+    assert_eq!(walked.1, compiled.1, "the two backends diverged");
+    let trace = compiled.1;
+    assert!(trace.contains("call depth limit reached"), "{trace}");
+    assert!(trace.contains("more frames ..."), "{trace}");
+    assert!(trace.contains("in main at"), "{trace}");
+    assert!(
+        trace.lines().count() < 40,
+        "a trace nobody can read is a trace nobody reads: {} lines",
+        trace.lines().count()
+    );
+}

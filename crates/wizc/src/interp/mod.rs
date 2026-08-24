@@ -103,15 +103,38 @@ pub fn render_panic(panic: &Panic, units: &[ModuleUnit]) -> String {
         "  --> {}\n",
         locate(units, panic.module, panic.span)
     ));
-    for entry in panic.stack.iter().rev() {
+    // A runaway recursion has thousands of identical frames, and the ones
+    // worth reading are at the two ends: where it stopped, and how it got
+    // started. The middle is counted rather than printed.
+    let frames: Vec<&StackEntry> = panic.stack.iter().rev().collect();
+    let frame = |entry: &StackEntry, out: &mut String| {
         out.push_str(&format!(
             "  in {} at {}\n",
             entry.name,
             locate(units, entry.module, entry.span)
         ));
+    };
+    if frames.len() <= TRACE_ENDS * 2 + 1 {
+        for entry in frames {
+            frame(entry, &mut out);
+        }
+    } else {
+        for entry in &frames[..TRACE_ENDS] {
+            frame(entry, &mut out);
+        }
+        out.push_str(&format!(
+            "  ... {} more frames ...\n",
+            frames.len() - TRACE_ENDS * 2
+        ));
+        for entry in &frames[frames.len() - TRACE_ENDS..] {
+            frame(entry, &mut out);
+        }
     }
     out
 }
+
+/// How many frames to print at each end of a long stack trace.
+const TRACE_ENDS: usize = 8;
 
 fn locate(units: &[ModuleUnit], module: ModuleId, span: Span) -> String {
     let unit = unit_of(units, module);
