@@ -13,10 +13,38 @@ fn distance(a: Point, b: Point) -> Float {
 - Parameter types are always written (inference is local to bodies, not signatures —
   signatures are contracts, for humans and tools alike).
 - `-> Type` is omitted for unit-returning functions.
-- Arguments are passed positionally in v0.1 (named arguments are a candidate for a later
-  version, evaluated against the vision criteria).
+- Arguments are passed positionally in v0.1 (struct construction is the one labeled
+  exception, [ADR-0017](../decisions/0017-call-syntax-constructors.md)).
 - Parameters are immutable inside the body unless declared `inout`
   ([chapter 2](02-bindings-and-mutation.md)).
+
+## Uniform function call syntax — there are no methods
+
+`a.f(b)` is exactly `f(a, b)` ([ADR-0020](../decisions/0020-simplicity-triple.md)). The
+dot resolves among **in-scope functions whose first parameter type matches the
+receiver** — there is no separate method concept, no `impl` blocks; what look like
+methods on built-in types (`xs.len()`, `s.trim()`) are ordinary prelude functions, and
+your own functions chain the same way:
+
+```wzi
+fn scaled(s: Shape, k: Float) -> Shape { ... }
+fn area(s: Shape) -> Float { ... }
+
+let a = shape.scaled(2.0).area()      // identical to
+let b = area(scaled(shape, 2.0))      // this — pick what reads better
+```
+
+Rules:
+
+- Resolution is type-directed: after `x.`, exactly the in-scope functions accepting
+  `x`'s type as first parameter are candidates (that is also what autocomplete shows).
+  Two in-scope candidates with the same name and matching first parameter is a compile
+  error asking for qualification (`geometry.area(x)`).
+- A function whose first parameter is `inout` is dot-callable on a `var` lvalue —
+  `xs.push(7)` means `push(&xs, 7)`; the receiver position is the explicitness, so no
+  `&` is written in dot form.
+- Field access and calls don't collide: `u.name` is a field; `u.name()` is a call of a
+  function `name`.
 
 ## `inout` parameters
 

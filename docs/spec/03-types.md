@@ -100,8 +100,9 @@ The prelude re-exports `Some`, `None`, `Ok`, `Err` unqualified. See
 - `List<T>` — growable array, value semantics. Literal: `[1, 2, 3]`; empty `[]` (needs
   an inferable or annotated element type). Indexing `xs[i]` traps on out-of-bounds, and
   `xs[i] = v` assigns in place (list must be `var`; traps on out-of-bounds);
-  `xs.get(i)` returns `Option<T>`. Core methods: `push`, `pop` (→ `Option<T>`), `len`,
-  `contains`, `map`, `filter`, `swap(i, j)`.
+  `xs.get(i)` returns `Option<T>`. Core functions (dot-callable via UFCS): `push`, `pop`
+  (→ `Option<T>`), `len`, `contains`, `map`, `filter`, `swap(i, j)`, and on
+  `List<String>`: `join(sep)`.
 - **Slices**: `xs[a..b]` (and `s[a..b]` on `String`) is a **value** that shares the
   underlying buffer — taking a slice is O(1) (a reference-count bump), and mutating a
   shared slice copies-on-write like any value. Write-back is `xs[a..b] = seg` or an

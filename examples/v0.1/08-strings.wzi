@@ -32,4 +32,11 @@ fn main() uses io {
         Ok(n) => print("parsed {n}")
         Err(_) => print("not a number")
     }
+
+    // There is no string + : combining uses interpolation, accumulating uses join
+    var parts: List<String> = []
+    for i in 1..=3 {
+        parts.push("item {i}")
+    }
+    print(parts.join(" | "))       // item 1 | item 2 | item 3
 }

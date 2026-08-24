@@ -83,12 +83,28 @@ in v0.1**; `sql"..."` in v0.1 is a parse error.
 
 ## String operations (v0.1 prelude surface)
 
-`String` is immutable UTF-8 with value semantics. Core methods: `len` (bytes),
-`chars()` (→ `List<String>` of single characters), `lines()`, `split(sep)`, `trim()`,
-`contains(s)`, `starts_with(s)`, `ends_with(s)`, `replace(from, to)`, `to_upper()`,
-`to_lower()`, `parse_int()` (→ `Result<Int, ParseError>`), `parse_float()`. Concatenation
-is `+` between two `String`s (never implicit stringification — use interpolation for
-that).
+`String` is immutable UTF-8 with value semantics. Core functions (dot-callable via UFCS,
+[chapter 5](05-functions.md)): `len` (bytes), `chars()` (→ `List<String>` of single
+characters), `lines()`, `split(sep)`, `trim()`, `contains(s)`, `starts_with(s)`,
+`ends_with(s)`, `replace(from, to)`, `to_upper()`, `to_lower()`, `parse_int()`
+(→ `Result<Int, ParseError>`), `parse_float()`.
+
+**There is no string `+`** ([ADR-0020](../decisions/0020-simplicity-triple.md)) — `+` is
+purely numeric. Strings are built exactly two ways, and both are the right way:
+
+```wzi
+let full = "{first} {last}"      // combining: interpolation
+
+var parts: List<String> = []
+for w in words { parts.push(w) }
+let text = parts.join(", ")      // accumulating: push + join (also the fast way)
+
+let s = a + b                    // error: `+` is numeric
+                                 //   help: write "{a}{b}"
+```
+
+This closes the classic accidental-O(n²) loop-concatenation trap — repeated
+`s = s + piece` is unwritable.
 
 Strings are not indexable by integer (`s[0]` is a compile error) — byte-vs-character
 indexing bugs are designed out; iterate `chars()` or use methods.

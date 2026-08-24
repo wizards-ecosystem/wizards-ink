@@ -25,3 +25,4 @@ ADR citing new evidence.
 | [0017](0017-call-syntax-constructors.md) | Call-syntax constructors `Point(x: 1)` |
 | [0018](0018-research-pass-refinements.md) | Research-pass refinements (batch amendment) |
 | [0019](0019-one-loop.md) | One loop: unified `for`; plain break/continue; no while/do-while |
+| [0020](0020-simplicity-triple.md) | No string `+`; UFCS (`a.f(b)` ≡ `f(a, b)`); tuples stay minimal |

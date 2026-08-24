@@ -22,6 +22,7 @@ Language surface in v0.1:
 - Structs (call-syntax construction, ADR-0017), enums, **restricted generics** (no trait
   bounds, type-erased execution), `Option`, `Result`
 - Control flow: `if`/`else` and `match` as expressions, one unified `for` loop with `break`/`continue` (ADR-0019)
+- **UFCS**: `a.f(b)` ≡ `f(a, b)` — no separate method concept (ADR-0020); string `+` removed (`+` is numeric only)
 - Pattern matching with exhaustiveness checking
 - `try` propagation, panics, `assert`
 - Always-on `{}` string interpolation with format specs

@@ -98,7 +98,7 @@ for functions/variables/modules, `UpperCamelCase` for types and enum variants.
 ## Operators and punctuation
 
 ```
-+  -  *  /  %          arithmetic (Int and Float; no implicit mixing)
++  -  *  /  %          arithmetic — Int and Float ONLY (no string +; no implicit mixing)
 == != <  <= >  >=      comparison
 && || !                boolean (short-circuiting)
 =                      assignment (to an existing var / inout target only)
