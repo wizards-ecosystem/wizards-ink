@@ -1,21 +1,52 @@
+//! The prelude and `std` primitives, shared by every backend.
+//!
+//! A builtin talks to its host through [`Host`] rather than to one evaluator,
+//! so the tree-walker and the bytecode VM run byte-for-byte the same `print`,
+//! the same `parse_int`, and the same `map`.
+
+use std::io::Write;
 use std::rc::Rc;
 
 use crate::check::types::ModuleId;
-use crate::check::world::Builtin;
-use crate::interp::eval::{Flow, Interp, canonical};
+use crate::check::world::{Builtin, World};
+use crate::interp::Panic;
+use crate::interp::eval::canonical;
 use crate::interp::value::{MapKey, Value, render_debug};
 use crate::span::Span;
 
-impl<'a> Interp<'a> {
+/// What a builtin needs from whichever machine is running it.
+pub trait Host {
+    fn world(&self) -> &World;
+    fn out(&mut self) -> &mut dyn Write;
+    fn cli_args(&self) -> &[String];
+    fn next_random(&mut self) -> u64;
+    /// Calls back into Wizzy — `map` and `filter` need it.
+    fn call_value(
+        &mut self,
+        f: Value,
+        args: Vec<Value>,
+        module: ModuleId,
+        span: Span,
+    ) -> Result<Value, Box<Panic>>;
+    fn raise(&self, module: ModuleId, span: Span, message: String) -> Box<Panic>;
+}
+
+pub type Outcome = Result<(Value, Option<Value>), Box<Panic>>;
+
+impl dyn Host + '_ {
+    fn panic_at(&self, module: ModuleId, span: Span, message: impl Into<String>) -> Box<Panic> {
+        self.raise(module, span, message.into())
+    }
+
     /// Runs one builtin. Returns the result plus, for inout builtins, the new
     /// value of the first argument (written back to the caller's place).
-    pub(crate) fn builtin(
+    pub fn builtin(
         &mut self,
         kind: Builtin,
         mut args: Vec<Value>,
         module: ModuleId,
         span: Span,
-    ) -> Flow<(Value, Option<Value>)> {
+    ) -> Outcome {
         use Builtin as B;
 
         let plain = |value: Value| Ok((value, None));
@@ -24,7 +55,7 @@ impl<'a> Interp<'a> {
                 let Value::Str(s) = &args[0] else {
                     unreachable!()
                 };
-                writeln!(self.out, "{s}")
+                writeln!(self.out(), "{s}")
                     .map_err(|e| self.panic_at(module, span, format!("stdout failed: {e}")))?;
                 plain(Value::unit())
             }
@@ -531,7 +562,15 @@ impl<'a> Interp<'a> {
         }
     }
 
-    fn builtin_none(&self) -> Value {
+    pub fn some_value(&self, inner: Value) -> Value {
+        Value::Enum {
+            id: self.world().option,
+            variant: 0,
+            payload: Rc::new(vec![inner]),
+        }
+    }
+
+    pub fn builtin_none(&self) -> Value {
         Value::Enum {
             id: self.world().option,
             variant: 1,

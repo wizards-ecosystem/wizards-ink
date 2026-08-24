@@ -80,11 +80,14 @@ Wizzy is **pre-0.1** — but Wizzy programs run.
   library with their namespaces. **Traits are derived**: `Show`, `Eq`, `Ord` and `Hash`
   come structurally from the shape of a type, bounds (`<T: Ord>`) are the only trait
   syntax, map keys widen to any hashable type, and `xs.sort()` works on anything ordered.
+  **The bytecode VM is the default backend** — register-based, type-specialised opcodes,
+  guest frames as data — and it is held to the tree-walker's exact behaviour by a
+  differential gate, down to the text of every panic.
 - Tested gates: every program in `examples/v0.1/` and `examples/v0.2/` lexes, parses
   losslessly, checks clean, runs against golden output, passes its test blocks, is
   already in canonical format, and has an effect clause `wzi fix` would not rewrite;
   formatting is idempotent and never changes a program's syntax tree.
-- Next up: the bytecode VM, then structured concurrency.
+- Next up: structured concurrency — green threads, `spawn` + `scope`, channels.
   See [ROADMAP.md](ROADMAP.md) for the path from v0.1 through self-hosting.
 
 ## Getting started

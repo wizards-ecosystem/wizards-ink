@@ -1,0 +1,367 @@
+//! The differential gate: the bytecode VM and the tree-walker are two backends
+//! over one meaning, so every program must produce byte-identical output on
+//! both — including the text of a panic and the frames of its stack trace.
+
+use std::path::{Path, PathBuf};
+
+use wizc::interp::{self, ModuleUnit};
+use wizc::project::{self, ModuleData};
+use wizc::vm;
+
+fn on_big_stack<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
+    std::thread::Builder::new()
+        .stack_size(64 * 1024 * 1024)
+        .spawn(f)
+        .expect("thread")
+        .join()
+        .expect("no overflow")
+}
+
+fn units(modules: &[ModuleData]) -> Vec<ModuleUnit<'_>> {
+    modules
+        .iter()
+        .map(|m| ModuleUnit {
+            name: m.name.clone(),
+            path: m.path.clone(),
+            source: &m.source,
+            ast: &m.lowered.module,
+        })
+        .collect()
+}
+
+/// Runs one program on both backends and returns their (output, panic) pairs.
+fn both(sources: Vec<(String, String)>, args: Vec<String>) -> ((String, String), (String, String)) {
+    on_big_stack(move || {
+        let modules: Vec<ModuleData> = sources
+            .iter()
+            .map(|(name, source)| {
+                project::analyze_source(name, &format!("{name}.wzi"), source.clone())
+            })
+            .collect();
+        for module in &modules {
+            let diagnostics = module.syntax_diagnostics();
+            assert!(diagnostics.is_empty(), "{}: {diagnostics:?}", module.name);
+        }
+        let checked = project::check_modules(&modules, 0);
+        for (module, tables) in modules.iter().zip(&checked.module_tables) {
+            assert!(
+                tables.diagnostics.is_empty(),
+                "{}: {:?}",
+                module.name,
+                tables.diagnostics
+            );
+        }
+        let units = units(&modules);
+
+        let mut walked = Vec::new();
+        let walk_panic = interp::run_main(&checked, &units, args.clone(), &mut walked)
+            .err()
+            .unwrap_or_default();
+        let mut compiled = Vec::new();
+        let vm_panic = vm::run_main(&checked, &units, args, &mut compiled)
+            .err()
+            .unwrap_or_default();
+
+        (
+            (String::from_utf8(walked).expect("utf-8"), walk_panic),
+            (String::from_utf8(compiled).expect("utf-8"), vm_panic),
+        )
+    })
+}
+
+/// Asserts both backends agree, and returns what they printed.
+fn agree(label: &str, source: &str) -> String {
+    let (walked, compiled) = both(
+        vec![("main".to_string(), source.to_string())],
+        vec!["main".to_string()],
+    );
+    assert_eq!(
+        walked.0, compiled.0,
+        "{label}: output diverged\n--- tree-walker\n{}\n--- vm\n{}",
+        walked.0, compiled.0
+    );
+    assert_eq!(
+        walked.1, compiled.1,
+        "{label}: panic diverged\n--- tree-walker\n{}\n--- vm\n{}",
+        walked.1, compiled.1
+    );
+    walked.0
+}
+
+fn corpus(version: &str) -> Vec<PathBuf> {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../examples")
+        .join(version);
+    let mut paths: Vec<PathBuf> = std::fs::read_dir(dir)
+        .expect("corpus directory")
+        .map(|entry| entry.expect("entry").path())
+        .filter(|path| path.extension().is_some_and(|e| e == "wzi"))
+        .collect();
+    paths.sort();
+    paths
+}
+
+#[test]
+fn the_whole_corpus_agrees() {
+    for version in ["v0.1", "v0.2"] {
+        for path in corpus(version) {
+            let stem = path.file_stem().unwrap().to_string_lossy().to_string();
+            let source = std::fs::read_to_string(&path).expect("readable example");
+            let (walked, compiled) =
+                both(vec![(stem.clone(), source)], vec![format!("{stem}.wzi")]);
+            assert_eq!(walked.0, compiled.0, "{stem}: output diverged");
+            assert_eq!(walked.1, compiled.1, "{stem}: panic diverged");
+        }
+    }
+}
+
+#[test]
+fn every_test_block_agrees() {
+    for version in ["v0.1", "v0.2"] {
+        for path in corpus(version) {
+            let stem = path.file_stem().unwrap().to_string_lossy().to_string();
+            let source = std::fs::read_to_string(&path).expect("readable example");
+            let (walked, compiled) = on_big_stack(move || {
+                let modules = vec![project::analyze_source(&stem, "x.wzi", source)];
+                let checked = project::check_modules(&modules, 0);
+                let units = units(&modules);
+                let mut walk_out = Vec::new();
+                let walked = interp::run_tests(&checked, &units, &mut walk_out);
+                let mut vm_out = Vec::new();
+                let compiled = vm::run_tests(&checked, &units, &mut vm_out);
+                (
+                    (walked.passed, walked.failed, walk_out),
+                    (compiled.passed, compiled.failed, vm_out),
+                )
+            });
+            assert_eq!(walked.0, compiled.0, "{} passed set", path.display());
+            assert_eq!(walked.1, compiled.1, "{} failed set", path.display());
+            assert_eq!(walked.2, compiled.2, "{} output", path.display());
+        }
+    }
+}
+
+// ---- semantics probes, run through both backends ----
+
+#[test]
+fn value_semantics_agree() {
+    let out = agree(
+        "deep value semantics",
+        "struct Inner {\n    items: List<Int>\n}\nstruct Outer {\n    inner: Inner\n}\nfn main() uses io {\n    var a = Outer(inner: Inner(items: [1, 2]))\n    let b = a\n    a.inner.items[0] = 99\n    print(\"{a.inner.items}\")\n    print(\"{b.inner.items}\")\n}\n",
+    );
+    assert_eq!(out, "[99, 2]\n[1, 2]\n");
+}
+
+#[test]
+fn inout_paths_agree() {
+    let out = agree(
+        "inout paths",
+        "struct P {\n    x: Int\n    y: Int\n}\nfn bump(n: inout Int) {\n    n += 1\n}\nfn rev(seg: inout List<Int>) {\n    var out: List<Int> = []\n    var i = seg.len()\n    for i > 0 {\n        i -= 1\n        out.push(seg[i])\n    }\n    seg = out\n}\nfn main() uses io {\n    var p = P(x: 1, y: 10)\n    bump(&p.x)\n    var xs = [1, 2, 3, 4, 5]\n    bump(&xs[2])\n    var m = [\"a\": 5]\n    bump(&m[\"a\"])\n    rev(&xs[1..4])\n    print(\"{p.x} {xs} {m[\"a\"] ?? 0}\")\n}\n",
+    );
+    assert_eq!(out, "2 [1, 4, 4, 2, 5] 6\n");
+}
+
+#[test]
+fn slices_agree() {
+    let out = agree(
+        "slices",
+        "fn main() uses io {\n    var xs = [1, 2, 3, 4, 5]\n    let mid = xs[1..4]\n    xs[0..2] = [9]\n    print(\"{mid} {xs}\")\n    let s = \"wizards\"\n    print(s[0..3])\n}\n",
+    );
+    assert_eq!(out, "[2, 3, 4] [9, 3, 4, 5]\nwiz\n");
+}
+
+#[test]
+fn closures_agree() {
+    assert_eq!(
+        agree(
+            "non-escaping closures share",
+            "fn main() uses io {\n    var total = 0\n    let doubled = [1, 2, 3].map(fn(n) {\n        total += n\n        n * 2\n    })\n    print(\"{doubled} {total}\")\n}\n",
+        ),
+        "[2, 4, 6] 6\n"
+    );
+    assert_eq!(
+        agree(
+            "escaping closures snapshot",
+            "fn main() uses io {\n    var count = 10\n    let report = fn() -> Int { count }\n    count = 99\n    print(\"{report()}\")\n}\n",
+        ),
+        "10\n"
+    );
+    assert_eq!(
+        agree(
+            "nested closures",
+            "fn main() uses io {\n    var total = 0\n    let outer = [1, 2].map(fn(a) {\n        [10, 20].map(fn(b) {\n            total += a * b\n            a + b\n        })\n    })\n    print(\"{outer} {total}\")\n}\n",
+        ),
+        "[[11, 21], [12, 22]] 90\n"
+    );
+}
+
+#[test]
+fn optional_chains_agree() {
+    let out = agree(
+        "optional chains short-circuit",
+        "fn describe(s: String, extra: String) -> String {\n    \"{s}{extra}\"\n}\nfn noisy() -> String uses io {\n    print(\"evaluated\")\n    \"!\"\n}\nfn main() uses io {\n    let absent: Option<String> = None\n    let r = absent?.describe(noisy())\n    print(\"{r.is_none()}\")\n}\n",
+    );
+    assert_eq!(out, "true\n");
+}
+
+#[test]
+fn optional_field_chains_agree() {
+    let out = agree(
+        "optional field chains",
+        "struct User {\n    name: String\n    nickname: Option<String>\n}\nfn main() uses io {\n    let a = Some(User(name: \"Ada\", nickname: Some(\"A\")))\n    let b: Option<User> = None\n    print(\"{a?.nickname ?? \"none\"}\")\n    print(\"{b?.name ?? \"none\"}\")\n    print(\"{a?.name?.len() ?? 0}\")\n}\n",
+    );
+    assert_eq!(out, "A\nnone\n3\n");
+}
+
+#[test]
+fn tuple_assignment_agrees() {
+    let out = agree(
+        "tuple assignment",
+        "fn main() uses io {\n    var a = 1\n    var b = 2\n    (a, b) = (b, a)\n    print(\"{a} {b}\")\n}\n",
+    );
+    assert_eq!(out, "2 1\n");
+}
+
+#[test]
+fn traps_agree_including_their_stacks() {
+    for (label, source) in [
+        (
+            "overflow",
+            "fn main() uses io {\n    var n = 9223372036854775807\n    n += 1\n    print(\"{n}\")\n}\n",
+        ),
+        (
+            "division by zero",
+            "fn half(n: Int, d: Int) -> Int {\n    n / d\n}\nfn main() uses io {\n    print(\"{half(1, 0)}\")\n}\n",
+        ),
+        (
+            "index out of bounds",
+            "fn at(xs: List<Int>, i: Int) -> Int {\n    xs[i]\n}\nfn main() uses io {\n    print(\"{at([1], 4)}\")\n}\n",
+        ),
+        (
+            "unwrap on None",
+            "fn main() uses io {\n    let absent: Option<Int> = None\n    print(\"{absent.unwrap()}\")\n}\n",
+        ),
+        (
+            "assert with an interpolated message",
+            "fn percent(part: Int, whole: Int) -> Int {\n    assert whole != 0, \"zero whole (part was {part})\"\n    part * 100 / whole\n}\nfn main() uses io {\n    print(\"{percent(1, 0)}\")\n}\n",
+        ),
+        (
+            "explicit panic",
+            "fn main() {\n    panic(\"unreachable\")\n}\n",
+        ),
+        (
+            "inclusive range overflow",
+            "fn main() uses io {\n    for i in 9223372036854775807..=9223372036854775807 {\n        print(\"{i}\")\n    }\n}\n",
+        ),
+    ] {
+        let (walked, compiled) = both(
+            vec![("main".to_string(), source.to_string())],
+            vec!["main".to_string()],
+        );
+        assert!(!walked.1.is_empty(), "{label}: expected a panic");
+        assert_eq!(walked.0, compiled.0, "{label}: output before the trap");
+        assert_eq!(walked.1, compiled.1, "{label}: panic report");
+    }
+}
+
+#[test]
+fn generics_and_traits_agree() {
+    let out = agree(
+        "generics, sorting, hashable keys",
+        "struct Cell {\n    row: Int\n    col: Int\n}\n\nfn tally<K: Hash>(keys: List<K>) -> Map<K, Int> {\n    var out: Map<K, Int> = [:]\n    for k in keys {\n        out[k] = (out[k] ?? 0) + 1\n    }\n    out\n}\n\nfn main() uses io {\n    var cells = [Cell(row: 2, col: 1), Cell(row: 1, col: 9)]\n    cells.sort()\n    print(\"{cells}\")\n    let counts = tally([(1, 2), (1, 2), (3, 4)])\n    print(\"{counts[(1, 2)] ?? 0}\")\n    var readings = [1.5, 0.0 / 0.0, -2.0]\n    readings.sort()\n    print(\"{readings}\")\n}\n",
+    );
+    assert_eq!(
+        out,
+        "[Cell(row: 1, col: 9), Cell(row: 2, col: 1)]\n2\n[-2, 1.5, NaN]\n"
+    );
+}
+
+#[test]
+fn defaults_labels_and_writebacks_agree() {
+    let out = agree(
+        "defaults, labels, inout writeback",
+        "fn clamp(x: Int, low: Int = 0, high: Int = 100) -> Int {\n    if x < low { low } else if x > high { high } else { x }\n}\nfn grow(xs: inout List<Int>, by: Int = 1) {\n    xs.push(by)\n}\nfn main() uses io {\n    print(\"{clamp(-5)} {clamp(50, high: 10)} {clamp(5, 0, 10)}\")\n    var xs = [1]\n    grow(&xs)\n    grow(&xs, 7)\n    xs.grow(9)\n    print(\"{xs}\")\n}\n",
+    );
+    assert_eq!(out, "0 10 5\n[1, 1, 7, 9]\n");
+}
+
+#[test]
+fn control_flow_agrees() {
+    let out = agree(
+        "every loop form, break, continue",
+        "fn main() uses io {\n    var seen: List<Int> = []\n    for i in 0..5 {\n        if i == 1 {\n            continue\n        }\n        if i == 4 {\n            break\n        }\n        seen.push(i)\n    }\n    var n = 0\n    for n < 3 {\n        n += 1\n        if n == 2 {\n            continue\n        }\n        seen.push(n * 10)\n    }\n    var k = 0\n    for {\n        k += 1\n        if k > 2 {\n            break\n        }\n        seen.push(k * 100)\n    }\n    for (key, value) in [\"a\": 1, \"b\": 2] {\n        seen.push(value)\n        print(key)\n    }\n    print(\"{seen}\")\n}\n",
+    );
+    assert_eq!(out, "a\nb\n[0, 2, 3, 10, 30, 100, 200, 1, 2]\n");
+}
+
+#[test]
+fn patterns_agree() {
+    let out = agree(
+        "every pattern form",
+        "struct User {\n    id: Int\n    name: String\n}\nenum Shape {\n    Circle(Float)\n    Rect(Float, Float)\n    Empty\n}\nfn describe(s: Shape) -> String {\n    match s {\n        Circle(r) => \"circle {r}\"\n        Shape.Rect(w, h) => \"{w}x{h}\"\n        Empty => \"nothing\"\n    }\n}\nfn band(n: Int) -> String {\n    match n {\n        0..=4 => \"low\"\n        5 | 6 | 7 => \"mid\"\n        x if x > 100 => \"huge\"\n        _ => \"high\"\n    }\n}\nfn main() uses io {\n    print(describe(Shape.Circle(2.0)))\n    print(describe(Shape.Rect(1.0, 2.0)))\n    print(describe(Shape.Empty))\n    print(\"{band(2)} {band(6)} {band(50)} {band(500)}\")\n    let u = User(id: 7, name: \"Ada\")\n    match u {\n        User(id, ..) => print(\"{id}\")\n    }\n    match (1, \"x\") {\n        (n, s) => print(\"{n}{s}\")\n    }\n}\n",
+    );
+    assert_eq!(out, "circle 2\n1x2\nnothing\nlow mid high huge\n7\n1x\n");
+}
+
+#[test]
+fn try_propagation_agrees() {
+    let out = agree(
+        "try",
+        "enum E {\n    Bad(String)\n}\nfn parse(text: String) -> Result<Int, E> {\n    match text.parse_int() {\n        Ok(n) => Ok(n)\n        Err(_) => Err(E.Bad(text))\n    }\n}\nfn total(a: String, b: String) -> Result<Int, E> {\n    let x = try parse(a)\n    let y = try parse(b)\n    Ok(x + y)\n}\nfn main() uses io {\n    print(\"{total(\"1\", \"2\")}\")\n    print(\"{total(\"1\", \"z\")}\")\n}\n",
+    );
+    assert_eq!(out, "Ok(3)\nErr(Bad(\"z\"))\n");
+}
+
+#[test]
+fn string_formatting_agrees() {
+    let out = agree(
+        "format specs",
+        "fn main() uses io {\n    let name = \"Wizzy\"\n    let price = 19.994\n    let qty = 3\n    print(\"{name:<10}|{qty:5}|{qty:03}|{price:.2}|{price:,}|{qty:x}|{price:.1%}\")\n    print(\"set: {{1, 2}}\")\n}\n",
+    );
+    assert!(out.contains("Wizzy     |"), "{out}");
+}
+
+#[test]
+fn recursion_agrees() {
+    let out = agree(
+        "recursion and mutual recursion",
+        "fn even(n: Int) -> Bool {\n    if n == 0 { true } else { odd(n - 1) }\n}\nfn odd(n: Int) -> Bool {\n    if n == 0 { false } else { even(n - 1) }\n}\nfn fib(n: Int) -> Int {\n    if n < 2 { n } else { fib(n - 1) + fib(n - 2) }\n}\nfn main() uses io {\n    print(\"{even(10)} {odd(7)} {fib(20)}\")\n}\n",
+    );
+    assert_eq!(out, "true true 6765\n");
+}
+
+#[test]
+fn constants_agree() {
+    let out = agree(
+        "constants in dependency order",
+        "struct P {\n    x: Int\n}\nlet BASE = 10\nlet DOUBLE = BASE * 2\nlet ORIGIN = P(x: DOUBLE)\nlet GREETING = \"base {BASE}, doubled {DOUBLE}\"\nfn main() uses io {\n    print(GREETING)\n    print(\"{ORIGIN.x}\")\n}\n",
+    );
+    assert_eq!(out, "base 10, doubled 20\n20\n");
+}
+
+#[test]
+fn modules_agree() {
+    let geometry = "pub struct Point {\n    x: Int\n    y: Int\n}\n\npub fn area(w: Int, h: Int) -> Int {\n    w * h\n}\n";
+    let main = "import geometry\n\nfn main() uses io {\n    let p = geometry.Point(x: 3, y: 4)\n    print(\"{geometry.area(p.x, p.y)}\")\n}\n";
+    let (walked, compiled) = both(
+        vec![
+            ("main".to_string(), main.to_string()),
+            ("geometry".to_string(), geometry.to_string()),
+        ],
+        vec!["main".to_string()],
+    );
+    assert_eq!(walked, compiled);
+    assert_eq!(walked.0, "12\n");
+}
+
+#[test]
+fn function_values_agree() {
+    let out = agree(
+        "first-class functions",
+        "fn double(n: Int) -> Int {\n    n * 2\n}\nfn apply(f: fn(Int) -> Int, x: Int) -> Int {\n    f(f(x))\n}\nstruct Wrap {\n    value: Int\n}\nfn main() uses io {\n    print(\"{apply(double, 5)}\")\n    let g = double\n    print(\"{g(7)}\")\n    print(\"{[1, 2].map(Wrap)}\")\n    print(\"{[1, 2].map(Some)}\")\n}\n",
+    );
+    assert_eq!(
+        out,
+        "20\n14\n[Wrap(value: 1), Wrap(value: 2)]\n[Some(1), Some(2)]\n"
+    );
+}

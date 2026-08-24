@@ -24,12 +24,21 @@ enum Command {
     /// Run a program's `fn main()`
     Run {
         file: PathBuf,
+        /// Use the tree-walking interpreter instead of the bytecode VM. The
+        /// two are gated to produce identical output; this selects the
+        /// reference one.
+        #[arg(long)]
+        tree_walk: bool,
         /// Program arguments, after `--` (read via std.env)
         #[arg(last = true)]
         args: Vec<String>,
     },
     /// Run test blocks — of one file, or of the whole project
-    Test { file: Option<PathBuf> },
+    Test {
+        file: Option<PathBuf>,
+        #[arg(long)]
+        tree_walk: bool,
+    },
     /// Scaffold a new Wizzy project
     New { name: String },
     /// Apply the compiler's machine-applicable fixes — above all, `uses` clauses
@@ -64,8 +73,12 @@ fn main() -> ExitCode {
     // interpreter's generous stack rather than the default one.
     on_big_stack(move || match Cli::parse().command {
         Command::Check { file, json } => check(&file, json),
-        Command::Run { file, args } => run(&file, args),
-        Command::Test { file } => test(file.as_deref()),
+        Command::Run {
+            file,
+            tree_walk,
+            args,
+        } => run(&file, args, tree_walk),
+        Command::Test { file, tree_walk } => test(file.as_deref(), tree_walk),
         Command::New { name } => new_project(&name),
         Command::Fmt { paths, check, json } => fmt(&paths, check, json),
         Command::Fix { file, check } => fix(file.as_deref(), check),
@@ -171,7 +184,7 @@ fn check(file: &Path, json: bool) -> ExitCode {
     }
 }
 
-fn run(file: &Path, args: Vec<String>) -> ExitCode {
+fn run(file: &Path, args: Vec<String>, tree_walk: bool) -> ExitCode {
     let analyzed = match analyze(file) {
         Ok(a) => a,
         Err(message) => {
@@ -186,7 +199,12 @@ fn run(file: &Path, args: Vec<String>) -> ExitCode {
     program_args.extend(args);
     let units = units(&analyzed.modules);
     let mut stdout = std::io::stdout();
-    match interp::run_main(&analyzed.checked, &units, program_args, &mut stdout) {
+    let result = if tree_walk {
+        interp::run_main(&analyzed.checked, &units, program_args, &mut stdout)
+    } else {
+        wizc::vm::run_main(&analyzed.checked, &units, program_args, &mut stdout)
+    };
+    match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(panic) => {
             eprint!("{panic}");
@@ -195,7 +213,7 @@ fn run(file: &Path, args: Vec<String>) -> ExitCode {
     }
 }
 
-fn test(file: Option<&Path>) -> ExitCode {
+fn test(file: Option<&Path>, tree_walk: bool) -> ExitCode {
     let (modules, entry) = match file {
         Some(file) => match project::load_program(file) {
             Ok(modules) => (modules, 0),
@@ -222,7 +240,11 @@ fn test(file: Option<&Path>) -> ExitCode {
     let mut stdout = std::io::stdout();
     let total = analyzed.checked.world.tests.len();
     println!("running {total} test{}", if total == 1 { "" } else { "s" });
-    let outcome = interp::run_tests(&analyzed.checked, &units, &mut stdout);
+    let outcome = if tree_walk {
+        interp::run_tests(&analyzed.checked, &units, &mut stdout)
+    } else {
+        wizc::vm::run_tests(&analyzed.checked, &units, &mut stdout)
+    };
     for name in &outcome.passed {
         println!("test {name} ... ok");
     }

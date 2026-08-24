@@ -63,8 +63,15 @@ copy-on-write behind a `Value`/`Heap` abstraction (see
 
 ## v0.2 — Engine + honesty
 
-- **Bytecode VM** replacing the tree-walker (register-based, type-specialized opcodes;
-  same `Value`/`Heap` abstraction underneath)
+- **Bytecode VM — done**: register-based, one dispatch loop over an explicit frame
+  stack (guest frames are data, which is what green threads will need), opcodes
+  specialised by static type at compile time (`AddInt` vs `AddFloat`), the same
+  `Value`/`Heap` underneath, and one shared builtin implementation. It is the default
+  backend for `wzi run` and `wzi test`; `--tree-walk` selects the reference one.
+  ~2.1x faster than the tree-walker on call- and arithmetic-heavy code, before any
+  memory-engine work. Gate held by a **differential test**: every corpus program,
+  every test block, and eighteen semantics probes must produce byte-identical output
+  on both backends — including the text and stack trace of every panic.
 - **Memory engine**: reference counting with **drop-guided, frame-limited reuse**
   (see [docs/design/memory.md](docs/design/memory.md)) — committed only after the
   benchmark gate passes
@@ -92,6 +99,12 @@ copy-on-write behind a `Value`/`Heap` abstraction (see
 
 **Exit gate:** memory benchmarks within ~1.5x of Go on the churn suite; all v0.1 examples
 plus the concurrency/resource examples from `examples/future/` promoted and passing.
+
+The churn half of that gate is still open, and the reason is exactly what
+[memory.md](docs/design/memory.md) predicts: with no borrow inference, reading a
+collection out of its place to pass it `inout` bumps its refcount, so every
+`xs.push(x)` copies — accumulation is quadratic on both backends. That is an IR-level
+optimisation, deliberately not prototyped in either interpreter.
 
 ## v0.3 — Authority + reach
 

@@ -7,6 +7,7 @@ pub mod lower;
 pub mod project;
 pub mod span;
 pub mod syntax;
+pub mod vm;
 
 mod db;
 

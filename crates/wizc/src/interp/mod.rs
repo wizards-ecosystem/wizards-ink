@@ -88,7 +88,7 @@ fn unit_of<'a>(units: &'a [ModuleUnit<'a>], module: ModuleId) -> &'a ModuleUnit<
     &units[module.0 as usize - crate::check::world::STD_MODULES]
 }
 
-fn render_panic(panic: &Panic, units: &[ModuleUnit]) -> String {
+pub fn render_panic(panic: &Panic, units: &[ModuleUnit]) -> String {
     let mut out = format!("panic: {}\n", panic.message);
     out.push_str(&format!(
         "  --> {}\n",

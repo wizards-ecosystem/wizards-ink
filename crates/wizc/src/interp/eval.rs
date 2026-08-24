@@ -86,10 +86,6 @@ impl<'a> Interp<'a> {
         &self.checked.world
     }
 
-    pub(crate) fn cli_args(&self) -> &[String] {
-        &self.args
-    }
-
     /// splitmix64 — small, fast, and good enough for `std.random`.
     pub(crate) fn next_random(&mut self) -> u64 {
         self.rng = self.rng.wrapping_add(0x9E37_79B9_7F4A_7C15);
@@ -105,6 +101,19 @@ impl<'a> Interp<'a> {
 
     fn tables(&self, module: ModuleId) -> &'a ModuleTables {
         self.checked.tables(module)
+    }
+
+    /// One builtin, wrapping its panic back into a signal.
+    fn run_builtin(
+        &mut self,
+        kind: crate::check::world::Builtin,
+        args: Vec<Value>,
+        module: ModuleId,
+        span: Span,
+    ) -> Flow<(Value, Option<Value>)> {
+        let host: &mut dyn crate::interp::builtins::Host = self;
+        host.builtin(kind, args, module, span)
+            .map_err(|panic| Box::new(Signal::Panic(*panic)))
     }
 
     pub(crate) fn panic_at(
@@ -506,7 +515,7 @@ impl<'a> Interp<'a> {
             }
             CallTarget::Builtin(id) => {
                 let kind = self.world().builtin(id).kind;
-                let (result, writeback) = self.builtin(kind, param_values, module, span)?;
+                let (result, writeback) = self.run_builtin(kind, param_values, module, span)?;
                 if let Some(new_first) = writeback {
                     let (_, place) = writebacks.first().expect("inout builtin has a place");
                     self.place_write(frame, place, new_first)?;
@@ -592,7 +601,7 @@ impl<'a> Interp<'a> {
             Value::Fn(id) => self.call_fn(id, args, module, span),
             Value::Builtin(id) => {
                 let kind = self.world().builtin(id).kind;
-                let (result, writeback) = self.builtin(kind, args, module, span)?;
+                let (result, writeback) = self.run_builtin(kind, args, module, span)?;
                 debug_assert!(writeback.is_none(), "inout builtins are not values");
                 Ok(result)
             }
@@ -1394,10 +1403,54 @@ pub(crate) fn canonical(f: f64) -> f64 {
 
 /// The `random` effect's state. Seeded from the clock; `wzi test` will pin it
 /// once capability-value mocking lands.
-fn seed_rng() -> u64 {
+pub(crate) fn seed_rng() -> u64 {
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos() as u64)
         .unwrap_or(0x9E3779B97F4A7C15);
     nanos | 1
+}
+
+/// The tree-walker as a builtin host, so both backends share one `print`.
+impl<'a> crate::interp::builtins::Host for Interp<'a> {
+    fn world(&self) -> &crate::check::world::World {
+        &self.checked.world
+    }
+
+    fn out(&mut self) -> &mut dyn Write {
+        self.out
+    }
+
+    fn cli_args(&self) -> &[String] {
+        &self.args
+    }
+
+    fn next_random(&mut self) -> u64 {
+        Interp::next_random(self)
+    }
+
+    fn call_value(
+        &mut self,
+        f: Value,
+        args: Vec<Value>,
+        module: ModuleId,
+        span: Span,
+    ) -> Result<Value, Box<Panic>> {
+        match Interp::call_value(self, f, args, module, span) {
+            Ok(value) => Ok(value),
+            Err(signal) => match *signal {
+                Signal::Panic(panic) => Err(Box::new(panic)),
+                _ => unreachable!("only panics escape a called value"),
+            },
+        }
+    }
+
+    fn raise(&self, module: ModuleId, span: Span, message: String) -> Box<Panic> {
+        Box::new(Panic {
+            message,
+            module,
+            span,
+            stack: self.stack.clone(),
+        })
+    }
 }

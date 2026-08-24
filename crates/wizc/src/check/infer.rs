@@ -185,6 +185,8 @@ struct Checker<'a> {
     span_hint: Span,
     /// (expr span, ty) for every inferred expression — resolution audited at the end.
     audit: Vec<(Span, Ty)>,
+    /// Every expression's type, resolved at the end for the backends.
+    expr_tys: Vec<(ExprId, Ty)>,
     holes: Vec<HoleCheck>,
     stmt_results: Vec<(Span, Ty)>,
     map_keys: Vec<(Span, Ty)>,
@@ -215,6 +217,7 @@ impl<'a> Checker<'a> {
             bound_checks: Vec::new(),
             span_hint: Span::new(0, 0),
             audit: Vec::new(),
+            expr_tys: Vec::new(),
             holes: Vec::new(),
             stmt_results: Vec::new(),
             map_keys: Vec::new(),
@@ -562,6 +565,7 @@ impl<'a> Checker<'a> {
             self.unify_at(&ty, exp, span, "this expression");
         }
         self.audit.push((span, ty.clone()));
+        self.expr_tys.push((expr, ty.clone()));
         ty
     }
 
@@ -3185,6 +3189,12 @@ impl<'a> Checker<'a> {
         }
 
         self.verify_bounds();
+
+        for (expr, ty) in std::mem::take(&mut self.expr_tys) {
+            if matches!(self.u.resolve(&ty), Ty::Float) {
+                self.tables.float_exprs.insert(expr);
+            }
+        }
     }
 
     fn check_format(&mut self, ty: &Ty, spec: &ast::FormatSpec, span: Span) {

@@ -49,6 +49,9 @@ pub struct ModuleTables {
     /// For `?.` field/method exprs: the member already produces an Option, so
     /// the chain result is not wrapped again (Swift's flattening rule).
     pub opt_flatten: HashMap<ast::ExprId, bool>,
+    /// Expressions of type `Float`. Arithmetic opcodes are chosen by static
+    /// type, so a backend that compiles rather than walks needs to know.
+    pub float_exprs: HashSet<ast::ExprId>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

@@ -22,9 +22,12 @@ WIR-L   low-level: bytecode / Wasm / Cranelift input
 MLIR's lesson, applied: **don't erase semantic information prematurely** — diagnostics,
 security audits (`wzi effects`, `wzi capabilities`), `wzi explain-memory`, and AI tooling
 all read WIR-H. Backend order: tree-walking interpreter over typed AST (v0.1) → bytecode
-VM (v0.2) → WebAssembly (v0.3) → Cranelift native (v0.4+; LLVM not planned). **Semantics
-never depend on the backend** — the spec plus decided designs define one meaning;
-backends only change speed. Two guarantees that make that pledge real (from the research
+VM (v0.2, **shipped**) → WebAssembly (v0.3) → Cranelift native (v0.4+; LLVM not
+planned). **Semantics never depend on the backend** — the spec plus decided designs
+define one meaning; backends only change speed. That is enforced, not promised: a
+differential test runs every corpus program and every semantics probe on both live
+backends and requires byte-identical output, panic text and stack trace included.
+Two guarantees that make that pledge real (from the research
 pass): Map iteration is insertion-ordered and NaNs are canonical on every backend
 ([spec/03](../spec/03-types.md)).
 
