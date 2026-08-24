@@ -12,7 +12,7 @@ struct Greeting {
 
 fn greet(req: http.Request) -> http.Response {
     let name = req.query("name").unwrap_or("stranger")
-    let body = Greeting { name: name, message: "Hello, {name}!" }
+    let body = Greeting(name: name, message: "Hello, {name}!")
     http.ok(json.encode(body))
 }
 

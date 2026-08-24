@@ -1,6 +1,6 @@
 # ADR-0012: Restricted Generics in v0.1
 
-- Status: accepted
+- Status: accepted (amended by ADR-0018)
 - Date: 2026-08-23
 
 ## Problem

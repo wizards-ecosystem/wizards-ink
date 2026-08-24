@@ -12,7 +12,7 @@ fn distance(a: Point, b: Point) -> Float {
 }
 
 fn main() uses io {
-    var a = Point { x: 0.0, y: 0.0 }
+    var a = Point(x: 0.0, y: 0.0)
     let b = a                      // b is its own independent value
 
     a.x = 99.0                     // does not touch b — ever
@@ -20,13 +20,13 @@ fn main() uses io {
     print("a.x = {a.x}")           // 99
     print("b.x = {b.x}")           // 0
 
-    let origin = Point { x: 0.0, y: 0.0 }
-    let p = Point { x: 3.0, y: 4.0 }
+    let origin = Point(x: 0.0, y: 0.0)
+    let p = Point(x: 3.0, y: 4.0)
     print("distance: {distance(origin, p)}")     // 5
 }
 
 test "value semantics" {
-    var a = Point { x: 1.0, y: 2.0 }
+    var a = Point(x: 1.0, y: 2.0)
     let b = a
     a.x = 42.0
     assert b.x == 1.0

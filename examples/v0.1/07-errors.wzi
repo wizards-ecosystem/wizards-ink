@@ -29,7 +29,7 @@ fn parse_config(text: String) -> Result<Config, ConfigError> {
     let host = lines.get(0).unwrap()
     let port = try parse_port(lines.get(1).unwrap())
 
-    Ok(Config { host: host, port: port })
+    Ok(Config(host: host, port: port))
 }
 
 fn main() uses io {

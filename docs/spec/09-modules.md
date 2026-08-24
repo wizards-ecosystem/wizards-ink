@@ -73,8 +73,8 @@ Test blocks are first-class declarations, allowed in any module:
 
 ```wzi
 test "distance is symmetric" {
-    let a = Point { x: 0.0, y: 0.0 }
-    let b = Point { x: 3.0, y: 4.0 }
+    let a = Point(x: 0.0, y: 0.0)
+    let b = Point(x: 3.0, y: 4.0)
     assert distance(a, b) == distance(b, a)
 }
 ```

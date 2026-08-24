@@ -22,22 +22,33 @@ Statements are **newline-terminated**. There are no semicolons.
 A line **continues** onto the next (the newline is not a terminator) if and only if:
 
 1. it ends inside an open delimiter — `(`, `[`, `{` of an expression context — or
-2. it ends with a binary operator, `=`, `=>`, `,`, or `.`
+2. it ends with a binary operator, `=`, `=>`, or `,` — or
+3. the **next** line's first token is `.` (method/field chains continue leading-dot style)
 
 ```wzi
 let total = price +
     tax                    // continues: line ended with `+`
 
-let point = Point {
+let point = Point(
     x: 1.0,
     y: 2.0,
-}                          // continues: inside open delimiter
+)                          // continues: inside open delimiter
 
-let a = b
-- c                        // TWO statements: `let a = b`, then the statement `-c`
-                           // (this is a type error, which is the point — write `b - c`
-                           // on one line or break after the operator)
+let name = raw
+    .trim()
+    .to_lower()            // continues: next lines start with `.`
 ```
+
+Two companion rules close the classic newline-inference bug holes
+([research](../research/syntax-tooling.md)):
+
+- **Prefix operators are whitespace-sensitive.** `-`, `!`, and `&` are prefix operators
+  only when flush against their operand: `-c` is negation, `a - c` is subtraction, and
+  `a -c` is a compile error. This makes "a line accidentally starting a new statement
+  with `-`" impossible to write ambiguously.
+- **An unused non-unit expression result is a compile error.** Only the final expression
+  of a block may produce a value without consuming it; a discarded value must be written
+  `let _ = expr`. A stray `-c` statement is therefore an error, never silently dead code.
 
 Struct fields, enum variants, function arguments, list/map elements, and match arms are
 separated by **newlines or commas** — a trailing comma is always allowed. (The original
@@ -87,6 +98,9 @@ for functions/variables/modules, `UpperCamelCase` for types and enum variants.
 -> => . , : :: & ? ( ) [ ] { }
 ```
 
-`&` appears only at call sites before an `inout` argument ([chapter 5](05-functions.md)).
-`?` is reserved punctuation (unused in v0.1 — error propagation is the `try` prefix,
+`&` is legal only as the first token of a call argument, flush against its operand
+(`f(&x)`, `sort(&scores)`) — see [chapter 5](05-functions.md); a future bitwise-and would
+arrive with the standard whitespace discipline and cannot collide (argument lists sit
+inside parens, where newline termination is suspended anyway). `?` is reserved
+punctuation (unused in v0.1 — error propagation is the `try` prefix,
 [chapter 7](07-errors.md)). `::` is reserved (unused in v0.1).

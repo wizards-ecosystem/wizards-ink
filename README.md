@@ -78,6 +78,7 @@ What you're seeing:
 | [docs/spec/](docs/spec/) | The v0.1 language specification (9 chapters) |
 | [docs/design/](docs/design/) | Decided architecture beyond v0.1: memory, effects, authority, concurrency, resources, compiler, tooling |
 | [docs/decisions/](docs/decisions/) | Decision records (ADRs) — every design fork, with rationale |
+| [docs/research/](docs/research/) | Deep-research archive: six adversarial reports stress-testing every pillar, with sources |
 | [docs/spec-review.md](docs/spec-review.md) | Audit of the original draft brief: 18 defects found and how each was resolved |
 | [examples/v0.1/](examples/v0.1/) | Programs the v0.1 interpreter must run |
 | [examples/future/](examples/future/) | Design sketches of post-v0.1 features |

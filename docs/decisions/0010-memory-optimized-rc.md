@@ -1,6 +1,6 @@
 # ADR-0010: Compiler-Optimized Reference Counting + Reuse Analysis
 
-- Status: accepted
+- Status: accepted (amended by ADR-0018)
 - Date: 2026-08-23
 
 ## Problem

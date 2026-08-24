@@ -16,9 +16,11 @@ in `examples/v0.1/`. (Interpreter first, VM later — see
 
 Language surface in v0.1:
 
-- `let` / `var` bindings, value semantics, `inout` parameters
-- `Int` (64-bit, overflow traps), `Float` (f64), `Bool`, `String`
-- Structs, enums, **restricted generics** (no trait bounds), `Option`, `Result`
+- `let` / `var` bindings, value semantics, `inout` parameters + **inout paths**
+  (`&xs[i]`, `&p.x`) and COW slices (`xs[a..b]`)
+- `Int` (64-bit, overflow traps), `Float` (f64, canonical NaN), `Bool`, `String`
+- Structs (call-syntax construction, ADR-0017), enums, **restricted generics** (no trait
+  bounds, type-erased execution), `Option`, `Result`
 - Control flow: `if`/`else` and `match` as expressions, `while`, `for-in`
 - Pattern matching with exhaustiveness checking
 - `try` propagation, panics, `assert`
@@ -37,15 +39,22 @@ copy-on-write behind a `Value`/`Heap` abstraction (see
 
 ## v0.2 — Engine + honesty
 
-- **Bytecode VM** replacing the tree-walker (same `Value`/`Heap` abstraction underneath)
-- **Memory engine**: optimized reference counting with reuse analysis — committed only
-  after the benchmark gate in [docs/design/memory.md](docs/design/memory.md) passes
-- **Effects enforced (Dial 3)**: machine-maintained `uses` clauses become compile-checked;
-  `wzi fix` auto-inserts/updates them
-- **Traits** (`Show`, `Eq`, `Ord`, `Hash` first; interpolation retargets onto `Show`)
-- **Structured concurrency**: green threads, `spawn` + `scope`, channels (deep-copy sends)
+- **Bytecode VM** replacing the tree-walker (register-based, type-specialized opcodes;
+  same `Value`/`Heap` abstraction underneath)
+- **Memory engine**: reference counting with **drop-guided, frame-limited reuse**
+  (see [docs/design/memory.md](docs/design/memory.md)) — committed only after the
+  benchmark gate passes
+- **Effects enforced (Dial 3)**: machine-maintained `uses` clauses become
+  compile-checked; `wzi fix` auto-inserts/updates them; `uses`-line merge driver;
+  capability-value mocking (`with time = FakeClock(...)`)
+- **Traits** (`Show`, `Eq`, `Ord`, `Hash` auto-derived structurally; interpolation
+  retargets onto `Show`; Rust-style coherence)
+- **Structured concurrency**: green threads with **fuel-based preemption**, `spawn` +
+  `scope` with Trio failure/cancellation semantics, channels (move-on-unique, else
+  deep-copy)
 - **`resource` types**: linear, non-copyable, compiler-tracked cleanup
 - Compiler query API (alpha): `wzi effects`, structured diagnostics over stdio/JSON
+  (Salsa query spine exists since v0.1 — this exposes it)
 
 **Exit gate:** memory benchmarks within ~1.5x of Go on the churn suite; all v0.1 examples
 plus the concurrency/resource examples from `examples/future/` promoted and passing.

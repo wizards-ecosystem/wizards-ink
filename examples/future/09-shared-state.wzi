@@ -22,7 +22,7 @@ fn mute(settings: Shared<Settings>) uses state {
 }
 
 fn main() uses io, state {
-    let settings = Shared(Settings { theme: "dark", volume: 7 })
+    let settings = Shared(Settings(theme: "dark", volume: 7))
 
     scope {
         spawn watch_volume(settings)

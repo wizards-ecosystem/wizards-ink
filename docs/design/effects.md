@@ -1,13 +1,22 @@
 # Design: Effects — Always Visible, Machine-Maintained ("Dial 3")
 
-Decision: [ADR-0008](../decisions/0008-effects-dial-3.md). Enforcement lands v0.2.
+Decision: [ADR-0008](../decisions/0008-effects-dial-3.md), amended by
+[ADR-0018](../decisions/0018-research-pass-refinements.md) after the adversarial
+research pass ([research/effects.md](../research/effects.md)). Enforcement lands v0.2.
 
 ## The model
 
 An **effect** is a static label describing what running a function may do to the world:
-`io`, `fs.read`, `fs.write`, `net`, `process`, `time`, `random`, `suspend` (may yield the
-green thread), `state` (touches a `Shared<T>`). Effects are **transitive**: a function
-has the union of its own primitive effects and those of everything it calls.
+`io`, `fs.read`, `fs.write`, `net`, `process`, `time`, `random`, `state` (touches a
+`Shared<T>`), `ambient` (uses convenience-mode default authority —
+[authority.md](authority.md)). Effects are **transitive**: a function has the union of
+its own primitive effects and those of everything it calls.
+
+Suspension (`suspend` — may yield the green thread) is tracked by the compiler for the
+scheduler and for `@nosuspend` contexts, but is **never displayed** in `uses` clauses:
+under green threads nearly every I/O effect implies it, so displaying it would be a
+tautology that doubles diff churn and quietly re-introduces function coloring — the
+research pass's sharpest finding.
 
 Wizzy's rule — the strongest honest setting:
 
@@ -45,9 +54,38 @@ which is Wizzy's core thesis operating as designed.
   never hard-codes `ai` (or anything else). New domains extend the system without
   compiler changes.
 - Higher-order functions are effect-polymorphic implicitly: `map(f)` has whatever effects
-  `f` has. The programmer writes nothing; the machinery (effect rows) lives in the
-  compiler. Explicit effect-polymorphism syntax is deliberately absent until evidence
-  demands it.
+  `f` has. The programmer writes nothing; the machinery (set-based effect inference —
+  sound and decidable at rank 1, per Koka/Flix) lives in the compiler. Explicit
+  effect-polymorphism syntax is deliberately absent.
+
+## Function types: where effect syntax does appear
+
+The research pass confirmed what every effect-typed language discovered: the "never
+write effect syntax" promise must draw its honest boundary at **functions stored in
+data**. The rule (Flix's, proven livable):
+
+- A bare `fn(A) -> B` type in **parameter position** is implicitly effect-polymorphic —
+  callbacks and HOFs never need annotation, and a bare-looking `map` signature is
+  *polymorphic*, not pure. Documented loudly.
+- A bare `fn(A) -> B` in a **struct field or return position** means **pure**. Storing
+  or returning an effectful function writes the effect into the type:
+  `on_click: fn() -> Unit uses net`. This is the only place effect syntax is ever
+  hand-adjacent — and `wzi fix` writes these too.
+- Trait method declarations may carry `uses` bounds (an effect budget impls must fit).
+
+## Machine-maintenance hygiene
+
+The failure modes of generated annotations (F# signature files' drift, diff noise,
+review blindness) are designed against, not hoped away:
+
+- Canonical formatting: sorted effects, deterministic layout, `uses fs` rollup when all
+  sub-effects are present — the formatter and fixer can never disagree.
+- A **semantic merge driver for `uses` lines** ships with the toolchain from day one.
+- CI distinguishes **effect added** (requires human acknowledgment, reviewed like a
+  lockfile change) from **effect removed** (auto-cleaned silently). Annotation blindness
+  is prevented by making only the dangerous direction demand attention.
+- `debug.trace(...)` is a blessed, effect-exempt intrinsic (flagged in release builds) —
+  debugging never triggers a signature-rewrite cascade.
 
 ## Panics are not effects
 
@@ -55,11 +93,16 @@ Panics (bugs, overflow, bad indexing) are untracked aborts — a `panics` effect
 up on nearly every function and prove nothing. Recoverable failure is already visible as
 `Result`. See [spec/07-errors.md](../spec/07-errors.md).
 
-## Effects power determinism and testing
+## Effects power determinism and testing — via capability values, not handlers
 
-Because `time`, `random`, `net`, and `suspend` are effects, `wzi test` can swap handlers:
-fake clock, seeded randomness, recorded network. Deterministic tests of "hard to mock"
-code become configuration, not heroics. (Handler-swapping design lands with v0.2
+Because `time`, `random`, and `net` are effects backed by capability records, `wzi test`
+swaps implementations: fake clock, seeded randomness, recorded network —
+`with time = FakeClock(start: 0) { body }`. These are **tail-resumptive capability
+values** (a fake clock is just a record of functions), *not* delimited-continuation
+effect handlers: multi-shot continuations are permanently out of the language — they
+duplicate stack references, which is poison for the non-atomic refcounting memory model
+([research/effects.md](../research/effects.md)), and mocking never needs them.
+Generators, if ever wanted, arrive as green-thread coroutines instead. (Lands with v0.2
 enforcement.)
 
 ## What effects are not

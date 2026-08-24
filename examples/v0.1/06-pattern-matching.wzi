@@ -25,11 +25,11 @@ fn greeting(day: Int) -> String {
 }
 
 fn main() uses io {
-    let u = User { id: 7, name: "Ada", age: 36 }
+    let u = User(id: 7, name: "Ada", age: 36)
 
     // Struct destructuring in a match
     match u {
-        User { name, age, .. } => print("{name} pays {ticket_price(age)}")
+        User(name, age, ..) => print("{name} pays {ticket_price(age)}")
     }
 
     // Destructuring in a let

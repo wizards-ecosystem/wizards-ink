@@ -1,6 +1,6 @@
 # ADR-0014: Newline-Terminated Statements
 
-- Status: accepted
+- Status: accepted (amended by ADR-0018)
 - Date: 2026-08-23
 
 ## Problem

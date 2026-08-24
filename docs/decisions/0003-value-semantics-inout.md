@@ -1,6 +1,6 @@
 # ADR-0003: Value Semantics + Explicit `inout`
 
-- Status: accepted
+- Status: accepted (amended by ADR-0018)
 - Date: 2026-08-23
 
 ## Problem

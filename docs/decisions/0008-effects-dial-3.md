@@ -1,6 +1,6 @@
 # ADR-0008: Effects Always Visible, Machine-Maintained ("Dial 3")
 
-- Status: accepted
+- Status: accepted (amended by ADR-0018)
 - Date: 2026-08-23
 
 ## Problem

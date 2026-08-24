@@ -46,7 +46,14 @@ fuzzing.
 
 ## Design rules for all tooling
 
-1. Every command's output has a `--json` twin (the human text is a rendering of it).
-2. Anything the compiler knows, a tool can query — no private knowledge.
+1. Every command's output has a `--json` twin (the human text is a rendering of it), and
+   diagnostics additionally emit `--format=sarif` for CI/code-scanning interop.
+2. Anything the compiler knows, a tool can query — no private knowledge. The CLI, the
+   JSON-RPC service, the LSP server, and the MCP server are four thin frontends over the
+   same query database ([compiler-architecture.md](compiler-architecture.md)).
 3. Tools never guess: they read WIR-H facts. If a tool wants information the IR lost,
    the fix is to stop erasing it, not to re-derive it heuristically.
+4. `wzi fix` applies only `MachineApplicable` suggestions automatically; a **semantic
+   merge driver for `uses` clauses** ships with the toolchain so machine-maintained
+   effect lines never cause manual merge conflicts; CI treats effect-*added* as a
+   human-ack change (like a lockfile) and effect-*removed* as auto-clean.

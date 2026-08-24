@@ -22,3 +22,5 @@ ADR citing new evidence.
 | [0014](0014-newline-termination.md) | Newline-terminated statements, no semicolons |
 | [0015](0015-object-model.md) | Structs + traits + ADTs; `resource` as contract |
 | [0016](0016-corpus-split-and-gates.md) | Example corpus split; evidence-gated roadmap |
+| [0017](0017-call-syntax-constructors.md) | Call-syntax constructors `Point(x: 1)` |
+| [0018](0018-research-pass-refinements.md) | Research-pass refinements (batch amendment) |

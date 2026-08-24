@@ -9,7 +9,7 @@ Decisions: [ADR-0012 (generics in v0.1)](../decisions/0012-generics-in-v01.md),
 | Type | Definition |
 | --- | --- |
 | `Int` | 64-bit signed integer. **Overflow traps (panics) in every build mode.** Division or modulo by zero traps. Division truncates toward zero; `%` takes the dividend's sign (`-7 / 2 == -3`, `-7 % 2 == -1`). |
-| `Float` | IEEE 754 binary64. Follows IEEE semantics (`1.0 / 0.0` is `inf`, `0.0 / 0.0` is NaN). |
+| `Float` | IEEE 754 binary64. Follows IEEE semantics (`1.0 / 0.0` is `inf`, `0.0 / 0.0` is NaN). Every NaN-producing operation yields the **canonical NaN** (Wasm deterministic profile) on every backend, so float behavior is bit-identical everywhere. `==` is IEEE (`NaN != NaN`, `-0.0 == 0.0`); ordering for `sort` uses IEEE totalOrder so sorting is always total and deterministic. Float is excluded from map keys. |
 | `Bool` | `true` / `false`. Conditions must be `Bool` — no truthiness. |
 | `String` | Immutable UTF-8 text with value semantics. Always interpolating ([chapter 8](08-strings.md)). |
 
@@ -31,11 +31,14 @@ struct User {
     name: String
 }
 
-let u = User { id: 1, name: "Ada" }
+let u = User(id: 1, name: "Ada")
 print(u.name)
 ```
 
-Field access is `.`; construction names every field (no positional construction in v0.1).
+Construction is **labeled call syntax** ([ADR-0017](../decisions/0017-call-syntax-constructors.md)):
+every field is named, labels must match field names, and the constructor is an ordinary
+function value (`xs.map(Wrap)` works). Declarations keep braces; braces in expressions
+mean exactly one thing — blocks — so `if p { }` is never ambiguous. Field access is `.`.
 Structs are values ([chapter 2](02-bindings-and-mutation.md)).
 
 ## Enums (sum types)
@@ -66,7 +69,7 @@ struct Pair<A, B> {
 }
 
 fn swap_pair<A, B>(p: Pair<A, B>) -> Pair<B, A> {
-    Pair { first: p.second, second: p.first }
+    Pair(first: p.second, second: p.first)
 }
 ```
 
@@ -98,12 +101,23 @@ The prelude re-exports `Some`, `None`, `Ok`, `Err` unqualified. See
   an inferable or annotated element type). Indexing `xs[i]` traps on out-of-bounds, and
   `xs[i] = v` assigns in place (list must be `var`; traps on out-of-bounds);
   `xs.get(i)` returns `Option<T>`. Core methods: `push`, `pop` (→ `Option<T>`), `len`,
-  `contains`, `map`, `filter`.
+  `contains`, `map`, `filter`, `swap(i, j)`.
+- **Slices**: `xs[a..b]` (and `s[a..b]` on `String`) is a **value** that shares the
+  underlying buffer — taking a slice is O(1) (a reference-count bump), and mutating a
+  shared slice copies-on-write like any value. Write-back is `xs[a..b] = seg` or an
+  inout path (`reverse(&xs[2..8])`). A slice that outlives its source simply keeps the
+  buffer alive; there are no dangling views and no lifetime annotations.
 - `Map<K, V>` — hash map, value semantics. Literal: `["a": 1, "b": 2]`; empty `[:]`.
   `m[k]` returns `Option<V>`; `m[k] = v` inserts/updates (map must be `var`). Core
   methods: `len`, `contains_key`, `remove`, `keys`, `values`.
+  **Iteration order is insertion order, guaranteed on every backend**: updating an
+  existing key keeps its position; removing and reinserting moves it to the end. (The
+  only order that is identical across interpreter/VM/Wasm/native by construction and
+  reproducible in tests — [research](../research/runtime.md).)
 
-Map keys in v0.1 are limited to `Int`, `String`, and `Bool` (general keys need traits).
+Map keys in v0.1 are limited to `Int`, `String`, and `Bool`; from v0.2, any type with
+structurally-derived `Eq` + `Hash` — which mechanically excludes `Float` and anything
+containing one.
 
 ## Object model
 

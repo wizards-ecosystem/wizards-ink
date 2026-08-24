@@ -44,17 +44,53 @@ fn double(n: Int) -> Int { n * 2 }
 let y = apply_twice(double, 5)     // 20
 ```
 
-Anonymous functions (closures) use the same keyword, capture by value, and infer their
-parameter types when the context provides them:
+Anonymous functions (closures) use the same keyword and infer their parameter types when
+the context provides them:
 
 ```wzi
 let inc = fn(n: Int) -> Int { n + 1 }
 let evens = numbers.filter(fn(n) { n % 2 == 0 })
 ```
 
-Closures capture immutable copies of the variables they mention (value semantics —
-capturing can never create shared mutation). A closure that needs to accumulate state
-returns values instead.
+### Closure capture rules
+
+A closure parameter is **non-escaping** unless the function stores or returns it (the
+compiler infers this — nothing to write). The capture rules
+([ADR-0018](../decisions/0018-research-pass-refinements.md)):
+
+- A **non-escaping** closure may capture enclosing `var`s as `inout` — so accumulating
+  in a loop-style HOF just works:
+
+  ```wzi
+  var total = 0
+  scores.for_each(fn(s) { total += s })    // fine: for_each's param is non-escaping
+  ```
+
+- An **escaping** closure (stored in a struct, returned, kept for later) captures
+  **immutable copies**, and mutating a captured variable inside one is a **compile
+  error** — never a silent write to a dead copy:
+
+  ```text
+  error: `count` is captured by value in an escaping closure
+     8 │ let handler = fn() { count += 1 }
+                              ^^^^^^^^^^
+  captures in escaping closures are copies; mutating one would never be
+  visible outside. For long-lived state, take and return values instead:
+      fn(state: State, event: Event) -> State
+  ```
+
+The reducer pattern named in that error — handlers that take and return values, with the
+runtime owning the state — is Wizzy's standard architecture for long-lived state; the
+compiler's in-place reuse makes it as fast as mutation.
+
+### Function types and effects
+
+A bare `fn` type in **parameter position** is implicitly effect-polymorphic — `map`,
+`filter`, and `retry` accept pure and effectful functions alike, and have whatever
+effects their argument has. A bare `fn` type in a **struct field or return position**
+means *pure*; storing or returning an effectful function requires the effect in the
+type: `fn() -> Response uses net`. (Enforced from v0.2 with the rest of the effect
+system — [design/effects.md](../design/effects.md).)
 
 ## Effect clauses (`uses`) — parsed, not yet enforced
 

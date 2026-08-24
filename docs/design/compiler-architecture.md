@@ -24,13 +24,56 @@ security audits (`wzi effects`, `wzi capabilities`), `wzi explain-memory`, and A
 all read WIR-H. Backend order: tree-walking interpreter over typed AST (v0.1) → bytecode
 VM (v0.2) → WebAssembly (v0.3) → Cranelift native (v0.4+; LLVM not planned). **Semantics
 never depend on the backend** — the spec plus decided designs define one meaning;
-backends only change speed.
+backends only change speed. Two guarantees that make that pledge real (from the research
+pass): Map iteration is insertion-ordered and NaNs are canonical on every backend
+([spec/03](../spec/03-types.md)).
 
-## The compiler is a queryable service
+Backend specifics decided by the research pass ([research/runtime.md](../research/runtime.md)):
+
+- **The VM is register-based** (wasmi/Lua-5 lineage; ~46% fewer executed instructions
+  than stack designs), with function-local register frames on a contiguous per-task
+  value stack. Opcodes are **specialized by static type at compile time** (`add.i64`) —
+  no inline caches, no NaN-boxing (both solve dynamic-language problems Wizzy doesn't
+  have). Dispatch: structured `loop+match` first, tail-call dispatch behind the same
+  handler interface when Rust's `become` stabilizes. VM generics execute **type-erased**
+  (dictionary passing once trait bounds exist); monomorphization is an AOT-backend
+  concern.
+- **Green threads are plain data**: guest frames live on heap-allocated VM stacks, and a
+  context switch is returning to the scheduler loop — no assembly, portable everywhere
+  including Wasm. Native stackful coroutines appear only at host-reentrancy edges.
+- **Cranelift's division of labor**: it contributes register allocation and local
+  optimization only; every ownership-aware transform — RC insertion and elision, borrow
+  inference, drop specialization, drop-guided reuse — happens in **WIR-M before
+  lowering** (as Perceus does in Koka). This is also what keeps RC behavior identical
+  across backends.
+- **Wasm**: the VM-compiled-to-Wasm backend runs green threads with no Wasm support at
+  all; the direct-AOT backend gates on the stack-switching proposal (Asyncify as
+  fallback); linear-memory RC always, never WasmGC; emitted WASI components carry WIT
+  worlds mirroring the capability manifest.
+
+## The compiler is a queryable service — built that way from day one
 
 Traditional compilers serve one client (a human running a batch build). Wizzy's compiler
-assumes five: human, IDE, CI, static analyzers, and AI agents. It runs as a persistent
-service with a structured API (JSON over stdio; same engine the CLI uses):
+assumes five: human, IDE, CI, static analyzers, and AI agents. To avoid the rewrite
+every batch compiler eventually faces, **stage 0 is built on a Salsa query spine from
+its first commit** ([research/syntax-tooling.md](../research/syntax-tooling.md)):
+
+- Crates: `salsa` (incremental memoized queries — the extraction of rustc's query
+  system), `rowan` (lossless error-tolerant CST), `la-arena`, `line-index`.
+- Parser: hand-written resilient recursive descent + Pratt (matklad's rust-analyzer
+  recipe) — never panics, always yields a full tree with error nodes.
+- Query graph: `parse(file)` → `item_tree(file)` (**outline-first**: signatures without
+  bodies, the Kentucky Mule result that makes body-checking embarrassingly parallel and
+  incremental) → `type_of(def)` → `check_body(def) -> Vec<Diagnostic>` → `eval(def)`.
+  **The v0.1 tree-walker is just another query** over the same database.
+- The typed AST is a **flattened arena** (u32 indices, types in side tables — ~2.4×
+  interpreter speedup from locality, and a postorder flattened AST is already half a
+  bytecode); environments are per-frame slot vectors resolved at check time (which *is*
+  the VM's register model). v0.1 carries into v0.2 instead of being thrown away.
+- One library crate; the `wzi` CLI, the persistent JSON-RPC service, the LSP server, and
+  an **MCP server** are four thin frontends over identical queries.
+
+The service API (same engine the CLI uses):
 
 ```text
 parse(source)                    diagnostics(partial_program)
@@ -49,11 +92,21 @@ An agent asks *"what can legally appear here?"* instead of guessing:
 }
 ```
 
+Priority order, set by evidence about what agents actually use (the
+generate → compile → read structured diagnostics → fix loop dominates):
+(1) `diagnostics(partial_program)` with fix-its, (2) `expected_type` + ranked hole fits,
+(3) the MCP server exposing both, (4) `allowed_effects`, (5) `possible_tokens` **last**
+— logit masking only pays inside an inference server, so it waits for a completion/FIM
+integration; until then the grammar is published machine-readably to keep that door
+open.
+
 ## Partial programs and typed holes
 
-Editors and agents live in broken intermediate states, so the frontend must degrade
-gracefully: parse errors produce a best-effort AST with error nodes, and checking
-continues around them. `???` is a first-class **typed hole** (v0.3):
+Editors and agents live in broken intermediate states, so the frontend degrades
+gracefully — with Hazel's marked-calculus principle adopted from day one: **the checker
+produces a typed result for every parseable program** (error nodes get an error type
+that unifies with everything, so one mistake never cascades into fifty). `???` is a
+first-class **typed hole** (v0.3):
 
 ```wzi
 fn get_user(id: Int) -> User {
@@ -63,17 +116,33 @@ fn get_user(id: Int) -> User {
 
 ```text
 hole: expected User
+allowed effects here: net
 in scope: id: Int, client: HttpClient
-candidates: client.fetch_user(id)
+fits (ranked): client.fetch_user(id) · refine: client.get(_) 
 ```
+
+Hole fits follow GHC's proven design: expected type from bidirectional checking, ranked
+candidates (exact match > instantiable > refinement fits needing ≤2 arguments, capped),
+served as JSON. *Executing* a hole traps with a structured
+`HoleReached { hole_id, expected_type, bindings }` — Hazel-style evaluation *around*
+holes is a v0.3+ research option.
 
 ## Diagnostics are data
 
-Every diagnostic is a structured object (code, spans, expected/actual, fix-its) rendered
-secondarily as friendly text. One diagnostic serves terminal, IDE, CI, and agents —
-including Dial-3 effect fix-its (`add uses net`) and review-facing capability summaries
-("this change adds `process.spawn`"). Message style: state the fact, show the code, list
-concrete fixes. Never bare codes.
+Every diagnostic is a structured object rendered secondarily as friendly text:
+
+```text
+Diagnostic { code, severity, spans+labels, message,
+             fixits: [{ edit, applicability: MachineApplicable | MaybeIncorrect }] }
+```
+
+The **applicability** field (Rust's lesson) is what makes `wzi fix` trustworthy: only
+`MachineApplicable` suggestions are auto-applied; everything else asks. One diagnostic
+serves terminal, IDE, CI, and agents — including Dial-3 effect fix-its (`add uses net`)
+and review-facing capability summaries ("this change adds `proc.spawn` — full-authority
+equivalent"). Message style: state the fact, show the code, list concrete fixes; never
+bare codes. `--format=sarif` is emitted for GitHub code scanning and CI interop (SARIF
+is an interchange format, never the internal model).
 
 ## Stage 0 and self-hosting
 

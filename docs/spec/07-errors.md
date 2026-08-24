@@ -25,8 +25,13 @@ fn load_config(path: String) -> Result<Config, ConfigError> {
 }
 ```
 
-- `try` is a prefix operator on one call/expression of type `Result<T, E>`; the whole
-  `try expr` has type `T`.
+- One `try` covers its **entire operand expression** (Swift scoping): in
+  `let n = try parse(read_line()) + parse(peek())`, both fallible calls are marked by
+  the single `try` — so "try try try" within one line never occurs, and try-density in
+  source tracks *statements* that can fail, which is the signal worth reading.
+- The operand must begin on the **same line** as `try` (restricted production — a bare
+  `try` at end of line is a parse error, closing the JS-`return` newline hazard).
+- `try expr` where `expr: Result<T, E>` has type `T`.
 - A function containing `try` must return `Result<_, E2>` where the propagated `E`
   converts to `E2` (in v0.1: `E` and `E2` must be the same type; error-type conversion
   comes with traits in v0.2).

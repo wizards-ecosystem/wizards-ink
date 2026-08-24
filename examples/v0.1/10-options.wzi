@@ -23,8 +23,8 @@ fn find_user(users: List<User>, name: String) -> Option<User> {
 
 fn main() uses io {
     let users = [
-        User { name: "Augusta Ada King", nickname: Some("Ada") },
-        User { name: "Alan Turing", nickname: None },
+        User(name: "Augusta Ada King", nickname: Some("Ada")),
+        User(name: "Alan Turing", nickname: None),
     ]
 
     for u in users {

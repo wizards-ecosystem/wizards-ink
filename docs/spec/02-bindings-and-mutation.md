@@ -44,7 +44,7 @@ assignment, argument passing, and returning are semantically **copies**. Mutatio
 observable through another variable.
 
 ```wzi
-var a = Point { x: 1.0, y: 2.0 }
+var a = Point(x: 1.0, y: 2.0)
 let b = a              // b is its own independent value
 a.x = 99.0
 print(b.x)             // 1 — always
@@ -77,9 +77,34 @@ sort(&scores)          // scores is now [1, 2, 3]
 - Semantics are copy-in/copy-out: the callee works on the value and the result is written
   back when the call returns. The implementation passes a pointer; the semantics never
   reveal that.
-- **Exclusivity:** the same variable may not be passed `inout` twice in one call, nor
-  passed `inout` while also passed by value in the same call. Violations are compile
-  errors.
+
+## Inout paths
+
+`&` accepts not just whole variables but **lvalue paths** — fields, indexes, and slices:
+
+```wzi
+heal(&party.members[i])        // mutate one element in place, through a call
+increment(&scores["ann"])      // a map entry
+reverse(&xs[2..8])             // a slice of a list
+```
+
+The compiler generates the projection (and, under the hood, copies-on-write any shared
+link in the chain exactly once). No annotation, no lifetime, no user-facing "reference"
+concept — paths cannot escape the call.
+
+## Exclusivity
+
+While a variable (or a path into it) is passed `inout`, no other access to overlapping
+storage may occur in the same call:
+
+- the same variable may not be passed `inout` twice, nor `inout` and by-value together;
+- two `inout` paths may share a base only if they are **statically disjoint fields**
+  (`&p.x, &p.y` is fine); two indexed paths into the same collection
+  (`&xs[i], &xs[j]`) are rejected — use `xs.swap(i, j)`.
+
+Violations are compile errors. Because Wizzy has no reference types and closures capture
+by value ([chapter 5](05-functions.md)), exclusivity is enforced **entirely at compile
+time** — there are no runtime exclusivity checks anywhere.
 
 ## Compound assignment
 

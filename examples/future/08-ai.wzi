@@ -29,7 +29,7 @@ fn classify(client: ai.Client, ticket: Ticket) -> Result<Category, ai.Error>
 fn main(caps: Caps) uses io, ai {
     let client = ai.client(caps.net.host("api.anthropic.com"))
 
-    let t = Ticket { subject: "card declined", body: "my payment won't go through" }
+    let t = Ticket(subject: "card declined", body: "my payment won't go through")
 
     match classify(client, t) {
         Ok(Category.Billing) => print("→ billing queue")

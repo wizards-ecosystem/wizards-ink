@@ -1,6 +1,6 @@
 # ADR-0005: Colorless Go-Style Concurrency
 
-- Status: accepted
+- Status: accepted (amended by ADR-0018)
 - Date: 2026-08-23
 
 ## Problem

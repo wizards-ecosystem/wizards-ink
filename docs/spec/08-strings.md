@@ -23,28 +23,31 @@ let lit = "a literal {{brace}}"          // → a literal {brace}
 
 ## Format specifications
 
-A hole may carry a format spec after `:` — `{expr:spec}`:
+A hole may carry a format spec after `:` — `{expr:spec}`, with the grammar
+`[align][sign][0][width][,][.prec][type]`:
 
 ```wzi
-let line = "{name:<10} {price:.2} {qty:5}"
+let line = "{name:<10} {price:.2} {qty:5} {id:08} {ratio:.1%} {mask:x} {n:,}"
 ```
 
-v0.1 spec mini-language (deliberately small):
-
-| Spec | Meaning |
+| Component | Meaning |
 | --- | --- |
-| `.N` | `Float` with N digits after the decimal point |
-| `N` | pad to width N (right-aligned) |
-| `<N` | pad to width N, left-aligned |
-| `0N` | zero-pad an `Int` to width N |
+| `align` | `<` left, `>` right (default for numbers), `^` center; strings default left |
+| `sign` | `+` — always show the sign on numbers |
+| `0` + `width` | zero-pad to width; bare `width` pads with spaces |
+| `,` | thousands separator |
+| `.N` | **fixed** N digits after the decimal point (Rust semantics, not Python's significant-digits) |
+| `type` | `x`/`X` hex, `b` binary, `e` scientific, `%` percentage (×100 with `%`) |
 
-Anything else is a compile error (the set grows deliberately, with evidence).
+Anything else is a compile error. Type letters are terminal, so the grammar is
+prefix-extensible. All formatting compiles to direct append calls — no intermediate
+template object, no runtime spec parsing.
 
 ## Tagged strings (v0.2+ design, specified here for direction)
 
 A bare identifier immediately before a string literal makes it a **tagged string**. The
 tag receives the literal's *structure* — the text parts and the hole values, separately —
-instead of a flattened string:
+never a flattened string:
 
 ```wzi
 let q = sql"SELECT * FROM users WHERE id = {id} AND org = {org}"
@@ -55,11 +58,28 @@ let q = sql"SELECT * FROM users WHERE id = {id} AND org = {org}"
 let page = html"<li>{comment}</li>"      // comment is auto-escaped by the html tag
 ```
 
-A tag is an ordinary library function of type `fn(StringTemplate<...>) -> T` — no new
-language machinery per use case, and Wizzy's AI prompt APIs receive typed values the same
-way. This is the synthesis of Python's t-strings and JavaScript's tagged templates, built
-on the exact same `{}` holes as plain interpolation. Tags are **not implemented in v0.1**;
-`sql"..."` in v0.1 is a parse error.
+A tag is an ordinary library function taking the template protocol type:
+
+```wzi
+struct StringTemplate<..> {
+    parts: List<String>            // N+1 static parts, {{ }} already unescaped
+    values: List<TemplateValue>    // N interpolated holes
+}
+
+struct TemplateValue<T> {
+    value: T                       // the evaluated expression
+    expr: String                   // the SOURCE TEXT of the expression, e.g. "user.id"
+    format: Option<String>         // the format spec, if any
+}
+```
+
+`parts.len() == values.len() + 1` is guaranteed, so tags can zip safely. Carrying the
+expression **source text** is what makes debug tags (`dbg"{user.id}"` → `user.id = 7`),
+named SQL parameters, and structured logging possible — the decisive lesson of Python's
+PEP 750 ([research](../research/syntax-tooling.md)). No new language machinery per use
+case; Wizzy's AI prompt APIs receive typed values the same way. Untagged strings never
+build a template object — they compile straight to appends. Tags are **not implemented
+in v0.1**; `sql"..."` in v0.1 is a parse error.
 
 ## String operations (v0.1 prelude surface)
 

@@ -1,16 +1,31 @@
 # Design: Concurrency — Colorless, Structured, Race-Free
 
-Decision: [ADR-0005](../decisions/0005-colorless-concurrency.md). Lands v0.2 (tasks) and
-v0.3 (actors, `Shared<T>`).
+Decision: [ADR-0005](../decisions/0005-colorless-concurrency.md), amended by
+[ADR-0018](../decisions/0018-research-pass-refinements.md) after the research pass
+([research/runtime.md](../research/runtime.md)). Lands v0.2 (tasks) and v0.3 (actors,
+`Shared<T>`).
 
 ## No function coloring
 
 There is no `async` keyword, no `await`, and no async function type. **Any function may
 suspend** (network, disk, sleep, channel receive); the runtime schedules green threads
 Go/BEAM-style — hundreds of thousands of them are cheap. The compiler still knows exactly
-which functions can suspend: suspension is the inferred `suspend` effect, surfaced in
-signatures by the Dial-3 machinery ([effects.md](effects.md)) — machines get the
-information, humans skip the ceremony and the viral refactors.
+which functions can suspend: suspension is the inferred, **internally-tracked** `suspend`
+effect ([effects.md](effects.md)) — it never appears in `uses` clauses (displaying it
+would recreate coloring as churn); it exists for the scheduler and for the rare
+`@nosuspend` latency-critical context. Machines get the information, humans skip the
+ceremony and the viral refactors.
+
+## Preemption: fuel, not signals
+
+Scheduling is **fuel-based, BEAM-style**: every green thread gets a budget of reduction
+units (≈4000 to start), decremented and checked at **call entries and loop back-edges**;
+exhaustion yields to the scheduler. Straight-line code between back-edges is finite, so
+latency is bounded without per-instruction cost — and *every* Wizzy loop is preemptible,
+with no Go-style async-signal machinery. Builtins declare a cost; FFI calls run "dirty"
+on native stacks (unpreemptible, counted against a dirty budget, BEAM's answer). The
+v0.1 tree-walker implements the same counter at the same points so scheduling-visible
+behavior never changes between backends.
 
 ## Structured tasks: `spawn` + `scope`
 
@@ -30,18 +45,40 @@ fn dashboard(id: Int) -> Page uses net {
 - `scope { }` is the structure: **no task outlives its scope**. Leaving the scope —
   normally, by early return, or by panic — first guarantees every child task has
   completed, failed, or been cancelled. Leaks are impossible by construction.
-- A panic in a child cancels its siblings and re-panics at the scope. A `try`-style
-  failing task returns its `Result` through `join()` like any value.
+- A `try`-style failing task returns its `Result` through `join()` like any value.
 - Detaching (rare, explicit) is a stdlib call that requires a capability — an escaped
   background task is an authority, not a default.
 
+### Failure and cancellation semantics (Trio's, made exact)
+
+- **First unhandled child failure** cancels all siblings, the scope waits for *every*
+  child to finish, then: one non-cancelled error re-raises; several aggregate into an
+  `ErrorGroup` ordered by **spawn order** (deterministic — completion order is racy).
+  `Cancelled` results of siblings are swallowed by the scope that cancelled them.
+- **Cancellation is level-triggered**, delivered at every suspension point *and* every
+  fuel check — so even a pure spinning loop is cancellable (the trap Swift and Kotlin
+  cannot escape). Once a scope is cancelled, every subsequent checkpoint re-delivers
+  until it exits. User code may observe cancellation (for cleanup) but cannot discard
+  it: it propagates on scope exit unless the cancelling scope is the one exiting.
+- **Cleanup is shielded**: on cancellation, a task's cleanup (resource close,
+  `defer`-style teardown) runs in deterministic reverse-declaration order inside a
+  cancellation-shielded region with its own fuel — a cancelled task can still flush and
+  close; a nested timeout may bound it.
+- **Channel handoff is atomic**: a send/receive interrupted by cancellation either fully
+  transfers the message or leaves it with the sender — cancellation can never corrupt a
+  channel.
+- FFI calls are not cancellation points; a task blocked in FFI sees cancellation on
+  return.
+
 ## Data-race freedom is structural
 
-Value semantics does the heavy lifting: values crossing task boundaries are copies (or
-compiler-proven-unique moves — an optimization, never a semantic). There is no shared
-mutable memory to race on. Channels (`Channel<T>`, v0.2) deep-copy sends to start;
-the memory engine's atomic-promotion optimization replaces copies where benchmarks say so
-([memory.md](memory.md)) without changing meaning.
+Value semantics does the heavy lifting: values crossing task boundaries are semantically
+copies. There is no shared mutable memory to race on. Channels (`Channel<T>`, v0.2)
+implement the send ladder from [memory.md](memory.md): a uniquely-held message **moves**
+(zero copy, zero atomics — the common freshly-built-message case is free); an aliased
+one deep-copies. Never a semantic difference, only speed. Closures passed to `spawn`
+follow the escaping-capture rules ([spec/05](../spec/05-functions.md)): captures are
+values, so a spawned task can never share mutable state by accident.
 
 ## Shared state, when you really mean it
 
