@@ -111,6 +111,9 @@ pub struct Fit {
 }
 
 /// Everything the compiler can say about a `???`.
+/// What is written into a program to ask it what belongs at a position.
+const HOLE: &str = "???";
+
 #[derive(Clone, Serialize)]
 pub struct HoleAt {
     pub at: Location,
@@ -373,12 +376,55 @@ impl Session {
         Some(self.show(ty))
     }
 
-    /// The type this position has to produce. Inside an expression that is the
-    /// expression's own checked type — bidirectional checking already unified
-    /// the two. At a position that is not inside any expression there is
-    /// nothing to answer with until typed holes land in v0.3.
+    /// The type this position has to produce.
+    ///
+    /// The question is what a value *written here* would have to be, which is
+    /// what a `???` written here would be — so that is what is asked, and the
+    /// compiler already answers it. One mechanism: the cursor is a hole.
+    /// Where a hole does not parse, the type of what is already here is the
+    /// next best answer, and bidirectional checking makes it the same one.
     pub fn expected_type(&self, file: &str, offset: u32) -> Option<String> {
-        self.type_at(file, offset)
+        match self.hole_at(file, offset) {
+            Some(hole) => Some(hole.expected),
+            None => self.type_at(file, offset),
+        }
+    }
+
+    /// Every file the program is made of. Not the prelude: it is nobody's to
+    /// open, edit, or see listed.
+    pub fn files(&self) -> Vec<String> {
+        self.modules
+            .iter()
+            .filter(|m| !m.is_prelude())
+            .map(|m| m.path.clone())
+            .collect()
+    }
+
+    /// What a `???` written at this position would be — type, effects, and
+    /// what would fill it — without the `???` having to be written.
+    pub fn hole_at(&self, file: &str, offset: u32) -> Option<HoleAt> {
+        let index = self.index_of(file)?;
+        let source = &self.modules[index].source;
+        let at = offset as usize;
+        if at > source.len() || !source.is_char_boundary(at) {
+            return None;
+        }
+        let mut probed = source.clone();
+        probed.insert_str(at, HOLE);
+        let modules: Vec<ModuleData> = self
+            .modules
+            .iter()
+            .enumerate()
+            .map(|(i, m)| {
+                let source = if i == index {
+                    probed.clone()
+                } else {
+                    m.source.clone()
+                };
+                project::analyze_source(&m.name, &m.path, source)
+            })
+            .collect();
+        Session::from_modules(modules, self.entry).written_hole(file, offset + 1)
     }
 
     /// What a function written here is allowed to do: the enclosing function's
@@ -804,7 +850,13 @@ impl Session {
     }
 
     /// The hole at a position, if the cursor is on one.
+    /// The hole at this position, whether or not one is written there.
     pub fn fits(&self, file: &str, offset: u32) -> Option<HoleAt> {
+        self.written_hole(file, offset)
+            .or_else(|| self.hole_at(file, offset))
+    }
+
+    fn written_hole(&self, file: &str, offset: u32) -> Option<HoleAt> {
         let index = self.index_of(file)?;
         let hole = self.checked.module_tables[index]
             .holes

@@ -61,7 +61,8 @@ pub const QUERIES: &[Query] = &[
     },
     Query {
         name: "expectedType",
-        summary: "The type a value written at this position has to have.",
+        summary: "The type a value written at this position has to have, including \
+                  between tokens, where nothing is written yet.",
         params: &[
             ("file", true, "path"),
             ("line", true, "zero-based line"),
@@ -122,7 +123,8 @@ pub const QUERIES: &[Query] = &[
     },
     Query {
         name: "fits",
-        summary: "The same, for the one hole at a position.",
+        summary: "The same, for the position under a cursor — whether or not a `???` \
+                  is written there. A cursor is a hole.",
         params: &[
             ("file", true, "path"),
             ("line", true, "zero-based line"),
@@ -243,19 +245,14 @@ impl Service {
                     && let Some(index) = self.find(file)
                 {
                     self.current = Some(index);
-                    let files: Vec<String> = self.sessions[index]
-                        .modules
-                        .iter()
-                        .map(|m| m.path.clone())
-                        .collect();
-                    return Ok(json!({ "files": files }));
+                    return Ok(json!({ "files": self.sessions[index].files() }));
                 }
                 let session = match (params.get("file"), params.get("root")) {
                     (Some(file), _) => Session::open(Path::new(text(file, "file")?))?,
                     (None, Some(root)) => Session::open_project(Path::new(text(root, "root")?))?,
                     (None, None) => return Err("open needs `file` or `root`".to_string()),
                 };
-                let files: Vec<String> = session.modules.iter().map(|m| m.path.clone()).collect();
+                let files = session.files();
                 self.sessions.push(session);
                 self.current = Some(self.sessions.len() - 1);
                 Ok(json!({ "files": files }))

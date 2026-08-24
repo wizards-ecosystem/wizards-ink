@@ -127,8 +127,11 @@ copy-on-write behind a `Value`/`Heap` abstraction (see
   from the table). `wzi explain <code>` carries the long-form answer for the codes a
   newcomer trips over, gated by a test that every explained code is one the compiler
   still emits, and `wzi check --format sarif` emits SARIF 2.1.0 for code scanning.
-  Still open here: `possible_tokens` (logit masking pays only inside an inference
-  server), and the `expectedType` that answers *between* tokens, which needs typed holes.
+  `expectedType` answers **between tokens** too: the question is what a value written
+  here would have to be, which is what a `???` written here would be, so that is what is
+  asked — the cursor is a hole. `fits` answers at any position on the same footing.
+  Still open here: `possible_tokens`, where logit masking pays only inside an inference
+  server.
 
 **Exit gate:** memory benchmarks within ~1.5x of Go on the churn suite; all v0.1 examples
 plus the concurrency/resource examples from `examples/future/` promoted and passing.

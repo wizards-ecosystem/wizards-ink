@@ -203,3 +203,60 @@ fn a_hole_nothing_pins_down_says_so() {
         "`???` here is fn(Int) -> _"
     );
 }
+
+#[test]
+fn the_cursor_is_a_hole_even_where_none_is_written() {
+    // `expectedType` used to answer only inside an expression, because that is
+    // where a type lives. Between tokens the question is what a `???` written
+    // here would be — which the compiler already answers, so nothing new had
+    // to be invented.
+    let source = "\
+struct User {
+    id: Int
+    name: String
+}
+
+fn greet(u: User) -> String {
+    \"hi {u.name}\"
+}
+
+fn main() uses io {
+    let n: Int = 1
+    let who = greet(User(id: n, name: \"a\"))
+    print(\"{who}\")
+}
+";
+    let session = session(source);
+    let after =
+        |needle: &str| -> u32 { (source.find(needle).expect(needle) + needle.len()) as u32 };
+
+    assert_eq!(
+        session
+            .expected_type("main.wzi", after("let n: Int = "))
+            .as_deref(),
+        Some("Int")
+    );
+    assert_eq!(
+        session
+            .expected_type("main.wzi", after("let who = greet("))
+            .as_deref(),
+        Some("User")
+    );
+    // And the fuller answer is there too: effects, scope, and what would fit.
+    let hole = session
+        .hole_at("main.wzi", after("let who = greet("))
+        .expect("a hole");
+    assert_eq!(hole.expected, "User");
+    assert!(hole.allowed_effects.contains(&"io".to_string()));
+    let names: Vec<&str> = hole.in_scope.iter().map(|s| s.name.as_str()).collect();
+    assert!(names.contains(&"n"), "{names:?}");
+}
+
+#[test]
+fn a_position_with_no_answer_says_so() {
+    let session = session(PROGRAM);
+    // Between two items: a `???` there is not an expression at all.
+    let nowhere = PROGRAM.find("\n\nstruct User").expect("between") as u32;
+    assert!(session.expected_type("main.wzi", nowhere).is_none());
+    assert!(session.expected_type("nowhere.wzi", 0).is_none());
+}

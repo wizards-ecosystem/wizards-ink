@@ -330,9 +330,9 @@ fn publish(service: &mut Service, out: &mut dyn Write) -> std::io::Result<()> {
     // file's squiggles only when it is told the file has none.
     let mut files: Vec<String> = Vec::new();
     for session in service.sessions() {
-        for module in &session.modules {
-            if !files.contains(&module.path) {
-                files.push(module.path.clone());
+        for path in session.files() {
+            if !files.contains(&path) {
+                files.push(path);
             }
         }
     }

@@ -109,7 +109,8 @@ complete.
   having. It checks as the type that belongs there, warns rather than errors, never
   cascades, and traps with that type if a running program reaches it. Ask `fits` and the
   compiler ranks what would fill it — dropping anything whose effects the enclosing `uses`
-  clause would not allow.
+  clause would not allow. A cursor is a hole too: ask what belongs at a position and the
+  answer comes back whether or not a `???` is written there.
 - **Part of the prelude is Wizzy.** `map` and `filter` are ordinary generic functions in
   a prelude module compiled with every program, not builtins with a hole cut in the
   compiler for them. Their effects are inferred like anything else, and a callback they
