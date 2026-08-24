@@ -1,0 +1,141 @@
+//! The CLI, driven the way a person drives it.
+//!
+//! Every command takes a file, a project directory, or nothing at all, and
+//! the three used to disagree — a `wzi new` project could not be checked, run
+//! or tested, and nothing here noticed because nothing here existed.
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+fn wzi(dir: &Path, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_wzi"))
+        .current_dir(dir)
+        .args(args)
+        .output()
+        .expect("the toolchain runs")
+}
+
+fn out(output: &Output) -> String {
+    let mut text = String::from_utf8_lossy(&output.stdout).to_string();
+    text.push_str(&String::from_utf8_lossy(&output.stderr));
+    text
+}
+
+/// A scaffolded project, made the way `wzi new` makes one.
+fn project(name: &str) -> PathBuf {
+    let root = std::env::temp_dir().join(format!("wizzy-cli-{name}"));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).expect("temp");
+    let made = wzi(&root, &["new", "app"]);
+    assert!(made.status.success(), "{}", out(&made));
+    root.join("app")
+}
+
+const EVERY_COMMAND: &[&[&str]] = &[
+    &["check"],
+    &["check", "--json"],
+    &["check", "--format", "sarif"],
+    &["run"],
+    &["test"],
+    &["test", "--json"],
+    &["effects"],
+    &["effects", "--json"],
+    &["capabilities"],
+    &["capabilities", "--json"],
+    &["doc"],
+    &["doc", "--json"],
+    &["explain-memory"],
+    &["explain-memory", "--json"],
+    &["fix", "--check"],
+    &["fmt", "--check"],
+];
+
+#[test]
+fn every_command_works_inside_a_project() {
+    let root = project("inside");
+    for args in EVERY_COMMAND {
+        let output = wzi(&root, args);
+        assert!(
+            output.status.success(),
+            "`wzi {}` failed:\n{}",
+            args.join(" "),
+            out(&output)
+        );
+    }
+    let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
+}
+
+#[test]
+fn every_command_takes_the_project_as_an_argument() {
+    let root = project("argument");
+    let here = root.parent().expect("parent").to_path_buf();
+    for args in EVERY_COMMAND {
+        let mut with_path: Vec<&str> = args.to_vec();
+        with_path.push("app");
+        let output = wzi(&here, &with_path);
+        assert!(
+            output.status.success(),
+            "`wzi {}` failed:\n{}",
+            with_path.join(" "),
+            out(&output)
+        );
+    }
+    let _ = std::fs::remove_dir_all(&here);
+}
+
+#[test]
+fn a_scaffolded_project_says_hello_and_passes_its_test() {
+    let root = project("hello");
+    let ran = wzi(&root, &["run"]);
+    assert!(ran.status.success(), "{}", out(&ran));
+    assert_eq!(out(&ran), "Hello, Wizzy!\n");
+
+    let tested = wzi(&root, &["test"]);
+    assert!(tested.status.success(), "{}", out(&tested));
+    assert!(out(&tested).contains("1 passed"), "{}", out(&tested));
+    let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
+}
+
+#[test]
+fn a_file_with_no_main_is_a_usage_error_and_not_a_panic() {
+    let root = project("nomain");
+    std::fs::write(root.join("lib.wzi"), "pub fn f() -> Int {\n    1\n}\n").expect("write");
+    let output = wzi(&root, &["run", "lib.wzi"]);
+    assert_eq!(output.status.code(), Some(1), "{}", out(&output));
+    let text = out(&output);
+    assert!(text.contains("has no `fn main()`"), "{text}");
+    assert!(text.ends_with('\n'), "a message is a line: {text:?}");
+    let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
+}
+
+#[test]
+fn a_program_that_does_not_check_fails_and_says_why() {
+    let root = project("broken");
+    std::fs::write(
+        root.join("src/main.wzi"),
+        "fn main() uses io {\n    let n: Int = \"x\"\n    print(\"{n}\")\n}\n",
+    )
+    .expect("write");
+    for args in [&["check"][..], &["run"][..], &["test"][..]] {
+        let output = wzi(&root, args);
+        assert!(!output.status.success(), "`wzi {}` passed", args.join(" "));
+        assert!(
+            out(&output).contains("type-mismatch"),
+            "`wzi {}`:\n{}",
+            args.join(" "),
+            out(&output)
+        );
+    }
+    let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
+}
+
+#[test]
+fn a_missing_file_is_a_message_and_not_a_stack_trace() {
+    let root = project("missing");
+    let output = wzi(&root, &["check", "nowhere.wzi"]);
+    assert_eq!(output.status.code(), Some(1));
+    let text = out(&output);
+    assert!(text.starts_with("error: cannot read"), "{text}");
+    assert!(!text.contains("panicked"), "{text}");
+    let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
+}

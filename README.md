@@ -132,7 +132,10 @@ losslessly, checks clean, runs against golden output, passes its test blocks, is
 canonical format, and carries an effect clause `wzi fix` would not rewrite. Formatting is
 idempotent and never changes a program's syntax tree. The two backends are held to
 byte-identical output, panic text and stack traces included — except where the
-tree-walker refuses outright, which is structured concurrency, and says so.
+tree-walker refuses outright, which is structured concurrency, and says so. The CLI is
+tested the way it is used: a scaffolded project, every command against it three ways
+(inside it, by path, and on a single file), and the messages it gives when a file is
+missing, has no `main`, or does not check.
 
 **Next.** The rest of the memory engine — RC insertion and elision in WIR-M, drop-guided
 reuse — and the benchmark comparison v0.2's exit gate measures.
