@@ -78,6 +78,14 @@ pub struct UsesClause {
     pub span: Span,
 }
 
+/// A type parameter and the traits it is bounded by. An unbounded parameter
+/// supports only what every type supports (ADR-0012).
+#[derive(Clone, Debug)]
+pub struct GenericParam {
+    pub name: Name,
+    pub bounds: Vec<Name>,
+}
+
 #[derive(Clone, Debug)]
 pub struct Import {
     pub path: Vec<Name>,
@@ -87,7 +95,7 @@ pub struct Import {
 #[derive(Clone, Debug)]
 pub struct StructDef {
     pub name: Name,
-    pub generics: Vec<Name>,
+    pub generics: Vec<GenericParam>,
     pub fields: Vec<Field>,
     pub is_pub: bool,
     pub span: Span,
@@ -102,7 +110,7 @@ pub struct Field {
 #[derive(Clone, Debug)]
 pub struct EnumDef {
     pub name: Name,
-    pub generics: Vec<Name>,
+    pub generics: Vec<GenericParam>,
     pub variants: Vec<Variant>,
     pub is_pub: bool,
     pub span: Span,
@@ -117,7 +125,7 @@ pub struct Variant {
 #[derive(Clone, Debug)]
 pub struct FnDef {
     pub name: Name,
-    pub generics: Vec<Name>,
+    pub generics: Vec<GenericParam>,
     pub params: Vec<Param>,
     pub ret: Option<TypeId>,
     pub uses: Option<UsesClause>,

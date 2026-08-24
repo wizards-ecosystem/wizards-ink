@@ -1,7 +1,10 @@
 use std::collections::HashMap;
 
 use crate::ast;
+use std::collections::BTreeSet;
+
 use crate::check::effects::{EffectSet, Effects};
+use crate::check::traits::{self, Trait};
 use crate::check::types::*;
 use crate::diagnostics::Diagnostic;
 use crate::span::Span;
@@ -50,6 +53,9 @@ pub struct StructInfo {
     pub module: ModuleId,
     pub name: String,
     pub generics: u32,
+    /// One entry per type parameter: the traits it is bounded by, closed under
+    /// implication.
+    pub bounds: Vec<BTreeSet<Trait>>,
     pub fields: Vec<(String, Ty)>,
     pub is_pub: bool,
     pub span: Span,
@@ -60,6 +66,7 @@ pub struct EnumInfo {
     pub module: ModuleId,
     pub name: String,
     pub generics: u32,
+    pub bounds: Vec<BTreeSet<Trait>>,
     pub variants: Vec<(String, Vec<Ty>)>,
     pub is_pub: bool,
     pub span: Span,
@@ -79,6 +86,7 @@ pub struct FnInfo {
     pub module: ModuleId,
     pub name: String,
     pub generics: u32,
+    pub bounds: Vec<BTreeSet<Trait>>,
     pub params: Vec<ParamSig>,
     pub ret: Ty,
     /// What the `uses` clause claims, resolved. A bare signature claims nothing.
@@ -151,6 +159,7 @@ pub enum Builtin {
     ListMap,
     ListFilter,
     ListSwap,
+    ListSort,
     ListGet,
     ListJoin,
     MapLen,
@@ -213,6 +222,20 @@ pub fn builtin_effect_params(kind: Builtin) -> &'static [u32] {
     use Builtin as B;
     match kind {
         B::ListMap | B::ListFilter | B::OptMap => &[1],
+        _ => &[],
+    }
+}
+
+/// Bounds a builtin's type parameters carry: `sort` needs an order, `contains`
+/// needs equality. Everything else is what every type supports.
+pub fn builtin_bounds(kind: Builtin) -> &'static [(u32, Trait)] {
+    use Builtin as B;
+    match kind {
+        B::ListSort => &[(0, Trait::Ord)],
+        B::ListContains => &[(0, Trait::Eq)],
+        B::MapLen | B::MapContainsKey | B::MapRemove | B::MapKeys | B::MapValues => {
+            &[(0, Trait::Hash)]
+        }
         _ => &[],
     }
 }
@@ -307,6 +330,7 @@ impl World {
                 module: ModuleId(0),
                 name: "Option".into(),
                 generics: 1,
+                bounds: vec![BTreeSet::new()],
                 span: Span::new(0, 0),
                 variants: vec![("Some".into(), vec![Param(0)]), ("None".into(), vec![])],
                 is_pub: true,
@@ -315,6 +339,7 @@ impl World {
                 module: ModuleId(0),
                 name: "Result".into(),
                 generics: 2,
+                bounds: vec![BTreeSet::new(), BTreeSet::new()],
                 span: Span::new(0, 0),
                 variants: vec![
                     ("Ok".into(), vec![Param(0)]),
@@ -326,6 +351,7 @@ impl World {
                 module: ModuleId(0),
                 name: "ParseError".into(),
                 generics: 0,
+                bounds: Vec::new(),
                 span: Span::new(0, 0),
                 variants: vec![("Invalid".into(), vec![Str])],
                 is_pub: true,
@@ -334,6 +360,7 @@ impl World {
                 module: ModuleId(1),
                 name: "Error".into(),
                 generics: 0,
+                bounds: Vec::new(),
                 span: Span::new(0, 0),
                 variants: vec![
                     ("NotFound".into(), vec![Str]),
@@ -419,6 +446,7 @@ impl World {
                 opt(Param(0)),
                 B::ListGet,
             ),
+            sig_inout("sort", 1, vec![list(Param(0))], unit.clone(), B::ListSort),
             sig("join", 0, vec![list(Str), Str], Str, B::ListJoin),
             sig("len", 2, vec![map(Param(0), Param(1))], Int, B::MapLen),
             sig(
@@ -571,6 +599,7 @@ impl World {
             "map",
             "filter",
             "swap",
+            "sort",
             "get",
             "join",
             "contains_key",
@@ -692,6 +721,7 @@ impl World {
                         module: module_id,
                         name: def.name.text.clone(),
                         generics: def.generics.len() as u32,
+                        bounds: resolve_bounds(&def.generics, diagnostics),
                         fields: Vec::new(),
                         is_pub: def.is_pub,
                         span: def.span,
@@ -708,6 +738,7 @@ impl World {
                         module: module_id,
                         name: def.name.text.clone(),
                         generics: def.generics.len() as u32,
+                        bounds: resolve_bounds(&def.generics, diagnostics),
                         variants: Vec::new(),
                         is_pub: def.is_pub,
                         span: def.span,
@@ -731,6 +762,7 @@ impl World {
                         module: module_id,
                         name: def.name.text.clone(),
                         generics: def.generics.len() as u32,
+                        bounds: resolve_bounds(&def.generics, diagnostics),
                         params: Vec::new(),
                         ret: Ty::unit(),
                         declared_effects: EffectSet::new(),
@@ -884,7 +916,8 @@ impl World {
                         continue;
                     }
                     let generics: Vec<String> =
-                        def.generics.iter().map(|g| g.text.clone()).collect();
+                        def.generics.iter().map(|g| g.name.text.clone()).collect();
+                    let bounds = self.structs[id.0 as usize].bounds.clone();
                     let mut fields = Vec::new();
                     for field in &def.fields {
                         if fields.iter().any(|(n, _)| n == &field.name.text) {
@@ -895,8 +928,14 @@ impl World {
                             ));
                             continue;
                         }
-                        let ty =
-                            self.lower_type(module_id, module, &generics, field.ty, diagnostics);
+                        let ty = self.lower_type(
+                            module_id,
+                            module,
+                            &generics,
+                            &bounds,
+                            field.ty,
+                            diagnostics,
+                        );
                         fields.push((field.name.text.clone(), ty));
                     }
                     self.structs[id.0 as usize].fields = fields;
@@ -913,7 +952,8 @@ impl World {
                         continue;
                     }
                     let generics: Vec<String> =
-                        def.generics.iter().map(|g| g.text.clone()).collect();
+                        def.generics.iter().map(|g| g.name.text.clone()).collect();
+                    let bounds = self.enums[id.0 as usize].bounds.clone();
                     let mut variants = Vec::new();
                     for variant in &def.variants {
                         if variants
@@ -930,7 +970,16 @@ impl World {
                         let payload = variant
                             .payload
                             .iter()
-                            .map(|&t| self.lower_type(module_id, module, &generics, t, diagnostics))
+                            .map(|&t| {
+                                self.lower_type(
+                                    module_id,
+                                    module,
+                                    &generics,
+                                    &bounds,
+                                    t,
+                                    diagnostics,
+                                )
+                            })
                             .collect();
                         variants.push((variant.name.text.clone(), payload));
                     }
@@ -948,7 +997,8 @@ impl World {
                         continue;
                     }
                     let generics: Vec<String> =
-                        def.generics.iter().map(|g| g.text.clone()).collect();
+                        def.generics.iter().map(|g| g.name.text.clone()).collect();
+                    let bounds = self.fns[id.0 as usize].bounds.clone();
                     let mut params = Vec::new();
                     for param in &def.params {
                         if params.iter().any(|p: &ParamSig| p.name == param.name.text) {
@@ -959,8 +1009,14 @@ impl World {
                             ));
                             continue;
                         }
-                        let ty =
-                            self.lower_type(module_id, module, &generics, param.ty, diagnostics);
+                        let ty = self.lower_type(
+                            module_id,
+                            module,
+                            &generics,
+                            &bounds,
+                            param.ty,
+                            diagnostics,
+                        );
                         params.push(ParamSig {
                             name: param.name.text.clone(),
                             inout: param.inout,
@@ -969,7 +1025,9 @@ impl World {
                         });
                     }
                     let ret = match def.ret {
-                        Some(t) => self.lower_type(module_id, module, &generics, t, diagnostics),
+                        Some(t) => {
+                            self.lower_type(module_id, module, &generics, &bounds, t, diagnostics)
+                        }
                         None => Ty::unit(),
                     };
                     let declared_effects = self.resolve_uses(def.uses.as_ref(), diagnostics);
@@ -998,12 +1056,41 @@ impl World {
                     }
                     let annotation = def
                         .ty
-                        .map(|t| self.lower_type(module_id, module, &[], t, diagnostics));
+                        .map(|t| self.lower_type(module_id, module, &[], &[], t, diagnostics));
                     self.consts[id.0 as usize].annotation = annotation;
                 }
                 _ => {}
             }
         }
+    }
+
+    /// A map key must hash, and a hash must agree with `==` — which rules out
+    /// `Float` and anything holding one.
+    pub fn require_hashable_key(
+        &self,
+        key: &Ty,
+        bounds: &[BTreeSet<Trait>],
+        span: Span,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) {
+        if traits::holds(self, key, Trait::Hash, bounds) {
+            return;
+        }
+        let culprit = traits::blame(self, key, Trait::Hash, bounds).unwrap_or_else(|| key.clone());
+        let shown = display(key, self);
+        let blamed = display(&culprit, self);
+        let detail = if matches!(culprit, Ty::Param(_)) {
+            format!("`{blamed}` needs a `Hash` bound")
+        } else if matches!(culprit, Ty::Float) {
+            "`Float` equality is IEEE, so `NaN` is equal to nothing — including itself".to_string()
+        } else {
+            format!("`{blamed}` has no hash")
+        };
+        diagnostics.push(Diagnostic::error(
+            "map-key-type",
+            span,
+            format!("`{shown}` cannot be a map key — {detail}"),
+        ));
     }
 
     /// Resolves a written `uses` clause against the declared effect forest.
@@ -1039,6 +1126,7 @@ impl World {
         module_id: ModuleId,
         module: &ast::Module,
         generics: &[String],
+        bounds: &[BTreeSet<Trait>],
         ty: ast::TypeId,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Ty {
@@ -1048,7 +1136,7 @@ impl World {
             ast::TypeRefKind::Tuple(elems) => Ty::Tuple(
                 elems
                     .iter()
-                    .map(|&t| self.lower_type(module_id, module, generics, t, diagnostics))
+                    .map(|&t| self.lower_type(module_id, module, generics, bounds, t, diagnostics))
                     .collect(),
             ),
             ast::TypeRefKind::Fn { params, ret, uses } => {
@@ -1063,10 +1151,14 @@ impl World {
                 Ty::Fn(
                     params
                         .iter()
-                        .map(|&t| self.lower_type(module_id, module, generics, t, diagnostics))
+                        .map(|&t| {
+                            self.lower_type(module_id, module, generics, bounds, t, diagnostics)
+                        })
                         .collect(),
                     Box::new(match ret {
-                        Some(r) => self.lower_type(module_id, module, generics, *r, diagnostics),
+                        Some(r) => {
+                            self.lower_type(module_id, module, generics, bounds, *r, diagnostics)
+                        }
                         None => Ty::unit(),
                     }),
                 )
@@ -1074,11 +1166,11 @@ impl World {
             ast::TypeRefKind::Path { segments, args } => {
                 let args: Vec<Ty> = args
                     .iter()
-                    .map(|&t| self.lower_type(module_id, module, generics, t, diagnostics))
+                    .map(|&t| self.lower_type(module_id, module, generics, bounds, t, diagnostics))
                     .collect();
                 self.lower_path_type(
                     module_id,
-                    generics,
+                    (generics, bounds),
                     segments,
                     args,
                     type_ref.span,
@@ -1091,12 +1183,13 @@ impl World {
     fn lower_path_type(
         &self,
         module_id: ModuleId,
-        generics: &[String],
+        scope: (&[String], &[BTreeSet<Trait>]),
         segments: &[ast::Name],
         args: Vec<Ty>,
         span: Span,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Ty {
+        let (generics, bounds) = scope;
         let arity = |expected: usize, name: &str, diagnostics: &mut Vec<Diagnostic>| {
             if args.len() != expected {
                 diagnostics.push(Diagnostic::error(
@@ -1142,7 +1235,9 @@ impl World {
                             return Ty::Error;
                         }
                         let mut it = args.into_iter();
-                        return Ty::Map(Box::new(it.next().unwrap()), Box::new(it.next().unwrap()));
+                        let key = it.next().unwrap();
+                        self.require_hashable_key(&key, bounds, span, diagnostics);
+                        return Ty::Map(Box::new(key), Box::new(it.next().unwrap()));
                     }
                     "Option" => {
                         if !arity(1, "Option", diagnostics) {
@@ -1165,7 +1260,7 @@ impl World {
                     _ => {}
                 }
                 match self.module(module_id).types.get(name) {
-                    Some(def) => self.check_def_arity(*def, args, span, diagnostics),
+                    Some(def) => self.check_def_arity(*def, args, bounds, span, diagnostics),
                     None => {
                         diagnostics.push(Diagnostic::error(
                             "unknown-type",
@@ -1201,7 +1296,7 @@ impl World {
                                 ),
                             ));
                         }
-                        self.check_def_arity(*def, args, span, diagnostics)
+                        self.check_def_arity(*def, args, bounds, span, diagnostics)
                     }
                     None => {
                         diagnostics.push(Diagnostic::error(
@@ -1228,19 +1323,36 @@ impl World {
         &self,
         def: TypeDef,
         args: Vec<Ty>,
+        outer: &[BTreeSet<Trait>],
         span: Span,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Ty {
-        let (expected, name) = match def {
+        let (expected, name, bounds) = match def {
             TypeDef::Struct(id) => {
                 let info = self.struct_info(id);
-                (info.generics as usize, info.name.clone())
+                (info.generics as usize, info.name.clone(), &info.bounds)
             }
             TypeDef::Enum(id) => {
                 let info = self.enum_info(id);
-                (info.generics as usize, info.name.clone())
+                (info.generics as usize, info.name.clone(), &info.bounds)
             }
         };
+        for (arg, wanted) in args.iter().zip(bounds) {
+            for &t in wanted {
+                if traits::holds(self, arg, t, outer) {
+                    continue;
+                }
+                let shown = display(arg, self);
+                diagnostics.push(Diagnostic::error(
+                    "missing-bound",
+                    span,
+                    format!(
+                        "`{shown}` must {} here — `{name}` needs it — but it does not",
+                        t.requirement()
+                    ),
+                ));
+            }
+        }
         if args.len() != expected {
             diagnostics.push(Diagnostic::error(
                 "type-arity",
@@ -1269,4 +1381,32 @@ fn is_std_builtin(kind: Builtin) -> bool {
             | Builtin::EnvArgs
             | Builtin::IoReadLine
     )
+}
+
+/// `<T: Ord, K: Hash>` — the traits a type parameter is bounded by, closed
+/// under implication so `T: Ord` never needs `+ Eq` beside it.
+fn resolve_bounds(
+    generics: &[ast::GenericParam],
+    diagnostics: &mut Vec<Diagnostic>,
+) -> Vec<BTreeSet<Trait>> {
+    generics
+        .iter()
+        .map(|param| {
+            let mut named = Vec::new();
+            for bound in &param.bounds {
+                match Trait::parse(&bound.text) {
+                    Some(t) => named.push(t),
+                    None => diagnostics.push(Diagnostic::error(
+                        "unknown-trait",
+                        bound.span,
+                        format!(
+                            "no trait `{}` — v0.2 derives Show, Eq, Ord and Hash structurally",
+                            bound.text
+                        ),
+                    )),
+                }
+            }
+            traits::close(named)
+        })
+        .collect()
 }

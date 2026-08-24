@@ -814,15 +814,29 @@ impl<'a> Builder<'a> {
     }
 
     fn generic_params(&mut self, node: NodeId) -> DocId {
+        let (open, close, params) = self.split_delimited(node);
+        self.comma_list(Delims::angles(open, close), &params, Self::generic_param)
+    }
+
+    /// `T`, or `T: Ord + Hash`.
+    fn generic_param(&mut self, node: NodeId) -> DocId {
         let mut parts = Vec::new();
         for kid in self.kids(node) {
             let Kid::Tok(index) = kid else { continue };
             match self.kind(index) {
-                T::Comma => {
-                    let doc = self.skip(index);
+                T::Colon => {
+                    let doc = self.tok(index);
                     parts.push(doc);
-                    let comma = self.arena.text(", ");
-                    parts.push(comma);
+                    let space = self.arena.text(" ");
+                    parts.push(space);
+                }
+                T::Plus => {
+                    let space = self.arena.text(" ");
+                    parts.push(space);
+                    let doc = self.tok(index);
+                    parts.push(doc);
+                    let space = self.arena.text(" ");
+                    parts.push(space);
                 }
                 _ => {
                     let doc = self.tok(index);

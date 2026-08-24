@@ -405,7 +405,17 @@ impl<'s> Parser<'s> {
         let m = self.open();
         self.expect(T::Lt);
         loop {
+            let p = self.open();
             self.expect(T::Ident);
+            if self.eat(T::Colon) {
+                loop {
+                    self.expect(T::Ident);
+                    if !self.eat(T::Plus) {
+                        break;
+                    }
+                }
+            }
+            self.close(p, GenericParam);
             if !self.eat(T::Comma) {
                 break;
             }

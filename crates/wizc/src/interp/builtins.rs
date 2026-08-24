@@ -157,6 +157,14 @@ impl<'a> Interp<'a> {
                 }
                 plain(Value::List(Rc::new(out)))
             }
+            B::ListSort => {
+                let Value::List(items) = &args[0] else {
+                    unreachable!()
+                };
+                let mut sorted = items.as_ref().clone();
+                sorted.sort_by(crate::interp::value::compare_values);
+                Ok((Value::unit(), Some(Value::List(Rc::new(sorted)))))
+            }
             B::ListSwap => {
                 let Value::Int(j) = args[2] else {
                     unreachable!()

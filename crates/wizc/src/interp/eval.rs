@@ -10,7 +10,8 @@ use crate::check::{
     PatRes,
 };
 use crate::interp::value::{
-    Capture, ClosureValue, MapKey, Value, WzMap, format_value, render_display, values_equal,
+    Capture, ClosureValue, MapKey, Value, WzMap, compare_values, format_value, render_display,
+    values_equal,
 };
 use crate::interp::{ModuleUnit, Panic, StackEntry};
 use crate::span::Span;
@@ -856,13 +857,17 @@ impl<'a> Interp<'a> {
                     _ => unreachable!("Float operator survived checking"),
                 }
             }
-            (op, Value::Str(a), Value::Str(b)) => match op {
-                Lt => Value::Bool(a < b),
-                Le => Value::Bool(a <= b),
-                Gt => Value::Bool(a > b),
-                Ge => Value::Bool(a >= b),
-                _ => unreachable!("String operator survived checking"),
-            },
+            // Every other ordered type — structs, enums, tuples, lists, and
+            // `Float` under IEEE totalOrder — uses the one derived order.
+            (Lt | Le | Gt | Ge, a, b) => {
+                let ordering = compare_values(a, b);
+                Value::Bool(match op {
+                    Lt => ordering.is_lt(),
+                    Le => ordering.is_le(),
+                    Gt => ordering.is_gt(),
+                    _ => ordering.is_ge(),
+                })
+            }
             _ => unreachable!("operand types survived checking"),
         })
     }

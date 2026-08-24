@@ -58,9 +58,9 @@ inside a `match`, bare variant names are allowed in patterns ([chapter 6](06-pat
 
 ## Generics (restricted)
 
-Structs, enums, and functions may take type parameters. v0.1 generics have **no bounds**
-— a type parameter supports only what every type supports (being moved, copied,
-matched, stored). Bounds arrive with traits in v0.2.
+Structs, enums, and functions may take type parameters. An **unbounded** parameter
+supports only what every type supports (being moved, copied, matched, stored); a bound
+asks for more: `<T: Ord>`, `<K: Hash, V>`, `<T: Show + Eq>` ([chapter 10](10-traits.md)).
 
 ```wzi
 struct Pair<A, B> {
@@ -120,8 +120,8 @@ operator works on `Result` — failure handling belongs to `try`
   an inferable or annotated element type). Indexing `xs[i]` traps on out-of-bounds, and
   `xs[i] = v` assigns in place (list must be `var`; traps on out-of-bounds);
   `xs.get(i)` returns `Option<T>`. Core functions (dot-callable via UFCS): `push`, `pop`
-  (→ `Option<T>`), `len`, `contains`, `map`, `filter`, `swap(i, j)`, and on
-  `List<String>`: `join(sep)`.
+  (→ `Option<T>`), `len`, `contains`, `map`, `filter`, `swap(i, j)`, `sort()` (on
+  `List<T: Ord>`), and on `List<String>`: `join(sep)`.
 - **Slices**: `xs[a..b]` (and `s[a..b]` on `String`) is a **value** that shares the
   underlying buffer — taking a slice is O(1) (a reference-count bump), and mutating a
   shared slice copies-on-write like any value. Write-back is `xs[a..b] = seg` or an
@@ -135,9 +135,10 @@ operator works on `Result` — failure handling belongs to `try`
   only order that is identical across interpreter/VM/Wasm/native by construction and
   reproducible in tests — [research](../research/runtime.md).)
 
-Map keys in v0.1 are limited to `Int`, `String`, and `Bool`; from v0.2, any type with
-structurally-derived `Eq` + `Hash` — which mechanically excludes `Float` and anything
-containing one.
+Map keys are any type with a derived `Hash` ([chapter 10](10-traits.md)) — scalars,
+tuples, lists, structs, enums, and maps of them. That mechanically excludes `Float` and
+anything containing one: hashing needs an equivalence relation, and IEEE equality is not
+one.
 
 ## Object model
 

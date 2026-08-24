@@ -14,6 +14,7 @@ pub enum NodeKind {
     EffectItem,
 
     GenericParamList,
+    GenericParam,
     FieldDef,
     VariantDef,
     ParamList,

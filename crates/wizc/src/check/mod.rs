@@ -2,6 +2,7 @@ pub mod effect_check;
 pub mod effects;
 pub mod exhaust;
 pub mod infer;
+pub mod traits;
 pub mod types;
 pub mod world;
 

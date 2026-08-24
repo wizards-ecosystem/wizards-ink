@@ -172,11 +172,21 @@ impl<'s> Lowerer<'s> {
         self.module.items.push(Item::Import(Import { path, span }));
     }
 
-    fn generics(&self, node: NodeId) -> Vec<Name> {
+    fn generics(&self, node: NodeId) -> Vec<GenericParam> {
+        let Some(list) = self.tree.node_of(node, N::GenericParamList) else {
+            return Vec::new();
+        };
         self.tree
-            .node_of(node, N::GenericParamList)
-            .map(|g| self.idents(g))
-            .unwrap_or_default()
+            .nodes_of(list, N::GenericParam)
+            .map(|param| {
+                let mut names = self.idents(param).into_iter();
+                let name = names.next().expect("a generic parameter is named");
+                GenericParam {
+                    name,
+                    bounds: names.collect(),
+                }
+            })
+            .collect()
     }
 
     fn struct_item(&mut self, node: NodeId) {

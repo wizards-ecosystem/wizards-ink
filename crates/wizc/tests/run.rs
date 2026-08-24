@@ -81,19 +81,27 @@ fn run_panics(source: &str) -> String {
 
 // ---- the acceptance corpus ----
 
-#[test]
-fn v01_examples_run_to_golden_output() {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/v0.1");
-    let golden_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden");
+/// Every `.wzi` in one example directory, sorted.
+fn corpus(version: &str) -> Vec<std::path::PathBuf> {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../examples")
+        .join(version);
     let mut paths: Vec<_> = std::fs::read_dir(&dir)
         .expect("corpus directory")
         .map(|e| e.expect("entry").path())
         .filter(|p| p.extension().is_some_and(|e| e == "wzi"))
         .collect();
     paths.sort();
-    assert!(!paths.is_empty());
+    assert!(!paths.is_empty(), "no examples in {}", dir.display());
+    paths
+}
 
-    for path in paths {
+/// Every example runs, and its output matches the recorded one byte for byte.
+fn run_to_golden(version: &str, golden_subdir: &str) {
+    let golden_dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/golden")
+        .join(golden_subdir);
+    for path in corpus(version) {
         let stem = path.file_stem().unwrap().to_string_lossy().to_string();
         let source = std::fs::read_to_string(&path).expect("readable example");
         let golden_path = golden_dir.join(format!("{stem}.out"));
@@ -110,17 +118,19 @@ fn v01_examples_run_to_golden_output() {
 }
 
 #[test]
-fn v01_example_test_blocks_all_pass() {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/v0.1");
-    let mut total = 0;
-    let mut paths: Vec<_> = std::fs::read_dir(&dir)
-        .expect("corpus directory")
-        .map(|e| e.expect("entry").path())
-        .filter(|p| p.extension().is_some_and(|e| e == "wzi"))
-        .collect();
-    paths.sort();
+fn v01_examples_run_to_golden_output() {
+    run_to_golden("v0.1", ".");
+}
 
-    for path in paths {
+#[test]
+fn v02_examples_run_to_golden_output() {
+    run_to_golden("v0.2", "v0.2");
+}
+
+/// Every test block in a corpus passes; returns how many ran.
+fn corpus_test_blocks(version: &str) -> usize {
+    let mut total = 0;
+    for path in corpus(version) {
         let stem = path.file_stem().unwrap().to_string_lossy().to_string();
         let source = std::fs::read_to_string(&path).expect("readable example");
         let outcome = on_big_stack(move || {
@@ -134,10 +144,17 @@ fn v01_example_test_blocks_all_pass() {
         assert!(outcome.1.is_empty(), "failed tests: {:?}", outcome.1);
         total += outcome.0;
     }
-    assert!(
-        total >= 9,
-        "expected the corpus test blocks to run, got {total}"
-    );
+    total
+}
+
+#[test]
+fn v01_example_test_blocks_all_pass() {
+    assert!(corpus_test_blocks("v0.1") >= 9);
+}
+
+#[test]
+fn v02_example_test_blocks_all_pass() {
+    assert!(corpus_test_blocks("v0.2") >= 3);
 }
 
 // ---- semantics probes beyond the corpus ----

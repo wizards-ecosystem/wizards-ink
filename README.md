@@ -77,12 +77,14 @@ Wizzy is **pre-0.1** — but Wizzy programs run.
   signature is a compiler-verified proof of purity; higher-order functions are
   effect-polymorphic with nothing to write; effects are declared (`effect ai`), never
   built in. `wzi effects` shows the tree. `std.time` and `std.random` joined the
-  library with their namespaces.
-- Tested gates: every `examples/v0.1/` program lexes, parses losslessly, checks clean,
-  runs against golden output, passes its test blocks, is already in canonical format,
-  and has an effect clause `wzi fix` would not rewrite; formatting is idempotent and
-  never changes a program's syntax tree.
-- Next up: traits, the bytecode VM, structured concurrency.
+  library with their namespaces. **Traits are derived**: `Show`, `Eq`, `Ord` and `Hash`
+  come structurally from the shape of a type, bounds (`<T: Ord>`) are the only trait
+  syntax, map keys widen to any hashable type, and `xs.sort()` works on anything ordered.
+- Tested gates: every program in `examples/v0.1/` and `examples/v0.2/` lexes, parses
+  losslessly, checks clean, runs against golden output, passes its test blocks, is
+  already in canonical format, and has an effect clause `wzi fix` would not rewrite;
+  formatting is idempotent and never changes a program's syntax tree.
+- Next up: the bytecode VM, then structured concurrency.
   See [ROADMAP.md](ROADMAP.md) for the path from v0.1 through self-hosting.
 
 ## Getting started
@@ -114,12 +116,13 @@ no style options — one canonical style, decided once.
 | Where | What |
 | --- | --- |
 | [docs/vision.md](docs/vision.md) | Thesis, goals, evaluation criteria, research inspirations |
-| [docs/spec/](docs/spec/) | The v0.1 language specification (9 chapters) |
+| [docs/spec/](docs/spec/) | The language specification (10 chapters) |
 | [docs/decisions/](docs/decisions/) | Decision records (ADRs) — every design fork, with rationale |
 | [docs/design/](docs/design/) | Decided architecture beyond v0.1: memory, effects, authority, concurrency, tooling |
 | [docs/research/](docs/research/) | Adversarial research reports stress-testing every pillar, with sources |
 | [docs/considerations.md](docs/considerations.md) | Identified design forks awaiting ADRs |
 | [examples/v0.1/](examples/v0.1/) | Programs the v0.1 interpreter must run |
+| [examples/v0.2/](examples/v0.2/) | Programs exercising v0.2: effects, traits |
 | [examples/future/](examples/future/) | Design sketches of post-v0.1 features |
 | [ROADMAP.md](ROADMAP.md) | v0.1 → v0.2 → v0.3 → self-hosting |
 

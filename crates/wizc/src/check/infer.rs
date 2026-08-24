@@ -3,6 +3,9 @@ use std::collections::HashSet;
 use crate::ast::{self, BinOp, ExprId, ExprKind, PatId, StrPart, UnOp};
 use crate::check::exhaust;
 use crate::check::types::*;
+use std::collections::BTreeSet;
+
+use crate::check::traits::{self, Trait};
 use crate::check::world::{TypeDef, ValueDef, World};
 use crate::check::{
     ArgSource, BodyInfo, CallRes, CallTarget, CaptureSource, ClosureInfo, IndexKind, ModuleTables,
@@ -21,7 +24,15 @@ pub fn check_fn_body(
 ) {
     let info = world.fn_info(fn_id);
     let generics: Vec<String> = (0..info.generics).map(|i| format!("T{i}")).collect();
-    let mut checker = Checker::new(world, module_id, ast, const_tys, tables, generics);
+    let mut checker = Checker::new(
+        world,
+        module_id,
+        ast,
+        const_tys,
+        tables,
+        generics,
+        info.bounds.clone(),
+    );
     checker.generic_names = fn_generic_names(ast, info.body, info.span);
 
     checker.push_body(info.body, info.ret.clone(), false, false);
@@ -50,7 +61,15 @@ pub fn check_test_body(
     tables: &mut ModuleTables,
 ) {
     let body = world.tests[test_index].body;
-    let mut checker = Checker::new(world, module_id, ast, const_tys, tables, Vec::new());
+    let mut checker = Checker::new(
+        world,
+        module_id,
+        ast,
+        const_tys,
+        tables,
+        Vec::new(),
+        Vec::new(),
+    );
     checker.push_body(body, Ty::unit(), false, false);
     let body_ty = checker.infer_expr(body, None);
     checker.check_body_result(body, &body_ty, &Ty::unit());
@@ -68,7 +87,15 @@ pub fn check_const_body(
     tables: &mut ModuleTables,
 ) -> Ty {
     let annotation = world.const_info(const_id).annotation.clone();
-    let mut checker = Checker::new(world, module_id, ast, const_tys, tables, Vec::new());
+    let mut checker = Checker::new(
+        world,
+        module_id,
+        ast,
+        const_tys,
+        tables,
+        Vec::new(),
+        Vec::new(),
+    );
     checker.push_body(value, Ty::unit(), false, false);
     checker.const_mode = true;
     let ty = checker.infer_expr(value, annotation.as_ref());
@@ -85,7 +112,7 @@ fn fn_generic_names(ast: &ast::Module, body: ExprId, span: Span) -> Vec<String> 
             && def.body == body
             && def.span == span
         {
-            return def.generics.iter().map(|g| g.text.clone()).collect();
+            return def.generics.iter().map(|g| g.name.text.clone()).collect();
         }
     }
     Vec::new()
@@ -123,6 +150,15 @@ struct HoleCheck {
     span: Span,
 }
 
+/// A trait a type must have, checked once inference has resolved it.
+struct BoundCheck {
+    ty: Ty,
+    wanted: Trait,
+    span: Span,
+    /// What needed it, for the diagnostic: "`sort` needs an order".
+    why: String,
+}
+
 enum Resolved {
     Value(NameRes, Ty),
     EnumType(EnumId),
@@ -141,6 +177,12 @@ struct Checker<'a> {
     u: Unifier,
     bodies: Vec<BodyCtx>,
     generic_names: Vec<String>,
+    /// The traits each in-scope type parameter is bounded by.
+    param_bounds: Vec<BTreeSet<Trait>>,
+    bound_checks: Vec<BoundCheck>,
+    /// The span of the expression being inferred, so an instantiation always
+    /// has somewhere to point.
+    span_hint: Span,
     /// (expr span, ty) for every inferred expression — resolution audited at the end.
     audit: Vec<(Span, Ty)>,
     holes: Vec<HoleCheck>,
@@ -158,6 +200,7 @@ impl<'a> Checker<'a> {
         const_tys: &'a [Ty],
         tables: &'a mut ModuleTables,
         generic_names: Vec<String>,
+        param_bounds: Vec<BTreeSet<Trait>>,
     ) -> Self {
         Checker {
             world,
@@ -168,6 +211,9 @@ impl<'a> Checker<'a> {
             u: Unifier::default(),
             bodies: Vec::new(),
             generic_names,
+            param_bounds,
+            bound_checks: Vec::new(),
+            span_hint: Span::new(0, 0),
             audit: Vec::new(),
             holes: Vec::new(),
             stmt_results: Vec::new(),
@@ -438,7 +484,9 @@ impl<'a> Checker<'a> {
                 if info.params.iter().any(|p| p.inout) {
                     // Callable, but not a first-class value; callers decide.
                 }
-                let args = self.u.fresh_many(info.generics as usize);
+                let bounds = info.bounds.clone();
+                let what = info.name.clone();
+                let args = self.instantiate(&bounds, &what);
                 let params: Vec<Ty> = info
                     .params
                     .iter()
@@ -458,7 +506,8 @@ impl<'a> Checker<'a> {
             ValueDef::Builtins(set) => {
                 if set.len() == 1 {
                     let sig = self.world.builtin(set[0]);
-                    let args = self.u.fresh_many(sig.generics as usize);
+                    let bounds = self.builtin_bounds(set[0]);
+                    let args = self.instantiate(&bounds, sig.name);
                     let params: Vec<Ty> = sig.params.iter().map(|p| p.instantiate(&args)).collect();
                     let ret = sig.ret.instantiate(&args);
                     Resolved::Value(NameRes::Builtin(set[0]), Ty::Fn(params, Box::new(ret)))
@@ -468,7 +517,9 @@ impl<'a> Checker<'a> {
             }
             ValueDef::Variant(enm, idx) => {
                 let info = self.world.enum_info(enm);
-                let args = self.u.fresh_many(info.generics as usize);
+                let bounds = info.bounds.clone();
+                let what = info.name.clone();
+                let args = self.instantiate(&bounds, &what);
                 let payload: Vec<Ty> = info.variants[idx as usize]
                     .1
                     .iter()
@@ -504,7 +555,9 @@ impl<'a> Checker<'a> {
 
     fn infer_expr(&mut self, expr: ExprId, expected: Option<&Ty>) -> Ty {
         let span = self.ast.expr(expr).span;
+        let outer = std::mem::replace(&mut self.span_hint, span);
         let ty = self.infer_expr_inner(expr, expected);
+        self.span_hint = outer;
         if let Some(exp) = expected {
             self.unify_at(&ty, exp, span, "this expression");
         }
@@ -728,7 +781,9 @@ impl<'a> Checker<'a> {
             Resolved::StructType(id) => {
                 self.tables.name_res.insert(expr, NameRes::StructCtor(id));
                 let info = self.world.struct_info(id);
-                let args = self.u.fresh_many(info.generics as usize);
+                let bounds = info.bounds.clone();
+                let what = info.name.clone();
+                let args = self.instantiate(&bounds, &what);
                 let fields: Vec<Ty> = info
                     .fields
                     .iter()
@@ -944,7 +999,9 @@ impl<'a> Checker<'a> {
                 self.check_type_visibility(TypeDef::Struct(id), &module_name, span);
                 self.tables.name_res.insert(expr, NameRes::StructCtor(id));
                 let info = self.world.struct_info(id);
-                let args = self.u.fresh_many(info.generics as usize);
+                let bounds = info.bounds.clone();
+                let what = info.name.clone();
+                let args = self.instantiate(&bounds, &what);
                 let fields: Vec<Ty> = info
                     .fields
                     .iter()
@@ -997,13 +1054,14 @@ impl<'a> Checker<'a> {
             }
         }
     }
-
     fn variant_value(&mut self, expr: ExprId, id: EnumId, name: &ast::Name, span: Span) -> Ty {
         let info = self.world.enum_info(id);
         match info.variant(&name.text) {
             Some(idx) => {
                 self.tables.name_res.insert(expr, NameRes::Variant(id, idx));
-                let args = self.u.fresh_many(info.generics as usize);
+                let bounds = info.bounds.clone();
+                let what = info.name.clone();
+                let args = self.instantiate(&bounds, &what);
                 let payload: Vec<Ty> = info.variants[idx as usize]
                     .1
                     .iter()
@@ -1166,7 +1224,8 @@ impl<'a> Checker<'a> {
     ) -> Ty {
         let info = self.world.enum_info(enm);
         let variant_name = info.variants[idx as usize].0.clone();
-        let generic_args = self.u.fresh_many(info.generics as usize);
+        let bounds = info.bounds.clone();
+        let generic_args = self.instantiate(&bounds, &variant_name);
         let payload: Vec<Ty> = info.variants[idx as usize]
             .1
             .iter()
@@ -1205,7 +1264,6 @@ impl<'a> Checker<'a> {
         );
         Ty::Enum(enm, generic_args)
     }
-
     fn check_struct_call(
         &mut self,
         expr: ExprId,
@@ -1215,7 +1273,8 @@ impl<'a> Checker<'a> {
     ) -> Ty {
         let info = self.world.struct_info(id);
         let struct_name = info.name.clone();
-        let generic_args = self.u.fresh_many(info.generics as usize);
+        let bounds = info.bounds.clone();
+        let generic_args = self.instantiate(&bounds, &struct_name);
         let fields: Vec<(String, Ty)> = info
             .fields
             .iter()
@@ -1307,7 +1366,9 @@ impl<'a> Checker<'a> {
                         format!("`{}` is private to its module — mark it `pub`", info.name),
                     );
                 }
-                let generic_args = self.u.fresh_many(info.generics as usize);
+                let bounds = info.bounds.clone();
+                let what = info.name.clone();
+                let generic_args = self.instantiate(&bounds, &what);
                 params = info
                     .params
                     .iter()
@@ -1322,7 +1383,8 @@ impl<'a> Checker<'a> {
             }
             CallTarget::Builtin(id) => {
                 let sig = self.world.builtin(id);
-                let generic_args = self.u.fresh_many(sig.generics as usize);
+                let bounds = self.builtin_bounds(id);
+                let generic_args = self.instantiate(&bounds, sig.name);
                 params = sig
                     .params
                     .iter()
@@ -1534,7 +1596,8 @@ impl<'a> Checker<'a> {
                     None => {
                         // First argument is already inferred; re-run mapping with the rest.
                         let sig = self.world.builtin(id);
-                        let generic_args = self.u.fresh_many(sig.generics as usize);
+                        let bounds = self.builtin_bounds(id);
+                        let generic_args = self.instantiate(&bounds, sig.name);
                         let params: Vec<Ty> = sig
                             .params
                             .iter()
@@ -1945,31 +2008,13 @@ impl<'a> Checker<'a> {
             Eq | Ne => {
                 let lhs_ty = self.infer_expr(lhs, None);
                 self.infer_expr(rhs, Some(&lhs_ty));
-                let resolved = self.u.resolve(&lhs_ty);
-                if !equatable(&resolved) {
-                    let shown = display(&resolved, self.world);
-                    self.error(
-                        "not-comparable",
-                        span,
-                        format!("{shown} has no `==` — function types and unbounded type parameters aren't comparable"),
-                    );
-                }
+                self.require(&lhs_ty, Trait::Eq, span, "`==` is structural equality");
                 Ty::Bool
             }
             Lt | Le | Gt | Ge => {
                 let lhs_ty = self.infer_expr(lhs, None);
                 self.infer_expr(rhs, Some(&lhs_ty));
-                match self.u.shallow(&lhs_ty) {
-                    Ty::Int | Ty::Float | Ty::Str | Ty::Error | Ty::Never => {}
-                    other => {
-                        let shown = display(&self.u.resolve(&other), self.world);
-                        self.error(
-                            "not-comparable",
-                            span,
-                            format!("`<` compares Int, Float, or String, not {shown}"),
-                        );
-                    }
-                }
+                self.require(&lhs_ty, Trait::Ord, span, "`<` needs a total order");
                 Ty::Bool
             }
             And | Or => {
@@ -2984,12 +3029,89 @@ impl<'a> Checker<'a> {
 
     // ---- type lowering within a body ----
 
+    /// Records a trait a type must have. Inference may not have resolved the
+    /// type yet, so the answer is settled once, at the end.
+    fn require(&mut self, ty: &Ty, wanted: Trait, span: Span, why: impl Into<String>) {
+        self.bound_checks.push(BoundCheck {
+            ty: ty.clone(),
+            wanted,
+            span,
+            why: why.into(),
+        });
+    }
+
+    /// Fresh type arguments for one use of a generic definition, with its
+    /// bounds recorded against them.
+    fn instantiate(&mut self, bounds: &[BTreeSet<Trait>], what: &str) -> Vec<Ty> {
+        let args = self.u.fresh_many(bounds.len());
+        let span = self.span_hint;
+        for (arg, wanted) in args.iter().zip(bounds) {
+            for &t in wanted {
+                self.require(arg, t, span, format!("`{what}` needs it"));
+            }
+        }
+        args
+    }
+
+    /// The bounds of one builtin's type parameters, in parameter order.
+    fn builtin_bounds(&self, id: BuiltinId) -> Vec<BTreeSet<Trait>> {
+        let sig = self.world.builtin(id);
+        let mut out = vec![BTreeSet::new(); sig.generics as usize];
+        for &(index, wanted) in crate::check::world::builtin_bounds(sig.kind) {
+            if let Some(slot) = out.get_mut(index as usize) {
+                slot.extend(traits::close([wanted]));
+            }
+        }
+        out
+    }
+
+    fn verify_bounds(&mut self) {
+        let checks = std::mem::take(&mut self.bound_checks);
+        for check in checks {
+            let ty = self.u.resolve(&check.ty);
+            if traits::holds(self.world, &ty, check.wanted, &self.param_bounds) {
+                continue;
+            }
+            let culprit = traits::blame(self.world, &ty, check.wanted, &self.param_bounds)
+                .unwrap_or(ty.clone());
+            let shown = display(&ty, self.world);
+            let blamed = display(&culprit, self.world);
+            let detail = match culprit {
+                Ty::Param(_) => format!(
+                    "`{blamed}` is a type parameter without a `{}` bound",
+                    check.wanted.name()
+                ),
+                Ty::Float if check.wanted == Trait::Hash => {
+                    "`Float` equality is IEEE, so a `Float` can never be a map key".to_string()
+                }
+                Ty::Fn(..) => format!("`{blamed}` is a function"),
+                _ => format!("`{blamed}` does not"),
+            };
+            let name = check.wanted.name();
+            let requirement = check.wanted.requirement();
+            self.error(
+                "missing-bound",
+                check.span,
+                format!(
+                    "`{shown}` must {requirement} here — {} — but {detail}",
+                    check.why
+                ),
+            );
+            let _ = name;
+        }
+    }
+
     fn lower_type(&mut self, ty: ast::TypeId) -> Ty {
         let mut diags = Vec::new();
         let generics = self.generic_names.clone();
-        let lowered = self
-            .world
-            .lower_type(self.module_id, self.ast, &generics, ty, &mut diags);
+        let lowered = self.world.lower_type(
+            self.module_id,
+            self.ast,
+            &generics,
+            &self.param_bounds,
+            ty,
+            &mut diags,
+        );
         self.tables.diagnostics.extend(diags);
         lowered
     }
@@ -3032,13 +3154,20 @@ impl<'a> Checker<'a> {
         let holes = std::mem::take(&mut self.holes);
         for hole in holes {
             let ty = self.u.resolve(&hole.ty);
-            let mut seen = HashSet::new();
-            if !self.displayable(&ty, &mut seen) {
+            if !traits::holds(self.world, &ty, Trait::Show, &self.param_bounds) {
                 let shown = display(&ty, self.world);
+                let culprit = traits::blame(self.world, &ty, Trait::Show, &self.param_bounds)
+                    .unwrap_or(ty.clone());
+                let blamed = display(&culprit, self.world);
+                let detail = if matches!(culprit, Ty::Param(_)) {
+                    format!("`{blamed}` is a type parameter without a `Show` bound")
+                } else {
+                    format!("`{blamed}` has none")
+                };
                 self.error(
                     "not-displayable",
                     hole.span,
-                    format!("{shown} has no text form — interpolation shows scalars, collections, structs, and enums"),
+                    format!("`{shown}` has no text form — {detail}"),
                 );
             }
             if let Some(spec) = hole.format {
@@ -3049,50 +3178,13 @@ impl<'a> Checker<'a> {
         let map_keys = std::mem::take(&mut self.map_keys);
         for (span, key) in map_keys {
             let resolved = self.u.resolve(&key);
-            if !matches!(resolved, Ty::Int | Ty::Str | Ty::Bool | Ty::Error) {
-                let shown = display(&resolved, self.world);
-                self.error(
-                    "map-key-type",
-                    span,
-                    format!("map keys are Int, String, or Bool in v0.1 — not {shown}"),
-                );
-            }
+            let mut diagnostics = Vec::new();
+            self.world
+                .require_hashable_key(&resolved, &self.param_bounds, span, &mut diagnostics);
+            self.tables.diagnostics.extend(diagnostics);
         }
-    }
 
-    fn displayable(&self, ty: &Ty, seen: &mut HashSet<(bool, u32)>) -> bool {
-        match ty {
-            Ty::Int | Ty::Float | Ty::Bool | Ty::Str | Ty::Error => true,
-            Ty::Never => true,
-            Ty::List(t) => self.displayable(t, seen),
-            Ty::Map(k, v) => self.displayable(k, seen) && self.displayable(v, seen),
-            Ty::Tuple(elems) => elems.iter().all(|t| self.displayable(t, seen)),
-            Ty::Struct(id, args) => {
-                if !seen.insert((true, id.0)) {
-                    return true;
-                }
-                self.world
-                    .struct_info(*id)
-                    .fields
-                    .iter()
-                    .all(|(_, t)| self.displayable(&t.instantiate(args), seen))
-            }
-            Ty::Enum(id, args) => {
-                if !seen.insert((false, id.0)) {
-                    return true;
-                }
-                self.world
-                    .enum_info(*id)
-                    .variants
-                    .iter()
-                    .all(|(_, payload)| {
-                        payload
-                            .iter()
-                            .all(|t| self.displayable(&t.instantiate(args), seen))
-                    })
-            }
-            Ty::Fn(..) | Ty::Param(_) | Ty::Var(_) => false,
-        }
+        self.verify_bounds();
     }
 
     fn check_format(&mut self, ty: &Ty, spec: &ast::FormatSpec, span: Span) {
@@ -3209,19 +3301,6 @@ fn const_allowed(kind: &ExprKind) -> bool {
             | ExprKind::Field { .. }
             | ExprKind::Missing
     )
-}
-
-fn equatable(ty: &Ty) -> bool {
-    match ty {
-        Ty::Int | Ty::Float | Ty::Bool | Ty::Str | Ty::Error | Ty::Never => true,
-        Ty::Tuple(elems) => elems.iter().all(equatable),
-        Ty::List(t) => equatable(t),
-        Ty::Map(k, v) => equatable(k) && equatable(v),
-        // Struct/enum equality is structural and derived; payload checks
-        // happen where the type is defined, so accept them here.
-        Ty::Struct(..) | Ty::Enum(..) => true,
-        Ty::Fn(..) | Ty::Param(_) | Ty::Var(_) => false,
-    }
 }
 
 fn edit_distance(a: &str, b: &str) -> usize {

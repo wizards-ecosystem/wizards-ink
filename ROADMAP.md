@@ -76,8 +76,13 @@ copy-on-write behind a `Value`/`Heap` abstraction (see
   `std.time` and `std.random` added with their namespaces. Still open here: the
   `uses`-line merge driver, and capability-value mocking
   (`with time = FakeClock(...)`), which needs the v0.3 capability runtime.
-- **Traits** (`Show`, `Eq`, `Ord`, `Hash` auto-derived structurally; interpolation
-  retargets onto `Show`; Rust-style coherence)
+- **Traits — done** ([ADR-0024](docs/decisions/0024-derived-traits.md),
+  [spec/10](docs/spec/10-traits.md)): `Show`, `Eq`, `Ord` and `Hash` derived
+  structurally and never written by hand; bounds (`<T: Ord>`, `<K: Hash, V>`,
+  `<T: Show + Eq>`) are the only trait syntax, checked wherever a generic is used;
+  interpolation is `Show`-checked; map keys widen to any `Hash` type; `sort` joins the
+  `List` surface with IEEE totalOrder on `Float`. User-defined traits are deferred
+  until the corpus needs them, and will not be `trait`/`impl` blocks.
 - **Structured concurrency**: green threads with **fuel-based preemption**, `spawn` +
   `scope` with Trio failure/cancellation semantics, channels (move-on-unique, else
   deep-copy)

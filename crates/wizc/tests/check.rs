@@ -91,7 +91,7 @@ fn conditions_must_be_bool() {
 fn fn_values_are_not_comparable() {
     assert_code(
         "fn g(n: Int) -> Int {\n    n\n}\nfn f() {\n    let _ = g == g\n}\n",
-        "not-comparable",
+        "missing-bound",
     );
 }
 

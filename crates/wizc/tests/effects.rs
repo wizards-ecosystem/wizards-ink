@@ -287,3 +287,24 @@ fn the_v01_corpus_is_effect_honest() {
         );
     }
 }
+
+#[test]
+fn the_v02_corpus_is_effect_honest() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/v0.2");
+    let mut paths: Vec<_> = std::fs::read_dir(&dir)
+        .expect("corpus directory")
+        .map(|e| e.expect("entry").path())
+        .filter(|p| p.extension().is_some_and(|e| e == "wzi"))
+        .collect();
+    paths.sort();
+    assert!(!paths.is_empty());
+    for path in paths {
+        let source = std::fs::read_to_string(&path).expect("readable example");
+        assert_eq!(
+            fixed(&source),
+            source,
+            "{} has a clause `wzi fix` would rewrite",
+            path.display()
+        );
+    }
+}

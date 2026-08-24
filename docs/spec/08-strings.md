@@ -14,9 +14,9 @@ let msg = "Hello {user.name}, you have {count + 1} items"
 let lit = "a literal {{brace}}"          // → a literal {brace}
 ```
 
-- `{expr}` embeds any expression. In v0.1 the expression must be a built-in displayable
-  type (`Int`, `Float`, `Bool`, `String`) or a `List`/`Map`/struct/enum of those (the
-  compiler derives a debug rendering). In v0.2 this retargets onto the `Show` trait.
+- `{expr}` embeds any expression whose type has `Show` ([chapter 10](10-traits.md)) —
+  which is every type built without a function in it. A generic writes `<T: Show>` to
+  interpolate its parameter.
 - `{{` and `}}` are the escapes for literal braces.
 - A hole contains a full expression — including **nested string literals, unescaped**
   (the lexer tracks string/hole modes, so quotes need no escaping inside a hole;

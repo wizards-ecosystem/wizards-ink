@@ -1,4 +1,5 @@
 use std::cell::RefCell;
+use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -65,22 +66,56 @@ impl Capture {
     }
 }
 
-/// Map keys are Int, String, or Bool in v0.1 — hashable and totally ordered.
-#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+/// A map key: any value of a `Hash` type, which is every type built without a
+/// `Float` or a function ([check::traits]). The shape mirrors `Value`, so the
+/// key's equality is the same structural equality `==` uses.
+#[derive(Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
 pub enum MapKey {
     Int(i64),
     Str(String),
     Bool(bool),
+    Tuple(Vec<MapKey>),
+    List(Vec<MapKey>),
+    Struct(u32, Vec<MapKey>),
+    Enum(u32, u32, Vec<MapKey>),
+    /// Sorted, because map equality ignores insertion order and a key's hash
+    /// must agree with its equality.
+    Map(Vec<(MapKey, MapKey)>),
 }
 
 impl MapKey {
     pub fn of(value: &Value) -> Option<MapKey> {
-        match value {
-            Value::Int(n) => Some(MapKey::Int(*n)),
-            Value::Str(s) => Some(MapKey::Str(s.to_string())),
-            Value::Bool(b) => Some(MapKey::Bool(*b)),
-            _ => None,
-        }
+        Some(match value {
+            Value::Int(n) => MapKey::Int(*n),
+            Value::Str(s) => MapKey::Str(s.to_string()),
+            Value::Bool(b) => MapKey::Bool(*b),
+            Value::Tuple(elems) => MapKey::Tuple(Self::all(elems)?),
+            Value::List(elems) => MapKey::List(Self::all(elems)?),
+            Value::Struct { id, fields } => MapKey::Struct(id.0, Self::all(fields)?),
+            Value::Enum {
+                id,
+                variant,
+                payload,
+            } => MapKey::Enum(id.0, *variant, Self::all(payload)?),
+            Value::Map(map) => {
+                let mut entries: Vec<(MapKey, MapKey)> = map
+                    .iter()
+                    .map(|(k, v)| MapKey::of(&v.clone()).map(|v| (k.clone(), v)))
+                    .collect::<Option<_>>()?;
+                entries.sort();
+                MapKey::Map(entries)
+            }
+            Value::Float(_)
+            | Value::Fn(_)
+            | Value::Builtin(_)
+            | Value::StructCtor(_)
+            | Value::VariantCtor(..)
+            | Value::Closure(_) => return None,
+        })
+    }
+
+    fn all(values: &[Value]) -> Option<Vec<MapKey>> {
+        values.iter().map(MapKey::of).collect()
     }
 
     pub fn to_value(&self) -> Value {
@@ -88,8 +123,75 @@ impl MapKey {
             MapKey::Int(n) => Value::Int(*n),
             MapKey::Str(s) => Value::str(s),
             MapKey::Bool(b) => Value::Bool(*b),
+            MapKey::Tuple(elems) => Value::Tuple(Rc::new(Self::values(elems))),
+            MapKey::List(elems) => Value::List(Rc::new(Self::values(elems))),
+            MapKey::Struct(id, fields) => Value::Struct {
+                id: StructId(*id),
+                fields: Rc::new(Self::values(fields)),
+            },
+            MapKey::Enum(id, variant, payload) => Value::Enum {
+                id: EnumId(*id),
+                variant: *variant,
+                payload: Rc::new(Self::values(payload)),
+            },
+            MapKey::Map(entries) => {
+                let mut map = WzMap::default();
+                for (k, v) in entries {
+                    map.insert(k.clone(), v.to_value());
+                }
+                Value::Map(Rc::new(map))
+            }
         }
     }
+
+    fn values(keys: &[MapKey]) -> Vec<Value> {
+        keys.iter().map(MapKey::to_value).collect()
+    }
+}
+
+/// The total order `Ord` supplies: numeric for `Int`, IEEE totalOrder for
+/// `Float` (so sorting is total and deterministic even with NaN), byte order
+/// for `String`, lexicographic for products, and declaration order for enum
+/// variants. Maps have no order — the checker rejects them.
+pub fn compare_values(a: &Value, b: &Value) -> Ordering {
+    match (a, b) {
+        (Value::Int(x), Value::Int(y)) => x.cmp(y),
+        (Value::Float(x), Value::Float(y)) => total_order(*x).cmp(&total_order(*y)),
+        (Value::Bool(x), Value::Bool(y)) => x.cmp(y),
+        (Value::Str(x), Value::Str(y)) => x.as_ref().cmp(y.as_ref()),
+        (Value::Tuple(x), Value::Tuple(y)) | (Value::List(x), Value::List(y)) => compare_all(x, y),
+        (Value::Struct { fields: x, .. }, Value::Struct { fields: y, .. }) => compare_all(x, y),
+        (
+            Value::Enum {
+                variant: xv,
+                payload: xp,
+                ..
+            },
+            Value::Enum {
+                variant: yv,
+                payload: yp,
+                ..
+            },
+        ) => xv.cmp(yv).then_with(|| compare_all(xp, yp)),
+        _ => Ordering::Equal,
+    }
+}
+
+fn compare_all(xs: &[Value], ys: &[Value]) -> Ordering {
+    for (x, y) in xs.iter().zip(ys) {
+        let ordering = compare_values(x, y);
+        if ordering != Ordering::Equal {
+            return ordering;
+        }
+    }
+    xs.len().cmp(&ys.len())
+}
+
+/// IEEE 754 totalOrder as a monotonic integer key: negatives reverse, and
+/// `-0.0` sorts below `+0.0`.
+fn total_order(f: f64) -> i64 {
+    let bits = f.to_bits() as i64;
+    bits ^ (((bits >> 63) as u64 >> 1) as i64)
 }
 
 /// Insertion-ordered map: updating a key keeps its position; removing and
