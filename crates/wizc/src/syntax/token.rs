@@ -43,6 +43,8 @@ pub enum TokenKind {
     Assert,
     Uses,
     Effect,
+    Spawn,
+    Scope,
     // Reserved words: lexed as one kind, rejected with guidance at parse time
     Reserved,
 
@@ -123,8 +125,10 @@ pub fn keyword(text: &str) -> Option<TokenKind> {
         "assert" => Assert,
         "uses" => Uses,
         "effect" => Effect,
-        "trait" | "impl" | "resource" | "spawn" | "scope" | "actor" | "shared" | "unsafe"
-        | "extern" | "where" | "defer" | "while" | "do" | "loop" => Reserved,
+        "spawn" => Spawn,
+        "scope" => Scope,
+        "trait" | "impl" | "resource" | "actor" | "shared" | "unsafe" | "extern" | "where"
+        | "defer" | "while" | "do" | "loop" => Reserved,
         _ => return None,
     })
 }

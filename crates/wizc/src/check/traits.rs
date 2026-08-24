@@ -136,7 +136,9 @@ fn holds_inner(
         // is IEEE too (`NaN != NaN`), which is not an equivalence, so it can
         // never be a map key.
         Ty::Float => wanted != Trait::Hash,
-        Ty::Fn(..) => false,
+        // A task handle and a channel are identities, not data: showing, comparing
+        // or hashing one would be comparing two names for the same running thing.
+        Ty::Fn(..) | Ty::Task(_) | Ty::Chan(_) => false,
         // A map's equality ignores insertion order, so its hash must too; and
         // there is no order on maps worth guaranteeing.
         Ty::Map(k, v) => {

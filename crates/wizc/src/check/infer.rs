@@ -192,6 +192,9 @@ struct Checker<'a> {
     map_keys: Vec<(Span, Ty)>,
     const_mode: bool,
     allow_fn_param: bool,
+    /// How many `scope` blocks enclose what is being checked — a `spawn`
+    /// outside one would outlive everything.
+    scope_depth: u32,
 }
 
 impl<'a> Checker<'a> {
@@ -221,6 +224,7 @@ impl<'a> Checker<'a> {
             holes: Vec::new(),
             stmt_results: Vec::new(),
             map_keys: Vec::new(),
+            scope_depth: 0,
             const_mode: false,
             allow_fn_param: false,
         }
@@ -679,6 +683,28 @@ impl<'a> Checker<'a> {
             }
             ExprKind::Block(block) => self.infer_block(&block, expected),
             ExprKind::Closure { .. } => self.infer_closure(expr, expected, true),
+            ExprKind::Spawn(thunk) => {
+                if self.scope_depth == 0 {
+                    self.error(
+                        "spawn-outside-scope",
+                        span,
+                        "`spawn` needs an enclosing `scope`".to_string(),
+                    );
+                }
+                // The thunk is an escaping closure: a spawned body outlives the
+                // expression that started it, so its captures are copies.
+                let ty = self.infer_closure(thunk, None, true);
+                match self.u.shallow(&ty) {
+                    Ty::Fn(_, ret) => Ty::Task(ret),
+                    _ => Ty::Error,
+                }
+            }
+            ExprKind::Scope(body) => {
+                self.scope_depth += 1;
+                let ty = self.infer_expr(body, expected);
+                self.scope_depth -= 1;
+                ty
+            }
             ExprKind::Try(operand) => {
                 let operand_span = self.ast.expr(operand).span;
                 let operand_ty = self.infer_expr(operand, None);
@@ -1958,7 +1984,11 @@ impl<'a> Checker<'a> {
         for (p, ty) in params.iter().zip(&param_tys) {
             self.declare_param(&p.name.text, false, ty.clone(), p.name.span);
         }
+        // A closure body is its own place to run: the scopes around where it
+        // was written say nothing about where it is called.
+        let outer_scopes = std::mem::take(&mut self.scope_depth);
         let body_ty = self.infer_expr(body, None);
+        self.scope_depth = outer_scopes;
         let body_span = self.ast.expr(body).span;
         self.unify_at(&body_ty, &ret_ty.clone(), body_span, "this closure's body");
         self.pop_body();

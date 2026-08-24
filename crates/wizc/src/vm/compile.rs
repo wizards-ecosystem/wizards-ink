@@ -107,8 +107,9 @@ enum Pending {
 }
 
 struct LoopCtx {
-    /// Where `continue` jumps.
-    continue_at: u32,
+    /// Open scopes when the loop started: `break` has to close whatever the
+    /// body opened on its way out.
+    scopes: u32,
     /// `break` jumps, patched when the loop ends.
     breaks: Vec<usize>,
     continues: Vec<usize>,
@@ -123,6 +124,7 @@ struct FrameBuilder {
     next_temp: u32,
     max_reg: u32,
     loops: Vec<LoopCtx>,
+    scopes: u32,
 }
 
 struct Compiler<'a> {
@@ -298,6 +300,7 @@ impl<'a> Compiler<'a> {
             next_temp: slots,
             max_reg: slots,
             loops: Vec::new(),
+            scopes: 0,
         });
 
         let result = self.temp();
@@ -556,6 +559,19 @@ impl<'a> Compiler<'a> {
                 let captures = self.program.intern_captures(sources);
                 self.emit(Op::Closure(dst, body, captures), span);
             }
+            ExprKind::Spawn(thunk) => {
+                let mark = self.mark();
+                let f = self.expr_temp(thunk);
+                self.emit(Op::Spawn(dst, f), span);
+                self.release(mark);
+            }
+            ExprKind::Scope(body) => {
+                self.emit(Op::ScopeEnter, span);
+                self.frame().scopes += 1;
+                self.expr(body, dst);
+                self.frame().scopes -= 1;
+                self.emit(Op::ScopeExit, span);
+            }
             ExprKind::Try(inner) => {
                 let mark = self.mark();
                 let value = self.expr_temp(inner);
@@ -563,6 +579,7 @@ impl<'a> Compiler<'a> {
                 let is_err = self.temp();
                 self.emit(Op::IsVariant(is_err, value, result, 1), span);
                 let skip = self.emit(Op::JumpIfFalse(is_err, 0), span);
+                self.exit_scopes(0, span);
                 self.emit(Op::Return(value), span);
                 let ok_at = self.here();
                 self.patch(skip, ok_at);
@@ -905,13 +922,15 @@ impl<'a> Compiler<'a> {
         let mut none_jump = Option::None;
         if let Some(base) = receiver.filter(|_| takes_receiver) {
             if first_inout {
+                // A place trap points at the place, not at the call that took it.
+                let at = self.ast(module).expr(base).span;
                 let (root, path) = self.place_of(base);
                 let reg = self.temp();
                 let base_reg = self.temp();
-                self.emit(Op::Load(base_reg, root), span);
-                self.emit(Op::ReadPlace(reg, base_reg, path), span);
+                self.emit(Op::Load(base_reg, root), at);
+                self.emit(Op::ReadPlace(reg, base_reg, path), at);
                 receiver_reg = Some(reg);
-                receiver_place = Some((root, path));
+                receiver_place = Some((root, path, at));
             } else {
                 let reg = self.expr_temp(base);
                 if optional {
@@ -927,16 +946,17 @@ impl<'a> Compiler<'a> {
 
         // Given arguments, in source order; `&x` becomes a place.
         let mut given: Vec<Reg> = Vec::with_capacity(args.len());
-        let mut given_places: Vec<Option<(Root, u32)>> = Vec::with_capacity(args.len());
+        let mut given_places: Vec<Option<(Root, u32, Span)>> = Vec::with_capacity(args.len());
         for arg in args {
             if arg.is_ref {
+                let at = self.ast(module).expr(arg.value).span;
                 let (root, path) = self.place_of(arg.value);
                 let reg = self.temp();
                 let base_reg = self.temp();
-                self.emit(Op::Load(base_reg, root), span);
-                self.emit(Op::ReadPlace(reg, base_reg, path), span);
+                self.emit(Op::Load(base_reg, root), at);
+                self.emit(Op::ReadPlace(reg, base_reg, path), at);
                 given.push(reg);
-                given_places.push(Some((root, path)));
+                given_places.push(Some((root, path, at)));
             } else {
                 given.push(self.expr_temp(arg.value));
                 given_places.push(Option::None);
@@ -951,22 +971,24 @@ impl<'a> Compiler<'a> {
             match source {
                 ArgSource::Receiver => {
                     self.emit(Op::Move(slot, receiver_reg.expect("receiver")), span);
-                    if let Some((root, path)) = receiver_place.take() {
+                    if let Some((root, path, at)) = receiver_place.take() {
                         writebacks.push(Writeback {
                             param: param as u32,
                             root,
                             path,
+                            span: at,
                         });
                     }
                 }
                 ArgSource::Given(index) => {
                     let index = *index as usize;
                     self.emit(Op::Move(slot, given[index]), span);
-                    if let Some((root, path)) = given_places[index].take() {
+                    if let Some((root, path, at)) = given_places[index].take() {
                         writebacks.push(Writeback {
                             param: param as u32,
                             root,
                             path,
+                            span: at,
                         });
                     }
                 }
@@ -1167,6 +1189,8 @@ impl<'a> Compiler<'a> {
             }
             ast::StmtKind::For(for_loop) => self.for_loop(for_loop, span),
             ast::StmtKind::Break => {
+                let depth = self.frame().loops.last().expect("a loop").scopes;
+                self.exit_scopes(depth, span);
                 let at = self.emit(Op::Jump(0), span);
                 self.frame()
                     .loops
@@ -1176,6 +1200,8 @@ impl<'a> Compiler<'a> {
                     .push(at);
             }
             ast::StmtKind::Continue => {
+                let depth = self.frame().loops.last().expect("a loop").scopes;
+                self.exit_scopes(depth, span);
                 let at = self.emit(Op::Jump(0), span);
                 self.frame()
                     .loops
@@ -1193,10 +1219,14 @@ impl<'a> Compiler<'a> {
                         reg
                     }
                 };
+                self.exit_scopes(0, span);
                 self.emit(Op::Return(reg), span);
             }
             ast::StmtKind::Assert { cond, message } => {
+                // The message is only built when the assertion fails, so its
+                // effects and its traps belong to the failing path alone.
                 let cond_reg = self.expr_temp(*cond);
+                let pass = self.emit(Op::JumpIfTrue(cond_reg, 0), span);
                 let message_reg = match message {
                     Some(message) => self.expr_temp(*message),
                     Option::None => {
@@ -1206,7 +1236,9 @@ impl<'a> Compiler<'a> {
                         reg
                     }
                 };
-                self.emit(Op::Assert(cond_reg, message_reg), span);
+                self.emit(Op::Panic(message_reg), span);
+                let after = self.here();
+                self.patch(pass, after);
             }
         }
         self.release(mark);
@@ -1257,6 +1289,14 @@ impl<'a> Compiler<'a> {
         self.emit(Op::WritePath(root, path, new), span);
     }
 
+    /// Closes every scope down to `depth` — what a jump out of a scope block
+    /// owes before it leaves.
+    fn exit_scopes(&mut self, depth: u32, span: Span) {
+        for _ in depth..self.frame().scopes {
+            self.emit(Op::ScopeExit, span);
+        }
+    }
+
     fn for_loop(&mut self, for_loop: &ast::ForLoop, span: Span) {
         match for_loop {
             ast::ForLoop::Iter {
@@ -1294,8 +1334,9 @@ impl<'a> Compiler<'a> {
                 }
                 self.bind(*pat, item, span);
 
+                let scopes = self.frame().scopes;
                 self.frame().loops.push(LoopCtx {
-                    continue_at: 0,
+                    scopes,
                     breaks: Vec::new(),
                     continues: Vec::new(),
                 });
@@ -1316,7 +1357,6 @@ impl<'a> Compiler<'a> {
                 for jump in ctx.continues {
                     self.patch(jump, step);
                 }
-                let _ = ctx.continue_at;
             }
             ast::ForLoop::While { cond, body } => {
                 let top = self.here();
@@ -1324,8 +1364,9 @@ impl<'a> Compiler<'a> {
                 let test = self.expr_temp(*cond);
                 self.release(mark);
                 let exit = self.emit(Op::JumpIfFalse(test, 0), span);
+                let scopes = self.frame().scopes;
                 self.frame().loops.push(LoopCtx {
-                    continue_at: top,
+                    scopes,
                     breaks: Vec::new(),
                     continues: Vec::new(),
                 });
@@ -1344,8 +1385,9 @@ impl<'a> Compiler<'a> {
             }
             ast::ForLoop::Infinite { body } => {
                 let top = self.here();
+                let scopes = self.frame().scopes;
                 self.frame().loops.push(LoopCtx {
-                    continue_at: top,
+                    scopes,
                     breaks: Vec::new(),
                     continues: Vec::new(),
                 });

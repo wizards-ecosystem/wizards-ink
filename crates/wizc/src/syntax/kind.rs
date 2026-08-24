@@ -56,6 +56,8 @@ pub enum NodeKind {
     MatchGuard,
     ClosureExpr,
     TryExpr,
+    SpawnExpr,
+    ScopeExpr,
 
     PathPat,
     PatArgList,

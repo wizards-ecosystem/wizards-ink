@@ -538,6 +538,11 @@ impl dyn Host + '_ {
                 let draw = (self.next_random() as u128) % span_len;
                 plain(Value::Int((*low as i128 + draw as i128) as i64))
             }
+            // Scheduling lives in the machine, not in a host call: only the VM
+            // can park the caller. The tree-walker is the frozen v0.1 backend.
+            B::TaskJoin | B::ChanNew | B::ChanSend | B::ChanReceive | B::ChanClose => {
+                Err(self.panic_at(module, span, crate::interp::VM_ONLY))
+            }
             B::RandomFloat => {
                 // 53 bits of mantissa, the widest draw that stays exact in f64.
                 let bits = self.next_random() >> 11;

@@ -11,6 +11,11 @@ use crate::check::world::ValueDef;
 use crate::span::Span;
 use eval::{Interp, Signal};
 
+/// What the tree-walker says when it meets something only the VM implements.
+/// The tree-walker is the v0.1 reference backend and is frozen there; green
+/// threads need frames that are data, which is the VM's whole design.
+pub const VM_ONLY: &str = "structured concurrency needs the bytecode VM: drop `--tree-walk`";
+
 /// One loaded module: name, on-disk path, source, and lowered AST.
 pub struct ModuleUnit<'a> {
     pub name: String,

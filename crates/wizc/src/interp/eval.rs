@@ -25,7 +25,7 @@ pub enum Signal {
 
 pub type Flow<T> = Result<T, Box<Signal>>;
 
-const MAX_CALL_DEPTH: usize = 4000;
+pub(crate) const MAX_CALL_DEPTH: usize = 4000;
 
 pub struct Interp<'a> {
     checked: &'a Checked,
@@ -335,6 +335,9 @@ impl<'a> Interp<'a> {
             }
             ast::ExprKind::Block(block) => self.eval_block(frame, &block),
             ast::ExprKind::Closure { .. } => Ok(self.make_closure(frame, expr)),
+            ast::ExprKind::Spawn(_) | ast::ExprKind::Scope(_) => {
+                Err(self.panic_at(module, span, crate::interp::VM_ONLY))
+            }
             ast::ExprKind::Try(operand) => {
                 let value = self.eval_expr(frame, operand)?;
                 match value {
@@ -549,9 +552,11 @@ impl<'a> Interp<'a> {
         params: Vec<Value>,
     ) -> Flow<(Value, Vec<Value>)> {
         let info = self.world().fn_info(id);
-        let (module, body, span) = (info.module, info.body, info.span);
+        let (module, body) = (info.module, info.body);
         if self.stack.len() > MAX_CALL_DEPTH {
-            return Err(self.panic_at(module, span, "call depth limit reached"));
+            let entry = self.stack.last().expect("the call that overflowed");
+            let (at, site) = (entry.module, entry.span);
+            return Err(self.panic_at(at, site, "call depth limit reached"));
         }
         let param_count = params.len();
         let mut frame = self.new_frame(module, body);
@@ -1128,20 +1133,27 @@ impl<'a> Interp<'a> {
                 body,
             } => {
                 let module = frame.module;
-                let items: Vec<Value> =
-                    if let ast::ExprKind::Range { .. } = self.ast(module).expr(*iterable).kind {
-                        let (start, end) = self.eval_range(frame, *iterable)?;
-                        (start..end).map(Value::Int).collect()
-                    } else {
-                        match self.eval_expr(frame, *iterable)? {
-                            Value::List(items) => items.to_vec(),
-                            Value::Map(map) => map
-                                .iter()
-                                .map(|(k, v)| Value::Tuple(Rc::new(vec![k.to_value(), v.clone()])))
-                                .collect(),
-                            _ => unreachable!("iterable type survived checking"),
+                // A range iterates lazily: `for i in 0..n` must cost nothing
+                // per element that the loop has not reached yet.
+                if let ast::ExprKind::Range { .. } = self.ast(module).expr(*iterable).kind {
+                    let (start, end) = self.eval_range(frame, *iterable)?;
+                    for index in start..end {
+                        self.bind_irrefutable(frame, *pat, Value::Int(index));
+                        match self.run_loop_body(frame, *body)? {
+                            LoopFlow::Continue => {}
+                            LoopFlow::Break => break,
                         }
-                    };
+                    }
+                    return Ok(());
+                }
+                let items: Vec<Value> = match self.eval_expr(frame, *iterable)? {
+                    Value::List(items) => items.to_vec(),
+                    Value::Map(map) => map
+                        .iter()
+                        .map(|(k, v)| Value::Tuple(Rc::new(vec![k.to_value(), v.clone()])))
+                        .collect(),
+                    _ => unreachable!("iterable type survived checking"),
+                };
                 for item in items {
                     self.bind_irrefutable(frame, *pat, item);
                     match self.run_loop_body(frame, *body)? {
@@ -1218,44 +1230,50 @@ impl<'a> Interp<'a> {
     fn eval_place(&mut self, frame: &mut Frame, expr: ExprId) -> Flow<Place> {
         let module = frame.module;
         let span = self.ast(module).expr(expr).span;
-        let mut projs = Vec::new();
+        // The chain is read innermost-out, but its index expressions run in
+        // source order: `g[a][b]` evaluates `a` before `b`, like everything
+        // else in the language.
+        let mut chain = Vec::new();
         let mut current = expr;
-        loop {
+        let root = loop {
             match self.ast(module).expr(current).kind.clone() {
-                ast::ExprKind::Name(_) => {
-                    let root = self.tables(module).name_res[&current];
-                    projs.reverse();
-                    return Ok(Place { root, projs, span });
-                }
-                ast::ExprKind::Field { base, .. } => {
-                    projs.push(Proj::Field(self.tables(module).field_res[&current]));
-                    current = base;
-                }
-                ast::ExprKind::Index { base, index } => {
-                    match self.tables(module).index_kind[&current] {
-                        IndexKind::ListIndex => {
-                            let i = self.eval_int(frame, index)?;
-                            projs.push(Proj::ListIdx(i));
-                        }
-                        IndexKind::MapKey => {
-                            let key = self.eval_expr(frame, index)?;
-                            projs.push(Proj::Key(
-                                MapKey::of(&key).expect("map key type survived checking"),
-                            ));
-                        }
-                        IndexKind::ListSlice => {
-                            let (start, end) = self.eval_range(frame, index)?;
-                            projs.push(Proj::Slice(start, end));
-                        }
-                        IndexKind::StrSlice => {
-                            unreachable!("string slices are not places")
-                        }
-                    }
+                ast::ExprKind::Name(_) => break self.tables(module).name_res[&current],
+                ast::ExprKind::Field { base, .. } | ast::ExprKind::Index { base, .. } => {
+                    chain.push(current);
                     current = base;
                 }
                 _ => unreachable!("place shape survived checking"),
             }
+        };
+        chain.reverse();
+
+        let mut projs = Vec::new();
+        for step in chain {
+            match self.ast(module).expr(step).kind.clone() {
+                ast::ExprKind::Field { .. } => {
+                    projs.push(Proj::Field(self.tables(module).field_res[&step]));
+                }
+                ast::ExprKind::Index { index, .. } => match self.tables(module).index_kind[&step] {
+                    IndexKind::ListIndex => {
+                        let i = self.eval_int(frame, index)?;
+                        projs.push(Proj::ListIdx(i));
+                    }
+                    IndexKind::MapKey => {
+                        let key = self.eval_expr(frame, index)?;
+                        projs.push(Proj::Key(
+                            MapKey::of(&key).expect("map key type survived checking"),
+                        ));
+                    }
+                    IndexKind::ListSlice => {
+                        let (start, end) = self.eval_range(frame, index)?;
+                        projs.push(Proj::Slice(start, end));
+                    }
+                    IndexKind::StrSlice => unreachable!("string slices are not places"),
+                },
+                _ => unreachable!("place shape survived checking"),
+            }
         }
+        Ok(Place { root, projs, span })
     }
 
     fn place_read(&mut self, frame: &Frame, place: &Place) -> Flow<Value> {

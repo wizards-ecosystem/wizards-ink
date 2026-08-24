@@ -30,6 +30,10 @@ pub enum Value {
     StructCtor(StructId),
     VariantCtor(EnumId, u32),
     Closure(Rc<ClosureValue>),
+    /// A handle to a green thread. Only the scheduler can make one, so it is
+    /// always the VM that owns what the index means.
+    Task(u32),
+    Chan(u32),
 }
 
 impl Value {
@@ -110,7 +114,9 @@ impl MapKey {
             | Value::Builtin(_)
             | Value::StructCtor(_)
             | Value::VariantCtor(..)
-            | Value::Closure(_) => return None,
+            | Value::Closure(_)
+            | Value::Task(_)
+            | Value::Chan(_) => return None,
         })
     }
 
@@ -346,6 +352,8 @@ pub fn render_debug(value: &Value, world: &World) -> String {
         Value::StructCtor(id) => world.struct_info(*id).name.clone(),
         Value::VariantCtor(id, idx) => world.enum_info(*id).variants[*idx as usize].0.clone(),
         Value::Closure(_) => "fn(..)".to_string(),
+        Value::Task(_) => "task".to_string(),
+        Value::Chan(_) => "channel".to_string(),
     }
 }
 

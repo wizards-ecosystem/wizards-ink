@@ -44,6 +44,9 @@ pub struct Writeback {
     pub param: u32,
     pub root: Root,
     pub path: u32,
+    /// The place, so a trap on the way out points where a trap on the way in
+    /// would have.
+    pub span: Span,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -77,8 +80,6 @@ pub enum Op {
     Load(Reg, Root),
     /// Writes a binding, through a cell when the slot has one.
     Store(Root, Reg),
-    /// Gives a slot a fresh cell, so a non-escaping closure can share it.
-    CellInit(u32),
 
     // ---- arithmetic, chosen by static type ----
     AddInt(Reg, Reg, Reg),
@@ -113,8 +114,6 @@ pub enum Op {
     Tuple(Reg, Reg, u32),
     /// Keys and values interleaved; the count is the number of pairs.
     MapLit(Reg, Reg, u32),
-    Struct(Reg, StructId, Reg, u32),
-    Enum(Reg, EnumId, u32, Reg, u32),
     /// `dst`, body, index into the capture table.
     Closure(Reg, BodyId, u32),
 
@@ -156,9 +155,16 @@ pub enum Op {
     /// `a..=b` counts to `b`, so its exclusive end is one past it — and that
     /// addition can overflow.
     IncRangeEnd(Reg, Reg),
-    /// Panics with the message in `src` unless the condition holds.
-    Assert(Reg, Reg),
     Panic(Reg),
+
+    // ---- structured concurrency ----
+    /// Starts the thunk in `src` on a new green thread, attached to the
+    /// innermost open scope.
+    Spawn(Reg, Reg),
+    ScopeEnter,
+    /// Waits for every task the innermost scope started. Re-runs when it
+    /// parks, so waiting needs no separate resume point.
+    ScopeExit,
 }
 
 /// One compiled body: a function, a test, a constant, a default, or a closure.

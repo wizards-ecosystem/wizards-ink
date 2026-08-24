@@ -140,6 +140,17 @@ tuples, lists, structs, enums, and maps of them. That mechanically excludes `Flo
 anything containing one: hashing needs an equivalence relation, and IEEE equality is not
 one.
 
+## Concurrency handles
+
+`Task<T>` is what `spawn` returns and `Channel<T>` is what `channel(capacity)` returns
+([chapter 11](11-concurrency.md)). Both are ordinary values — they can be bound, passed,
+and collected in a `List` — and both have **none** of the derived traits, so neither can
+be interpolated, compared, ordered, or used as a map key.
+
+`Channel<T>` is the one construct in the language with reference semantics, and that is
+its entire purpose: it is how two green threads share anything at all. Everything else
+that crosses a task boundary crosses as a value.
+
 ## Object model
 
 Wizzy's object model is **structs + enums (+ traits from v0.2)**. There are no classes and

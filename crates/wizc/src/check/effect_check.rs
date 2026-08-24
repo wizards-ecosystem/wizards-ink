@@ -569,6 +569,15 @@ impl<'a> Walker<'a> {
                 }
             }
             ExprKind::Try(inner) => self.expr(*inner, Position::Value),
+            // A spawned body runs, so whoever spawns it performs its effects.
+            ExprKind::Spawn(thunk) => {
+                let ExprKind::Closure { body, .. } = &self.ast().expr(*thunk).kind else {
+                    unreachable!("a spawn thunk is a closure")
+                };
+                let found = self.closure_effects(*thunk, *body);
+                self.effects.absorb(&found);
+            }
+            ExprKind::Scope(body) => self.expr(*body, Position::Value),
             ExprKind::List(elems) | ExprKind::Tuple(elems) => {
                 for &elem in elems {
                     self.expr(elem, Position::Value);

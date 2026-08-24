@@ -58,6 +58,8 @@ fn is_expr_kind(kind: NodeKind) -> bool {
             | N::MatchExpr
             | N::ClosureExpr
             | N::TryExpr
+            | N::SpawnExpr
+            | N::ScopeExpr
             | N::Block
     )
 }
@@ -732,6 +734,32 @@ impl<'s> Lowerer<'s> {
                     arms.push(MatchArm { pat, guard, body });
                 }
                 ExprKind::Match { scrutinee, arms }
+            }
+            N::SpawnExpr => {
+                // `spawn e` is `fn() { e }` started on its own thread: the
+                // desugaring is what gives it escaping-capture semantics for
+                // free (spec/05).
+                let inner = self.lower_expr_opt(self.expr_children(node).first().copied(), span);
+                let block = self.alloc_expr(
+                    ExprKind::Block(Block {
+                        stmts: Vec::new(),
+                        tail: Some(inner),
+                    }),
+                    span,
+                );
+                let closure = self.alloc_expr(
+                    ExprKind::Closure {
+                        params: Vec::new(),
+                        ret: None,
+                        body: block,
+                    },
+                    span,
+                );
+                ExprKind::Spawn(closure)
+            }
+            N::ScopeExpr => {
+                let body = self.lower_expr_opt(self.expr_children(node).first().copied(), span);
+                ExprKind::Scope(body)
             }
             N::ClosureExpr => {
                 let params = self

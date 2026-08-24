@@ -804,6 +804,8 @@ impl<'s> Parser<'s> {
             T::Match => self.match_expr(),
             T::Fn => self.closure_expr(),
             T::Try => self.try_expr(),
+            T::Spawn => self.spawn_expr(),
+            T::Scope => self.scope_expr(),
             T::Minus | T::Bang => {
                 let m = self.open();
                 if !self.flush_right() {
@@ -1038,6 +1040,32 @@ impl<'s> Parser<'s> {
         }
         self.block();
         self.close(m, ClosureExpr)
+    }
+
+    /// `spawn expr` starts a green thread and hands back its `Task`.
+    fn spawn_expr(&mut self) -> MarkClosed {
+        let m = self.open();
+        self.expect(T::Spawn);
+        if self.at(T::Newline) || self.at_eof() {
+            self.err_here(
+                "spawn-newline",
+                "`spawn` needs its expression on the same line",
+            );
+        } else {
+            self.expr(0);
+        }
+        self.close(m, SpawnExpr)
+    }
+
+    /// `scope { .. }` — no task spawned inside outlives the block.
+    fn scope_expr(&mut self) -> MarkClosed {
+        let m = self.open();
+        self.expect(T::Scope);
+        if self.at_past_newlines(T::LBrace) {
+            self.skip_newlines();
+        }
+        self.block();
+        self.close(m, ScopeExpr)
     }
 
     fn try_expr(&mut self) -> MarkClosed {

@@ -199,6 +199,11 @@ pub enum Builtin {
     TimeSleepMs,
     RandomInt,
     RandomFloat,
+    TaskJoin,
+    ChanNew,
+    ChanSend,
+    ChanReceive,
+    ChanClose,
 }
 
 /// The primitive effects a builtin performs. The std modules own these names;
@@ -257,6 +262,8 @@ pub const RESERVED_TYPE_NAMES: &[&str] = &[
     "Option",
     "Result",
     "ParseError",
+    "Task",
+    "Channel",
     "Never",
 ];
 
@@ -323,6 +330,8 @@ impl World {
         let parse_error = EnumId(2);
         let fs_error = EnumId(3);
         let opt = |t: Ty| Ty::Enum(option, vec![t]);
+        let task = |t: Ty| Ty::Task(Box::new(t));
+        let chan = |t: Ty| Ty::Chan(Box::new(t));
         let res = |t: Ty, e: Ty| Ty::Enum(result, vec![t, e]);
 
         let enums = vec![
@@ -563,6 +572,23 @@ impl World {
             sig("sleep_ms", 0, vec![Int], unit.clone(), B::TimeSleepMs),
             sig("int", 0, vec![Int, Int], Int, B::RandomInt),
             sig("float", 0, vec![], Float, B::RandomFloat),
+            sig("join", 1, vec![task(Param(0))], Param(0), B::TaskJoin),
+            sig("channel", 1, vec![Int], chan(Param(0)), B::ChanNew),
+            sig(
+                "send",
+                1,
+                vec![chan(Param(0)), Param(0)],
+                unit.clone(),
+                B::ChanSend,
+            ),
+            sig(
+                "receive",
+                1,
+                vec![chan(Param(0))],
+                opt(Param(0)),
+                B::ChanReceive,
+            ),
+            sig("close", 1, vec![chan(Param(0))], unit.clone(), B::ChanClose),
         ];
 
         let id_of = |kind: B| {
@@ -623,6 +649,10 @@ impl World {
             "is_none",
             "is_ok",
             "is_err",
+            "channel",
+            "send",
+            "receive",
+            "close",
         ] {
             prelude_values.insert(name, ValueDef::Builtins(ids_of(name, false)));
         }
@@ -1287,6 +1317,18 @@ impl World {
                             return Ty::Error;
                         }
                         return Ty::Enum(self.parse_error, vec![]);
+                    }
+                    "Task" => {
+                        if !arity(1, "Task", diagnostics) {
+                            return Ty::Error;
+                        }
+                        return Ty::Task(Box::new(args.into_iter().next().unwrap()));
+                    }
+                    "Channel" => {
+                        if !arity(1, "Channel", diagnostics) {
+                            return Ty::Error;
+                        }
+                        return Ty::Chan(Box::new(args.into_iter().next().unwrap()));
                     }
                     _ => {}
                 }

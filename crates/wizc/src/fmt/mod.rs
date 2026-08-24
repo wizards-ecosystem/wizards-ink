@@ -1166,7 +1166,7 @@ impl<'a> Builder<'a> {
             K::RefExpr => self.unary_expr(node),
             K::BinaryExpr => self.binary_expr(node),
             K::RangeExpr => self.range_expr(node),
-            K::TryExpr => self.try_expr(node),
+            K::TryExpr | K::SpawnExpr | K::ScopeExpr => self.keyword_expr(node),
             K::FieldExpr | K::CallExpr | K::IndexExpr => self.postfix_chain(node),
             K::IfExpr => self.if_expr(node, stmt_pos),
             K::MatchExpr => self.match_expr(node),
@@ -1323,7 +1323,8 @@ impl<'a> Builder<'a> {
         self.unary_expr(node)
     }
 
-    fn try_expr(&mut self, node: NodeId) -> DocId {
+    /// A keyword and the expression it takes: `try e`, `spawn e`, `scope { }`.
+    fn keyword_expr(&mut self, node: NodeId) -> DocId {
         let mut parts = Vec::new();
         for kid in self.kids(node) {
             match kid {

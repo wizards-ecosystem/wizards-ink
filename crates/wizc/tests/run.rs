@@ -2,6 +2,7 @@ use std::path::Path;
 
 use wizc::interp::{self, ModuleUnit};
 use wizc::project::{self, ModuleData};
+use wizc::vm;
 
 fn on_big_stack<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
     std::thread::Builder::new()
@@ -34,6 +35,21 @@ fn units(modules: &[ModuleData]) -> Vec<ModuleUnit<'_>> {
 }
 
 /// Checks and runs `fn main()`; returns (run result, captured stdout).
+fn run_on_vm(sources: Vec<(String, String)>, args: Vec<String>) -> (Result<(), String>, String) {
+    on_big_stack(move || {
+        let refs: Vec<(&str, &str)> = sources
+            .iter()
+            .map(|(n, s)| (n.as_str(), s.as_str()))
+            .collect();
+        let modules = analyze(&refs);
+        let checked = project::check_modules(&modules, 0);
+        let units = units(&modules);
+        let mut out = Vec::new();
+        let result = vm::run_main(&checked, &units, args, &mut out);
+        (result, String::from_utf8(out).expect("utf-8 output"))
+    })
+}
+
 fn run_modules(sources: Vec<(String, String)>, args: Vec<String>) -> (Result<(), String>, String) {
     on_big_stack(move || {
         let refs: Vec<(&str, &str)> = sources
@@ -109,7 +125,15 @@ fn run_to_golden(version: &str, golden_subdir: &str) {
             .unwrap_or_else(|_| panic!("missing golden file {}", golden_path.display()))
             .replace("\r\n", "\n");
 
-        let (result, out) = run_modules(vec![(stem.clone(), source)], vec![format!("{stem}.wzi")]);
+        let sources = vec![(stem.clone(), source)];
+        let args = vec![format!("{stem}.wzi")];
+        let (result, out) = run_modules(sources.clone(), args.clone());
+        // The tree-walker is v0.1's reference backend: where it says a program
+        // needs the VM, the VM is what produces the golden.
+        let (result, out) = match &result {
+            Err(panic) if panic.contains(interp::VM_ONLY) => run_on_vm(sources, args),
+            _ => (result, out),
+        };
         if let Err(panic) = result {
             panic!("{stem} panicked:\n{panic}");
         }
@@ -138,8 +162,17 @@ fn corpus_test_blocks(version: &str) -> usize {
             let checked = project::check_modules(&modules, 0);
             let units = units(&modules);
             let mut out = Vec::new();
-            let outcome = interp::run_tests(&checked, &units, &mut out);
-            (outcome.passed.len(), outcome.failed)
+            let walked = interp::run_tests(&checked, &units, &mut out);
+            if walked
+                .failed
+                .iter()
+                .any(|(_, report)| report.contains(interp::VM_ONLY))
+            {
+                let mut out = Vec::new();
+                let compiled = vm::run_tests(&checked, &units, &mut out);
+                return (compiled.passed.len(), compiled.failed);
+            }
+            (walked.passed.len(), walked.failed)
         });
         assert!(outcome.1.is_empty(), "failed tests: {:?}", outcome.1);
         total += outcome.0;

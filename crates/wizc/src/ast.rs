@@ -224,6 +224,11 @@ pub enum ExprKind {
         body: ExprId,
     },
     Try(ExprId),
+    /// `spawn e` — the operand is lowered into a no-argument closure, so it
+    /// captures exactly the way any escaping closure does.
+    Spawn(ExprId),
+    /// `scope { .. }` — every task spawned inside finishes before it leaves.
+    Scope(ExprId),
     List(Vec<ExprId>),
     MapLit(Vec<(ExprId, ExprId)>),
     Tuple(Vec<ExprId>),

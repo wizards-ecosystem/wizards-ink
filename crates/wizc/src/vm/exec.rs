@@ -6,7 +6,7 @@
 //! will work without any assembly ([docs/design/concurrency.md]).
 
 use std::cell::RefCell;
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
 use std::io::Write;
 use std::rc::Rc;
 
@@ -21,7 +21,26 @@ use crate::interp::{Panic, StackEntry};
 use crate::span::Span;
 use crate::vm::code::*;
 
-const MAX_FRAMES: usize = 4000;
+/// Reductions a green thread runs before the scheduler takes its turn back.
+/// Counted at call entries and loop back-edges, BEAM-style: straight-line code
+/// between them is finite, so latency is bounded without a per-opcode cost
+/// ([docs/design/concurrency.md]).
+const FUEL: u32 = 4000;
+
+const DEADLOCK: &str = "every task is blocked: the program cannot make progress";
+
+/// Where a scheduling decision points when no instruction is to blame.
+const ORIGIN: Site = Site {
+    module: ModuleId(0),
+    span: Span::new(0, 0),
+};
+
+fn chan_id(handle: &Value) -> usize {
+    match handle {
+        Value::Chan(id) => *id as usize,
+        other => unreachable!("a channel op takes a channel, found {other:?}"),
+    }
+}
 
 type Trap<T> = Result<T, Box<Panic>>;
 
@@ -64,6 +83,49 @@ struct Frame {
     named: bool,
 }
 
+/// Everything a parked green thread has to remember. A context switch is three
+/// vector swaps, because guest frames are data rather than Rust stack frames.
+struct Saved {
+    frames: Vec<Frame>,
+    regs: Vec<Slot>,
+    stack: Vec<StackEntry>,
+    fuel: u32,
+}
+
+enum TaskState {
+    Running,
+    Ready(Saved),
+    Blocked(Saved),
+    Done(Value),
+    Cancelled,
+}
+
+struct Task {
+    state: TaskState,
+    /// The scope that waits for it. `main` is the one task without one.
+    scope: Option<usize>,
+    /// Scopes this task has opened, innermost last.
+    open: Vec<usize>,
+    /// Threads parked in `join()` on this one.
+    joiners: Vec<usize>,
+}
+
+/// One `scope { }` block: the tasks it started, and the failure that killed it.
+struct Scope {
+    owner: usize,
+    children: Vec<usize>,
+    live: usize,
+    failure: Option<Box<Panic>>,
+}
+
+struct Chan {
+    capacity: usize,
+    queue: VecDeque<Value>,
+    closed: bool,
+    senders: Vec<usize>,
+    receivers: Vec<usize>,
+}
+
 pub struct Vm<'a> {
     program: &'a Program,
     checked: &'a Checked,
@@ -74,6 +136,18 @@ pub struct Vm<'a> {
     frames: Vec<Frame>,
     regs: Vec<Slot>,
     rng: u64,
+    tasks: Vec<Task>,
+    scopes: Vec<Scope>,
+    chans: Vec<Chan>,
+    current: usize,
+    ready: VecDeque<usize>,
+    fuel: u32,
+    /// Depth of host-stack re-entrancy: a constant's initializer, or a
+    /// builtin that calls back into Wizzy, runs a nested loop — and a
+    /// nested loop is on Rust's stack, so it cannot be parked.
+    nested: u32,
+    /// The builtin whose callback is running, for the message that says so.
+    in_builtin: Option<&'static str>,
 }
 
 impl<'a> Vm<'a> {
@@ -93,6 +167,19 @@ impl<'a> Vm<'a> {
             frames: Vec::new(),
             regs: Vec::new(),
             rng: crate::interp::eval::seed_rng(),
+            tasks: vec![Task {
+                state: TaskState::Running,
+                scope: None,
+                open: Vec::new(),
+                joiners: Vec::new(),
+            }],
+            scopes: Vec::new(),
+            chans: Vec::new(),
+            current: 0,
+            ready: VecDeque::new(),
+            fuel: FUEL,
+            nested: 0,
+            in_builtin: None,
         }
     }
 
@@ -101,7 +188,7 @@ impl<'a> Vm<'a> {
         let (module, span, name) = (info.module, info.span, info.name.clone());
         let body = self.program.fns[id.0 as usize];
         self.stack.push(StackEntry { name, module, span });
-        let result = self.run(body, Vec::new(), Vec::new());
+        let result = self.run_root(body);
         self.stack.pop();
         result
     }
@@ -112,7 +199,7 @@ impl<'a> Vm<'a> {
         let name = format!("test \"{}\"", info.name);
         let body = self.program.tests[index];
         self.stack.push(StackEntry { name, module, span });
-        self.run(body, Vec::new(), Vec::new())?;
+        self.run_root(body)?;
         self.stack.pop();
         Ok(())
     }
@@ -127,11 +214,11 @@ impl<'a> Vm<'a> {
         ret: Ret,
         site: Site,
     ) -> Trap<()> {
-        if self.frames.len() >= MAX_FRAMES {
+        if self.stack.len() > crate::interp::eval::MAX_CALL_DEPTH {
             return Err(self.raise_boxed(
                 site.module,
                 site.span,
-                "call depth exceeded".to_string(),
+                "call depth limit reached".to_string(),
             ));
         }
         let Ret {
@@ -140,6 +227,7 @@ impl<'a> Vm<'a> {
             writebacks,
             named,
         } = ret;
+        self.fuel = self.fuel.saturating_sub(1);
         let info = self.program.body(body);
         let base = self.regs.len();
         let cells: HashSet<u32> = info.cells.iter().copied().collect();
@@ -214,14 +302,15 @@ impl<'a> Vm<'a> {
 
     // ---- the loop ----
 
-    fn run(&mut self, body: BodyId, args: Vec<Value>, captures: Vec<Capture>) -> Trap<Value> {
-        let depth = self.frames.len();
+    /// Runs one body as the program's first green thread, and keeps the
+    /// scheduler turning until that thread is done.
+    fn run_root(&mut self, body: BodyId) -> Trap<Value> {
         let info = self.program.body(body);
         let (module, span) = (info.module, info.span);
         self.push_frame(
             body,
-            args,
-            captures,
+            Vec::new(),
+            Vec::new(),
             Ret {
                 dst: 0,
                 caller_base: usize::MAX,
@@ -231,9 +320,53 @@ impl<'a> Vm<'a> {
             Site { module, span },
         )?;
         loop {
+            match self.step() {
+                Ok(Some(value)) if self.frames.is_empty() => {
+                    if self.current == 0 {
+                        return Ok(value);
+                    }
+                    self.finish_task(value)?;
+                }
+                Ok(_) => {}
+                Err(panic) => {
+                    if self.current == 0 {
+                        while !self.frames.is_empty() {
+                            self.pop_frame();
+                        }
+                        return Err(panic);
+                    }
+                    self.fail_task(panic)?;
+                }
+            }
+        }
+    }
+
+    /// A nested run: a constant's initializer, evaluated on the current
+    /// thread's frame stack and never parked.
+    fn run_nested(&mut self, body: BodyId) -> Trap<Value> {
+        let depth = self.frames.len();
+        let info = self.program.body(body);
+        let (module, span) = (info.module, info.span);
+        self.push_frame(
+            body,
+            Vec::new(),
+            Vec::new(),
+            Ret {
+                dst: 0,
+                caller_base: usize::MAX,
+                writebacks: 0,
+                named: false,
+            },
+            Site { module, span },
+        )?;
+        self.nested += 1;
+        loop {
             let step = self.step();
             match step {
-                Ok(Some(value)) if self.frames.len() == depth => return Ok(value),
+                Ok(Some(value)) if self.frames.len() == depth => {
+                    self.nested -= 1;
+                    return Ok(value);
+                }
                 Ok(_) => {}
                 Err(panic) => {
                     // Unwind to where this call started, so a caught-free panic
@@ -241,6 +374,7 @@ impl<'a> Vm<'a> {
                     while self.frames.len() > depth {
                         self.pop_frame();
                     }
+                    self.nested -= 1;
                     return Err(panic);
                 }
             }
@@ -267,6 +401,18 @@ impl<'a> Vm<'a> {
         let op = info.code[pc];
         let span = info.spans[pc];
         let module = info.module;
+        if self.fuel == 0 {
+            self.fuel = FUEL;
+            // The scheduler's turn, and the point where a scope that lost a
+            // child delivers that failure to its owner.
+            if self.nested == 0 {
+                if let Some(panic) = self.pending_failure() {
+                    return Err(panic);
+                }
+                self.park(false, Site { module, span })?;
+                return Ok(None);
+            }
+        }
         self.frames[index].pc += 1;
 
         match op {
@@ -314,10 +460,6 @@ impl<'a> Vm<'a> {
                 let value = self.read_reg(base, src);
                 self.write_root(root, value);
             }
-            Op::CellInit(slot) => {
-                let value = self.read_reg(base, slot);
-                self.regs[base + slot as usize] = Slot::Cell(Rc::new(RefCell::new(value)));
-            }
 
             Op::AddInt(dst, a, b) => self.int_op(
                 base,
@@ -356,7 +498,11 @@ impl<'a> Vm<'a> {
                 match n.checked_neg() {
                     Some(v) => self.set_reg(base, dst, Value::Int(v)),
                     None => {
-                        return Err(self.raise_boxed(module, span, "Int overflow in `-`".into()));
+                        return Err(self.raise_boxed(
+                            module,
+                            span,
+                            "Int overflow in negation".into(),
+                        ));
                     }
                 }
             }
@@ -390,7 +536,12 @@ impl<'a> Vm<'a> {
             Op::Gt(dst, a, b) => self.compare(base, dst, a, b, |o| o.is_gt()),
             Op::Ge(dst, a, b) => self.compare(base, dst, a, b, |o| o.is_ge()),
 
-            Op::Jump(target) => self.frames[index].pc = target as usize,
+            Op::Jump(target) => {
+                if (target as usize) <= pc {
+                    self.fuel = self.fuel.saturating_sub(1);
+                }
+                self.frames[index].pc = target as usize;
+            }
             Op::JumpIfFalse(cond, target) => {
                 if !matches!(self.read_reg(base, cond), Value::Bool(true)) {
                     self.frames[index].pc = target as usize;
@@ -403,7 +554,7 @@ impl<'a> Vm<'a> {
             }
             Op::Return(src) => {
                 let value = self.read_reg(base, src);
-                return Ok(Some(self.finish_frame(value)));
+                return Ok(Some(self.finish_frame(value)?));
             }
 
             Op::List(dst, start, count) => {
@@ -423,29 +574,6 @@ impl<'a> Vm<'a> {
                     map.insert(key, value);
                 }
                 self.set_reg(base, dst, Value::Map(Rc::new(map)));
-            }
-            Op::Struct(dst, id, start, count) => {
-                let fields = self.collect(base, start, count);
-                self.set_reg(
-                    base,
-                    dst,
-                    Value::Struct {
-                        id,
-                        fields: Rc::new(fields),
-                    },
-                );
-            }
-            Op::Enum(dst, id, variant, start, count) => {
-                let payload = self.collect(base, start, count);
-                self.set_reg(
-                    base,
-                    dst,
-                    Value::Enum {
-                        id,
-                        variant,
-                        payload: Rc::new(payload),
-                    },
-                );
             }
             Op::Closure(dst, body, captures) => {
                 let value = self.make_closure(index, body, captures);
@@ -477,6 +605,17 @@ impl<'a> Vm<'a> {
                     other => unreachable!("projection of {other:?} survived checking"),
                 };
                 self.set_reg(base, dst, value);
+            }
+
+            Op::Spawn(dst, src) => {
+                let thunk = self.read_reg(base, src);
+                let id = self.start_task(thunk, Site { module, span })?;
+                self.set_reg(base, dst, Value::Task(id));
+            }
+            Op::ScopeEnter => self.open_scope(),
+            Op::ScopeExit => {
+                self.close_scope(Site { module, span })?;
+                return Ok(None);
             }
 
             Op::Call(dst, callee, start, argc, writebacks) => {
@@ -586,14 +725,6 @@ impl<'a> Vm<'a> {
                     }
                 }
             }
-            Op::Assert(cond, message) => {
-                if !matches!(self.read_reg(base, cond), Value::Bool(true)) {
-                    let Value::Str(text) = self.read_reg(base, message) else {
-                        unreachable!("assert messages are strings")
-                    };
-                    return Err(self.raise_boxed(module, span, text.to_string()));
-                }
-            }
             Op::Panic(message) => {
                 let Value::Str(text) = self.read_reg(base, message) else {
                     unreachable!()
@@ -606,37 +737,38 @@ impl<'a> Vm<'a> {
 
     /// Pops the returning frame, copies inout parameters back, and hands the
     /// value to the caller.
-    fn finish_frame(&mut self, value: Value) -> Value {
+    fn finish_frame(&mut self, value: Value) -> Trap<Value> {
         let frame = self.frames.last().expect("a frame");
         let (base, dst, caller_base, writebacks) =
             (frame.base, frame.dst, frame.caller_base, frame.writebacks);
-        let finals: Vec<(Root, u32, Value)> = self.program.writebacks[writebacks as usize]
+        let finals: Vec<(Root, u32, Span, Value)> = self.program.writebacks[writebacks as usize]
             .iter()
-            .map(|w| (w.root, w.path, self.read_reg(base, w.param)))
+            .map(|w| (w.root, w.path, w.span, self.read_reg(base, w.param)))
             .collect();
         self.pop_frame();
         if caller_base == usize::MAX {
-            return value;
+            return Ok(value);
         }
-        for (root, path, final_value) in finals {
+        for (root, path, at, final_value) in finals {
             let mut target = self.read_root(self.frames.len() - 1, root);
             let projs = self.program.paths[path as usize].clone();
-            let caller = self.frames.last().expect("caller").base;
-            // A writeback cannot fail: the same path was read on the way in.
-            let _ = self.write_projected(
+            let caller_frame = self.frames.last().expect("caller");
+            let caller = caller_frame.base;
+            let module = self.program.body(caller_frame.body).module;
+            // The callee can invalidate the place it was handed — shortening
+            // the list the inout argument pointed into — so copying back is a
+            // second chance to trap, not a formality.
+            self.write_projected(
                 &mut target,
                 &projs,
                 final_value,
                 caller,
-                Site {
-                    module: ModuleId(0),
-                    span: Span::new(0, 0),
-                },
-            );
+                Site { module, span: at },
+            )?;
             self.write_root(root, target);
         }
         self.set_reg(caller_base, dst, value.clone());
-        value
+        Ok(value)
     }
 
     fn collect(&self, base: usize, start: Reg, count: u32) -> Vec<Value> {
@@ -694,9 +826,8 @@ impl<'a> Vm<'a> {
             unreachable!("Int operands survived checking")
         };
         if y == 0 {
-            let what = if remainder { "%" } else { "/" };
-            let _ = what;
-            return Err(self.raise_boxed(module, span, "division by zero".to_string()));
+            let what = if remainder { "modulo" } else { "division" };
+            return Err(self.raise_boxed(module, span, format!("{what} by zero")));
         }
         let value = if remainder {
             x.checked_rem(y)
@@ -977,8 +1108,18 @@ impl<'a> Vm<'a> {
             }
             Callee::Builtin(id) => {
                 let kind = self.checked.world.builtin(id).kind;
+                if let Some(outcome) = self.concurrency(kind, &args, site) {
+                    if let Some(value) = outcome? {
+                        self.set_reg(base, dst, value);
+                    }
+                    return Ok(None);
+                }
+                let name = self.checked.world.builtin(id).name;
+                let outer = self.in_builtin.replace(name);
                 let host: &mut dyn Host = self;
-                let (result, writeback) = host.builtin(kind, args, module, span)?;
+                let called = host.builtin(kind, args, module, span);
+                self.in_builtin = outer;
+                let (result, writeback) = called?;
                 if let Some(new_first) = writeback {
                     let entry = self.program.writebacks[writebacks as usize]
                         .first()
@@ -1080,9 +1221,15 @@ impl<'a> Vm<'a> {
             }
             Value::Builtin(id) => {
                 let kind = self.checked.world.builtin(id).kind;
+                if let Some(outcome) = self.concurrency(kind, &args, site) {
+                    return outcome;
+                }
+                let name = self.checked.world.builtin(id).name;
+                let outer = self.in_builtin.replace(name);
                 let host: &mut dyn Host = self;
-                let (result, _) = host.builtin(kind, args, module, span)?;
-                Ok(Some(result))
+                let called = host.builtin(kind, args, module, span);
+                self.in_builtin = outer;
+                Ok(Some(called?.0))
             }
             Value::StructCtor(id) => Ok(Some(Value::Struct {
                 id,
@@ -1097,12 +1244,425 @@ impl<'a> Vm<'a> {
         }
     }
 
+    // ---- green threads ----
+
+    fn take_state(&mut self) -> Saved {
+        Saved {
+            frames: std::mem::take(&mut self.frames),
+            regs: std::mem::take(&mut self.regs),
+            stack: std::mem::take(&mut self.stack),
+            fuel: self.fuel,
+        }
+    }
+
+    fn install(&mut self, saved: Saved) {
+        self.frames = saved.frames;
+        self.regs = saved.regs;
+        self.stack = saved.stack;
+        self.fuel = saved.fuel;
+    }
+
+    /// Re-runs the current instruction when this thread wakes. Every blocking
+    /// op is written to be restartable, so a wake-up needs no resume point and
+    /// a spurious one costs nothing.
+    fn retry(&mut self) {
+        self.frames.last_mut().expect("a frame").pc -= 1;
+    }
+
+    fn runnable(&self) -> bool {
+        self.ready
+            .iter()
+            .any(|id| matches!(self.tasks[*id].state, TaskState::Ready(_)))
+    }
+
+    fn park(&mut self, blocked: bool, site: Site) -> Trap<()> {
+        if self.nested > 0 {
+            let message = match self.in_builtin {
+                Some(name) => format!(
+                    "cannot suspend inside `{name}`: its callback runs on the host stack — write the loop out with `for` instead"
+                ),
+                None => "cannot suspend while evaluating a constant".to_string(),
+            };
+            return Err(self.raise_boxed(site.module, site.span, message));
+        }
+        if blocked && !self.runnable() {
+            return Err(self.raise_boxed(site.module, site.span, DEADLOCK.to_string()));
+        }
+        let saved = self.take_state();
+        let current = self.current;
+        self.tasks[current].state = if blocked {
+            TaskState::Blocked(saved)
+        } else {
+            self.ready.push_back(current);
+            TaskState::Ready(saved)
+        };
+        self.schedule(site)
+    }
+
+    fn schedule(&mut self, site: Site) -> Trap<()> {
+        while let Some(id) = self.ready.pop_front() {
+            if !matches!(self.tasks[id].state, TaskState::Ready(_)) {
+                continue;
+            }
+            let TaskState::Ready(saved) =
+                std::mem::replace(&mut self.tasks[id].state, TaskState::Running)
+            else {
+                unreachable!("just matched")
+            };
+            self.install(saved);
+            self.current = id;
+            return Ok(());
+        }
+        Err(self.raise_boxed(site.module, site.span, DEADLOCK.to_string()))
+    }
+
+    fn wake(&mut self, id: usize) {
+        if matches!(self.tasks[id].state, TaskState::Blocked(_)) {
+            let TaskState::Blocked(saved) =
+                std::mem::replace(&mut self.tasks[id].state, TaskState::Running)
+            else {
+                unreachable!("just matched")
+            };
+            self.tasks[id].state = TaskState::Ready(saved);
+            self.ready.push_back(id);
+        }
+    }
+
+    fn wake_all(&mut self, ids: Vec<usize>) {
+        for id in ids {
+            self.wake(id);
+        }
+    }
+
+    fn start_task(&mut self, thunk: Value, site: Site) -> Trap<u32> {
+        let parent = self.current;
+        let scope = *self.tasks[parent]
+            .open
+            .last()
+            .expect("the checker requires an enclosing scope");
+        let id = self.tasks.len();
+        self.tasks.push(Task {
+            state: TaskState::Running,
+            scope: Some(scope),
+            open: Vec::new(),
+            joiners: Vec::new(),
+        });
+        self.scopes[scope].children.push(id);
+        self.scopes[scope].live += 1;
+
+        let saved = self.take_state();
+        self.frames = Vec::new();
+        self.regs = Vec::new();
+        // The child inherits the spawn site's trace, so a panic inside it
+        // reads as one story.
+        self.stack = saved.stack.clone();
+        self.fuel = FUEL;
+        self.current = id;
+        let entered = self.enter_task(thunk, site);
+        let child = self.take_state();
+        self.install(saved);
+        self.current = parent;
+        entered?;
+        self.tasks[id].state = TaskState::Ready(child);
+        self.ready.push_back(id);
+        Ok(id as u32)
+    }
+
+    /// Pushes a spawned thunk's frame as the root of a fresh green thread.
+    fn enter_task(&mut self, thunk: Value, site: Site) -> Trap<()> {
+        let ret = Ret {
+            dst: 0,
+            caller_base: usize::MAX,
+            writebacks: 0,
+            named: false,
+        };
+        match thunk {
+            Value::Closure(closure) => {
+                let key = (closure.module.0, closure.expr.0);
+                let body = self.program.closure_bodies[&key];
+                self.push_frame(body, Vec::new(), closure.captures.clone(), ret, site)
+            }
+            other => unreachable!("`spawn` always lowers to a closure, found {other:?}"),
+        }
+    }
+
+    fn open_scope(&mut self) {
+        let id = self.scopes.len();
+        self.scopes.push(Scope {
+            owner: self.current,
+            children: Vec::new(),
+            live: 0,
+            failure: None,
+        });
+        self.tasks[self.current].open.push(id);
+    }
+
+    /// Leaves the innermost scope, once every task it started has finished.
+    /// `false` means the thread parked and the op will run again.
+    fn close_scope(&mut self, site: Site) -> Trap<bool> {
+        if let Some(panic) = self.pending_failure() {
+            return Err(panic);
+        }
+        let scope = *self.tasks[self.current]
+            .open
+            .last()
+            .expect("a scope to close");
+        if self.scopes[scope].live > 0 {
+            self.retry();
+            self.park(true, site)?;
+            return Ok(false);
+        }
+        self.tasks[self.current].open.pop();
+        Ok(true)
+    }
+
+    /// Cancellation is level-triggered: a scope whose child failed raises in
+    /// its owner at the owner's *next* checkpoint, not only at scope exit, so
+    /// a thread parked somewhere else still learns about it.
+    fn pending_failure(&mut self) -> Option<Box<Panic>> {
+        let open = self.tasks[self.current].open.clone();
+        let hit = open
+            .iter()
+            .position(|scope| self.scopes[*scope].failure.is_some())?;
+        // Leaving through a failed scope abandons everything nested in it.
+        for scope in &open[hit..] {
+            for child in self.scopes[*scope].children.clone() {
+                self.cancel_task(child);
+            }
+        }
+        self.tasks[self.current].open.truncate(hit);
+        self.scopes[open[hit]].failure.take()
+    }
+
+    fn retire(&mut self, id: usize) {
+        let Some(scope) = self.tasks[id].scope else {
+            return;
+        };
+        self.scopes[scope].live -= 1;
+        let owner = self.scopes[scope].owner;
+        self.wake(owner);
+    }
+
+    fn finish_task(&mut self, value: Value) -> Trap<()> {
+        let id = self.current;
+        self.regs.clear();
+        self.stack.clear();
+        self.tasks[id].state = TaskState::Done(value);
+        let joiners = std::mem::take(&mut self.tasks[id].joiners);
+        self.wake_all(joiners);
+        self.retire(id);
+        self.schedule(ORIGIN)
+    }
+
+    fn fail_task(&mut self, panic: Box<Panic>) -> Trap<()> {
+        let id = self.current;
+        self.frames.clear();
+        self.regs.clear();
+        self.stack.clear();
+        self.tasks[id].state = TaskState::Cancelled;
+        let joiners = std::mem::take(&mut self.tasks[id].joiners);
+        self.wake_all(joiners);
+        let scope = self.tasks[id].scope.expect("a spawned task has a scope");
+        self.retire(id);
+        // The first failure owns the scope; siblings are cancelled at once, so
+        // there is never a second one to aggregate with.
+        if self.scopes[scope].failure.is_none() {
+            self.scopes[scope].failure = Some(panic);
+        }
+        for child in self.scopes[scope].children.clone() {
+            self.cancel_task(child);
+        }
+        let owner = self.scopes[scope].owner;
+        self.wake(owner);
+        self.schedule(ORIGIN)
+    }
+
+    fn cancel_task(&mut self, id: usize) {
+        if !matches!(
+            self.tasks[id].state,
+            TaskState::Ready(_) | TaskState::Blocked(_)
+        ) {
+            return;
+        }
+        self.tasks[id].state = TaskState::Cancelled;
+        for scope in self.tasks[id].open.clone() {
+            for child in self.scopes[scope].children.clone() {
+                self.cancel_task(child);
+            }
+        }
+        let joiners = std::mem::take(&mut self.tasks[id].joiners);
+        self.wake_all(joiners);
+        // A dead thread must not still look like a waiting partner, or a
+        // rendezvous send would hand its message to nobody.
+        for chan in &mut self.chans {
+            chan.senders.retain(|waiter| *waiter != id);
+            chan.receivers.retain(|waiter| *waiter != id);
+        }
+        self.retire(id);
+    }
+
+    // ---- the scheduling builtins ----
+
+    /// `Some` when the builtin is a scheduling primitive — the machine runs
+    /// those itself, because only the machine can park the caller. `Ok(None)`
+    /// inside means the thread parked and the instruction will run again.
+    fn concurrency(
+        &mut self,
+        kind: world::Builtin,
+        args: &[Value],
+        site: Site,
+    ) -> Option<Trap<Option<Value>>> {
+        use world::Builtin as B;
+        if !matches!(
+            kind,
+            B::TaskJoin | B::ChanNew | B::ChanSend | B::ChanReceive | B::ChanClose
+        ) {
+            return None;
+        }
+        if let Some(panic) = self.pending_failure() {
+            return Some(Err(panic));
+        }
+        match kind {
+            B::TaskJoin => Some(self.join_task(&args[0], site)),
+            B::ChanNew => Some(self.new_chan(&args[0], site)),
+            B::ChanSend => Some(self.chan_send(&args[0], args[1].clone(), site)),
+            B::ChanReceive => Some(self.chan_receive(&args[0], site)),
+            B::ChanClose => Some(self.chan_close(&args[0])),
+            _ => None,
+        }
+    }
+
+    fn join_task(&mut self, handle: &Value, site: Site) -> Trap<Option<Value>> {
+        let Value::Task(id) = handle else {
+            unreachable!("join takes a task")
+        };
+        let id = *id as usize;
+        match &self.tasks[id].state {
+            TaskState::Done(value) => Ok(Some(value.clone())),
+            TaskState::Cancelled => Err(self.raise_boxed(
+                site.module,
+                site.span,
+                "joined a task that its scope cancelled".to_string(),
+            )),
+            _ => {
+                let current = self.current;
+                if !self.tasks[id].joiners.contains(&current) {
+                    self.tasks[id].joiners.push(current);
+                }
+                self.retry();
+                self.park(true, site)?;
+                Ok(None)
+            }
+        }
+    }
+
+    fn new_chan(&mut self, capacity: &Value, site: Site) -> Trap<Option<Value>> {
+        let Value::Int(capacity) = capacity else {
+            unreachable!("a capacity is an Int")
+        };
+        if *capacity < 0 {
+            return Err(self.raise_boxed(
+                site.module,
+                site.span,
+                format!("channel capacity {capacity} is negative"),
+            ));
+        }
+        let id = self.chans.len();
+        self.chans.push(Chan {
+            capacity: *capacity as usize,
+            queue: VecDeque::new(),
+            closed: false,
+            senders: Vec::new(),
+            receivers: Vec::new(),
+        });
+        Ok(Some(Value::Chan(id as u32)))
+    }
+
+    fn chan_send(&mut self, handle: &Value, value: Value, site: Site) -> Trap<Option<Value>> {
+        let id = chan_id(handle);
+        if self.chans[id].closed {
+            return Err(self.raise_boxed(
+                site.module,
+                site.span,
+                "sent on a closed channel".to_string(),
+            ));
+        }
+        let chan = &self.chans[id];
+        // Capacity 0 is a rendezvous: the send completes only once a receiver
+        // is already waiting for it.
+        let room = if chan.capacity == 0 {
+            chan.queue.is_empty() && !chan.receivers.is_empty()
+        } else {
+            chan.queue.len() < chan.capacity
+        };
+        if !room {
+            let current = self.current;
+            if !self.chans[id].senders.contains(&current) {
+                self.chans[id].senders.push(current);
+            }
+            self.retry();
+            self.park(true, site)?;
+            return Ok(None);
+        }
+        self.chans[id].queue.push_back(value);
+        let waiting = std::mem::take(&mut self.chans[id].receivers);
+        self.wake_all(waiting);
+        Ok(Some(Value::unit()))
+    }
+
+    fn chan_receive(&mut self, handle: &Value, site: Site) -> Trap<Option<Value>> {
+        let id = chan_id(handle);
+        if let Some(value) = self.chans[id].queue.pop_front() {
+            let waiting = std::mem::take(&mut self.chans[id].senders);
+            self.wake_all(waiting);
+            return Ok(Some(self.some(value)));
+        }
+        if self.chans[id].closed {
+            return Ok(Some(self.none()));
+        }
+        let current = self.current;
+        if !self.chans[id].receivers.contains(&current) {
+            self.chans[id].receivers.push(current);
+        }
+        // A waiting receiver is exactly what a rendezvous send waits for.
+        let waiting = std::mem::take(&mut self.chans[id].senders);
+        self.wake_all(waiting);
+        self.retry();
+        self.park(true, site)?;
+        Ok(None)
+    }
+
+    fn chan_close(&mut self, handle: &Value) -> Trap<Option<Value>> {
+        let id = chan_id(handle);
+        self.chans[id].closed = true;
+        let mut waiting: Vec<usize> = self.chans[id].senders.drain(..).collect();
+        waiting.append(&mut self.chans[id].receivers);
+        self.wake_all(waiting);
+        Ok(Some(Value::unit()))
+    }
+
+    fn some(&self, value: Value) -> Value {
+        Value::Enum {
+            id: self.checked.world.option,
+            variant: 0,
+            payload: Rc::new(vec![value]),
+        }
+    }
+
+    fn none(&self) -> Value {
+        Value::Enum {
+            id: self.checked.world.option,
+            variant: 1,
+            payload: Rc::new(Vec::new()),
+        }
+    }
+
     fn const_value(&mut self, id: ConstId) -> Trap<Value> {
         if let Some(value) = &self.consts[id.0 as usize] {
             return Ok(value.clone());
         }
         let body = self.program.consts[id.0 as usize];
-        let value = self.run(body, Vec::new(), Vec::new())?;
+        let value = self.run_nested(body)?;
         self.consts[id.0 as usize] = Some(value.clone());
         Ok(value)
     }
@@ -1154,9 +1714,18 @@ impl<'a> Host for Vm<'a> {
         // one past the current frame's window.
         let scratch = self.regs.len() - base;
         self.regs.push(Slot::Uninit);
-        let entered = self.enter_value(f, args, scratch as Reg, base, Site { module, span })?;
+        self.nested += 1;
+        let entered = match self.enter_value(f, args, scratch as Reg, base, Site { module, span }) {
+            Ok(entered) => entered,
+            Err(panic) => {
+                self.nested -= 1;
+                self.regs.truncate(base + scratch);
+                return Err(panic);
+            }
+        };
         let result = match entered {
             Some(value) => {
+                self.nested -= 1;
                 self.regs.truncate(base + scratch);
                 return Ok(value);
             }
@@ -1165,6 +1734,7 @@ impl<'a> Host for Vm<'a> {
                     Ok(Some(value)) if self.frames.len() == depth => break value,
                     Ok(_) => {}
                     Err(panic) => {
+                        self.nested -= 1;
                         while self.frames.len() > depth {
                             self.pop_frame();
                         }
@@ -1174,6 +1744,7 @@ impl<'a> Host for Vm<'a> {
                 }
             },
         };
+        self.nested -= 1;
         self.regs.truncate(base + scratch);
         Ok(result)
     }

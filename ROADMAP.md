@@ -90,9 +90,19 @@ copy-on-write behind a `Value`/`Heap` abstraction (see
   interpolation is `Show`-checked; map keys widen to any `Hash` type; `sort` joins the
   `List` surface with IEEE totalOrder on `Float`. User-defined traits are deferred
   until the corpus needs them, and will not be `trait`/`impl` blocks.
-- **Structured concurrency**: green threads with **fuel-based preemption**, `spawn` +
-  `scope` with Trio failure/cancellation semantics, channels (move-on-unique, else
-  deep-copy)
+- **Structured concurrency — done** ([ADR-0005](docs/decisions/0005-colorless-concurrency.md),
+  [spec/11](docs/spec/11-concurrency.md)): green threads on the VM with **fuel-based
+  preemption** counted at call entries and loop back-edges; `spawn` + `scope` where a
+  scope waits for every task it started on every exit path — end of block, `return`,
+  `break`, `continue`, panic; `Task<T>.join()`; `Channel<T>` with rendezvous (capacity 0)
+  and buffered sends, `close`, and `receive` reading `None` once drained; Trio failure
+  semantics — the first child failure cancels its siblings and propagates outward — with
+  **level-triggered** cancellation that reaches a thread which never blocks. Scheduling
+  is single-threaded and deterministic, so concurrent programs have golden output.
+  Still open here: suspending inside a builtin's callback (`xs.map(f)` runs `f` on the
+  host stack — it fails clearly and points at `for`, and goes away when the higher-order
+  library functions move into a Wizzy prelude), and observable cancellation with shielded
+  cleanup, which needs `resource`.
 - **`resource` types**: linear, non-copyable, compiler-tracked cleanup
 - Compiler query API (alpha): `wzi effects`, structured diagnostics over stdio/JSON
   (Salsa query spine exists since v0.1 — this exposes it)

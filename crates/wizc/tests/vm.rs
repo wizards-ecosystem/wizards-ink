@@ -10,7 +10,7 @@ use wizc::vm;
 
 fn on_big_stack<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
     std::thread::Builder::new()
-        .stack_size(64 * 1024 * 1024)
+        .stack_size(512 * 1024 * 1024)
         .spawn(f)
         .expect("thread")
         .join()
@@ -109,6 +109,16 @@ fn the_whole_corpus_agrees() {
             let source = std::fs::read_to_string(&path).expect("readable example");
             let (walked, compiled) =
                 both(vec![(stem.clone(), source)], vec![format!("{stem}.wzi")]);
+            // Green threads exist only on the VM: the tree-walker is v0.1's
+            // reference backend, frozen there. Where it says so in as many
+            // words, that refusal is the agreement being checked.
+            if walked.1.contains(interp::VM_ONLY) {
+                assert!(
+                    !compiled.1.contains(interp::VM_ONLY),
+                    "{stem}: the VM refused a program only it can run"
+                );
+                continue;
+            }
             assert_eq!(walked.0, compiled.0, "{stem}: output diverged");
             assert_eq!(walked.1, compiled.1, "{stem}: panic diverged");
         }
@@ -134,6 +144,19 @@ fn every_test_block_agrees() {
                     (compiled.passed, compiled.failed, vm_out),
                 )
             });
+            if walked
+                .1
+                .iter()
+                .any(|(_, report)| report.contains(interp::VM_ONLY))
+            {
+                assert!(
+                    compiled.1.is_empty(),
+                    "{}: VM test failures {:?}",
+                    path.display(),
+                    compiled.1
+                );
+                continue;
+            }
             assert_eq!(walked.0, compiled.0, "{} passed set", path.display());
             assert_eq!(walked.1, compiled.1, "{} failed set", path.display());
             assert_eq!(walked.2, compiled.2, "{} output", path.display());
@@ -364,4 +387,68 @@ fn function_values_agree() {
         out,
         "20\n14\n[Wrap(value: 1), Wrap(value: 2)]\n[Some(1), Some(2)]\n"
     );
+}
+
+/// The programs an adversarial audit used to pull the two backends apart.
+/// Each one is a divergence that shipped; none may come back.
+#[test]
+fn audited_divergences_stay_fixed() {
+    let cases = [
+        (
+            "a callee invalidates the place its inout argument pointed into",
+            "fn set(v: inout Int, f: fn()) {\n    f()\n    v = 99\n}\nfn main() uses io {\n    var xs = [1, 2, 3]\n    set(&xs[2], fn() { xs = [1] })\n    print(\"{xs}\")\n}\n",
+        ),
+        (
+            "a passing assert never builds its message",
+            "fn tick() -> Int uses io {\n    print(\"tick\")\n    0\n}\nfn main() uses io {\n    let d = 0\n    assert true, \"n={tick()} {1 / d}\"\n    print(\"survived\")\n}\n",
+        ),
+        (
+            "index expressions in a place run in source order",
+            "fn n(v: Int, tag: String) -> Int uses io {\n    print(tag)\n    v\n}\nfn main() uses io {\n    var g = [[0]]\n    g[n(0, \"outer\")][n(0, \"inner\")] = 1\n    var m = [\"a\": [\"b\": 0]]\n    m[key(\"first\")][key(\"second\")] = 7\n    print(\"{g} {m}\")\n}\nfn key(tag: String) -> String uses io {\n    print(tag)\n    if tag == \"first\" { \"a\" } else { \"b\" }\n}\n",
+        ),
+        (
+            "modulo by zero says modulo",
+            "fn main() uses io {\n    let d = 0\n    print(\"{7 % d}\")\n}\n",
+        ),
+        (
+            "negation overflow says negation",
+            "fn main() uses io {\n    var n = -9223372036854775807\n    n -= 1\n    print(\"{-n}\")\n}\n",
+        ),
+        (
+            "a trap reading an inout place points at the place",
+            "fn bump(n: inout Int) {\n    n += 1\n}\nfn main() uses io {\n    var xs = [1]\n    bump(&xs[5])\n    print(\"{xs}\")\n}\n",
+        ),
+        (
+            "a trap reading an inout slice points at the slice",
+            "fn rev(xs: inout List<Int>) {\n    xs.push(0)\n}\nfn main() uses io {\n    var xs = [1]\n    rev(&xs[1..9])\n    print(\"{xs}\")\n}\n",
+        ),
+        (
+            "a missing map key as an inout place points at the key",
+            "fn bump(n: inout Int) {\n    n += 1\n}\nfn main() uses io {\n    var m = [\"a\": 1]\n    bump(&m[\"z\"])\n    print(\"{m}\")\n}\n",
+        ),
+        (
+            "call depth is one limit with one message",
+            "fn down(n: Int) -> Int {\n    if n == 0 { 0 } else { down(n - 1) + 1 }\n}\nfn main() uses io {\n    print(\"{down(4000)}\")\n}\n",
+        ),
+        (
+            "a lazily-taken range costs nothing past the break",
+            "fn main() uses io {\n    var total = 0\n    for i in 0..1000000000 {\n        total += 1\n        if total == 5 {\n            break\n        }\n    }\n    print(\"{total}\")\n}\n",
+        ),
+    ];
+    for (label, source) in cases {
+        let (walked, compiled) = both(
+            vec![("main".to_string(), source.to_string())],
+            vec!["main".to_string()],
+        );
+        assert_eq!(
+            walked.0, compiled.0,
+            "{label}: output diverged\n--- tree-walker\n{}\n--- vm\n{}",
+            walked.0, compiled.0
+        );
+        assert_eq!(
+            walked.1, compiled.1,
+            "{label}: panic diverged\n--- tree-walker\n{}\n--- vm\n{}",
+            walked.1, compiled.1
+        );
+    }
 }

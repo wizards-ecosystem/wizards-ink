@@ -32,6 +32,10 @@ pub enum Ty {
     List(Box<Ty>),
     Map(Box<Ty>, Box<Ty>),
     Fn(Vec<Ty>, Box<Ty>),
+    /// A running or finished green thread, joined for its value.
+    Task(Box<Ty>),
+    /// A channel of values between green threads.
+    Chan(Box<Ty>),
     Struct(StructId, Vec<Ty>),
     Enum(EnumId, Vec<Ty>),
     Param(u32),
@@ -58,6 +62,8 @@ impl Ty {
                 params.iter().map(|t| t.instantiate(args)).collect(),
                 Box::new(ret.instantiate(args)),
             ),
+            Ty::Task(t) => Ty::Task(Box::new(t.instantiate(args))),
+            Ty::Chan(t) => Ty::Chan(Box::new(t.instantiate(args))),
             Ty::Struct(id, targs) => {
                 Ty::Struct(*id, targs.iter().map(|t| t.instantiate(args)).collect())
             }
@@ -109,6 +115,8 @@ impl Unifier {
                 params.iter().map(|t| self.resolve(t)).collect(),
                 Box::new(self.resolve(&ret)),
             ),
+            Ty::Task(t) => Ty::Task(Box::new(self.resolve(&t))),
+            Ty::Chan(t) => Ty::Chan(Box::new(self.resolve(&t))),
             Ty::Struct(id, args) => Ty::Struct(id, args.iter().map(|t| self.resolve(t)).collect()),
             Ty::Enum(id, args) => Ty::Enum(id, args.iter().map(|t| self.resolve(t)).collect()),
             other => other,
@@ -124,6 +132,7 @@ impl Unifier {
             Ty::Fn(params, ret) => {
                 params.iter().all(|t| self.is_resolved(t)) && self.is_resolved(&ret)
             }
+            Ty::Task(t) | Ty::Chan(t) => self.is_resolved(&t),
             Ty::Struct(_, args) | Ty::Enum(_, args) => args.iter().all(|t| self.is_resolved(t)),
             _ => true,
         }
@@ -155,6 +164,9 @@ impl Unifier {
                 .unify_all(xp, yp)
                 .and_then(|()| self.unify(xr, yr))
                 .map_err(|_| (a.clone(), b.clone())),
+            (Ty::Task(x), Ty::Task(y)) | (Ty::Chan(x), Ty::Chan(y)) => {
+                self.unify(x, y).map_err(|_| (a.clone(), b.clone()))
+            }
             (Ty::Struct(x, xa), Ty::Struct(y, ya)) if x == y => {
                 self.unify_all(xa, ya).map_err(|_| (a.clone(), b.clone()))
             }
@@ -189,6 +201,7 @@ impl Unifier {
             Ty::Fn(params, ret) => {
                 params.iter().any(|t| self.occurs(var, t)) || self.occurs(var, &ret)
             }
+            Ty::Task(t) | Ty::Chan(t) => self.occurs(var, &t),
             Ty::Struct(_, args) | Ty::Enum(_, args) => args.iter().any(|t| self.occurs(var, t)),
             _ => false,
         }
@@ -271,6 +284,16 @@ fn write_ty(out: &mut String, ty: &Ty, names: &dyn TypeNames) {
                 out.push_str(" -> ");
                 write_ty(out, ret, names);
             }
+        }
+        Ty::Task(t) => {
+            out.push_str("Task<");
+            write_ty(out, t, names);
+            out.push('>');
+        }
+        Ty::Chan(t) => {
+            out.push_str("Channel<");
+            write_ty(out, t, names);
+            out.push('>');
         }
         Ty::Struct(id, args) => write_named(out, names.struct_name(*id), args, names),
         Ty::Enum(id, args) => write_named(out, names.enum_name(*id), args, names),

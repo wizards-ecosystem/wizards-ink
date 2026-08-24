@@ -2,8 +2,9 @@
 
 Decision: [ADR-0005](../decisions/0005-colorless-concurrency.md), amended by
 [ADR-0018](../decisions/0018-research-pass-refinements.md) after the research pass
-([research/runtime.md](../research/runtime.md)). Lands v0.2 (tasks) and v0.3 (actors,
-`Shared<T>`).
+([research/runtime.md](../research/runtime.md)). Tasks **shipped in v0.2** — the
+normative surface is [spec/11](../spec/11-concurrency.md); actors and `Shared<T>` are
+v0.3.
 
 ## No function coloring
 
@@ -69,6 +70,30 @@ fn dashboard(id: Int) -> Page uses net {
   channel.
 - FFI calls are not cancellation points; a task blocked in FFI sees cancellation on
   return.
+
+### What v0.2 actually implements, and what it does not
+
+The scheduler is **single-threaded with a FIFO ready queue**, which makes every
+interleaving deterministic — concurrent programs have golden output, and the differential
+gate can hold the VM to it. Three consequences follow, and they are consequences rather
+than compromises:
+
+- **`ErrorGroup` is unreachable, so it does not exist yet.** Cancellation of siblings is
+  instantaneous (nothing else is running to fail in the meantime), so a scope can only
+  ever hold one failure. The aggregation rule stays written down here for the day a
+  multi-threaded scheduler makes two simultaneous failures possible.
+- **Cancellation is not observable and cleanup is not shielded.** A cancelled task is
+  dropped where it stands. There is nothing to run yet — deterministic teardown arrives
+  with `resource` types, and that is when the shielded-cleanup rule above gets built.
+- **A builtin that calls back into Wizzy is a host-stack edge.** `xs.map(f)` runs `f` on
+  Rust's stack, so an `f` that blocks cannot be parked. It is a clear panic naming the
+  builtin and pointing at `for` — never a corrupted machine. The edge disappears when the
+  higher-order library functions stop being host builtins and become Wizzy source in a
+  prelude, which is also what makes their effect rows fall out of ordinary inference.
+
+The internally-tracked `suspend` effect is likewise not built: nothing consumes it yet
+(`@nosuspend` is a v0.3 surface), and inferring an effect no one reads would be
+ceremony. It lands with the construct that needs it.
 
 ## Data-race freedom is structural
 

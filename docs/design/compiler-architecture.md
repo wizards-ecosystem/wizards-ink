@@ -27,6 +27,11 @@ planned). **Semantics never depend on the backend** — the spec plus decided de
 define one meaning; backends only change speed. That is enforced, not promised: a
 differential test runs every corpus program and every semantics probe on both live
 backends and requires byte-identical output, panic text and stack trace included.
+The tree-walker is **frozen at the v0.1 language** and serves as that oracle: green
+threads need frames that are data, which is the VM's design and not the walker's, so a
+program using `spawn`/`scope`/`Channel` is refused there in as many words. The gate reads
+that refusal and checks the VM ran the program — the two backends are held identical over
+everything both implement, and nothing is quietly skipped.
 Two guarantees that make that pledge real (from the research
 pass): Map iteration is insertion-ordered and NaNs are canonical on every backend
 ([spec/03](../spec/03-types.md)).
@@ -41,9 +46,14 @@ Backend specifics decided by the research pass ([research/runtime.md](../researc
   handler interface when Rust's `become` stabilizes. VM generics execute **type-erased**
   (dictionary passing once trait bounds exist); monomorphization is an AOT-backend
   concern.
-- **Green threads are plain data**: guest frames live on heap-allocated VM stacks, and a
-  context switch is returning to the scheduler loop — no assembly, portable everywhere
-  including Wasm. Native stackful coroutines appear only at host-reentrancy edges.
+- **Green threads are plain data** (shipped in v0.2): guest frames live on heap-allocated
+  VM stacks, and a context switch is three vector swaps back into the scheduler loop — no
+  assembly, portable everywhere including Wasm. Every blocking instruction is written to
+  be **restartable**: parking rewinds the program counter by one, so a wake-up needs no
+  resume point and a spurious one costs nothing. The one remaining host-stack edge is a
+  builtin that calls back into Wizzy (`map`, `filter`), which is why suspending inside one
+  is a clear refusal rather than a corrupt machine; it closes when those move into a Wizzy
+  prelude. Native stackful coroutines appear only at host-reentrancy edges.
 - **Cranelift's division of labor**: it contributes register allocation and local
   optimization only; every ownership-aware transform — RC insertion and elision, borrow
   inference, drop specialization, drop-guided reuse — happens in **WIR-M before

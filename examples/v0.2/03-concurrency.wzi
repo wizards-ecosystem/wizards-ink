@@ -1,0 +1,141 @@
+// Structured concurrency: green threads that cannot outlive their `scope`.
+// There is no `async`, no `await`, and no colored function type — every
+// function here is an ordinary one.
+
+import std.io
+
+struct Page {
+    profile: String
+    orders: Int
+    friends: Int
+}
+
+fn fetch_profile(id: Int) -> String {
+    "user-{id}"
+}
+
+fn fetch_orders(id: Int) -> Int {
+    id * 3
+}
+
+fn fetch_friends(id: Int) -> Int {
+    id + 7
+}
+
+// Three fetches that do not depend on each other, started together and joined
+// where their results are needed. Leaving the scope — normally, by `return`, or
+// by a panic — first waits for every task it started.
+fn dashboard(id: Int) -> Page {
+    scope {
+        let profile = spawn fetch_profile(id)
+        let orders = spawn fetch_orders(id)
+        let friends = spawn fetch_friends(id)
+        Page(profile: profile.join(), orders: orders.join(), friends: friends.join())
+    }
+}
+
+// Fan-out over a list: one task per item, all of them joined before the scope
+// ends. `Task<T>` is an ordinary value, so a list of them is an ordinary list.
+fn square_all(xs: List<Int>) -> List<Int> {
+    var out: List<Int> = []
+    scope {
+        var tasks: List<Task<Int>> = []
+        for x in xs {
+            tasks.push(spawn x * x)
+        }
+        for t in tasks {
+            out.push(t.join())
+        }
+    }
+    out
+}
+
+// A channel with capacity 0 is a rendezvous: a send finishes only once a
+// receiver is waiting for it. `receive` reads `None` once the channel is closed
+// and drained, which is what ends the consumer's loop.
+fn produce(out: Channel<Int>, upto: Int) {
+    for n in 1..=upto {
+        out.send(n * n)
+    }
+    out.close()
+}
+
+fn sum_squares(upto: Int) -> Int {
+    let ch: Channel<Int> = channel(0)
+    var total = 0
+    scope {
+        let producer = spawn produce(ch, upto)
+        for {
+            match ch.receive() {
+                Some(n) => {
+                    total += n
+                }
+                None => {
+                    break
+                }
+            }
+        }
+        producer.join()
+    }
+    total
+}
+
+// Threads are preemptive: a task that never blocks still gives the scheduler
+// its turn, so this interleaves without either side yielding on purpose.
+fn tick(name: String, rounds: Int, log: Channel<String>) {
+    for round in 1..=rounds {
+        var spin = 0
+        for i in 0..20000 {
+            spin += i
+        }
+        log.send("{name} finished round {round}")
+    }
+}
+
+fn race() -> List<String> {
+    let log: Channel<String> = channel(64)
+    var lines: List<String> = []
+    scope {
+        let a = spawn tick("A", 2, log)
+        let b = spawn tick("B", 2, log)
+        a.join()
+        b.join()
+        log.close()
+    }
+    for {
+        match log.receive() {
+            Some(line) => {
+                lines.push(line)
+            }
+            None => {
+                break
+            }
+        }
+    }
+    lines
+}
+
+fn main() uses io {
+    let page = dashboard(4)
+    print("{page.profile} {page.orders} {page.friends}")
+    print("{square_all([1, 2, 3, 4])}")
+    print("{sum_squares(5)}")
+    for line in race() {
+        print(line)
+    }
+}
+
+test "a scope waits for every task it started" {
+    assert dashboard(2).orders == 6
+    assert square_all([3, 5]) == [9, 25]
+}
+
+test "a closed channel drains, then reads None" {
+    let ch: Channel<Int> = channel(4)
+    ch.send(1)
+    ch.send(2)
+    ch.close()
+    assert ch.receive() == Some(1)
+    assert ch.receive() == Some(2)
+    assert ch.receive() == None
+}

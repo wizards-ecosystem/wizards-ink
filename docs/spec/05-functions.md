@@ -135,7 +135,12 @@ compiler infers this — nothing to write). The capture rules
       fn(state: State, event: Event) -> State
   ```
 
-The reducer pattern named in that error — handlers that take and return values, with the
+`spawn e` is exactly an escaping closure over `e` ([chapter 11](11-concurrency.md)), so it
+inherits this rule rather than adding one: a spawned task captures copies, and can never
+reach back into the frame that started it.
+
+The reducer pattern named in that error
+ — handlers that take and return values, with the
 runtime owning the state — is Wizzy's standard architecture for long-lived state; the
 compiler's in-place reuse makes it as fast as mutation.
 
