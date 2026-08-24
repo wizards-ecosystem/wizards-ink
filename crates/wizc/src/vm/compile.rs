@@ -21,6 +21,14 @@ use crate::vm::code::*;
 
 /// Compiles a whole checked program.
 pub fn compile(checked: &Checked, units: &[ModuleUnit]) -> Program {
+    // The checker adds the prelude to what it checks whether or not a caller
+    // did, so a caller that then runs the program is one module short of the
+    // code it compiled — a silent index off the end, once.
+    assert_eq!(
+        units.len(),
+        checked.module_tables.len(),
+        "every module the checker saw needs a unit to run — assemble the program with `project::with_prelude`"
+    );
     let mut compiler = Compiler {
         checked,
         units,

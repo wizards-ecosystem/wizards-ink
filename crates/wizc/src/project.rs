@@ -157,7 +157,7 @@ pub fn load_project(root: &Path) -> Result<(Vec<ModuleData>, usize), String> {
         ));
     }
     let entry = modules.iter().position(|m| m.name == "main").unwrap_or(0);
-    Ok((modules, entry))
+    Ok((with_prelude(modules), entry))
 }
 
 pub fn check_modules(modules: &[ModuleData], entry: usize) -> Checked {

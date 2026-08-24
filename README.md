@@ -164,8 +164,10 @@ cargo run -p wzi -- explain-memory examples/v0.1/12-word-count.wzi
 cargo run -p wzi -- repl
 ```
 
-Inside a project scaffolded by `wzi new`, a bare `wzi test` runs every test block under
-`src/` and `tests/`, and a bare `wzi fmt` formats every file under them. `wzi fmt` takes
+Inside a project scaffolded by `wzi new`, every command works without a file argument:
+`wzi run` runs `src/main.wzi`, `wzi test` runs every test block under `src/` and `tests/`,
+and `wzi check`, `wzi fmt`, `wzi fix`, `wzi effects`, `wzi doc`, `wzi capabilities` and
+`wzi explain-memory` take the whole project. `wzi fmt` takes
 no style options — one canonical style, decided once.
 
 To use Wizzy from an editor, point it at `wzi lsp`; to give an agent the compiler, point it

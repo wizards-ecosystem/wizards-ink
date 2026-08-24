@@ -89,7 +89,12 @@ pub fn run_tests(checked: &Checked, units: &[ModuleUnit], out: &mut dyn Write) -
 }
 
 fn unit_of<'a>(units: &'a [ModuleUnit<'a>], module: ModuleId) -> &'a ModuleUnit<'a> {
-    &units[module.0 as usize - crate::check::world::STD_MODULES]
+    let index = module.0 as usize - crate::check::world::STD_MODULES;
+    units.get(index).unwrap_or_else(|| {
+        panic!(
+            "every module the checker saw needs a unit to run — assemble the program with `project::with_prelude`"
+        )
+    })
 }
 
 pub fn render_panic(panic: &Panic, units: &[ModuleUnit]) -> String {

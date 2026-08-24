@@ -33,7 +33,8 @@ enum Format {
 enum Command {
     /// Check a file and its imports: lexical, syntax, and type checks
     Check {
-        file: PathBuf,
+        /// Entry file, or a whole project when omitted
+        file: Option<PathBuf>,
         #[arg(long)]
         json: bool,
         /// How to render the diagnostics
@@ -52,7 +53,8 @@ enum Command {
     },
     /// Run a program's `fn main()`
     Run {
-        file: PathBuf,
+        /// Entry file, or a whole project when omitted
+        file: Option<PathBuf>,
         /// Shrink what the program may do: `--allow io --allow fs.read`.
         /// A grant is a namespace, so `--allow fs` covers both halves of it.
         #[arg(long)]
@@ -181,7 +183,7 @@ fn main() -> ExitCode {
             } else {
                 format
             };
-            check(&file, format, deny_warnings)
+            check(file.as_deref(), format, deny_warnings)
         }
         Command::Run {
             file,
@@ -189,7 +191,7 @@ fn main() -> ExitCode {
             deny_all,
             tree_walk,
             args,
-        } => run(&file, args, tree_walk, &allow, deny_all),
+        } => run(file.as_deref(), args, tree_walk, &allow, deny_all),
         Command::Capabilities { file, json } => capabilities(file.as_deref(), json),
         Command::Test {
             file,
@@ -491,9 +493,13 @@ impl Analyzed {
     }
 }
 
-fn analyze(entry: &Path) -> Result<Analyzed, String> {
-    let modules = project::load_program(entry)?;
-    let checked = project::check_modules(&modules, 0);
+/// An entry file, or the project in the working directory when there is none.
+fn analyze_at(entry: Option<&Path>) -> Result<Analyzed, String> {
+    let (modules, entry) = match entry {
+        Some(entry) => (project::load_program(entry)?, 0),
+        None => project::load_project(Path::new("."))?,
+    };
+    let checked = project::check_modules(&modules, entry);
     Ok(Analyzed { modules, checked })
 }
 
@@ -587,14 +593,11 @@ fn units(modules: &[ModuleData]) -> Vec<ModuleUnit<'_>> {
         .collect()
 }
 
-fn check(file: &Path, format: Format, deny_warnings: bool) -> ExitCode {
+fn check(file: Option<&Path>, format: Format, deny_warnings: bool) -> ExitCode {
     if format == Format::Sarif {
-        let session = match Session::open(file) {
+        let session = match open_session(file) {
             Ok(session) => session,
-            Err(message) => {
-                eprintln!("error: {message}");
-                return ExitCode::FAILURE;
-            }
+            Err(code) => return code,
         };
         let found = session.diagnostics();
         let clean = found.iter().all(|entry| {
@@ -619,7 +622,7 @@ fn check(file: &Path, format: Format, deny_warnings: bool) -> ExitCode {
             ExitCode::FAILURE
         };
     }
-    let analyzed = match analyze(file) {
+    let analyzed = match analyze_at(file) {
         Ok(a) => a,
         Err(message) => {
             eprintln!("error: {message}");
@@ -633,7 +636,11 @@ fn check(file: &Path, format: Format, deny_warnings: bool) -> ExitCode {
     let clean = clean && !(deny_warnings && !analyzed.session_diagnostics().is_empty());
     if clean {
         if !json {
-            println!("{}: ok", file.display());
+            let what = match file {
+                Some(file) => file.display().to_string(),
+                None => ".".to_string(),
+            };
+            println!("{what}: ok");
         }
         ExitCode::SUCCESS
     } else {
@@ -690,13 +697,13 @@ fn capabilities(file: Option<&Path>, json: bool) -> ExitCode {
 }
 
 fn run(
-    file: &Path,
+    file: Option<&Path>,
     args: Vec<String>,
     tree_walk: bool,
     allow: &[String],
     deny_all: bool,
 ) -> ExitCode {
-    let analyzed = match analyze(file) {
+    let analyzed = match analyze_at(file) {
         Ok(a) => a,
         Err(message) => {
             eprintln!("error: {message}");
@@ -711,14 +718,15 @@ fn run(
         return ExitCode::FAILURE;
     }
     // Nothing to run is a usage error, not a program that failed.
+    let what = match file {
+        Some(file) => file.display().to_string(),
+        None => ".".to_string(),
+    };
     if analyzed.checked.main_fn().is_none() {
-        eprintln!(
-            "error: `{}` has no `fn main()` — `wzi test` runs a file's test blocks",
-            file.display()
-        );
+        eprintln!("error: `{what}` has no `fn main()` — `wzi test` runs a file's test blocks");
         return ExitCode::FAILURE;
     }
-    let mut program_args = vec![file.display().to_string()];
+    let mut program_args = vec![what];
     program_args.extend(args);
     let units = units(&analyzed.modules);
     let mut stdout = std::io::stdout();

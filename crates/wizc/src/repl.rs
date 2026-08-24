@@ -602,7 +602,9 @@ mod tests {
         assert!(source.contains("let n = 21"));
         assert!(source.contains("fn main()"));
         // And it is a real program: checking it says nothing.
-        let modules = vec![crate::project::analyze_source("s", "s.wzi", source)];
+        let modules = crate::project::with_prelude(vec![crate::project::analyze_source(
+            "s", "s.wzi", source,
+        )]);
         let checked = crate::project::check_modules(&modules, 0);
         assert!(!checked.has_errors());
     }
