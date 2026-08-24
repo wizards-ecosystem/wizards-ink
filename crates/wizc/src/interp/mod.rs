@@ -7,7 +7,6 @@ use std::io::Write;
 use crate::ast;
 use crate::check::Checked;
 use crate::check::types::ModuleId;
-use crate::check::world::ValueDef;
 use crate::span::Span;
 use eval::{Interp, Signal};
 
@@ -51,7 +50,7 @@ pub fn run_main(
     out: &mut dyn Write,
 ) -> Result<(), String> {
     let entry = checked.entry;
-    let Some(ValueDef::Fn(main)) = checked.world.module(entry).values.get("main").cloned() else {
+    let Some(main) = checked.main_fn() else {
         return Err(format!(
             "error: `{}` has no `fn main()`",
             unit_of(units, entry).path

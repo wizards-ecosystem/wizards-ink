@@ -30,6 +30,14 @@ impl Checked {
         &self.module_tables[module.0 as usize - crate::check::world::STD_MODULES]
     }
 
+    /// The entry module's `fn main`, if it has one.
+    pub fn main_fn(&self) -> Option<crate::check::types::FnId> {
+        match self.world.module(self.entry).values.get("main") {
+            Some(crate::check::world::ValueDef::Fn(id)) => Some(*id),
+            _ => None,
+        }
+    }
+
     pub fn has_errors(&self) -> bool {
         self.module_tables
             .iter()

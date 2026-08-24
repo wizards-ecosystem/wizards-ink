@@ -13,7 +13,6 @@ pub mod exec;
 use std::io::Write;
 
 use crate::check::Checked;
-use crate::check::world::ValueDef;
 use crate::interp::{ModuleUnit, TestOutcome, render_panic};
 
 pub use code::Program;
@@ -28,7 +27,7 @@ pub fn run_main(
     out: &mut dyn Write,
 ) -> Result<(), String> {
     let entry = checked.entry;
-    let Some(ValueDef::Fn(main)) = checked.world.module(entry).values.get("main").cloned() else {
+    let Some(main) = checked.main_fn() else {
         return Err(format!(
             "error: `{}` has no `fn main()`",
             units[entry.0 as usize - crate::check::world::STD_MODULES].path

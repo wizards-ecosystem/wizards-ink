@@ -203,12 +203,26 @@ impl Service {
         self.current = Some(self.sessions.len() - 1);
     }
 
-    /// Forgets a document the client closed, and the program it anchored.
+    /// Forgets a document the client closed.
+    ///
+    /// Only the program it *anchors* goes with it: closing a module someone
+    /// peeked at must not take the file that imports it, which is still open
+    /// in front of the user.
     pub fn close(&mut self, file: &str) {
-        if let Some(index) = self.find(file) {
-            self.sessions.remove(index);
-            self.current = None;
+        let Some(index) = self.find(file) else {
+            return;
+        };
+        let session = &self.sessions[index];
+        let entry = session
+            .modules
+            .get(session.entry)
+            .map(|module| module.path.clone())
+            .unwrap_or_default();
+        if !same_file(&entry, file) {
+            return;
         }
+        self.sessions.remove(index);
+        self.current = None;
     }
 
     fn find(&self, file: &str) -> Option<usize> {
@@ -223,6 +237,19 @@ impl Service {
     pub fn call(&mut self, method: &str, params: &Value) -> Result<Value, String> {
         match method {
             "open" => {
+                // Opening a file that is already covered is a no-op, not a
+                // second copy that `edit` will never reach.
+                if let Some(file) = params.get("file").and_then(Value::as_str)
+                    && let Some(index) = self.find(file)
+                {
+                    self.current = Some(index);
+                    let files: Vec<String> = self.sessions[index]
+                        .modules
+                        .iter()
+                        .map(|m| m.path.clone())
+                        .collect();
+                    return Ok(json!({ "files": files }));
+                }
                 let session = match (params.get("file"), params.get("root")) {
                     (Some(file), _) => Session::open(Path::new(text(file, "file")?))?,
                     (None, Some(root)) => Session::open_project(Path::new(text(root, "root")?))?,
@@ -374,6 +401,13 @@ impl Default for Service {
     fn default() -> Self {
         Service::new()
     }
+}
+
+/// Paths reach us from editors in whatever shape the client uses, so compare
+/// them the way a filesystem would rather than byte for byte.
+fn same_file(a: &str, b: &str) -> bool {
+    let norm = |s: &str| s.replace('\\', "/").trim_start_matches("./").to_lowercase();
+    norm(a) == norm(b)
 }
 
 fn text<'a>(value: &'a Value, name: &str) -> Result<&'a str, String> {

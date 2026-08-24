@@ -119,3 +119,33 @@ fn the_formatter_keeps_doc_comments_where_they_were() {
     let formatted = wizc::fmt::format(PROGRAM).expect("formats");
     assert_eq!(formatted, PROGRAM, "already canonical");
 }
+
+#[test]
+fn the_page_is_a_rendering_of_the_items() {
+    // Rule 1 of docs/design/tooling.md: the `--json` twin is the answer the
+    // page renders, not a second walk over the world that can drift from it.
+    let session = session(PROGRAM);
+    let page = wizc::docgen::render(&session, false);
+    for module in wizc::docgen::collect(&session, false) {
+        for item in &module.items {
+            assert!(
+                page.contains(&item.name),
+                "`{}` is in the data but not the page",
+                item.name
+            );
+        }
+    }
+}
+
+#[test]
+fn a_signature_cannot_break_out_of_the_page() {
+    // `List<String>` renders angle brackets, and a name reaches attribute
+    // position as well as text.
+    let session = session(
+        "/// Quotes: \"like this\".\npub fn wrap(xs: List<String>) -> List<String> {\n    xs\n}\n",
+    );
+    let page = wizc::docgen::render(&session, false);
+    assert!(page.contains("List&lt;String&gt;"), "{page}");
+    assert!(page.contains("&quot;like this&quot;"), "{page}");
+    assert!(!page.contains("List<String>)"));
+}

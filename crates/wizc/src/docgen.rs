@@ -8,29 +8,38 @@
 //! One self-contained HTML file, no assets and no scripts — a documentation
 //! site that needs a build step is a documentation site nobody regenerates.
 
+use serde::Serialize;
+
 use crate::api::Session;
 use crate::check::types::{Ty, display};
 use crate::check::world::World;
 
 /// One documented item, in the order the source declares it.
-struct Entry {
-    kind: &'static str,
-    name: String,
-    signature: String,
-    effects: Vec<String>,
-    docs: String,
+#[derive(Serialize)]
+pub struct Entry {
+    pub kind: &'static str,
+    pub name: String,
+    pub signature: String,
+    pub effects: Vec<String>,
+    pub docs: String,
 }
 
-/// Renders every public item of every module to one HTML page.
+#[derive(Serialize)]
+pub struct Module {
+    pub name: String,
+    pub items: Vec<Entry>,
+}
+
+/// Every documented item of every module, in declaration order.
 ///
 /// `private` includes what a module keeps to itself, which is what you want
 /// while writing it and not what you publish.
-pub fn render(session: &Session, private: bool) -> String {
+///
+/// The HTML page is a rendering of this and the `--json` output is this, so
+/// the two cannot disagree.
+pub fn collect(session: &Session, private: bool) -> Vec<Module> {
     let world = &session.checked.world;
-    let mut page = String::new();
-    page.push_str(HEAD);
-
-    let mut modules: Vec<(String, Vec<Entry>)> = Vec::new();
+    let mut modules: Vec<Module> = Vec::new();
     for index in 0..session.modules.len() {
         let id = crate::check::types::ModuleId((index + crate::check::world::STD_MODULES) as u32);
         let name = world.module(id).name.clone();
@@ -127,22 +136,39 @@ pub fn render(session: &Session, private: bool) -> String {
         }
 
         if !entries.is_empty() {
-            modules.push((name, entries));
+            modules.push(Module {
+                name,
+                items: entries,
+            });
         }
     }
+    modules
+}
+
+/// Renders every public item of every module to one HTML page.
+pub fn render(session: &Session, private: bool) -> String {
+    let modules = collect(session, private);
+    let mut page = String::new();
+    page.push_str(HEAD);
 
     page.push_str("<nav><h1>Wizzy</h1><ul>");
-    for (name, _) in &modules {
-        page.push_str(&format!("<li><a href=\"#{0}\">{0}</a></li>", escape(name)));
+    for module in &modules {
+        page.push_str(&format!(
+            "<li><a href=\"#{0}\">{0}</a></li>",
+            escape(&module.name)
+        ));
     }
     page.push_str("</ul></nav><main>");
 
     if modules.is_empty() {
         page.push_str("<p class=\"empty\">Nothing public to document yet.</p>");
     }
-    for (name, entries) in &modules {
-        page.push_str(&format!("<section id=\"{0}\"><h2>{0}</h2>", escape(name)));
-        for entry in entries {
+    for module in &modules {
+        page.push_str(&format!(
+            "<section id=\"{0}\"><h2>{0}</h2>",
+            escape(&module.name)
+        ));
+        for entry in &module.items {
             page.push_str("<article><h3><span class=\"kw\">");
             page.push_str(entry.kind);
             page.push_str("</span> ");
@@ -178,10 +204,13 @@ fn show(world: &World, ty: &Ty) -> String {
     display(ty, world)
 }
 
+/// Escapes for both text and attribute position — a module name reaches both.
 fn escape(text: &str) -> String {
     text.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&#39;")
 }
 
 const HEAD: &str = r#"<!doctype html>

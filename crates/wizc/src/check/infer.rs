@@ -252,6 +252,13 @@ impl<'a> Checker<'a> {
     // ---- diagnostics ----
 
     fn error(&mut self, code: &'static str, span: Span, message: impl Into<String>) {
+        // A `???` is the one thing in the language that is *meant* to leave a
+        // type unknown, so "this type is unknown" is its diagnostic and not a
+        // second one. A hole never cascades — that is what makes it usable on
+        // a program still being written.
+        if code == "cannot-infer" && self.hole_inside(span) {
+            return;
+        }
         self.tables
             .diagnostics
             .push(Diagnostic::error(code, span, message));
@@ -2273,6 +2280,39 @@ impl<'a> Checker<'a> {
                 self.unify_at(&Ty::Int, expected, span, "a range pattern");
             }
             ast::PatKind::Tuple(elems) => {
+                // Say what is wrong with the *shape* before unification says it
+                // with fresh variables, which renders as `({error}, {error})`
+                // and tells nobody anything.
+                let shown = display(&self.u.resolve(expected), self.world);
+                match self.u.shallow(expected) {
+                    Ty::Tuple(parts) if parts.len() != elems.len() => {
+                        self.error(
+                            "pattern-arity",
+                            span,
+                            format!(
+                                "this pattern takes {} apart, but `{shown}` has {}",
+                                plural(elems.len(), "piece"),
+                                parts.len()
+                            ),
+                        );
+                        for (p, ty) in elems.iter().zip(&parts) {
+                            self.bind_pattern(*p, ty, shared);
+                        }
+                        return;
+                    }
+                    Ty::Var(_) | Ty::Error | Ty::Tuple(_) | Ty::Never => {}
+                    _ => {
+                        self.error(
+                            "pattern-type",
+                            span,
+                            format!("`{shown}` is not a tuple, so it cannot be taken apart here"),
+                        );
+                        for p in elems.iter() {
+                            self.bind_pattern(*p, &Ty::Error, shared);
+                        }
+                        return;
+                    }
+                }
                 let elem_tys = self.u.fresh_many(elems.len());
                 let tuple = Ty::Tuple(elem_tys.clone());
                 self.unify_at(&tuple, expected, span, "this tuple pattern");
@@ -3203,6 +3243,14 @@ impl<'a> Checker<'a> {
         lowered
     }
 
+    /// Whether a `???` sits inside this span.
+    fn hole_inside(&self, span: Span) -> bool {
+        self.holes_found.iter().any(|(expr, _)| {
+            let hole = self.ast.expr(*expr).span;
+            span.start <= hole.start && hole.end <= span.end
+        })
+    }
+
     // ---- end-of-body validation ----
 
     fn finish(mut self) {
@@ -3244,12 +3292,21 @@ impl<'a> Checker<'a> {
         }
 
         for (expr, ty) in std::mem::take(&mut self.holes_found) {
-            let ty = self.u.resolve(&ty);
             let span = self.ast.expr(expr).span;
-            let shown = display(&ty, self.world);
             // A hole is not an error: it is a question the compiler can answer,
-            // and the program still runs until it reaches one.
-            let mut diagnostic = Diagnostic::error("hole", span, format!("`???` here is {shown}"));
+            // and the program still runs until it reaches one. Sometimes the
+            // answer is that nothing has pinned it down yet, which is still an
+            // answer and still not an error.
+            let shown = self.u.known(&ty);
+            let ty = self.u.resolve(&ty);
+            let message = if matches!(shown, Ty::Var(_) | Ty::Error) {
+                "nothing here says what `???` should be — annotate it, or fill in \
+                 enough around it that the compiler can tell"
+                    .to_string()
+            } else {
+                format!("`???` here is {}", display(&shown, self.world))
+            };
+            let mut diagnostic = Diagnostic::error("hole", span, message);
             diagnostic.severity = crate::diagnostics::Severity::Warning;
             diagnostic.fixits.push(crate::diagnostics::FixIt {
                 message: "`wzi serve` and `wzi mcp` answer `fits` with what would go here"
@@ -3472,4 +3529,9 @@ fn edit_distance(a: &str, b: &str) -> usize {
         std::mem::swap(&mut prev, &mut cur);
     }
     prev[b.len()]
+}
+
+/// `1 piece` / `3 pieces`, so a message reads like a sentence.
+fn plural(n: usize, noun: &str) -> String {
+    format!("{n} {noun}{}", if n == 1 { "" } else { "s" })
 }

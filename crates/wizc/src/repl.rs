@@ -30,6 +30,16 @@ pub struct Repl {
     clause: String,
 }
 
+/// A rejection reaches `feed` with its leading diagnostic code still attached,
+/// so deciding what an entry *was* is a test on the code rather than on the
+/// prose that renders it. Everyone else sees the prose.
+fn readable(report: String) -> String {
+    match report.split_once(char::from(0)) {
+        Some((_, text)) => text.to_string(),
+        None => report,
+    }
+}
+
 pub enum Answer {
     /// Nothing to say: an item, or a statement with no value.
     Quiet,
@@ -59,24 +69,29 @@ impl Repl {
         if entry.trim().is_empty() {
             return Answer::Quiet;
         }
-        if is_item(entry) {
-            return self.add_item(entry);
-        }
-        // A statement is a statement. An *expression* is the one the compiler
-        // complains about, and the complaint is exactly the signal: a value
-        // nobody used is a value worth showing.
-        match self.add(&[entry.to_string()]) {
-            Answer::Rejected(report) if report.contains("unused-result") => {
-                self.values += 1;
-                let name = format!("_{}", self.values);
-                let bind = format!("let {name} = {entry}");
-                match self.add(&[bind.clone(), format!("print(\"{{{name}}}\")")]) {
-                    // No text form: keep the binding, which is still worth
-                    // having, and say nothing.
-                    Answer::Rejected(_) => self.add(&[bind]),
-                    answer => answer,
+        let answer = if is_item(entry) {
+            self.add_item(entry)
+        } else {
+            // A statement is a statement. An *expression* is the one the
+            // compiler complains about, and the complaint is exactly the
+            // signal: a value nobody used is a value worth showing.
+            match self.add(&[entry.to_string()]) {
+                Answer::Rejected(report) if report.starts_with("unused-result") => {
+                    self.values += 1;
+                    let name = format!("_{}", self.values);
+                    let bind = format!("let {name} = {entry}");
+                    match self.add(&[bind.clone(), format!("print(\"{{{name}}}\")")]) {
+                        // No text form: keep the binding, which is still worth
+                        // having, and say nothing.
+                        Answer::Rejected(_) => self.add(&[bind]),
+                        answer => answer,
+                    }
                 }
+                answer => answer,
             }
+        };
+        match answer {
+            Answer::Rejected(report) => Answer::Rejected(readable(report)),
             answer => answer,
         }
     }
@@ -111,6 +126,7 @@ impl Repl {
             program,
             main,
             spans,
+            code,
             clause,
         } = built;
         let units: Vec<ModuleUnit> = modules
@@ -129,10 +145,29 @@ impl Repl {
         // register numbers, which shift as a session gains bindings, do not
         // come into it.
         let at = self.offset_of(before);
-        let from = spans
+        let from = spans.iter().position(|span| span.start >= at);
+        // An entry that compiles to nothing — a comment — has nothing to run.
+        let Some(from) = from else {
+            self.clause = clause;
+            return Answer::Quiet;
+        };
+
+        // A `return` would end the session's `main`, and the session keeps
+        // going — so the file `:source` prints would stop where the session did
+        // not. A closure's `return` is a different body and is not this.
+        // The last instruction is the one every body ends with; an entry's own
+        // `return` is an earlier one.
+        let tail = code.len().saturating_sub(1);
+        if code[from.min(tail)..tail]
             .iter()
-            .position(|span| span.start >= at)
-            .unwrap_or(spans.len());
+            .any(|op| matches!(op, crate::vm::code::Op::Return(_)))
+        {
+            self.statements.truncate(before);
+            return Answer::Rejected(
+                "return\u{0}error: `return` would end the session, which keeps going — bind the value instead"
+                    .to_string(),
+            );
+        }
 
         let mut out = Vec::new();
         let mut machine = vm::Vm::new(&program, &checked, vec!["repl".to_string()], &mut out);
@@ -160,8 +195,13 @@ impl Repl {
 
     /// The session as one file, which is what makes every answer here the same
     /// answer a file would have got.
+    ///
+    /// Canonically formatted, because it is a file you can save: what the
+    /// session accumulates is line-oriented, and only the formatter knows how
+    /// a multi-line entry should sit inside `main`.
     pub fn source(&self) -> String {
-        self.render(&self.statements)
+        let text = self.render(&self.statements);
+        crate::fmt::format(&text).unwrap_or(text)
     }
 
     /// The byte offset where statement `index` begins in the rendered source.
@@ -225,14 +265,20 @@ impl Repl {
         // `main` has no `uses` clause, and a session should not be nagged into
         // writing one it cannot see, so effect diagnostics about it are the
         // one thing filtered out.
-        let complaints: Vec<String> = checked.module_tables[0]
+        let complaints: Vec<&crate::diagnostics::Diagnostic> = checked.module_tables[0]
             .diagnostics
             .iter()
             .filter(|d| d.severity == Severity::Error && !is_main_effect(d.code))
-            .map(|d| crate::diagnostics::render(d, "repl", &modules[0].source))
             .collect();
         if !complaints.is_empty() {
-            return Err(complaints.join("\n\n"));
+            // The first code leads, so deciding what an entry *was* is a test
+            // on the diagnostic rather than on the prose that renders it.
+            let lead = complaints[0].code;
+            let text: Vec<String> = complaints
+                .iter()
+                .map(|d| crate::diagnostics::render(d, "repl", &modules[0].source))
+                .collect();
+            return Err(format!("{lead}\u{0}{}", text.join("\n\n")));
         }
         let units: Vec<ModuleUnit> = modules
             .iter()
@@ -249,7 +295,9 @@ impl Repl {
             return Err("the session lost its `main`".to_string());
         };
         let main = *main;
-        let spans = program.body(program.fns[main.0 as usize]).spans.clone();
+        let body = program.body(program.fns[main.0 as usize]);
+        let spans = body.spans.clone();
+        let code = body.code.clone();
         // What `main` has earned, rendered the way `wzi fix` would write it.
         let clause = checked.world.effects.clause(
             &checked
@@ -264,6 +312,7 @@ impl Repl {
             program,
             main,
             spans,
+            code,
             clause,
         })
     }
@@ -276,6 +325,7 @@ struct Built {
     main: crate::check::types::FnId,
     /// One span per instruction, so the next entry can find where it begins.
     spans: Vec<crate::span::Span>,
+    code: Vec<crate::vm::code::Op>,
     /// The clause `main` has earned by now.
     clause: String,
 }
@@ -410,6 +460,21 @@ mod tests {
                 }
             ),
         }
+    }
+
+    #[test]
+    fn a_multi_line_entry_is_canonically_indented() {
+        // The session accumulates entries as they were typed, at one level of
+        // indentation each; what a saved file needs is the formatter's answer.
+        let mut repl = Repl::new();
+        printed(&mut repl, "let xs = [1, 2, 3]");
+        printed(&mut repl, "for x in xs {\n    print(\"{x}\")\n}");
+        let source = repl.source();
+        assert_eq!(
+            source,
+            "fn main() uses io {\n    let xs = [1, 2, 3]\n    for x in xs {\n        print(\"{x}\")\n    }\n}\n"
+        );
+        assert_eq!(crate::fmt::format(&source).as_deref(), Ok(source.as_str()));
     }
 
     #[test]

@@ -123,6 +123,27 @@ impl Unifier {
         }
     }
 
+    /// Fully resolves, leaving what is still unknown as a variable.
+    ///
+    /// `resolve` answers "what is this type" and has to give an answer;
+    /// this answers "what is known about this type", which a hole asks.
+    pub fn known(&self, ty: &Ty) -> Ty {
+        match self.shallow(ty) {
+            Ty::Tuple(elems) => Ty::Tuple(elems.iter().map(|t| self.known(t)).collect()),
+            Ty::List(t) => Ty::List(Box::new(self.known(&t))),
+            Ty::Map(k, v) => Ty::Map(Box::new(self.known(&k)), Box::new(self.known(&v))),
+            Ty::Fn(params, ret) => Ty::Fn(
+                params.iter().map(|t| self.known(t)).collect(),
+                Box::new(self.known(&ret)),
+            ),
+            Ty::Task(t) => Ty::Task(Box::new(self.known(&t))),
+            Ty::Chan(t) => Ty::Chan(Box::new(self.known(&t))),
+            Ty::Struct(id, args) => Ty::Struct(id, args.iter().map(|t| self.known(t)).collect()),
+            Ty::Enum(id, args) => Ty::Enum(id, args.iter().map(|t| self.known(t)).collect()),
+            other => other,
+        }
+    }
+
     pub fn is_resolved(&self, ty: &Ty) -> bool {
         match self.shallow(ty) {
             Ty::Var(_) => false,

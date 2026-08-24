@@ -53,6 +53,9 @@ pub fn merge(_base: &str, ours: &str, theirs: &str) -> Outcome {
 
     let ours_clauses = clauses(ours, &ours_lexed, &ours_tree);
     let theirs_clauses = clauses(theirs, &theirs_lexed, &theirs_tree);
+    if ours_clauses.is_empty() != theirs_clauses.is_empty() {
+        return Outcome::Conflict("a clause here is not one this driver can rewrite");
+    }
 
     // Everything but the clauses has to be identical, token for token.
     if skeleton(ours, &ours_lexed, &ours_clauses)
@@ -111,6 +114,9 @@ fn clauses(source: &str, lexed: &Lexed, tree: &SyntaxTree) -> Vec<Clause> {
         };
         match tree.nodes_of(item, NodeKind::UsesClause).next() {
             Some(clause) => {
+                if clause_has_comment(lexed, tree, clause) {
+                    return Vec::new();
+                }
                 let span = tree.node(clause).span;
                 // Take the space before `uses` too, so removing the clause
                 // leaves no trailing space behind.
@@ -125,7 +131,9 @@ fn clauses(source: &str, lexed: &Lexed, tree: &SyntaxTree) -> Vec<Clause> {
                 });
             }
             None => {
-                let at = signature_end(source, tree, item);
+                let Some(at) = signature_end(lexed, tree, item) else {
+                    return Vec::new();
+                };
                 out.push(Clause {
                     name,
                     span: Span::new(at, at),
@@ -135,6 +143,17 @@ fn clauses(source: &str, lexed: &Lexed, tree: &SyntaxTree) -> Vec<Clause> {
         }
     }
     out
+}
+
+/// Whether a clause holds a comment, which is text one side wrote and the
+/// other did not — cutting the clause out would hide that difference.
+fn clause_has_comment(lexed: &Lexed, tree: &SyntaxTree, clause: NodeId) -> bool {
+    let span = tree.node(clause).span;
+    lexed.tokens.iter().any(|token| {
+        matches!(token.kind, TokenKind::Comment | TokenKind::DocComment)
+            && token.span.start >= span.start
+            && token.span.end <= span.end
+    })
 }
 
 fn effect_paths(source: &str, lexed: &Lexed, tree: &SyntaxTree, clause: NodeId) -> Vec<String> {
@@ -154,17 +173,39 @@ fn effect_paths(source: &str, lexed: &Lexed, tree: &SyntaxTree, clause: NodeId) 
     paths
 }
 
-/// Where a clause would start: just after the signature, before the body.
-fn signature_end(source: &str, tree: &SyntaxTree, item: NodeId) -> u32 {
+/// Where a clause would start: just after the last thing the *signature* said.
+///
+/// Walking back from the body over whitespace is not enough — a comment
+/// between the signature and the brace would swallow the clause, and a clause
+/// inside a comment is a clause that silently does not exist.
+fn signature_end(lexed: &Lexed, tree: &SyntaxTree, item: NodeId) -> Option<u32> {
     let body = tree
         .nodes_of(item, NodeKind::Block)
         .next()
-        .map(|block| tree.node(block).span.start);
-    let at = body.unwrap_or(tree.node(item).span.end) as usize;
-    source[..at]
-        .rfind(|c: char| !c.is_whitespace())
-        .map(|found| found as u32 + 1)
-        .unwrap_or(at as u32)
+        .map(|block| tree.node(block).span.start)?;
+    let start = tree.node(item).span.start;
+    let mut end = None;
+    for token in &lexed.tokens {
+        if token.span.start < start {
+            continue;
+        }
+        if token.span.end > body {
+            break;
+        }
+        match token.kind {
+            TokenKind::Whitespace | TokenKind::Newline => {}
+            // A comment here means the signature and its body are separated by
+            // something this driver must not write through.
+            TokenKind::Comment | TokenKind::DocComment => {
+                if end.is_some() {
+                    return None;
+                }
+            }
+            TokenKind::LBrace => break,
+            _ => end = Some(token.span.end),
+        }
+    }
+    end
 }
 
 /// The file with every clause cut out, so two sides can be compared on the

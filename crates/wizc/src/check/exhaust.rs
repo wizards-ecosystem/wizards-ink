@@ -154,7 +154,13 @@ impl<'a> Cx<'a> {
             DPat::Ctor(ctor, args) => {
                 let sub = self.sub_tys(ty, ctor);
                 let spec = specialize_matrix(&rows, ctor, sub.len());
+                // A pattern whose shape does not fit its type — `(1)` against
+                // an `Int`, a three-tuple against a pair — carries the wrong
+                // number of subpatterns. The type checker reports that; here
+                // the columns just have to stay in step, or the recursion runs
+                // off the end of them.
                 let mut v2 = args.clone();
+                v2.resize(sub.len(), DPat::Wild);
                 v2.extend_from_slice(&v[1..]);
                 let mut tys2 = sub.clone();
                 tys2.extend_from_slice(&tys[1..]);

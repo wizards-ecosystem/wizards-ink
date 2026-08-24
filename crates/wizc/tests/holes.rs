@@ -153,3 +153,53 @@ fn one_hole_does_not_cascade() {
     assert_eq!(found.len(), 1, "{found:?}");
     assert_eq!(found[0].diagnostic.message, "`???` here is Int");
 }
+
+#[test]
+fn a_hole_never_cascades() {
+    // Every one of these leaves something unknown that is not the hole itself:
+    // an operand type, a whole expression, a type argument. The unknown is the
+    // hole's, so it is the hole that gets reported — once, as a warning.
+    let source = "\
+fn add() -> Int {
+    ??? + ???
+}
+
+fn pick(xs: List<Int>) -> List<Int> uses io {
+    print(\"{xs.map(???)}\")
+    xs
+}
+
+fn main() uses io {
+    print(\"{add()}{pick([1]).len()}\")
+}
+";
+    let session = session(source);
+    let found = session.diagnostics();
+    assert!(
+        found.iter().all(|e| e.diagnostic.code == "hole"),
+        "{found:?}"
+    );
+    assert_eq!(found.len(), 3, "{found:?}");
+    assert!(!session.checked.has_errors());
+}
+
+#[test]
+fn a_hole_nothing_pins_down_says_so() {
+    let unpinned = session(
+        "fn add() -> Int {\n    ??? + ???\n}\n\nfn main() uses io {\n    print(\"{add()}\")\n}\n",
+    );
+    let found = unpinned.diagnostics();
+    assert!(
+        found[0].diagnostic.message.starts_with("nothing here says"),
+        "{:?}",
+        found[0].diagnostic.message
+    );
+    // What *is* known about a hole is still worth saying.
+    let partial = session(
+        "fn pick(xs: List<Int>) -> Int {\n    xs.map(???).len()\n}\n\nfn main() uses io {\n    print(\"{pick([1])}\")\n}\n",
+    );
+    assert_eq!(
+        partial.diagnostics()[0].diagnostic.message,
+        "`???` here is fn(Int) -> _"
+    );
+}

@@ -106,6 +106,9 @@ enum Command {
         /// Include what a module keeps to itself
         #[arg(long)]
         private: bool,
+        /// Emit what the page renders, as JSON
+        #[arg(long)]
+        json: bool,
     },
     /// Resolve a merge conflict that is only about `uses` clauses
     ///
@@ -188,7 +191,12 @@ fn main() -> ExitCode {
         Command::Fmt { paths, check, json } => fmt(&paths, check, json),
         Command::Fix { file, check, json } => fix(file.as_deref(), check, json),
         Command::Effects { file, json } => effects(file.as_deref(), json),
-        Command::Doc { file, out, private } => doc(file.as_deref(), out.as_deref(), private),
+        Command::Doc {
+            file,
+            out,
+            private,
+            json,
+        } => doc(file.as_deref(), out.as_deref(), private, json),
         Command::Merge {
             base,
             ours,
@@ -220,7 +228,7 @@ fn stdio(
     }
 }
 
-fn doc(file: Option<&Path>, out: Option<&Path>, private: bool) -> ExitCode {
+fn doc(file: Option<&Path>, out: Option<&Path>, private: bool, json: bool) -> ExitCode {
     let session = match file {
         Some(file) => Session::open(file),
         None => Session::open_project(Path::new(".")),
@@ -245,7 +253,14 @@ fn doc(file: Option<&Path>, out: Option<&Path>, private: bool) -> ExitCode {
         }
         return ExitCode::FAILURE;
     }
-    let page = wizc::docgen::render(&session, private);
+    let page = if json {
+        let modules = wizc::docgen::collect(&session, private);
+        let mut text = serde_json::to_string_pretty(&modules).expect("documentation serializes");
+        text.push('\n');
+        text
+    } else {
+        wizc::docgen::render(&session, private)
+    };
     match out {
         Some(path) => match std::fs::write(path, page) {
             Ok(()) => {
@@ -290,12 +305,62 @@ fn merge(base: &Path, ours: &Path, theirs: &Path, out: Option<&Path>) -> ExitCod
                 }
             }
         }
-        // A non-zero exit is how a git merge driver says "leave the conflict
-        // markers to the human".
+        // Declining is not the same as doing nothing. Git marks the path
+        // unmerged and then leaves whatever the driver wrote — so a driver
+        // that writes nothing hands back a clean-looking file with the other
+        // branch's work missing from it.
         wizc::merge::Outcome::Conflict(why) => {
             eprintln!("wzi merge: {why}");
+            let target = out.unwrap_or(ours);
+            if let Err(error) = std::fs::write(target, &ours_text) {
+                eprintln!("error: {}: {error}", target.display());
+                return ExitCode::FAILURE;
+            }
+            // `git merge-file` is what git's own default driver runs, and git
+            // is by definition present: it is what invoked this.
+            let merged = std::process::Command::new("git")
+                .arg("merge-file")
+                .arg("-L")
+                .arg("ours")
+                .arg("-L")
+                .arg("base")
+                .arg("-L")
+                .arg("theirs")
+                .arg(target)
+                .arg(base)
+                .arg(theirs)
+                .status();
+            // A three-way merge that comes out clean is a merge: declining to
+            // rewrite a clause is not a reason to make the user resolve a
+            // conflict that is not there.
+            if let Ok(status) = &merged
+                && status.success()
+            {
+                return ExitCode::SUCCESS;
+            }
+            if merged.is_err() {
+                // No git to fall back on: mark the whole file rather than lose
+                // half of it.
+                let markers = format!(
+                    "<<<<<<< ours\n{}=======\n{}>>>>>>> theirs\n",
+                    ending(&ours_text),
+                    ending(&theirs_text),
+                );
+                if let Err(error) = std::fs::write(target, markers) {
+                    eprintln!("error: {}: {error}", target.display());
+                }
+            }
             ExitCode::FAILURE
         }
+    }
+}
+
+/// Text with a trailing newline, so a conflict marker starts its own line.
+fn ending(text: &str) -> String {
+    if text.ends_with('\n') {
+        text.to_string()
+    } else {
+        format!("{text}\n")
     }
 }
 
@@ -597,6 +662,14 @@ fn run(
     }
     if let Err(message) = permitted(&analyzed, allow, deny_all) {
         eprintln!("{message}");
+        return ExitCode::FAILURE;
+    }
+    // Nothing to run is a usage error, not a program that failed.
+    if analyzed.checked.main_fn().is_none() {
+        eprintln!(
+            "error: `{}` has no `fn main()` — `wzi test` runs a file's test blocks",
+            file.display()
+        );
         return ExitCode::FAILURE;
     }
     let mut program_args = vec![file.display().to_string()];

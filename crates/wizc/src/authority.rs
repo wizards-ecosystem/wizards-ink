@@ -6,9 +6,10 @@
 //!
 //! What is here is the part that needs only proved effects. Capability
 //! *values* — the root `Caps` handed to `main`, attenuated by ordinary
-//! methods — are Layer 2 and arrive with the v0.3 runtime; until they do, a
-//! flag is enforced by refusing to start a program that would exceed it, and
-//! by trapping any primitive that tries.
+//! methods — are Layer 2 and arrive with the v0.3 runtime. Until they do, a
+//! flag is enforced entirely before `main`: a program that would exceed it
+//! does not start. Nothing traps at runtime, and nothing needs to — the
+//! effects a run can have are the ones the clause proves it has.
 
 use std::collections::BTreeSet;
 
