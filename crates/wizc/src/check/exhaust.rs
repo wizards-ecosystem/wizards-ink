@@ -358,7 +358,12 @@ fn specialize_matrix(rows: &[Vec<DPat>], ctor: &DCtor, arity: usize) -> Vec<Vec<
                     _ => c == ctor,
                 };
                 if covers {
+                    // A pattern the parser could not finish can carry fewer
+                    // subpatterns than the type has fields. Every row has to
+                    // stay the width the algorithm expects, and a missing one
+                    // matches anything.
                     let mut new_row = args.clone();
+                    new_row.resize(arity, DPat::Wild);
                     new_row.extend_from_slice(&row[1..]);
                     out.push(new_row);
                 }

@@ -92,6 +92,9 @@ pub struct Binding {
     pub ty: types::Ty,
     /// Where the name itself is written.
     pub decl: crate::span::Span,
+    /// Where it becomes nameable: after its own `let`, so a binding is not in
+    /// scope inside its own initializer.
+    pub visible_from: u32,
     /// The scope it belongs to: a block, a match arm, a loop body, a whole
     /// function.
     pub over: crate::span::Span,
@@ -291,10 +294,16 @@ pub fn check_program(modules: &[(String, &ast::Module)], entry: usize) -> Checke
     if sound(&tables) {
         linear::check(&world, modules, &mut tables);
     }
+    // A program that does not check gets no effect analysis, but it still gets
+    // a table of the right shape: every reader indexes it by `FnId`, and a
+    // half-written program is the normal state in an editor.
     let effects = if sound(&tables) {
         effect_check::check(&world, modules, &mut tables)
     } else {
-        effect_check::EffectAnalysis::default()
+        effect_check::EffectAnalysis {
+            fns: vec![effect_check::FnEffects::default(); world.fns.len()],
+            tests: vec![effects::EffectSet::new(); world.tests.len()],
+        }
     };
 
     Checked {

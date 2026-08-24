@@ -11,8 +11,13 @@ use std::path::Path;
 use serde_json::{Value, json};
 use wizc::api::Session;
 
+/// A workspace: one session per program the client has opened. An editor has
+/// several files open at once, and opening the second must not blind the
+/// server to the first.
 pub struct Service {
-    session: Option<Session>,
+    sessions: Vec<Session>,
+    /// The one most recently opened or edited, for queries with no file.
+    current: Option<usize>,
 }
 
 /// One query the service answers, with the shape of its parameters.
@@ -129,15 +134,77 @@ pub const QUERIES: &[Query] = &[
         summary: "The long-form explanation of a diagnostic code.",
         params: &[("code", true, "a diagnostic code, such as missing-effect")],
     },
+    Query {
+        name: "explained",
+        summary: "Every diagnostic code that has a long-form explanation.",
+        params: &[],
+    },
+    Query {
+        name: "sarif",
+        summary: "The diagnostics as SARIF 2.1.0, for code scanning and CI interop.",
+        params: &[],
+    },
 ];
 
 impl Service {
     pub fn new() -> Service {
-        Service { session: None }
+        Service {
+            sessions: Vec::new(),
+            current: None,
+        }
     }
 
-    pub fn session(&self) -> Option<&Session> {
-        self.session.as_ref()
+    /// The session that knows a file, if any.
+    pub fn session_of(&self, file: &str) -> Option<&Session> {
+        self.sessions
+            .iter()
+            .find(|session| session.index_of(file).is_some())
+    }
+
+    /// Every open program, so a whole-workspace answer misses nothing.
+    pub fn sessions(&self) -> &[Session] {
+        &self.sessions
+    }
+
+    /// Opens a program from source the client is holding, which may never have
+    /// been written to disk.
+    pub fn open_buffer(&mut self, file: &str, source: String) {
+        if let Some(index) = self.find(file) {
+            self.sessions[index].edit(file, source);
+            self.current = Some(index);
+            return;
+        }
+        let session = match Session::open(Path::new(file)) {
+            Ok(mut session) => {
+                session.edit(file, source);
+                session
+            }
+            // No file on disk: an untitled buffer is still a program.
+            Err(_) => {
+                let name = Path::new(file)
+                    .file_stem()
+                    .map(|stem| stem.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| "buffer".to_string());
+                let modules = vec![wizc::project::analyze_source(&name, file, source)];
+                Session::from_modules(modules, 0)
+            }
+        };
+        self.sessions.push(session);
+        self.current = Some(self.sessions.len() - 1);
+    }
+
+    /// Forgets a document the client closed, and the program it anchored.
+    pub fn close(&mut self, file: &str) {
+        if let Some(index) = self.find(file) {
+            self.sessions.remove(index);
+            self.current = None;
+        }
+    }
+
+    fn find(&self, file: &str) -> Option<usize> {
+        self.sessions
+            .iter()
+            .position(|session| session.index_of(file).is_some())
     }
 
     /// Runs one query. `Err` is a message for the client, never a panic: a
@@ -151,73 +218,87 @@ impl Service {
                     (None, Some(root)) => Session::open_project(Path::new(text(root, "root")?))?,
                     (None, None) => return Err("open needs `file` or `root`".to_string()),
                 };
-                let files: Vec<&str> = session.modules.iter().map(|m| m.path.as_str()).collect();
-                let opened = json!({ "files": files });
-                self.session = Some(session);
-                Ok(opened)
+                let files: Vec<String> = session.modules.iter().map(|m| m.path.clone()).collect();
+                self.sessions.push(session);
+                self.current = Some(self.sessions.len() - 1);
+                Ok(json!({ "files": files }))
             }
             "edit" => {
                 let file = text(params.get("file").ok_or("edit needs `file`")?, "file")?;
                 let source = text(params.get("source").ok_or("edit needs `source`")?, "source")?;
-                let session = self.open_session()?;
-                if !session.edit(file, source.to_string()) {
-                    return Err(format!("`{file}` is not open"));
-                }
+                let index = self
+                    .find(file)
+                    .ok_or_else(|| format!("`{file}` is not open"))?;
+                self.sessions[index].edit(file, source.to_string());
+                self.current = Some(index);
                 Ok(json!({ "ok": true }))
             }
             "diagnostics" => {
-                let session = self.open_session()?;
-                Ok(json!(session.diagnostics()))
+                self.any_open()?;
+                let mut all = Vec::new();
+                for session in &self.sessions {
+                    all.extend(session.diagnostics());
+                }
+                Ok(json!(all))
             }
             "typeAt" => {
                 let (file, offset) = self.position(params)?;
-                let session = self.open_session()?;
+                let session = self.for_file(&file)?;
                 Ok(json!({ "type": session.type_at(&file, offset) }))
             }
             "expectedType" => {
                 let (file, offset) = self.position(params)?;
-                let session = self.open_session()?;
+                let session = self.for_file(&file)?;
                 Ok(json!({ "expected_type": session.expected_type(&file, offset) }))
             }
             "allowedEffects" => {
                 let (file, offset) = self.position(params)?;
-                let session = self.open_session()?;
+                let session = self.for_file(&file)?;
                 Ok(json!({ "allowed_effects": session.allowed_effects(&file, offset) }))
             }
             "symbols" => {
                 let (file, offset) = self.position(params)?;
-                let session = self.open_session()?;
+                let session = self.for_file(&file)?;
                 Ok(json!(session.symbols(&file, offset)))
             }
             "hover" => {
                 let (file, offset) = self.position(params)?;
-                let session = self.open_session()?;
+                let session = self.for_file(&file)?;
                 Ok(json!(session.hover(&file, offset)))
             }
             "definition" => {
                 let (file, offset) = self.position(params)?;
-                let session = self.open_session()?;
+                let session = self.for_file(&file)?;
                 Ok(json!(session.definition(&file, offset)))
             }
             "holes" => {
-                let session = self.open_session()?;
-                Ok(json!(session.holes()))
+                self.any_open()?;
+                let mut all = Vec::new();
+                for session in &self.sessions {
+                    all.extend(session.holes());
+                }
+                Ok(json!(all))
             }
             "fits" => {
                 let (file, offset) = self.position(params)?;
-                let session = self.open_session()?;
+                let session = self.for_file(&file)?;
                 Ok(json!(session.fits(&file, offset)))
             }
             "effects" => {
-                let session = self.open_session()?;
-                Ok(json!(session.effects()))
+                self.any_open()?;
+                let mut all = Vec::new();
+                for session in &self.sessions {
+                    all.extend(session.effects());
+                }
+                Ok(json!(all))
             }
             "format" => {
                 let file = text(params.get("file").ok_or("format needs `file`")?, "file")?;
-                let session = self.open_session()?;
+                let session = self.for_file(file)?;
                 match session.format(file) {
-                    Ok(text) => Ok(json!({ "text": text })),
-                    Err(diagnostics) => Ok(json!({ "diagnostics": diagnostics })),
+                    Some(Ok(text)) => Ok(json!({ "text": text })),
+                    Some(Err(diagnostics)) => Ok(json!({ "diagnostics": diagnostics })),
+                    None => Err(format!("`{file}` is not open")),
                 }
             }
             "explain" => {
@@ -227,25 +308,46 @@ impl Service {
                     "explanation": wizc::explain::explain(code),
                 }))
             }
+            "explained" => Ok(json!(wizc::explain::explained())),
+            "sarif" => {
+                self.any_open()?;
+                let mut found = Vec::new();
+                let mut sources = Vec::new();
+                for session in &self.sessions {
+                    found.extend(session.diagnostics());
+                    for module in &session.modules {
+                        sources.push((module.path.clone(), module.source.clone()));
+                    }
+                }
+                Ok(wizc::api::sarif(&found, &sources))
+            }
+            "" => Err("a request needs a `method`".to_string()),
             other => Err(format!("no query `{other}`")),
         }
     }
 
-    fn open_session(&mut self) -> Result<&mut Session, String> {
-        self.session
-            .as_mut()
-            .ok_or_else(|| "no program is open — call `open` first".to_string())
+    fn any_open(&self) -> Result<(), String> {
+        if self.sessions.is_empty() {
+            return Err("no program is open — call `open` first".to_string());
+        }
+        Ok(())
+    }
+
+    fn for_file(&self, file: &str) -> Result<&Session, String> {
+        self.any_open()?;
+        self.session_of(file)
+            .ok_or_else(|| format!("`{file}` is not open"))
     }
 
     /// A file and an offset from an editor's line and column.
-    fn position(&mut self, params: &Value) -> Result<(String, u32), String> {
+    pub fn position(&self, params: &Value) -> Result<(String, u32), String> {
         let file = text(params.get("file").ok_or("this query needs `file`")?, "file")?.to_string();
         let line = number(params.get("line").ok_or("this query needs `line`")?, "line")?;
         let column = number(
             params.get("column").ok_or("this query needs `column`")?,
             "column",
         )?;
-        let session = self.open_session()?;
+        let session = self.for_file(&file)?;
         let offset = session
             .offset_of(&file, line, column)
             .ok_or_else(|| format!("{file}:{line}:{column} is not in the file"))?;
@@ -266,8 +368,10 @@ fn text<'a>(value: &'a Value, name: &str) -> Result<&'a str, String> {
 }
 
 fn number(value: &Value, name: &str) -> Result<u32, String> {
+    // Truncating to `u32` would answer for a *different* position, which is
+    // worse than refusing.
     value
         .as_u64()
-        .map(|n| n as u32)
-        .ok_or_else(|| format!("`{name}` must be a number"))
+        .and_then(|n| u32::try_from(n).ok())
+        .ok_or_else(|| format!("`{name}` must be a number that fits a file"))
 }

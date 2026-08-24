@@ -1,0 +1,275 @@
+//! What an adversarial audit found the query API answering wrongly.
+//!
+//! Every case here is a question an editor asks constantly, and every one of
+//! them used to come back with the wrong answer, a surprising one, or none.
+
+use wizc::api::Session;
+use wizc::project;
+
+fn session(source: &str) -> Session {
+    let modules = vec![project::analyze_source(
+        "main",
+        "main.wzi",
+        source.to_string(),
+    )];
+    Session::from_modules(modules, 0)
+}
+
+/// The byte offset of the `n`th occurrence of a needle.
+fn nth(source: &str, needle: &str, n: usize) -> u32 {
+    source
+        .match_indices(needle)
+        .nth(n)
+        .unwrap_or_else(|| panic!("`{needle}` #{n}"))
+        .0 as u32
+}
+
+const PROGRAM: &str = "\
+struct User {
+    id: Int
+    name: String
+}
+
+fn shade(on: Bool) -> Int {
+    if on { 1 } else { 0 }
+}
+
+fn main() uses io {
+    let x = 1
+    if x > 0 {
+        let x = \"shadow\"
+        print(x)
+    }
+    let (low, high) = (1, 7)
+    let u = User(id: 7, name: \"a\")
+    let n = shade(true)
+    print(\"{low}{high}{u.name}{x}{n}\")
+}
+
+test \"a test may do what the program declares\" {
+    print(\"inside a test\")
+    assert 1 == 1
+}
+";
+
+#[test]
+fn hovering_a_binding_declaration_answers_about_the_binding() {
+    // The commonest hover there is: the name in a `let`. It used to report the
+    // whole enclosing block, with type `()`.
+    let session = session(PROGRAM);
+    let at = nth(PROGRAM, "let u = ", 0) + 4;
+    let hover = session.hover("main.wzi", at).expect("a hover");
+    assert_eq!(hover.what, "binding");
+    assert_eq!(hover.ty.as_deref(), Some("User"));
+}
+
+#[test]
+fn a_tuple_binding_has_a_type_and_not_a_variable() {
+    let session = session(PROGRAM);
+    let at = nth(PROGRAM, "(low, high)", 0) + 1;
+    assert_eq!(session.type_at("main.wzi", at).as_deref(), Some("Int"));
+    let names: Vec<(String, String)> = session
+        .symbols("main.wzi", nth(PROGRAM, "let n = shade", 0))
+        .into_iter()
+        .filter(|s| s.name == "low" || s.name == "high")
+        .map(|s| (s.name, s.ty.expect("every binding has a type")))
+        .collect();
+    assert_eq!(
+        names,
+        vec![
+            ("high".to_string(), "Int".to_string()),
+            ("low".to_string(), "Int".to_string()),
+        ]
+    );
+}
+
+#[test]
+fn a_shadow_wins_where_it_shadows() {
+    let session = session(PROGRAM);
+    let inside = nth(PROGRAM, "print(x)", 0) + 6;
+    let shadow = session
+        .symbols("main.wzi", inside)
+        .into_iter()
+        .find(|s| s.name == "x")
+        .expect("x");
+    assert_eq!(shadow.ty.as_deref(), Some("String"));
+    // And the outer one is what is visible after the inner scope closes.
+    let after = nth(PROGRAM, "let (low, high)", 0);
+    let outer = session
+        .symbols("main.wzi", after)
+        .into_iter()
+        .find(|s| s.name == "x")
+        .expect("x");
+    assert_eq!(outer.ty.as_deref(), Some("Int"));
+}
+
+#[test]
+fn a_binding_is_not_in_scope_inside_its_own_initializer() {
+    let source = "fn main() uses io {\n    let y = y\n    print(\"{y}\")\n}\n";
+    let session = session(source);
+    let at = nth(source, "= y", 0) + 2;
+    assert!(
+        !session
+            .symbols("main.wzi", at)
+            .iter()
+            .any(|s| s.name == "y"),
+        "the checker calls this an unknown name, and so must the query"
+    );
+}
+
+#[test]
+fn a_type_is_nameable_too() {
+    let session = session(PROGRAM);
+    let symbols = session.symbols("main.wzi", nth(PROGRAM, "let u = ", 0));
+    assert!(
+        symbols
+            .iter()
+            .any(|s| s.name == "User" && s.kind == wizc::api::SymbolKind::Struct),
+        "completion has to be able to offer a constructor"
+    );
+}
+
+#[test]
+fn a_direct_calls_callee_has_an_answer() {
+    let session = session(PROGRAM);
+    let at = nth(PROGRAM, "shade(true)", 0) + 1;
+    assert_eq!(
+        session.type_at("main.wzi", at).as_deref(),
+        Some("fn(Bool) -> Int")
+    );
+    let hover = session.hover("main.wzi", at).expect("a hover");
+    assert_eq!(hover.what, "fn shade");
+}
+
+#[test]
+fn a_constructor_has_one_as_well() {
+    let session = session(PROGRAM);
+    let at = nth(PROGRAM, "User(id: 7", 0) + 1;
+    let hover = session.hover("main.wzi", at).expect("a hover");
+    assert_eq!(hover.what, "struct User");
+    assert_eq!(
+        session.definition("main.wzi", at).map(|at| at.start.line),
+        Some(0)
+    );
+}
+
+#[test]
+fn a_jump_lands_on_the_name_not_the_whole_declaration() {
+    let session = session(PROGRAM);
+    let at = nth(PROGRAM, "shade(true)", 0) + 1;
+    let found = session.definition("main.wzi", at).expect("a definition");
+    assert_eq!(found.start.line, 5);
+    assert_eq!(found.start.column, 3, "the `s` of `shade`");
+    assert_eq!(found.end.column, 8);
+}
+
+#[test]
+fn inside_a_test_block_effects_are_allowed() {
+    let session = session(PROGRAM);
+    let at = nth(PROGRAM, "inside a test", 0);
+    let allowed = session
+        .allowed_effects("main.wzi", at)
+        .expect("inside a test is somewhere");
+    assert!(allowed.contains(&"io".to_string()), "{allowed:?}");
+}
+
+#[test]
+fn nowhere_is_not_the_same_answer_as_nothing() {
+    let session = session(PROGRAM);
+    // Between two items: not inside any function at all.
+    let nowhere = nth(PROGRAM, "\n\nfn shade", 0);
+    assert!(session.allowed_effects("main.wzi", nowhere).is_none());
+    // Inside a pure function: here, and nothing.
+    let pure = nth(PROGRAM, "if on {", 0);
+    assert_eq!(
+        session.allowed_effects("main.wzi", pure),
+        Some(Vec::new()),
+        "`shade` may do nothing, which is an answer"
+    );
+}
+
+#[test]
+fn formatting_a_file_that_is_not_open_is_not_a_diagnostic() {
+    let session = session(PROGRAM);
+    assert!(
+        session.format("nowhere.wzi").is_none(),
+        "a client error is not a squiggle at byte zero"
+    );
+}
+
+#[test]
+fn effects_answer_even_when_the_program_does_not_check() {
+    // A half-written program is the normal state in an editor, and the query
+    // used to abort the process on one.
+    let session = session("fn f() -> Int {\n    \"x\"\n}\n");
+    assert!(session.checked.has_errors());
+    let rows = session.effects();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].function, "f");
+}
+
+#[test]
+fn sarif_carries_the_change_a_fix_would_make() {
+    let session = session("fn main() {\n    print(\"hi\")\n}\n");
+    let found = session.diagnostics();
+    let sources: Vec<(String, String)> = session
+        .modules
+        .iter()
+        .map(|m| (m.path.clone(), m.source.clone()))
+        .collect();
+    let report = wizc::api::sarif(&found, &sources);
+    let result = &report["runs"][0]["results"][0];
+    let fix = &result["fixes"][0];
+    // SARIF requires a fix to say what it changes; a description alone made
+    // every run invalid.
+    let change = &fix["artifactChanges"][0];
+    assert_eq!(
+        change["artifactLocation"]["uri"],
+        serde_json::json!("main.wzi"),
+        "a relative path is a relative URI"
+    );
+    assert_eq!(
+        change["replacements"][0]["insertedContent"]["text"],
+        serde_json::json!(" uses io")
+    );
+    // And every rule a result names is declared.
+    let rules = report["runs"][0]["tool"]["driver"]["rules"]
+        .as_array()
+        .expect("rules");
+    assert!(rules.iter().any(|rule| rule["id"] == result["ruleId"]));
+}
+
+#[test]
+fn sarif_turns_a_path_into_a_uri() {
+    let modules = vec![project::analyze_source(
+        "abs",
+        r"C:\scratch\a b\main.wzi",
+        "fn main() {\n    print(\"hi\")\n}\n".to_string(),
+    )];
+    let session = Session::from_modules(modules, 0);
+    let sources: Vec<(String, String)> = session
+        .modules
+        .iter()
+        .map(|m| (m.path.clone(), m.source.clone()))
+        .collect();
+    let report = wizc::api::sarif(&session.diagnostics(), &sources);
+    assert_eq!(
+        report["runs"][0]["results"][0]["locations"][0]["physicalLocation"]["artifactLocation"]["uri"],
+        serde_json::json!("file:///C:/scratch/a%20b/main.wzi")
+    );
+}
+
+#[test]
+fn a_position_in_utf16_is_not_a_position_in_bytes() {
+    let source = "fn main() uses io {\n    let tag = 1\n    let xs = [\"🎉🎉🎉\", \"{tag}\"]\n    print(\"{xs}\")\n}\n";
+    let session = session(source);
+    let wide = session
+        .offset_of_utf16("main.wzi", 2, 26)
+        .expect("a position");
+    let narrow = session.offset_of("main.wzi", 2, 26).expect("a position");
+    assert_ne!(wide, narrow, "three astral emoji sit between them");
+    assert_eq!(&source[wide as usize..wide as usize + 3], "tag");
+    // And back again.
+    let at = session.at_utf16("main.wzi", wide).expect("a position");
+    assert_eq!((at.line, at.column), (2, 26));
+}

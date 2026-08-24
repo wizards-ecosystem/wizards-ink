@@ -221,13 +221,14 @@ impl<'s> Lowerer<'s> {
         };
         self.tree
             .nodes_of(list, N::GenericParam)
-            .map(|param| {
+            .filter_map(|param| {
                 let mut names = self.idents(param).into_iter();
-                let name = names.next().expect("a generic parameter is named");
-                GenericParam {
+                // A half-typed `fn a<in` reaches here with nothing named yet.
+                let name = names.next()?;
+                Some(GenericParam {
                     name,
                     bounds: names.collect(),
-                }
+                })
             })
             .collect()
     }

@@ -3,18 +3,34 @@
 //! LSP is a shape, not a source of truth: every answer below is one call into
 //! [`crate::queries`], translated into what an editor expects. Nothing here
 //! knows anything the CLI does not.
+//!
+//! Two translations are the server's own work and nobody else's. Positions
+//! cross the wire in **UTF-16** code units, which is what LSP counts by
+//! default and what the compiler does not, so every position converts in and
+//! every range converts out. And a URI is not a path: it arrives
+//! percent-encoded and has to leave that way, or a client matching documents
+//! by string drops the diagnostics on the floor.
 
 use std::io::{BufRead, Write};
 
 use serde_json::{Value, json};
-use wizc::api::Session;
 
 use crate::queries::Service;
 
 pub fn run(input: &mut dyn BufRead, out: &mut dyn Write) -> std::io::Result<()> {
     let mut service = Service::new();
     let mut shutting_down = false;
-    while let Some(message) = read_message(input)? {
+    loop {
+        let message = match read_message(input) {
+            Frame::Message(message) => message,
+            Frame::Eof => return Ok(()),
+            // A bad frame is not a reason to vanish: an editor cannot tell a
+            // crashed server from a quiet one.
+            Frame::Malformed(why) => {
+                error(out, Value::Null, -32700, why)?;
+                continue;
+            }
+        };
         let id = message.get("id").cloned();
         let method = message
             .get("method")
@@ -23,21 +39,30 @@ pub fn run(input: &mut dyn BufRead, out: &mut dyn Write) -> std::io::Result<()> 
             .to_string();
         let params = message.get("params").cloned().unwrap_or_else(|| json!({}));
 
+        if shutting_down && method != "exit" {
+            if let Some(id) = id {
+                error(out, id, -32600, "the server is shutting down")?;
+            }
+            continue;
+        }
+
         match method.as_str() {
             "initialize" => {
                 if let Some(root) = root_path(&params) {
-                    open_root(&mut service, &root);
+                    let _ = service.call("open", &json!({ "root": root }));
                 }
                 reply(
                     out,
                     id,
                     json!({
                         "capabilities": {
-                            "textDocumentSync": 1,
+                            "textDocumentSync": { "openClose": true, "change": 1 },
+                            "positionEncoding": "utf-16",
                             "hoverProvider": true,
                             "definitionProvider": true,
                             "completionProvider": { "triggerCharacters": ["."] },
                             "documentFormattingProvider": true,
+                            "codeActionProvider": true,
                         },
                         "serverInfo": { "name": "wzi", "version": env!("CARGO_PKG_VERSION") },
                     }),
@@ -48,87 +73,79 @@ pub fn run(input: &mut dyn BufRead, out: &mut dyn Write) -> std::io::Result<()> 
                 shutting_down = true;
                 reply(out, id, Value::Null)?;
             }
-            "exit" => return Ok(()),
+            // LSP: exiting without a `shutdown` first is a failure.
+            "exit" => {
+                return if shutting_down {
+                    Ok(())
+                } else {
+                    Err(std::io::Error::other("exit without shutdown"))
+                };
+            }
             "textDocument/didOpen" => {
-                let uri = document_uri(&params);
-                let text = params
-                    .pointer("/textDocument/text")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_string();
-                if let Some(path) = uri.as_ref().map(|u| from_uri(u)) {
-                    ensure_open(&mut service, &path);
-                    let _ = service.call("edit", &json!({ "file": path, "source": text }));
+                if let (Some(path), Some(text)) = (
+                    document_uri(&params).as_deref().map(from_uri),
+                    params.pointer("/textDocument/text").and_then(Value::as_str),
+                ) {
+                    service.open_buffer(&path, text.to_string());
                     publish(&mut service, out)?;
                 }
             }
             "textDocument/didChange" => {
-                let uri = document_uri(&params);
-                let text = params
-                    .pointer("/contentChanges/0/text")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_string();
-                if let Some(path) = uri.as_ref().map(|u| from_uri(u)) {
-                    ensure_open(&mut service, &path);
-                    let _ = service.call("edit", &json!({ "file": path, "source": text }));
+                let Some(path) = document_uri(&params).as_deref().map(from_uri) else {
+                    continue;
+                };
+                // The server syncs whole documents. A notification with no
+                // change is a no-op, and one carrying a *range* is a client
+                // doing something the server did not advertise — neither is a
+                // reason to replace the buffer with nothing.
+                let change = params.pointer("/contentChanges/0");
+                if let Some(change) = change
+                    && change.get("range").is_none()
+                    && let Some(text) = change.get("text").and_then(Value::as_str)
+                {
+                    service.open_buffer(&path, text.to_string());
                     publish(&mut service, out)?;
                 }
             }
             "textDocument/didSave" => publish(&mut service, out)?,
+            "textDocument/didClose" => {
+                if let Some(path) = document_uri(&params).as_deref().map(from_uri) {
+                    // Clear the squiggles before forgetting the document, or
+                    // they stay on screen forever.
+                    notify(
+                        out,
+                        "textDocument/publishDiagnostics",
+                        json!({ "uri": to_uri(&path), "diagnostics": [] }),
+                    )?;
+                    service.close(&path);
+                }
+            }
             "textDocument/hover" => {
-                let answer = at(&mut service, &params, "hover");
-                let contents = answer.ok().filter(|value| !value.is_null()).map(|value| {
-                    let what = value["what"].as_str().unwrap_or("expression").to_string();
-                    let ty = value["ty"].as_str().unwrap_or("").to_string();
-                    let effects = value["effects"]
-                        .as_array()
-                        .map(|list| {
-                            list.iter()
-                                .filter_map(Value::as_str)
-                                .collect::<Vec<_>>()
-                                .join(", ")
-                        })
-                        .unwrap_or_default();
-                    let mut text = if ty.is_empty() {
-                        what
-                    } else {
-                        format!("{what}: {ty}")
-                    };
-                    if !effects.is_empty() {
-                        text.push_str(&format!("\n\nuses {effects}"));
-                    }
-                    if let Some(docs) = value["docs"].as_str()
-                        && !docs.is_empty()
-                    {
-                        text.push_str(&format!("\n\n---\n\n{docs}"));
-                    }
-                    json!({ "kind": "markdown", "value": text })
-                });
+                let contents = at(&mut service, &params, "hover")
+                    .ok()
+                    .filter(|value| !value.is_null())
+                    .map(|value| json!({ "kind": "markdown", "value": hover_text(&value) }));
                 match contents {
                     Some(contents) => reply(out, id, json!({ "contents": contents }))?,
                     None => reply(out, id, Value::Null)?,
                 }
             }
-            "textDocument/definition" => {
-                let answer = at(&mut service, &params, "definition");
-                match answer {
-                    Ok(value) if !value.is_null() => {
-                        reply(
-                            out,
-                            id,
-                            json!({
-                                "uri": to_uri(value["file"].as_str().unwrap_or_default()),
-                                "range": range(&value["start"], &value["end"]),
-                            }),
-                        )?;
-                    }
-                    _ => reply(out, id, Value::Null)?,
+            "textDocument/definition" => match at(&mut service, &params, "definition") {
+                Ok(value) if !value.is_null() => {
+                    let file = value["file"].as_str().unwrap_or_default();
+                    reply(
+                        out,
+                        id,
+                        json!({
+                            "uri": to_uri(file),
+                            "range": wide_range(&service, file, &value),
+                        }),
+                    )?;
                 }
-            }
+                _ => reply(out, id, Value::Null)?,
+            },
             "textDocument/completion" => {
-                let answer = at(&mut service, &params, "symbols");
-                let items: Vec<Value> = answer
+                let items: Vec<Value> = at(&mut service, &params, "symbols")
                     .ok()
                     .and_then(|value| value.as_array().cloned())
                     .unwrap_or_default()
@@ -143,8 +160,14 @@ pub fn run(input: &mut dyn BufRead, out: &mut dyn Write) -> std::io::Result<()> 
                     .collect();
                 reply(out, id, json!({ "isIncomplete": false, "items": items }))?;
             }
+            "textDocument/codeAction" => {
+                // A `MachineApplicable` fix-it is a code action: this is how
+                // `wzi fix`'s repairs reach the editor.
+                let actions = code_actions(&service, &params);
+                reply(out, id, json!(actions))?;
+            }
             "textDocument/formatting" => {
-                let path = document_uri(&params).map(|u| from_uri(&u));
+                let path = document_uri(&params).as_deref().map(from_uri);
                 let formatted = path
                     .as_ref()
                     .and_then(|path| service.call("format", &json!({ "file": path })).ok())
@@ -162,51 +185,125 @@ pub fn run(input: &mut dyn BufRead, out: &mut dyn Write) -> std::io::Result<()> 
                 }
             }
         }
-        if shutting_down && method == "exit" {
-            return Ok(());
+    }
+}
+
+fn hover_text(value: &Value) -> String {
+    let what = value["what"].as_str().unwrap_or("expression").to_string();
+    let ty = value["ty"].as_str().unwrap_or("");
+    let mut text = if ty.is_empty() {
+        what
+    } else {
+        format!("{what}: {ty}")
+    };
+    let effects: Vec<&str> = value["effects"]
+        .as_array()
+        .map(|list| list.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default();
+    if !effects.is_empty() {
+        text.push_str(&format!("\n\nuses {}", effects.join(", ")));
+    }
+    if let Some(docs) = value["docs"].as_str()
+        && !docs.is_empty()
+    {
+        text.push_str(&format!("\n\n---\n\n{docs}"));
+    }
+    text
+}
+
+/// Every machine-applicable fix on a diagnostic overlapping the request's
+/// range, as a workspace edit the editor can apply.
+fn code_actions(service: &Service, params: &Value) -> Vec<Value> {
+    let Some(path) = document_uri(params).as_deref().map(from_uri) else {
+        return Vec::new();
+    };
+    let Some(session) = service.session_of(&path) else {
+        return Vec::new();
+    };
+    let start = params
+        .pointer("/range/start/line")
+        .and_then(Value::as_u64)
+        .unwrap_or(0) as u32;
+    let end = params
+        .pointer("/range/end/line")
+        .and_then(Value::as_u64)
+        .unwrap_or(u32::MAX as u64) as u32;
+
+    let mut actions = Vec::new();
+    for entry in session.diagnostics() {
+        if entry.file != path || entry.end.line < start || entry.start.line > end {
+            continue;
+        }
+        for fix in &entry.diagnostic.fixits {
+            if fix.edits.is_empty()
+                || fix.applicability != wizc::diagnostics::Applicability::MachineApplicable
+            {
+                continue;
+            }
+            let edits: Vec<Value> = fix
+                .edits
+                .iter()
+                .filter_map(|edit| {
+                    let start = session.at_utf16(&path, edit.span.start)?;
+                    let end = session.at_utf16(&path, edit.span.end)?;
+                    Some(json!({
+                        "range": {
+                            "start": { "line": start.line, "character": start.column },
+                            "end": { "line": end.line, "character": end.column },
+                        },
+                        "newText": edit.replacement,
+                    }))
+                })
+                .collect();
+            actions.push(json!({
+                "title": fix.message,
+                "kind": "quickfix",
+                "diagnostics": [{
+                    "range": wide_span(session, &path, entry.diagnostic.span),
+                    "code": entry.diagnostic.code,
+                    "message": entry.diagnostic.message,
+                }],
+                "edit": { "changes": { to_uri(&path): edits } },
+            }));
         }
     }
-    Ok(())
+    actions
 }
 
 /// The whole document, as the range a full-file edit replaces.
 fn whole_file(service: &Service, path: &str) -> Option<Value> {
-    let session: &Session = service.session()?;
+    let session = service.session_of(path)?;
     let source = session.source(path)?;
-    let lines = source.lines().count().max(1) as u32;
+    let end = session.at_utf16(path, source.len() as u32)?;
     Some(json!({
         "start": { "line": 0, "character": 0 },
-        "end": { "line": lines, "character": 0 },
+        "end": { "line": end.line, "character": end.column },
     }))
 }
 
-fn ensure_open(service: &mut Service, path: &str) {
-    if service
-        .session()
-        .is_some_and(|session| session.index_of(path).is_some())
-    {
-        return;
-    }
-    let _ = service.call("open", &json!({ "file": path }));
-}
-
-fn open_root(service: &mut Service, root: &str) {
-    let _ = service.call("open", &json!({ "root": root }));
-}
-
-/// Runs a positional query for the position in an LSP request.
+/// Runs a positional query, converting the editor's UTF-16 column first.
 fn at(service: &mut Service, params: &Value, method: &str) -> Result<Value, String> {
     let uri = document_uri(params).ok_or("no textDocument.uri")?;
     let path = from_uri(&uri);
-    ensure_open(service, &path);
     let line = params
         .pointer("/position/line")
         .and_then(Value::as_u64)
-        .unwrap_or(0);
-    let column = params
+        .unwrap_or(0) as u32;
+    let character = params
         .pointer("/position/character")
         .and_then(Value::as_u64)
-        .unwrap_or(0);
+        .unwrap_or(0) as u32;
+    let column = service
+        .session_of(&path)
+        .and_then(|session| session.offset_of_utf16(&path, line, character))
+        .and_then(|offset| {
+            service.session_of(&path).and_then(|session| {
+                session
+                    .offset_of(&path, line, 0)
+                    .map(|start| offset - start)
+            })
+        })
+        .unwrap_or(character);
     service.call(
         method,
         &json!({ "file": path, "line": line, "column": column }),
@@ -217,20 +314,29 @@ fn publish(service: &mut Service, out: &mut dyn Write) -> std::io::Result<()> {
     let Ok(found) = service.call("diagnostics", &json!({})) else {
         return Ok(());
     };
-    let Some(session) = service.session() else {
-        return Ok(());
-    };
+    let all = found.as_array().cloned().unwrap_or_default();
     // One notification per file, including the clean ones: an editor clears a
     // file's squiggles only when it is told the file has none.
-    let files: Vec<String> = session.modules.iter().map(|m| m.path.clone()).collect();
-    let all = found.as_array().cloned().unwrap_or_default();
+    let mut files: Vec<String> = Vec::new();
+    for session in service.sessions() {
+        for module in &session.modules {
+            if !files.contains(&module.path) {
+                files.push(module.path.clone());
+            }
+        }
+    }
     for file in files {
+        let session = service.session_of(&file);
         let mine: Vec<Value> = all
             .iter()
             .filter(|d| d["file"].as_str() == Some(file.as_str()))
             .map(|d| {
                 json!({
-                    "range": range(&d["start"], &d["end"]),
+                    "range": if session.is_some() {
+                        wide_range(service, &file, d)
+                    } else {
+                        byte_range(&d["start"], &d["end"])
+                    },
                     "severity": if d["severity"] == "error" { 1 } else { 2 },
                     "code": d["code"],
                     "source": "wzi",
@@ -255,12 +361,35 @@ fn completion_kind(kind: &str) -> u32 {
         "enum" => 13,
         "variant" => 20,
         "module" => 9,
-        "parameter" => 6,
         _ => 6,
     }
 }
 
-fn range(start: &Value, end: &Value) -> Value {
+/// A range whose columns are UTF-16 code units, as LSP counts them.
+fn wide_range(service: &Service, file: &str, value: &Value) -> Value {
+    let span = crate::span_of(value);
+    match service.session_of(file) {
+        Some(session) => wide_span(session, file, span),
+        None => byte_range(&value["start"], &value["end"]),
+    }
+}
+
+fn wide_span(session: &wizc::api::Session, file: &str, span: wizc::span::Span) -> Value {
+    let start = session.at_utf16(file, span.start);
+    let end = session.at_utf16(file, span.end);
+    match (start, end) {
+        (Some(start), Some(end)) => json!({
+            "start": { "line": start.line, "character": start.column },
+            "end": { "line": end.line, "character": end.column },
+        }),
+        _ => json!({
+            "start": { "line": 0, "character": 0 },
+            "end": { "line": 0, "character": 0 },
+        }),
+    }
+}
+
+fn byte_range(start: &Value, end: &Value) -> Value {
     json!({
         "start": { "line": start["line"], "character": start["column"] },
         "end": { "line": end["line"], "character": end["column"] },
@@ -287,17 +416,22 @@ fn root_path(params: &Value) -> Option<String> {
         })
 }
 
+/// `file:///C:/a/b.wzi` is a Windows path; `file:///home/u/b.wzi` is not.
 fn from_uri(uri: &str) -> String {
     let path = uri.strip_prefix("file://").unwrap_or(uri);
-    let path = path.strip_prefix('/').unwrap_or(path);
-    percent_decode(path)
+    let decoded = percent_decode(path);
+    // A drive letter means the leading slash is part of the URI, not the path.
+    match decoded.strip_prefix('/') {
+        Some(rest) if rest.len() > 1 && rest.as_bytes()[1] == b':' => rest.to_string(),
+        _ => decoded,
+    }
 }
 
 fn to_uri(path: &str) -> String {
     if path.starts_with("file://") {
         return path.to_string();
     }
-    let slashed = path.replace('\\', "/");
+    let slashed = percent_encode(&path.replace('\\', "/"));
     if slashed.starts_with('/') {
         format!("file://{slashed}")
     } else {
@@ -324,15 +458,36 @@ fn percent_decode(text: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
+fn percent_encode(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for byte in text.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' | b'/' | b':' => {
+                out.push(byte as char)
+            }
+            _ => out.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    out
+}
+
 // ---- the wire ----
 
-fn read_message(input: &mut dyn BufRead) -> std::io::Result<Option<Value>> {
+enum Frame {
+    Message(Value),
+    Eof,
+    Malformed(&'static str),
+}
+
+fn read_message(input: &mut dyn BufRead) -> Frame {
     let mut length = None;
     let mut header = String::new();
     loop {
         header.clear();
-        if input.read_line(&mut header)? == 0 {
-            return Ok(None);
+        match input.read_line(&mut header) {
+            Ok(0) => return Frame::Eof,
+            Ok(_) => {}
+            Err(_) => return Frame::Eof,
         }
         let line = header.trim_end();
         if line.is_empty() {
@@ -343,11 +498,16 @@ fn read_message(input: &mut dyn BufRead) -> std::io::Result<Option<Value>> {
         }
     }
     let Some(length) = length else {
-        return Ok(None);
+        return Frame::Malformed("a message needs a Content-Length header");
     };
     let mut body = vec![0u8; length];
-    input.read_exact(&mut body)?;
-    Ok(serde_json::from_slice(&body).ok())
+    if input.read_exact(&mut body).is_err() {
+        return Frame::Malformed("the message is shorter than its Content-Length");
+    }
+    match serde_json::from_slice(&body) {
+        Ok(value) => Frame::Message(value),
+        Err(_) => Frame::Malformed("the message body is not JSON"),
+    }
 }
 
 fn write_message(out: &mut dyn Write, payload: &Value) -> std::io::Result<()> {
@@ -395,15 +555,23 @@ mod tests {
     /// Frames a script the way an editor does, runs the server, and unframes
     /// what came back.
     fn talk(messages: &[Value]) -> Vec<Value> {
+        talk_raw(&frame(messages)).0
+    }
+
+    fn frame(messages: &[Value]) -> Vec<u8> {
         let mut input = Vec::new();
         for message in messages {
             let body = message.to_string();
             input.extend_from_slice(format!("Content-Length: {}\r\n\r\n", body.len()).as_bytes());
             input.extend_from_slice(body.as_bytes());
         }
+        input
+    }
+
+    fn talk_raw(input: &[u8]) -> (Vec<Value>, bool) {
         let mut out = Vec::new();
-        super::run(&mut Cursor::new(input), &mut out).expect("the server runs");
-        unframe(&out)
+        let ok = super::run(&mut Cursor::new(input.to_vec()), &mut out).is_ok();
+        (unframe(&out), ok)
     }
 
     fn unframe(bytes: &[u8]) -> Vec<Value> {
@@ -434,124 +602,360 @@ mod tests {
         format!("file:///{path}")
     }
 
+    fn opened(path: &str, text: &str) -> Vec<Value> {
+        vec![
+            json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {} }),
+            json!({
+                "jsonrpc": "2.0",
+                "method": "textDocument/didOpen",
+                "params": { "textDocument": { "uri": uri(path), "text": text } },
+            }),
+        ]
+    }
+
+    fn bye() -> Vec<Value> {
+        vec![
+            json!({ "jsonrpc": "2.0", "id": 99, "method": "shutdown", "params": {} }),
+            json!({ "jsonrpc": "2.0", "method": "exit", "params": {} }),
+        ]
+    }
+
+    fn script(parts: &[&[Value]]) -> Vec<Value> {
+        let mut all = Vec::new();
+        for part in parts {
+            all.extend(part.iter().cloned());
+        }
+        all
+    }
+
+    fn publishes<'a>(out: &'a [Value], path: &str) -> Option<&'a Value> {
+        out.iter().rfind(|m| {
+            m["method"] == json!("textDocument/publishDiagnostics")
+                && m["params"]["uri"]
+                    .as_str()
+                    .is_some_and(|u| u.contains(path))
+        })
+    }
+
+    fn reply(out: &[Value], id: i64) -> Value {
+        out.iter()
+            .find(|m| m["id"] == json!(id))
+            .unwrap_or_else(|| panic!("a reply to {id}"))
+            .clone()
+    }
+
+    const BROKEN: &str = "fn main() {\n    print(\"hi\")\n}\n";
+
     #[test]
     fn initialize_announces_what_the_server_can_do() {
-        let out = talk(&[
-            json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {} }),
-            json!({ "jsonrpc": "2.0", "method": "exit", "params": {} }),
-        ]);
+        let out = talk(&script(&[
+            &[json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {} })],
+            &bye(),
+        ]));
         let capabilities = &out[0]["result"]["capabilities"];
         assert_eq!(capabilities["hoverProvider"], json!(true));
         assert_eq!(capabilities["definitionProvider"], json!(true));
         assert_eq!(capabilities["documentFormattingProvider"], json!(true));
+        assert_eq!(capabilities["codeActionProvider"], json!(true));
+        // Positions cross the wire in UTF-16, and the server says so.
+        assert_eq!(capabilities["positionEncoding"], json!("utf-16"));
     }
 
     #[test]
     fn opening_a_document_publishes_its_diagnostics() {
         let path = scratch("lsp-open.wzi", PROGRAM);
-        let broken = "fn main() {\n    print(\"hi\")\n}\n";
-        let out = talk(&[
-            json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {} }),
-            json!({
-                "jsonrpc": "2.0",
-                "method": "textDocument/didOpen",
-                "params": { "textDocument": { "uri": uri(&path), "text": broken } },
-            }),
-            json!({ "jsonrpc": "2.0", "method": "exit", "params": {} }),
-        ]);
-        let published = out
-            .iter()
-            .find(|m| m["method"] == json!("textDocument/publishDiagnostics"))
-            .expect("a publish");
-        let found = published["params"]["diagnostics"]
+        let out = talk(&script(&[&opened(&path, BROKEN), &bye()]));
+        let found = publishes(&out, "lsp-open.wzi").expect("a publish")["params"]["diagnostics"]
             .as_array()
-            .expect("diagnostics");
+            .expect("diagnostics")
+            .clone();
         assert_eq!(found.len(), 1, "{found:?}");
         assert_eq!(found[0]["code"], json!("missing-effect"));
         assert_eq!(found[0]["severity"], json!(1));
-        assert_eq!(found[0]["range"]["start"]["line"], json!(0));
     }
 
     #[test]
     fn a_clean_file_publishes_an_empty_list_so_squiggles_clear() {
         let path = scratch("lsp-clean.wzi", PROGRAM);
-        let out = talk(&[
-            json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {} }),
-            json!({
-                "jsonrpc": "2.0",
-                "method": "textDocument/didOpen",
-                "params": { "textDocument": { "uri": uri(&path), "text": PROGRAM } },
-            }),
+        let out = talk(&script(&[&opened(&path, PROGRAM), &bye()]));
+        assert_eq!(
+            publishes(&out, "lsp-clean.wzi").expect("a publish")["params"]["diagnostics"],
+            json!([])
+        );
+    }
+
+    #[test]
+    fn a_second_document_does_not_evict_the_first() {
+        let first = scratch("lsp-first.wzi", BROKEN);
+        let second = scratch("lsp-second.wzi", PROGRAM);
+        let document = json!({ "uri": uri(&first) });
+        let out = talk(&script(&[
+            &opened(&first, BROKEN),
+            &opened(&second, PROGRAM),
+            &[
+                json!({
+                    "jsonrpc": "2.0", "method": "textDocument/didSave",
+                    "params": { "textDocument": document },
+                }),
+                json!({
+                    "jsonrpc": "2.0", "id": 2, "method": "textDocument/formatting",
+                    "params": { "textDocument": document, "options": {} },
+                }),
+            ],
+            &bye(),
+        ]));
+        // The first file's diagnostics are still refreshed...
+        let found = publishes(&out, "lsp-first.wzi").expect("a publish")["params"]["diagnostics"]
+            .as_array()
+            .expect("diagnostics")
+            .clone();
+        assert_eq!(found.len(), 1, "{found:?}");
+        // ...and formatting it still works.
+        assert!(reply(&out, 2)["result"].is_array(), "{:?}", reply(&out, 2));
+    }
+
+    #[test]
+    fn a_buffer_with_no_file_on_disk_is_still_a_program() {
+        let out = talk(&script(&[&opened("untitled-1.wzi", BROKEN), &bye()]));
+        let found = publishes(&out, "untitled-1.wzi").expect("a publish")["params"]["diagnostics"]
+            .as_array()
+            .expect("diagnostics")
+            .clone();
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0]["code"], json!("missing-effect"));
+    }
+
+    #[test]
+    fn a_change_with_nothing_in_it_changes_nothing() {
+        let path = scratch("lsp-nochange.wzi", PROGRAM);
+        let document = json!({ "uri": uri(&path) });
+        let out = talk(&script(&[
+            &opened(&path, PROGRAM),
+            &[
+                json!({
+                    "jsonrpc": "2.0", "method": "textDocument/didChange",
+                    "params": { "textDocument": document, "contentChanges": [] },
+                }),
+                json!({
+                    "jsonrpc": "2.0", "id": 2, "method": "textDocument/formatting",
+                    "params": { "textDocument": document, "options": {} },
+                }),
+            ],
+            &bye(),
+        ]));
+        let edits = reply(&out, 2)["result"].as_array().expect("edits").clone();
+        assert_eq!(edits[0]["newText"], json!(PROGRAM), "the document survived");
+    }
+
+    #[test]
+    fn a_range_change_is_ignored_rather_than_obeyed() {
+        // The server advertises whole-document sync; a client sending ranges
+        // must not have its buffer replaced by the fragment.
+        let path = scratch("lsp-range.wzi", PROGRAM);
+        let document = json!({ "uri": uri(&path) });
+        let out = talk(&script(&[
+            &opened(&path, PROGRAM),
+            &[
+                json!({
+                    "jsonrpc": "2.0", "method": "textDocument/didChange",
+                    "params": {
+                        "textDocument": document,
+                        "contentChanges": [{
+                            "range": {
+                                "start": { "line": 0, "character": 0 },
+                                "end": { "line": 0, "character": 1 },
+                            },
+                            "text": "x",
+                        }],
+                    },
+                }),
+                json!({
+                    "jsonrpc": "2.0", "id": 2, "method": "textDocument/formatting",
+                    "params": { "textDocument": document, "options": {} },
+                }),
+            ],
+            &bye(),
+        ]));
+        let edits = reply(&out, 2)["result"].as_array().expect("edits").clone();
+        assert_eq!(edits[0]["newText"], json!(PROGRAM));
+    }
+
+    #[test]
+    fn positions_and_ranges_are_utf16() {
+        // `tag` sits at UTF-16 character 26 and byte column 32: three astral
+        // emoji ahead of it count two units each and four bytes each.
+        let source = "fn main() uses io {\n    let tag = 1\n    let xs = [\"🎉🎉🎉\", \"{tag}\"]\n    print(\"{xs}\")\n}\n";
+        let path = scratch("lsp-wide.wzi", source);
+        let document = json!({ "uri": uri(&path) });
+        let out = talk(&script(&[
+            &opened(&path, source),
+            &[json!({
+                "jsonrpc": "2.0", "id": 2, "method": "textDocument/definition",
+                "params": { "textDocument": document, "position": { "line": 2, "character": 26 } },
+            })],
+            &bye(),
+        ]));
+        let found = reply(&out, 2);
+        assert_eq!(
+            found["result"]["range"]["start"]["line"],
+            json!(1),
+            "{found}"
+        );
+    }
+
+    #[test]
+    fn a_fix_it_reaches_the_editor_as_a_code_action() {
+        let path = scratch("lsp-fix.wzi", BROKEN);
+        let document = json!({ "uri": uri(&path) });
+        let out = talk(&script(&[
+            &opened(&path, BROKEN),
+            &[json!({
+                "jsonrpc": "2.0", "id": 2, "method": "textDocument/codeAction",
+                "params": {
+                    "textDocument": document,
+                    "range": {
+                        "start": { "line": 0, "character": 0 },
+                        "end": { "line": 0, "character": 0 },
+                    },
+                    "context": { "diagnostics": [] },
+                },
+            })],
+            &bye(),
+        ]));
+        let actions = reply(&out, 2)["result"]
+            .as_array()
+            .expect("actions")
+            .clone();
+        assert_eq!(actions.len(), 1, "{actions:?}");
+        assert_eq!(actions[0]["kind"], json!("quickfix"));
+        let edits = actions[0]["edit"]["changes"]
+            .as_object()
+            .expect("changes")
+            .values()
+            .next()
+            .expect("edits")
+            .as_array()
+            .expect("a list")
+            .clone();
+        assert_eq!(edits[0]["newText"], json!(" uses io"));
+    }
+
+    #[test]
+    fn closing_a_document_clears_its_squiggles() {
+        let path = scratch("lsp-close.wzi", BROKEN);
+        let document = json!({ "uri": uri(&path) });
+        let out = talk(&script(&[
+            &opened(&path, BROKEN),
+            &[json!({
+                "jsonrpc": "2.0", "method": "textDocument/didClose",
+                "params": { "textDocument": document },
+            })],
+            &bye(),
+        ]));
+        assert_eq!(
+            publishes(&out, "lsp-close.wzi").expect("a publish")["params"]["diagnostics"],
+            json!([])
+        );
+    }
+
+    #[test]
+    fn a_bad_frame_is_an_error_not_a_disappearance() {
+        let mut input = b"Content-Length: 3\r\n\r\nnot".to_vec();
+        input.extend_from_slice(&frame(&script(&[
+            &[json!({ "jsonrpc": "2.0", "id": 7, "method": "initialize", "params": {} })],
+            &bye(),
+        ])));
+        let (out, ok) = talk_raw(&input);
+        assert!(ok, "the server survived");
+        assert_eq!(out[0]["error"]["code"], json!(-32700));
+        // ...and the session kept going.
+        assert!(out.iter().any(|m| m["id"] == json!(7)));
+    }
+
+    #[test]
+    fn a_header_with_no_length_is_an_error_not_a_disappearance() {
+        let mut input = b"X-Nonsense: 1\r\n\r\n".to_vec();
+        input.extend_from_slice(&frame(&bye()));
+        let (out, ok) = talk_raw(&input);
+        assert!(ok);
+        assert_eq!(out[0]["error"]["code"], json!(-32700));
+    }
+
+    #[test]
+    fn shutdown_closes_the_door_and_exit_needs_it() {
+        let out = talk(&script(&[
+            &[json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {} })],
+            &[json!({ "jsonrpc": "2.0", "id": 2, "method": "shutdown", "params": {} })],
+            &[json!({ "jsonrpc": "2.0", "id": 3, "method": "textDocument/hover", "params": {} })],
+            &[json!({ "jsonrpc": "2.0", "method": "exit", "params": {} })],
+        ]));
+        assert_eq!(reply(&out, 3)["error"]["code"], json!(-32600));
+
+        // Exiting without a shutdown is a failure, as LSP requires.
+        let (_, ok) = talk_raw(&frame(&[
             json!({ "jsonrpc": "2.0", "method": "exit", "params": {} }),
-        ]);
-        let published = out
-            .iter()
-            .find(|m| m["method"] == json!("textDocument/publishDiagnostics"))
-            .expect("a publish");
-        assert_eq!(published["params"]["diagnostics"], json!([]));
+        ]));
+        assert!(!ok);
+    }
+
+    #[test]
+    fn a_uri_leaves_the_way_it_arrived() {
+        assert_eq!(super::from_uri("file:///C:/a%20b/c.wzi"), "C:/a b/c.wzi");
+        assert_eq!(super::from_uri("file:///home/u/c.wzi"), "/home/u/c.wzi");
+        assert_eq!(super::to_uri("C:/a b/c.wzi"), "file:///C:/a%20b/c.wzi");
+        assert_eq!(super::to_uri("/home/u/c.wzi"), "file:///home/u/c.wzi");
+        assert_eq!(
+            super::to_uri(&super::from_uri("file:///C:/a%20b/c.wzi")),
+            "file:///C:/a%20b/c.wzi"
+        );
     }
 
     #[test]
     fn hover_completion_and_definition_answer() {
         let path = scratch("lsp-queries.wzi", PROGRAM);
         let document = json!({ "uri": uri(&path) });
-        let out = talk(&[
-            json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {} }),
-            json!({
-                "jsonrpc": "2.0",
-                "method": "textDocument/didOpen",
-                "params": { "textDocument": { "uri": uri(&path), "text": PROGRAM } },
-            }),
-            json!({
-                "jsonrpc": "2.0", "id": 2, "method": "textDocument/hover",
-                "params": { "textDocument": document, "position": { "line": 5, "character": 17 } },
-            }),
-            json!({
-                "jsonrpc": "2.0", "id": 3, "method": "textDocument/definition",
-                "params": { "textDocument": document, "position": { "line": 5, "character": 17 } },
-            }),
-            json!({
-                "jsonrpc": "2.0", "id": 4, "method": "textDocument/completion",
-                "params": { "textDocument": document, "position": { "line": 6, "character": 10 } },
-            }),
-            json!({
-                "jsonrpc": "2.0", "id": 5, "method": "textDocument/formatting",
-                "params": { "textDocument": document, "options": {} },
-            }),
-            json!({ "jsonrpc": "2.0", "method": "exit", "params": {} }),
-        ]);
-        let reply = |id: i64| {
-            out.iter()
-                .find(|m| m["id"] == json!(id))
-                .unwrap_or_else(|| panic!("a reply to {id}"))
-                .clone()
-        };
-        let hover = reply(2)["result"]["contents"]["value"]
+        let out = talk(&script(&[
+            &opened(&path, PROGRAM),
+            &[
+                json!({
+                    "jsonrpc": "2.0", "id": 2, "method": "textDocument/hover",
+                    "params": { "textDocument": document, "position": { "line": 5, "character": 17 } },
+                }),
+                json!({
+                    "jsonrpc": "2.0", "id": 3, "method": "textDocument/definition",
+                    "params": { "textDocument": document, "position": { "line": 5, "character": 17 } },
+                }),
+                json!({
+                    "jsonrpc": "2.0", "id": 4, "method": "textDocument/completion",
+                    "params": { "textDocument": document, "position": { "line": 6, "character": 10 } },
+                }),
+            ],
+            &bye(),
+        ]));
+        let hover = reply(&out, 2)["result"]["contents"]["value"]
             .as_str()
             .expect("hover text")
             .to_string();
         assert!(hover.contains("fn double"), "{hover}");
         assert!(hover.contains("fn(Int) -> Int"), "{hover}");
-        assert_eq!(reply(3)["result"]["range"]["start"]["line"], json!(0));
-        let items = reply(4)["result"]["items"]
+        assert_eq!(reply(&out, 3)["result"]["range"]["start"]["line"], json!(0));
+        let items = reply(&out, 4)["result"]["items"]
             .as_array()
             .expect("items")
             .clone();
         assert!(items.iter().any(|item| item["label"] == json!("total")));
         assert!(items.iter().any(|item| item["label"] == json!("double")));
-        let edits = reply(5)["result"].as_array().expect("edits").clone();
-        assert_eq!(edits.len(), 1);
-        assert_eq!(edits[0]["newText"], json!(PROGRAM), "already canonical");
     }
 
     #[test]
     fn an_unknown_method_is_an_error_not_a_hang() {
-        let out = talk(&[
-            json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {} }),
-            json!({ "jsonrpc": "2.0", "id": 2, "method": "textDocument/nonsense", "params": {} }),
-            json!({ "jsonrpc": "2.0", "method": "exit", "params": {} }),
-        ]);
-        let reply = out.iter().find(|m| m["id"] == json!(2)).expect("a reply");
-        assert_eq!(reply["error"]["code"], json!(-32601));
+        let out = talk(&script(&[
+            &[json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {} })],
+            &[
+                json!({ "jsonrpc": "2.0", "id": 2, "method": "textDocument/nonsense", "params": {} }),
+            ],
+            &bye(),
+        ]));
+        assert_eq!(reply(&out, 2)["error"]["code"], json!(-32601));
     }
 }

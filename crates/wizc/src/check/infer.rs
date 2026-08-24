@@ -193,6 +193,13 @@ struct Checker<'a> {
     scope_spans: Vec<Span>,
     /// Every `???` and the type it has to have.
     holes_found: Vec<(ExprId, Ty)>,
+    /// Where the binding being declared becomes nameable, when that is later
+    /// than its own name.
+    visible_from: Option<u32>,
+    /// How many bindings the module already had, so this body resolves only
+    /// its own — a later body's substitution says nothing about an earlier
+    /// body's type variables.
+    bindings_start: usize,
     holes: Vec<HoleCheck>,
     stmt_results: Vec<(Span, Ty)>,
     map_keys: Vec<(Span, Ty)>,
@@ -213,6 +220,7 @@ impl<'a> Checker<'a> {
         generic_names: Vec<String>,
         param_bounds: Vec<BTreeSet<Trait>>,
     ) -> Self {
+        let bindings_start = tables.bindings.len();
         Checker {
             world,
             module_id,
@@ -230,6 +238,8 @@ impl<'a> Checker<'a> {
             pat_tys: Vec::new(),
             scope_spans: Vec::new(),
             holes_found: Vec::new(),
+            visible_from: None,
+            bindings_start,
             holes: Vec::new(),
             stmt_results: Vec::new(),
             map_keys: Vec::new(),
@@ -365,6 +375,7 @@ impl<'a> Checker<'a> {
             name: name.to_string(),
             ty: ty.clone(),
             decl: span,
+            visible_from: self.visible_from.unwrap_or(span.start),
             over,
             assignable,
             is_param,
@@ -2626,7 +2637,12 @@ impl<'a> Checker<'a> {
                 let annotation = ty.map(|t| self.lower_type(t));
                 let value_ty = self.infer_expr(*value, annotation.as_ref());
                 let bind_ty = annotation.unwrap_or(value_ty.clone());
+                // A name comes into scope after the statement that makes it, not
+                // before: `let y = y` is an unknown name, and a query has to
+                // agree with the checker about that.
+                self.visible_from = Some(stmt.span.end);
                 self.bind_let_pattern(*target, &bind_ty, *mutable);
+                self.visible_from = None;
                 matches!(self.u.shallow(&value_ty), Ty::Never)
             }
             ast::StmtKind::Assign { target, op, value } => {
@@ -3296,6 +3312,10 @@ impl<'a> Checker<'a> {
                 let span = self.ast.expr(expr).span;
                 self.resource_nesting(&ty, span);
             }
+        }
+        for index in self.bindings_start..self.tables.bindings.len() {
+            let ty = self.u.resolve(&self.tables.bindings[index].ty);
+            self.tables.bindings[index].ty = ty;
         }
         for (pat, ty) in std::mem::take(&mut self.pat_tys) {
             let ty = self.u.resolve(&ty);

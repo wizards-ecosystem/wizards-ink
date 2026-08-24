@@ -49,7 +49,9 @@ fuzzing.
 ## Design rules for all tooling
 
 1. Every command's output has a `--json` twin (the human text is a rendering of it), and
-   diagnostics additionally emit `--format=sarif` for CI/code-scanning interop.
+   diagnostics additionally emit `--format sarif` for CI/code-scanning interop. The twin is
+   the *query's* answer rather than a second rendering of it — a parallel implementation
+   drifts, and this one did before it was deleted.
 2. Anything the compiler knows, a tool can query — no private knowledge. The CLI, the
    JSON-RPC service, the LSP server, and the MCP server are four thin frontends over the
    same query database ([compiler-architecture.md](compiler-architecture.md)). They share

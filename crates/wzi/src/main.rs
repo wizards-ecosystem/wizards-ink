@@ -71,6 +71,8 @@ enum Command {
         file: Option<PathBuf>,
         #[arg(long)]
         tree_walk: bool,
+        #[arg(long)]
+        json: bool,
     },
     /// Scaffold a new Wizzy project
     New { name: String },
@@ -81,6 +83,8 @@ enum Command {
         /// Report what would change instead of rewriting
         #[arg(long)]
         check: bool,
+        #[arg(long)]
+        json: bool,
     },
     /// Show the effect tree of a program: what every function can do
     Effects {
@@ -122,6 +126,8 @@ enum Command {
         /// List every code that has a long-form explanation
         #[arg(long)]
         list: bool,
+        #[arg(long)]
+        json: bool,
     },
     /// An interactive session on the bytecode VM
     Repl,
@@ -148,7 +154,14 @@ fn main() -> ExitCode {
     // interpreter's generous stack rather than the default one.
     on_big_stack(move || match Cli::parse().command {
         Command::Check { file, json, format } => {
-            check(&file, if json { Format::Json } else { format })
+            // `--json` is the older spelling of `--format json`; an explicit
+            // `--format` is what the caller actually asked for.
+            let format = if json && format == Format::Human {
+                Format::Json
+            } else {
+                format
+            };
+            check(&file, format)
         }
         Command::Run {
             file,
@@ -158,10 +171,14 @@ fn main() -> ExitCode {
             args,
         } => run(&file, args, tree_walk, &allow, deny_all),
         Command::Capabilities { file, json } => capabilities(file.as_deref(), json),
-        Command::Test { file, tree_walk } => test(file.as_deref(), tree_walk),
+        Command::Test {
+            file,
+            tree_walk,
+            json,
+        } => test(file.as_deref(), tree_walk, json),
         Command::New { name } => new_project(&name),
         Command::Fmt { paths, check, json } => fmt(&paths, check, json),
-        Command::Fix { file, check } => fix(file.as_deref(), check),
+        Command::Fix { file, check, json } => fix(file.as_deref(), check, json),
         Command::Effects { file, json } => effects(file.as_deref(), json),
         Command::Doc { file, out, private } => doc(file.as_deref(), out.as_deref(), private),
         Command::Merge {
@@ -170,7 +187,7 @@ fn main() -> ExitCode {
             theirs,
             out,
         } => merge(&base, &ours, &theirs, out.as_deref()),
-        Command::Explain { code, list } => explain(code.as_deref(), list),
+        Command::Explain { code, list, json } => explain(code.as_deref(), list, json),
         Command::Repl => stdio(wizc::repl::run),
         Command::Serve => stdio(serve::run),
         Command::Lsp => stdio(lsp::run),
@@ -274,14 +291,42 @@ fn merge(base: &Path, ours: &Path, theirs: &Path, out: Option<&Path>) -> ExitCod
     }
 }
 
-fn explain(code: Option<&str>, list: bool) -> ExitCode {
-    if list || code.is_none() {
-        for code in wizc::explain::explained() {
-            println!("{code}");
+fn explain(code: Option<&str>, list: bool, json: bool) -> ExitCode {
+    if list {
+        let codes = wizc::explain::explained();
+        if json {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&codes).expect("codes serialize")
+            );
+        } else {
+            for code in codes {
+                println!("{code}");
+            }
         }
         return ExitCode::SUCCESS;
     }
-    let code = code.expect("a code");
+    let Some(code) = code else {
+        eprintln!(
+            "error: which code? — `wzi explain --list` shows the ones with a long-form answer"
+        );
+        return ExitCode::FAILURE;
+    };
+    if json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({
+                "code": code,
+                "explanation": wizc::explain::explain(code),
+            }))
+            .expect("explanation serializes")
+        );
+        return if wizc::explain::explain(code).is_some() {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::FAILURE
+        };
+    }
     match wizc::explain::explain(code) {
         Some(text) => {
             println!("{code}\n\n{text}");
@@ -317,6 +362,14 @@ fn on_big_stack(f: impl FnOnce() -> ExitCode + Send + 'static) -> ExitCode {
 struct Analyzed {
     modules: Vec<ModuleData>,
     checked: Checked,
+}
+
+impl Analyzed {
+    /// The same shape `Session::diagnostics()` returns, so the CLI's JSON and
+    /// the query's are one answer rather than two.
+    fn session_diagnostics(&self) -> Vec<wizc::api::FileDiagnostic> {
+        wizc::api::diagnostics_of(&self.modules, &self.checked)
+    }
 }
 
 fn analyze(entry: &Path) -> Result<Analyzed, String> {
@@ -386,14 +439,9 @@ fn report(analyzed: &Analyzed, json: bool) -> bool {
         }
     }
     if json {
-        let payload: Vec<serde_json::Value> = all
-            .iter()
-            .map(|(path, _, d)| {
-                let mut value = serde_json::to_value(d).expect("diagnostics serialize");
-                value["file"] = serde_json::Value::String(path.clone());
-                value
-            })
-            .collect();
+        // The JSON twin is the query's own answer, not a second rendering of
+        // it: one of those can drift, and this one did.
+        let payload = analyzed.session_diagnostics();
         println!(
             "{}",
             serde_json::to_string_pretty(&payload).expect("diagnostics serialize")
@@ -430,10 +478,20 @@ fn check(file: &Path, format: Format) -> ExitCode {
             }
         };
         let found = session.diagnostics();
-        let clean = found.is_empty();
+        let clean = found
+            .iter()
+            .all(|entry| entry.diagnostic.severity != wizc::diagnostics::Severity::Error);
+        // A fix carries the edit it would make, and the edit is measured in
+        // the file it applies to.
+        let sources: Vec<(String, String)> = session
+            .modules
+            .iter()
+            .map(|m| (m.path.clone(), m.source.clone()))
+            .collect();
         println!(
             "{}",
-            serde_json::to_string_pretty(&wizc::api::sarif(&found)).expect("sarif serializes")
+            serde_json::to_string_pretty(&wizc::api::sarif(&found, &sources))
+                .expect("sarif serializes")
         );
         return if clean {
             ExitCode::SUCCESS
@@ -546,7 +604,7 @@ fn run(
     }
 }
 
-fn test(file: Option<&Path>, tree_walk: bool) -> ExitCode {
+fn test(file: Option<&Path>, tree_walk: bool, json: bool) -> ExitCode {
     let (modules, entry) = match file {
         Some(file) => match project::load_program(file) {
             Ok(modules) => (modules, 0),
@@ -572,12 +630,33 @@ fn test(file: Option<&Path>, tree_walk: bool) -> ExitCode {
     let units = units(&analyzed.modules);
     let mut stdout = std::io::stdout();
     let total = analyzed.checked.world.tests.len();
-    println!("running {total} test{}", if total == 1 { "" } else { "s" });
+    if !json {
+        println!("running {total} test{}", if total == 1 { "" } else { "s" });
+    }
     let outcome = if tree_walk {
         interp::run_tests(&analyzed.checked, &units, &mut stdout)
     } else {
         wizc::vm::run_tests(&analyzed.checked, &units, &mut stdout)
     };
+    if json {
+        let payload: Vec<serde_json::Value> = outcome
+            .passed
+            .iter()
+            .map(|name| serde_json::json!({ "test": name, "passed": true }))
+            .chain(outcome.failed.iter().map(|(name, report)| {
+                serde_json::json!({ "test": name, "passed": false, "report": report })
+            }))
+            .collect();
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&payload).expect("results serialize")
+        );
+        return if outcome.failed.is_empty() {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::FAILURE
+        };
+    }
     for name in &outcome.passed {
         println!("test {name} ... ok");
     }
@@ -602,7 +681,7 @@ fn test(file: Option<&Path>, tree_walk: bool) -> ExitCode {
 
 /// Applies every `MachineApplicable` fix-it, then re-formats what changed.
 /// Anything less certain is left for a human — that is what applicability is for.
-fn fix(file: Option<&Path>, check_only: bool) -> ExitCode {
+fn fix(file: Option<&Path>, check_only: bool, json: bool) -> ExitCode {
     let mut changed: Vec<String> = Vec::new();
     // Fixing one file can uncover a diagnostic another fix was masking, so this
     // runs to a fixpoint rather than once.
@@ -652,6 +731,21 @@ fn fix(file: Option<&Path>, check_only: bool) -> ExitCode {
         }
     }
 
+    if json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({
+                "fixed": changed,
+                "applied": !check_only,
+            }))
+            .expect("fixes serialize")
+        );
+        return if check_only && !changed.is_empty() {
+            ExitCode::FAILURE
+        } else {
+            ExitCode::SUCCESS
+        };
+    }
     for path in &changed {
         println!("{path}");
     }
@@ -700,80 +794,58 @@ fn apply_edits(source: &str, edits: &[wizc::diagnostics::TextEdit]) -> Option<St
 /// The effect tree: what each function can do, straight from the analysis the
 /// compiler already ran. Tools never re-derive what the compiler knows.
 fn effects(file: Option<&Path>, json: bool) -> ExitCode {
-    let (modules, entry) = match load(file) {
-        Ok(loaded) => loaded,
+    let session = match file {
+        Some(file) => Session::open(file),
+        None => Session::open_project(Path::new(".")),
+    };
+    let session = match session {
+        Ok(session) => session,
         Err(message) => {
             eprintln!("error: {message}");
             return ExitCode::FAILURE;
         }
     };
-    let checked = project::check_modules(&modules, entry);
-    let analyzed = Analyzed { modules, checked };
     // Diagnostics are printed, but the tree still goes out: `missing-effect` is
     // exactly when someone wants to see what the compiler thinks a function does.
-    let clean = report(&analyzed, false);
-    let world = &analyzed.checked.world;
-
-    let mut rows: Vec<serde_json::Value> = Vec::new();
-    for (index, info) in world.fns.iter().enumerate() {
-        let found = &analyzed.checked.effects.fns[index];
-        let set = world.effects.canonical(&found.ground);
-        let paths: Vec<&str> = {
-            let mut paths: Vec<&str> = set.iter().map(|id| world.effects.path(id)).collect();
-            paths.sort_unstable();
-            paths
-        };
-        let forwards: Vec<String> = found
-            .params
-            .iter()
-            .filter_map(|p| info.params.get(*p as usize).map(|s| s.name.clone()))
-            .collect();
-        rows.push(serde_json::json!({
-            "module": world.module(info.module).name,
-            "function": info.name,
-            "pub": info.is_pub,
-            "effects": paths,
-            "forwards": forwards,
-        }));
+    let found = session.diagnostics();
+    for entry in &found {
+        let source = session.source(&entry.file).unwrap_or_default();
+        println!(
+            "{}\n",
+            wizc::diagnostics::render(&entry.diagnostic, &entry.file, source)
+        );
     }
-    rows.sort_by(|a, b| {
-        (a["module"].as_str(), a["function"].as_str())
-            .cmp(&(b["module"].as_str(), b["function"].as_str()))
-    });
+    let clean = found
+        .iter()
+        .all(|entry| entry.diagnostic.severity != wizc::diagnostics::Severity::Error);
 
+    let rows = session.effects();
     if json {
         println!(
             "{}",
             serde_json::to_string_pretty(&rows).expect("effects serialize")
         );
-        return ExitCode::SUCCESS;
+        return if clean {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::FAILURE
+        };
     }
-
     let mut current = String::new();
     for row in &rows {
-        let module = row["module"].as_str().unwrap_or_default();
-        if module != current {
-            println!("{module}");
-            current = module.to_string();
+        if row.module != current {
+            current = row.module.clone();
+            println!("{current}");
         }
-        let name = row["function"].as_str().unwrap_or_default();
-        let list: Vec<&str> = row["effects"]
-            .as_array()
-            .map(|a| a.iter().filter_map(|v| v.as_str()).collect())
-            .unwrap_or_default();
-        let forwards: Vec<&str> = row["forwards"]
-            .as_array()
-            .map(|a| a.iter().filter_map(|v| v.as_str()).collect())
-            .unwrap_or_default();
-        let mut shown = if list.is_empty() {
+        let mut shown = if row.effects.is_empty() {
             "pure".to_string()
         } else {
-            list.join(", ")
+            row.effects.join(", ")
         };
-        if !forwards.is_empty() {
-            shown.push_str(&format!(" + whatever {} does", forwards.join(", ")));
+        if !row.forwards.is_empty() {
+            shown.push_str(&format!(" + whatever {} does", row.forwards.join(", ")));
         }
-        println!("  {name} — {shown}");
+        println!("  {} — {shown}", row.function);
     }
     if rows.is_empty() {
         println!("no functions");
@@ -932,4 +1004,18 @@ fn new_project(name: &str) -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// The byte span a location or diagnostic carries, whatever shape it came in.
+fn span_of(value: &serde_json::Value) -> wizc::span::Span {
+    let start = value
+        .pointer("/span/start")
+        .and_then(serde_json::Value::as_u64)
+        .unwrap_or(0) as u32;
+    let end = value
+        .pointer("/span/end")
+        .and_then(serde_json::Value::as_u64)
+        .map(|end| end as u32)
+        .unwrap_or(start);
+    wizc::span::Span::new(start, end)
 }

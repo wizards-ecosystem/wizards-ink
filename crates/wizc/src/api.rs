@@ -52,7 +52,7 @@ pub struct FileDiagnostic {
     pub diagnostic: Diagnostic,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum SymbolKind {
     Binding,
@@ -173,29 +173,7 @@ impl Session {
     /// parse gets no type errors, because they would be about a tree nobody
     /// wrote.
     pub fn diagnostics(&self) -> Vec<FileDiagnostic> {
-        let mut all = Vec::new();
-        for (index, module) in self.modules.iter().enumerate() {
-            let mut found = module.syntax_diagnostics();
-            if found.is_empty() {
-                found.extend(
-                    self.checked.module_tables[index]
-                        .diagnostics
-                        .iter()
-                        .cloned(),
-                );
-                found.sort_by_key(|d| (d.span.start, d.span.end));
-            }
-            let lines = LineIndex::new(&module.source);
-            for diagnostic in found {
-                all.push(FileDiagnostic {
-                    file: module.path.clone(),
-                    start: at(&lines, diagnostic.span.start),
-                    end: at(&lines, diagnostic.span.end),
-                    diagnostic,
-                });
-            }
-        }
-        all
+        diagnostics_of(&self.modules, &self.checked)
     }
 
     // ---- positions ----
@@ -205,6 +183,32 @@ impl Session {
         let lines = LineIndex::new(source);
         let offset = lines.offset(line_index::LineCol { line, col: column })?;
         Some(u32::from(offset))
+    }
+
+    /// An editor's column, in the UTF-16 code units LSP counts, turned into
+    /// the byte offset everything here uses.
+    pub fn offset_of_utf16(&self, file: &str, line: u32, column: u32) -> Option<u32> {
+        let source = self.source(file)?;
+        let lines = LineIndex::new(source);
+        let narrow = lines.to_utf8(
+            line_index::WideEncoding::Utf16,
+            line_index::WideLineCol { line, col: column },
+        )?;
+        lines.offset(narrow).map(u32::from)
+    }
+
+    /// The reverse: a byte offset as an editor would point at it.
+    pub fn at_utf16(&self, file: &str, offset: u32) -> Option<At> {
+        let source = self.source(file)?;
+        let lines = LineIndex::new(source);
+        let wide = lines.to_wide(
+            line_index::WideEncoding::Utf16,
+            lines.line_col(TextSize::new(offset)),
+        )?;
+        Some(At {
+            line: wide.line,
+            column: wide.col,
+        })
     }
 
     fn locate(&self, index: usize, span: Span) -> Location {
@@ -281,6 +285,26 @@ impl Session {
         Some(tables.call_res.get(&call)?.target)
     }
 
+    /// Every expression covering an offset, narrowest first. A direct call's
+    /// callee has no type of its own, so the answer for a position is the
+    /// nearest enclosing expression that does — not silence.
+    fn widening(&self, index: usize, offset: u32) -> impl Iterator<Item = ExprId> + '_ {
+        let module = &self.modules[index].lowered.module;
+        let mut found: Vec<(ExprId, u32)> = module
+            .exprs
+            .iter()
+            .enumerate()
+            .filter(|(_, expr)| {
+                expr.span.start <= offset
+                    && offset <= expr.span.end
+                    && expr.span.end > expr.span.start
+            })
+            .map(|(i, expr)| (ast::ExprId(i as u32), expr.span.end - expr.span.start))
+            .collect();
+        found.sort_by_key(|(_, width)| *width);
+        found.into_iter().map(|(id, _)| id)
+    }
+
     /// The function whose body covers an offset.
     fn fn_at(&self, index: usize, offset: u32) -> Option<FnId> {
         let module_id = module_id(index);
@@ -307,6 +331,14 @@ impl Session {
     /// an agent asks before writing the next token.
     pub fn type_at(&self, file: &str, offset: u32) -> Option<String> {
         let index = self.index_of(file)?;
+        // A direct call's callee is resolved on the call, not as a name, so
+        // ask the call — otherwise the answer widens past it to the call's own
+        // result type, which is about a different thing.
+        if let Some(target) = self.callee_at(index, offset)
+            && let Some(ty) = self.target_type(target)
+        {
+            return Some(self.show(&ty));
+        }
         let tables = &self.checked.module_tables[index];
         let module = &self.modules[index].lowered.module;
         let from_pat = self.pat_at(index, offset).and_then(|pat| {
@@ -315,7 +347,10 @@ impl Session {
                 .get(&pat)
                 .map(|ty| (module.pat(pat).span, ty))
         });
-        let from_expr = self.expr_at(index, offset).and_then(|expr| {
+        // Widen rather than give up: a direct call's callee has no type of its
+        // own, and answering nothing there would be a hole in the API that
+        // `hover` does not have.
+        let from_expr = self.widening(index, offset).find_map(|expr| {
             tables
                 .expr_tys
                 .get(&expr)
@@ -347,14 +382,33 @@ impl Session {
 
     /// What a function written here is allowed to do: the enclosing function's
     /// `uses` clause, which the checker holds it to exactly.
-    pub fn allowed_effects(&self, file: &str, offset: u32) -> Vec<String> {
-        let Some(index) = self.index_of(file) else {
-            return Vec::new();
-        };
-        let Some(id) = self.fn_at(index, offset) else {
-            return Vec::new();
-        };
-        self.render_effects(&self.checked.world.fn_info(id).declared_effects)
+    pub fn allowed_effects(&self, file: &str, offset: u32) -> Option<Vec<String>> {
+        let index = self.index_of(file)?;
+        if let Some(id) = self.fn_at(index, offset) {
+            return Some(self.render_effects(&self.checked.world.fn_info(id).declared_effects));
+        }
+        // A `test` block has no clause to hold it to, so anything the program
+        // declares is fair game inside one.
+        let module_id = module_id(index);
+        let module = &self.modules[index].lowered.module;
+        let in_test = self.checked.world.tests.iter().any(|info| {
+            info.module == module_id && {
+                let span = module.expr(info.body).span;
+                span.start <= offset && offset <= span.end
+            }
+        });
+        in_test.then(|| {
+            let mut all: Vec<String> = self
+                .checked
+                .world
+                .effects
+                .all()
+                .filter(|id| self.checked.world.effects.is_declared(*id))
+                .map(|id| self.checked.world.effects.path(id).to_string())
+                .collect();
+            all.sort();
+            all
+        })
     }
 
     /// Everything nameable at a position: the bindings whose scope covers it,
@@ -365,15 +419,22 @@ impl Session {
         };
         let module_id = module_id(index);
         let tables = &self.checked.module_tables[index];
+        // Innermost first, so a name that shadows another wins the dedup below
+        // and reports the type the checker would give it here.
+        let mut visible: Vec<&crate::check::Binding> = tables
+            .bindings
+            .iter()
+            .filter(|binding| {
+                binding.name != "_"
+                    && binding.over.start <= offset
+                    && offset <= binding.over.end
+                    && binding.visible_from <= offset
+            })
+            .collect();
+        visible.sort_by_key(|binding| binding.over.end - binding.over.start);
+
         let mut out = Vec::new();
-        for binding in &tables.bindings {
-            if binding.name == "_"
-                || binding.over.start > offset
-                || binding.over.end < offset
-                || binding.decl.start > offset
-            {
-                continue;
-            }
+        for binding in visible {
             out.push(Symbol {
                 name: binding.name.clone(),
                 kind: if binding.is_param {
@@ -394,7 +455,22 @@ impl Session {
         for (name, def) in &self.checked.world.prelude_values {
             out.push(self.value_symbol(name, def));
         }
-        for (name, id) in &info.imports {
+        // A type is nameable too: its constructor is how a struct is made, and
+        // completion that cannot offer one is missing the common case.
+        for (name, def) in &info.types {
+            out.push(self.type_symbol(name, *def));
+        }
+        for name in crate::check::world::RESERVED_TYPE_NAMES {
+            out.push(Symbol {
+                name: (*name).to_string(),
+                kind: SymbolKind::Struct,
+                ty: None,
+                assignable: false,
+                effects: Vec::new(),
+                declared_at: None,
+            });
+        }
+        for name in info.imports.keys() {
             out.push(Symbol {
                 name: name.clone(),
                 kind: SymbolKind::Module,
@@ -403,10 +479,12 @@ impl Session {
                 effects: Vec::new(),
                 declared_at: None,
             });
-            let _ = id;
         }
+        // Stable by name, keeping the first of each run — which, for bindings,
+        // is the innermost.
+        let mut seen = std::collections::HashSet::new();
+        out.retain(|symbol| seen.insert((symbol.name.clone(), symbol.kind)));
         out.sort_by(|a, b| a.name.cmp(&b.name));
-        out.dedup_by(|a, b| a.name == b.name && a.kind == b.kind);
         out
     }
 
@@ -450,6 +528,36 @@ impl Session {
         }
     }
 
+    fn type_symbol(&self, name: &str, def: crate::check::world::TypeDef) -> Symbol {
+        use crate::check::world::TypeDef;
+        let world = &self.checked.world;
+        let (kind, docs) = match def {
+            TypeDef::Struct(id) => (SymbolKind::Struct, world.struct_info(id).docs.clone()),
+            TypeDef::Enum(id) => (SymbolKind::Enum, world.enum_info(id).docs.clone()),
+        };
+        let _ = docs;
+        let declared_at = match def {
+            TypeDef::Struct(id) => {
+                let info = world.struct_info(id);
+                self.module_index(info.module)
+                    .map(|module| self.locate(module, info.span))
+            }
+            TypeDef::Enum(id) => {
+                let info = world.enum_info(id);
+                self.module_index(info.module)
+                    .map(|module| self.locate(module, info.span))
+            }
+        };
+        Symbol {
+            name: name.to_string(),
+            kind,
+            ty: None,
+            assignable: false,
+            effects: Vec::new(),
+            declared_at,
+        }
+    }
+
     /// Where the name under a position was written.
     pub fn definition(&self, file: &str, offset: u32) -> Option<Location> {
         let index = self.index_of(file)?;
@@ -478,22 +586,22 @@ impl Session {
             NameRes::Fn(id) => {
                 let info = self.checked.world.fn_info(*id);
                 let module = self.module_index(info.module)?;
-                Some(self.locate(module, info.span))
+                Some(self.locate(module, info.name_span))
             }
             NameRes::Const(id) => {
                 let info = self.checked.world.const_info(*id);
                 let module = self.module_index(info.module)?;
-                Some(self.locate(module, info.span))
+                Some(self.locate(module, info.name_span))
             }
             NameRes::StructCtor(id) => {
                 let info = self.checked.world.struct_info(*id);
                 let module = self.module_index(info.module)?;
-                Some(self.locate(module, info.span))
+                Some(self.locate(module, info.name_span))
             }
             NameRes::Variant(id, _) => {
                 let info = self.checked.world.enum_info(*id);
                 let module = self.module_index(info.module)?;
-                Some(self.locate(module, info.span))
+                Some(self.locate(module, info.name_span))
             }
             NameRes::Capture(_) | NameRes::Builtin(_) => None,
         }
@@ -501,22 +609,77 @@ impl Session {
 
     pub fn hover(&self, file: &str, offset: u32) -> Option<Hover> {
         let index = self.index_of(file)?;
-        if let Some(CallTarget::Fn(id)) = self.callee_at(index, offset) {
-            let info = self.checked.world.fn_info(id);
-            let params: Vec<Ty> = info.params.iter().map(|p| p.ty.clone()).collect();
+        match self.callee_at(index, offset) {
+            Some(CallTarget::Fn(id)) => {
+                let info = self.checked.world.fn_info(id);
+                let params: Vec<Ty> = info.params.iter().map(|p| p.ty.clone()).collect();
+                return Some(Hover {
+                    what: format!("fn {}", info.name),
+                    ty: Some(self.show(&Ty::Fn(params, Box::new(info.ret.clone())))),
+                    effects: self.render_effects(&info.declared_effects),
+                    docs: info.docs.clone(),
+                    span: self
+                        .module_index(info.module)
+                        .map(|module| self.locate(module, info.span)),
+                });
+            }
+            Some(CallTarget::StructCtor(id)) => {
+                let info = self.checked.world.struct_info(id);
+                let fields: Vec<Ty> = info.fields.iter().map(|(_, ty)| ty.clone()).collect();
+                let made = Ty::Struct(id, Vec::new());
+                return Some(Hover {
+                    what: format!("struct {}", info.name),
+                    ty: Some(self.show(&Ty::Fn(fields, Box::new(made)))),
+                    effects: Vec::new(),
+                    docs: info.docs.clone(),
+                    span: self
+                        .module_index(info.module)
+                        .map(|module| self.locate(module, info.span)),
+                });
+            }
+            Some(CallTarget::Variant(id, index)) => {
+                let info = self.checked.world.enum_info(id);
+                let (name, payload) = &info.variants[index as usize];
+                return Some(Hover {
+                    what: format!("{}.{name}", info.name),
+                    ty: Some(
+                        self.show(&Ty::Fn(payload.clone(), Box::new(Ty::Enum(id, Vec::new())))),
+                    ),
+                    effects: Vec::new(),
+                    docs: info.docs.clone(),
+                    span: self
+                        .module_index(info.module)
+                        .map(|module| self.locate(module, info.span)),
+                });
+            }
+            _ => {}
+        }
+        let tables = &self.checked.module_tables[index];
+        let module = &self.modules[index].lowered.module;
+        // A name in a `let` or a match arm is a *pattern*: hovering one is the
+        // commonest hover there is, and the enclosing block is not an answer.
+        if let Some(pat) = self.pat_at(index, offset)
+            && let Some(ty) = tables.pat_tys.get(&pat)
+            && self
+                .expr_at(index, offset)
+                .is_none_or(|expr| narrower(module.pat(pat).span, module.expr(expr).span))
+        {
             return Some(Hover {
-                what: format!("fn {}", info.name),
-                ty: Some(self.show(&Ty::Fn(params, Box::new(info.ret.clone())))),
-                effects: self.render_effects(&info.declared_effects),
-                docs: info.docs.clone(),
-                span: self
-                    .module_index(info.module)
-                    .map(|module| self.locate(module, info.span)),
+                what: "binding".to_string(),
+                ty: Some(self.show(ty)),
+                effects: Vec::new(),
+                docs: String::new(),
+                span: Some(self.locate(index, module.pat(pat).span)),
             });
         }
         let expr = self.expr_at(index, offset)?;
-        let tables = &self.checked.module_tables[index];
-        let ty = tables.expr_tys.get(&expr).map(|ty| self.show(ty));
+        // The narrowest expression is not always the one with a type: a
+        // direct call's callee has none of its own, so widen until something
+        // does rather than answering nothing.
+        let ty = self
+            .widening(index, offset)
+            .find_map(|expr| tables.expr_tys.get(&expr))
+            .map(|ty| self.show(ty));
         let (what, effects, docs) = match tables.name_res.get(&expr) {
             Some(NameRes::Fn(id)) => {
                 let info = self.checked.world.fn_info(*id);
@@ -577,7 +740,7 @@ impl Session {
     fn describe_hole(&self, index: usize, hole: &crate::check::Hole) -> HoleAt {
         let file = self.modules[index].path.clone();
         let offset = hole.span.start;
-        let allowed = self.allowed_effects(&file, offset);
+        let allowed = self.allowed_effects(&file, offset).unwrap_or_default();
         let in_scope = self.symbols(&file, offset);
         HoleAt {
             at: self.locate(index, hole.span),
@@ -717,31 +880,59 @@ impl Session {
     }
 
     /// The canonical formatting of a file, or the diagnostic that stopped it.
-    pub fn format(&self, file: &str) -> Result<String, Vec<Diagnostic>> {
-        let index = self.index_of(file).ok_or_else(|| {
-            vec![Diagnostic::error(
-                "unknown-file",
-                Span::new(0, 0),
-                format!("no file `{file}`"),
-            )]
-        })?;
-        crate::fmt::format(&self.modules[index].source)
+    pub fn format(&self, file: &str) -> Option<Result<String, Vec<Diagnostic>>> {
+        let index = self.index_of(file)?;
+        Some(crate::fmt::format(&self.modules[index].source))
+    }
+
+    /// What a call target is, as a value.
+    fn target_type(&self, target: CallTarget) -> Option<Ty> {
+        let world = &self.checked.world;
+        match target {
+            CallTarget::Fn(id) => {
+                let info = world.fn_info(id);
+                Some(Ty::Fn(
+                    info.params.iter().map(|p| p.ty.clone()).collect(),
+                    Box::new(info.ret.clone()),
+                ))
+            }
+            CallTarget::StructCtor(id) => {
+                let info = world.struct_info(id);
+                Some(Ty::Fn(
+                    info.fields.iter().map(|(_, ty)| ty.clone()).collect(),
+                    Box::new(Ty::Struct(id, Vec::new())),
+                ))
+            }
+            CallTarget::Variant(id, index) => {
+                let info = world.enum_info(id);
+                Some(Ty::Fn(
+                    info.variants[index as usize].1.clone(),
+                    Box::new(Ty::Enum(id, Vec::new())),
+                ))
+            }
+            CallTarget::Builtin(id) => {
+                let sig = world.builtin(id);
+                Some(Ty::Fn(sig.params.clone(), Box::new(sig.ret.clone())))
+            }
+            CallTarget::Value => None,
+        }
     }
 
     fn target_location(&self, target: CallTarget) -> Option<Location> {
         let world = &self.checked.world;
+        // A jump lands on the name, not on the whole declaration.
         let (module, span) = match target {
             CallTarget::Fn(id) => {
                 let info = world.fn_info(id);
-                (info.module, info.span)
+                (info.module, info.name_span)
             }
             CallTarget::StructCtor(id) => {
                 let info = world.struct_info(id);
-                (info.module, info.span)
+                (info.module, info.name_span)
             }
             CallTarget::Variant(id, _) => {
                 let info = world.enum_info(id);
-                (info.module, info.span)
+                (info.module, info.name_span)
             }
             CallTarget::Builtin(_) | CallTarget::Value => return None,
         };
@@ -774,12 +965,38 @@ fn module_id(index: usize) -> crate::check::types::ModuleId {
     crate::check::types::ModuleId((index + crate::check::world::STD_MODULES) as u32)
 }
 
+/// Every diagnostic in a checked program, syntax first: a file that does not
+/// parse gets no type errors, because they would be about a tree nobody wrote.
+///
+/// Free of `Session` so the CLI can answer with the same code rather than a
+/// second rendering that drifts.
+pub fn diagnostics_of(modules: &[ModuleData], checked: &Checked) -> Vec<FileDiagnostic> {
+    let mut all = Vec::new();
+    for (index, module) in modules.iter().enumerate() {
+        let mut found = module.syntax_diagnostics();
+        if found.is_empty() {
+            found.extend(checked.module_tables[index].diagnostics.iter().cloned());
+            found.sort_by_key(|d| (d.span.start, d.span.end));
+        }
+        let lines = LineIndex::new(&module.source);
+        for diagnostic in found {
+            all.push(FileDiagnostic {
+                file: module.path.clone(),
+                start: at(&lines, diagnostic.span.start),
+                end: at(&lines, diagnostic.span.end),
+                diagnostic,
+            });
+        }
+    }
+    all
+}
+
 /// Diagnostics as SARIF 2.1.0, for code scanning and CI interop.
 ///
 /// SARIF is an interchange format, never the internal model: this renders the
 /// same diagnostics every other frontend gets, and nothing is computed here
 /// that a `Diagnostic` did not already carry.
-pub fn sarif(found: &[FileDiagnostic]) -> serde_json::Value {
+pub fn sarif(found: &[FileDiagnostic], sources: &[(String, String)]) -> serde_json::Value {
     let mut rules: Vec<serde_json::Value> = Vec::new();
     let mut seen: BTreeSet<&str> = BTreeSet::new();
     for entry in found {
@@ -805,11 +1022,41 @@ pub fn sarif(found: &[FileDiagnostic]) -> serde_json::Value {
     let results: Vec<serde_json::Value> = found
         .iter()
         .map(|entry| {
+            let lines = LineIndex::new(source_of(sources, &entry.file));
+            // SARIF requires a fix to carry the change it would make. The
+            // edits were already in hand; sending only the description made
+            // every run invalid.
             let fixes: Vec<serde_json::Value> = entry
                 .diagnostic
                 .fixits
                 .iter()
-                .map(|fix| serde_json::json!({ "description": { "text": fix.message } }))
+                .filter(|fix| !fix.edits.is_empty())
+                .map(|fix| {
+                    let replacements: Vec<serde_json::Value> = fix
+                        .edits
+                        .iter()
+                        .map(|edit| {
+                            let start = at(&lines, edit.span.start);
+                            let end = at(&lines, edit.span.end);
+                            serde_json::json!({
+                                "deletedRegion": {
+                                    "startLine": start.line + 1,
+                                    "startColumn": start.column + 1,
+                                    "endLine": end.line + 1,
+                                    "endColumn": end.column + 1,
+                                },
+                                "insertedContent": { "text": edit.replacement },
+                            })
+                        })
+                        .collect();
+                    serde_json::json!({
+                        "description": { "text": fix.message },
+                        "artifactChanges": [{
+                            "artifactLocation": { "uri": file_uri(&entry.file) },
+                            "replacements": replacements,
+                        }],
+                    })
+                })
                 .collect();
             serde_json::json!({
                 "ruleId": entry.diagnostic.code,
@@ -821,7 +1068,7 @@ pub fn sarif(found: &[FileDiagnostic]) -> serde_json::Value {
                 "fixes": fixes,
                 "locations": [{
                     "physicalLocation": {
-                        "artifactLocation": { "uri": entry.file.replace('\\', "/") },
+                        "artifactLocation": { "uri": file_uri(&entry.file) },
                         // SARIF counts from one; everything else here counts
                         // from zero, so the conversion happens once, here.
                         "region": {
@@ -875,6 +1122,34 @@ fn matches(candidate: &Ty, expected: &Ty) -> bool {
         }
         _ => candidate == expected,
     }
+}
+
+/// SARIF wants a URI, and a Windows path is not one.
+fn file_uri(path: &str) -> String {
+    if path.starts_with("file://") {
+        return path.to_string();
+    }
+    let slashed = path.replace('\\', "/");
+    let encoded = slashed.replace(' ', "%20");
+    if encoded.starts_with('/') {
+        format!("file://{encoded}")
+    } else if encoded.len() > 1 && encoded.as_bytes()[1] == b':' {
+        format!("file:///{encoded}")
+    } else {
+        encoded
+    }
+}
+
+fn source_of<'a>(sources: &'a [(String, String)], file: &str) -> &'a str {
+    sources
+        .iter()
+        .find(|(path, _)| same_file(path, file))
+        .map(|(_, text)| text.as_str())
+        .unwrap_or_default()
+}
+
+fn narrower(a: Span, b: Span) -> bool {
+    a.end - a.start <= b.end - b.start
 }
 
 fn at(lines: &LineIndex, offset: u32) -> At {
