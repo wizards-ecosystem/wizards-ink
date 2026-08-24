@@ -1,0 +1,12 @@
+[package]
+name = "wizc"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The Wizzy compiler library — every tool is a thin client of its queries"
+
+[dependencies]
+salsa.workspace = true
+line-index.workspace = true
+serde.workspace = true
+serde_json.workspace = true

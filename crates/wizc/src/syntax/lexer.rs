@@ -1,0 +1,672 @@
+use crate::diagnostics::{Applicability, Diagnostic, TextEdit};
+use crate::span::Span;
+use crate::syntax::token::{Token, TokenKind, keyword};
+
+#[derive(Clone, PartialEq, Eq, Debug, salsa::Update)]
+pub struct Lexed {
+    pub tokens: Vec<Token>,
+    pub diagnostics: Vec<Diagnostic>,
+}
+
+// String literals nest through interpolation holes (spec 08): `"a{f("b")}c"`.
+// Each frame is one nesting level; Hole tracks bracket depth so `}` at depth 0
+// closes the hole and `:` at depth 0 starts a format spec.
+enum Frame {
+    Str,
+    Hole { nesting: u32 },
+}
+
+pub fn lex(source: &str) -> Lexed {
+    Lexer {
+        source,
+        pos: 0,
+        tokens: Vec::new(),
+        diagnostics: Vec::new(),
+        stack: Vec::new(),
+    }
+    .run()
+}
+
+struct Lexer<'s> {
+    source: &'s str,
+    pos: u32,
+    tokens: Vec<Token>,
+    diagnostics: Vec<Diagnostic>,
+    stack: Vec<Frame>,
+}
+
+impl<'s> Lexer<'s> {
+    fn run(mut self) -> Lexed {
+        loop {
+            match self.stack.last() {
+                Some(Frame::Str) => {
+                    if self.at_eof() {
+                        self.error_here("unterminated-string", "string literal is never closed");
+                        break;
+                    }
+                    self.string_piece();
+                }
+                _ => {
+                    if self.at_eof() {
+                        break;
+                    }
+                    self.normal_token();
+                }
+            }
+        }
+        self.emit_at(TokenKind::Eof, self.pos);
+        Lexed {
+            tokens: self.tokens,
+            diagnostics: self.diagnostics,
+        }
+    }
+
+    fn rest(&self) -> &'s str {
+        &self.source[self.pos as usize..]
+    }
+
+    fn at_eof(&self) -> bool {
+        self.pos as usize >= self.source.len()
+    }
+
+    fn peek(&self) -> Option<char> {
+        self.rest().chars().next()
+    }
+
+    fn peek2(&self) -> Option<char> {
+        self.rest().chars().nth(1)
+    }
+
+    fn bump(&mut self) -> Option<char> {
+        let c = self.peek()?;
+        self.pos += c.len_utf8() as u32;
+        Some(c)
+    }
+
+    fn emit(&mut self, kind: TokenKind, start: u32) {
+        self.tokens.push(Token {
+            kind,
+            span: Span::new(start, self.pos),
+        });
+    }
+
+    fn emit_at(&mut self, kind: TokenKind, at: u32) {
+        self.tokens.push(Token {
+            kind,
+            span: Span::new(at, self.pos),
+        });
+    }
+
+    fn error_span(&mut self, code: &'static str, span: Span, message: impl Into<String>) {
+        self.diagnostics
+            .push(Diagnostic::error(code, span, message));
+    }
+
+    fn error_here(&mut self, code: &'static str, message: impl Into<String>) {
+        let span = Span::new(self.pos, self.pos);
+        self.error_span(code, span, message);
+    }
+
+    fn normal_token(&mut self) {
+        let start = self.pos;
+        let c = self.bump().expect("normal_token called at eof");
+
+        match c {
+            ' ' | '\t' | '\r' => {
+                if c == '\r' && self.peek() == Some('\n') {
+                    self.bump();
+                    self.emit(TokenKind::Newline, start);
+                    return;
+                }
+                while matches!(self.peek(), Some(' ' | '\t')) {
+                    self.bump();
+                }
+                self.emit(TokenKind::Whitespace, start);
+            }
+            '\n' => self.emit(TokenKind::Newline, start),
+            '/' if self.peek() == Some('/') => self.comment(start),
+            '"' => {
+                self.emit(TokenKind::StringOpen, start);
+                self.stack.push(Frame::Str);
+            }
+            'a'..='z' | 'A'..='Z' | '_' => self.ident(start),
+            '0'..='9' => self.number(start),
+            '{' => {
+                if let Some(Frame::Hole { nesting }) = self.stack.last_mut() {
+                    *nesting += 1;
+                }
+                self.emit(TokenKind::LBrace, start);
+            }
+            '}' => match self.stack.last_mut() {
+                Some(Frame::Hole { nesting }) if *nesting == 0 => {
+                    self.stack.pop();
+                    self.emit(TokenKind::HoleClose, start);
+                }
+                Some(Frame::Hole { nesting }) => {
+                    *nesting -= 1;
+                    self.emit(TokenKind::RBrace, start);
+                }
+                _ => self.emit(TokenKind::RBrace, start),
+            },
+            '(' | '[' => {
+                if let Some(Frame::Hole { nesting }) = self.stack.last_mut() {
+                    *nesting += 1;
+                }
+                self.emit(
+                    if c == '(' {
+                        TokenKind::LParen
+                    } else {
+                        TokenKind::LBracket
+                    },
+                    start,
+                );
+            }
+            ')' | ']' => {
+                if let Some(Frame::Hole { nesting }) = self.stack.last_mut() {
+                    *nesting = nesting.saturating_sub(1);
+                }
+                self.emit(
+                    if c == ')' {
+                        TokenKind::RParen
+                    } else {
+                        TokenKind::RBracket
+                    },
+                    start,
+                );
+            }
+            ':' => {
+                if matches!(self.stack.last(), Some(Frame::Hole { nesting: 0 })) {
+                    self.format_spec(start);
+                } else if self.peek() == Some(':') {
+                    self.bump();
+                    self.emit(TokenKind::ColonColon, start);
+                } else {
+                    self.emit(TokenKind::Colon, start);
+                }
+            }
+            '+' => match self.peek() {
+                Some('+') => {
+                    self.bump();
+                    let span = Span::new(start, self.pos);
+                    self.diagnostics.push(
+                        Diagnostic::error("no-increment", span, "Wizzy has no ++ operator")
+                            .with_fixit(
+                                "write `+= 1`",
+                                vec![TextEdit {
+                                    span,
+                                    replacement: " += 1".into(),
+                                }],
+                                Applicability::MaybeIncorrect,
+                            ),
+                    );
+                    self.emit(TokenKind::Error, start);
+                }
+                Some('=') => {
+                    self.bump();
+                    self.emit(TokenKind::PlusEq, start);
+                }
+                _ => self.emit(TokenKind::Plus, start),
+            },
+            '-' => match self.peek() {
+                Some('-') => {
+                    self.bump();
+                    let span = Span::new(start, self.pos);
+                    self.diagnostics.push(
+                        Diagnostic::error("no-decrement", span, "Wizzy has no -- operator")
+                            .with_fixit(
+                                "write `-= 1`",
+                                vec![TextEdit {
+                                    span,
+                                    replacement: " -= 1".into(),
+                                }],
+                                Applicability::MaybeIncorrect,
+                            ),
+                    );
+                    self.emit(TokenKind::Error, start);
+                }
+                Some('=') => {
+                    self.bump();
+                    self.emit(TokenKind::MinusEq, start);
+                }
+                Some('>') => {
+                    self.bump();
+                    self.emit(TokenKind::Arrow, start);
+                }
+                _ => self.emit(TokenKind::Minus, start),
+            },
+            '*' => self.maybe_eq(start, TokenKind::Star, TokenKind::StarEq),
+            '/' => self.maybe_eq(start, TokenKind::Slash, TokenKind::SlashEq),
+            '%' => self.maybe_eq(start, TokenKind::Percent, TokenKind::PercentEq),
+            '=' => match self.peek() {
+                Some('=') => {
+                    self.bump();
+                    self.emit(TokenKind::EqEq, start);
+                }
+                Some('>') => {
+                    self.bump();
+                    self.emit(TokenKind::FatArrow, start);
+                }
+                _ => self.emit(TokenKind::Eq, start),
+            },
+            '!' => self.maybe_eq(start, TokenKind::Bang, TokenKind::BangEq),
+            '<' => self.maybe_eq(start, TokenKind::Lt, TokenKind::LtEq),
+            '>' => self.maybe_eq(start, TokenKind::Gt, TokenKind::GtEq),
+            '&' => {
+                if self.peek() == Some('&') {
+                    self.bump();
+                    self.emit(TokenKind::AmpAmp, start);
+                } else {
+                    self.emit(TokenKind::Amp, start);
+                }
+            }
+            '|' => {
+                if self.peek() == Some('|') {
+                    self.bump();
+                    self.emit(TokenKind::PipePipe, start);
+                } else {
+                    self.emit(TokenKind::Pipe, start);
+                }
+            }
+            '?' => match self.peek() {
+                Some('?') => {
+                    self.bump();
+                    self.emit(TokenKind::QuestionQuestion, start);
+                }
+                Some('.') => {
+                    self.bump();
+                    self.emit(TokenKind::QuestionDot, start);
+                }
+                _ => {
+                    self.error_span(
+                        "bare-question",
+                        Span::new(start, self.pos),
+                        "`?` only appears in `??` and `?.` — error propagation is the `try` prefix",
+                    );
+                    self.emit(TokenKind::Error, start);
+                }
+            },
+            '.' => {
+                if self.peek() == Some('.') {
+                    self.bump();
+                    if self.peek() == Some('=') {
+                        self.bump();
+                        self.emit(TokenKind::DotDotEq, start);
+                    } else {
+                        self.emit(TokenKind::DotDot, start);
+                    }
+                } else {
+                    self.emit(TokenKind::Dot, start);
+                }
+            }
+            ',' => self.emit(TokenKind::Comma, start),
+            ';' => {
+                let span = Span::new(start, self.pos);
+                self.diagnostics.push(
+                    Diagnostic::error("no-semicolons", span, "Wizzy has no semicolons").with_fixit(
+                        "remove it — statements end at newlines",
+                        vec![TextEdit {
+                            span,
+                            replacement: String::new(),
+                        }],
+                        Applicability::MachineApplicable,
+                    ),
+                );
+                self.emit(TokenKind::Error, start);
+            }
+            _ => {
+                self.error_span(
+                    "invalid-character",
+                    Span::new(start, self.pos),
+                    format!("`{c}` is not part of Wizzy's syntax"),
+                );
+                self.emit(TokenKind::Error, start);
+            }
+        }
+    }
+
+    fn maybe_eq(&mut self, start: u32, plain: TokenKind, with_eq: TokenKind) {
+        if self.peek() == Some('=') {
+            self.bump();
+            self.emit(with_eq, start);
+        } else {
+            self.emit(plain, start);
+        }
+    }
+
+    fn comment(&mut self, start: u32) {
+        self.bump();
+        let doc = self.peek() == Some('/') && self.peek2() != Some('/');
+        while !matches!(self.peek(), None | Some('\n')) {
+            self.bump();
+        }
+        self.emit(
+            if doc {
+                TokenKind::DocComment
+            } else {
+                TokenKind::Comment
+            },
+            start,
+        );
+    }
+
+    fn ident(&mut self, start: u32) {
+        while matches!(self.peek(), Some('a'..='z' | 'A'..='Z' | '0'..='9' | '_')) {
+            self.bump();
+        }
+        let text = Span::new(start, self.pos).text(self.source);
+        self.emit(keyword(text).unwrap_or(TokenKind::Ident), start);
+    }
+
+    // A dot joins the number only when a digit follows, so `1.5` is a Float
+    // while `1..10` and `1.doubled()` lex as Int, then `..` / `.`.
+    fn number(&mut self, start: u32) {
+        self.digits();
+        let is_float = self.peek() == Some('.') && matches!(self.peek2(), Some('0'..='9'));
+        if is_float {
+            self.bump();
+            self.digits();
+        }
+        self.emit(
+            if is_float {
+                TokenKind::Float
+            } else {
+                TokenKind::Int
+            },
+            start,
+        );
+    }
+
+    fn digits(&mut self) {
+        while matches!(self.peek(), Some('0'..='9' | '_')) {
+            self.bump();
+        }
+    }
+
+    fn string_piece(&mut self) {
+        let start = self.pos;
+        loop {
+            match self.peek() {
+                None | Some('\n') => {
+                    self.flush_text(start);
+                    self.error_here("unterminated-string", "string literal is never closed");
+                    self.stack.pop();
+                    return;
+                }
+                Some('"') => {
+                    self.flush_text(start);
+                    let quote = self.pos;
+                    self.bump();
+                    self.emit(TokenKind::StringClose, quote);
+                    self.stack.pop();
+                    return;
+                }
+                Some('{') if self.peek2() == Some('{') => {
+                    self.bump();
+                    self.bump();
+                }
+                Some('}') if self.peek2() == Some('}') => {
+                    self.bump();
+                    self.bump();
+                }
+                Some('{') => {
+                    self.flush_text(start);
+                    let brace = self.pos;
+                    self.bump();
+                    self.emit(TokenKind::HoleOpen, brace);
+                    self.stack.push(Frame::Hole { nesting: 0 });
+                    return;
+                }
+                Some('}') => {
+                    let brace = self.pos;
+                    self.bump();
+                    self.error_span(
+                        "stray-brace",
+                        Span::new(brace, self.pos),
+                        "lone `}` in a string — write `}}` for a literal brace",
+                    );
+                }
+                Some('\\') => self.escape(),
+                Some(_) => {
+                    self.bump();
+                }
+            }
+        }
+    }
+
+    fn flush_text(&mut self, start: u32) {
+        if self.pos > start {
+            self.emit(TokenKind::StringText, start);
+        }
+    }
+
+    fn escape(&mut self) {
+        let start = self.pos;
+        self.bump();
+        match self.bump() {
+            Some('n' | 't' | 'r' | '0' | '\\' | '"') => {}
+            Some('u') if self.peek() == Some('{') => {
+                self.bump();
+                let mut digits = 0;
+                while matches!(self.peek(), Some(c) if c.is_ascii_hexdigit()) {
+                    self.bump();
+                    digits += 1;
+                }
+                let closed = self.peek() == Some('}');
+                if closed {
+                    self.bump();
+                }
+                if !closed || digits == 0 || digits > 6 {
+                    self.error_span(
+                        "invalid-escape",
+                        Span::new(start, self.pos),
+                        "`\\u` escape must be \\u{1 to 6 hex digits}",
+                    );
+                }
+            }
+            other => {
+                self.error_span(
+                    "invalid-escape",
+                    Span::new(start, self.pos),
+                    match other {
+                        Some(c) => format!("`\\{c}` is not a string escape"),
+                        None => "string ends inside an escape".to_string(),
+                    },
+                );
+            }
+        }
+    }
+
+    fn format_spec(&mut self, start: u32) {
+        while !matches!(self.peek(), None | Some('}' | '\n' | '"')) {
+            self.bump();
+        }
+        if self.peek() != Some('}') {
+            self.error_span(
+                "unterminated-format-spec",
+                Span::new(start, self.pos),
+                "format spec is never closed by `}`",
+            );
+        }
+        self.emit(TokenKind::FormatSpec, start);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::syntax::token::TokenKind::*;
+
+    fn kinds(source: &str) -> Vec<TokenKind> {
+        let lexed = lex(source);
+        assert_eq!(
+            lexed.diagnostics,
+            vec![],
+            "unexpected diagnostics for {source:?}"
+        );
+        lexed
+            .tokens
+            .into_iter()
+            .map(|t| t.kind)
+            .filter(|k| !matches!(k, Whitespace | Newline | Eof))
+            .collect()
+    }
+
+    fn codes(source: &str) -> Vec<&'static str> {
+        lex(source)
+            .diagnostics
+            .into_iter()
+            .map(|d| d.code)
+            .collect()
+    }
+
+    #[test]
+    fn keywords_and_idents() {
+        assert_eq!(kinds("let count = fizzbuzz"), vec![Let, Ident, Eq, Ident]);
+        assert_eq!(kinds("while do loop trait"), vec![Reserved; 4]);
+    }
+
+    #[test]
+    fn numbers_and_dots() {
+        assert_eq!(kinds("1_000 3.14"), vec![Int, Float]);
+        assert_eq!(kinds("1..10"), vec![Int, DotDot, Int]);
+        assert_eq!(kinds("1..=100"), vec![Int, DotDotEq, Int]);
+        assert_eq!(kinds("5.doubled()"), vec![Int, Dot, Ident, LParen, RParen]);
+    }
+
+    #[test]
+    fn operators() {
+        assert_eq!(
+            kinds("a ?? b?.c"),
+            vec![Ident, QuestionQuestion, Ident, QuestionDot, Ident]
+        );
+        assert_eq!(kinds("x += 1"), vec![Ident, PlusEq, Int]);
+        assert_eq!(
+            kinds("a -> b => c"),
+            vec![Ident, Arrow, Ident, FatArrow, Ident]
+        );
+        assert_eq!(kinds("0 | 1 || x"), vec![Int, Pipe, Int, PipePipe, Ident]);
+    }
+
+    #[test]
+    fn plain_string() {
+        assert_eq!(
+            kinds(r#""hello \n {{x}}""#),
+            vec![StringOpen, StringText, StringClose]
+        );
+    }
+
+    #[test]
+    fn interpolation() {
+        assert_eq!(
+            kinds(r#""hi {name}, {count + 1}!""#),
+            vec![
+                StringOpen,
+                StringText,
+                HoleOpen,
+                Ident,
+                HoleClose,
+                StringText,
+                HoleOpen,
+                Ident,
+                Plus,
+                Int,
+                HoleClose,
+                StringText,
+                StringClose
+            ]
+        );
+    }
+
+    #[test]
+    fn format_specs() {
+        assert_eq!(
+            kinds(r#""{price:.2}""#),
+            vec![
+                StringOpen,
+                HoleOpen,
+                Ident,
+                FormatSpec,
+                HoleClose,
+                StringClose
+            ]
+        );
+    }
+
+    #[test]
+    fn nested_string_in_hole() {
+        assert_eq!(
+            kinds(r#""words: {text.split(", ").len()}""#),
+            vec![
+                StringOpen,
+                StringText,
+                HoleOpen,
+                Ident,
+                Dot,
+                Ident,
+                LParen,
+                StringOpen,
+                StringText,
+                StringClose,
+                RParen,
+                Dot,
+                Ident,
+                LParen,
+                RParen,
+                HoleClose,
+                StringClose
+            ]
+        );
+    }
+
+    #[test]
+    fn braces_inside_hole() {
+        assert_eq!(
+            kinds(r#""{if x { 1 } else { 2 }}""#),
+            vec![
+                StringOpen,
+                HoleOpen,
+                If,
+                Ident,
+                LBrace,
+                Int,
+                RBrace,
+                Else,
+                LBrace,
+                Int,
+                RBrace,
+                HoleClose,
+                StringClose
+            ]
+        );
+    }
+
+    #[test]
+    fn reserved_tokens_diagnose() {
+        assert_eq!(codes("x++"), vec!["no-increment"]);
+        assert_eq!(codes("x--"), vec!["no-decrement"]);
+        assert_eq!(codes("let x = 1;"), vec!["no-semicolons"]);
+        assert_eq!(codes("a ? b"), vec!["bare-question"]);
+    }
+
+    #[test]
+    fn string_errors() {
+        assert_eq!(codes(r#""\q""#), vec!["invalid-escape"]);
+        assert_eq!(codes("\"open\n"), vec!["unterminated-string"]);
+        assert_eq!(codes(r#""a } b""#), vec!["stray-brace"]);
+    }
+
+    #[test]
+    fn comments() {
+        let lexed = lex("// note\n/// doc\nfn");
+        let kinds: Vec<_> = lexed.tokens.iter().map(|t| t.kind).collect();
+        assert!(kinds.contains(&Comment));
+        assert!(kinds.contains(&DocComment));
+    }
+
+    #[test]
+    fn crlf_newlines() {
+        let lexed = lex("let a = 1\r\nlet b = 2\r\n");
+        assert_eq!(lexed.diagnostics, vec![]);
+        assert_eq!(lexed.tokens.iter().filter(|t| t.kind == Newline).count(), 2);
+    }
+}

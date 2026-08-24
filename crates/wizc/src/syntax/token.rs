@@ -1,0 +1,128 @@
+use crate::span::Span;
+use serde::Serialize;
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, salsa::Update)]
+pub struct Token {
+    pub kind: TokenKind,
+    pub span: Span,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, salsa::Update)]
+pub enum TokenKind {
+    // Trivia (kept: the token stream is lossless)
+    Whitespace,
+    Newline,
+    Comment,
+    DocComment,
+
+    Ident,
+    Int,
+    Float,
+
+    // Keywords
+    Fn,
+    Let,
+    Var,
+    Struct,
+    Enum,
+    Match,
+    If,
+    Else,
+    For,
+    In,
+    Break,
+    Continue,
+    Return,
+    Try,
+    Import,
+    Pub,
+    Inout,
+    True,
+    False,
+    Test,
+    Assert,
+    Uses,
+    // Reserved words: lexed as one kind, rejected with guidance at parse time
+    Reserved,
+
+    // String literal pieces (mode-stack lexing; see spec 08)
+    StringOpen,
+    StringText,
+    HoleOpen,
+    HoleClose,
+    FormatSpec,
+    StringClose,
+
+    Plus,
+    Minus,
+    Star,
+    Slash,
+    Percent,
+    Eq,
+    EqEq,
+    BangEq,
+    Lt,
+    LtEq,
+    Gt,
+    GtEq,
+    Bang,
+    AmpAmp,
+    PipePipe,
+    Pipe,
+    PlusEq,
+    MinusEq,
+    StarEq,
+    SlashEq,
+    PercentEq,
+    QuestionQuestion,
+    QuestionDot,
+    Arrow,
+    FatArrow,
+    Dot,
+    DotDot,
+    DotDotEq,
+    Comma,
+    Colon,
+    ColonColon,
+    Amp,
+    LParen,
+    RParen,
+    LBracket,
+    RBracket,
+    LBrace,
+    RBrace,
+
+    Error,
+    Eof,
+}
+
+pub fn keyword(text: &str) -> Option<TokenKind> {
+    use TokenKind::*;
+    Some(match text {
+        "fn" => Fn,
+        "let" => Let,
+        "var" => Var,
+        "struct" => Struct,
+        "enum" => Enum,
+        "match" => Match,
+        "if" => If,
+        "else" => Else,
+        "for" => For,
+        "in" => In,
+        "break" => Break,
+        "continue" => Continue,
+        "return" => Return,
+        "try" => Try,
+        "import" => Import,
+        "pub" => Pub,
+        "inout" => Inout,
+        "true" => True,
+        "false" => False,
+        "test" => Test,
+        "assert" => Assert,
+        "uses" => Uses,
+        "trait" | "impl" | "resource" | "spawn" | "scope" | "actor" | "shared" | "unsafe"
+        | "extern" | "where" | "effect" | "defer" | "while" | "do" | "loop" => Reserved,
+        _ => return None,
+    })
+}

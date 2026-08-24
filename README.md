@@ -8,7 +8,8 @@
 
 - Source extension: `.wzi`
 - CLI: `wzi` (`wzi run`, `wzi build`, `wzi test`, `wzi check`, `wzi fmt`, `wzi doc`)
-- Implementation language (stage 0): Rust — **not started yet; this repo is currently design docs + example programs**
+- Implementation language (stage 0): Rust — `cargo build`, then `wzi check`/`wzi new`
+  work today (phase 0: lexer + diagnostics + CLI)
 
 ## A taste of Wizzy
 
@@ -74,6 +75,9 @@ What you're seeing:
 
 | Path | What's there |
 | --- | --- |
+| [crates/wizc/](crates/wizc/) | The compiler library (every tool is a thin client of its queries) |
+| [crates/wzi/](crates/wzi/) | The CLI |
+| [AGENTS.md](AGENTS.md) | Working standards for contributors, human and AI |
 | [docs/vision.md](docs/vision.md) | Thesis, goals, evaluation criteria, research inspirations |
 | [docs/spec/](docs/spec/) | The v0.1 language specification (9 chapters) |
 | [docs/design/](docs/design/) | Decided architecture beyond v0.1: memory, effects, authority, concurrency, resources, compiler, tooling |
@@ -87,9 +91,12 @@ What you're seeing:
 
 ## Status
 
-Pre-implementation. The current milestone is exactly what the roadmap calls **v0.1 step 1**:
-a minimal spec + example corpus, designed *from programs inward*. The tree-walking
-interpreter (in Rust) is the next milestone.
+**v0.1 step 2, phase 0 complete**: Cargo workspace on the decided architecture (Salsa
+query spine; the lexer is a tracked query), a lossless mode-stack lexer covering the full
+v0.1 lexical spec (interpolation with nested strings, format specs, reserved-token
+diagnostics with fix-its), structured diagnostics with `--json`, and `wzi check` /
+`wzi new` working. Both example corpora lex clean as CI-tested gates. Next: phase 1, the
+resilient parser.
 
 ## License
 

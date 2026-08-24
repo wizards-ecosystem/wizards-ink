@@ -1,0 +1,11 @@
+[package]
+name = "wzi"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The Wizzy CLI"
+
+[dependencies]
+wizc.workspace = true
+clap.workspace = true
+serde_json.workspace = true

@@ -18,6 +18,13 @@ let lit = "a literal {{brace}}"          // → a literal {brace}
   type (`Int`, `Float`, `Bool`, `String`) or a `List`/`Map`/struct/enum of those (the
   compiler derives a debug rendering). In v0.2 this retargets onto the `Show` trait.
 - `{{` and `}}` are the escapes for literal braces.
+- A hole contains a full expression — including **nested string literals, unescaped**
+  (the lexer tracks string/hole modes, so quotes need no escaping inside a hole;
+  Python 3.12 normalized the same rule for f-strings):
+
+  ```wzi
+  let n = "words: {text.split(", ").len()}"
+  ```
 - Interpolation is compiled to direct concatenation/formatting calls at compile time —
   there is no runtime template parser.
 

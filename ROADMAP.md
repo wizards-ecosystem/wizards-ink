@@ -12,7 +12,18 @@ and revisiting one requires new evidence, recorded as a superseding decision rec
 
 **Step 2:** a Rust **tree-walking interpreter** over the typed AST that runs every program
 in `examples/v0.1/`. (Interpreter first, VM later — see
-[ADR-0011](docs/decisions/0011-interpreter-before-vm.md).)
+[ADR-0011](docs/decisions/0011-interpreter-before-vm.md).) Built in phases, each gated
+on the corpus:
+
+- **Phase 0 — done**: workspace (`crates/wizc` library + `crates/wzi` CLI), Salsa query
+  spine, lossless mode-stack lexer (full lexical spec incl. interpolation, format specs,
+  reserved-token fix-its), structured diagnostics + `--json`, `wzi check` (lexical),
+  `wzi new`. Gate held: both example corpora lex clean under test.
+- **Phase 1**: resilient recursive-descent + Pratt parser → lossless CST + AST arenas;
+  `wzi check` reports parse diagnostics; corpus parses clean.
+- **Phase 2**: name resolution + type checking + the tree-walking interpreter;
+  `wzi run` and `wzi test`; every v0.1 example runs.
+- **Phase 3**: `wzi fmt` (canonical style, idempotent on the corpus).
 
 Language surface in v0.1:
 

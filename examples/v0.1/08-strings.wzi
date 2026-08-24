@@ -23,7 +23,7 @@ fn main() uses io {
     let raw = "  The Quick, Brown Fox  "
     let clean = raw.trim().to_lower()
     print(clean)
-    print("words: {clean.split(\", \").len()}")
+    print("words: {clean.split(", ").len()}")
     assert clean.starts_with("the")
     assert clean.contains("fox")
 
