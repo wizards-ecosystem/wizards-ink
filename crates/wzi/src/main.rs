@@ -267,10 +267,12 @@ fn explain_memory(file: Option<&Path>, json: bool) -> ExitCode {
     ExitCode::SUCCESS
 }
 
-/// An entry file, or the project in the working directory when there is none.
+/// An entry file, a project directory, or the project in the working
+/// directory when there is neither.
 fn open_session(file: Option<&Path>) -> Result<Session, ExitCode> {
     let opened = match file {
-        Some(file) => Session::open(file),
+        Some(path) if path.is_dir() => Session::open_project(path),
+        Some(path) => Session::open(path),
         None => Session::open_project(Path::new(".")),
     };
     opened.map_err(|message| {
@@ -463,9 +465,12 @@ fn explain(code: Option<&str>, list: bool, json: bool) -> ExitCode {
 }
 
 /// Loads either one entry file and its imports, or the whole project.
+/// An entry file, a project directory, or the project in the working
+/// directory when there is neither.
 fn load(file: Option<&Path>) -> Result<(Vec<ModuleData>, usize), String> {
     match file {
-        Some(file) => project::load_program(file).map(|modules| (modules, 0)),
+        Some(path) if path.is_dir() => project::load_project(path),
+        Some(path) => project::load_program(path).map(|modules| (modules, 0)),
         None => project::load_project(Path::new(".")),
     }
 }
@@ -493,10 +498,12 @@ impl Analyzed {
     }
 }
 
-/// An entry file, or the project in the working directory when there is none.
+/// An entry file, a project directory, or the project in the working
+/// directory when there is neither.
 fn analyze_at(entry: Option<&Path>) -> Result<Analyzed, String> {
     let (modules, entry) = match entry {
-        Some(entry) => (project::load_program(entry)?, 0),
+        Some(path) if path.is_dir() => project::load_project(path)?,
+        Some(path) => (project::load_program(path)?, 0),
         None => project::load_project(Path::new("."))?,
     };
     let checked = project::check_modules(&modules, entry);
@@ -649,16 +656,9 @@ fn check(file: Option<&Path>, format: Format, deny_warnings: bool) -> ExitCode {
 }
 
 fn capabilities(file: Option<&Path>, json: bool) -> ExitCode {
-    let session = match file {
-        Some(file) => Session::open(file),
-        None => Session::open_project(Path::new(".")),
-    };
-    let session = match session {
+    let session = match open_session(file) {
         Ok(session) => session,
-        Err(message) => {
-            eprintln!("error: {message}");
-            return ExitCode::FAILURE;
-        }
+        Err(code) => return code,
     };
     if session.checked.has_errors() {
         eprintln!("error: a program that does not check cannot be audited");
@@ -745,24 +745,13 @@ fn run(
 }
 
 fn test(file: Option<&Path>, tree_walk: bool, json: bool) -> ExitCode {
-    let (modules, entry) = match file {
-        Some(file) => match project::load_program(file) {
-            Ok(modules) => (modules, 0),
-            Err(message) => {
-                eprintln!("error: {message}");
-                return ExitCode::FAILURE;
-            }
-        },
-        None => match project::load_project(Path::new(".")) {
-            Ok(loaded) => loaded,
-            Err(message) => {
-                eprintln!("error: {message}");
-                return ExitCode::FAILURE;
-            }
-        },
+    let analyzed = match analyze_at(file) {
+        Ok(analyzed) => analyzed,
+        Err(message) => {
+            eprintln!("error: {message}");
+            return ExitCode::FAILURE;
+        }
     };
-    let checked = project::check_modules(&modules, entry);
-    let analyzed = Analyzed { modules, checked };
     if !report(&analyzed, false) {
         return ExitCode::FAILURE;
     }
@@ -934,16 +923,9 @@ fn apply_edits(source: &str, edits: &[wizc::diagnostics::TextEdit]) -> Option<St
 /// The effect tree: what each function can do, straight from the analysis the
 /// compiler already ran. Tools never re-derive what the compiler knows.
 fn effects(file: Option<&Path>, json: bool) -> ExitCode {
-    let session = match file {
-        Some(file) => Session::open(file),
-        None => Session::open_project(Path::new(".")),
-    };
-    let session = match session {
+    let session = match open_session(file) {
         Ok(session) => session,
-        Err(message) => {
-            eprintln!("error: {message}");
-            return ExitCode::FAILURE;
-        }
+        Err(code) => return code,
     };
     // Diagnostics are printed, but the tree still goes out: `missing-effect` is
     // exactly when someone wants to see what the compiler thinks a function does.
