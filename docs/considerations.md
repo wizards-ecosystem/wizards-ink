@@ -331,7 +331,26 @@ through concurrent code.
 **Decide when** the capability runtime lands in v0.3, since that is where the
 authority-versus-mutation line gets drawn for everything else at once.
 
+### 6c. Overloading by first parameter, which UFCS already implies
+
+**The gap.** [spec/05](spec/05-functions.md) says a dot-call "resolves among **in-scope
+functions whose first parameter type matches**", and that "two in-scope candidates with
+the same name **and matching first parameter** is a compile error" — which says
+non-matching first parameters are fine. The implementation is stricter: two functions
+with the same name in one module is `duplicate-name`, full stop.
+
+That gap has a cost now that [spec/12](spec/12-resources.md) makes `close` the name of a
+resource's cleanup: a module can declare **one** resource, because it can define one
+`close`. Overloaded builtins already work this way (`abs` on `Int` and on `Float` are two
+`BuiltinId`s under one name, resolved by argument types), so the resolution machinery
+exists; what is missing is letting user functions use it.
+
+**Decide when** a real program wants two resources in one module — `std.fs` with a
+`FileHandle` and a `Dir` is the obvious first one, which lands with the capability
+runtime in v0.3.
+
 ## 7. Memory theorems:
+
  heap acyclicity, `Shared` cycles, allocation badges
 
 **The gap.** The entire no-tracing-GC identity rests on reference counting being a

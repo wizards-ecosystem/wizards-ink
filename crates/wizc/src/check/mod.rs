@@ -218,6 +218,24 @@ pub fn check_program(modules: &[(String, &ast::Module)], entry: usize) -> Checke
             &mut tables[table_index(module_id)],
         );
         const_tys[i] = ty;
+        // A module-level binding lives forever and is read as often as anyone
+        // likes, which is the opposite of what a resource is.
+        if world.holds_resource(&const_tys[i]) {
+            let info = &world.consts[i];
+            let (module_id, span, name) = (info.module, info.span, info.name.clone());
+            tables[table_index(module_id)].diagnostics.push(
+                Diagnostic::error(
+                    "resource-inside",
+                    span,
+                    format!("`{name}` is a module-level binding, so it cannot hold a resource"),
+                )
+                .with_fixit(
+                    "make it inside the function that consumes it",
+                    Vec::new(),
+                    crate::diagnostics::Applicability::MaybeIncorrect,
+                ),
+            );
+        }
     }
 
     for i in 0..world.fns.len() {

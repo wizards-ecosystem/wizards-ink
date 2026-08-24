@@ -57,7 +57,24 @@ fn close(l: Ledger) uses io {
 }
 ```
 
-A type declared `resource` with no such `close` is `resource-without-close`.
+A type declared `resource` with no such `close` is `resource-without-close`. One name is
+one function per module ([chapter 5](05-functions.md)), so `close` also means **one
+resource per module** — a second one belongs in a module of its own. A `pub` resource
+needs a `pub` close, or nobody outside could end it.
+
+Only these consume it. Everything else that could copy, drop or duplicate one is
+rejected:
+
+- `let _ = open(path)` — a resource is the one value `let _` may not throw away.
+- A `_` covering a resource in a pattern, for the same reason.
+- Moving one inside a `match` guard: a guard runs on arms that are not taken.
+- Moving one from the right of `&&`, `||` or `??`, or from an `assert` message: those
+  may never run, and a value moved on one path only is neither usable nor droppable.
+- Passing one to a **generic** parameter — `fn sink<T>(x: T)` accepts any type, and a
+  body that knows nothing about a resource could copy it, drop it, or store two of it.
+  `Some`, `Ok` and `Err` are the exceptions.
+- Moving out of an `inout` parameter: that value is the caller's.
+- A **module-level** `let`, which lives forever and can be read as often as anyone likes.
 
 Branches must agree. Consuming on one arm of an `if` and not the other is an error where
 the scope ends, and using a value that *may* have been moved is an error at the use.
@@ -107,7 +124,8 @@ about data, and a resource is not data.
 
 Moving a resource declared outside a loop is `resource-moved-in-loop` — the next turn
 would move it again. Creating and consuming one inside the body is fine, and `break` or
-`continue` closes it on the way out.
+`continue` closes it on the way out — and only it: a jump leaves the loop, not the
+function, so what was live above the loop is still live afterwards.
 
 ## What is not here yet
 

@@ -264,3 +264,155 @@ fn an_implicit_close_carries_its_effects() {
             .contains(&"missing-effect".to_string())
     );
 }
+
+/// Every way an adversarial audit found to use a resource twice, or lose one,
+/// without a compile error. None of them may come back.
+#[test]
+fn audited_soundness_holes_stay_closed() {
+    let cases = [
+        (
+            "an `inout` resource cannot be moved out",
+            "resource-moved-out-of-borrow",
+            "fn zap(l: inout Ledger) uses io {\n    close(l)\n}\nfn main() uses io {\n    var a = Ledger(name: \"a\")\n    zap(&a)\n    close(a)\n}\n",
+        ),
+        (
+            "an `inout` resource cannot be returned either",
+            "resource-moved-out-of-borrow",
+            "fn steal(l: inout Ledger) -> Ledger {\n    l\n}\nfn main() uses io {\n    var a = Ledger(name: \"a\")\n    let b = steal(&a)\n    close(b)\n    close(a)\n}\n",
+        ),
+        (
+            "`let _ =` cannot throw a resource away",
+            "resource-discarded",
+            "fn main() uses io {\n    let _ = Ledger(name: \"a\")\n}\n",
+        ),
+        (
+            "a `_` arm cannot throw away what it matched",
+            "resource-discarded",
+            "fn main() uses io {\n    match open(\"a\") {\n        Ok(_) => print(\"got one\")\n        Err(e) => print(e)\n    }\n}\n",
+        ),
+        (
+            "a guard cannot move: it runs on arms that are not taken",
+            "resource-moved-in-guard",
+            "fn eat(l: Ledger, r: Bool) -> Bool uses io {\n    close(l)\n    r\n}\nfn main() uses io {\n    let l = Ledger(name: \"a\")\n    let n = 2\n    match n {\n        _ if eat(l, false) => print(\"guard arm\")\n        _ => close(l)\n    }\n}\n",
+        ),
+        (
+            "a generic parameter accepts any type, so not a resource",
+            "resource-as-any",
+            "fn sink<T>(x: T) -> Int {\n    0\n}\nfn main() uses io {\n    let l = Ledger(name: \"a\")\n    print(\"{sink(l)}\")\n}\n",
+        ),
+        (
+            "nor through a generic with an inout out-parameter",
+            "resource-as-any",
+            "fn twin<T>(x: T, a: inout Option<T>) {\n    a = Some(x)\n}\nfn main() uses io {\n    let l = Ledger(name: \"a\")\n    var p: Option<Ledger> = None\n    twin(l, &p)\n    match p {\n        Some(x) => close(x)\n        None => print(\"none\")\n    }\n}\n",
+        ),
+        (
+            "the right side of `&&` may never run",
+            "resource-not-consumed",
+            "fn eat(l: Ledger, r: Bool) -> Bool uses io {\n    close(l)\n    r\n}\nfn main() uses io {\n    let a = Ledger(name: \"a\")\n    if false && eat(a, true) {\n        print(\"x\")\n    }\n}\n",
+        ),
+        (
+            "nor the right side of `??`",
+            "resource-not-consumed",
+            "fn eat(l: Ledger) -> Int uses io {\n    close(l)\n    1\n}\nfn main() uses io {\n    let c = Ledger(name: \"c\")\n    let o: Option<Int> = Some(5)\n    print(\"{o ?? eat(c)}\")\n}\n",
+        ),
+        (
+            "nor an assert message, which only a failure builds",
+            "resource-not-consumed",
+            "fn eat(l: Ledger) -> Int uses io {\n    close(l)\n    1\n}\nfn main() uses io {\n    let e = Ledger(name: \"e\")\n    assert 1 == 1, \"{eat(e)}\"\n}\n",
+        ),
+        (
+            "a module-level binding cannot hold a resource",
+            "resource-inside",
+            "let G = Ledger(name: \"g\")\nfn main() uses io {\n    close(G)\n    close(G)\n}\n",
+        ),
+        (
+            "a spawned task cannot take one with it",
+            "resource-captured",
+            "fn main() uses io {\n    scope {\n        let a = Ledger(name: \"a\")\n        let t = spawn close(a)\n    }\n}\n",
+        ),
+        (
+            "a closure's slots mean nothing to the body around it",
+            "resource-not-consumed",
+            "fn run(f: fn(Int) -> Result<Int, String>) -> Result<Int, String> {\n    f(0)\n}\nfn main() uses io {\n    let pad = 0\n    let r = run(fn(n) {\n        let o = open(\"inner\")\n        let v = try open(\"\")\n        close(v)\n        match o {\n            Ok(l) => close(l)\n            Err(e) => print(e)\n        }\n        Ok(n)\n    })\n    print(\"{r} {pad}\")\n}\n",
+        ),
+    ];
+    for (label, code, body) in cases {
+        let found = codes(body);
+        assert!(
+            found.contains(&code.to_string()),
+            "{label}: expected {code}, found {found:?}"
+        );
+    }
+}
+
+#[test]
+fn a_jump_out_of_a_loop_closes_only_what_the_loop_held() {
+    // `continue` leaves the loop, not the function: a resource declared above
+    // it is still live afterwards, and closing it there would close it twice.
+    let out = output(
+        "fn main() uses io {\n    let outer = Ledger(name: \"outer\")\n    for i in 0..3 {\n        if i < 2 {\n            continue\n        }\n    }\n    close(outer)\n}\n",
+    );
+    assert_eq!(out, "closed outer\n");
+}
+
+#[test]
+fn a_break_still_closes_what_the_body_made() {
+    let out = output(
+        "fn main() uses io {\n    let outer = Ledger(name: \"outer\")\n    for i in 0..3 {\n        let inner = Ledger(name: \"inner\")\n        if i == 0 {\n            break\n        }\n        close(inner)\n    }\n    print(\"after loop\")\n    close(outer)\n}\n",
+    );
+    assert_eq!(out, "closed inner\nafter loop\nclosed outer\n");
+}
+
+#[test]
+fn a_close_may_hold_another_resource_of_its_own() {
+    // The recursion guard is about the close's *own* argument; anything else
+    // it holds is abandoned like any other value.
+    clean(
+        "fn wrap(name: String) -> Result<String, String> uses io {\n    let inner = try open(name)\n    close(inner)\n    Ok(\"done\")\n}\nfn main() uses io {\n    print(\"{wrap(\"a\")}\")\n}\n",
+    );
+}
+
+#[test]
+fn a_pub_resource_needs_a_pub_close() {
+    let modules = vec![project::analyze_source(
+        "main",
+        "main.wzi",
+        "pub resource Token {\n    id: Int\n}\nfn close(t: Token) -> Int {\n    match t {\n        Token(id: n) => n\n    }\n}\nfn main() {\n}\n"
+            .to_string(),
+    )];
+    let checked = project::check_modules(&modules, 0);
+    let codes: Vec<&str> = checked.module_tables[0]
+        .diagnostics
+        .iter()
+        .map(|d| d.code)
+        .collect();
+    assert!(codes.contains(&"resource-close-private"), "{codes:?}");
+}
+
+#[test]
+fn two_resources_in_one_module_say_why() {
+    let modules = vec![project::analyze_source(
+        "main",
+        "main.wzi",
+        "resource A {\n    x: Int\n}\nresource B {\n    y: Int\n}\nfn close(a: A) -> Int {\n    match a {\n        A(x: n) => n\n    }\n}\nfn main() {\n}\n"
+            .to_string(),
+    )];
+    let checked = project::check_modules(&modules, 0);
+    let about = checked.module_tables[0]
+        .diagnostics
+        .iter()
+        .find(|d| d.code == "resource-without-close")
+        .map(|d| d.message.clone())
+        .expect("a diagnostic");
+    assert!(about.contains("cannot share a module"), "{about}");
+}
+
+#[test]
+fn one_mistake_is_one_error() {
+    // A conditional move used afterwards is a `use-after-move`, and only that:
+    // the end of the scope must not say the same thing a second way.
+    let found = codes(
+        "fn main() uses io {\n    let l = Ledger(name: \"a\")\n    let n = 2\n    match n {\n        1 => close(l)\n        _ => print(\"no\")\n    }\n    close(l)\n}\n",
+    );
+    assert_eq!(found, vec!["use-after-move".to_string()], "{found:?}");
+}

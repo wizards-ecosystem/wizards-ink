@@ -2228,6 +2228,9 @@ impl<'a> Checker<'a> {
     }
 
     fn bind_pattern(&mut self, pat: PatId, expected: &Ty, shared: Option<&[(String, u32)]>) {
+        // Every pattern's type is recorded, not only the ones that bind: a `_`
+        // over a resource is a value nobody will ever consume.
+        self.pat_tys.push((pat, expected.clone()));
         let span = self.ast.pat(pat).span;
         let kind = self.ast.pat(pat).kind.clone();
         match kind {
@@ -2302,7 +2305,6 @@ impl<'a> Checker<'a> {
             None => {
                 let slot = self.declare_local(name, false, ty.clone(), span);
                 self.tables.pat_res.insert(pat, PatRes::Binding(slot));
-                self.pat_tys.push((pat, ty.clone()));
             }
         }
     }
@@ -2667,6 +2669,7 @@ impl<'a> Checker<'a> {
     }
 
     fn bind_let_pattern(&mut self, pat: PatId, ty: &Ty, mutable: bool) {
+        self.pat_tys.push((pat, ty.clone()));
         let span = self.ast.pat(pat).span;
         match self.ast.pat(pat).kind.clone() {
             ast::PatKind::Wildcard | ast::PatKind::Missing => {}
@@ -2676,7 +2679,6 @@ impl<'a> Checker<'a> {
             } if segments.len() == 1 => {
                 let slot = self.declare_local(&segments[0].text, mutable, ty.clone(), span);
                 self.tables.pat_res.insert(pat, PatRes::Binding(slot));
-                self.pat_tys.push((pat, ty.clone()));
             }
             ast::PatKind::Tuple(elems) => {
                 let elem_tys = self.u.fresh_many(elems.len());
@@ -3200,7 +3202,12 @@ impl<'a> Checker<'a> {
                     "unused-result",
                     span,
                     format!(
-                        "this {shown} value is unused — a discarded value is written `let _ = ...`"
+                        "this {shown} value is unused — a discarded value is written `let _ = ...`{}",
+                        if self.world.holds_resource(&ty) {
+                            ", except a resource, which has to be consumed"
+                        } else {
+                            ""
+                        }
                     ),
                 );
             }
@@ -3214,16 +3221,16 @@ impl<'a> Checker<'a> {
                 let culprit = traits::blame(self.world, &ty, Trait::Show, &self.param_bounds)
                     .unwrap_or(ty.clone());
                 let blamed = display(&culprit, self.world);
-                let detail = if matches!(culprit, Ty::Param(_)) {
-                    format!("`{blamed}` is a type parameter without a `Show` bound")
+                let message = if matches!(culprit, Ty::Param(_)) {
+                    format!(
+                        "`{shown}` has no text form — `{blamed}` is a type parameter without a `Show` bound"
+                    )
+                } else if blamed == shown {
+                    format!("`{shown}` has no text form")
                 } else {
-                    format!("`{blamed}` has none")
+                    format!("`{shown}` has no text form — `{blamed}` inside it has none")
                 };
-                self.error(
-                    "not-displayable",
-                    hole.span,
-                    format!("`{shown}` has no text form — {detail}"),
-                );
+                self.error("not-displayable", hole.span, message);
             }
             if let Some(spec) = hole.format {
                 self.check_format(&ty, &spec, hole.span);

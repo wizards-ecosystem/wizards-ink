@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 use crate::check::effects::{self, EffectSet, Effects};
 use crate::check::traits::{self, Trait};
 use crate::check::types::*;
-use crate::diagnostics::Diagnostic;
+use crate::diagnostics::{Applicability, Diagnostic};
 use crate::span::Span;
 
 #[derive(Debug)]
@@ -1046,39 +1046,89 @@ impl World {
     /// Every resource needs a `close(r: T)` in the module that declares it:
     /// it is what a `return`, a failing `try`, or a `break` abandons the value
     /// to, and there is no sensible default for a thing the world holds once.
+    ///
+    /// One name is one function per module, so `close` also means one resource
+    /// per module. That is a real restriction, and the diagnostic says so
+    /// rather than suggesting a definition the language would reject.
     pub fn resolve_resource_cleanups(&mut self, diagnostics: &mut [Vec<Diagnostic>]) {
         for index in 0..self.structs.len() {
             if !self.structs[index].is_resource {
                 continue;
             }
             let id = StructId(index as u32);
-            let (module, span) = (self.structs[index].module, self.structs[index].span);
-            let found = match self.module(module).values.get("close") {
-                Some(ValueDef::Fn(fn_id)) => {
-                    let info = self.fn_info(*fn_id);
-                    let takes_it = info.params.len() == 1
-                        && !info.params[0].inout
-                        && matches!(info.params[0].ty, Ty::Struct(got, _) if got == id);
-                    takes_it.then_some(*fn_id)
-                }
+            let info = &self.structs[index];
+            let (module, span, name, is_pub) =
+                (info.module, info.span, info.name.clone(), info.is_pub);
+            let named = match self.module(module).values.get("close") {
+                Some(ValueDef::Fn(fn_id)) => Some(*fn_id),
                 _ => None,
             };
-            self.structs[index].close = found;
-            if found.is_some() {
+            let takes_it = named.is_some_and(|fn_id| {
+                let info = self.fn_info(fn_id);
+                info.params.len() == 1
+                    && !info.params[0].inout
+                    && matches!(info.params[0].ty, Ty::Struct(got, _) if got == id)
+            });
+            if takes_it {
+                self.structs[index].close = named;
+                if is_pub && !self.fn_info(named.expect("a close")).is_pub {
+                    let slot = module.0 as usize - STD_MODULES;
+                    diagnostics[slot].push(
+                        Diagnostic::error(
+                            "resource-close-private",
+                            self.fn_info(named.expect("a close")).span,
+                            format!("`{name}` is `pub`, so its `close` has to be too"),
+                        )
+                        .with_fixit(
+                            "another module can hold this resource, and needs a way to end it",
+                            Vec::new(),
+                            Applicability::MaybeIncorrect,
+                        ),
+                    );
+                }
                 continue;
             }
-            let name = self.structs[index].name.clone();
+
             let slot = module.0 as usize - STD_MODULES;
-            diagnostics[slot].push(
-                Diagnostic::error(
-                    "resource-without-close",
-                    span,
+            let (message, help) = match named {
+                // A `close` that takes something else is the giveaway that this
+                // module already spent its one `close` on another resource.
+                Some(fn_id) => {
+                    let other = match &self.fn_info(fn_id).params.first().map(|p| &p.ty) {
+                        Some(Ty::Struct(got, _))
+                            if *got != id && self.struct_info(*got).is_resource =>
+                        {
+                            Some(self.struct_info(*got).name.clone())
+                        }
+                        _ => None,
+                    };
+                    match other {
+                        Some(other) => (
+                            format!(
+                                "`{name}` and `{other}` cannot share a module: a resource is ended by its module's `close`, and one name is one function"
+                            ),
+                            format!("give `{name}` a module of its own"),
+                        ),
+                        None => (
+                            format!("this module's `close` does not take a `{name}`"),
+                            format!(
+                                "a cleanup is exactly `fn close(r: {name})` — one parameter, by value"
+                            ),
+                        ),
+                    }
+                }
+                None => (
                     format!("`{name}` is a resource, so this module needs a `close`"),
-                )
-                .with_fixit(
-                    format!("write `fn close(r: {name})` — a `return` or a failing `try` abandons the value to it"),
+                    format!(
+                        "write `fn close(r: {name})` — a `return` or a failing `try` abandons the value to it"
+                    ),
+                ),
+            };
+            diagnostics[slot].push(
+                Diagnostic::error("resource-without-close", span, message).with_fixit(
+                    help,
                     Vec::new(),
-                    crate::diagnostics::Applicability::MaybeIncorrect,
+                    Applicability::MaybeIncorrect,
                 ),
             );
         }

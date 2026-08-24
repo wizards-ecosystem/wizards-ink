@@ -42,6 +42,9 @@ enum Status {
     Maybe {
         at: Span,
     },
+    /// An `inout` parameter: the caller still owns it, so it may be used but
+    /// never given away.
+    Borrowed,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -105,6 +108,15 @@ struct Walk<'a> {
     /// The resource this body is the `close` of, so it cannot abandon its own
     /// argument to itself.
     closing: Option<StructId>,
+    /// Block depth at each enclosing loop, so `break` and `continue` close
+    /// what the loop holds and nothing above it.
+    loop_floors: Vec<usize>,
+    /// Whether the walk is inside a `match` guard, where a move would happen
+    /// on an arm that is not taken.
+    in_guard: bool,
+    /// Whether the walk is inside the closure `spawn` lowers to, so its
+    /// diagnostics can talk about the task rather than a closure nobody wrote.
+    in_spawn: bool,
 }
 
 impl<'a> Walk<'a> {
@@ -119,6 +131,9 @@ impl<'a> Walk<'a> {
             closes: HashMap::new(),
             drops: HashMap::new(),
             closing: None,
+            loop_floors: Vec::new(),
+            in_guard: false,
+            in_spawn: false,
         }
     }
 
@@ -150,6 +165,19 @@ impl<'a> Walk<'a> {
         for (slot, owner, span) in params {
             self.declare(slot, span, Some(owner));
         }
+        // An `inout` resource is the caller's: usable, never givable.
+        let borrowed: Vec<u32> = self
+            .world
+            .fn_info(id)
+            .params
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| p.inout && self.world.holds_resource(&p.ty))
+            .map(|(i, _)| i as u32)
+            .collect();
+        for slot in borrowed {
+            self.state.insert(slot, Status::Borrowed);
+        }
     }
 
     fn open_block(&mut self) {
@@ -168,16 +196,20 @@ impl<'a> Walk<'a> {
 
     /// What a path leaving here abandons: every live resource in scope, in
     /// reverse declaration order, so the newest goes first.
-    fn record_drops(&mut self, at: Span) {
+    fn record_drops(&mut self, at: Span, floor: usize) {
         let mut live = Vec::new();
         let mut wrapped = false;
-        for block in &self.blocks {
+        let mut own_argument = false;
+        for block in &self.blocks[floor..] {
             for slot in block {
                 match self.state.get(slot) {
-                    Some(Status::Live { .. }) => match self.closes.get(slot) {
-                        Some(close) => live.push((*slot, *close)),
-                        None => wrapped = true,
-                    },
+                    Some(Status::Live { .. }) => {
+                        own_argument |= *slot == 0 && self.closing.is_some();
+                        match self.closes.get(slot) {
+                            Some(close) => live.push((*slot, *close)),
+                            None => wrapped = true,
+                        }
+                    }
                     Some(Status::Maybe { .. }) => live.push((*slot, FnId(u32::MAX))),
                     _ => {}
                 }
@@ -213,7 +245,9 @@ impl<'a> Walk<'a> {
             );
             return;
         }
-        if self.closing.is_some() && !live.is_empty() {
+        // Only the close's *own* argument would recurse; another resource it
+        // happens to hold is abandoned like any other.
+        if own_argument {
             self.diagnostics.push(
                 Diagnostic::error(
                     "resource-close-escape",
@@ -281,7 +315,43 @@ impl<'a> Walk<'a> {
 
     /// A slot read by value: the resource moves out of it.
     fn take(&mut self, slot: u32, span: Span) {
+        if matches!(self.state.get(&slot), Some(Status::Borrowed)) {
+            self.diagnostics.push(
+                Diagnostic::error(
+                    "resource-moved-out-of-borrow",
+                    span,
+                    "an `inout` resource belongs to the caller and cannot be given away",
+                )
+                .with_fixit(
+                    "take it by value if this function is meant to consume it",
+                    Vec::new(),
+                    crate::diagnostics::Applicability::MaybeIncorrect,
+                ),
+            );
+            return;
+        }
+        if self.in_guard && self.state.contains_key(&slot) {
+            self.diagnostics.push(
+                Diagnostic::error(
+                    "resource-moved-in-guard",
+                    span,
+                    "a `match` guard cannot move a resource: it runs on arms that are not taken",
+                )
+                .with_fixit(
+                    "test something that does not consume it, and move it inside the arm",
+                    Vec::new(),
+                    crate::diagnostics::Applicability::MaybeIncorrect,
+                ),
+            );
+            self.state.insert(slot, Status::Moved { at: span });
+            return;
+        }
         if !self.check_use(slot, span) {
+            // Reporting it once is enough: from here on treat it as gone, so
+            // one mistake is one error.
+            if self.state.contains_key(&slot) {
+                self.state.insert(slot, Status::Moved { at: span });
+            }
             return;
         }
         if self.state.contains_key(&slot) {
@@ -323,18 +393,26 @@ impl<'a> Walk<'a> {
             Some(NameRes::Local(slot)) => Some(*slot),
             Some(NameRes::Capture(_)) => {
                 // A closure runs somewhere else and captures data; a resource
-                // is the one thing there is only one of.
-                self.diagnostics.push(
-                    Diagnostic::error(
-                        "resource-captured",
-                        self.ast.expr(expr).span,
-                        "a closure cannot capture a resource",
+                // is the one thing there is only one of. `spawn e` is a closure
+                // too, but nobody wrote one, so it gets its own words.
+                let (message, help) = if self.in_spawn {
+                    (
+                        "a spawned task cannot take a resource with it",
+                        "a task's captures are copies — end the resource before spawning, or send what it holds over a channel",
                     )
-                    .with_fixit(
+                } else {
+                    (
+                        "a closure cannot capture a resource",
                         "pass it in as an argument instead, so the move is written down",
-                        Vec::new(),
-                        crate::diagnostics::Applicability::MaybeIncorrect,
-                    ),
+                    )
+                };
+                self.diagnostics.push(
+                    Diagnostic::error("resource-captured", self.ast.expr(expr).span, message)
+                        .with_fixit(
+                            help,
+                            Vec::new(),
+                            crate::diagnostics::Applicability::MaybeIncorrect,
+                        ),
                 );
                 None
             }
@@ -345,11 +423,23 @@ impl<'a> Walk<'a> {
     /// Declares whatever a pattern binds that carries a resource. Taking a
     /// resource apart is how it ends, so the pieces are linear too.
     fn bind_pattern(&mut self, pat: ast::PatId) {
-        if let Some(bare) = self.tables.resource_pats.get(&pat).copied()
-            && let Some(PatRes::Binding(slot)) = self.tables.pat_res.get(&pat)
-        {
-            let slot = *slot;
-            self.declare(slot, self.ast.pat(pat).span, bare);
+        if let Some(bare) = self.tables.resource_pats.get(&pat).copied() {
+            match self.tables.pat_res.get(&pat) {
+                Some(PatRes::Binding(slot)) => {
+                    let slot = *slot;
+                    self.declare(slot, self.ast.pat(pat).span, bare);
+                }
+                // A `_` here matches a resource and lets it go: unwrapping is
+                // the only way to know what to end.
+                _ if matches!(
+                    self.ast.pat(pat).kind,
+                    ast::PatKind::Wildcard | ast::PatKind::Missing
+                ) =>
+                {
+                    self.discarded(self.ast.pat(pat).span)
+                }
+                _ => {}
+            }
         }
         match self.ast.pat(pat).kind.clone() {
             ast::PatKind::Tuple(elems) | ast::PatKind::Or(elems) => {
@@ -365,6 +455,92 @@ impl<'a> Walk<'a> {
                 }
             }
             _ => {}
+        }
+    }
+
+    fn discarded(&mut self, at: Span) {
+        self.diagnostics.push(
+            Diagnostic::error("resource-discarded", at, "a resource cannot be thrown away")
+                .with_fixit(
+                    "bind it and consume it — `close(it)` is the usual ending",
+                    Vec::new(),
+                    crate::diagnostics::Applicability::MaybeIncorrect,
+                ),
+        );
+    }
+
+    /// Walks something that may not run at all: whatever it moves is moved on
+    /// one path only, which is neither usable nor droppable afterwards.
+    fn maybe(&mut self, expr: ExprId) {
+        let entry = self.state.clone();
+        self.expr(expr);
+        self.rejoin(entry);
+    }
+
+    fn rejoin(&mut self, entry: HashMap<u32, Status>) {
+        let taken = std::mem::take(&mut self.state);
+        self.state = merge(entry, taken);
+    }
+
+    /// A resource handed to a parameter that accepts *any* type would be
+    /// copied, dropped or duplicated by a body that knows nothing about it.
+    /// `Some`, `Ok` and `Err` are the sanctioned exceptions — they are how
+    /// absence and failure are spelled ([crate::check::world::World::holds_resource]).
+    fn generic_positions(&mut self, call: ExprId, receiver: Option<ExprId>, args: &[ast::Arg]) {
+        let Some(res) = self.tables.call_res.get(&call).cloned() else {
+            return;
+        };
+        let declared: Vec<Ty> = match res.target {
+            CallTarget::Fn(id) => self
+                .world
+                .fn_info(id)
+                .params
+                .iter()
+                .map(|p| p.ty.clone())
+                .collect(),
+            CallTarget::Builtin(id) => self.world.builtin(id).params.clone(),
+            CallTarget::StructCtor(id) => self
+                .world
+                .struct_info(id)
+                .fields
+                .iter()
+                .map(|(_, ty)| ty.clone())
+                .collect(),
+            CallTarget::Variant(id, index) => {
+                if id == self.world.option || id == self.world.result {
+                    return;
+                }
+                self.world.enum_info(id).variants[index as usize].1.clone()
+            }
+            CallTarget::Value => return,
+        };
+        for (param, ty) in declared.iter().enumerate() {
+            if !mentions_param(ty) {
+                continue;
+            }
+            let source = match res.args.get(param) {
+                Some(crate::check::ArgSource::Receiver) => receiver,
+                Some(crate::check::ArgSource::Given(index)) => {
+                    args.get(*index as usize).map(|arg| arg.value)
+                }
+                _ => None,
+            };
+            let Some(source) = source else { continue };
+            if !self.tables.resource_exprs.contains_key(&source) {
+                continue;
+            }
+            self.diagnostics.push(
+                Diagnostic::error(
+                    "resource-as-any",
+                    self.ast.expr(source).span,
+                    "a resource cannot be passed where any type is accepted",
+                )
+                .with_fixit(
+                    "a generic body could copy or drop it — take the resource by its own type, or hand over what it holds instead",
+                    Vec::new(),
+                    crate::diagnostics::Applicability::MaybeIncorrect,
+                ),
+            );
         }
     }
 
@@ -423,18 +599,32 @@ impl<'a> Walk<'a> {
                 }
                 self.borrow(base)
             }
-            ExprKind::MethodCall { base, args, .. } => {
+            ExprKind::MethodCall {
+                base,
+                args,
+                optional,
+                ..
+            } => {
                 if self.receiver_borrows(expr) {
                     self.borrow(base);
                 } else {
                     self.expr(base);
                 }
-                self.args(&args);
+                // `?.` skips the whole call when the receiver is `None`.
+                if optional {
+                    let entry = self.state.clone();
+                    self.args(&args);
+                    self.rejoin(entry);
+                } else {
+                    self.args(&args);
+                }
+                self.generic_positions(expr, Some(base), &args);
                 Flow::Normal
             }
             ExprKind::Call { callee, args } => {
                 self.borrow(callee);
                 self.args(&args);
+                self.generic_positions(expr, None, &args);
                 Flow::Normal
             }
             ExprKind::Index { base, index } => {
@@ -448,9 +638,16 @@ impl<'a> Walk<'a> {
                 Flow::Normal
             }
             ExprKind::Unary { operand, .. } => self.expr(operand),
-            ExprKind::Binary { lhs, rhs, .. } => {
+            ExprKind::Binary { op, lhs, rhs } => {
                 self.expr(lhs);
-                self.expr(rhs);
+                // `&&`, `||` and `??` may never reach their right side, so a
+                // move there is a move on one path only.
+                match op {
+                    ast::BinOp::And | ast::BinOp::Or | ast::BinOp::OrElse => self.maybe(rhs),
+                    _ => {
+                        self.expr(rhs);
+                    }
+                }
                 Flow::Normal
             }
             ExprKind::If {
@@ -478,7 +675,9 @@ impl<'a> Walk<'a> {
                     self.open_block();
                     self.bind_pattern(arm.pat);
                     if let Some(guard) = arm.guard {
+                        let outer = std::mem::replace(&mut self.in_guard, true);
                         self.expr(guard);
+                        self.in_guard = outer;
                     }
                     let arm_flow = self.expr(arm.body);
                     self.leave_block(arm_flow);
@@ -515,23 +714,36 @@ impl<'a> Walk<'a> {
             ExprKind::Closure { body, .. } => {
                 // A closure runs somewhere else: whatever it captures, it
                 // captures as data, and a resource is not data.
+                // Slots are numbered per body, so the enclosing body's tables
+                // would mean something else in here.
                 let outer = std::mem::take(&mut self.state);
                 let blocks = std::mem::take(&mut self.blocks);
+                let closes = std::mem::take(&mut self.closes);
+                let floors = std::mem::take(&mut self.loop_floors);
+                let closing = self.closing.take();
                 self.open_block();
                 let flow = self.expr(body);
                 self.leave_block(flow);
                 self.state = outer;
                 self.blocks = blocks;
+                self.closes = closes;
+                self.loop_floors = floors;
+                self.closing = closing;
                 Flow::Normal
             }
             ExprKind::Try(inner) => {
                 self.expr(inner);
                 // `try` leaves the function on its `Err`, so it owes the same
                 // cleanup a `return` does.
-                self.record_drops(span);
+                self.record_drops(span, 0);
                 Flow::Normal
             }
-            ExprKind::Spawn(thunk) => self.walk(thunk),
+            ExprKind::Spawn(thunk) => {
+                let outer = std::mem::replace(&mut self.in_spawn, true);
+                let flow = self.walk(thunk);
+                self.in_spawn = outer;
+                flow
+            }
             ExprKind::Scope(body) => self.expr(body),
             ExprKind::List(items) | ExprKind::Tuple(items) => {
                 for item in &items {
@@ -599,11 +811,16 @@ impl<'a> Walk<'a> {
         match &stmt.kind {
             StmtKind::Let { target, value, .. } => {
                 self.expr(*value);
-                if let Some(id) = self.tables.resource_exprs.get(value).copied()
-                    && let Some(PatRes::Binding(slot)) = self.tables.pat_res.get(target)
-                {
-                    let slot = *slot;
-                    self.declare(slot, self.ast.pat(*target).span, id);
+                if let Some(id) = self.tables.resource_exprs.get(value).copied() {
+                    match self.tables.pat_res.get(target) {
+                        Some(PatRes::Binding(slot)) => {
+                            let slot = *slot;
+                            self.declare(slot, self.ast.pat(*target).span, id);
+                        }
+                        // `let _ = ...` is how an ordinary value is discarded;
+                        // a resource is the one thing that cannot be.
+                        _ => self.discarded(self.ast.pat(*target).span),
+                    }
                 }
                 Flow::Normal
             }
@@ -618,20 +835,24 @@ impl<'a> Walk<'a> {
                 Flow::Normal
             }
             StmtKind::Break | StmtKind::Continue => {
-                self.record_drops(stmt.span);
+                // A jump out of a loop leaves the loop, not the function: what
+                // is live above it is still live afterwards.
+                let floor = self.loop_floors.last().copied().unwrap_or(0);
+                self.record_drops(stmt.span, floor);
                 Flow::Diverged
             }
             StmtKind::Return(value) => {
                 if let Some(value) = value {
                     self.expr(*value);
                 }
-                self.record_drops(stmt.span);
+                self.record_drops(stmt.span, 0);
                 Flow::Diverged
             }
             StmtKind::Assert { cond, message } => {
                 self.expr(*cond);
+                // The message is built only when the assertion fails.
                 if let Some(message) = message {
-                    self.expr(*message);
+                    self.maybe(*message);
                 }
                 Flow::Normal
             }
@@ -693,7 +914,9 @@ impl<'a> Walk<'a> {
             }
             ast::ForLoop::Infinite { body } => (*body, self.state.clone()),
         };
+        self.loop_floors.push(self.blocks.len());
         self.expr(body);
+        self.loop_floors.pop();
         // A move inside a loop body would happen again on the next turn.
         let mut after = before.clone();
         for (slot, status) in &before {
@@ -736,10 +959,25 @@ fn merge(a: HashMap<u32, Status>, b: HashMap<u32, Status>) -> HashMap<u32, Statu
             (Some(Status::Moved { at }), _) | (Some(_), Status::Moved { at }) => {
                 Status::Maybe { at }
             }
+            (Some(Status::Borrowed), _) | (_, Status::Borrowed) => Status::Borrowed,
             (Some(Status::Maybe { at }), _) => Status::Maybe { at },
             (Some(Status::Live { .. }), Status::Maybe { at }) => Status::Maybe { at },
         };
         out.insert(slot, combined);
     }
     out
+}
+
+/// Whether a declared type mentions a type parameter anywhere: a position that
+/// accepts any type accepts one it cannot reason about.
+fn mentions_param(ty: &Ty) -> bool {
+    match ty {
+        Ty::Param(_) => true,
+        Ty::List(inner) | Ty::Task(inner) | Ty::Chan(inner) => mentions_param(inner),
+        Ty::Map(key, value) => mentions_param(key) || mentions_param(value),
+        Ty::Tuple(elems) => elems.iter().any(mentions_param),
+        Ty::Fn(params, ret) => params.iter().any(mentions_param) || mentions_param(ret),
+        Ty::Struct(_, args) | Ty::Enum(_, args) => args.iter().any(mentions_param),
+        _ => false,
+    }
 }
