@@ -1,3 +1,5 @@
+pub mod effect_check;
+pub mod effects;
 pub mod exhaust;
 pub mod infer;
 pub mod types;
@@ -16,13 +18,14 @@ pub struct Checked {
     pub world: World,
     pub module_tables: Vec<ModuleTables>,
     pub const_tys: Vec<Ty>,
+    pub effects: effect_check::EffectAnalysis,
     pub entry: ModuleId,
 }
 
 impl Checked {
     pub fn tables(&self, module: ModuleId) -> &ModuleTables {
         // User modules start after the 4 std entries; tables are indexed from there.
-        &self.module_tables[module.0 as usize - 4]
+        &self.module_tables[module.0 as usize - crate::check::world::STD_MODULES]
     }
 
     pub fn has_errors(&self) -> bool {
@@ -154,8 +157,10 @@ pub fn check_program(modules: &[(String, &ast::Module)], entry: usize) -> Checke
         })
         .collect();
 
-    let module_of = |id: ModuleId| -> &ast::Module { modules[id.0 as usize - 4].1 };
-    let table_index = |id: ModuleId| id.0 as usize - 4;
+    let module_of = |id: ModuleId| -> &ast::Module {
+        modules[id.0 as usize - crate::check::world::STD_MODULES].1
+    };
+    let table_index = |id: ModuleId| id.0 as usize - crate::check::world::STD_MODULES;
 
     // Consts first, in dependency order: their types feed everything else.
     let const_order = check_const_cycles(&world, modules, &mut tables);
@@ -204,10 +209,20 @@ pub fn check_program(modules: &[(String, &ast::Module)], entry: usize) -> Checke
     let entry_id = ids[entry];
     validate_main(&world, entry_id, &mut tables[entry]);
 
+    // Effects read the resolution tables, so they are only meaningful once
+    // names and types check out; running them over a broken program would
+    // report effects nobody wrote.
+    let effects = if tables.iter().all(|t| t.diagnostics.is_empty()) {
+        effect_check::check(&world, modules, &mut tables)
+    } else {
+        effect_check::EffectAnalysis::default()
+    };
+
     Checked {
         world,
         module_tables: tables,
         const_tys,
+        effects,
         entry: entry_id,
     }
 }
@@ -236,7 +251,7 @@ fn check_const_cycles(
     let deps: Vec<Vec<ConstId>> = (0..world.consts.len())
         .map(|i| {
             let info = &world.consts[i];
-            let ast = modules[info.module.0 as usize - 4].1;
+            let ast = modules[info.module.0 as usize - crate::check::world::STD_MODULES].1;
             let mut out = Vec::new();
             collect_const_deps(world, info.module, ast, info.value, &mut out);
             out
@@ -248,7 +263,7 @@ fn check_const_cycles(
     for start in 0..deps.len() {
         if visit(&deps, &mut state, start, &mut order) {
             let info = &world.consts[start];
-            tables[info.module.0 as usize - 4]
+            tables[info.module.0 as usize - crate::check::world::STD_MODULES]
                 .diagnostics
                 .push(Diagnostic::error(
                     "const-cycle",

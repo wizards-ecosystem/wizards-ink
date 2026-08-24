@@ -162,3 +162,25 @@ fn corpus_is_already_canonical() {
     }
     assert!(checked >= 13, "expected the whole corpus, saw {checked}");
 }
+
+#[test]
+fn effect_declarations_and_rows_format() {
+    assert_eq!(idempotent("pub  effect  ai\n"), "pub effect ai\n");
+    assert_eq!(idempotent("effect fs . read\n"), "effect fs.read\n");
+}
+
+#[test]
+fn uses_clauses_are_sorted() {
+    assert_eq!(
+        idempotent("import std.fs\n\nfn f() uses io, fs.read {\n    let a = 1\n}\n"),
+        "import std.fs\n\nfn f() uses fs.read, io {\n    let a = 1\n}\n"
+    );
+}
+
+#[test]
+fn an_effect_row_in_a_type_keeps_its_parentheses() {
+    let source = "fn f(g: fn() -> Int uses (fs.read, io)) -> Int {\n    g()\n}\n";
+    assert_eq!(idempotent(source), source);
+    let single = "fn f(g: fn() -> Int uses io) -> Int {\n    g()\n}\n";
+    assert_eq!(idempotent(single), single);
+}

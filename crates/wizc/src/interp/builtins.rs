@@ -458,6 +458,52 @@ impl<'a> Interp<'a> {
             B::EnvArgs => plain(Value::List(Rc::new(
                 self.cli_args().iter().map(Value::str).collect(),
             ))),
+            B::EnvVar => {
+                let Value::Str(name) = &args[0] else {
+                    unreachable!()
+                };
+                match std::env::var(name.as_ref()) {
+                    Ok(value) => plain(self.some_value(Value::str(value))),
+                    Err(_) => plain(self.builtin_none()),
+                }
+            }
+            B::TimeNowMs => {
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_millis() as i64)
+                    .unwrap_or(0);
+                plain(Value::Int(now))
+            }
+            B::TimeSleepMs => {
+                let Value::Int(ms) = args[0] else {
+                    unreachable!()
+                };
+                if ms < 0 {
+                    return Err(self.panic_at(module, span, "sleep_ms needs a duration >= 0"));
+                }
+                std::thread::sleep(std::time::Duration::from_millis(ms as u64));
+                plain(Value::unit())
+            }
+            B::RandomInt => {
+                let (Value::Int(low), Value::Int(high)) = (&args[0], &args[1]) else {
+                    unreachable!()
+                };
+                if low > high {
+                    return Err(self.panic_at(
+                        module,
+                        span,
+                        format!("random.int needs low <= high, got {low} and {high}"),
+                    ));
+                }
+                let span_len = (*high as i128 - *low as i128 + 1) as u128;
+                let draw = (self.next_random() as u128) % span_len;
+                plain(Value::Int((*low as i128 + draw as i128) as i64))
+            }
+            B::RandomFloat => {
+                // 53 bits of mantissa, the widest draw that stays exact in f64.
+                let bits = self.next_random() >> 11;
+                plain(Value::Float(bits as f64 / (1u64 << 53) as f64))
+            }
             B::IoReadLine => {
                 let mut line = String::new();
                 match std::io::stdin().read_line(&mut line) {

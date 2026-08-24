@@ -21,6 +21,10 @@ enum Node {
     Blank,
     /// Renders nothing, but forces every enclosing group to break.
     BreakParent,
+    /// A space, but only when something is already on this line.
+    SoftSpace,
+    /// A newline, but only when something is already on this line.
+    SoftBreak,
     /// `(broken, flat)` — a trailing comma that appears only in broken layout.
     IfBreak(&'static str, &'static str),
     Concat(Vec<DocId>),
@@ -79,6 +83,14 @@ impl Arena {
         self.push(Node::BreakParent, true)
     }
 
+    pub fn soft_space(&mut self) -> DocId {
+        self.push(Node::SoftSpace, false)
+    }
+
+    pub fn soft_break(&mut self) -> DocId {
+        self.push(Node::SoftBreak, false)
+    }
+
     pub fn nil(&mut self) -> DocId {
         self.push(Node::Concat(Vec::new()), false)
     }
@@ -126,6 +138,17 @@ impl Arena {
                 }
                 Node::HardLine => newline(&mut out, ind, &mut col),
                 Node::BreakParent => {}
+                Node::SoftSpace => {
+                    if col > ind && !out.ends_with(' ') {
+                        out.push(' ');
+                        col += 1;
+                    }
+                }
+                Node::SoftBreak => {
+                    if col > ind {
+                        newline(&mut out, ind, &mut col);
+                    }
+                }
                 Node::Blank => {
                     trim_spaces(&mut out);
                     out.push('\n');
@@ -205,6 +228,8 @@ impl Arena {
                 }
                 Node::HardLine | Node::Blank => return true,
                 Node::BreakParent => {}
+                Node::SoftSpace => remaining -= 1,
+                Node::SoftBreak => return true,
                 Node::IfBreak(broken, flat) => {
                     let text = if mode == Mode::Break { broken } else { flat };
                     remaining -= text.chars().count() as i64;

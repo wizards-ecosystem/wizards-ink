@@ -1,0 +1,681 @@
+//! Dial-3 effect checking: infer what every function really does, then hold its
+//! `uses` clause to exactly that.
+//!
+//! Inference is set-based and rank-1 (Koka/Flix's shape). A function's effect is
+//! its **ground** set — what its own body and its non-polymorphic callees do —
+//! plus a set of **parameter positions** it forwards: `map(xs, f)` has whatever
+//! effects `f` has, and writes nothing in its signature to say so. Only the
+//! ground set is rendered, which is why a bare-looking higher-order signature is
+//! polymorphic rather than a claim of purity (docs/design/effects.md).
+//!
+//! The rank-1 boundary is where a function value stops being an argument: a
+//! function value that is stored, returned, or otherwise escapes must be pure,
+//! because a bare `fn` type in data means pure. Effect rows in types — the
+//! escape hatch for storing an effectful callback — arrive with v0.3.
+
+use std::collections::{BTreeSet, HashMap};
+
+use crate::ast::{self, ExprId, ExprKind, StmtKind};
+use crate::check::effects::EffectSet;
+use crate::check::types::{FnId, ModuleId};
+use crate::check::world::{self, World};
+use crate::check::{CallTarget, ModuleTables, NameRes, PatRes};
+use crate::diagnostics::{Applicability, Diagnostic, TextEdit};
+use crate::span::Span;
+
+/// What one function does: ground effects, plus the parameters it forwards.
+#[derive(Clone, Default, PartialEq, Eq, Debug)]
+pub struct FnEffects {
+    pub ground: EffectSet,
+    pub params: BTreeSet<u32>,
+}
+
+impl FnEffects {
+    fn is_empty(&self) -> bool {
+        self.ground.is_empty() && self.params.is_empty()
+    }
+
+    fn absorb(&mut self, other: &FnEffects) -> bool {
+        let changed = self.ground.extend(&other.ground);
+        let before = self.params.len();
+        self.params.extend(other.params.iter().copied());
+        changed || self.params.len() != before
+    }
+}
+
+/// Every function's inferred effects, plus the effects of each test block.
+#[derive(Default, Debug)]
+pub struct EffectAnalysis {
+    pub fns: Vec<FnEffects>,
+    pub tests: Vec<EffectSet>,
+}
+
+/// Infers effects across the whole program, then verifies every `uses` clause.
+pub fn check(
+    world: &World,
+    modules: &[(String, &ast::Module)],
+    tables: &mut [ModuleTables],
+) -> EffectAnalysis {
+    let mut analysis = EffectAnalysis {
+        fns: vec![FnEffects::default(); world.fns.len()],
+        tests: vec![EffectSet::new(); world.tests.len()],
+    };
+
+    // Fixpoint: recursion and mutual recursion both settle by iteration, and
+    // each pass can only add effects, so it terminates.
+    loop {
+        let mut changed = false;
+        for index in 0..world.fns.len() {
+            let info = &world.fns[index];
+            let module = module_ast(modules, info.module);
+            let mut walker = Walker::new(world, module, &analysis, tables_of(tables, info.module));
+            walker.enter_fn(FnId(index as u32));
+            walker.expr(info.body, Position::Value);
+            let found = walker.finish();
+            let mut merged = analysis.fns[index].clone();
+            changed |= merged.absorb(&found);
+            analysis.fns[index] = merged;
+        }
+        if !changed {
+            break;
+        }
+    }
+
+    // A second, diagnostic-producing pass: the fixpoint above runs many times,
+    // so it must stay silent.
+    for index in 0..world.fns.len() {
+        let info = &world.fns[index];
+        let module = module_ast(modules, info.module);
+        let mut walker = Walker::new(world, module, &analysis, tables_of(tables, info.module));
+        walker.enter_fn(FnId(index as u32));
+        walker.expr(info.body, Position::Value);
+        let diagnostics = walker.take_diagnostics();
+        tables_mut(tables, info.module)
+            .diagnostics
+            .extend(diagnostics);
+    }
+    for index in 0..world.tests.len() {
+        let info = &world.tests[index];
+        let module = module_ast(modules, info.module);
+        let mut walker = Walker::new(world, module, &analysis, tables_of(tables, info.module));
+        walker.enter_test();
+        walker.expr(info.body, Position::Value);
+        let found = walker.effects.clone();
+        let diagnostics = walker.take_diagnostics();
+        analysis.tests[index] = found.ground;
+        tables_mut(tables, info.module)
+            .diagnostics
+            .extend(diagnostics);
+    }
+    verify_clauses(world, &analysis, tables);
+    analysis
+}
+
+/// The contract, checked in both directions at once: a clause must render
+/// exactly the canonical form of what the body does.
+fn verify_clauses(world: &World, analysis: &EffectAnalysis, tables: &mut [ModuleTables]) {
+    for index in 0..world.fns.len() {
+        let info = &world.fns[index];
+        let actual = world.effects.canonical(&analysis.fns[index].ground);
+        let declared = world.effects.canonical(&info.declared_effects);
+        if actual == declared {
+            continue;
+        }
+
+        let wanted = world.effects.clause(&actual);
+        let replacement = if wanted.is_empty() {
+            String::new()
+        } else {
+            format!(" {wanted}")
+        };
+        let edit = TextEdit {
+            span: Span::new(
+                info.sig_end,
+                info.uses_span.map(|s| s.end).unwrap_or(info.sig_end),
+            ),
+            replacement,
+        };
+
+        let missing: Vec<&str> = actual
+            .iter()
+            .filter(|id| !declared.contains(*id))
+            .map(|id| world.effects.path(id))
+            .collect();
+        let dead: Vec<&str> = declared
+            .iter()
+            .filter(|id| !actual.contains(*id))
+            .map(|id| world.effects.path(id))
+            .collect();
+
+        let span = info.uses_span.unwrap_or(info.span);
+        let (code, message) = if dead.is_empty() {
+            (
+                "missing-effect",
+                format!(
+                    "`{}` uses {} but its signature does not say so",
+                    info.name,
+                    missing.join(", ")
+                ),
+            )
+        } else if missing.is_empty() {
+            (
+                "dead-effect",
+                format!(
+                    "`{}` claims {} but never uses {}",
+                    info.name,
+                    dead.join(", "),
+                    if dead.len() == 1 { "it" } else { "them" }
+                ),
+            )
+        } else {
+            (
+                "wrong-effects",
+                format!(
+                    "`{}` uses {} and does not use {}",
+                    info.name,
+                    missing.join(", "),
+                    dead.join(", ")
+                ),
+            )
+        };
+
+        let help = if wanted.is_empty() {
+            "drop the clause — a bare signature is a proof of purity".to_string()
+        } else {
+            format!("write `{wanted}` — `wzi fix` does this for you")
+        };
+        let diagnostic = Diagnostic::error(code, span, message).with_fixit(
+            help,
+            vec![edit],
+            Applicability::MachineApplicable,
+        );
+        tables_mut(tables, info.module).diagnostics.push(diagnostic);
+    }
+}
+
+fn module_ast<'a>(modules: &'a [(String, &'a ast::Module)], module: ModuleId) -> &'a ast::Module {
+    modules[module.0 as usize - world::STD_MODULES].1
+}
+
+fn tables_of(tables: &[ModuleTables], module: ModuleId) -> &ModuleTables {
+    &tables[module.0 as usize - world::STD_MODULES]
+}
+
+fn tables_mut(tables: &mut [ModuleTables], module: ModuleId) -> &mut ModuleTables {
+    &mut tables[module.0 as usize - world::STD_MODULES]
+}
+
+/// Where a function-valued expression sits, which decides whether it may carry
+/// effects at all.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Position {
+    /// Any ordinary value position: a function value here must be pure.
+    Value,
+    /// An argument to an effect-polymorphic parameter: effects flow to us.
+    PolyArg,
+    /// The callee of a direct call: effects happen here.
+    Callee,
+    /// The initialiser of a simple binding: effects travel with the binding.
+    Bind(u32),
+}
+
+struct Scope {
+    /// Slots holding function values, and what those values do.
+    locals: HashMap<u32, FnEffects>,
+    captures: Vec<crate::check::CaptureSource>,
+    /// Set only for the outermost scope of a named function.
+    fn_id: Option<FnId>,
+}
+
+struct Walker<'a> {
+    world: &'a World,
+    module: &'a ast::Module,
+    analysis: &'a EffectAnalysis,
+    tables: &'a ModuleTables,
+    scopes: Vec<Scope>,
+    effects: FnEffects,
+    diagnostics: Vec<Diagnostic>,
+}
+
+impl<'a> Walker<'a> {
+    fn new(
+        world: &'a World,
+        module: &'a ast::Module,
+        analysis: &'a EffectAnalysis,
+        tables: &'a ModuleTables,
+    ) -> Self {
+        Walker {
+            world,
+            module,
+            analysis,
+            tables,
+            scopes: Vec::new(),
+            effects: FnEffects::default(),
+            diagnostics: Vec::new(),
+        }
+    }
+
+    fn enter_fn(&mut self, id: FnId) {
+        self.scopes.push(Scope {
+            locals: HashMap::new(),
+            captures: Vec::new(),
+            fn_id: Some(id),
+        });
+    }
+
+    fn enter_test(&mut self) {
+        self.scopes.push(Scope {
+            locals: HashMap::new(),
+            captures: Vec::new(),
+            fn_id: None,
+        });
+    }
+
+    fn finish(self) -> FnEffects {
+        self.effects
+    }
+
+    fn take_diagnostics(&mut self) -> Vec<Diagnostic> {
+        std::mem::take(&mut self.diagnostics)
+    }
+
+    fn ast(&self) -> &'a ast::Module {
+        self.module
+    }
+
+    // ---- effects of a function-valued expression ----
+
+    /// What calling the value of `expr` would do, in the current scope.
+    fn fn_value_effects(&mut self, expr: ExprId) -> FnEffects {
+        match &self.ast().expr(expr).kind {
+            ExprKind::Closure { body, .. } => self.closure_effects(expr, *body),
+            ExprKind::Name(_) => self.name_effects(expr),
+            _ => FnEffects::default(),
+        }
+    }
+
+    fn name_effects(&mut self, expr: ExprId) -> FnEffects {
+        let Some(res) = self.tables.name_res.get(&expr).copied() else {
+            return FnEffects::default();
+        };
+        match res {
+            NameRes::Fn(id) => {
+                let found = self.analysis.fns[id.0 as usize].clone();
+                if !found.params.is_empty() {
+                    let name = &self.world.fn_info(id).name;
+                    self.diagnostics.push(Diagnostic::error(
+                        "effect-polymorphic-value",
+                        self.ast().expr(expr).span,
+                        format!(
+                            "`{name}` forwards the effects of a function parameter, so it cannot \
+                             be used as a value — call it directly, or wrap it in a closure"
+                        ),
+                    ));
+                }
+                FnEffects {
+                    ground: found.ground,
+                    params: BTreeSet::new(),
+                }
+            }
+            NameRes::Builtin(id) => {
+                let kind = self.world.builtin(id).kind;
+                FnEffects {
+                    ground: self.primitive(kind),
+                    params: BTreeSet::new(),
+                }
+            }
+            NameRes::Local(slot) => self.slot_effects(self.scopes.len() - 1, slot),
+            NameRes::Capture(index) => {
+                let depth = self.scopes.len() - 1;
+                match self.resolve_capture(depth, index) {
+                    Some((scope, slot)) => self.slot_effects(scope, slot),
+                    None => FnEffects::default(),
+                }
+            }
+            _ => FnEffects::default(),
+        }
+    }
+
+    fn resolve_capture(&self, mut scope: usize, mut index: u32) -> Option<(usize, u32)> {
+        loop {
+            let source = *self.scopes.get(scope)?.captures.get(index as usize)?;
+            if scope == 0 {
+                return None;
+            }
+            match source {
+                crate::check::CaptureSource::Local(slot) => return Some((scope - 1, slot)),
+                crate::check::CaptureSource::Capture(outer) => {
+                    scope -= 1;
+                    index = outer;
+                }
+            }
+        }
+    }
+
+    fn slot_effects(&self, scope: usize, slot: u32) -> FnEffects {
+        if scope == 0
+            && let Some(id) = self.scopes[0].fn_id
+            && self.world.fn_info(id).effect_params.contains(&slot)
+        {
+            return FnEffects {
+                ground: EffectSet::new(),
+                params: BTreeSet::from([slot]),
+            };
+        }
+        self.scopes[scope]
+            .locals
+            .get(&slot)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    fn primitive(&self, kind: world::Builtin) -> EffectSet {
+        let mut set = EffectSet::new();
+        for path in world::builtin_effects(kind) {
+            if let Some(id) = self.world.effects.lookup(path) {
+                set.insert(id);
+            }
+        }
+        set
+    }
+
+    /// Computes a closure's effects in a nested scope, without adding them to
+    /// the enclosing function: creating a closure does nothing, calling it does.
+    fn closure_effects(&mut self, expr: ExprId, body: ExprId) -> FnEffects {
+        let captures = self
+            .tables
+            .closures
+            .get(&expr)
+            .map(|info| info.captures.clone())
+            .unwrap_or_default();
+        let outer = std::mem::take(&mut self.effects);
+        self.scopes.push(Scope {
+            locals: HashMap::new(),
+            captures,
+            fn_id: None,
+        });
+        self.expr(body, Position::Value);
+        self.scopes.pop();
+        std::mem::replace(&mut self.effects, outer)
+    }
+
+    // ---- the walk ----
+
+    fn expr(&mut self, expr: ExprId, position: Position) {
+        let kind = self.ast().expr(expr).kind.clone();
+        match &kind {
+            ExprKind::Closure { body, .. } => {
+                let found = self.closure_effects(expr, *body);
+                self.place_fn_value(expr, position, found);
+                return;
+            }
+            ExprKind::Name(_) => {
+                let found = self.name_effects(expr);
+                self.place_fn_value(expr, position, found);
+                return;
+            }
+            _ => {}
+        }
+
+        match &kind {
+            ExprKind::Call { callee, args } => {
+                self.call(expr, Some(*callee), args, None);
+            }
+            ExprKind::MethodCall { base, args, .. } => {
+                self.call(expr, None, args, Some(*base));
+            }
+            ExprKind::Field { base, .. } => self.expr(*base, Position::Value),
+            ExprKind::Index { base, index } => {
+                self.expr(*base, Position::Value);
+                self.expr(*index, Position::Value);
+            }
+            ExprKind::Range { start, end, .. } => {
+                self.expr(*start, Position::Value);
+                self.expr(*end, Position::Value);
+            }
+            ExprKind::Unary { operand, .. } => self.expr(*operand, Position::Value),
+            ExprKind::Binary { lhs, rhs, .. } => {
+                self.expr(*lhs, Position::Value);
+                self.expr(*rhs, Position::Value);
+            }
+            ExprKind::If {
+                cond,
+                then_branch,
+                else_branch,
+            } => {
+                self.expr(*cond, Position::Value);
+                self.expr(*then_branch, Position::Value);
+                if let Some(other) = else_branch {
+                    self.expr(*other, Position::Value);
+                }
+            }
+            ExprKind::Match { scrutinee, arms } => {
+                self.expr(*scrutinee, Position::Value);
+                for arm in arms {
+                    if let Some(guard) = arm.guard {
+                        self.expr(guard, Position::Value);
+                    }
+                    self.expr(arm.body, Position::Value);
+                }
+            }
+            ExprKind::Block(block) => {
+                for stmt in &block.stmts {
+                    self.stmt(stmt);
+                }
+                if let Some(tail) = block.tail {
+                    self.expr(tail, Position::Value);
+                }
+            }
+            ExprKind::Try(inner) => self.expr(*inner, Position::Value),
+            ExprKind::List(elems) | ExprKind::Tuple(elems) => {
+                for &elem in elems {
+                    self.expr(elem, Position::Value);
+                }
+            }
+            ExprKind::MapLit(entries) => {
+                for (key, value) in entries {
+                    self.expr(*key, Position::Value);
+                    self.expr(*value, Position::Value);
+                }
+            }
+            ExprKind::Str(parts) => {
+                for part in parts {
+                    if let ast::StrPart::Hole { expr, .. } = part {
+                        self.expr(*expr, Position::Value);
+                    }
+                }
+            }
+            ExprKind::Missing
+            | ExprKind::Int(_)
+            | ExprKind::Float(_)
+            | ExprKind::Bool(_)
+            | ExprKind::Name(_)
+            | ExprKind::Closure { .. } => {}
+        }
+    }
+
+    /// A function value has landed somewhere. Only three landing places may
+    /// carry effects; everywhere else, a bare `fn` type means pure.
+    fn place_fn_value(&mut self, expr: ExprId, position: Position, found: FnEffects) {
+        if found.is_empty() {
+            return;
+        }
+        match position {
+            Position::PolyArg | Position::Callee => {
+                self.effects.absorb(&found);
+            }
+            Position::Bind(slot) => {
+                let scope = self.scopes.len() - 1;
+                self.scopes[scope]
+                    .locals
+                    .entry(slot)
+                    .or_default()
+                    .absorb(&found);
+            }
+            Position::Value => {
+                let clause = self.world.effects.render(&found.ground);
+                let what = if clause.is_empty() {
+                    "forwards a parameter's effects".to_string()
+                } else {
+                    format!("uses {clause}")
+                };
+                self.diagnostics.push(Diagnostic::error(
+                    "escaping-effectful-fn",
+                    self.ast().expr(expr).span,
+                    format!(
+                        "this function value {what}, so it cannot be stored or returned — a bare \
+                         `fn` type in data means pure, and effect rows in types arrive in v0.3"
+                    ),
+                ));
+            }
+        }
+    }
+
+    fn stmt(&mut self, stmt: &ast::Stmt) {
+        match &stmt.kind {
+            StmtKind::Let { target, value, .. } => {
+                let slot = match self.tables.pat_res.get(target) {
+                    Some(PatRes::Binding(slot)) => Some(*slot),
+                    _ => None,
+                };
+                match slot {
+                    Some(slot) => self.expr(*value, Position::Bind(slot)),
+                    None => self.expr(*value, Position::Value),
+                }
+            }
+            StmtKind::Assign { target, value, .. } => {
+                let slot = match self.tables.name_res.get(target) {
+                    Some(NameRes::Local(slot)) => Some(*slot),
+                    _ => None,
+                };
+                self.expr(*target, Position::Value);
+                match slot {
+                    Some(slot) => self.expr(*value, Position::Bind(slot)),
+                    None => self.expr(*value, Position::Value),
+                }
+            }
+            StmtKind::Expr(expr) => self.expr(*expr, Position::Value),
+            StmtKind::For(loop_kind) => match loop_kind {
+                ast::ForLoop::Iter { iterable, body, .. } => {
+                    self.expr(*iterable, Position::Value);
+                    self.expr(*body, Position::Value);
+                }
+                ast::ForLoop::While { cond, body } => {
+                    self.expr(*cond, Position::Value);
+                    self.expr(*body, Position::Value);
+                }
+                ast::ForLoop::Infinite { body } => self.expr(*body, Position::Value),
+            },
+            StmtKind::Break | StmtKind::Continue => {}
+            StmtKind::Return(value) => {
+                if let Some(value) = value {
+                    self.expr(*value, Position::Value);
+                }
+            }
+            StmtKind::Assert { cond, message } => {
+                self.expr(*cond, Position::Value);
+                if let Some(message) = message {
+                    self.expr(*message, Position::Value);
+                }
+            }
+        }
+    }
+
+    /// A call: the callee's own effects, plus whatever flows in through its
+    /// effect-polymorphic parameters.
+    fn call(
+        &mut self,
+        expr: ExprId,
+        callee: Option<ExprId>,
+        args: &[ast::Arg],
+        receiver: Option<ExprId>,
+    ) {
+        let resolved = self.tables.call_res.get(&expr).cloned();
+        let poly: Vec<u32> = match &resolved {
+            Some(res) => match res.target {
+                CallTarget::Fn(id) => self.analysis.fns[id.0 as usize]
+                    .params
+                    .iter()
+                    .copied()
+                    .collect(),
+                CallTarget::Builtin(id) => {
+                    world::builtin_effect_params(self.world.builtin(id).kind).to_vec()
+                }
+                _ => Vec::new(),
+            },
+            None => Vec::new(),
+        };
+
+        // Argument sub-expressions run first, in source order.
+        if let Some(base) = receiver {
+            self.expr(base, Position::Value);
+        }
+        let poly_args: Vec<usize> = match &resolved {
+            Some(res) => poly
+                .iter()
+                .filter_map(|p| match res.args.get(*p as usize) {
+                    Some(crate::check::ArgSource::Given(index)) => Some(*index as usize),
+                    _ => None,
+                })
+                .collect(),
+            None => Vec::new(),
+        };
+        for (index, arg) in args.iter().enumerate() {
+            let position = if poly_args.contains(&index) {
+                Position::PolyArg
+            } else {
+                Position::Value
+            };
+            self.expr(arg.value, position);
+        }
+
+        // A polymorphic parameter fed by the receiver, or by a default, still
+        // contributes what it does.
+        if let Some(res) = &resolved {
+            for p in &poly {
+                match res.args.get(*p as usize) {
+                    Some(crate::check::ArgSource::Receiver) => {
+                        if let Some(base) = receiver {
+                            let found = self.fn_value_effects(base);
+                            self.effects.absorb(&found);
+                        }
+                    }
+                    Some(crate::check::ArgSource::Default(default)) => {
+                        let found = self.fn_value_effects(*default);
+                        self.effects.absorb(&found);
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        match resolved.as_ref().map(|r| r.target) {
+            Some(CallTarget::Fn(id)) => {
+                let ground = self.analysis.fns[id.0 as usize].ground.clone();
+                self.effects.ground.extend(&ground);
+            }
+            Some(CallTarget::Builtin(id)) => {
+                let kind = self.world.builtin(id).kind;
+                let ground = self.primitive(kind);
+                self.effects.ground.extend(&ground);
+            }
+            Some(CallTarget::Value) | None => {
+                if let Some(callee) = callee {
+                    self.expr(callee, Position::Callee);
+                }
+            }
+            _ => {}
+        }
+        if !matches!(
+            resolved.as_ref().map(|r| r.target),
+            Some(CallTarget::Value) | None
+        ) && let Some(callee) = callee
+        {
+            // A resolved callee is a path, not a value; walk it for nested calls
+            // without treating the name itself as an escaping function value.
+            if let ExprKind::Field { base, .. } = &self.ast().expr(callee).kind {
+                self.expr(*base, Position::Value);
+            }
+        }
+    }
+}

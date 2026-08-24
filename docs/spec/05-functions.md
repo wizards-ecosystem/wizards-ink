@@ -148,7 +148,7 @@ means *pure*; storing or returning an effectful function requires the effect in 
 type: `fn() -> Response uses net`. (Enforced from v0.2 with the rest of the effect
 system — [design/effects.md](../design/effects.md).)
 
-## Effect clauses (`uses`) — parsed, not yet enforced
+## Effect clauses (`uses`) — enforced
 
 A signature may carry an effect clause:
 
@@ -158,13 +158,42 @@ fn read_config(path: String) -> Result<Config, fs.Error> uses fs.read { ... }
 
 `wzi fmt` keeps the clause on the signature line while it fits the 90-column limit, and
 moves it to its own indented line — with the opening brace below it — when it does not.
+Effects inside a clause are always sorted, and a namespace is rolled up (`uses fs`) when
+every effect under it is present.
 
-The v0.1 grammar accepts `uses` clauses so the corpus and all documentation are written
-in final form, but v0.1 does **not** check them. Enforcement — machine-maintained
-"Dial 3" effects, where every effectful function's clause is compiler-verified and
-auto-fixable, and a bare signature is a proof of purity — lands in v0.2. Semantics:
-[design/effects.md](../design/effects.md), decision:
-[ADR-0008](../decisions/0008-effects-dial-3.md).
+The clause is a contract checked in **both** directions: an effect the body reaches and
+the clause omits is an error, and an effect the clause claims and the body never reaches
+is an error too. **A bare signature is a compiler-verified proof of purity.** Nobody
+writes a clause by hand — every such error carries a machine-applicable fix, and
+`wzi fix` applies them all. Semantics: [design/effects.md](../design/effects.md),
+decision: [ADR-0008](../decisions/0008-effects-dial-3.md).
+
+Effects are **declared**, never built in. A module that owns effectful primitives
+declares the effect they carry:
+
+```wzi
+effect ai                   // and `pub effect ai` to export the name
+```
+
+`std.io` declares `io`, `std.fs` declares `fs.read` and `fs.write`, `std.env` declares
+`env`, `std.time` declares `time`, `std.random` declares `random`. Declaring `fs.read`
+also declares the namespace `fs`, which is what makes `uses fs` mean "everything under
+`fs`".
+
+Effects are transitive: a function has the union of its own primitive effects and those
+of everything it calls, computed to a fixpoint (so recursion and mutual recursion are
+fine).
+
+### The rank-1 boundary
+
+Higher-order functions are effect-polymorphic with nothing written: a bare `fn` type in
+**parameter** position forwards whatever its argument does, so `map`'s bare-looking
+signature is *polymorphic*, not a claim of purity. Anywhere else — a struct field, a
+return type, a list element — a bare `fn` type means **pure**, and the compiler enforces
+it: a function value carrying effects may be called, bound to a local, or passed as an
+argument, but not stored or returned. Writing the effect into the type
+(`fn() -> Response uses net`) parses today and is refused with a note; it arrives with
+the capability runtime in v0.3.
 
 ## Entry point
 

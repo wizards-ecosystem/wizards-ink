@@ -32,6 +32,21 @@ enum Command {
     Test { file: Option<PathBuf> },
     /// Scaffold a new Wizzy project
     New { name: String },
+    /// Apply the compiler's machine-applicable fixes — above all, `uses` clauses
+    Fix {
+        /// Entry file, or a whole project when omitted
+        file: Option<PathBuf>,
+        /// Report what would change instead of rewriting
+        #[arg(long)]
+        check: bool,
+    },
+    /// Show the effect tree of a program: what every function can do
+    Effects {
+        /// Entry file, or a whole project when omitted
+        file: Option<PathBuf>,
+        #[arg(long)]
+        json: bool,
+    },
     /// Format source files in the one canonical style
     Fmt {
         /// Files or directories; defaults to `src/` and `tests/` of this project
@@ -39,16 +54,30 @@ enum Command {
         /// Report which files would change instead of rewriting them
         #[arg(long)]
         check: bool,
+        #[arg(long)]
+        json: bool,
     },
 }
 
 fn main() -> ExitCode {
-    match Cli::parse().command {
+    // Every command walks user-shaped trees, so all of them run on the
+    // interpreter's generous stack rather than the default one.
+    on_big_stack(move || match Cli::parse().command {
         Command::Check { file, json } => check(&file, json),
-        Command::Run { file, args } => on_big_stack(move || run(&file, args)),
-        Command::Test { file } => on_big_stack(move || test(file.as_deref())),
+        Command::Run { file, args } => run(&file, args),
+        Command::Test { file } => test(file.as_deref()),
         Command::New { name } => new_project(&name),
-        Command::Fmt { paths, check } => fmt(&paths, check),
+        Command::Fmt { paths, check, json } => fmt(&paths, check, json),
+        Command::Fix { file, check } => fix(file.as_deref(), check),
+        Command::Effects { file, json } => effects(file.as_deref(), json),
+    })
+}
+
+/// Loads either one entry file and its imports, or the whole project.
+fn load(file: Option<&Path>) -> Result<(Vec<ModuleData>, usize), String> {
+    match file {
+        Some(file) => project::load_program(file).map(|modules| (modules, 0)),
+        None => project::load_project(Path::new(".")),
     }
 }
 
@@ -216,6 +245,187 @@ fn test(file: Option<&Path>) -> ExitCode {
     }
 }
 
+/// Applies every `MachineApplicable` fix-it, then re-formats what changed.
+/// Anything less certain is left for a human — that is what applicability is for.
+fn fix(file: Option<&Path>, check_only: bool) -> ExitCode {
+    let mut changed: Vec<String> = Vec::new();
+    // Fixing one file can uncover a diagnostic another fix was masking, so this
+    // runs to a fixpoint rather than once.
+    for _ in 0..8 {
+        let (modules, entry) = match load(file) {
+            Ok(loaded) => loaded,
+            Err(message) => {
+                eprintln!("error: {message}");
+                return ExitCode::FAILURE;
+            }
+        };
+        let checked = project::check_modules(&modules, entry);
+        let mut edited = false;
+        for (index, module) in modules.iter().enumerate() {
+            if !module.syntax_diagnostics().is_empty() {
+                continue;
+            }
+            let edits: Vec<wizc::diagnostics::TextEdit> = checked.module_tables[index]
+                .diagnostics
+                .iter()
+                .flat_map(|d| &d.fixits)
+                .filter(|f| f.applicability == wizc::diagnostics::Applicability::MachineApplicable)
+                .flat_map(|f| f.edits.iter().cloned())
+                .collect();
+            if edits.is_empty() {
+                continue;
+            }
+            let Some(patched) = apply_edits(&module.source, &edits) else {
+                eprintln!("error: overlapping fixes in {}", module.path);
+                return ExitCode::FAILURE;
+            };
+            let patched = wizc::fmt::format(&patched).unwrap_or(patched);
+            if patched == module.source {
+                continue;
+            }
+            edited = true;
+            if !changed.contains(&module.path) {
+                changed.push(module.path.clone());
+            }
+            if !check_only && let Err(err) = std::fs::write(&module.path, &patched) {
+                eprintln!("error: cannot write {}: {err}", module.path);
+                return ExitCode::FAILURE;
+            }
+        }
+        if !edited || check_only {
+            break;
+        }
+    }
+
+    for path in &changed {
+        println!("{path}");
+    }
+    if check_only && !changed.is_empty() {
+        eprintln!(
+            "{} file{} would be fixed",
+            changed.len(),
+            if changed.len() == 1 { "" } else { "s" }
+        );
+        return ExitCode::FAILURE;
+    }
+    if !check_only {
+        println!(
+            "fixed {} file{}",
+            changed.len(),
+            if changed.len() == 1 { "" } else { "s" }
+        );
+    }
+    ExitCode::SUCCESS
+}
+
+/// Applies non-overlapping edits back-to-front. `None` if any two overlap.
+fn apply_edits(source: &str, edits: &[wizc::diagnostics::TextEdit]) -> Option<String> {
+    let mut edits: Vec<_> = edits.to_vec();
+    edits.sort_by_key(|e| (e.span.start, e.span.end));
+    for pair in edits.windows(2) {
+        if pair[1].span.start < pair[0].span.end {
+            return None;
+        }
+    }
+    let mut out = source.to_string();
+    for edit in edits.iter().rev() {
+        let (start, end) = (edit.span.start as usize, edit.span.end as usize);
+        if end > out.len()
+            || start > end
+            || !out.is_char_boundary(start)
+            || !out.is_char_boundary(end)
+        {
+            return None;
+        }
+        out.replace_range(start..end, &edit.replacement);
+    }
+    Some(out)
+}
+
+/// The effect tree: what each function can do, straight from the analysis the
+/// compiler already ran. Tools never re-derive what the compiler knows.
+fn effects(file: Option<&Path>, json: bool) -> ExitCode {
+    let (modules, entry) = match load(file) {
+        Ok(loaded) => loaded,
+        Err(message) => {
+            eprintln!("error: {message}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let checked = project::check_modules(&modules, entry);
+    let analyzed = Analyzed { modules, checked };
+    if !report(&analyzed, false) {
+        return ExitCode::FAILURE;
+    }
+    let world = &analyzed.checked.world;
+
+    let mut rows: Vec<serde_json::Value> = Vec::new();
+    for (index, info) in world.fns.iter().enumerate() {
+        let found = &analyzed.checked.effects.fns[index];
+        let set = world.effects.canonical(&found.ground);
+        let paths: Vec<&str> = {
+            let mut paths: Vec<&str> = set.iter().map(|id| world.effects.path(id)).collect();
+            paths.sort_unstable();
+            paths
+        };
+        let forwards: Vec<String> = found
+            .params
+            .iter()
+            .filter_map(|p| info.params.get(*p as usize).map(|s| s.name.clone()))
+            .collect();
+        rows.push(serde_json::json!({
+            "module": world.module(info.module).name,
+            "function": info.name,
+            "pub": info.is_pub,
+            "effects": paths,
+            "forwards": forwards,
+        }));
+    }
+    rows.sort_by(|a, b| {
+        (a["module"].as_str(), a["function"].as_str())
+            .cmp(&(b["module"].as_str(), b["function"].as_str()))
+    });
+
+    if json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&rows).expect("effects serialize")
+        );
+        return ExitCode::SUCCESS;
+    }
+
+    let mut current = String::new();
+    for row in &rows {
+        let module = row["module"].as_str().unwrap_or_default();
+        if module != current {
+            println!("{module}");
+            current = module.to_string();
+        }
+        let name = row["function"].as_str().unwrap_or_default();
+        let list: Vec<&str> = row["effects"]
+            .as_array()
+            .map(|a| a.iter().filter_map(|v| v.as_str()).collect())
+            .unwrap_or_default();
+        let forwards: Vec<&str> = row["forwards"]
+            .as_array()
+            .map(|a| a.iter().filter_map(|v| v.as_str()).collect())
+            .unwrap_or_default();
+        let mut shown = if list.is_empty() {
+            "pure".to_string()
+        } else {
+            list.join(", ")
+        };
+        if !forwards.is_empty() {
+            shown.push_str(&format!(" + whatever {} does", forwards.join(", ")));
+        }
+        println!("  {name} — {shown}");
+    }
+    if rows.is_empty() {
+        println!("no functions");
+    }
+    ExitCode::SUCCESS
+}
+
 /// Every `.wzi` file under `paths`, or under `src/` and `tests/` by default.
 fn wzi_files(paths: &[PathBuf]) -> Result<Vec<PathBuf>, String> {
     let roots: Vec<PathBuf> = if paths.is_empty() {
@@ -246,7 +456,7 @@ fn wzi_files(paths: &[PathBuf]) -> Result<Vec<PathBuf>, String> {
     Ok(out)
 }
 
-fn fmt(paths: &[PathBuf], check_only: bool) -> ExitCode {
+fn fmt(paths: &[PathBuf], check_only: bool, json: bool) -> ExitCode {
     let files = match wzi_files(paths) {
         Ok(files) => files,
         Err(message) => {
@@ -254,57 +464,84 @@ fn fmt(paths: &[PathBuf], check_only: bool) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let mut changed = 0usize;
+    let mut changed: Vec<String> = Vec::new();
+    let mut problems: Vec<serde_json::Value> = Vec::new();
     let mut failed = false;
     for path in &files {
+        let name = path.display().to_string();
         let source = match std::fs::read_to_string(path) {
             Ok(source) => source,
             Err(err) => {
-                eprintln!("error: cannot read {}: {err}", path.display());
                 failed = true;
+                problems.push(serde_json::json!({ "file": name, "error": err.to_string() }));
+                if !json {
+                    eprintln!("error: cannot read {name}: {err}");
+                }
                 continue;
             }
         };
         match wizc::fmt::format(&source) {
             Ok(formatted) if formatted == source => {}
             Ok(formatted) => {
-                changed += 1;
-                if check_only {
-                    println!("{}", path.display());
-                } else if let Err(err) = std::fs::write(path, formatted) {
-                    eprintln!("error: cannot write {}: {err}", path.display());
+                changed.push(name.clone());
+                if !check_only && let Err(err) = std::fs::write(path, formatted) {
                     failed = true;
-                } else {
-                    println!("{}", path.display());
+                    problems.push(serde_json::json!({ "file": name, "error": err.to_string() }));
+                    if !json {
+                        eprintln!("error: cannot write {name}: {err}");
+                    }
                 }
             }
             Err(diagnostics) => {
                 failed = true;
                 for diagnostic in &diagnostics {
-                    println!(
-                        "{}\n",
-                        wizc::diagnostics::render(diagnostic, &path.display().to_string(), &source)
-                    );
+                    let mut value =
+                        serde_json::to_value(diagnostic).expect("diagnostics serialize");
+                    value["file"] = serde_json::Value::String(name.clone());
+                    problems.push(value);
+                    if !json {
+                        println!(
+                            "{}\n",
+                            wizc::diagnostics::render(diagnostic, &name, &source)
+                        );
+                    }
                 }
             }
         }
     }
-    if failed {
-        return ExitCode::FAILURE;
-    }
-    if check_only && changed > 0 {
-        eprintln!(
-            "{changed} file{} would be reformatted",
-            if changed == 1 { "" } else { "s" }
-        );
-        return ExitCode::FAILURE;
-    }
-    if !check_only {
+
+    if json {
         println!(
-            "formatted {changed} of {} file{}",
-            files.len(),
-            if files.len() == 1 { "" } else { "s" }
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({
+                "checked": files.len(),
+                "changed": changed,
+                "problems": problems,
+            }))
+            .expect("fmt report serializes")
         );
+    } else {
+        for path in &changed {
+            println!("{path}");
+        }
+        if check_only && !changed.is_empty() {
+            eprintln!(
+                "{} file{} would be reformatted",
+                changed.len(),
+                if changed.len() == 1 { "" } else { "s" }
+            );
+        } else if !check_only {
+            println!(
+                "formatted {} of {} file{}",
+                changed.len(),
+                files.len(),
+                if files.len() == 1 { "" } else { "s" }
+            );
+        }
+    }
+
+    if failed || (check_only && !changed.is_empty()) {
+        return ExitCode::FAILURE;
     }
     ExitCode::SUCCESS
 }

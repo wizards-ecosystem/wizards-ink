@@ -160,6 +160,7 @@ impl<'s> Lowerer<'s> {
                 N::FnItem => self.fn_item(child),
                 N::ConstItem => self.const_item(child),
                 N::TestItem => self.test_item(child),
+                N::EffectItem => self.effect_item(child),
                 _ => {}
             }
         }
@@ -250,7 +251,20 @@ impl<'s> Lowerer<'s> {
             .node_of(node, N::ParamList)
             .map(|list| self.fn_params(list))
             .unwrap_or_default();
-        let ret = self.type_child(node).map(|t| self.lower_type(t));
+        let ret_node = self.type_child(node);
+        let ret = ret_node.map(|t| self.lower_type(t));
+        let uses = self
+            .tree
+            .node_of(node, N::UsesClause)
+            .map(|clause| self.uses_clause(clause));
+        let sig_end = ret_node
+            .map(|t| self.span(t).end)
+            .or_else(|| {
+                self.tree
+                    .node_of(node, N::ParamList)
+                    .map(|p| self.span(p).end)
+            })
+            .unwrap_or(name.span.end);
         let body = match self.tree.node_of(node, N::Block) {
             Some(block) => self.lower_expr(block),
             None => self.missing_expr(self.span(node)),
@@ -261,7 +275,39 @@ impl<'s> Lowerer<'s> {
             generics,
             params,
             ret,
+            uses,
+            sig_end,
             body,
+            is_pub,
+            span,
+        }));
+    }
+
+    fn uses_clause(&mut self, node: NodeId) -> UsesClause {
+        let effects = self
+            .tree
+            .nodes_of(node, N::EffectPath)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .map(|path| EffectPath {
+                segments: self.idents(path),
+                span: self.span(path),
+            })
+            .collect();
+        UsesClause {
+            effects,
+            span: self.span(node),
+        }
+    }
+
+    fn effect_item(&mut self, node: NodeId) {
+        let is_pub = self.has(node, T::Pub);
+        let Some(path) = self.tree.node_of(node, N::EffectPath) else {
+            return;
+        };
+        let span = self.span(node);
+        self.module.items.push(Item::Effect(EffectDef {
+            path: self.idents(path),
             is_pub,
             span,
         }));
@@ -996,7 +1042,15 @@ impl<'s> Lowerer<'s> {
                 } else {
                     None
                 };
-                TypeRefKind::Fn { params: types, ret }
+                let uses = self
+                    .tree
+                    .node_of(node, N::UsesClause)
+                    .map(|clause| self.uses_clause(clause));
+                TypeRefKind::Fn {
+                    params: types,
+                    ret,
+                    uses,
+                }
             }
             _ => TypeRefKind::Missing,
         };

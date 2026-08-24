@@ -185,7 +185,7 @@ fn escaping_closures_snapshot_captures() {
 #[test]
 fn optional_chain_short_circuits_argument_evaluation() {
     let out = run_ok(
-        "fn describe(s: String, extra: String) -> String {\n    \"{s}{extra}\"\n}\nfn noisy() -> String {\n    print(\"evaluated\")\n    \"!\"\n}\nfn main() uses io {\n    let absent: Option<String> = None\n    let r = absent?.describe(noisy())\n    print(\"{r.is_none()}\")\n}\n",
+        "fn describe(s: String, extra: String) -> String {\n    \"{s}{extra}\"\n}\nfn noisy() -> String uses io {\n    print(\"evaluated\")\n    \"!\"\n}\nfn main() uses io {\n    let absent: Option<String> = None\n    let r = absent?.describe(noisy())\n    print(\"{r.is_none()}\")\n}\n",
     );
     assert_eq!(out, "true\n");
 }

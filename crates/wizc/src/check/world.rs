@@ -1,12 +1,14 @@
 use std::collections::HashMap;
 
 use crate::ast;
+use crate::check::effects::{EffectSet, Effects};
 use crate::check::types::*;
 use crate::diagnostics::Diagnostic;
 use crate::span::Span;
 
 #[derive(Debug)]
 pub struct World {
+    pub effects: Effects,
     pub modules: Vec<ModuleInfo>,
     pub structs: Vec<StructInfo>,
     pub enums: Vec<EnumInfo>,
@@ -79,6 +81,14 @@ pub struct FnInfo {
     pub generics: u32,
     pub params: Vec<ParamSig>,
     pub ret: Ty,
+    /// What the `uses` clause claims, resolved. A bare signature claims nothing.
+    pub declared_effects: EffectSet,
+    pub uses_span: Option<Span>,
+    /// Where a machine-written `uses` clause is inserted or replaced from.
+    pub sig_end: u32,
+    /// Parameters of function type: bare `fn` in parameter position is
+    /// effect-polymorphic, so whatever is passed carries its effects to us.
+    pub effect_params: Vec<u32>,
     pub body: ast::ExprId,
     pub is_pub: bool,
     pub span: Span,
@@ -174,8 +184,45 @@ pub enum Builtin {
     FsWriteText,
     FsExists,
     EnvArgs,
+    EnvVar,
     IoReadLine,
+    TimeNowMs,
+    TimeSleepMs,
+    RandomInt,
+    RandomFloat,
 }
+
+/// The primitive effects a builtin performs. The std modules own these names;
+/// the compiler hard-codes no effect list (docs/design/effects.md).
+pub fn builtin_effects(kind: Builtin) -> &'static [&'static str] {
+    use Builtin as B;
+    match kind {
+        B::Print | B::IoReadLine => &["io"],
+        B::FsReadText | B::FsExists => &["fs.read"],
+        B::FsWriteText => &["fs.write"],
+        B::EnvArgs | B::EnvVar => &["env"],
+        B::TimeNowMs | B::TimeSleepMs => &["time"],
+        B::RandomInt | B::RandomFloat => &["random"],
+        _ => &[],
+    }
+}
+
+/// Parameters through which a builtin forwards its argument's effects —
+/// `xs.map(f)` has whatever effects `f` has.
+pub fn builtin_effect_params(kind: Builtin) -> &'static [u32] {
+    use Builtin as B;
+    match kind {
+        B::ListMap | B::ListFilter | B::OptMap => &[1],
+        _ => &[],
+    }
+}
+
+/// Every effect the standard library declares, so that a program that imports
+/// nothing still sees a complete effect forest.
+pub const STD_EFFECTS: &[&str] = &["env", "fs.read", "fs.write", "io", "random", "time"];
+
+/// `std`, then one entry per std module. User modules are numbered after these.
+pub const STD_MODULES: usize = 6;
 
 pub const RESERVED_TYPE_NAMES: &[&str] = &[
     "Int",
@@ -482,7 +529,12 @@ impl World {
             ),
             sig("exists", 0, vec![Str], Bool, B::FsExists),
             sig("args", 0, vec![], list(Str), B::EnvArgs),
+            sig("var", 0, vec![Str], opt(Str), B::EnvVar),
             sig("read_line", 0, vec![], opt(Str), B::IoReadLine),
+            sig("now_ms", 0, vec![], Int, B::TimeNowMs),
+            sig("sleep_ms", 0, vec![Int], unit.clone(), B::TimeSleepMs),
+            sig("int", 0, vec![Int, Int], Int, B::RandomInt),
+            sig("float", 0, vec![], Float, B::RandomFloat),
         ];
 
         let id_of = |kind: B| {
@@ -578,11 +630,20 @@ impl World {
                 &[B::FsReadText, B::FsWriteText, B::FsExists],
                 &[("Error", TypeDef::Enum(fs_error))],
             ),
-            std_module("env", &[B::EnvArgs], &[]),
+            std_module("env", &[B::EnvArgs, B::EnvVar], &[]),
             std_module("io", &[B::IoReadLine], &[]),
+            std_module("time", &[B::TimeNowMs, B::TimeSleepMs], &[]),
+            std_module("random", &[B::RandomInt, B::RandomFloat], &[]),
         ];
+        debug_assert_eq!(modules.len(), STD_MODULES);
+
+        let mut effects = Effects::default();
+        for path in STD_EFFECTS {
+            effects.declare(path);
+        }
 
         World {
+            effects,
             modules,
             structs: Vec::new(),
             enums,
@@ -599,7 +660,7 @@ impl World {
     }
 
     pub fn std_module_id(&self, name: &str) -> Option<ModuleId> {
-        self.modules[..4]
+        self.modules[..STD_MODULES]
             .iter()
             .position(|m| m.name == name && name != "std")
             .map(|i| ModuleId(i as u32))
@@ -672,6 +733,10 @@ impl World {
                         generics: def.generics.len() as u32,
                         params: Vec::new(),
                         ret: Ty::unit(),
+                        declared_effects: EffectSet::new(),
+                        uses_span: def.uses.as_ref().map(|clause| clause.span),
+                        sig_end: def.sig_end,
+                        effect_params: Vec::new(),
                         body: def.body,
                         is_pub: def.is_pub,
                         span: def.span,
@@ -698,6 +763,13 @@ impl World {
                     });
                     info.values
                         .insert(def.name.text.clone(), ValueDef::Const(id));
+                }
+                ast::Item::Effect(def) => {
+                    let path: Vec<&str> = def.path.iter().map(|n| n.text.as_str()).collect();
+                    if path.is_empty() {
+                        continue;
+                    }
+                    self.effects.declare(&path.join("."));
                 }
                 ast::Item::Test(def) => {
                     self.tests.push(TestInfo {
@@ -900,9 +972,18 @@ impl World {
                         Some(t) => self.lower_type(module_id, module, &generics, t, diagnostics),
                         None => Ty::unit(),
                     };
+                    let declared_effects = self.resolve_uses(def.uses.as_ref(), diagnostics);
+                    let effect_params = params
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, p)| matches!(p.ty, Ty::Fn(..)))
+                        .map(|(i, _)| i as u32)
+                        .collect();
                     let info = &mut self.fns[id.0 as usize];
                     info.params = params;
                     info.ret = ret;
+                    info.declared_effects = declared_effects;
+                    info.effect_params = effect_params;
                 }
                 ast::Item::Const(def) => {
                     let Some(ValueDef::Const(id)) = self.modules[module_id.0 as usize]
@@ -925,6 +1006,33 @@ impl World {
         }
     }
 
+    /// Resolves a written `uses` clause against the declared effect forest.
+    fn resolve_uses(
+        &self,
+        clause: Option<&ast::UsesClause>,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) -> EffectSet {
+        let mut set = EffectSet::new();
+        let Some(clause) = clause else { return set };
+        for path in &clause.effects {
+            let text = path.text();
+            match self.effects.lookup(&text) {
+                Some(id) => {
+                    set.insert(id);
+                }
+                None => diagnostics.push(Diagnostic::error(
+                    "unknown-effect",
+                    path.span,
+                    format!(
+                        "no effect `{text}` is declared — an effect is declared by the module \
+                         that owns its primitives, with `effect {text}`"
+                    ),
+                )),
+            }
+        }
+        set
+    }
+
     /// TypeRef â†’ Ty within a module and a generic scope.
     pub fn lower_type(
         &self,
@@ -943,16 +1051,26 @@ impl World {
                     .map(|&t| self.lower_type(module_id, module, generics, t, diagnostics))
                     .collect(),
             ),
-            ast::TypeRefKind::Fn { params, ret } => Ty::Fn(
-                params
-                    .iter()
-                    .map(|&t| self.lower_type(module_id, module, generics, t, diagnostics))
-                    .collect(),
-                Box::new(match ret {
-                    Some(r) => self.lower_type(module_id, module, generics, *r, diagnostics),
-                    None => Ty::unit(),
-                }),
-            ),
+            ast::TypeRefKind::Fn { params, ret, uses } => {
+                if let Some(clause) = uses {
+                    diagnostics.push(Diagnostic::error(
+                        "effect-in-type",
+                        clause.span,
+                        "a function type cannot carry an effect row yet — effect-typed \
+                         function values arrive with the capability runtime in v0.3",
+                    ));
+                }
+                Ty::Fn(
+                    params
+                        .iter()
+                        .map(|&t| self.lower_type(module_id, module, generics, t, diagnostics))
+                        .collect(),
+                    Box::new(match ret {
+                        Some(r) => self.lower_type(module_id, module, generics, *r, diagnostics),
+                        None => Ty::unit(),
+                    }),
+                )
+            }
             ast::TypeRefKind::Path { segments, args } => {
                 let args: Vec<Ty> = args
                     .iter()

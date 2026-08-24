@@ -72,10 +72,17 @@ Wizzy is **pre-0.1** — but Wizzy programs run.
   trapping Int arithmetic, and Wizzy-level stack traces, and `wzi fmt` — one canonical
   style, no options. Programs may import project-local modules and `std.fs` /
   `std.env` / `std.io`.
+- v0.2 is under way. **Effects are enforced**: `uses` clauses are inferred across the
+  call graph, checked in both directions, and written for you by `wzi fix`; a bare
+  signature is a compiler-verified proof of purity; higher-order functions are
+  effect-polymorphic with nothing to write; effects are declared (`effect ai`), never
+  built in. `wzi effects` shows the tree. `std.time` and `std.random` joined the
+  library with their namespaces.
 - Tested gates: every `examples/v0.1/` program lexes, parses losslessly, checks clean,
-  runs against golden output, passes its test blocks, and is already in canonical
-  format; formatting is idempotent and never changes a program's syntax tree.
-- Next up: v0.2 — enforced effects, traits, the bytecode VM, structured concurrency.
+  runs against golden output, passes its test blocks, is already in canonical format,
+  and has an effect clause `wzi fix` would not rewrite; formatting is idempotent and
+  never changes a program's syntax tree.
+- Next up: traits, the bytecode VM, structured concurrency.
   See [ROADMAP.md](ROADMAP.md) for the path from v0.1 through self-hosting.
 
 ## Getting started
@@ -94,6 +101,8 @@ cargo run -p wzi -- test examples/v0.1/13-tests.wzi
 cargo run -p wzi -- check examples/v0.1/07-errors.wzi --json
 cargo run -p wzi -- new my-project
 cargo run -p wzi -- fmt --check examples/v0.1
+cargo run -p wzi -- effects examples/v0.1/11-read-file.wzi
+cargo run -p wzi -- fix examples/v0.1/12-word-count.wzi
 ```
 
 Inside a project scaffolded by `wzi new`, a bare `wzi test` runs every test block under

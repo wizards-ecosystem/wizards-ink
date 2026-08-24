@@ -11,6 +11,7 @@ pub enum NodeKind {
     FnItem,
     ConstItem,
     TestItem,
+    EffectItem,
 
     GenericParamList,
     FieldDef,

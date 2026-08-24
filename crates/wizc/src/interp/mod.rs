@@ -85,7 +85,7 @@ pub fn run_tests(checked: &Checked, units: &[ModuleUnit], out: &mut dyn Write) -
 }
 
 fn unit_of<'a>(units: &'a [ModuleUnit<'a>], module: ModuleId) -> &'a ModuleUnit<'a> {
-    &units[module.0 as usize - 4]
+    &units[module.0 as usize - crate::check::world::STD_MODULES]
 }
 
 fn render_panic(panic: &Panic, units: &[ModuleUnit]) -> String {

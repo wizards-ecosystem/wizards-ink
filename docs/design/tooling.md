@@ -20,8 +20,8 @@ Bikeshedding is spent once, here, never again.
 
 | Command | Does |
 | --- | --- |
-| `wzi fix` | Apply compiler fix-its — most importantly, insert/update Dial-3 `uses` clauses |
-| `wzi effects [path]` | Effect tree of a module/function (from WIR-H) |
+| `wzi fix` | Apply compiler fix-its — most importantly, insert/update Dial-3 `uses` clauses. **Shipped.** |
+| `wzi effects [path]` | Effect tree of a module/function. **Shipped.** |
 | `wzi doc` | Render `///` docs to a browsable site |
 | `wzi repl` | Interactive session on the VM |
 | `wzi explain <error-id>` | Long-form explanation + examples for a diagnostic |

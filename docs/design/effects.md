@@ -2,7 +2,14 @@
 
 Decision: [ADR-0008](../decisions/0008-effects-dial-3.md), amended by
 [ADR-0018](../decisions/0018-research-pass-refinements.md) after the adversarial
-research pass ([research/effects.md](../research/effects.md)). Enforcement lands v0.2.
+research pass ([research/effects.md](../research/effects.md)).
+
+**Status: enforced.** Set-based rank-1 inference over the call graph, both-directions
+clause checking, machine-applicable fixes behind `wzi fix`, sorted-and-rolled-up
+canonical rendering in `wzi fmt`, and `wzi effects` over the same analysis. The two
+pieces still outstanding are named where they appear below: effect *rows in types*
+(§Function types) and capability-value mocking (§Effects power determinism), both of
+which need the v0.3 capability runtime.
 
 ## The model
 
@@ -69,8 +76,12 @@ data**. The rule (Flix's, proven livable):
   *polymorphic*, not pure. Documented loudly.
 - A bare `fn(A) -> B` in a **struct field or return position** means **pure**. Storing
   or returning an effectful function writes the effect into the type:
-  `on_click: fn() -> Unit uses net`. This is the only place effect syntax is ever
-  hand-adjacent — and `wzi fix` writes these too.
+  `on_click: fn() -> Unit uses net` (parenthesised when there is more than one:
+  `uses (net, fs.write)`, so its comma cannot be read as a parameter separator).
+  This is the only place effect syntax is ever hand-adjacent — and `wzi fix` writes
+  these too. **Not yet implemented**: the row parses and is refused with a note; until
+  it lands, an effectful function value may be called, bound, or passed as an argument,
+  but not stored or returned.
 - Trait method declarations may carry `uses` bounds (an effect budget impls must fit).
 
 ## Machine-maintenance hygiene
@@ -102,8 +113,8 @@ values** (a fake clock is just a record of functions), *not* delimited-continuat
 effect handlers: multi-shot continuations are permanently out of the language — they
 duplicate stack references, which is poison for the non-atomic refcounting memory model
 ([research/effects.md](../research/effects.md)), and mocking never needs them.
-Generators, if ever wanted, arrive as green-thread coroutines instead. (Lands with v0.2
-enforcement.)
+Generators, if ever wanted, arrive as green-thread coroutines instead. (**Not yet
+implemented**: it needs the capability values of v0.3.)
 
 ## The core semantics: effects are capture sets
 

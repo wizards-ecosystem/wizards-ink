@@ -70,15 +70,21 @@ Small on purpose. Available without import (prelude): `Option`, `Result`, `Some`
 `Ok`, `Err`, `List`, `Map`, `print`, `panic`, `sqrt`, `abs`, `min`, `max`, `Float()`,
 `Int()`.
 
-| Module | Contents (v0.1) |
-| --- | --- |
-| `std.fs` | `read_text(path) -> Result<String, fs.Error>`, `write_text(path, text) -> Result<(), fs.Error>`, `exists(path) -> Bool` |
-| `std.env` | `args() -> List<String>` |
-| `std.io` | `read_line() -> Option<String>` (stdin) |
+| Module | Contents | Declares |
+| --- | --- | --- |
+| `std.fs` | `read_text(path) -> Result<String, fs.Error>`, `write_text(path, text) -> Result<(), fs.Error>`, `exists(path) -> Bool` | `fs.read`, `fs.write` |
+| `std.env` | `args() -> List<String>`, `var(name) -> Option<String>` | `env` |
+| `std.io` | `read_line() -> Option<String>` (stdin) | `io` |
+| `std.time` | `now_ms() -> Int`, `sleep_ms(ms)` | `time` |
+| `std.random` | `int(low, high) -> Int`, `float() -> Float` | `random` |
 
-`std.http`, `std.json`, `std.time`, `std.random`, `std.process` are **v0.2+** — their
-sketches live in [examples/future/](../../examples/future/), and each arrives together
-with its effect namespace.
+`print` is in the prelude and carries `io`. Each module *declares* the effect namespace
+its primitives carry — the compiler has no built-in effect list
+([chapter 5](05-functions.md)).
+
+`std.http`, `std.json`, `std.net`, `std.process` are later — their sketches live in
+[examples/future/](../../examples/future/), and each arrives together with its effect
+namespace.
 
 ## Testing
 

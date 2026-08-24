@@ -8,7 +8,7 @@ fn load_names(path: String) -> Result<List<String>, fs.Error> uses fs.read {
     Ok(text.lines().filter(fn(line) { line.trim().len() > 0 }))
 }
 
-fn main() uses io, fs.read {
+fn main() uses fs.read, io {
     match load_names("names.txt") {
         Ok(names) => {
             print("{names.len()} names:")

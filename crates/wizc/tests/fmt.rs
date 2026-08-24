@@ -39,6 +39,30 @@ fn walk(
     out: &mut Vec<String>,
 ) {
     out.push(format!("{:?}", tree.kind(node)));
+    if tree.kind(node) == wizc::syntax::kind::NodeKind::UsesClause {
+        // An effect row is a set; the formatter sorts and de-duplicates it.
+        let mut paths: Vec<String> = tree
+            .nodes_of(node, wizc::syntax::kind::NodeKind::EffectPath)
+            .map(|path| {
+                tree.node(path)
+                    .children
+                    .iter()
+                    .filter_map(|child| match child {
+                        Child::Token(index) => {
+                            let token = lexed.tokens[*index as usize];
+                            (!wizc::syntax::tree::is_trivia(token.kind))
+                                .then(|| token.span.text(source).to_string())
+                        }
+                        Child::Node(_) => None,
+                    })
+                    .collect::<String>()
+            })
+            .collect();
+        paths.sort();
+        paths.dedup();
+        out.extend(paths);
+        return;
+    }
     for child in &tree.node(node).children {
         match child {
             Child::Token(index) => {
@@ -232,4 +256,115 @@ fn output_respects_the_width() {
             "line over the width: {line:?}"
         );
     }
+}
+
+/// Every defect the formatter audit found, kept as a test so none can return.
+/// The classes, worst first: a comment hoisted in front of `{` (which produced
+/// a file that no longer parsed), a comment duplicated, a comment re-attached
+/// to the wrong member, and layout that was not idempotent.
+#[test]
+fn audit_regressions() {
+    let cases = [
+        // Comma-separated members with comments: the cursor used to run past
+        // the `{`, so every comment before the last comma was hoisted into the
+        // header and emitted twice.
+        (
+            "struct field comment before a comma",
+            "struct P {\n    // the coordinates\n    x: Int,\n    y: Int\n}\n",
+        ),
+        (
+            "struct doc comment between comma-separated fields",
+            "struct P {\n    x: Int,\n    /// the y coordinate\n    y: Int,\n}\n",
+        ),
+        (
+            "enum variant trailing comment",
+            "enum E {\n    A, // first\n    B,\n}\n",
+        ),
+        (
+            "match arm trailing comment",
+            "fn f(n: Int) -> Int {\n    match n {\n        0 => 1, // zero\n        _ => 2,\n    }\n}\n",
+        ),
+        (
+            "comment inside an enum payload",
+            "enum E {\n    A(Int, // c\n        String)\n    B\n}\n",
+        ),
+        // A comment just before a closing delimiter used to be glued to the
+        // previous line and followed by a blank one.
+        (
+            "comment before a closing paren",
+            "fn f() {\n    g(\n        a,\n        // done\n    )\n}\n",
+        ),
+        (
+            "comment before a closing bracket",
+            "fn f() {\n    let xs = [\n        1,\n        // done\n    ]\n}\n",
+        ),
+        (
+            "comment after an opening bracket",
+            "fn f() {\n    let xs = [ // note\n        1,\n    ]\n}\n",
+        ),
+        // A comment inside a broken method chain used to gain a stray space.
+        (
+            "comment inside a method chain",
+            "fn f() {\n    let x = receiver\n        .first() // one\n        .second()\n        .third()\n}\n",
+        ),
+        // A comment inside a string hole must never grow a line break.
+        (
+            "comment inside a string hole",
+            "fn f() {\n    print(\"{a // c\n}\")\n}\n",
+        ),
+        (
+            "comment inside a uses clause",
+            "fn f() uses io, // c\n    fs.read {\n    let a = 1\n}\n",
+        ),
+        (
+            "comment on a signature line",
+            "fn f() { // sig note\n    let a = 1\n}\n",
+        ),
+    ];
+    for (label, source) in cases {
+        assert_safe(label, source);
+    }
+}
+
+/// Comma-separated members and newline-separated members are the same program,
+/// so a comment must document the same member either way.
+#[test]
+fn a_separator_choice_never_moves_a_comment() {
+    let with_commas =
+        fmt::format("struct P {\n    x: Int, // c\n    y: Int\n}\n").expect("formats");
+    let with_newlines =
+        fmt::format("struct P {\n    x: Int // c\n    y: Int\n}\n").expect("formats");
+    assert_eq!(with_commas, with_newlines);
+    assert!(with_commas.contains("x: Int // c"), "{with_commas}");
+}
+
+/// The formatter must never format a dot path two different ways.
+#[test]
+fn spacing_in_the_input_never_survives() {
+    assert_eq!(
+        fmt::format("import std . fs\n").expect("formats"),
+        fmt::format("import std.fs\n").expect("formats")
+    );
+    assert_eq!(
+        fmt::format("pub  effect  fs . read\n").expect("formats"),
+        "pub effect fs.read\n"
+    );
+}
+
+/// Deeply nested expressions are formatted, not crashed on. The formatter walks
+/// the tree recursively, so it runs on the same generous stack the interpreter
+/// uses.
+#[test]
+fn deep_expressions_do_not_overflow() {
+    let chain = std::iter::repeat_n("1", 4000)
+        .collect::<Vec<_>>()
+        .join(" + ");
+    let source = format!("fn f() -> Int {{\n    {chain}\n}}\n");
+    let formatted = std::thread::Builder::new()
+        .stack_size(256 * 1024 * 1024)
+        .spawn(move || fmt::format(&source).map(|out| out.len()))
+        .expect("thread")
+        .join()
+        .expect("no overflow");
+    assert!(formatted.is_ok());
 }

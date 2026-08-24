@@ -32,6 +32,7 @@ pub struct Interp<'a> {
     args: Vec<String>,
     consts: Vec<Option<Value>>,
     stack: Vec<StackEntry>,
+    rng: u64,
     pub(crate) out: &'a mut dyn Write,
 }
 
@@ -75,6 +76,7 @@ impl<'a> Interp<'a> {
             args,
             consts: vec![None; checked.world.consts.len()],
             stack: Vec::new(),
+            rng: seed_rng(),
             out,
         }
     }
@@ -87,8 +89,17 @@ impl<'a> Interp<'a> {
         &self.args
     }
 
+    /// splitmix64 — small, fast, and good enough for `std.random`.
+    pub(crate) fn next_random(&mut self) -> u64 {
+        self.rng = self.rng.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = self.rng;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    }
+
     fn ast(&self, module: ModuleId) -> &'a ast::Module {
-        self.units[module.0 as usize - 4].ast
+        self.units[module.0 as usize - crate::check::world::STD_MODULES].ast
     }
 
     fn tables(&self, module: ModuleId) -> &'a ModuleTables {
@@ -1374,4 +1385,14 @@ enum LoopFlow {
 
 pub(crate) fn canonical(f: f64) -> f64 {
     if f.is_nan() { f64::NAN } else { f }
+}
+
+/// The `random` effect's state. Seeded from the clock; `wzi test` will pin it
+/// once capability-value mocking lands.
+fn seed_rng() -> u64 {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(0x9E3779B97F4A7C15);
+    nanos | 1
 }

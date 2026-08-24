@@ -107,7 +107,7 @@ fn or_else_needs_option() {
 fn unused_results_are_errors() {
     assert_code("fn f(xs: List<Int>) {\n    xs.len()\n}\n", "unused-result");
     assert_clean("fn f(xs: List<Int>) {\n    let _ = xs.len()\n}\n");
-    assert_clean("fn f() {\n    print(\"effect\")\n}\n");
+    assert_clean("fn f() uses io {\n    print(\"effect\")\n}\n");
 }
 
 #[test]
@@ -435,7 +435,7 @@ fn const_cycle_rejected() {
 fn const_must_be_compile_time() {
     assert_code("fn now() -> Int {\n    7\n}\nlet T = now()\n", "const-expr");
     assert_clean(
-        "struct Point {\n    x: Float\n    y: Float\n}\nlet ORIGIN = Point(x: 0.0, y: 0.0)\nlet MAX_RETRIES = 3\nlet GREETING = \"hello {MAX_RETRIES}\"\nfn f() {\n    let _ = ORIGIN.x\n    let _ = MAX_RETRIES\n    print(GREETING)\n}\n",
+        "struct Point {\n    x: Float\n    y: Float\n}\nlet ORIGIN = Point(x: 0.0, y: 0.0)\nlet MAX_RETRIES = 3\nlet GREETING = \"hello {MAX_RETRIES}\"\nfn f() uses io {\n    let _ = ORIGIN.x\n    let _ = MAX_RETRIES\n    print(GREETING)\n}\n",
     );
 }
 
@@ -444,7 +444,7 @@ fn const_must_be_compile_time() {
 #[test]
 fn std_imports_resolve() {
     assert_clean(
-        "import std.fs\nimport std.env\n\nfn f() -> Result<String, fs.Error> uses fs.read {\n    let args = env.args()\n    let _ = args.len()\n    fs.read_text(\"x.txt\")\n}\n",
+        "import std.fs\nimport std.env\n\nfn f() -> Result<String, fs.Error> uses env, fs.read {\n    let args = env.args()\n    let _ = args.len()\n    fs.read_text(\"x.txt\")\n}\n",
     );
     assert_code("import std.net\n", "unknown-module");
 }

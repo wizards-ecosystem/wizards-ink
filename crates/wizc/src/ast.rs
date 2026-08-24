@@ -45,6 +45,37 @@ pub enum Item {
     Fn(FnDef),
     Const(ConstDef),
     Test(TestDef),
+    Effect(EffectDef),
+}
+
+/// `effect ai` — declaring an effect (and, implicitly, every namespace above it).
+#[derive(Clone, Debug)]
+pub struct EffectDef {
+    pub path: Vec<Name>,
+    pub is_pub: bool,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug)]
+pub struct EffectPath {
+    pub segments: Vec<Name>,
+    pub span: Span,
+}
+
+impl EffectPath {
+    pub fn text(&self) -> String {
+        self.segments
+            .iter()
+            .map(|s| s.text.as_str())
+            .collect::<Vec<_>>()
+            .join(".")
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct UsesClause {
+    pub effects: Vec<EffectPath>,
+    pub span: Span,
 }
 
 #[derive(Clone, Debug)]
@@ -89,6 +120,10 @@ pub struct FnDef {
     pub generics: Vec<Name>,
     pub params: Vec<Param>,
     pub ret: Option<TypeId>,
+    pub uses: Option<UsesClause>,
+    /// End of the signature proper — where a machine-written `uses` clause
+    /// goes, and where an existing one is replaced from.
+    pub sig_end: u32,
     pub body: ExprId,
     pub is_pub: bool,
     pub span: Span,
@@ -347,6 +382,9 @@ pub enum TypeRefKind {
     Fn {
         params: Vec<TypeId>,
         ret: Option<TypeId>,
+        /// A written effect row. Bare in parameter position means
+        /// effect-polymorphic; bare anywhere else means pure.
+        uses: Option<UsesClause>,
     },
 }
 

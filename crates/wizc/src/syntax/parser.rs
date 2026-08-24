@@ -276,6 +276,7 @@ impl<'s> Parser<'s> {
             T::Fn => self.fn_item(),
             T::Let => self.const_item(),
             T::Test => self.test_item(),
+            T::Effect => self.effect_item(),
             T::Reserved => {
                 self.reserved_error();
             }
@@ -446,17 +447,58 @@ impl<'s> Parser<'s> {
         let m = self.open();
         self.expect(T::Uses);
         loop {
-            let e = self.open();
-            self.expect(T::Ident);
-            while self.at(T::Dot) {
-                self.advance();
-                self.expect(T::Ident);
-            }
-            self.close(e, EffectPath);
+            self.effect_path();
             if !self.eat(T::Comma) {
                 break;
             }
             self.skip_newlines();
+        }
+        self.close(m, UsesClause);
+    }
+
+    fn effect_path(&mut self) {
+        let e = self.open();
+        self.expect(T::Ident);
+        while self.at(T::Dot) {
+            self.advance();
+            self.expect(T::Ident);
+        }
+        self.close(e, EffectPath);
+    }
+
+    /// `effect ai` — a module declaring an effect its primitives carry. The
+    /// compiler has no built-in effect list (docs/design/effects.md).
+    fn effect_item(&mut self) {
+        let m = self.open();
+        self.eat(T::Pub);
+        self.expect(T::Effect);
+        self.effect_path();
+        self.close(m, EffectItem);
+    }
+
+    /// The effect row of a function *type*. A bare row is one effect; more than
+    /// one is parenthesised, because a bare comma here cannot be told from the
+    /// comma between two parameters.
+    fn type_uses_row(&mut self) {
+        let m = self.open();
+        self.expect(T::Uses);
+        if self.eat(T::LParen) {
+            let saved = self.set_nl(false);
+            loop {
+                self.skip_newlines();
+                if self.at(T::RParen) || self.at_eof() {
+                    break;
+                }
+                self.effect_path();
+                self.skip_newlines();
+                if !self.eat(T::Comma) {
+                    break;
+                }
+            }
+            self.expect(T::RParen);
+            self.restore_nl(saved);
+        } else {
+            self.effect_path();
         }
         self.close(m, UsesClause);
     }
@@ -1157,6 +1199,9 @@ impl<'s> Parser<'s> {
                 if self.at(T::Arrow) {
                     self.advance();
                     self.type_ref();
+                }
+                if self.at(T::Uses) {
+                    self.type_uses_row();
                 }
                 self.close(m, FnType)
             }

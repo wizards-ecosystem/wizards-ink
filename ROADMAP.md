@@ -50,7 +50,7 @@ Language surface in v0.1:
 - `try` propagation, panics, `assert`
 - Always-on `{}` string interpolation with format specs
 - Modules: `import std.*` + project-local modules, `pub` exports
-- `uses` effect clauses **parsed but not enforced** (enforcement is v0.2)
+- `uses` effect clauses parsed (enforcement landed with v0.2)
 - Test blocks (`test "name" { ... }`) + `wzi test`
 - CLI: `wzi run`, `wzi check`, `wzi test`, `wzi fmt`
 - Diagnostics that are structured data first, rendered text second
@@ -68,9 +68,14 @@ copy-on-write behind a `Value`/`Heap` abstraction (see
 - **Memory engine**: reference counting with **drop-guided, frame-limited reuse**
   (see [docs/design/memory.md](docs/design/memory.md)) — committed only after the
   benchmark gate passes
-- **Effects enforced (Dial 3)**: machine-maintained `uses` clauses become
-  compile-checked; `wzi fix` auto-inserts/updates them; `uses`-line merge driver;
-  capability-value mocking (`with time = FakeClock(...)`)
+- **Effects enforced (Dial 3) — done**: rank-1 set-based inference over the call graph
+  (transitive, fixpointed through recursion, implicitly polymorphic in `fn`-typed
+  parameters); `uses` clauses checked in both directions with machine-applicable fixes;
+  `effect <path>` declarations, so the compiler hard-codes no effect list; canonical
+  sorted-and-rolled-up rendering shared by `wzi fmt` and `wzi fix`; `wzi effects`;
+  `std.time` and `std.random` added with their namespaces. Still open here: the
+  `uses`-line merge driver, and capability-value mocking
+  (`with time = FakeClock(...)`), which needs the v0.3 capability runtime.
 - **Traits** (`Show`, `Eq`, `Ord`, `Hash` auto-derived structurally; interpolation
   retargets onto `Show`; Rust-style coherence)
 - **Structured concurrency**: green threads with **fuel-based preemption**, `spawn` +
@@ -91,6 +96,8 @@ plus the concurrency/resource examples from `examples/future/` promoted and pass
 - **WebAssembly backend** (Wasm smoke-tested since v0.2 per the memory benchmark gate)
 - **AI compiler API**: typed holes (`???`), partial-program compilation,
   `expected_type(position)` / `allowed_effects(position)` queries
+- **Effect rows in function types** (`fn() -> T uses net`), so an effectful function
+  value can be stored or returned — the rank-1 boundary v0.2 draws
 - **Actors** for isolated shared state; `Shared<T>` + weak references + debug-mode cycle
   detector
 - Tagged strings (`sql"..."`, `html"..."`) — library protocol over `{}` interpolation

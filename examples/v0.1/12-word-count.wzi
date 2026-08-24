@@ -20,7 +20,7 @@ fn count_words(text: String) -> Map<String, Int> {
     counts
 }
 
-fn main() uses io, fs.read {
+fn main() uses env, fs.read, io {
     let args = env.args()
 
     let path = match args.get(1) {
