@@ -39,6 +39,9 @@ enum Command {
         /// How to render the diagnostics
         #[arg(long, value_enum, default_value_t = Format::Human)]
         format: Format,
+        /// Fail on warnings too — a `???` left in the code is not done
+        #[arg(long)]
+        deny_warnings: bool,
     },
     /// Show what a program is allowed to do, computed from its effects
     Capabilities {
@@ -153,7 +156,12 @@ fn main() -> ExitCode {
     // Every command walks user-shaped trees, so all of them run on the
     // interpreter's generous stack rather than the default one.
     on_big_stack(move || match Cli::parse().command {
-        Command::Check { file, json, format } => {
+        Command::Check {
+            file,
+            json,
+            format,
+            deny_warnings,
+        } => {
             // `--json` is the older spelling of `--format json`; an explicit
             // `--format` is what the caller actually asked for.
             let format = if json && format == Format::Human {
@@ -161,7 +169,7 @@ fn main() -> ExitCode {
             } else {
                 format
             };
-            check(&file, format)
+            check(&file, format, deny_warnings)
         }
         Command::Run {
             file,
@@ -468,7 +476,7 @@ fn units(modules: &[ModuleData]) -> Vec<ModuleUnit<'_>> {
         .collect()
 }
 
-fn check(file: &Path, format: Format) -> ExitCode {
+fn check(file: &Path, format: Format, deny_warnings: bool) -> ExitCode {
     if format == Format::Sarif {
         let session = match Session::open(file) {
             Ok(session) => session,
@@ -478,9 +486,10 @@ fn check(file: &Path, format: Format) -> ExitCode {
             }
         };
         let found = session.diagnostics();
-        let clean = found
-            .iter()
-            .all(|entry| entry.diagnostic.severity != wizc::diagnostics::Severity::Error);
+        let clean = found.iter().all(|entry| {
+            entry.diagnostic.severity != wizc::diagnostics::Severity::Error
+                && !(deny_warnings && !found.is_empty())
+        });
         // A fix carries the edit it would make, and the edit is measured in
         // the file it applies to.
         let sources: Vec<(String, String)> = session
@@ -507,7 +516,11 @@ fn check(file: &Path, format: Format) -> ExitCode {
         }
     };
     let json = format == Format::Json;
-    if report(&analyzed, json) {
+    let clean = report(&analyzed, json);
+    // A warning is worth printing and not worth stopping for — unless the
+    // caller says otherwise, which is what CI says about a `???`.
+    let clean = clean && !(deny_warnings && !analyzed.session_diagnostics().is_empty());
+    if clean {
         if !json {
             println!("{}: ok", file.display());
         }

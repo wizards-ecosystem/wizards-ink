@@ -136,7 +136,8 @@ warning[hole]: `???` here is User
 
 A hole is a **warning**, not an error: the program still checks, and one hole never
 cascades into errors about the code around it, because a hole takes the expected type
-instead of producing one. A `uses` clause on a function that still has a hole is not
+instead of producing one. `wzi check --deny-warnings` is how CI says that a `???` left in
+the code is not done. A `uses` clause on a function that still has a hole is not
 checked in either direction — a clause is a proof about a body, and this body is not
 written yet.
 
