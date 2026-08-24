@@ -121,9 +121,16 @@ canonical format, and carries an effect clause `wzi fix` would not rewrite. Form
 idempotent and never changes a program's syntax tree. The two backends are held to
 byte-identical output, panic text and stack traces included.
 
-**Next.** The memory engine — RC insertion and elision, drop-guided reuse, and
-`wzi explain-memory` — which is also what v0.2's remaining exit gate measures. See
-[ROADMAP.md](ROADMAP.md) for the path from v0.1 through self-hosting.
+- **`inout` costs nothing.** `f(&x)` moves the value out of its place and the writeback
+  puts it back, so what a callee mutates is held nowhere else and mutating it in place is
+  not a copy. Writing through a place threads the same way, uniquifying one hop at a time
+  rather than copying the structure. `xs.push(i)` and `xs[i] = v` are linear, where they
+  used to be quadratic — the first piece of the memory engine, landed as
+  [memory.md](docs/design/memory.md) specifies it.
+
+**Next.** The rest of the memory engine — RC insertion and elision in WIR-M, drop-guided
+reuse, and `wzi explain-memory` — and the benchmark comparison v0.2's exit gate measures.
+See [ROADMAP.md](ROADMAP.md) for the path from v0.1 through self-hosting.
 
 ## Getting started
 

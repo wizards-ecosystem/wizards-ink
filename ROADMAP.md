@@ -136,11 +136,29 @@ The promotion half is **done**: the concurrency and resource sketches left
 and [examples/v0.2/04-resources.wzi](examples/v0.2/04-resources.wzi), which run, format,
 check, pass their test blocks, and match golden output.
 
-The churn half of that gate is still open, and the reason is exactly what
-[memory.md](docs/design/memory.md) predicts: with no borrow inference, reading a
-collection out of its place to pass it `inout` bumps its refcount, so every
-`xs.push(x)` copies — accumulation is quadratic on both backends. That is an IR-level
-optimisation, deliberately not prototyped in either interpreter.
+The churn half is where the engine's first piece landed. What
+[memory.md](docs/design/memory.md) predicted was exactly what happened: with no borrow
+inference, reading a collection out of its place to pass it `inout` bumped its refcount,
+so every `xs.push(x)` copied and accumulation was quadratic. `inout` now compiles as the
+**ownership threading** that document specifies — `f(&x)` is `x = f(x_owned)`, the value
+moves out of its place and the writeback fills the hole, and writing through a place
+(`xs[i] = v`, `rows[0].push(i)`, `m[k] = v`) threads the same way through the design's
+uniquify-chain. Accumulation is linear:
+
+| Workload (release, 40k iterations) | Before | After |
+| --- | --- | --- |
+| `xs.push(i)` | 4393 ms | 39 ms |
+| `xs[i] = v` | 7628 ms | 48 ms |
+| map insert + struct `inout` + nested list | 17910 ms | 58 ms |
+
+The tree-walker keeps the old shape on purpose: it is v0.1's frozen reference backend,
+and memory.md says in as many words not to prototype this there.
+
+What the gate still asks for is the **comparison**: ~1.5x of Go on the churn suite, and
+Nim, Swift and the remaining six benchmarks beside it. That needs those toolchains, and
+the numbers have to be measured rather than assumed. The engine's later pieces — RC
+insertion and elision in WIR-M, drop-guided reuse, `wzi explain-memory` — are what the
+comparison is for.
 
 ## v0.3 — Authority + reach
 
