@@ -1,30 +1,68 @@
 # Contributing to Wizzy
 
-Wizzy is in the design stage. Contributions right now are *design work*: finding defects
-in the spec, proposing better resolutions, writing example programs that stress the
-syntax, and (soon) the Rust interpreter.
+Thanks for your interest in Wizzy! Contributions are welcome — from a one-line spec
+defect report to a full implementation phase. Wizzy is early: the v0.1 design is decided
+and the Rust implementation is in progress, so the most valuable contributions right now
+are:
+
+- **Design defects** — a hole, contradiction, or ambiguity in [docs/spec/](docs/spec/)
+  or the [ADRs](docs/decisions/). Open an issue; the best reports include a Wizzy
+  program that exposes the problem.
+- **Example programs** — programs that stress the syntax or semantics. Examples are
+  design tests: if new syntax reads badly in an example, the syntax is wrong, not the
+  example.
+- **Rust code** — implementation work toward the current phase on
+  [ROADMAP.md](ROADMAP.md). For anything larger than a small fix, open an issue first
+  so the approach is agreed before you write it.
+
+For substantial design *proposals* (new syntax, changed semantics), read
+[How decisions get made](#how-decisions-get-made) first — Wizzy's process is stricter
+than most projects'.
+
+## Getting set up
+
+You need a recent stable [Rust toolchain](https://rustup.rs/).
+
+```sh
+git clone https://github.com/limbwizard/wizards-ink
+cd wizards-ink
+cargo build
+cargo test
+```
+
+Before opening a pull request, make sure the tree is clean:
+
+```sh
+cargo fmt --all
+cargo clippy --all-targets -- -D warnings
+cargo test
+```
+
+Code standards — for humans and AI agents equally — live in [AGENTS.md](AGENTS.md).
+The short version: fix root causes, no workarounds; comments are rare and short; small
+modules, no premature abstraction; unit tests colocated, corpus tests in `tests/`.
 
 ## How decisions get made
 
 Every design fork is **decided**, not left open. The rules:
 
-1. **No open questions in the docs.** A doc either records a decision or it doesn't ship.
-   "We'll see" is not a design.
+1. **No open questions in the docs.** A doc either records a decision or it doesn't
+   ship. "We'll see" is not a design.
 2. **Every decision gets a record** in [docs/decisions/](docs/decisions/) — numbered,
-   dated, `Status: accepted`, stating the problem, the decision, the rationale, and what
-   evidence would justify revisiting it.
-3. **Decisions are revisitable, not relitigable.** To change one, open a superseding ADR
-   that cites *new evidence* (a benchmark, a prototype, real programs that hurt). Taste
-   alone doesn't reopen a decision.
+   dated, `Status: accepted`, stating the problem, the decision, the rationale, and
+   what evidence would justify revisiting it.
+3. **Decisions are revisitable, not relitigable.** To change one, open a superseding
+   ADR that cites *new evidence* (a benchmark, a prototype, real programs that hurt).
+   Taste alone doesn't reopen a decision.
 4. **Design from programs inward.** A proposal that changes syntax or semantics must
-   include example programs before it includes implementation notes. If the examples don't
-   read better, the feature doesn't land.
+   include example programs before it includes implementation notes. If the examples
+   don't read better, the feature doesn't land.
 5. **Evaluation criteria** for any feature (from [docs/vision.md](docs/vision.md)):
-   human usability, AI usability, compiler inferability, safety, toolability, performance,
-   complexity budget, composability, escape hatch. Favor deletion — a smaller coherent
-   language beats a pile of interesting ideas.
+   human usability, AI usability, compiler inferability, safety, toolability,
+   performance, complexity budget, composability, escape hatch. Favor deletion — a
+   smaller coherent language beats a pile of interesting ideas.
 
-## Decision record template
+### Decision record template
 
 ```markdown
 # ADR-NNNN: Title
@@ -53,7 +91,8 @@ The concrete evidence that would justify a superseding ADR.
 - Cross-link with relative Markdown links; keep chapters short enough to read in one
   sitting.
 
-## Licensing
+## License
 
-By contributing, you agree your contributions are dual-licensed under MIT OR Apache-2.0,
-without any additional terms.
+By contributing, you agree that your contributions are dual-licensed under
+MIT OR Apache-2.0 (see [LICENSE-MIT](LICENSE-MIT) and [LICENSE-APACHE](LICENSE-APACHE)),
+without any additional terms or conditions.

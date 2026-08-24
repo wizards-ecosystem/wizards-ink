@@ -1,10 +1,12 @@
 # Wizzy — Working Standards
 
-Wizzy (Wizards Ink) is a new programming language. Design docs are law:
+Wizzy (Wizards Ink) is a new programming language. These standards apply to every
+contributor, human or AI. Design docs are law:
 
-- `docs/decisions/` — every design decision (ADRs). Never contradict one; supersede it.
-- `docs/spec/` — the v0.1 language spec. `docs/design/` — architecture. `examples/v0.1/`
-  — the acceptance corpus: every program there must work.
+- `docs/decisions/` — every design decision (ADRs). Never contradict one; supersede it
+  (process in `CONTRIBUTING.md`).
+- `docs/spec/` — the v0.1 language spec. `docs/design/` — decided architecture.
+- `examples/v0.1/` — the acceptance corpus: every program there must work.
 
 ## Absolutes
 
@@ -14,12 +16,13 @@ Wizzy (Wizards Ink) is a new programming language. Design docs are law:
   unclear function, or a decision directly affecting that code that intuition can't
   recover from the code itself. Never restate what the code says, what git history
   records, or what the docs explain. No long prose comments.
-- Simple and powerful: one mechanism per job. If two constructs are secretly one, ship
-  one.
+- **Simple and powerful: one mechanism per job.** If two constructs are secretly one,
+  ship one.
 
 ## Rust
 
-- Edition 2024. `cargo fmt` clean. `cargo clippy --all-targets -- -D warnings` clean.
+- Edition 2024. Before any commit: `cargo fmt --all`, then
+  `cargo clippy --all-targets -- -D warnings` and `cargo test` both clean.
 - Unit tests colocated (`#[cfg(test)]`); corpus/integration tests in `tests/`.
 - Small modules, flat hierarchies, no premature abstraction. Match existing style.
 - The compiler library is `crates/wizc`; every frontend (`wzi` CLI, future LSP/MCP) is a
