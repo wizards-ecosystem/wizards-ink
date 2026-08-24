@@ -89,14 +89,21 @@ its first commit** ([research/syntax-tooling.md](../research/syntax-tooling.md))
 - One library crate; the `wzi` CLI, the persistent JSON-RPC service, the LSP server, and
   an **MCP server** are four thin frontends over identical queries.
 
-The service API (same engine the CLI uses):
+The service API (same engine the CLI uses), **shipped in v0.2** as `wzi serve`,
+`wzi lsp` and `wzi mcp` over one dispatch table:
 
 ```text
-parse(source)                    diagnostics(partial_program)
-expected_type(position)          infer_type(expression)
-allowed_effects(position)        explain_error(error_id)
-symbols(scope)                   possible_tokens(position)
+open(file|root)                  edit(file, source)
+diagnostics()                    typeAt(position)
+expectedType(position)           allowedEffects(position)
+symbols(position)                hover(position)
+definition(position)             effects()
+format(file)                     explain(code)
 ```
+
+`possible_tokens(position)` is still last, for the reason below. `expectedType` answers
+from the checker's own result today; the version that answers *between* tokens arrives
+with typed holes.
 
 An agent asks *"what can legally appear here?"* instead of guessing:
 

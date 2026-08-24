@@ -22,9 +22,12 @@ Bikeshedding is spent once, here, never again.
 | --- | --- |
 | `wzi fix` | Apply compiler fix-its — most importantly, insert/update Dial-3 `uses` clauses. **Shipped.** |
 | `wzi effects [path]` | Effect tree of a module/function. **Shipped.** |
+| `wzi explain <code>` | Long-form explanation + examples for a diagnostic. **Shipped.** |
+| `wzi serve` | The query service over stdio: one JSON object per line. **Shipped.** |
+| `wzi lsp` | The Language Server Protocol, over the same queries. **Shipped.** |
+| `wzi mcp` | The Model Context Protocol, over the same queries. **Shipped.** |
 | `wzi doc` | Render `///` docs to a browsable site |
 | `wzi repl` | Interactive session on the VM |
-| `wzi explain <error-id>` | Long-form explanation + examples for a diagnostic |
 
 ## v0.3 commands
 
@@ -35,7 +38,6 @@ Bikeshedding is spent once, here, never again.
 | `wzi add <pkg>` | Add dependency with capability-diff approval |
 | `wzi audit` | Effect/capability/unsafe deltas across dependency updates |
 | `wzi explain-memory [path]` | Show uniqueness/reuse/allocation decisions ([memory.md](memory.md)) |
-| `wzi serve` | The compiler-service API for IDEs/agents ([compiler-architecture.md](compiler-architecture.md)) |
 
 ## Testing beyond v0.1
 
@@ -50,7 +52,10 @@ fuzzing.
    diagnostics additionally emit `--format=sarif` for CI/code-scanning interop.
 2. Anything the compiler knows, a tool can query — no private knowledge. The CLI, the
    JSON-RPC service, the LSP server, and the MCP server are four thin frontends over the
-   same query database ([compiler-architecture.md](compiler-architecture.md)).
+   same query database ([compiler-architecture.md](compiler-architecture.md)). They share
+   one dispatch table in the source, so a query added for one is available to all four
+   and none can answer a question the others cannot: the MCP tool list is *generated*
+   from that table rather than written beside it.
 3. Tools never guess: they read WIR-H facts. If a tool wants information the IR lost,
    the fix is to stop erasing it, not to re-derive it heuristically.
 4. `wzi fix` applies only `MachineApplicable` suggestions automatically; a **semantic

@@ -62,6 +62,29 @@ pub struct ModuleTables {
     pub resource_pats: HashMap<ast::PatId, Option<StructId>>,
     /// What each non-local exit closes on its way out ([linear::Drops]).
     pub drops: linear::Drops,
+    /// Every binding the module introduces, with the range it is visible
+    /// over — what a query needs to answer "what is in scope here".
+    pub bindings: Vec<Binding>,
+    /// The resolved type of every expression and every pattern binding, so a
+    /// tool never re-derives one.
+    pub expr_tys: HashMap<ast::ExprId, types::Ty>,
+    pub pat_tys: HashMap<ast::PatId, types::Ty>,
+}
+
+/// One name a body introduces: a `let`, a `var`, a parameter, or a pattern
+/// binding, with the source range it can be named over.
+#[derive(Clone, Debug)]
+pub struct Binding {
+    pub name: String,
+    pub ty: types::Ty,
+    /// Where the name itself is written.
+    pub decl: crate::span::Span,
+    /// The scope it belongs to: a block, a match arm, a loop body, a whole
+    /// function.
+    pub over: crate::span::Span,
+    /// Whether it can be assigned: a `var`, or an `inout` parameter.
+    pub assignable: bool,
+    pub is_param: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

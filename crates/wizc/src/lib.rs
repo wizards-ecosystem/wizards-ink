@@ -1,6 +1,8 @@
+pub mod api;
 pub mod ast;
 pub mod check;
 pub mod diagnostics;
+pub mod explain;
 pub mod fmt;
 pub mod interp;
 pub mod lower;

@@ -1,0 +1,597 @@
+//! Long-form explanations, one per diagnostic code.
+//!
+//! A diagnostic says what is wrong at a place; an explanation says why the
+//! language is like that, which is the part that stops the mistake happening
+//! again. Wizzy's rarest errors are the ones where a habit from another
+//! language is simply not how this one works, so those are explained first.
+//!
+//! Codes with no long form yet answer honestly rather than guessing —
+//! `wzi explain --list` says which have one.
+
+/// The explanation for a diagnostic code, if one is written.
+pub fn explain(code: &str) -> Option<&'static str> {
+    EXPLANATIONS
+        .iter()
+        .find(|(name, _)| *name == code)
+        .map(|(_, text)| *text)
+}
+
+/// Every code that has a long-form explanation, sorted.
+pub fn explained() -> Vec<&'static str> {
+    let mut codes: Vec<&'static str> = EXPLANATIONS.iter().map(|(name, _)| *name).collect();
+    codes.sort_unstable();
+    codes
+}
+
+const EXPLANATIONS: &[(&str, &str)] = &[
+    (
+        "missing-effect",
+        "\
+A function does something its `uses` clause does not mention.
+
+A `uses` clause is a proof, not a comment: the compiler infers what a body
+really does across the whole call graph and holds the clause to exactly that.
+Reaching one `io` primitive, however deep, puts `io` in the clause.
+
+    fn greet(name: String) {        // error: this uses io
+        print(\"hello, {name}\")
+    }
+
+    fn greet(name: String) uses io {
+        print(\"hello, {name}\")
+    }
+
+You do not have to write these by hand. `wzi fix` inserts and updates every
+clause in a file, and the same code renders them, so a machine-written clause
+and a hand-written one are byte-identical.
+
+See docs/spec/05-functions.md and docs/design/effects.md.",
+    ),
+    (
+        "dead-effect",
+        "\
+A `uses` clause claims an effect the body cannot reach.
+
+The clause is checked in both directions. Claiming less than you do is a lie;
+claiming more is also a lie, and a costlier one — a caller has to claim it too,
+so one stale effect spreads through every signature above it.
+
+    fn add(a: Int, b: Int) -> Int uses io {   // error: never uses io
+        a + b
+    }
+
+Drop the clause. A bare signature is a compiler-verified proof of purity, which
+is worth more than any comment saying the same thing.
+
+See docs/design/effects.md.",
+    ),
+    (
+        "uncanonical-effects",
+        "\
+The effects are right, but not spelled the way the compiler spells them.
+
+There is one canonical form for any set of effects: sorted, and rolled up so
+that `fs.read, fs.write` becomes `fs` when the namespace has nothing else in it.
+One set, one spelling — which is what lets `wzi fmt` and `wzi fix` agree without
+`wzi fmt` knowing anything about effects, and what stops a merge conflict on a
+line no human wrote.
+
+`wzi fix` rewrites the clause.
+
+See docs/design/effects.md.",
+    ),
+    (
+        "escaping-effectful-fn",
+        "\
+An effectful function value is being stored, returned, or otherwise kept.
+
+A bare `fn` type in *parameter* position is effect-polymorphic: `map(xs, f)` has
+whatever effects `f` has, and neither signature says a word about it. But a bare
+`fn` type in *data* means pure, so a function value that escapes — into a
+struct, a list, a return — has to be one.
+
+    fn later() -> fn() {
+        fn() { print(\"hi\") }      // error: this closure uses io
+    }
+
+Until effect rows in types arrive in v0.3, call it where it is made, or take it
+as a parameter instead of returning it.
+
+See docs/design/effects.md.",
+    ),
+    (
+        "use-after-move",
+        "\
+A resource was used after it was given away.
+
+A `resource` is a value the world holds exactly once — a file handle, a socket,
+a transaction. Passing one to a function that takes it *by value* moves it, and
+what is left behind is nothing at all.
+
+    let f = open(path)
+    archive(f)              // ownership moves into archive
+    close(f)                // error: `f` was already moved
+
+Reading a field (`f.name`) and passing it `inout` (`record(&f, x)`) both borrow
+without consuming, so use it before the move — or have the callee hand it back.
+
+See docs/spec/12-resources.md.",
+    ),
+    (
+        "resource-not-consumed",
+        "\
+A scope ended with a resource still live.
+
+Resources may not be dropped silently, because the compiler cannot know which
+ending you meant: a transaction has `commit` and `rollback`, a file has `close`
+and `close_without_flush`. So it makes you say.
+
+    fn main() uses io {
+        let l = open(\"audit\")
+    }                          // error: `l` is still live here
+
+Give it to something that takes it by value. Branches have to agree: consuming
+on one arm of an `if` and not the other is the same error.
+
+Early exits are different. `return`, a failing `try`, `break` and `continue`
+close what they leave behind in reverse declaration order, because abandoning a
+value has only one right answer.
+
+See docs/spec/12-resources.md and docs/decisions/0025-resource-cleanup.md.",
+    ),
+    (
+        "resource-inside",
+        "\
+A resource ended up inside another type.
+
+A resource may be a binding, a parameter, a return, a field of another resource,
+or the payload of an `Option` or a `Result`. Nowhere else — a `List`, a `Map`, a
+tuple, an ordinary struct, a closure's captures, a `Task` or a `Channel` would
+all copy, drop or compare it as if it were data, and none of those mean anything
+for a thing the world holds once.
+
+`Option` and `Result` are how absence and failure are spelled rather than
+containers, so they carry one; a value of such a type is linear too.
+
+See docs/spec/12-resources.md.",
+    ),
+    (
+        "resource-without-close",
+        "\
+A `resource` type has no `close`.
+
+Every resource needs exactly one `fn close(r: T)` in the module that declares
+it. That is what a `return`, a failing `try`, a `break` or a `continue`
+abandons the value to, and there is no sensible default for something the world
+holds once.
+
+    resource Ledger {
+        name: String
+    }
+
+    fn close(l: Ledger) uses io {
+        match l {
+            Ledger(name: n) => print(\"closed {n}\")
+        }
+    }
+
+Taking the value apart with `match` is how the chain of moves ends.
+
+See docs/spec/12-resources.md.",
+    ),
+    (
+        "resource-captured",
+        "\
+A closure tried to capture a resource.
+
+A closure runs somewhere else, and what it captures it captures as data — a copy
+for an escaping closure, a shared cell for a non-escaping one. A resource is the
+one thing there is only one of, so neither is possible.
+
+Pass it in as an argument instead, so the move is written down where it happens.
+
+See docs/spec/12-resources.md and docs/spec/05-functions.md.",
+    ),
+    (
+        "spawn-outside-scope",
+        "\
+`spawn` needs an enclosing `scope`.
+
+`scope { }` is what makes concurrency safe: leaving it — normally, by `return`,
+by `break`, or by a panic — first waits for every task it started. No task can
+outlive its scope, so no task can leak.
+
+    scope {
+        let a = spawn fetch(1)
+        let b = spawn fetch(2)
+        combine(a.join(), b.join())
+    }
+
+The `scope` has to be lexically in the same function or closure body: a closure
+does not inherit the scopes around where it was written, because it does not run
+there.
+
+See docs/spec/11-concurrency.md.",
+    ),
+    (
+        "no-string-plus",
+        "\
+`+` does not join strings.
+
+Wizzy has one way to build text, and it is interpolation:
+
+    let greeting = \"hello, {name}!\"
+
+Any expression with a text form goes in a hole, formatted with `{value:spec}`
+when you need it. Keeping `+` numeric means the operator never quietly changes
+meaning with the types of its operands, and it means there is one obvious way to
+write the common case.
+
+See docs/spec/08-strings.md.",
+    ),
+    (
+        "one-loop",
+        "\
+Wizzy has one loop keyword.
+
+`for` covers all three shapes, and the shape is whatever follows it:
+
+    for item in items { }        // iterate
+    for count < limit { }        // while
+    for { }                      // forever
+
+`while`, `do` and `loop` are reserved words solely so this message can exist
+instead of `unknown name`. One mechanism per job.
+
+See docs/spec/04-expressions-and-control-flow.md.",
+    ),
+    (
+        "no-increment",
+        "\
+There is no `++`.
+
+`n += 1` says the same thing, works on every numeric type, and never has a
+before-or-after version to remember. `++` and `--` exist in other languages as
+expressions with a value, which is where their sharp edges come from.
+
+See docs/decisions/0022-shortcuts.md.",
+    ),
+    (
+        "no-semicolons",
+        "\
+Statements end at the newline.
+
+There are no semicolons to add, remove, or forget, and no line-continuation
+rules to learn: an expression that has not finished simply continues, because
+the parser knows it is not finished.
+
+See docs/spec/01-lexical.md.",
+    ),
+    (
+        "comparison-chain",
+        "\
+Comparisons do not chain.
+
+`a < b < c` parses in most languages as `(a < b) < c`, which compares a Bool
+with a number. Wizzy rejects it rather than guessing, so write what you meant:
+
+    a < b && b < c
+
+See docs/spec/04-expressions-and-control-flow.md.",
+    ),
+    (
+        "try-needs-result",
+        "\
+`try` works on a `Result`, and only inside a function that returns one.
+
+`try` is a prefix, not a suffix, and it means \"give me the `Ok` value or return
+the `Err` from here\":
+
+    fn load(path: String) -> Result<Config, fs.Error> uses fs.read {
+        let text = try fs.read_text(path)
+        parse(text)
+    }
+
+There are no exceptions in Wizzy, so a failure is always a value in a type, and
+always visible in the signature.
+
+See docs/spec/07-errors.md.",
+    ),
+    (
+        "try-newline",
+        "\
+`try` takes the expression on the same line.
+
+    let text = try fs.read_text(path)
+
+A `try` alone at the end of a line would make the next line's meaning depend on
+what came before it, which is exactly the ambiguity newline-terminated
+statements exist to remove.
+
+See docs/spec/07-errors.md.",
+    ),
+    (
+        "non-exhaustive",
+        "\
+A `match` does not cover every case.
+
+Exhaustiveness is checked structurally, and the error names a value that would
+reach no arm — that witness is the point: it tells you which case you forgot
+rather than only that you forgot one.
+
+    match result {
+        Ok(v) => v
+        Err(e) => 0
+    }
+
+`_` covers the rest when you genuinely mean the rest.
+
+See docs/spec/06-pattern-matching.md.",
+    ),
+    (
+        "unreachable-arm",
+        "\
+An arm can never be reached: an earlier one already covers everything it
+matches.
+
+Arms are tried in order, so a `_` or a bare binding before a specific pattern
+swallows it. Move the specific case up.
+
+See docs/spec/06-pattern-matching.md.",
+    ),
+    (
+        "unused-result",
+        "\
+A value was produced and thrown away.
+
+In a language where errors are values, a discarded value is usually a discarded
+error. If you really mean to drop it, say so:
+
+    let _ = risky()
+
+See docs/spec/07-errors.md.",
+    ),
+    (
+        "inout-needs-ref",
+        "\
+An `inout` parameter needs `&` at the call.
+
+    fn grow(xs: inout List<Int>) {
+        xs.push(0)
+    }
+
+    grow(&items)
+
+Mutation through a call is always visible at the call site. That is the whole
+point of `inout`: you never have to read a function's signature to know whether
+your variable can change.
+
+See docs/spec/05-functions.md.",
+    ),
+    (
+        "ref-not-inout",
+        "\
+`&` was passed to a parameter that is not `inout`.
+
+`&` is not a general reference operator — Wizzy has no references. It marks the
+one place a call can write back into your variable, so it may only appear where
+the callee asked for it.
+
+See docs/spec/05-functions.md.",
+    ),
+    (
+        "immutable",
+        "\
+A `let` binding cannot be reassigned.
+
+    let total = 0
+    total += 1        // error
+
+    var total = 0
+    total += 1        // fine
+
+Immutable is the default because most bindings never change, and the ones that
+do are worth spotting.
+
+See docs/spec/02-bindings-and-mutation.md.",
+    ),
+    (
+        "duplicate-binding",
+        "\
+A name is already defined in this scope.
+
+Shadowing works, but it needs a new scope — an inner block, a match arm, a loop
+body. Redefining a name beside its first definition is almost always a mistake
+rather than an intention.
+
+See docs/spec/02-bindings-and-mutation.md.",
+    ),
+    (
+        "map-key-type",
+        "\
+This type cannot be a map key.
+
+A key needs `Hash`, which is derived structurally: a type has it exactly when
+everything it is built from has it. That rules out `Float` and anything
+containing one, because IEEE equality is not an equivalence — `NaN` equals
+nothing, including itself — and a hash has to agree with equality.
+
+Function types, tasks and channels have none of the four traits at all.
+
+See docs/spec/10-traits.md.",
+    ),
+    (
+        "missing-bound",
+        "\
+A type parameter is used for something its bounds do not allow.
+
+A type parameter supports only what *every* type supports until its bound says
+more:
+
+    fn largest<T: Ord>(xs: List<T>) -> Option<T> { ... }
+
+`Ord` and `Hash` each imply `Eq`, so `T: Ord` never needs `+ Eq` beside it.
+
+See docs/spec/10-traits.md.",
+    ),
+    (
+        "not-displayable",
+        "\
+This value has no text form, so it cannot go in a `{}` hole.
+
+Interpolation is checked against `Show`, derived structurally like the other
+three traits. Function values, tasks and channels have none of them: there is
+nothing honest to print for a running thread.
+
+See docs/spec/08-strings.md and docs/spec/10-traits.md.",
+    ),
+    (
+        "escaping-fn-param",
+        "\
+A non-escaping closure captured a variable it then mutated — or an escaping one
+tried to.
+
+A closure a function only *calls* may capture enclosing `var`s and write through
+them. A closure that is stored, returned, or kept for later captures copies, and
+writing to a copy would never be visible anywhere, so it is an error rather than
+a silent no-op.
+
+For long-lived state, take and return values instead:
+
+    fn(state: State, event: Event) -> State
+
+See docs/spec/05-functions.md.",
+    ),
+    (
+        "const-expr",
+        "\
+This expression cannot appear in a `const`.
+
+A constant is evaluated once, before anything runs, so it may not do anything
+that depends on when it happens: no effects, no closures, no `spawn`, no
+`scope`.
+
+See docs/decisions/0021-calls-and-constants.md.",
+    ),
+    (
+        "cannot-infer",
+        "\
+There is not enough information to know this type.
+
+Inference is local and complete inside a function, but it never crosses a
+signature: parameters and returns are always written. An empty collection needs
+either an annotation or a use that pins it down:
+
+    var seen: Map<String, Int> = [:]
+
+See docs/spec/03-types.md.",
+    ),
+    (
+        "unknown-name",
+        "\
+No binding, function, constant, or type by that name is visible here.
+
+If it lives in another module, `import` it — Wizzy has no ambient globals beyond
+the prelude, so everything a file can reach is written at the top of it.
+
+See docs/spec/09-modules.md.",
+    ),
+    (
+        "unknown-method",
+        "\
+No function with that name takes this value as its first argument.
+
+There are no methods in Wizzy: `x.f(y)` *is* `f(x, y)`, resolved among the
+functions in scope whose first parameter type matches. So a \"method\" is missing
+exactly when the function is missing or not imported.
+
+See docs/spec/05-functions.md.",
+    ),
+    (
+        "ambiguous-call",
+        "\
+Two functions in scope could take this call.
+
+Wizzy has no overloading: one name is one function per scope. When a dot-call
+could resolve to either of two imported functions, name the one you mean.
+
+See docs/spec/05-functions.md.",
+    ),
+    (
+        "private-item",
+        "\
+This item is not `pub`, so it is visible only inside the module that declares
+it.
+
+Module boundaries are the unit of privacy: everything is private by default, and
+`pub` is the whole export list.
+
+See docs/spec/09-modules.md.",
+    ),
+    (
+        "private-effect",
+        "\
+This effect is declared but not `pub`, so it cannot be named from another
+module.
+
+Effects are declared like anything else — the compiler hard-codes no list of
+them — which means they follow the same visibility rules.
+
+See docs/design/effects.md.",
+    ),
+    (
+        "fmt-unstable",
+        "\
+`wzi fmt` refused to rewrite a file.
+
+The formatter checks its own output: it re-lexes and re-parses what it produced
+and compares the syntax tree and every comment against the input. When they
+differ it hands your file back untouched and reports this instead of writing a
+corrupted one.
+
+This is a formatter bug. Please report it with the file.
+
+See docs/design/tooling.md.",
+    ),
+    (
+        "no-overload",
+        "\
+The arguments do not fit any function with this name.
+
+Only builtins come in several shapes (`abs` on `Int` and on `Float`); everything
+else is one name, one function. The error lists what was expected.
+
+See docs/spec/05-functions.md.",
+    ),
+    (
+        "type-mismatch",
+        "\
+Two types had to be the same and were not.
+
+Wizzy has no implicit conversions at all — not `Int` to `Float`, not anything to
+`String`. `Float(n)` and `Int(x)` convert explicitly, and interpolation is how a
+value becomes text.
+
+See docs/spec/03-types.md.",
+    ),
+    (
+        "main-signature",
+        "\
+`fn main()` takes no parameters and returns nothing.
+
+Program arguments come from `std.env`, and a failure exits through a panic or an
+explicit exit rather than a returned code.
+
+See docs/spec/09-modules.md.",
+    ),
+    (
+        "reserved-word",
+        "\
+This word is reserved for a future version of the language.
+
+It is reserved precisely so this message can exist: a name that will mean
+something later must not silently mean a variable now.
+
+See docs/spec/01-lexical.md.",
+    ),
+];

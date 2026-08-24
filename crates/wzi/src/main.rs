@@ -1,7 +1,13 @@
+mod lsp;
+mod mcp;
+mod queries;
+mod serve;
+
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
+use wizc::api::Session;
 use wizc::check::Checked;
 use wizc::interp::{self, ModuleUnit};
 use wizc::project::{self, ModuleData};
@@ -13,6 +19,16 @@ struct Cli {
     command: Command,
 }
 
+/// How diagnostics leave the tool. The human text is a rendering of the data,
+/// never the other way round ([docs/design/tooling.md]).
+#[derive(Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+enum Format {
+    Human,
+    Json,
+    /// SARIF 2.1.0, for GitHub code scanning and CI interop
+    Sarif,
+}
+
 #[derive(Subcommand)]
 enum Command {
     /// Check a file and its imports: lexical, syntax, and type checks
@@ -20,6 +36,9 @@ enum Command {
         file: PathBuf,
         #[arg(long)]
         json: bool,
+        /// How to render the diagnostics
+        #[arg(long, value_enum, default_value_t = Format::Human)]
+        format: Format,
     },
     /// Run a program's `fn main()`
     Run {
@@ -56,6 +75,20 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Explain a diagnostic code at length
+    Explain {
+        /// A diagnostic code, such as `missing-effect`
+        code: Option<String>,
+        /// List every code that has a long-form explanation
+        #[arg(long)]
+        list: bool,
+    },
+    /// Answer compiler queries over stdio: one JSON object per line
+    Serve,
+    /// Speak the Language Server Protocol over stdio
+    Lsp,
+    /// Speak the Model Context Protocol over stdio, for agents
+    Mcp,
     /// Format source files in the one canonical style
     Fmt {
         /// Files or directories; defaults to `src/` and `tests/` of this project
@@ -72,7 +105,9 @@ fn main() -> ExitCode {
     // Every command walks user-shaped trees, so all of them run on the
     // interpreter's generous stack rather than the default one.
     on_big_stack(move || match Cli::parse().command {
-        Command::Check { file, json } => check(&file, json),
+        Command::Check { file, json, format } => {
+            check(&file, if json { Format::Json } else { format })
+        }
         Command::Run {
             file,
             tree_walk,
@@ -83,7 +118,50 @@ fn main() -> ExitCode {
         Command::Fmt { paths, check, json } => fmt(&paths, check, json),
         Command::Fix { file, check } => fix(file.as_deref(), check),
         Command::Effects { file, json } => effects(file.as_deref(), json),
+        Command::Explain { code, list } => explain(code.as_deref(), list),
+        Command::Serve => stdio(serve::run),
+        Command::Lsp => stdio(lsp::run),
+        Command::Mcp => stdio(mcp::run),
     })
+}
+
+/// Runs one of the stdio frontends until its client hangs up.
+fn stdio(
+    run: fn(&mut dyn std::io::BufRead, &mut dyn std::io::Write) -> std::io::Result<()>,
+) -> ExitCode {
+    let stdin = std::io::stdin();
+    let mut input = stdin.lock();
+    let stdout = std::io::stdout();
+    let mut out = stdout.lock();
+    match run(&mut input, &mut out) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("error: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn explain(code: Option<&str>, list: bool) -> ExitCode {
+    if list || code.is_none() {
+        for code in wizc::explain::explained() {
+            println!("{code}");
+        }
+        return ExitCode::SUCCESS;
+    }
+    let code = code.expect("a code");
+    match wizc::explain::explain(code) {
+        Some(text) => {
+            println!("{code}\n\n{text}");
+            ExitCode::SUCCESS
+        }
+        None => {
+            eprintln!(
+                "error: no long-form explanation for `{code}` yet — `wzi explain --list` shows the codes that have one"
+            );
+            ExitCode::FAILURE
+        }
+    }
 }
 
 /// Loads either one entry file and its imports, or the whole project.
@@ -166,7 +244,27 @@ fn units(modules: &[ModuleData]) -> Vec<ModuleUnit<'_>> {
         .collect()
 }
 
-fn check(file: &Path, json: bool) -> ExitCode {
+fn check(file: &Path, format: Format) -> ExitCode {
+    if format == Format::Sarif {
+        let session = match Session::open(file) {
+            Ok(session) => session,
+            Err(message) => {
+                eprintln!("error: {message}");
+                return ExitCode::FAILURE;
+            }
+        };
+        let found = session.diagnostics();
+        let clean = found.is_empty();
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&wizc::api::sarif(&found)).expect("sarif serializes")
+        );
+        return if clean {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::FAILURE
+        };
+    }
     let analyzed = match analyze(file) {
         Ok(a) => a,
         Err(message) => {
@@ -174,6 +272,7 @@ fn check(file: &Path, json: bool) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    let json = format == Format::Json;
     if report(&analyzed, json) {
         if !json {
             println!("{}: ok", file.display());

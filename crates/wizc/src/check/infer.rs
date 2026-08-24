@@ -8,8 +8,8 @@ use std::collections::BTreeSet;
 use crate::check::traits::{self, Trait};
 use crate::check::world::{TypeDef, ValueDef, World};
 use crate::check::{
-    ArgSource, BodyInfo, CallRes, CallTarget, CaptureSource, ClosureInfo, IndexKind, ModuleTables,
-    NameRes, PatRes,
+    ArgSource, Binding, BodyInfo, CallRes, CallTarget, CaptureSource, ClosureInfo, IndexKind,
+    ModuleTables, NameRes, PatRes,
 };
 use crate::diagnostics::Diagnostic;
 use crate::span::Span;
@@ -188,6 +188,9 @@ struct Checker<'a> {
     /// Every expression's type, resolved at the end for the backends.
     expr_tys: Vec<(ExprId, Ty)>,
     pat_tys: Vec<(PatId, Ty)>,
+    /// The source range each open scope covers, so a query can ask what is
+    /// visible at a position without guessing.
+    scope_spans: Vec<Span>,
     holes: Vec<HoleCheck>,
     stmt_results: Vec<(Span, Ty)>,
     map_keys: Vec<(Span, Ty)>,
@@ -223,6 +226,7 @@ impl<'a> Checker<'a> {
             audit: Vec::new(),
             expr_tys: Vec::new(),
             pat_tys: Vec::new(),
+            scope_spans: Vec::new(),
             holes: Vec::new(),
             stmt_results: Vec::new(),
             map_keys: Vec::new(),
@@ -287,6 +291,7 @@ impl<'a> Checker<'a> {
 
     fn push_body(&mut self, key: ExprId, ret: Ty, is_closure: bool, escaping: bool) {
         let _ = is_closure;
+        self.scope_spans.push(self.ast.expr(key).span);
         self.bodies.push(BodyCtx {
             key,
             ret,
@@ -301,6 +306,7 @@ impl<'a> Checker<'a> {
     }
 
     fn pop_body(&mut self) {
+        self.scope_spans.pop();
         let body = self.bodies.pop().expect("body");
         self.tables.bodies.insert(
             body.key,
@@ -325,11 +331,13 @@ impl<'a> Checker<'a> {
         self.bodies.last_mut().expect("body")
     }
 
-    fn push_scope(&mut self) {
+    fn push_scope(&mut self, over: Span) {
+        self.scope_spans.push(over);
         self.body().scopes.push(Vec::new());
     }
 
     fn pop_scope(&mut self) {
+        self.scope_spans.pop();
         self.body().scopes.pop();
     }
 
@@ -349,6 +357,15 @@ impl<'a> Checker<'a> {
                 format!("`{name}` is already defined in this scope — shadowing needs a new scope");
             self.error("duplicate-binding", span, message);
         }
+        let over = *self.scope_spans.last().expect("a scope");
+        self.tables.bindings.push(Binding {
+            name: name.to_string(),
+            ty: ty.clone(),
+            decl: span,
+            over,
+            assignable,
+            is_param,
+        });
         let body = self.bodies.last_mut().expect("body");
         let slot = body.locals.len() as u32;
         body.locals.push(LocalInfo {
@@ -683,7 +700,7 @@ impl<'a> Checker<'a> {
             ExprKind::Match { scrutinee, arms } => {
                 self.infer_match(scrutinee, &arms, expected, span)
             }
-            ExprKind::Block(block) => self.infer_block(&block, expected),
+            ExprKind::Block(block) => self.infer_block(&block, expected, span),
             ExprKind::Closure { .. } => self.infer_closure(expr, expected, true),
             ExprKind::Spawn(thunk) => {
                 if self.scope_depth == 0 {
@@ -2172,7 +2189,7 @@ impl<'a> Checker<'a> {
         let mut result = Ty::Never;
         let mut first = true;
         for arm in arms {
-            self.push_scope();
+            self.push_scope(self.ast.expr(arm.body).span);
             self.bind_pattern(arm.pat, &scrut_ty, None);
             if let Some(guard) = arm.guard {
                 let guard_span = self.ast.expr(guard).span;
@@ -2565,8 +2582,8 @@ impl<'a> Checker<'a> {
 
     // ---- blocks and statements ----
 
-    fn infer_block(&mut self, block: &ast::Block, expected: Option<&Ty>) -> Ty {
-        self.push_scope();
+    fn infer_block(&mut self, block: &ast::Block, expected: Option<&Ty>, over: Span) -> Ty {
+        self.push_scope(over);
         let mut diverged = false;
         for stmt in &block.stmts {
             let d = self.check_stmt(stmt);
@@ -2700,7 +2717,7 @@ impl<'a> Checker<'a> {
                         }
                     }
                 };
-                self.push_scope();
+                self.push_scope(self.ast.expr(*body).span);
                 self.bind_let_pattern(*pat, &elem_ty, false);
                 self.check_loop_body(*body);
                 self.pop_scope();
@@ -3226,6 +3243,7 @@ impl<'a> Checker<'a> {
 
         for (expr, ty) in std::mem::take(&mut self.expr_tys) {
             let ty = self.u.resolve(&ty);
+            self.tables.expr_tys.insert(expr, ty.clone());
             if matches!(ty, Ty::Float) {
                 self.tables.float_exprs.insert(expr);
             }
@@ -3240,6 +3258,7 @@ impl<'a> Checker<'a> {
         }
         for (pat, ty) in std::mem::take(&mut self.pat_tys) {
             let ty = self.u.resolve(&ty);
+            self.tables.pat_tys.insert(pat, ty.clone());
             if self.world.holds_resource(&ty) {
                 let bare = self.world.resource_of(&ty);
                 self.tables.resource_pats.insert(pat, bare);

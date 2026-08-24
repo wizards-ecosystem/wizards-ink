@@ -113,8 +113,17 @@ copy-on-write behind a `Value`/`Heap` abstraction (see
   `try`, `break` and `continue` close what they leave behind in reverse declaration order,
   and the implicit call's effects join the caller's clause. Still open here: cleanup while
   a **panic** unwinds, which needs the drop machinery the memory engine introduces below.
-- Compiler query API (alpha): `wzi effects`, structured diagnostics over stdio/JSON
-  (Salsa query spine exists since v0.1 — this exposes it)
+- **Compiler query API — done** ([design/compiler-architecture.md](docs/design/compiler-architecture.md),
+  [design/tooling.md](docs/design/tooling.md)): `wizc::api::Session` answers
+  `diagnostics`, `typeAt`, `expectedType`, `allowedEffects`, `symbols`, `hover`,
+  `definition`, `effects`, `format` and `explain`, and three frontends sit on one shared
+  dispatch table — `wzi serve` (a JSON object per line), `wzi lsp` (diagnostics, hover,
+  go-to-definition, completion, formatting) and `wzi mcp` (whose tool list is generated
+  from the table). `wzi explain <code>` carries the long-form answer for the codes a
+  newcomer trips over, gated by a test that every explained code is one the compiler
+  still emits, and `wzi check --format sarif` emits SARIF 2.1.0 for code scanning.
+  Still open here: `possible_tokens` (logit masking pays only inside an inference
+  server), and the `expectedType` that answers *between* tokens, which needs typed holes.
 
 **Exit gate:** memory benchmarks within ~1.5x of Go on the churn suite; all v0.1 examples
 plus the concurrency/resource examples from `examples/future/` promoted and passing.

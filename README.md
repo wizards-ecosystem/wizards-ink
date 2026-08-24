@@ -98,8 +98,14 @@ Wizzy is **pre-0.1** — but Wizzy programs run.
   and a scope may not end with one still live. `return`, a failing `try`, `break` and
   `continue` close whatever they leave behind, newest first, and the implicit call's
   effects join the caller's clause.
-- Next up: the memory engine (RC insertion and elision, drop-guided reuse,
-  `wzi explain-memory`), then the compiler query API behind an LSP and an MCP server.
+  **The compiler is a service**: `wzi serve` answers queries over stdio, `wzi lsp` speaks
+  the Language Server Protocol, and `wzi mcp` speaks the Model Context Protocol — three
+  frontends over one dispatch table, so none of them can answer a question the others
+  cannot. Ask for diagnostics with fix-its, the type at a position, what is in scope,
+  where a name was written, or what a function here is allowed to do. `wzi explain <code>`
+  is the long-form answer for a diagnostic, and `wzi check --format sarif` feeds CI.
+- Next up: the memory engine — RC insertion and elision, drop-guided reuse, and
+  `wzi explain-memory`.
   See [ROADMAP.md](ROADMAP.md) for the path from v0.1 through self-hosting.
 
 ## Getting started
@@ -120,6 +126,7 @@ cargo run -p wzi -- new my-project
 cargo run -p wzi -- fmt --check examples/v0.1
 cargo run -p wzi -- effects examples/v0.1/11-read-file.wzi
 cargo run -p wzi -- fix examples/v0.1/12-word-count.wzi
+cargo run -p wzi -- explain missing-effect
 cargo run -p wzi -- run examples/v0.2/03-concurrency.wzi
 cargo run -p wzi -- run examples/v0.2/04-resources.wzi
 ```
