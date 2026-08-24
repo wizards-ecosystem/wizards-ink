@@ -131,6 +131,11 @@ copy-on-write behind a `Value`/`Heap` abstraction (see
 **Exit gate:** memory benchmarks within ~1.5x of Go on the churn suite; all v0.1 examples
 plus the concurrency/resource examples from `examples/future/` promoted and passing.
 
+The promotion half is **done**: the concurrency and resource sketches left
+`examples/future/` for [examples/v0.2/03-concurrency.wzi](examples/v0.2/03-concurrency.wzi)
+and [examples/v0.2/04-resources.wzi](examples/v0.2/04-resources.wzi), which run, format,
+check, pass their test blocks, and match golden output.
+
 The churn half of that gate is still open, and the reason is exactly what
 [memory.md](docs/design/memory.md) predicts: with no borrow inference, reading a
 collection out of its place to pass it `inout` bumps its refcount, so every

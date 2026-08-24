@@ -349,7 +349,54 @@ exists; what is missing is letting user functions use it.
 `FileHandle` and a `Dir` is the obvious first one, which lands with the capability
 runtime in v0.3.
 
+### 6d. What a tagged string hands its tag
+
+**The gap.** [spec/08](spec/08-strings.md) specifies the template protocol as
+
+```wzi
+struct TemplateValue<T> {
+    value: T
+    expr: String
+    format: Option<String>
+}
+```
+
+carried in a `values: List<TemplateValue>`. A `List` is homogeneous and Wizzy has no
+variadic generics, so a literal with an `Int` hole and a `String` hole has no type. The
+protocol as written cannot be declared in the language it is for.
+
+**The three ways out.** (a) `TemplateValue` becomes an **enum** over the scalar types plus
+a rendered fallback — typeable today, enough for parameterised SQL and for escaping, and
+it loses user types. (b) The tag call is **variadic**, `sql(parts, v1, v2, …)` — a new
+language mechanism, and Wizzy has none. (c) **Variadic generics**, which is a large type
+system on its own. The decisive question is whether a tag ever needs a user type it did
+not anticipate; SQL, HTML and logging all say no, which points at (a).
+
+**Decide when** a tag is actually being written, because the answer is about what tags
+need rather than about what is expressible.
+
+### 6e. Effect rows, and the subtyping Wizzy does not have
+
+**The gap.** [design/effects.md](design/effects.md) promises effect rows in function types
+(`fn() -> T uses net`) so an effectful function value can be stored or returned — the
+rank-1 boundary v0.2 draws, and the reason `escaping-effectful-fn` exists. The type
+change is mechanical. The *rule* is not: with rows, `fn() -> T` and `fn() -> T uses io`
+are different types, and Wizzy has no subtyping anywhere, so a pure function could not be
+stored where an effectful one is expected — which is the one direction that is obviously
+safe and obviously wanted.
+
+**The two ways out.** Either rows get **width subtyping** (a smaller set flows into a
+bigger one), which is the first subtyping in the language and brings variance with it; or
+they stay invariant and a pure function is coerced at the *binding* site by inference,
+which works for literals and fails for named functions. Neither is free, and the choice
+shapes how every future higher-order API is written.
+
+**Decide when** an example needs to store an effectful callback — the corpus rule
+([ADR-0016](decisions/0016-corpus-split-and-gates.md)): build it when a program that
+should work does not.
+
 ## 7. Memory theorems:
+
 
  heap acyclicity, `Shared` cycles, allocation badges
 

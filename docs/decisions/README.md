@@ -30,3 +30,4 @@ ADR citing new evidence.
 | [0022](0022-shortcuts.md) | `??` and `?.` Option sugar; tuple assignment; no `++`; `List` confirmed |
 | [0023](0023-theory-first.md) | Theory-first stance: capture-set effect core; mechanized theory track; mode-framed memory |
 | [0024](0024-derived-traits.md) | Traits derived structurally (`Show`/`Eq`/`Ord`/`Hash`); bounds are the only trait syntax |
+| [0025](0025-resource-cleanup.md) | What "must be consumed" means at a non-local exit |

@@ -60,63 +60,70 @@ The full thesis, goals, and evaluation criteria live in [docs/vision.md](docs/vi
 
 ## Status
 
-Wizzy is **pre-0.1** — but Wizzy programs run.
+Wizzy is **pre-0.1** — but Wizzy programs run, and everything below is tested.
 
-- The v0.1 spec ([docs/spec/](docs/spec/)) and acceptance corpus
-  ([examples/v0.1/](examples/v0.1/)) are complete.
-- Implementation phases 0–3 are done: a lossless mode-stack lexer, a resilient
-  event-based parser (lossless syntax tree + arena AST), name resolution and type
-  inference (generics, closures with escape analysis, UFCS, labeled arguments and
-  defaults, inout exclusivity, match exhaustiveness with witnesses), a
-  tree-walking interpreter with copy-on-write value semantics, insertion-ordered maps,
-  trapping Int arithmetic, and Wizzy-level stack traces, and `wzi fmt` — one canonical
-  style, no options. Programs may import project-local modules and `std.fs` /
-  `std.env` / `std.io`.
-- v0.2 is under way. **Effects are enforced**: `uses` clauses are inferred across the
-  call graph, checked in both directions, and written for you by `wzi fix`; a bare
-  signature is a compiler-verified proof of purity; higher-order functions are
-  effect-polymorphic with nothing to write; effects are declared (`effect ai`), never
-  built in. `wzi effects` shows the tree. `std.time` and `std.random` joined the
-  library with their namespaces. **Traits are derived**: `Show`, `Eq`, `Ord` and `Hash`
-  come structurally from the shape of a type, bounds (`<T: Ord>`) are the only trait
-  syntax, map keys widen to any hashable type, and `xs.sort()` works on anything ordered.
-  **The bytecode VM is the default backend** — register-based, type-specialised opcodes,
-  guest frames as data — and it is held to the tree-walker's exact behaviour by a
-  differential gate, down to the text of every panic.
-- Tested gates: every program in `examples/v0.1/` and `examples/v0.2/` lexes, parses
-  losslessly, checks clean, runs against golden output, passes its test blocks, is
-  already in canonical format, and has an effect clause `wzi fix` would not rewrite;
-  formatting is idempotent and never changes a program's syntax tree.
-  **Structured concurrency runs**: green threads with fuel-based preemption, `spawn` +
-  `scope` where no task can outlive the scope that started it, `Task<T>.join()`,
-  `Channel<T>` with rendezvous and buffered sends, and Trio cancellation — a failing
-  child cancels its siblings, and cancellation reaches even a thread that never blocks.
+**The v0.1 language is done.** A lossless mode-stack lexer, a resilient event-based parser
+(lossless syntax tree plus an arena AST), name resolution and type inference (generics,
+closures with escape analysis, UFCS, labelled arguments and defaults, `inout` exclusivity,
+match exhaustiveness with witnesses), a tree-walking interpreter with copy-on-write value
+semantics, insertion-ordered maps, trapping `Int` arithmetic and Wizzy-level stack traces,
+and `wzi fmt` — one canonical style, no options. Programs import project-local modules and
+`std.fs` / `std.env` / `std.io` / `std.time` / `std.random`. The v0.1 spec
+([docs/spec/](docs/spec/)) and acceptance corpus ([examples/v0.1/](examples/v0.1/)) are
+complete.
+
+**v0.2 is most of the way there.**
+
+- **Effects are enforced.** `uses` clauses are inferred across the call graph, checked in
+  both directions, and written for you by `wzi fix`; a bare signature is a
+  compiler-verified proof of purity; higher-order functions are effect-polymorphic with
+  nothing to write; effects are declared (`effect ai`), never built in. `wzi effects`
+  shows the tree, and `wzi merge` resolves the merge conflicts machine-written clauses
+  would otherwise cause.
+- **Traits are derived.** `Show`, `Eq`, `Ord` and `Hash` come structurally from the shape
+  of a type, bounds (`<T: Ord>`) are the only trait syntax, map keys widen to any hashable
+  type, and `xs.sort()` works on anything ordered.
+- **The bytecode VM is the default backend** — register-based, type-specialised opcodes,
+  guest frames as data — held to the tree-walker's exact behaviour by a differential gate,
+  down to the text of every panic.
+- **Structured concurrency runs.** Green threads with fuel-based preemption, `spawn` and
+  `scope` where no task outlives the scope that started it, `Task<T>.join()`, and
+  `Channel<T>` with rendezvous and buffered sends. Failure follows Trio: the first child
+  panic cancels its siblings, and cancellation reaches even a thread that never blocks.
   Scheduling is deterministic, so a concurrent program prints the same lines in the same
   order every time.
-  **Resources are linear**: `resource` makes uniqueness part of a type's public API —
+- **Resources are linear.** `resource` makes uniqueness part of a type's public API:
   non-copyable, moves on use, use-after-move is a compile error with a note at the move,
   and a scope may not end with one still live. `return`, a failing `try`, `break` and
-  `continue` close whatever they leave behind, newest first, and the implicit call's
-  effects join the caller's clause.
-  **The compiler is a service**: `wzi serve` answers queries over stdio, `wzi lsp` speaks
+  `continue` close what they leave behind, newest first — and that implicit call's effects
+  join the caller's clause.
+- **The compiler is a service.** `wzi serve` answers queries over stdio, `wzi lsp` speaks
   the Language Server Protocol, and `wzi mcp` speaks the Model Context Protocol — three
-  frontends over one dispatch table, so none of them can answer a question the others
-  cannot. Ask for diagnostics with fix-its, the type at a position, what is in scope,
-  where a name was written, or what a function here is allowed to do. `wzi explain <code>`
-  is the long-form answer for a diagnostic, and `wzi check --format sarif` feeds CI.
-  **`???` is a typed hole**, arrived early because the queries are what make it worth
-  having: it checks as the type that belongs there, warns rather than errors, never
+  frontends over one dispatch table, so none can answer a question the others cannot. Ask
+  for diagnostics with fix-its, the type at a position, what is in scope, where a name was
+  written, or what a function here may do. `wzi explain <code>` is the long-form answer for
+  a diagnostic, `wzi check --format sarif` feeds CI, `wzi doc` renders `///` documentation
+  (which the LSP also shows on hover), and `wzi repl` is a session that is just a program
+  that keeps growing.
+- **`???` is a typed hole**, which arrived early because the queries are what make it worth
+  having. It checks as the type that belongs there, warns rather than errors, never
   cascades, and traps with that type if a running program reaches it. Ask `fits` and the
-  compiler ranks what would fill it — dropping anything whose effects the enclosing
-  `uses` clause would not allow. `wzi doc` renders `///` documentation, which the LSP
-  also shows on hover.
-  **Authority is computed, not promised**: `wzi capabilities` derives what a program can
-  do from its proved effects — what running it can do, what calling its public API can
-  cause, and where each effect comes from — and `wzi run --allow io --allow fs.read`
-  shrinks that before `main` starts.
-- Next up: the memory engine — RC insertion and elision, drop-guided reuse, and
-  `wzi explain-memory`.
-  See [ROADMAP.md](ROADMAP.md) for the path from v0.1 through self-hosting.
+  compiler ranks what would fill it — dropping anything whose effects the enclosing `uses`
+  clause would not allow.
+- **Authority is computed, not promised.** `wzi capabilities` derives what a program can do
+  from its proved effects — what running it can do, what calling its public API can cause,
+  and where each effect comes from — and `wzi run --allow io --allow fs.read` shrinks that
+  before `main` starts.
+
+**What is tested.** Every program in `examples/v0.1/` and `examples/v0.2/` lexes, parses
+losslessly, checks clean, runs against golden output, passes its test blocks, is already in
+canonical format, and carries an effect clause `wzi fix` would not rewrite. Formatting is
+idempotent and never changes a program's syntax tree. The two backends are held to
+byte-identical output, panic text and stack traces included.
+
+**Next.** The memory engine — RC insertion and elision, drop-guided reuse, and
+`wzi explain-memory` — which is also what v0.2's remaining exit gate measures. See
+[ROADMAP.md](ROADMAP.md) for the path from v0.1 through self-hosting.
 
 ## Getting started
 
@@ -140,11 +147,16 @@ cargo run -p wzi -- explain missing-effect
 cargo run -p wzi -- capabilities examples/v0.1/12-word-count.wzi
 cargo run -p wzi -- run examples/v0.2/03-concurrency.wzi
 cargo run -p wzi -- run examples/v0.2/04-resources.wzi
+cargo run -p wzi -- doc examples/v0.2/01-traits.wzi -o traits.html
+cargo run -p wzi -- repl
 ```
 
 Inside a project scaffolded by `wzi new`, a bare `wzi test` runs every test block under
 `src/` and `tests/`, and a bare `wzi fmt` formats every file under them. `wzi fmt` takes
 no style options — one canonical style, decided once.
+
+To use Wizzy from an editor, point it at `wzi lsp`; to give an agent the compiler, point it
+at `wzi mcp`. Both speak their protocol over stdio and need no configuration.
 
 ## Documentation
 
@@ -158,7 +170,7 @@ no style options — one canonical style, decided once.
 | [docs/considerations.md](docs/considerations.md) | Identified design forks awaiting ADRs |
 | [examples/v0.1/](examples/v0.1/) | Programs the v0.1 interpreter must run |
 | [examples/v0.2/](examples/v0.2/) | Programs exercising v0.2: effects, traits, concurrency, resources |
-| [examples/future/](examples/future/) | Design sketches of post-v0.1 features |
+| [examples/future/](examples/future/) | Design sketches of what is not built yet |
 | [ROADMAP.md](ROADMAP.md) | v0.1 → v0.2 → v0.3 → self-hosting |
 
 The compiler library is [crates/wizc](crates/wizc/); every frontend (the
