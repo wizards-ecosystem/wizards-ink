@@ -186,6 +186,19 @@ impl<'a> Interp<'a> {
         }
     }
 
+    /// Closes the resources a path leaves behind, newest first. The checker
+    /// worked out exactly which ones are live here ([crate::check::linear]).
+    fn abandon(&mut self, frame: &Frame, at: Span) -> Flow<()> {
+        let Some(drops) = self.tables(frame.module).drops.get(&at) else {
+            return Ok(());
+        };
+        for (slot, close) in drops.clone() {
+            let value = self.read_slot(frame, slot);
+            self.call_fn(close, vec![value], frame.module, at)?;
+        }
+        Ok(())
+    }
+
     // ---- constants ----
 
     fn const_value(&mut self, id: ConstId) -> Flow<Value> {
@@ -349,6 +362,7 @@ impl<'a> Interp<'a> {
                         if variant == 0 {
                             Ok(payload[0].clone())
                         } else {
+                            self.abandon(frame, span)?;
                             Err(Box::new(Signal::Return(Value::Enum {
                                 id,
                                 variant,
@@ -1079,13 +1093,20 @@ impl<'a> Interp<'a> {
                 Ok(())
             }
             ast::StmtKind::For(for_loop) => self.exec_for(frame, for_loop),
-            ast::StmtKind::Break => Err(Box::new(Signal::Break)),
-            ast::StmtKind::Continue => Err(Box::new(Signal::Continue)),
+            ast::StmtKind::Break => {
+                self.abandon(frame, stmt.span)?;
+                Err(Box::new(Signal::Break))
+            }
+            ast::StmtKind::Continue => {
+                self.abandon(frame, stmt.span)?;
+                Err(Box::new(Signal::Continue))
+            }
             ast::StmtKind::Return(value) => {
                 let v = match value {
                     Some(e) => self.eval_expr(frame, *e)?,
                     None => Value::unit(),
                 };
+                self.abandon(frame, stmt.span)?;
                 Err(Box::new(Signal::Return(v)))
             }
             ast::StmtKind::Assert { cond, message } => {

@@ -1,0 +1,7 @@
+backup: closed with 1 entries
+main: closed with 1 entries
+Ok(42)
+main: closed with 1 entries
+Err("a ledger needs a name")
+audit: closed with 1 entries
+Ok("audit had 1")

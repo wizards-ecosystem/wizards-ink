@@ -103,7 +103,16 @@ copy-on-write behind a `Value`/`Heap` abstraction (see
   host stack — it fails clearly and points at `for`, and goes away when the higher-order
   library functions move into a Wizzy prelude), and observable cancellation with shielded
   cleanup, which needs `resource`.
-- **`resource` types**: linear, non-copyable, compiler-tracked cleanup
+- **`resource` types — done** ([ADR-0015](docs/decisions/0015-object-model.md) §resources,
+  [ADR-0025](docs/decisions/0025-resource-cleanup.md), [spec/12](docs/spec/12-resources.md)):
+  linear and non-copyable, using one by value moves it, use-after-move is a compile error
+  with a note at the move, and a scope may not end with one still live; `inout` borrows
+  without consuming; branches must agree; a resource may not sit inside a `List`, `Map`,
+  tuple, ordinary struct, closure capture, `Task` or `Channel`, though `Option` and
+  `Result` carry one; a resource has none of the four derived traits. `return`, a failing
+  `try`, `break` and `continue` close what they leave behind in reverse declaration order,
+  and the implicit call's effects join the caller's clause. Still open here: cleanup while
+  a **panic** unwinds, which needs the drop machinery the memory engine introduces below.
 - Compiler query API (alpha): `wzi effects`, structured diagnostics over stdio/JSON
   (Salsa query spine exists since v0.1 — this exposes it)
 

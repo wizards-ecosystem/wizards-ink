@@ -2,6 +2,7 @@ pub mod effect_check;
 pub mod effects;
 pub mod exhaust;
 pub mod infer;
+pub mod linear;
 pub mod traits;
 pub mod types;
 pub mod world;
@@ -52,6 +53,15 @@ pub struct ModuleTables {
     /// Expressions of type `Float`. Arithmetic opcodes are chosen by static
     /// type, so a backend that compiles rather than walks needs to know.
     pub float_exprs: HashSet<ast::ExprId>,
+    /// Expressions whose type is a resource, and which resource, so the
+    /// linearity pass sees a move without re-running inference.
+    pub resource_exprs: HashMap<ast::ExprId, Option<StructId>>,
+    /// Bindings a pattern introduces that hold a resource, and which one when
+    /// the binding is the resource itself rather than an `Option`/`Result`
+    /// carrying it.
+    pub resource_pats: HashMap<ast::PatId, Option<StructId>>,
+    /// What each non-local exit closes on its way out ([linear::Drops]).
+    pub drops: linear::Drops,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -153,6 +163,8 @@ pub fn check_program(modules: &[(String, &ast::Module)], entry: usize) -> Checke
         world.lower_signatures(*id, module, diags);
     }
 
+    world.resolve_resource_cleanups(&mut module_diags);
+
     let mut tables: Vec<ModuleTables> = module_diags
         .into_iter()
         .map(|diagnostics| ModuleTables {
@@ -217,10 +229,15 @@ pub fn check_program(modules: &[(String, &ast::Module)], entry: usize) -> Checke
     // names and types check out; running them over a broken program would
     // report effects nobody wrote. The gate is on *errors*: a warning must
     // never silently switch effect checking off.
-    let effects = if tables
-        .iter()
-        .all(|t| t.diagnostics.iter().all(|d| d.severity != Severity::Error))
-    {
+    let sound = |tables: &[ModuleTables]| {
+        tables
+            .iter()
+            .all(|t| t.diagnostics.iter().all(|d| d.severity != Severity::Error))
+    };
+    if sound(&tables) {
+        linear::check(&world, modules, &mut tables);
+    }
+    let effects = if sound(&tables) {
         effect_check::check(&world, modules, &mut tables)
     } else {
         effect_check::EffectAnalysis::default()

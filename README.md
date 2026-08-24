@@ -93,7 +93,13 @@ Wizzy is **pre-0.1** — but Wizzy programs run.
   child cancels its siblings, and cancellation reaches even a thread that never blocks.
   Scheduling is deterministic, so a concurrent program prints the same lines in the same
   order every time.
-- Next up: `resource` types, then the compiler query API behind an LSP and an MCP server.
+  **Resources are linear**: `resource` makes uniqueness part of a type's public API —
+  non-copyable, moves on use, use-after-move is a compile error with a note at the move,
+  and a scope may not end with one still live. `return`, a failing `try`, `break` and
+  `continue` close whatever they leave behind, newest first, and the implicit call's
+  effects join the caller's clause.
+- Next up: the memory engine (RC insertion and elision, drop-guided reuse,
+  `wzi explain-memory`), then the compiler query API behind an LSP and an MCP server.
   See [ROADMAP.md](ROADMAP.md) for the path from v0.1 through self-hosting.
 
 ## Getting started
@@ -115,6 +121,7 @@ cargo run -p wzi -- fmt --check examples/v0.1
 cargo run -p wzi -- effects examples/v0.1/11-read-file.wzi
 cargo run -p wzi -- fix examples/v0.1/12-word-count.wzi
 cargo run -p wzi -- run examples/v0.2/03-concurrency.wzi
+cargo run -p wzi -- run examples/v0.2/04-resources.wzi
 ```
 
 Inside a project scaffolded by `wzi new`, a bare `wzi test` runs every test block under
@@ -126,13 +133,13 @@ no style options — one canonical style, decided once.
 | Where | What |
 | --- | --- |
 | [docs/vision.md](docs/vision.md) | Thesis, goals, evaluation criteria, research inspirations |
-| [docs/spec/](docs/spec/) | The language specification (11 chapters) |
+| [docs/spec/](docs/spec/) | The language specification (12 chapters) |
 | [docs/decisions/](docs/decisions/) | Decision records (ADRs) — every design fork, with rationale |
 | [docs/design/](docs/design/) | Decided architecture beyond v0.1: memory, effects, authority, concurrency, tooling |
 | [docs/research/](docs/research/) | Adversarial research reports stress-testing every pillar, with sources |
 | [docs/considerations.md](docs/considerations.md) | Identified design forks awaiting ADRs |
 | [examples/v0.1/](examples/v0.1/) | Programs the v0.1 interpreter must run |
-| [examples/v0.2/](examples/v0.2/) | Programs exercising v0.2: effects, traits, concurrency |
+| [examples/v0.2/](examples/v0.2/) | Programs exercising v0.2: effects, traits, concurrency, resources |
 | [examples/future/](examples/future/) | Design sketches of post-v0.1 features |
 | [ROADMAP.md](ROADMAP.md) | v0.1 → v0.2 → v0.3 → self-hosting |
 

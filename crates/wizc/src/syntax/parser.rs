@@ -271,7 +271,7 @@ impl<'s> Parser<'s> {
         };
         match kind {
             T::Import => self.import_item(),
-            T::Struct => self.struct_item(),
+            T::Struct | T::Resource => self.struct_item(),
             T::Enum => self.enum_item(),
             T::Fn => self.fn_item(),
             T::Let => self.const_item(),
@@ -304,7 +304,9 @@ impl<'s> Parser<'s> {
     fn struct_item(&mut self) {
         let m = self.open();
         self.eat(T::Pub);
-        self.expect(T::Struct);
+        if !self.eat(T::Resource) {
+            self.expect(T::Struct);
+        }
         self.expect(T::Ident);
         if self.at(T::Lt) {
             self.generic_params();
@@ -1353,6 +1355,7 @@ fn token_name(kind: TokenKind) -> &'static str {
         T::Let => "`let`",
         T::Import => "`import`",
         T::Struct => "`struct`",
+        T::Resource => "`resource`",
         T::Enum => "`enum`",
         T::Match => "`match`",
         T::Test => "`test`",

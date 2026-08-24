@@ -29,12 +29,6 @@ const FUEL: u32 = 4000;
 
 const DEADLOCK: &str = "every task is blocked: the program cannot make progress";
 
-/// Where a scheduling decision points when no instruction is to blame.
-const ORIGIN: Site = Site {
-    module: ModuleId(0),
-    span: Span::new(0, 0),
-};
-
 fn chan_id(handle: &Value) -> usize {
     match handle {
         Value::Chan(id) => *id as usize,
@@ -325,7 +319,8 @@ impl<'a> Vm<'a> {
                     if self.current == 0 {
                         return Ok(value);
                     }
-                    self.finish_task(value)?;
+                    let site = Site { module, span };
+                    self.finish_task(value, site)?;
                 }
                 Ok(_) => {}
                 Err(panic) => {
@@ -1362,7 +1357,13 @@ impl<'a> Vm<'a> {
         let child = self.take_state();
         self.install(saved);
         self.current = parent;
-        entered?;
+        if let Err(panic) = entered {
+            // The scope must not keep waiting for a task that never started.
+            self.tasks[id].state = TaskState::Cancelled;
+            self.scopes[scope].live -= 1;
+            self.scopes[scope].children.pop();
+            return Err(panic);
+        }
         self.tasks[id].state = TaskState::Ready(child);
         self.ready.push_back(id);
         Ok(id as u32)
@@ -1443,7 +1444,7 @@ impl<'a> Vm<'a> {
         self.wake(owner);
     }
 
-    fn finish_task(&mut self, value: Value) -> Trap<()> {
+    fn finish_task(&mut self, value: Value, site: Site) -> Trap<()> {
         let id = self.current;
         self.regs.clear();
         self.stack.clear();
@@ -1451,17 +1452,28 @@ impl<'a> Vm<'a> {
         let joiners = std::mem::take(&mut self.tasks[id].joiners);
         self.wake_all(joiners);
         self.retire(id);
-        self.schedule(ORIGIN)
+        self.schedule(site)
     }
 
     fn fail_task(&mut self, panic: Box<Panic>) -> Trap<()> {
         let id = self.current;
+        let site = Site {
+            module: panic.module,
+            span: panic.span,
+        };
         self.frames.clear();
         self.regs.clear();
         self.stack.clear();
         self.tasks[id].state = TaskState::Cancelled;
         let joiners = std::mem::take(&mut self.tasks[id].joiners);
         self.wake_all(joiners);
+        // A dying task takes its own scopes with it: nothing it started may
+        // outlive the frame that started it, failure included.
+        for scope in std::mem::take(&mut self.tasks[id].open) {
+            for child in self.scopes[scope].children.clone() {
+                self.cancel_task(child);
+            }
+        }
         let scope = self.tasks[id].scope.expect("a spawned task has a scope");
         self.retire(id);
         // The first failure owns the scope; siblings are cancelled at once, so
@@ -1474,7 +1486,7 @@ impl<'a> Vm<'a> {
         }
         let owner = self.scopes[scope].owner;
         self.wake(owner);
-        self.schedule(ORIGIN)
+        self.schedule(site)
     }
 
     fn cancel_task(&mut self, id: usize) {

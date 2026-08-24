@@ -94,6 +94,9 @@ pub struct Import {
 
 #[derive(Clone, Debug)]
 pub struct StructDef {
+    /// Declared `resource`: linear, non-copyable, must be consumed
+    /// ([docs/design/resources.md]).
+    pub is_resource: bool,
     pub name: Name,
     pub generics: Vec<GenericParam>,
     pub fields: Vec<Field>,

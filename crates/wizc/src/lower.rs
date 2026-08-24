@@ -210,6 +210,7 @@ impl<'s> Lowerer<'s> {
         }
         let span = self.span(node);
         self.module.items.push(Item::Struct(StructDef {
+            is_resource: self.has(node, T::Resource),
             name,
             generics,
             fields,

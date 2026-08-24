@@ -579,6 +579,7 @@ impl<'a> Compiler<'a> {
                 let is_err = self.temp();
                 self.emit(Op::IsVariant(is_err, value, result, 1), span);
                 let skip = self.emit(Op::JumpIfFalse(is_err, 0), span);
+                self.abandon(span);
                 self.exit_scopes(0, span);
                 self.emit(Op::Return(value), span);
                 let ok_at = self.here();
@@ -1189,6 +1190,7 @@ impl<'a> Compiler<'a> {
             }
             ast::StmtKind::For(for_loop) => self.for_loop(for_loop, span),
             ast::StmtKind::Break => {
+                self.abandon(span);
                 let depth = self.frame().loops.last().expect("a loop").scopes;
                 self.exit_scopes(depth, span);
                 let at = self.emit(Op::Jump(0), span);
@@ -1200,6 +1202,7 @@ impl<'a> Compiler<'a> {
                     .push(at);
             }
             ast::StmtKind::Continue => {
+                self.abandon(span);
                 let depth = self.frame().loops.last().expect("a loop").scopes;
                 self.exit_scopes(depth, span);
                 let at = self.emit(Op::Jump(0), span);
@@ -1219,6 +1222,7 @@ impl<'a> Compiler<'a> {
                         reg
                     }
                 };
+                self.abandon(span);
                 self.exit_scopes(0, span);
                 self.emit(Op::Return(reg), span);
             }
@@ -1287,6 +1291,23 @@ impl<'a> Compiler<'a> {
             Option::None => self.expr_temp(value),
         };
         self.emit(Op::WritePath(root, path, new), span);
+    }
+
+    /// Closes the resources a path leaves behind, newest first. The checker
+    /// worked out exactly which ones are live here ([crate::check::linear]).
+    fn abandon(&mut self, at: Span) {
+        let module = self.module();
+        let Some(drops) = self.tables(module).drops.get(&at).cloned() else {
+            return;
+        };
+        for (slot, close) in drops {
+            let mark = self.mark();
+            let arg = self.temp();
+            self.emit(Op::Load(arg, Root::Local(slot)), at);
+            let dst = self.temp();
+            self.emit(Op::Call(dst, Callee::Fn(close), arg, 1, 0), at);
+            self.release(mark);
+        }
     }
 
     /// Closes every scope down to `depth` — what a jump out of a scope block

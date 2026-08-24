@@ -187,6 +187,7 @@ struct Checker<'a> {
     audit: Vec<(Span, Ty)>,
     /// Every expression's type, resolved at the end for the backends.
     expr_tys: Vec<(ExprId, Ty)>,
+    pat_tys: Vec<(PatId, Ty)>,
     holes: Vec<HoleCheck>,
     stmt_results: Vec<(Span, Ty)>,
     map_keys: Vec<(Span, Ty)>,
@@ -221,6 +222,7 @@ impl<'a> Checker<'a> {
             span_hint: Span::new(0, 0),
             audit: Vec::new(),
             expr_tys: Vec::new(),
+            pat_tys: Vec::new(),
             holes: Vec::new(),
             stmt_results: Vec::new(),
             map_keys: Vec::new(),
@@ -2283,6 +2285,7 @@ impl<'a> Checker<'a> {
             None => {
                 let slot = self.declare_local(name, false, ty.clone(), span);
                 self.tables.pat_res.insert(pat, PatRes::Binding(slot));
+                self.pat_tys.push((pat, ty.clone()));
             }
         }
     }
@@ -2656,6 +2659,7 @@ impl<'a> Checker<'a> {
             } if segments.len() == 1 => {
                 let slot = self.declare_local(&segments[0].text, mutable, ty.clone(), span);
                 self.tables.pat_res.insert(pat, PatRes::Binding(slot));
+                self.pat_tys.push((pat, ty.clone()));
             }
             ast::PatKind::Tuple(elems) => {
                 let elem_tys = self.u.fresh_many(elems.len());
@@ -3221,10 +3225,41 @@ impl<'a> Checker<'a> {
         self.verify_bounds();
 
         for (expr, ty) in std::mem::take(&mut self.expr_tys) {
-            if matches!(self.u.resolve(&ty), Ty::Float) {
+            let ty = self.u.resolve(&ty);
+            if matches!(ty, Ty::Float) {
                 self.tables.float_exprs.insert(expr);
             }
+            if self.world.holds_resource(&ty) {
+                let bare = self.world.resource_of(&ty);
+                self.tables.resource_exprs.insert(expr, bare);
+            }
+            if self.world.illegal_resource(&ty) {
+                let span = self.ast.expr(expr).span;
+                self.resource_nesting(&ty, span);
+            }
         }
+        for (pat, ty) in std::mem::take(&mut self.pat_tys) {
+            let ty = self.u.resolve(&ty);
+            if self.world.holds_resource(&ty) {
+                let bare = self.world.resource_of(&ty);
+                self.tables.resource_pats.insert(pat, bare);
+            }
+            if self.world.illegal_resource(&ty) {
+                let span = self.ast.pat(pat).span;
+                self.resource_nesting(&ty, span);
+            }
+        }
+    }
+
+    fn resource_nesting(&mut self, ty: &Ty, span: Span) {
+        let shown = display(ty, self.world);
+        self.error(
+            "resource-inside",
+            span,
+            format!(
+                "`{shown}` puts a resource inside another type — a resource can be a binding, a parameter, a return, a field of another resource, or the payload of an `Option` or `Result`, and nothing else"
+            ),
+        );
     }
 
     fn check_format(&mut self, ty: &Ty, spec: &ast::FormatSpec, span: Span) {

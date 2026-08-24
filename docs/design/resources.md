@@ -1,6 +1,8 @@
 # Design: Resource Types vs. Uniqueness Inference
 
-Decision: [ADR-0015 §resources](../decisions/0015-object-model.md). Lands v0.2.
+Decision: [ADR-0015 §resources](../decisions/0015-object-model.md), refined by
+[ADR-0025](../decisions/0025-resource-cleanup.md). **Shipped in v0.2** — the normative
+surface is [spec/12](../spec/12-resources.md).
 
 Wizzy has two systems that reason about uniqueness. The original draft brief never said
 where one ends and the other begins; that boundary is the entire content of this design:
@@ -34,16 +36,29 @@ Guarantees:
 - **Must be consumed**: every path through a scope either moves the resource onward or
   reaches its `close`/consuming method; forgetting one is a compile error (not a silent
   finalizer).
-- **Deterministic cleanup**: when a resource dies at scope end via its consuming path,
-  cleanup runs immediately, in reverse declaration order.
+- **Deterministic cleanup**: `return`, a failing `try`, `break` and `continue` close what
+  they leave behind, in reverse declaration order — newest first. Falling off the end of
+  a scope with one still live is the compile error above, because there the compiler
+  cannot know whether you meant `commit` or `rollback`
+  ([ADR-0025](../decisions/0025-resource-cleanup.md)).
 - **Panic behavior**: if a panic unwinds a scope owning live resources, their cleanup
-  runs in reverse declaration order before the abort completes.
+  runs in reverse declaration order before the abort completes. **Not implemented in
+  v0.2**: the other four exits are program points the compiler can name, a panic is not,
+  and running guest code while the machine unwinds needs the re-entrant teardown the
+  memory engine's drop machinery introduces. It lands with that milestone.
 - `inout` borrowing of a resource is allowed (`fn read_line(f: inout FileHandle)`) — use
   without consuming, exclusivity enforced like any `inout`.
 
 The keyword is deliberately *rare*: ordinary data (structs, lists, strings) never needs
 ownership reasoning. If a type doesn't represent something the outside world holds
 uniquely, it isn't a `resource`.
+
+Two rules fell out of building it, both in [spec/12](../spec/12-resources.md): every
+resource type needs exactly one `fn close(r: T)` in its own module — that is what an
+abandoning path calls, and there is no sensible default — and a resource may live only as
+a binding, a parameter, a return, a field of another resource, or the payload of an
+`Option`/`Result`. Anywhere else it would be copied, dropped or compared as if it were
+data. It also has none of the four derived traits, for the same reason.
 
 ## Uniqueness inference — the optimization
 

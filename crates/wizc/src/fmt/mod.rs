@@ -505,7 +505,7 @@ impl<'a> Builder<'a> {
                     // Separator commas belong to the members; leaving them
                     // unconsumed keeps the cursor moving forward only.
                     T::Comma => {}
-                    T::Pub | T::Struct | T::Enum => {
+                    T::Pub | T::Struct | T::Enum | T::Resource => {
                         let doc = self.tok(index);
                         head.push(doc);
                         let space = self.arena.text(" ");

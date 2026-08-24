@@ -58,6 +58,12 @@ pub struct StructInfo {
     pub bounds: Vec<BTreeSet<Trait>>,
     pub fields: Vec<(String, Ty)>,
     pub is_pub: bool,
+    /// Declared `resource`: linear, non-copyable, must be consumed
+    /// ([crate::check::linear]).
+    pub is_resource: bool,
+    /// The `close` a resource is abandoned to when a path leaves without
+    /// consuming it.
+    pub close: Option<FnId>,
     pub span: Span,
 }
 
@@ -108,6 +114,7 @@ pub struct ParamSig {
     pub inout: bool,
     pub ty: Ty,
     pub default: Option<ast::ExprId>,
+    pub span: Span,
 }
 
 #[derive(Debug)]
@@ -284,6 +291,100 @@ impl Default for World {
 }
 
 impl World {
+    /// Whether this type is a resource: linear, non-copyable, must be
+    /// consumed ([crate::check::linear]).
+    pub fn is_resource(&self, ty: &Ty) -> bool {
+        self.resource_of(ty).is_some()
+    }
+
+    /// The resource this type *is*, if it is one.
+    pub fn resource_of(&self, ty: &Ty) -> Option<StructId> {
+        match ty {
+            Ty::Struct(id, _) if self.struct_info(*id).is_resource => Some(*id),
+            _ => None,
+        }
+    }
+
+    /// Whether a resource is anywhere in this type. `Option` and `Result` are
+    /// the two wrappers that may carry one — they are how a fallible or absent
+    /// value is spelled, not containers that could duplicate it — so a value
+    /// of such a type is linear too.
+    pub fn holds_resource(&self, ty: &Ty) -> bool {
+        if self.is_resource(ty) {
+            return true;
+        }
+        self.wrapper_args(ty)
+            .is_some_and(|args| args.iter().any(|t| self.holds_resource(t)))
+    }
+
+    /// A resource reached through anything other than `Option`/`Result`: it
+    /// would be copied, dropped, or compared as if it were data, and none of
+    /// those mean anything for a thing the world holds once.
+    pub fn illegal_resource(&self, ty: &Ty) -> bool {
+        if let Some(args) = self.wrapper_args(ty) {
+            return args.iter().any(|t| self.illegal_resource(t));
+        }
+        if self.is_resource(ty) {
+            return false;
+        }
+        let mut seen = Vec::new();
+        self.buried(ty, &mut seen)
+    }
+
+    fn wrapper_args(&self, ty: &Ty) -> Option<Vec<Ty>> {
+        match ty {
+            Ty::Enum(id, args) if *id == self.option || *id == self.result => Some(args.clone()),
+            _ => None,
+        }
+    }
+
+    fn buried(&self, ty: &Ty, seen: &mut Vec<(bool, u32)>) -> bool {
+        let parts: Vec<Ty> = match ty {
+            Ty::List(t) | Ty::Task(t) | Ty::Chan(t) => vec![(**t).clone()],
+            Ty::Map(k, v) => vec![(**k).clone(), (**v).clone()],
+            Ty::Tuple(elems) => elems.clone(),
+            Ty::Fn(params, ret) => {
+                let mut parts = params.clone();
+                parts.push((**ret).clone());
+                parts
+            }
+            Ty::Struct(id, args) => {
+                // A resource's own fields are the one place another resource
+                // legitimately lives.
+                if self.struct_info(*id).is_resource || seen.contains(&(true, id.0)) {
+                    return false;
+                }
+                seen.push((true, id.0));
+                let found = self
+                    .struct_info(*id)
+                    .fields
+                    .iter()
+                    .any(|(_, t)| self.reaches_resource(&t.instantiate(args), seen));
+                seen.pop();
+                return found;
+            }
+            Ty::Enum(id, args) => {
+                if seen.contains(&(false, id.0)) {
+                    return false;
+                }
+                seen.push((false, id.0));
+                let found = self.enum_info(*id).variants.iter().any(|(_, payload)| {
+                    payload
+                        .iter()
+                        .any(|t| self.reaches_resource(&t.instantiate(args), seen))
+                });
+                seen.pop();
+                return found;
+            }
+            _ => Vec::new(),
+        };
+        parts.iter().any(|t| self.reaches_resource(t, seen))
+    }
+
+    fn reaches_resource(&self, ty: &Ty, seen: &mut Vec<(bool, u32)>) -> bool {
+        self.is_resource(ty) || self.buried(ty, seen)
+    }
+
     pub fn struct_info(&self, id: StructId) -> &StructInfo {
         &self.structs[id.0 as usize]
     }
@@ -754,6 +855,8 @@ impl World {
                         bounds: resolve_bounds(&def.generics, diagnostics),
                         fields: Vec::new(),
                         is_pub: def.is_pub,
+                        is_resource: def.is_resource,
+                        close: None,
                         span: def.span,
                     });
                     info.types
@@ -940,6 +1043,47 @@ impl World {
     }
 
     /// Lowers signatures (pass 3): field types, variant payloads, fn params and returns.
+    /// Every resource needs a `close(r: T)` in the module that declares it:
+    /// it is what a `return`, a failing `try`, or a `break` abandons the value
+    /// to, and there is no sensible default for a thing the world holds once.
+    pub fn resolve_resource_cleanups(&mut self, diagnostics: &mut [Vec<Diagnostic>]) {
+        for index in 0..self.structs.len() {
+            if !self.structs[index].is_resource {
+                continue;
+            }
+            let id = StructId(index as u32);
+            let (module, span) = (self.structs[index].module, self.structs[index].span);
+            let found = match self.module(module).values.get("close") {
+                Some(ValueDef::Fn(fn_id)) => {
+                    let info = self.fn_info(*fn_id);
+                    let takes_it = info.params.len() == 1
+                        && !info.params[0].inout
+                        && matches!(info.params[0].ty, Ty::Struct(got, _) if got == id);
+                    takes_it.then_some(*fn_id)
+                }
+                _ => None,
+            };
+            self.structs[index].close = found;
+            if found.is_some() {
+                continue;
+            }
+            let name = self.structs[index].name.clone();
+            let slot = module.0 as usize - STD_MODULES;
+            diagnostics[slot].push(
+                Diagnostic::error(
+                    "resource-without-close",
+                    span,
+                    format!("`{name}` is a resource, so this module needs a `close`"),
+                )
+                .with_fixit(
+                    format!("write `fn close(r: {name})` — a `return` or a failing `try` abandons the value to it"),
+                    Vec::new(),
+                    crate::diagnostics::Applicability::MaybeIncorrect,
+                ),
+            );
+        }
+    }
+
     pub fn lower_signatures(
         &mut self,
         module_id: ModuleId,
@@ -1066,6 +1210,7 @@ impl World {
                             inout: param.inout,
                             ty,
                             default: param.default,
+                            span: param.name.span,
                         });
                     }
                     let ret = match def.ret {

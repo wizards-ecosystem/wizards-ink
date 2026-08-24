@@ -1,0 +1,85 @@
+// A `resource` is a value the outside world holds exactly once. Declaring the
+// type makes that a contract the compiler checks: it is non-copyable, using it
+// by value moves it, and a scope may not end with one still live.
+
+import std.io
+
+resource Ledger {
+    name: String
+    entries: List<Int>
+}
+
+// Taking a resource by value takes ownership. Every `resource` needs exactly
+// one `close`: it is what a `return` or a failing `try` abandons the value to.
+fn close(l: Ledger) uses io {
+    match l {
+        Ledger(name: name, entries: entries) => {
+            print("{name}: closed with {entries.len()} entries")
+        }
+    }
+}
+
+fn open(name: String) -> Result<Ledger, String> {
+    if name.len() == 0 { Err("a ledger needs a name") } else {
+        Ok(Ledger(name: name, entries: []))
+    }
+}
+
+// `inout` borrows without consuming — the resource is used, not given up.
+fn record(l: inout Ledger, amount: Int) {
+    l.entries.push(amount)
+}
+
+fn total(l: inout Ledger) -> Int {
+    var sum = 0
+    for amount in l.entries {
+        sum += amount
+    }
+    sum
+}
+
+// Two resources open at once, and a `try` between them. The failing path
+// abandons whatever is still live, newest first — so `b` never leaks when
+// opening the second ledger fails.
+fn combine(first: String, second: String) -> Result<Int, String> uses io {
+    var a = try open(first)
+    record(&a, 10)
+    var b = try open(second)
+    record(&b, 32)
+    let sum = total(&a) + total(&b)
+    close(b)
+    close(a)
+    Ok(sum)
+}
+
+// A resource moved into a function is gone from here: the compiler would
+// reject a second use, which is what makes use-after-close impossible.
+fn handoff(name: String) -> Result<String, String> uses io {
+    var l = try open(name)
+    record(&l, 1)
+    let label = "{l.name} had {total(&l)}"
+    close(l)
+    Ok(label)
+}
+
+fn main() uses io {
+    let both = combine("main", "backup")
+    print("{both}")
+    let failed = combine("main", "")
+    print("{failed}")
+    let one = handoff("audit")
+    print("{one}")
+}
+
+test "a resource can be used through inout without being consumed" {
+    var l = Ledger(name: "t", entries: [])
+    record(&l, 4)
+    record(&l, 5)
+    assert total(&l) == 9
+    close(l)
+}
+
+test "the failing path still ends every open ledger" {
+    assert combine("a", "b") == Ok(42)
+    assert combine("a", "") == Err("a ledger needs a name")
+}

@@ -45,6 +45,7 @@ pub enum TokenKind {
     Effect,
     Spawn,
     Scope,
+    Resource,
     // Reserved words: lexed as one kind, rejected with guidance at parse time
     Reserved,
 
@@ -127,8 +128,9 @@ pub fn keyword(text: &str) -> Option<TokenKind> {
         "effect" => Effect,
         "spawn" => Spawn,
         "scope" => Scope,
-        "trait" | "impl" | "resource" | "actor" | "shared" | "unsafe" | "extern" | "where"
-        | "defer" | "while" | "do" | "loop" => Reserved,
+        "resource" => Resource,
+        "trait" | "impl" | "actor" | "shared" | "unsafe" | "extern" | "where" | "defer"
+        | "while" | "do" | "loop" => Reserved,
         _ => return None,
     })
 }

@@ -483,6 +483,18 @@ impl<'a> Walker<'a> {
 
     /// Computes a closure's effects in a nested scope, without adding them to
     /// the enclosing function: creating a closure does nothing, calling it does.
+    /// The implicit `close` calls a path leaving here makes.
+    fn abandon(&mut self, at: Span) {
+        let Some(drops) = self.tables.drops.get(&at).cloned() else {
+            return;
+        };
+        for (_, close) in drops {
+            self.calls.insert(close);
+            let ground = self.analysis.fns[close.0 as usize].ground.clone();
+            self.effects.ground.extend(&ground);
+        }
+    }
+
     fn closure_effects(&mut self, expr: ExprId, body: ExprId) -> FnEffects {
         let captures = self
             .tables
@@ -568,7 +580,13 @@ impl<'a> Walker<'a> {
                     self.expr(tail, Position::Value);
                 }
             }
-            ExprKind::Try(inner) => self.expr(*inner, Position::Value),
+            ExprKind::Try(inner) => {
+                self.expr(*inner, Position::Value);
+                // A failing `try` closes whatever it leaves behind, and a
+                // `close` is a call like any other.
+                self.abandon(self.ast().expr(expr).span);
+            }
+
             // A spawned body runs, so whoever spawns it performs its effects.
             ExprKind::Spawn(thunk) => {
                 let ExprKind::Closure { body, .. } = &self.ast().expr(*thunk).kind else {
@@ -677,11 +695,12 @@ impl<'a> Walker<'a> {
                 }
                 ast::ForLoop::Infinite { body } => self.expr(*body, Position::Value),
             },
-            StmtKind::Break | StmtKind::Continue => {}
+            StmtKind::Break | StmtKind::Continue => self.abandon(stmt.span),
             StmtKind::Return(value) => {
                 if let Some(value) = value {
                     self.expr(*value, Position::Value);
                 }
+                self.abandon(stmt.span);
             }
             StmtKind::Assert { cond, message } => {
                 self.expr(*cond, Position::Value);

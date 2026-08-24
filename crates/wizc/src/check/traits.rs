@@ -151,6 +151,12 @@ fn holds_inner(
             .iter()
             .all(|t| holds_inner(world, t, wanted, param_bounds, seen)),
         Ty::Struct(id, args) => {
+            // A resource is a thing the world holds, not data: comparing,
+            // ordering or hashing one would be about its identity, and
+            // showing it would invite logging a handle.
+            if world.struct_info(*id).is_resource {
+                return false;
+            }
             if seen.contains(&(true, id.0)) {
                 return true;
             }

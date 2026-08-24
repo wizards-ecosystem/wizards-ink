@@ -61,13 +61,13 @@ Reserved in v0.1:
 ```
 fn let var struct enum match if else for in break continue
 return try import pub inout true false test assert uses effect
-spawn scope
+spawn scope resource
 ```
 
 Reserved for future versions (cannot be used as identifiers now):
 
 ```
-trait impl resource actor shared unsafe
+trait impl actor shared unsafe
 extern where defer while do loop
 ```
 
