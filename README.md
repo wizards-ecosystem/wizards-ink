@@ -120,7 +120,8 @@ complete.
   not a copy. Writing through a place threads the same way, uniquifying one hop at a time
   rather than copying the structure. `xs.push(i)` and `xs[i] = v` are linear, where they
   used to be quadratic — the first piece of the memory engine, landed as
-  [memory.md](docs/design/memory.md) specifies it.
+  [memory.md](docs/design/memory.md) specifies it. `wzi explain-memory` says what the
+  engine decided and, at the end of every report, what it does not decide yet.
 - **Authority is computed, not promised.** `wzi capabilities` derives what a program can do
   from its proved effects — what running it can do, what calling its public API can cause,
   and where each effect comes from — and `wzi run --allow io --allow fs.read` shrinks that
@@ -133,7 +134,7 @@ idempotent and never changes a program's syntax tree. The two backends are held 
 byte-identical output, panic text and stack traces included.
 
 **Next.** The rest of the memory engine — RC insertion and elision in WIR-M, drop-guided
-reuse, and `wzi explain-memory` — and the benchmark comparison v0.2's exit gate measures.
+reuse — and the benchmark comparison v0.2's exit gate measures.
 See [ROADMAP.md](ROADMAP.md) for the path from v0.1 through self-hosting.
 
 ## Getting started
@@ -159,6 +160,7 @@ cargo run -p wzi -- capabilities examples/v0.1/12-word-count.wzi
 cargo run -p wzi -- run examples/v0.2/03-concurrency.wzi
 cargo run -p wzi -- run examples/v0.2/04-resources.wzi
 cargo run -p wzi -- doc examples/v0.2/01-traits.wzi -o traits.html
+cargo run -p wzi -- explain-memory examples/v0.1/12-word-count.wzi
 cargo run -p wzi -- repl
 ```
 

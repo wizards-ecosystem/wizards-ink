@@ -8,6 +8,7 @@ pub mod explain;
 pub mod fmt;
 pub mod interp;
 pub mod lower;
+pub mod memory;
 pub mod merge;
 pub mod project;
 pub mod repl;

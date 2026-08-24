@@ -171,6 +171,28 @@ impl Session {
         self.index_of(file).map(|i| self.modules[i].source.as_str())
     }
 
+    /// Which of this program's modules an id belongs to.
+    pub fn index_of_module(&self, module: crate::check::types::ModuleId) -> Option<usize> {
+        let index = (module.0 as usize).checked_sub(crate::check::world::STD_MODULES)?;
+        (index < self.modules.len()).then_some(index)
+    }
+
+    /// Where a span is, for a caller that already knows the module.
+    pub fn location_of(&self, index: usize, span: Span) -> Location {
+        self.locate(index, span)
+    }
+
+    /// The source a span covers, on one line: a place is best named by the
+    /// way it was written.
+    pub fn text_of(&self, index: usize, span: Span) -> String {
+        let source = &self.modules[index].source;
+        let (start, end) = (span.start as usize, span.end as usize);
+        match source.get(start..end) {
+            Some(text) => text.split_whitespace().collect::<Vec<_>>().join(" "),
+            None => String::new(),
+        }
+    }
+
     // ---- diagnostics ----
 
     /// Every diagnostic in the program, syntax first: a file that does not

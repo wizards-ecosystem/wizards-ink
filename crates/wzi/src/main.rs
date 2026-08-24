@@ -110,6 +110,15 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Show what the memory engine decided: what is moved rather than copied
+    #[command(name = "explain-memory")]
+    ExplainMemory {
+        /// Entry file, or a whole project when omitted
+        file: Option<PathBuf>,
+        /// Emit the decisions as JSON
+        #[arg(long)]
+        json: bool,
+    },
     /// Resolve a merge conflict that is only about `uses` clauses
     ///
     /// Install it with:
@@ -197,6 +206,7 @@ fn main() -> ExitCode {
             private,
             json,
         } => doc(file.as_deref(), out.as_deref(), private, json),
+        Command::ExplainMemory { file, json } => explain_memory(file.as_deref(), json),
         Command::Merge {
             base,
             ours,
@@ -228,29 +238,65 @@ fn stdio(
     }
 }
 
-fn doc(file: Option<&Path>, out: Option<&Path>, private: bool, json: bool) -> ExitCode {
-    let session = match file {
+fn explain_memory(file: Option<&Path>, json: bool) -> ExitCode {
+    let session = match open_session(file) {
+        Ok(session) => session,
+        Err(code) => return code,
+    };
+    // What the engine decided is only meaningful for a program that checks:
+    // there is no compiled code to read decisions out of otherwise.
+    let found = session.diagnostics();
+    if found
+        .iter()
+        .any(|entry| entry.diagnostic.severity == wizc::diagnostics::Severity::Error)
+    {
+        report_diagnostics(&session, &found);
+        return ExitCode::FAILURE;
+    }
+    let explained = wizc::memory::explain(&session);
+    if json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&explained).expect("decisions serialize")
+        );
+    } else {
+        print!("{}", wizc::memory::render(&explained));
+    }
+    ExitCode::SUCCESS
+}
+
+/// An entry file, or the project in the working directory when there is none.
+fn open_session(file: Option<&Path>) -> Result<Session, ExitCode> {
+    let opened = match file {
         Some(file) => Session::open(file),
         None => Session::open_project(Path::new(".")),
     };
-    let session = match session {
+    opened.map_err(|message| {
+        eprintln!("error: {message}");
+        ExitCode::FAILURE
+    })
+}
+
+fn report_diagnostics(session: &Session, found: &[wizc::api::FileDiagnostic]) {
+    for entry in found {
+        let source = session.source(&entry.file).unwrap_or_default();
+        eprintln!(
+            "{}\n",
+            wizc::diagnostics::render(&entry.diagnostic, &entry.file, source)
+        );
+    }
+}
+
+fn doc(file: Option<&Path>, out: Option<&Path>, private: bool, json: bool) -> ExitCode {
+    let session = match open_session(file) {
         Ok(session) => session,
-        Err(message) => {
-            eprintln!("error: {message}");
-            return ExitCode::FAILURE;
-        }
+        Err(code) => return code,
     };
     // Documentation is what the compiler knows, so a program that does not
     // check has nothing trustworthy to say about itself.
     let found = session.diagnostics();
     if !found.is_empty() {
-        for entry in &found {
-            let source = session.source(&entry.file).unwrap_or_default();
-            eprintln!(
-                "{}\n",
-                wizc::diagnostics::render(&entry.diagnostic, &entry.file, source)
-            );
-        }
+        report_diagnostics(&session, &found);
         return ExitCode::FAILURE;
     }
     let page = if json {

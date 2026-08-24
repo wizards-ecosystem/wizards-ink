@@ -162,8 +162,14 @@ and memory.md says in as many words not to prototype this there.
 What the gate still asks for is the **comparison**: ~1.5x of Go on the churn suite, and
 Nim, Swift and the remaining six benchmarks beside it. That needs those toolchains, and
 the numbers have to be measured rather than assumed. The engine's later pieces — RC
-insertion and elision in WIR-M, drop-guided reuse, `wzi explain-memory` — are what the
+insertion and elision in WIR-M, drop-guided reuse, deferred frees — are what the
 comparison is for.
+
+`wzi explain-memory` is **shipped**, and reports what the engine decides today rather
+than what it will decide: every place that is ownership-threaded instead of copied, what
+it was handed to, and how many hops of a path a write uniquifies. What is not decided yet
+is printed at the end of the report, because a claim about memory the compiler cannot
+back is worse than no claim.
 
 ## v0.3 — Authority + reach
 

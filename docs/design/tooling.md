@@ -37,7 +37,7 @@ Bikeshedding is spent once, here, never again.
 | `wzi capabilities` | Derived authority manifest ([authority.md](authority.md)). **Shipped.** |
 | `wzi add <pkg>` | Add dependency with capability-diff approval |
 | `wzi audit` | Effect/capability/unsafe deltas across dependency updates |
-| `wzi explain-memory [path]` | Show uniqueness/reuse/allocation decisions ([memory.md](memory.md)) |
+| `wzi explain-memory [path]` | Show uniqueness/reuse/allocation decisions ([memory.md](memory.md)), or `--json` for the same as data. **Shipped**, reporting what the engine decides today: which places are ownership-threaded rather than copied, and how many hops of a path each write uniquifies. |
 
 ## Testing beyond v0.1
 
