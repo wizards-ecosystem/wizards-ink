@@ -1,0 +1,104 @@
+# Wizzy Vision
+
+> **Wizzy is a statically typed language that gives the compiler deep knowledge of effects,
+> resources, authority, and concurrency so humans can write simple code and machines can
+> write code safely.**
+
+The best of Go, Rust, and Python — and readable by humans *and* AI:
+
+- from **Go**: colorless concurrency, small surface area, fast tooling, one obvious way
+- from **Rust**: enums + exhaustive matching, `Result`-based failure, memory and data-race
+  safety, zero-tolerance for undefined behavior — *without* the programmer-facing
+  ownership and lifetime bookkeeping
+- from **Python**: code that reads like what it means, interpolated strings, low ceremony
+
+## Core thesis
+
+The compiler should understand types, side effects, resource ownership,
+capabilities/authority, concurrency, mutation, failure, and data dependencies — while the
+programmer writes almost none of that down.
+
+> Humans should not have to prove mundane things the compiler can infer, and machines
+> should not be trusted with things the compiler can prove.
+
+This asymmetry is the product: the programmer sees a simple program; the compiler sees a
+rich, machine-checkable model of everything that program can do. In a world where a large
+share of code is written or modified by AI agents, the language that wins is the one whose
+compiler can *answer questions* ("what can legally appear here?", "what does this function
+touch?") instead of forcing every reader — human or machine — to guess.
+
+## Goals
+
+Statically typed · aggressively inferred · memory safe · data-race safe · pleasant to
+read · fast enough for serious applications · capable of self-hosting its compiler ·
+explicit about dangerous effects and authority · easy to tool · portable (interpreter,
+bytecode VM, WebAssembly, native via Cranelift).
+
+The language favors **simple source + sophisticated compiler** over sophisticated source +
+simple compiler.
+
+**Determinism is a scoped goal:** builds are reproducible; runtime nondeterminism enters a
+program only through declared effects (`random`, `time`, `net`, concurrency). Swapping
+effect handlers makes traditionally-hard testing (fake clocks, recorded network) ordinary.
+
+## Non-goals
+
+Wizzy does not need to: replace C for kernels or firmware; beat optimized C++ in every
+workload; provide dependent types; run with zero runtime; support every paradigm; or make
+AI mandatory for anything. An LLM is **never** required to parse, compile, type-check, or
+execute a Wizzy program.
+
+## What's already decided
+
+Every foundational fork has been decided and recorded — see
+[decisions/](decisions/) for the full set with rationale, and
+[spec-review.md](spec-review.md) for the audit of the original draft brief. Headlines:
+
+| Area | Decision |
+| --- | --- |
+| Bindings | `let` / `var` always required; immutable by default |
+| Data model | Value semantics + explicit `inout`; no shared mutable aliasing by accident |
+| Errors | `Result` + `try` prefix; panics for bugs, untracked |
+| Concurrency | Colorless (no async/await); green threads; `spawn` + structured `scope` |
+| Strings | Always-on `{}` interpolation; tag prefixes hand structure to libraries |
+| Effects | Machine-maintained `uses` clauses on every effectful signature; bare = pure |
+| Authority | Effects (static) · capability values (runtime) · launch flags (sandbox) · derived manifests |
+| Memory | Compiler-optimized RC + reuse analysis (Perceus/Lean engine, Swift surface) |
+| Object model | Structs + traits + ADTs; no classes |
+
+## Evaluation criteria
+
+Every future feature is judged against:
+
+1. **Human usability** — is ordinary code easy to understand?
+2. **AI usability** — can a coding agent determine what's legal without guessing?
+3. **Compiler inference** — can the compiler infer this instead of requiring annotation?
+4. **Safety** — what class of bugs becomes impossible?
+5. **Toolability** — can IDEs and analyzers understand it?
+6. **Performance** — what runtime/compile-time cost does it add?
+7. **Complexity budget** — how much language/compiler complexity does it add?
+8. **Composability** — does it interact cleanly with existing features?
+9. **Escape hatch** — can advanced users override when necessary?
+
+## Rules for future iteration (human or AI)
+
+When improving the design, do not merely add ideas. For every proposal: identify the
+problem it solves; name at least two alternatives; compare prior art; estimate
+implementation and programmer-facing complexity; determine inferability; place it in the
+right layer (language / stdlib / tooling / runtime / ecosystem); describe interactions
+with effects, memory, concurrency, capabilities, and AI tooling; propose a minimal
+prototype; and state what evidence would justify keeping or deleting it. **Favor
+deletion.**
+
+## Research inspirations
+
+Studied, not copied: **Rust** (enums, traits, matching), **Lean 4** (self-hosting on
+optimized RC + borrow inference), **Koka** (effect typing, Perceus, functional-in-place),
+**Swift** (value semantics + COW, `inout`, ownership evolution, structured concurrency),
+**Pony** (reference capabilities, ORCA), **Austral** (linear types + capability security),
+**Move** (resource types), **OCaml** (ADTs, inference, effect handlers), **Erlang/BEAM &
+Gleam** (per-process isolation, lightweight concurrency), **Kotlin** (pragmatic syntax),
+**Nim** (ARC/ORC), **Lobster** (invisible lifetime inference), **Scala Caprese** (capture
+checking — effects *as* capabilities), **WebAssembly**, **MLIR** (multi-level IR),
+**Cranelift**, and current AI-assisted-compiler research (typed holes, partial programs,
+structured compiler interfaces).

@@ -1,0 +1,87 @@
+# Wizzy v0.1 Spec — 2. Bindings, Mutation, and Value Semantics
+
+Decisions: [ADR-0002 (let/var)](../decisions/0002-let-var-bindings.md),
+[ADR-0003 (value semantics + inout)](../decisions/0003-value-semantics-inout.md).
+
+## Bindings
+
+A binding keyword is **always required** to create a variable:
+
+```wzi
+let name = "Wizzy"     // immutable: name is this value for its whole scope
+var count = 0          // mutable: may be reassigned and mutated
+```
+
+- `let` bindings can never be reassigned, and their contents can never be mutated:
+  `name = "Ink"` and `point.x = 5` (where `point` is `let`) are compile errors.
+- `var` bindings may be reassigned (`count = 1`) and mutated (`count += 1`,
+  `user.name = "Ada"`, `list.push(x)`).
+- Bare `=` **never creates** a variable. Assigning to a name that doesn't exist is a
+  compile error — typos cannot silently create bindings.
+
+```wzi
+var counter = 0
+countr = 10            // error: no variable named `countr`
+                       //   help: did you mean `counter`?
+```
+
+Types are inferred; an explicit annotation is allowed anywhere and required only when
+inference has nothing to work from:
+
+```wzi
+let scores: List<Int> = []
+```
+
+## Shadowing
+
+A new `let`/`var` may reuse a name from an **enclosing** scope (the inner binding shadows
+the outer for its scope). Redeclaring a name in the **same** scope is a compile error.
+
+## Value semantics
+
+Structs, enums, `String`, `List`, `Map` — every v0.1 type — has **value semantics**:
+assignment, argument passing, and returning are semantically **copies**. Mutation is never
+observable through another variable.
+
+```wzi
+var a = Point { x: 1.0, y: 2.0 }
+let b = a              // b is its own independent value
+a.x = 99.0
+print(b.x)             // 1 — always
+```
+
+The copy is semantic, not physical: the implementation shares storage until a mutation
+actually needs a private copy (copy-on-write), and the compiler's uniqueness analysis
+removes even that when it proves a value is uniquely held. Performance is an
+implementation concern ([design/memory.md](../design/memory.md)); the *meaning* above is
+unconditional and identical on every backend.
+
+There is no way in v0.1 to create shared mutable aliasing. Future explicit constructs
+(`Shared<T>`, actors) are the only planned ways to opt into sharing —
+[design/concurrency.md](../design/concurrency.md).
+
+## `inout`: in-place mutation across a call
+
+To let a function mutate its caller's variable, the parameter is declared `inout` and the
+caller passes it with `&`:
+
+```wzi
+fn sort(list: inout List<Int>) { ... }
+
+var scores = [3, 1, 2]
+sort(&scores)          // scores is now [1, 2, 3]
+```
+
+- The argument must be a `var` (or another `inout` parameter).
+- Both ends are explicit: the signature declares the mutation; the call site shows it.
+- Semantics are copy-in/copy-out: the callee works on the value and the result is written
+  back when the call returns. The implementation passes a pointer; the semantics never
+  reveal that.
+- **Exclusivity:** the same variable may not be passed `inout` twice in one call, nor
+  passed `inout` while also passed by value in the same call. Violations are compile
+  errors.
+
+## Compound assignment
+
+`x += e` is exactly `x = x + e` (likewise `-=`, `*=`, `/=`, `%=`), requiring `x` to be a
+`var` or `inout` target.

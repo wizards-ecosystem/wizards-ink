@@ -1,0 +1,37 @@
+// DESIGN SKETCH — v0.3 (capability runtime). Not runnable on the v0.1 interpreter.
+//
+// Authority = holding a value. `main` receives the root capability; everything else
+// gets exactly the slice it's handed. No ambient authority exists.
+//
+//   wzi run report.wzi --allow fs.read:./data --allow net:api.example.com
+
+import std.fs
+import std.net
+
+// This function can read ONLY what the FsRead value it holds allows — not because a
+// sandbox watches it, but because no other authority exists in its world.
+fn summarize(data: fs.FsRead) -> Result<String, fs.Error>
+    uses fs.read
+{
+    let raw = try data.read_text("metrics.csv")
+    Ok("rows: {raw.lines().len()}")
+}
+
+fn publish(api: net.Host, summary: String) -> Result<(), net.Error>
+    uses net
+{
+    api.post_text("/reports", summary)
+}
+
+fn main(caps: Caps) -> Result<(), ReportError>
+    uses io, fs.read, net
+{
+    // Attenuate the root capability: narrower authority for each collaborator.
+    let data = caps.fs.read_only("./data")
+    let api = caps.net.host("api.example.com")
+
+    let summary = try summarize(data)
+    try publish(api, summary)
+    print("published: {summary}")
+    Ok(())
+}

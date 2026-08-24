@@ -1,0 +1,28 @@
+// DESIGN SKETCH — v0.3 (actors). Not runnable on the v0.1 interpreter.
+//
+// Shared state with behavior lives in an actor: it owns its `var` fields, methods run
+// one at a time on the actor's own green thread, calls are messages. No locks, no races.
+
+actor Counter {
+    var value = 0
+
+    fn increment() {
+        value += 1
+    }
+
+    fn current() -> Int {
+        value
+    }
+}
+
+fn main() uses io {
+    let counter = Counter()
+
+    scope {
+        for _ in 0..1000 {
+            spawn counter.increment()      // 1000 concurrent calls, zero races:
+        }                                  // the actor serializes them
+    }                                      // scope guarantees all finished
+
+    print("count: {counter.current()}")    // 1000, every run
+}

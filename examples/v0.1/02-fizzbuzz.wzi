@@ -1,0 +1,23 @@
+// FizzBuzz — match as an expression, tuple patterns, ranges, interpolation.
+
+fn fizzbuzz(n: Int) -> String {
+    match (n % 3, n % 5) {
+        (0, 0) => "FizzBuzz"
+        (0, _) => "Fizz"
+        (_, 0) => "Buzz"
+        _ => "{n}"
+    }
+}
+
+fn main() uses io {
+    for i in 1..=100 {
+        print(fizzbuzz(i))
+    }
+}
+
+test "fizzbuzz basics" {
+    assert fizzbuzz(3) == "Fizz"
+    assert fizzbuzz(10) == "Buzz"
+    assert fizzbuzz(15) == "FizzBuzz"
+    assert fizzbuzz(7) == "7"
+}

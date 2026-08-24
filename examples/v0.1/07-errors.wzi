@@ -1,0 +1,52 @@
+// Errors: Result in signatures, `try` propagation, match handling, panics for bugs.
+
+enum ConfigError {
+    Empty
+    BadPort(String)
+}
+
+struct Config {
+    host: String
+    port: Int
+}
+
+fn parse_port(text: String) -> Result<Int, ConfigError> {
+    match text.parse_int() {
+        Ok(p) => {
+            if p > 0 && p < 65536 { Ok(p) } else { Err(ConfigError.BadPort(text)) }
+        }
+        Err(_) => Err(ConfigError.BadPort(text))
+    }
+}
+
+fn parse_config(text: String) -> Result<Config, ConfigError> {
+    let lines = text.lines()
+    if lines.len() < 2 {
+        return Err(ConfigError.Empty)
+    }
+
+    // `try`: unwrap the Ok, or return the Err to OUR caller right now.
+    let host = lines.get(0).unwrap()
+    let port = try parse_port(lines.get(1).unwrap())
+
+    Ok(Config { host: host, port: port })
+}
+
+fn main() uses io {
+    match parse_config("localhost\n8080") {
+        Ok(cfg) => print("connecting to {cfg.host}:{cfg.port}")
+        Err(e) => print("bad config: {e}")
+    }
+
+    match parse_config("localhost\nnot-a-port") {
+        Ok(_) => panic("should not parse")
+        Err(ConfigError.BadPort(raw)) => print("rejected port: {raw}")
+        Err(e) => print("other error: {e}")
+    }
+}
+
+test "config parsing" {
+    assert parse_config("h\n80").is_ok()
+    assert parse_config("").is_err()
+    assert parse_port("0").is_err()
+}

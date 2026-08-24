@@ -1,0 +1,51 @@
+// A small CLI: arguments, file reading, a Map accumulator — wc for words.
+//
+//   wzi run 12-word-count.wzi -- input.txt
+
+import std.env
+import std.fs
+
+fn count_words(text: String) -> Map<String, Int> {
+    var counts: Map<String, Int> = [:]
+
+    for line in text.lines() {
+        for word in line.split(" ") {
+            let w = word.trim().to_lower()
+            if w.len() > 0 {
+                counts[w] = counts[w].unwrap_or(0) + 1
+            }
+        }
+    }
+
+    counts
+}
+
+fn main() uses io, fs.read {
+    let args = env.args()
+
+    let path = match args.get(1) {
+        Some(p) => p
+        None => {
+            print("usage: word-count <file>")
+            return
+        }
+    }
+
+    match fs.read_text(path) {
+        Ok(text) => {
+            let counts = count_words(text)
+            print("{counts.len()} distinct words in {path}")
+            for (word, n) in counts {
+                print("{n:5}  {word}")
+            }
+        }
+        Err(e) => print("cannot read {path}: {e}")
+    }
+}
+
+test "counting" {
+    let counts = count_words("the cat the hat")
+    assert counts["the"].unwrap_or(0) == 2
+    assert counts["cat"].unwrap_or(0) == 1
+    assert counts["dog"].is_none()
+}

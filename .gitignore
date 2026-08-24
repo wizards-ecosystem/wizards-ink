@@ -1,0 +1,18 @@
+# Rust (future compiler workspace)
+/target/
+**/*.rs.bk
+
+# Wizzy build outputs (future)
+/build/
+*.wzb
+
+# Editors & IDEs
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+desktop.ini

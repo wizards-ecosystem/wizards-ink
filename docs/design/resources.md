@@ -1,0 +1,61 @@
+# Design: Resource Types vs. Uniqueness Inference
+
+Decision: [ADR-0015 §resources](../decisions/0015-object-model.md). Lands v0.2.
+
+Wizzy has two systems that reason about uniqueness. The original draft brief never said
+where one ends and the other begins; that boundary is the entire content of this design:
+
+> **`resource` is a semantic contract. Uniqueness inference is an invisible
+> optimization. The first may produce compile errors; the second never may.**
+
+## `resource` types — the contract
+
+Some values *are* inherently unique in the world: a file handle, a socket, a database
+transaction, a lock, a GPU buffer, a non-duplicable capability. Declaring a type
+`resource` makes linearity part of its **public API**:
+
+```wzi
+resource FileHandle {
+    // fields...
+}
+
+fn process(input: FileHandle) { ... }     // takes ownership
+
+let f = try open("data.txt")
+process(f)                 // ownership moves into process
+f.read_line()              // COMPILE ERROR: f was moved
+                           //   note: moved into `process` on the previous line
+```
+
+Guarantees:
+
+- **Non-copyable**: assignment and argument passing *move*; use-after-move is a compile
+  error with a note pointing at the move.
+- **Must be consumed**: every path through a scope either moves the resource onward or
+  reaches its `close`/consuming method; forgetting one is a compile error (not a silent
+  finalizer).
+- **Deterministic cleanup**: when a resource dies at scope end via its consuming path,
+  cleanup runs immediately, in reverse declaration order.
+- **Panic behavior**: if a panic unwinds a scope owning live resources, their cleanup
+  runs in reverse declaration order before the abort completes.
+- `inout` borrowing of a resource is allowed (`fn read_line(f: inout FileHandle)`) — use
+  without consuming, exclusivity enforced like any `inout`.
+
+The keyword is deliberately *rare*: ordinary data (structs, lists, strings) never needs
+ownership reasoning. If a type doesn't represent something the outside world holds
+uniquely, it isn't a `resource`.
+
+## Uniqueness inference — the optimization
+
+Separately, the compiler's borrow/uniqueness analysis
+([memory.md](memory.md)) proves ordinary values uniquely referenced to reuse their
+storage and skip copies. Rules of engagement:
+
+- It never changes observable behavior.
+- It never produces an error or warning.
+- It never leaks into signatures, docs, or diagnostics — except through *opt-in*
+  transparency: `wzi explain-memory` shows its decisions
+  ("`buffer` reused in place; `user` stack-allocated; no counting on this path").
+
+A programmer can write Wizzy for years without knowing this layer exists. That asymmetry
+— contract visible, optimization invisible — is the design.

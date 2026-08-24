@@ -1,0 +1,39 @@
+// DESIGN SKETCH — v0.3+ (AI as a library). Not runnable on the v0.1 interpreter.
+//
+// AI is an ordinary effectful library — `effect ai` is DECLARED BY THE LIBRARY, not
+// built into the compiler. The core language works perfectly with no AI provider.
+
+import ai        // a third-party package; declares `effect ai` and needs caps.net
+
+enum Category {
+    Billing
+    Technical
+    Feedback
+    Spam
+}
+
+struct Ticket {
+    subject: String
+    body: String
+}
+
+fn classify(client: ai.Client, ticket: Ticket) -> Result<Category, ai.Error>
+    uses ai
+{
+    // The prompt is a tagged string: `ticket` reaches the library as a typed value
+    // (schema derived at compile time), not pre-flattened text. The return type
+    // constrains the model's answer to one of the four variants — or ai.Error.
+    client.ask<Category>(prompt"Classify this support ticket: {ticket}")
+}
+
+fn main(caps: Caps) uses io, ai {
+    let client = ai.client(caps.net.host("api.anthropic.com"))
+
+    let t = Ticket { subject: "card declined", body: "my payment won't go through" }
+
+    match classify(client, t) {
+        Ok(Category.Billing) => print("→ billing queue")
+        Ok(c) => print("→ {c}")
+        Err(e) => print("classifier unavailable, using rules: {e}")
+    }
+}

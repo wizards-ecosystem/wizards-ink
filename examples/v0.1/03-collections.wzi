@@ -1,0 +1,32 @@
+// Lists and maps — literals, iteration, map/filter, Option-returning lookups.
+
+fn main() uses io {
+    // Lists
+    var scores = [82, 91, 68, 100, 55]
+    scores.push(74)
+
+    let high = scores.filter(fn(s) { s >= 80 })
+    let curved = scores.map(fn(s) { min(s + 5, 100) })
+
+    print("count: {scores.len()}")
+    print("high scorers: {high}")
+    print("curved: {curved}")
+
+    // Safe indexing returns Option
+    match scores.get(99) {
+        Some(s) => print("99th score: {s}")
+        None => print("no 99th score")
+    }
+
+    // Maps
+    var ages = ["ada": 36, "grace": 45]
+    ages["alan"] = 41
+
+    for (name, age) in ages {
+        print("{name} is {age}")
+    }
+
+    // Lookup is an Option
+    let ada = ages["ada"].unwrap_or(0)
+    print("ada: {ada}")
+}

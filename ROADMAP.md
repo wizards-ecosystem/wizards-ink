@@ -1,0 +1,84 @@
+# Wizzy Roadmap
+
+Sequencing rule: **design from programs inward.** Each version ships the spec + examples
+first, implementation second, and no later phase begins until its gate is met. Nothing on
+this roadmap is an open question — decisions live in [docs/decisions/](docs/decisions/),
+and revisiting one requires new evidence, recorded as a superseding decision record.
+
+## v0.1 — Core language + tree-walking interpreter
+
+**Step 1 (this repo, done):** minimal spec ([docs/spec/](docs/spec/)) + example corpus
+([examples/v0.1/](examples/v0.1/)).
+
+**Step 2:** a Rust **tree-walking interpreter** over the typed AST that runs every program
+in `examples/v0.1/`. (Interpreter first, VM later — see
+[ADR-0011](docs/decisions/0011-interpreter-before-vm.md).)
+
+Language surface in v0.1:
+
+- `let` / `var` bindings, value semantics, `inout` parameters
+- `Int` (64-bit, overflow traps), `Float` (f64), `Bool`, `String`
+- Structs, enums, **restricted generics** (no trait bounds), `Option`, `Result`
+- Control flow: `if`/`else` and `match` as expressions, `while`, `for-in`
+- Pattern matching with exhaustiveness checking
+- `try` propagation, panics, `assert`
+- Always-on `{}` string interpolation with format specs
+- Modules: `import std.*` + project-local modules, `pub` exports
+- `uses` effect clauses **parsed but not enforced** (enforcement is v0.2)
+- Test blocks (`test "name" { ... }`) + `wzi test`
+- CLI: `wzi run`, `wzi check`, `wzi test`, `wzi fmt`
+- Diagnostics that are structured data first, rendered text second
+
+Memory in v0.1 is a placeholder with no semantic weight: Rust `Rc` + `make_mut`
+copy-on-write behind a `Value`/`Heap` abstraction (see
+[docs/design/memory.md](docs/design/memory.md)).
+
+**Exit gate:** every `examples/v0.1/` program runs; `wzi fmt` is idempotent on the corpus.
+
+## v0.2 — Engine + honesty
+
+- **Bytecode VM** replacing the tree-walker (same `Value`/`Heap` abstraction underneath)
+- **Memory engine**: optimized reference counting with reuse analysis — committed only
+  after the benchmark gate in [docs/design/memory.md](docs/design/memory.md) passes
+- **Effects enforced (Dial 3)**: machine-maintained `uses` clauses become compile-checked;
+  `wzi fix` auto-inserts/updates them
+- **Traits** (`Show`, `Eq`, `Ord`, `Hash` first; interpolation retargets onto `Show`)
+- **Structured concurrency**: green threads, `spawn` + `scope`, channels (deep-copy sends)
+- **`resource` types**: linear, non-copyable, compiler-tracked cleanup
+- Compiler query API (alpha): `wzi effects`, structured diagnostics over stdio/JSON
+
+**Exit gate:** memory benchmarks within ~1.5x of Go on the churn suite; all v0.1 examples
+plus the concurrency/resource examples from `examples/future/` promoted and passing.
+
+## v0.3 — Authority + reach
+
+- **Capability runtime**: root capability handed to `main`, attenuation API,
+  `wzi run --allow ...` launch flags (see [docs/design/authority.md](docs/design/authority.md))
+- **Package manifests auto-derived from effects**; install-time approval diffs
+- **WebAssembly backend** (Wasm smoke-tested since v0.2 per the memory benchmark gate)
+- **AI compiler API**: typed holes (`???`), partial-program compilation,
+  `expected_type(position)` / `allowed_effects(position)` queries
+- **Actors** for isolated shared state; `Shared<T>` + weak references + debug-mode cycle
+  detector
+- Tagged strings (`sql"..."`, `html"..."`) — library protocol over `{}` interpolation
+
+**Exit gate:** a sandboxed third-party package can be installed, capability-audited, and
+run with attenuated authority end-to-end.
+
+## v0.4+ — Self-hosting and native
+
+- Self-hosted lexer → parser → full compiler (`wzi build compiler.wzi`; A builds B builds
+  C, B ≡ C). **Gated on the memory model being closed and stable through one full version**,
+  not on a calendar — a compiler written on shifting aliasing rules gets rewritten.
+- Cranelift native backend (after Wasm; LLVM explicitly not planned initially)
+- Reproducible builds
+- Deferred until here or later: sized/unsigned integer types (FFI milestone), C FFI,
+  refinement/contract checking, metaprogramming (typed derives first), Nim-ORC-style cycle
+  collector for `Shared<T>` (only if the debug detector shows real-world leaks)
+
+## Explicit non-goals
+
+Unchanged from the vision: not a C replacement for kernels; no dependent types; no
+mandatory AI anywhere in the toolchain; an LLM is never required to parse, compile, or run
+Wizzy. Determinism is a *scoped goal*: builds are reproducible, and runtime nondeterminism
+enters only through declared effects (`random`, `time`, `net`, concurrency).

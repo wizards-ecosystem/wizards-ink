@@ -1,0 +1,37 @@
+// Enums (sum types) with payloads, exhaustive matching.
+
+enum Shape {
+    Circle(Float)
+    Rect(Float, Float)
+    Empty
+}
+
+fn area(s: Shape) -> Float {
+    match s {
+        Circle(r) => 3.14159265 * r * r
+        Rect(w, h) => w * h
+        Empty => 0.0
+    }
+}
+
+fn describe(s: Shape) -> String {
+    // Qualified variant patterns always work too
+    match s {
+        Shape.Circle(r) => "circle of radius {r}"
+        Shape.Rect(w, h) => "{w} x {h} rectangle"
+        Shape.Empty => "nothing"
+    }
+}
+
+fn main() uses io {
+    let shapes = [Shape.Circle(2.0), Shape.Rect(3.0, 4.0), Shape.Empty]
+
+    for s in shapes {
+        print("{describe(s)} has area {area(s):.2}")
+    }
+}
+
+test "areas" {
+    assert area(Shape.Rect(3.0, 4.0)) == 12.0
+    assert area(Shape.Empty) == 0.0
+}

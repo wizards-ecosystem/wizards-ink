@@ -1,0 +1,52 @@
+# Design: Tooling — The `wzi` CLI
+
+One binary, batteries included. Tooling is a language feature: the formatter, test
+runner, and doc generator ship with v0.1, not "eventually".
+
+## v0.1 commands
+
+| Command | Does |
+| --- | --- |
+| `wzi new <name>` | Scaffold `wzi.toml` + `src/main.wzi` + `tests/` |
+| `wzi run [file]` | Type-check and execute (tree-walking interpreter) |
+| `wzi check` | Type-check only; structured diagnostics |
+| `wzi test` | Run every `test "..."` block; structured results |
+| `wzi fmt` | Canonical formatting, idempotent, zero config |
+
+`wzi fmt` has **no options**: one canonical style (the style of this repo's examples).
+Bikeshedding is spent once, here, never again.
+
+## v0.2 commands
+
+| Command | Does |
+| --- | --- |
+| `wzi fix` | Apply compiler fix-its — most importantly, insert/update Dial-3 `uses` clauses |
+| `wzi effects [path]` | Effect tree of a module/function (from WIR-H) |
+| `wzi doc` | Render `///` docs to a browsable site |
+| `wzi repl` | Interactive session on the VM |
+| `wzi explain <error-id>` | Long-form explanation + examples for a diagnostic |
+
+## v0.3 commands
+
+| Command | Does |
+| --- | --- |
+| `wzi build [--wasm]` | Ahead-of-time artifacts (bytecode image; Wasm module) |
+| `wzi capabilities` | Derived authority manifest ([authority.md](authority.md)) |
+| `wzi add <pkg>` | Add dependency with capability-diff approval |
+| `wzi audit` | Effect/capability/unsafe deltas across dependency updates |
+| `wzi explain-memory [path]` | Show uniqueness/reuse/allocation decisions ([memory.md](memory.md)) |
+| `wzi serve` | The compiler-service API for IDEs/agents ([compiler-architecture.md](compiler-architecture.md)) |
+
+## Testing beyond v0.1
+
+In order of arrival: effect-handler mocking (fake `time`/`random`/`net` — falls out of
+Dial-3 enforcement), snapshot testing, property testing, deterministic-schedule
+concurrency tests (the scheduler is ours, so schedules can be recorded and replayed),
+fuzzing.
+
+## Design rules for all tooling
+
+1. Every command's output has a `--json` twin (the human text is a rendering of it).
+2. Anything the compiler knows, a tool can query — no private knowledge.
+3. Tools never guess: they read WIR-H facts. If a tool wants information the IR lost,
+   the fix is to stop erasing it, not to re-derive it heuristically.

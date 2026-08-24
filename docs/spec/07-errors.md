@@ -1,0 +1,64 @@
+# Wizzy v0.1 Spec — 7. Errors, Panics, and `assert`
+
+Decision: [ADR-0004 (try prefix)](../decisions/0004-try-prefix-errors.md).
+
+Wizzy has exactly two failure channels, with a bright line between them:
+
+1. **Recoverable failure** is a *value*: the function returns `Result<T, E>`. Visible in
+   the signature, checked by the compiler, handled with `match` or propagated with `try`.
+2. **Bugs and impossible states** *panic*: out-of-bounds indexing, `Int` overflow,
+   division by zero, a failed `assert`, explicit `panic("...")`. Panics abort the
+   program with a stack trace. They are **not** catchable in v0.1 and are **not tracked
+   as effects** — a `throw`/`panics` annotation system would end up on nearly every
+   function and prove nothing (see [spec-review.md](../spec-review.md), defect 11).
+
+## `try`
+
+`try expr` unwraps an `Ok`, or **immediately returns the `Err`** from the enclosing
+function:
+
+```wzi
+fn load_config(path: String) -> Result<Config, ConfigError> {
+    let text = try fs.read_text(path)     // on Err: return it now
+    let cfg = try parse(text)
+    Ok(cfg)
+}
+```
+
+- `try` is a prefix operator on one call/expression of type `Result<T, E>`; the whole
+  `try expr` has type `T`.
+- A function containing `try` must return `Result<_, E2>` where the propagated `E`
+  converts to `E2` (in v0.1: `E` and `E2` must be the same type; error-type conversion
+  comes with traits in v0.2).
+- Scanning the left edge of a function shows every failure point — that's why the prefix
+  form won over postfix `?`.
+
+## Handling without propagation
+
+```wzi
+match load_config("app.toml") {
+    Ok(cfg) => start(cfg)
+    Err(e) => {
+        print("config problem: {e}")
+        return
+    }
+}
+```
+
+Convenience methods on `Result` (prelude): `.unwrap()` (panic on `Err` — for programs
+where `Err` is a bug), `.unwrap_or(default)`, `.is_ok()`, `.is_err()`. On `Option`:
+`.unwrap()`, `.unwrap_or(default)`, `.map(f)`, `.is_some()`, `.is_none()`.
+
+## `panic` and `assert`
+
+```wzi
+panic("unreachable: validated above")
+
+assert xs.len() > 0
+assert total == 100, "percentages must sum to 100, got {total}"
+```
+
+- `panic(message)` — prelude function, never returns.
+- `assert cond` / `assert cond, message` — builtin statement, panics when `cond` is
+  false. Usable **anywhere**, not just tests; it is always evaluated (no release-mode
+  stripping in v0.1 — predictability first).

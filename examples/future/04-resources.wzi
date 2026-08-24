@@ -1,0 +1,32 @@
+// DESIGN SKETCH — v0.2 (resource types). Not runnable on the v0.1 interpreter.
+//
+// A `resource` is a value the outside world holds uniquely: non-copyable, moves on
+// assignment/passing, must be consumed, cleaned up deterministically.
+
+import std.fs
+
+fn archive(f: fs.FileHandle) -> Result<(), fs.Error>
+    uses fs.write
+{
+    // taking a FileHandle by value = taking ownership; this function must consume it
+    ...
+}
+
+fn main() uses io, fs {
+    let f = try fs.open("data.txt")        // f: fs.FileHandle (a resource)
+
+    let line = try f.read_line()           // inout-style use without consuming
+    print("first line: {line}")
+
+    try archive(f)                         // ownership MOVES into archive
+
+    // f.read_line()
+    // ^^^^^^^^^^^^^ compile error: `f` was moved into `archive` above
+    //   note: resources are not copyable; use before the move, or have archive return it
+
+    let g = try fs.open("log.txt")
+    // If we forgot to consume/close g on some path, that's a COMPILE error too —
+    // resources may not be silently dropped.
+    try g.close()
+    Ok(())
+}

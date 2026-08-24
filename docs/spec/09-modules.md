@@ -1,0 +1,84 @@
+# Wizzy v0.1 Spec — 9. Modules, Projects, and Testing
+
+## Project layout
+
+```text
+my-project/
+├── wzi.toml
+├── src/
+│   ├── main.wzi           // entry module: has fn main()
+│   └── geometry.wzi       // project module `geometry`
+└── tests/
+    └── geometry_test.wzi  // extra test modules (also runnable: any file's test blocks)
+```
+
+`wzi.toml`:
+
+```toml
+[package]
+name = "my-project"
+version = "0.1.0"
+
+[dependencies]
+# third-party packages, post-v0.1: http = "1.2"
+```
+
+## Modules and imports
+
+Every file under `src/` is a module named by its filename. Imports:
+
+```wzi
+import std.fs          // standard library — always std-qualified
+import std.env
+import geometry        // project-local module (src/geometry.wzi)
+```
+
+- The **standard library is always `std.`-namespaced** (`std.fs`, `std.http`, …); bare
+  names are project modules or (later) third-party packages. No ambiguity, no shadowing
+  of std by dependencies.
+- An import binds the last path segment: after `import std.fs`, use `fs.read_text(...)`.
+- No glob imports, no renaming in v0.1.
+
+## Visibility
+
+Items are module-private by default; `pub` exports:
+
+```wzi
+pub struct Point { x: Float, y: Float }
+
+pub fn area(p: Polygon) -> Float { ... }
+
+fn helper() { ... }        // private to this module
+```
+
+## v0.1 standard library inventory
+
+Small on purpose. Available without import (prelude): `Option`, `Result`, `Some`, `None`,
+`Ok`, `Err`, `List`, `Map`, `print`, `panic`, `sqrt`, `abs`, `min`, `max`, `Float()`,
+`Int()`.
+
+| Module | Contents (v0.1) |
+| --- | --- |
+| `std.fs` | `read_text(path) -> Result<String, fs.Error>`, `write_text(path, text) -> Result<(), fs.Error>`, `exists(path) -> Bool` |
+| `std.env` | `args() -> List<String>` |
+| `std.io` | `read_line() -> Option<String>` (stdin) |
+
+`std.http`, `std.json`, `std.time`, `std.random`, `std.process` are **v0.2+** — their
+sketches live in [examples/future/](../../examples/future/), and each arrives together
+with its effect namespace.
+
+## Testing
+
+Test blocks are first-class declarations, allowed in any module:
+
+```wzi
+test "distance is symmetric" {
+    let a = Point { x: 0.0, y: 0.0 }
+    let b = Point { x: 3.0, y: 4.0 }
+    assert distance(a, b) == distance(b, a)
+}
+```
+
+`wzi test` compiles every module (including `tests/`), runs every test block, and reports
+structured results. `wzi run` ignores test blocks. Convention: unit tests live next to
+the code; cross-module tests live in `tests/`.

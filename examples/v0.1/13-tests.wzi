@@ -1,0 +1,27 @@
+// Test blocks are first-class: `wzi test` runs them; `wzi run` ignores them.
+// `assert` works anywhere, with an optional interpolated message.
+
+fn percentage(part: Int, whole: Int) -> Int {
+    assert whole != 0, "percentage of a zero whole (part was {part})"
+    part * 100 / whole
+}
+
+fn clamp(x: Int, low: Int, high: Int) -> Int {
+    assert low <= high
+    if x < low { low } else if x > high { high } else { x }
+}
+
+test "percentage" {
+    assert percentage(1, 4) == 25
+    assert percentage(2, 3) == 66      // integer division truncates toward zero
+}
+
+test "clamp" {
+    assert clamp(5, 0, 10) == 5
+    assert clamp(-5, 0, 10) == 0
+    assert clamp(50, 0, 10) == 10
+}
+
+fn main() uses io {
+    print("28 of 40 is {percentage(28, 40)}% — now run: wzi test")
+}

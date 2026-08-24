@@ -1,0 +1,28 @@
+// DESIGN SKETCH — v0.2 (structured concurrency). Not runnable on the v0.1 interpreter.
+//
+// No async, no await, no colored functions. fetch_profile is a PLAIN function that
+// happens to suspend — the compiler tracks that as the `suspend` effect.
+
+import std.net
+
+fn fetch_profile(id: Int) -> Profile uses net { ... }
+fn fetch_orders(id: Int) -> List<Order> uses net { ... }
+fn fetch_friends(id: Int) -> List<User> uses net { ... }
+
+fn dashboard(id: Int) -> Page uses net {
+    // scope: no task outlives this block. Leaving it — normally, by early return,
+    // or by panic — guarantees every child completed, failed, or was cancelled.
+    scope {
+        let profile = spawn fetch_profile(id)
+        let orders = spawn fetch_orders(id)
+        let friends = spawn fetch_friends(id)
+
+        // join() suspends this green thread until the value is ready
+        render(profile.join(), orders.join(), friends.join())
+    }
+}
+
+fn main() uses io, net {
+    let page = dashboard(42)
+    print("rendered {page.title}")
+}
