@@ -145,8 +145,10 @@ impl Arena {
                     } else {
                         // Ending a line that is already ended is not a second
                         // line break — [Blank] is how a doc asks for an empty
-                        // line. A trailing comment ends its own line, so a
-                        // block closing after one left a blank before its `}`.
+                        // line, and a trailing comment ends its own, so a block
+                        // closing after one left a blank before its `}`. The
+                        // indent is still this node's: the `}` sits a level out
+                        // from the statement whose comment ended the line.
                         trim_spaces(&mut out);
                         if out.is_empty() || out.ends_with('\n') {
                             for _ in 0..ind {

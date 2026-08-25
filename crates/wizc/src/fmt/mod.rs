@@ -1611,11 +1611,25 @@ impl<'a> Builder<'a> {
 
         let dots = links.iter().filter(|(is_dot, _)| *is_dot).count();
         if dots < 2 {
-            let mut parts = vec![base_doc];
+            // One link is not laid out as a chain, because one link never
+            // breaks for width. A comment in front of a *dot* breaks the line
+            // anyway, and `.map(..)` flush under its own receiver is not what a
+            // continuation looks like anywhere else. A comment inside a call's
+            // arguments is the argument list's business, not the chain's.
+            let indent_tail = links
+                .iter()
+                .any(|&(is_dot, doc)| is_dot && self.arena.is_hard(doc));
+            let mut parts = Vec::new();
             for (_, doc) in links {
                 parts.push(doc);
             }
-            return self.arena.concat(parts);
+            let tail = self.arena.concat(parts);
+            let tail = if indent_tail {
+                self.arena.indent(tail)
+            } else {
+                tail
+            };
+            return self.arena.concat(vec![base_doc, tail]);
         }
         let mut parts = Vec::new();
         for (is_dot, doc) in links {
