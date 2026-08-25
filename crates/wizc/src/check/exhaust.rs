@@ -146,7 +146,21 @@ impl<'a> Cx<'a> {
                 None
             };
         }
-        let rows = expand_heads(matrix);
+        // Only when there is something to expand. This copied the whole matrix
+        // at every level of every call — and the call is made once per arm over
+        // a matrix that grows with the arms, so the copying was the arms
+        // squared times the width. A 12-column match of 4095 arms took 24
+        // seconds, and an editor re-checks on every keystroke.
+        let expanded;
+        let rows: &[Vec<DPat>] = if matrix
+            .iter()
+            .any(|row| matches!(row.first(), Some(DPat::Or(_))))
+        {
+            expanded = expand_heads(matrix);
+            &expanded
+        } else {
+            matrix
+        };
         let ty = &tys[0];
 
         match &v[0] {
@@ -154,7 +168,7 @@ impl<'a> Cx<'a> {
                 for alt in alts {
                     let mut v2 = vec![alt.clone()];
                     v2.extend_from_slice(&v[1..]);
-                    if let Some(w) = self.useful(&rows, &v2, tys) {
+                    if let Some(w) = self.useful(rows, &v2, tys) {
                         return Some(w);
                     }
                 }
@@ -168,10 +182,10 @@ impl<'a> Cx<'a> {
                 // tested range is split at the rows' own boundaries first, the
                 // way the wildcard path already does it.
                 if let DCtor::Range(lo, hi) = ctor {
-                    let ranges = head_ranges(&rows);
+                    let ranges = head_ranges(rows);
                     for atom in atoms(&ranges, (*lo, *hi)) {
                         let piece = DCtor::Range(atom.0, atom.1);
-                        let spec = specialize_matrix(&rows, &piece, 0);
+                        let spec = specialize_matrix(rows, &piece, 0);
                         if let Some(w) = self.useful(&spec, &v[1..], &tys[1..]) {
                             let mut out = vec![render_int(atom.0)];
                             out.extend(w);
@@ -181,7 +195,7 @@ impl<'a> Cx<'a> {
                     return None;
                 }
                 let sub = self.sub_tys(ty, ctor);
-                let spec = specialize_matrix(&rows, ctor, sub.len());
+                let spec = specialize_matrix(rows, ctor, sub.len());
                 // A pattern whose shape does not fit its type — `(1)` against
                 // an `Int`, a three-tuple against a pair — carries the wrong
                 // number of subpatterns. The type checker reports that; here
@@ -206,7 +220,7 @@ impl<'a> Cx<'a> {
                     if missing.is_empty() {
                         for ctor in &ctors {
                             let sub = self.sub_tys(ty, ctor);
-                            let spec = specialize_matrix(&rows, ctor, sub.len());
+                            let spec = specialize_matrix(rows, ctor, sub.len());
                             let mut v2 = vec![DPat::Wild; sub.len()];
                             v2.extend_from_slice(&v[1..]);
                             let mut tys2 = sub.clone();
@@ -217,7 +231,7 @@ impl<'a> Cx<'a> {
                         }
                         None
                     } else {
-                        let default = default_matrix(&rows);
+                        let default = default_matrix(rows);
                         let w = self.useful(&default, &v[1..], &tys[1..])?;
                         let mut out = vec![self.render_ctor(ty, missing[0], &[])];
                         out.extend(w);
@@ -225,10 +239,10 @@ impl<'a> Cx<'a> {
                     }
                 }
                 Domain::Int => {
-                    let ranges = head_ranges(&rows);
+                    let ranges = head_ranges(rows);
                     let full = (i64::MIN as i128, i64::MAX as i128);
                     if let Some(gap) = first_gap(&ranges, full) {
-                        let default = default_matrix(&rows);
+                        let default = default_matrix(rows);
                         let w = self.useful(&default, &v[1..], &tys[1..])?;
                         let mut out = vec![render_int(gap)];
                         out.extend(w);
@@ -236,7 +250,7 @@ impl<'a> Cx<'a> {
                     }
                     for atom in atoms(&ranges, full) {
                         let ctor = DCtor::Range(atom.0, atom.1);
-                        let spec = specialize_matrix(&rows, &ctor, 0);
+                        let spec = specialize_matrix(rows, &ctor, 0);
                         let v2 = v[1..].to_vec();
                         if let Some(w) = self.useful(&spec, &v2, &tys[1..]) {
                             let mut out = vec![render_int(atom.0)];
@@ -248,7 +262,7 @@ impl<'a> Cx<'a> {
                 }
                 Domain::Single => {
                     let sub = self.sub_tys(ty, &DCtor::Product);
-                    let spec = specialize_matrix(&rows, &DCtor::Product, sub.len());
+                    let spec = specialize_matrix(rows, &DCtor::Product, sub.len());
                     let mut v2 = vec![DPat::Wild; sub.len()];
                     v2.extend_from_slice(&v[1..]);
                     let mut tys2 = sub.clone();
@@ -257,7 +271,7 @@ impl<'a> Cx<'a> {
                     Some(self.wrap_witness(ty, &DCtor::Product, &w, sub.len()))
                 }
                 Domain::Opaque => {
-                    let default = default_matrix(&rows);
+                    let default = default_matrix(rows);
                     let w = self.useful(&default, &v[1..], &tys[1..])?;
                     let mut out = vec!["_".to_string()];
                     out.extend(w);
