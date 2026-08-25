@@ -51,6 +51,15 @@ pub fn area(p: Polygon) -> Float { ... }
 fn helper() { ... }        // private to this module
 ```
 
+A `pub` item's **signature may not name a private type** — `private-in-public`. A public
+function's parameters and return, a public struct's fields, a public enum's payloads, and
+an annotated public constant's type are all part of what the module exports, so a private
+type in one of them is exported too: the importing module is refused the name `Closed`
+and can still hold one, and read every field of it. Privacy that a single public function
+undoes is not privacy. Either mark the type `pub`, or keep the item off the module's
+surface — and the author hears about it at the signature, which is where the decision was
+made, rather than at somebody else's use.
+
 Constants are **top-level `let`** ([ADR-0021](../decisions/0021-calls-and-constants.md))
 — restricted to compile-time-evaluable expressions, so no initialization order exists;
 convention is `UPPER_SNAKE_CASE` (a `wzi fmt` warning). Top-level `var` does not exist:

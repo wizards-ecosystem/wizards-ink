@@ -234,6 +234,7 @@ fn check_all(modules: &[(String, &ast::Module)], entry: usize) -> Checked {
     // about their first parameters, so it is asked once those exist.
     for (id, diags) in ids.iter().zip(&mut module_diags) {
         world.check_overloads(*id, diags);
+        world.check_public_signatures(*id, diags);
     }
 
     if let Some(prelude) = modules

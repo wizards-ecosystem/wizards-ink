@@ -1111,3 +1111,31 @@ fn a_range_where_one_cannot_go_says_so() {
         "fn f(a: Int, b: Int) {\n    let xs = [1, 2, 3, 4, 5, 6]\n    let _ = xs[a + 1..b * 2]\n    for _ in a..=b {\n        let _ = 1\n    }\n}\n",
     );
 }
+
+/// `pub` means nothing if a public signature can hand out a private type.
+///
+/// `pub fn make() -> Closed` used to be accepted, and the importing module —
+/// refused the name `Closed` — could hold one and read every field of it.
+/// Privacy a single public function undoes is not privacy.
+#[test]
+fn a_public_signature_cannot_name_a_private_type() {
+    let private = "struct Closed {\n    a: Int\n}\nenum Hidden {\n    A\n}\n";
+    for surface in [
+        "pub fn make() -> Closed {\n    Closed(a: 1)\n}\n",
+        "pub fn takes(c: Closed) -> Int {\n    c.a\n}\n",
+        "pub fn listy() -> List<Closed> {\n    []\n}\n",
+        "pub fn mapped() -> Map<String, Closed> {\n    [:]\n}\n",
+        "pub struct Holder {\n    inner: Closed\n}\n",
+        "pub enum Wraps {\n    One(Hidden)\n}\n",
+    ] {
+        let source = format!("{private}{surface}");
+        assert_code(&source, "private-in-public");
+    }
+    // A private item may name a private type, and a public one may name a
+    // public type.
+    assert_clean(&format!(
+        "{private}fn inside() -> Closed {{\n    Closed(a: 1)\n}}\n\
+         pub struct Open {{\n    a: Int\n}}\n\
+         pub fn fine(o: Open) -> Open {{\n    o\n}}\n"
+    ));
+}

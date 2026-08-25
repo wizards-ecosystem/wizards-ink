@@ -1212,6 +1212,126 @@ impl World {
     /// A function with no parameters has nothing to resolve on, so it is
     /// always alone under its name — which is also why `main` can never be
     /// overloaded.
+    /// A `pub` item may not name a private type in its signature.
+    ///
+    /// Otherwise `pub` means nothing: `pub fn make() -> Closed` hands a private
+    /// `Closed` to a module that is refused the name, and every field of it is
+    /// readable there. Privacy that a single public function undoes is not
+    /// privacy, and the author who wrote `struct` rather than `pub struct` is
+    /// the one who should hear about it — at the signature, not at the use.
+    pub fn check_public_signatures(&self, module_id: ModuleId, diagnostics: &mut Vec<Diagnostic>) {
+        let module = self.module(module_id);
+        let mut report = |ty: &Ty, span: Span, what: &str| {
+            let mut hidden = Vec::new();
+            self.private_types_in(module_id, ty, &mut hidden);
+            for name in hidden {
+                diagnostics.push(Diagnostic::error(
+                    "private-in-public",
+                    span,
+                    format!(
+                        "`{name}` is private to this module, so it cannot appear in {what} — \
+                         mark `{name}` `pub`, or keep this out of the module's surface"
+                    ),
+                ));
+            }
+        };
+        for def in module.values.values() {
+            match def {
+                ValueDef::Fns(ids) => {
+                    for &id in ids {
+                        let info = self.fn_info(id);
+                        if !info.is_pub {
+                            continue;
+                        }
+                        let what = format!("the signature of `pub fn {}`", info.name);
+                        for param in &info.params {
+                            report(&param.ty, param.span, &what);
+                        }
+                        report(&info.ret, info.span, &what);
+                    }
+                }
+                ValueDef::Const(id) => {
+                    let info = self.const_info(*id);
+                    if let (true, Some(ty)) = (info.is_pub, info.annotation.as_ref()) {
+                        report(
+                            ty,
+                            info.span,
+                            &format!("the type of `pub let {}`", info.name),
+                        );
+                    }
+                }
+                _ => {}
+            }
+        }
+        for def in module.types.values() {
+            match *def {
+                TypeDef::Struct(id) => {
+                    let info = self.struct_info(id);
+                    if !info.is_pub {
+                        continue;
+                    }
+                    let what = format!("the fields of `pub struct {}`", info.name);
+                    for (_, ty) in &info.fields {
+                        report(ty, info.span, &what);
+                    }
+                }
+                TypeDef::Enum(id) => {
+                    let info = self.enum_info(id);
+                    if !info.is_pub {
+                        continue;
+                    }
+                    let what = format!("the payloads of `pub enum {}`", info.name);
+                    for (_, payload) in &info.variants {
+                        for ty in payload {
+                            report(ty, info.span, &what);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Names of this module's private types mentioned anywhere in `ty`.
+    fn private_types_in(&self, module_id: ModuleId, ty: &Ty, out: &mut Vec<String>) {
+        match ty {
+            Ty::Struct(id, args) => {
+                let info = self.struct_info(*id);
+                if info.module == module_id && !info.is_pub && !out.contains(&info.name) {
+                    out.push(info.name.clone());
+                }
+                for arg in args {
+                    self.private_types_in(module_id, arg, out);
+                }
+            }
+            Ty::Enum(id, args) => {
+                let info = self.enum_info(*id);
+                if info.module == module_id && !info.is_pub && !out.contains(&info.name) {
+                    out.push(info.name.clone());
+                }
+                for arg in args {
+                    self.private_types_in(module_id, arg, out);
+                }
+            }
+            Ty::List(inner) => self.private_types_in(module_id, inner, out),
+            Ty::Map(key, value) => {
+                self.private_types_in(module_id, key, out);
+                self.private_types_in(module_id, value, out);
+            }
+            Ty::Tuple(parts) => {
+                for part in parts {
+                    self.private_types_in(module_id, part, out);
+                }
+            }
+            Ty::Fn(params, ret) => {
+                for param in params {
+                    self.private_types_in(module_id, param, out);
+                }
+                self.private_types_in(module_id, ret, out);
+            }
+            _ => {}
+        }
+    }
+
     pub fn check_overloads(&self, module_id: ModuleId, diagnostics: &mut Vec<Diagnostic>) {
         for def in self.module(module_id).values.values() {
             let set = def.fns();

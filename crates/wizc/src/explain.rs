@@ -812,6 +812,21 @@ Module boundaries are the unit of privacy: everything is private by default, and
 See docs/spec/09-modules.md.",
     ),
     (
+        "private-in-public",
+        "\
+A `pub` item named a type that is private to the same module.
+
+A public function's parameters and return, a public struct's fields, a public
+enum's payloads and an annotated public constant's type are all part of what the
+module exports. A private type in one of them is exported with it: the importing
+module is refused the name and can still hold a value of it, and read every
+field. Privacy that one public function undoes is not privacy.
+
+Mark the type `pub`, or take the item off the module's surface.
+
+See docs/spec/09-modules.md.",
+    ),
+    (
         "private-effect",
         "\
 This effect is declared but not `pub`, so it cannot be named from another
