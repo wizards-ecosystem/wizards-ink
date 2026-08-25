@@ -769,3 +769,36 @@ fn main() uses io {
     assert_eq!(walked.1, "", "it panicked: {}", walked.1);
     assert_eq!(vm, walked, "the backends disagree");
 }
+
+/// One type, one order.
+///
+/// ADR-0024 §28 makes `Ord` on `Float` IEEE totalOrder, and `<` and `sort`
+/// implement it. `min` and `max` used Rust's `f64::min`/`max`, which are IEEE
+/// `minimumNumber` — a different order, disagreeing in both directions:
+/// `nan > 1.0` was `true` while `max(nan, 1.0)` was `1`, and `-0.0 < 0.0` was
+/// `true` while `min(-0.0, 0.0)` was `0`.
+///
+/// `-0.0` also lost its sign under a precision spec, because `-0.0 < 0.0` is
+/// false and that is what decided whether to write one.
+#[test]
+fn min_and_max_agree_with_less_than() {
+    let source = "\
+fn main() uses io {
+    let nan = 0.0 / 0.0
+    print(\"{nan > 1.0} {max(nan, 1.0)} {min(nan, 1.0)}\")
+    print(\"{-0.0 < 0.0} {min(-0.0, 0.0)} {max(-0.0, 0.0)}\")
+    var xs = [-1.0 / 0.0, -1.0, -0.0, 0.0, 1.0, 1.0 / 0.0, nan]
+    xs.sort()
+    print(\"{xs}\")
+    print(\"{-0.0} {-0.0:.1} {0.0:.1} {-1.5:.1}\")
+}
+";
+    let out = agree("float order", source);
+    assert_eq!(
+        out,
+        "true NaN 1\n\
+         true -0 0\n\
+         [-inf, -1, -0, 0, 1, inf, NaN]\n\
+         -0 -0.0 0.0 -1.5\n"
+    );
+}

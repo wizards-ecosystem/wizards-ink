@@ -704,3 +704,99 @@ fn an_out_of_range_pattern_literal_is_reported_once() {
         "and no complaint about arms that a marked pattern makes look wrong"
     );
 }
+
+// ---- literals ----
+
+/// Literal ranges are decided during lowering, before anything is typed, so
+/// these read the diagnostics [check_codes] insists are absent.
+fn literal_codes(source: &str) -> Vec<String> {
+    let lexed = lexer::lex(source);
+    let parsed = parser::parse(source, &lexed);
+    let lowered = wizc::lower::lower(source, &lexed, &parsed.tree);
+    lexed
+        .diagnostics
+        .iter()
+        .chain(parsed.diagnostics.iter())
+        .chain(lowered.diagnostics.iter())
+        .map(|d| d.code.to_string())
+        .collect()
+}
+
+/// `Int.MIN` has one spelling and it has to work.
+///
+/// A negated literal was a negation applied to a magnitude, and the magnitude
+/// of `Int.MIN` is one past `Int.MAX` — so the only value that needs this
+/// spelling was refused as out of range. `pattern_ints` already carried the
+/// sign into the parse, and the expression form now does too.
+#[test]
+fn the_smallest_int_can_be_written() {
+    let smallest = "fn f() -> Int {\n    -9223372036854775808\n}\n";
+    assert!(literal_codes(smallest).is_empty(), "{smallest}");
+    assert_clean(smallest);
+    assert_clean(
+        "fn f(n: Int) -> Int {\n    match n {\n        -9223372036854775808 => 1\n        _ => 0\n    }\n}\n",
+    );
+    // One past it is out of range, in both positions.
+    for source in [
+        "fn f() -> Int {\n    -9223372036854775809\n}\n",
+        "fn f() -> Int {\n    9223372036854775808\n}\n",
+    ] {
+        assert!(
+            literal_codes(source).contains(&"int-literal-range".to_string()),
+            "{source}"
+        );
+    }
+}
+
+/// spec/01: a literal outside what binary64 holds is an error, not an infinity
+/// — and not a zero either.
+///
+/// Overflow was refused and underflow was not, so `1e-400` was read as `0.0`
+/// with nothing said. That is the same mistake pointing the other way, and the
+/// comment beside it already argued against it.
+#[test]
+fn a_float_literal_that_rounds_to_nothing_is_refused() {
+    for source in ["1e-400", "1e400", "-1e-400"] {
+        let program = format!("fn f() -> Float {{\n    {source}\n}}\n");
+        assert!(
+            literal_codes(&program).contains(&"float-literal-range".to_string()),
+            "{program}"
+        );
+    }
+    // The smallest subnormal is a number, and so is a zero that was written.
+    for source in ["5e-324", "1e-320", "0.0", "0e10", "0.000", "-0.0"] {
+        let program = format!("fn f() -> Float {{\n    {source}\n}}\n");
+        assert!(literal_codes(&program).is_empty(), "{program}");
+    }
+}
+
+/// A `\u{..}` escape that names no character is refused, rather than vanishing.
+///
+/// Only the digit count was checked, so a surrogate half or a value above the
+/// last scalar lexed clean and was then dropped during lowering: `"\u{D800}"`
+/// ran and printed nothing at all.
+#[test]
+fn an_escape_that_names_no_character_is_refused() {
+    for escape in [r"\u{110000}", r"\u{D800}", r"\u{DFFF}", r"\u{FFFFFF}"] {
+        let program = format!("fn f() -> String {{\n    \"[{escape}]\"\n}}\n");
+        assert_eq!(
+            literal_codes(&program),
+            vec!["invalid-escape".to_string()],
+            "{program}"
+        );
+    }
+    // One mistake, one sentence: the brace the escape opened belongs to it, and
+    // leaving it behind reported a stray brace as well.
+    for escape in [r"\u{41x}", r"\u{}", r"\u{1234567}"] {
+        let program = format!("fn f() -> String {{\n    \"[{escape}]\"\n}}\n");
+        assert_eq!(
+            literal_codes(&program),
+            vec!["invalid-escape".to_string()],
+            "{program}"
+        );
+    }
+    for escape in [r"\u{41}", r"\u{1F600}", r"\u{10FFFF}", r"\u{0}"] {
+        let program = format!("fn f() -> String {{\n    \"[{escape}]\"\n}}\n");
+        assert!(literal_codes(&program).is_empty(), "{program}");
+    }
+}

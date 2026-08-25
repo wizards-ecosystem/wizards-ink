@@ -11,7 +11,7 @@ use crate::check::types::ModuleId;
 use crate::check::world::{Builtin, World};
 use crate::interp::Panic;
 use crate::interp::eval::canonical;
-use crate::interp::value::{MapKey, Value, render_debug};
+use crate::interp::value::{MapKey, Value, compare_values, render_debug};
 use crate::span::Span;
 
 /// What a builtin needs from whichever machine is running it.
@@ -98,13 +98,19 @@ impl dyn Host + '_ {
                 plain(Value::Int(v))
             }
             B::MinFloat | B::MaxFloat => {
+                // The same order `<` and `sort` use — IEEE totalOrder, per
+                // ADR-0024 §28. Rust's `f64::min`/`max` are IEEE
+                // `minimumNumber`, which disagrees with it in both directions:
+                // `nan > 1.0` was `true` while `max(nan, 1.0)` was `1`, and
+                // `-0.0 < 0.0` was `true` while `min(-0.0, 0.0)` was `0`. Three
+                // orderings for one type is two too many.
                 let (Value::Float(a), Value::Float(b)) = (&args[0], &args[1]) else {
                     unreachable!()
                 };
-                let v = if kind == B::MinFloat {
-                    a.min(*b)
-                } else {
-                    a.max(*b)
+                let v = match (kind, compare_values(&args[0], &args[1])) {
+                    (B::MinFloat, std::cmp::Ordering::Greater)
+                    | (B::MaxFloat, std::cmp::Ordering::Less) => *b,
+                    _ => *a,
                 };
                 plain(Value::Float(canonical(v)))
             }
@@ -171,7 +177,7 @@ impl dyn Host + '_ {
                 // threading is the ordinary case. Cloning unconditionally was
                 // the exact copy that work set out to remove; `push`, `pop`
                 // and `swap` all use `make_mut` already.
-                Rc::make_mut(&mut items).sort_by(crate::interp::value::compare_values);
+                Rc::make_mut(&mut items).sort_by(compare_values);
                 Ok((Value::unit(), Some(Value::List(items))))
             }
             B::ListSwap => {

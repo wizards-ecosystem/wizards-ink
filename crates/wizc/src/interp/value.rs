@@ -537,7 +537,14 @@ pub fn format_value(value: &Value, spec: &FormatSpec, world: &World) -> String {
                     (_, None) => render_float(magnitude),
                 }
             };
-            (format!("{body}{suffix}"), shown < 0.0, true)
+            // `-0.0 < 0.0` is false, so the sign was dropped under a precision
+            // spec and kept without one: `{nz:.1}` printed `0.0` where `{nz}`
+            // printed `-0`. The sign bit is what says which it is.
+            (
+                format!("{body}{suffix}"),
+                shown.is_sign_negative() && !shown.is_nan(),
+                true,
+            )
         }
         other => (render_display(other, world), false, false),
     };

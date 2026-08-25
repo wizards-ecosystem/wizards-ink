@@ -485,20 +485,50 @@ impl<'s> Lexer<'s> {
             Some('n' | 't' | 'r' | '0' | '\\' | '"') => {}
             Some('u') if self.peek() == Some('{') => {
                 self.bump();
-                let mut digits = 0;
+                let from = self.pos;
                 while matches!(self.peek(), Some(c) if c.is_ascii_hexdigit()) {
                     self.bump();
-                    digits += 1;
                 }
+                let hex = &self.source[from as usize..self.pos as usize];
+                let digits = hex.len();
                 let closed = self.peek() == Some('}');
                 if closed {
                     self.bump();
+                } else {
+                    // The brace this escape opened belongs to it however it
+                    // ends, and leaving it behind made one mistake into two:
+                    // `"\u{41x}"` reported the escape and then the `}` as a
+                    // stray brace.
+                    while matches!(self.peek(), Some(c) if c != '}' && c != '"' && c != '\n') {
+                        self.bump();
+                    }
+                    if self.peek() == Some('}') {
+                        self.bump();
+                    }
                 }
                 if !closed || digits == 0 || digits > 6 {
                     self.error_span(
                         "invalid-escape",
                         Span::new(start, self.pos),
                         "`\\u` escape must be \\u{1 to 6 hex digits}",
+                    );
+                } else if u32::from_str_radix(hex, 16)
+                    .ok()
+                    .and_then(char::from_u32)
+                    .is_none()
+                {
+                    // Only the digit count was checked, so a surrogate or a
+                    // value above the last scalar lexed clean and then vanished
+                    // from the string during lowering: `"\u{D800}"` and
+                    // `"\u{110000}"` both ran and printed nothing at all.
+                    self.error_span(
+                        "invalid-escape",
+                        Span::new(start, self.pos),
+                        format!(
+                            "U+{} is not a character — the largest is U+10FFFF, and \
+                             U+D800 to U+DFFF are halves of a surrogate pair",
+                            hex.to_uppercase()
+                        ),
                     );
                 }
             }

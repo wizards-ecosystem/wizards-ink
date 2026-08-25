@@ -735,7 +735,20 @@ impl<'s> Lowerer<'s> {
                 } else {
                     UnOp::Neg
                 };
-                let operand = self.lower_expr_opt(self.expr_children(node).first().copied(), span);
+                let child = self.expr_children(node).first().copied();
+                // A negated integer literal is one literal, sign and all. It
+                // was a negation applied to a magnitude, and the one value that
+                // needs this spelling — `Int.MIN`, whose magnitude is one past
+                // `Int.MAX` — was refused as out of range. `pattern_ints`
+                // already carried the sign in for exactly this reason.
+                if op == UnOp::Neg
+                    && let Some(child) = child
+                    && self.tree.kind(child) == N::LiteralExpr
+                    && let Some(negated) = self.negated_int(child)
+                {
+                    return self.alloc_expr(negated, span);
+                }
+                let operand = self.lower_expr_opt(child, span);
                 ExprKind::Unary { op, operand }
             }
             N::BinaryExpr => {
@@ -899,6 +912,34 @@ impl<'s> Lowerer<'s> {
         self.alloc_expr(kind, span)
     }
 
+    /// `-` applied to an integer literal, parsed with the sign attached.
+    ///
+    /// `None` when the token is not an integer literal — a negated float or
+    /// name is an ordinary negation.
+    fn negated_int(&mut self, node: NodeId) -> Option<ExprKind> {
+        let token = self.tree.tokens(self.lexed, node).next().copied()?;
+        if token.kind != T::Int {
+            return None;
+        }
+        let digits: String = token
+            .span
+            .text(self.source)
+            .chars()
+            .filter(|c| *c != '_')
+            .collect();
+        match format!("-{digits}").parse::<i64>() {
+            Ok(n) => Some(ExprKind::Int(n)),
+            Err(_) => {
+                self.error(
+                    "int-literal-range",
+                    token.span,
+                    "integer literal does not fit in Int (64-bit signed)",
+                );
+                Some(ExprKind::Missing)
+            }
+        }
+    }
+
     fn literal(&mut self, node: NodeId) -> ExprKind {
         let Some(token) = self.tree.tokens(self.lexed, node).next().copied() else {
             return ExprKind::Missing;
@@ -923,9 +964,18 @@ impl<'s> Lowerer<'s> {
                 let digits: String = text.chars().filter(|c| *c != '_').collect();
                 // A literal too large to hold rounds to infinity, and silently
                 // reading it as 0.0 — which is what the fallback used to do —
-                // is the furthest possible thing from what was written.
+                // is the furthest possible thing from what was written. Too
+                // small rounds to zero, which is the same mistake pointing the
+                // other way: `1e-400` was read as `0` with nothing said.
+                let underflowed = |n: f64| {
+                    n == 0.0
+                        && digits
+                            .split(['e', 'E'])
+                            .next()
+                            .is_some_and(|mantissa| mantissa.contains(|c| ('1'..='9').contains(&c)))
+                };
                 match digits.parse::<f64>() {
-                    Ok(n) if n.is_finite() => ExprKind::Float(n),
+                    Ok(n) if n.is_finite() && !underflowed(n) => ExprKind::Float(n),
                     _ => {
                         self.error(
                             "float-literal-range",
@@ -1291,11 +1341,17 @@ fn unescape(text: &str) -> String {
                             hex.push(d);
                             chars.next();
                         }
-                        if let Some(ch) =
-                            u32::from_str_radix(&hex, 16).ok().and_then(char::from_u32)
-                        {
-                            out.push(ch);
-                        }
+                        // The lexer refuses an escape that names no character,
+                        // so this only runs for a program that already will not
+                        // check. Silence here is what let one vanish from the
+                        // string instead: the replacement character is what a
+                        // reader can see.
+                        out.push(
+                            u32::from_str_radix(&hex, 16)
+                                .ok()
+                                .and_then(char::from_u32)
+                                .unwrap_or(char::REPLACEMENT_CHARACTER),
+                        );
                     }
                 }
                 Some(other) => out.push(other),
