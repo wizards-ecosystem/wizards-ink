@@ -526,3 +526,30 @@ fn a_byte_order_mark_and_crlf_are_canonicalised() {
         "fn f() -> Int {\n    1\n}\n"
     );
 }
+
+/// A string literal never grows a line break, and never grows indentation
+/// either.
+///
+/// The expression in a hole is rendered at a width nothing reaches, which stops
+/// every *soft* break — but a nested `if` or `match` takes its own lines
+/// whatever the width, and a newline is followed by the indentation the next
+/// line begins with. Only the newline was replaced, so `else { if` came back as
+/// `else {` and five spaces: whitespace the formatter put inside a string.
+#[test]
+fn a_hole_is_flattened_including_its_indentation() {
+    let source = "fn f(a: Bool, b: Bool) -> String {\n    \"{if a { 1 } else { if b { 2 } else { 3 } }}\"\n}\n";
+    let formatted = idempotent(source);
+    assert!(
+        formatted.contains("else { if b { 2 } else { 3 } }"),
+        "indentation leaked into the hole:\n{formatted}"
+    );
+    assert_eq!(formatted, source);
+
+    // A `match` in a hole keeps the commas Wizzy also accepts between arms.
+    // It always takes its own lines everywhere else, and a newline is the only
+    // separator it has there — so flattening ran two arms together and the
+    // result did not parse. `wzi fmt` caught its own output and refused the
+    // file, which is how a `match` in a string came to be unformattable.
+    let with_match = "fn f(n: Int) -> String {\n    \"{match n { 0 => 1, _ => 2 }}\"\n}\n";
+    assert_eq!(idempotent(with_match), with_match);
+}

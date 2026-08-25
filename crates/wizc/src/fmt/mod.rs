@@ -57,6 +57,7 @@ pub fn format(source: &str) -> Result<String, Vec<Diagnostic>> {
         arena: Arena::default(),
         cursor: 0,
         emitted_any: false,
+        in_hole: false,
     };
     let root = builder.module();
     let output = builder.arena.render(root, MAX_WIDTH);
@@ -189,6 +190,15 @@ struct Builder<'a> {
     arena: Arena,
     cursor: usize,
     emitted_any: bool,
+    /// Whether what is being emitted has to fit on one line whatever its width.
+    ///
+    /// A string literal cannot hold a newline, so the expression in a hole is
+    /// rendered flat. A width nothing reaches is enough for every *soft* break,
+    /// but not for a separator that is a newline and nothing else: match arms
+    /// are newline-separated, so flattening them ran two arms together and the
+    /// result did not parse. Inside a hole they take the comma Wizzy also
+    /// accepts.
+    in_hole: bool,
 }
 
 impl<'a> Builder<'a> {
@@ -1723,6 +1733,27 @@ impl<'a> Builder<'a> {
             }
         }
         let head = self.arena.concat(head);
+        if self.in_hole {
+            let mut parts = vec![head];
+            for (index, &arm) in arms.iter().enumerate() {
+                if index > 0 {
+                    let comma = self.arena.text(",");
+                    parts.push(comma);
+                }
+                let space = self.arena.text(" ");
+                parts.push(space);
+                let doc = self.match_arm(arm, false);
+                parts.push(doc);
+            }
+            let space = self.arena.text(" ");
+            parts.push(space);
+            let close_doc = match close {
+                Some(index) => self.tok(index),
+                None => self.arena.text("}"),
+            };
+            parts.push(close_doc);
+            return self.arena.concat(parts);
+        }
         self.braced_block(head, close, &arms, Self::match_arm)
     }
 
@@ -1960,9 +1991,11 @@ impl<'a> Builder<'a> {
                     parts.push(doc);
                 }
                 Kid::Node(n) => {
+                    let outer = std::mem::replace(&mut self.in_hole, true);
                     let inner = self.expr(n, false);
-                    let flat = self.arena.render(inner, FLAT_WIDTH);
-                    let doc = self.arena.text(flat.trim_end().replace('\n', " "));
+                    self.in_hole = outer;
+                    let rendered = self.arena.render(inner, FLAT_WIDTH);
+                    let doc = self.arena.text(flatten(rendered.trim_end()));
                     parts.push(doc);
                 }
             }
@@ -2391,3 +2424,30 @@ fn is_pattern(kind: K) -> bool {
 
 #[cfg(test)]
 mod tests;
+
+/// One line, from something rendered over several.
+///
+/// A width nothing reaches still does not stop a *hard* line — a nested `if` or
+/// `match` takes its own lines whatever the width — and a newline is followed by
+/// the indentation the next line starts with. Replacing only the newline left
+/// that indentation behind, so `else { if` came back as `else {     if`: five
+/// spaces inside a string literal, put there by the formatter.
+///
+/// Only the run of spaces immediately after a newline is removed, which is
+/// exactly what the renderer wrote. Spaces inside a nested string literal are
+/// preceded by its opening quote, never by a newline, so they are left alone.
+fn flatten(rendered: &str) -> String {
+    let mut out = String::with_capacity(rendered.len());
+    let mut chars = rendered.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c != '\n' {
+            out.push(c);
+            continue;
+        }
+        while chars.peek() == Some(&' ') {
+            chars.next();
+        }
+        out.push(' ');
+    }
+    out
+}
