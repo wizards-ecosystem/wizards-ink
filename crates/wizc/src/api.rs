@@ -212,13 +212,13 @@ pub struct HoleAt {
 
 impl Session {
     /// Opens an entry file and everything it imports.
-    pub fn open(entry: &Path) -> Result<Session, String> {
+    pub fn open(entry: &Path) -> Result<Session, project::LoadError> {
         let modules = project::load_program(entry)?;
         Ok(Session::from_modules(modules, 0))
     }
 
     /// Opens a whole project directory.
-    pub fn open_project(root: &Path) -> Result<Session, String> {
+    pub fn open_project(root: &Path) -> Result<Session, project::LoadError> {
         let (modules, entry) = project::load_project(root)?;
         Ok(Session::from_modules(modules, entry))
     }
@@ -1506,6 +1506,59 @@ pub fn diagnostics_of(modules: &[ModuleData], checked: &Checked) -> Vec<FileDiag
 /// same diagnostics every other frontend gets, and nothing is computed here
 /// that a `Diagnostic` did not already carry.
 pub fn sarif(found: &[FileDiagnostic], sources: &[(String, String)]) -> serde_json::Value {
+    sarif_log(
+        sarif_driver(sarif_rules(found)),
+        sarif_results(found, sources),
+        None,
+    )
+}
+
+/// A failure to run at all, as SARIF.
+///
+/// SARIF has a place for this — an invocation that was not successful, with a
+/// notification saying why. A CI consumer that gets prose on stderr instead has
+/// nothing to show and no way to tell this apart from a clean run.
+pub fn sarif_failure(code: &str, message: &str) -> serde_json::Value {
+    let notification = serde_json::json!({
+        "descriptor": { "id": code },
+        "level": "error",
+        "message": { "text": message },
+    });
+    sarif_log(sarif_driver(Vec::new()), Vec::new(), Some(notification))
+}
+
+fn sarif_driver(rules: Vec<serde_json::Value>) -> serde_json::Value {
+    serde_json::json!({
+        "name": "wzi",
+        "version": env!("CARGO_PKG_VERSION"),
+        "informationUri": "https://github.com/limbwizard/wizards-ink",
+        "rules": rules,
+    })
+}
+
+fn sarif_log(
+    driver: serde_json::Value,
+    results: Vec<serde_json::Value>,
+    failure: Option<serde_json::Value>,
+) -> serde_json::Value {
+    let mut run = serde_json::json!({
+        "tool": { "driver": driver },
+        "results": results,
+    });
+    if let Some(notification) = failure {
+        run["invocations"] = serde_json::json!([{
+            "executionSuccessful": false,
+            "toolExecutionNotifications": [notification],
+        }]);
+    }
+    serde_json::json!({
+        "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+        "version": "2.1.0",
+        "runs": [run],
+    })
+}
+
+fn sarif_rules(found: &[FileDiagnostic]) -> Vec<serde_json::Value> {
     let mut rules: Vec<serde_json::Value> = Vec::new();
     let mut seen: BTreeSet<&str> = BTreeSet::new();
     for entry in found {
@@ -1528,7 +1581,11 @@ pub fn sarif(found: &[FileDiagnostic], sources: &[(String, String)]) -> serde_js
             rules.push(rule);
         }
     }
-    let results: Vec<serde_json::Value> = found
+    rules
+}
+
+fn sarif_results(found: &[FileDiagnostic], sources: &[(String, String)]) -> Vec<serde_json::Value> {
+    found
         .iter()
         .map(|entry| {
             let lines = LineIndex::new(source_of(sources, &entry.file));
@@ -1590,22 +1647,7 @@ pub fn sarif(found: &[FileDiagnostic], sources: &[(String, String)]) -> serde_js
                 }],
             })
         })
-        .collect();
-    serde_json::json!({
-        "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
-        "version": "2.1.0",
-        "runs": [{
-            "tool": {
-                "driver": {
-                    "name": "wzi",
-                    "version": env!("CARGO_PKG_VERSION"),
-                    "informationUri": "https://github.com/limbwizard/wizards-ink",
-                    "rules": rules,
-                },
-            },
-            "results": results,
-        }],
-    })
+        .collect()
 }
 
 /// Whether a candidate type would satisfy an expected one. A type parameter in

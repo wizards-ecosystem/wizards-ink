@@ -29,6 +29,65 @@ enum Format {
     Sarif,
 }
 
+impl Format {
+    fn of(json: bool) -> Format {
+        if json { Format::Json } else { Format::Human }
+    }
+}
+
+/// Why the tool could not do the job, as data.
+///
+/// A caller that passed `--json` and gets prose on stderr has to parse prose to
+/// find out anything at all, which is the one thing the JSON twin exists to
+/// prevent ([docs/design/tooling.md] rule 1). Failures leave through here so
+/// that every command answers in the shape it was asked to.
+struct Failure {
+    code: &'static str,
+    message: String,
+}
+
+impl From<project::LoadError> for Failure {
+    fn from(error: project::LoadError) -> Failure {
+        Failure {
+            code: error.code,
+            message: error.message,
+        }
+    }
+}
+
+fn unreadable(path: &Path, error: &std::io::Error) -> Failure {
+    Failure {
+        code: "cannot-read",
+        message: format!("cannot read {}: {error}", path.display()),
+    }
+}
+
+fn unwritable(path: &Path, error: &std::io::Error) -> Failure {
+    Failure {
+        code: "cannot-write",
+        message: format!("cannot write {}: {error}", path.display()),
+    }
+}
+
+fn fail(format: Format, failure: impl Into<Failure>) -> ExitCode {
+    let failure = failure.into();
+    let rendered = match format {
+        Format::Human => {
+            eprintln!("error: {}", failure.message);
+            return ExitCode::FAILURE;
+        }
+        Format::Json => serde_json::json!({
+            "error": { "code": failure.code, "message": failure.message },
+        }),
+        Format::Sarif => wizc::api::sarif_failure(failure.code, &failure.message),
+    };
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&rendered).expect("failure serializes")
+    );
+    ExitCode::FAILURE
+}
+
 #[derive(Subcommand)]
 enum Command {
     /// Check a file and its imports: lexical, syntax, and type checks
@@ -182,8 +241,9 @@ fn main() -> ExitCode {
             format,
             deny_warnings,
         } => {
-            // `--json` is the older spelling of `--format json`; an explicit
-            // `--format` is what the caller actually asked for.
+            // `--json` is the twin every answering command has; `--format`
+            // additionally names the SARIF emitter. An explicit `--format` is
+            // what the caller actually asked for.
             let format = if json && format == Format::Human {
                 Format::Json
             } else {
@@ -249,7 +309,7 @@ fn stdio(
 }
 
 fn explain_memory(file: Option<&Path>, json: bool) -> ExitCode {
-    let session = match open_session(file) {
+    let session = match open_session(file, Format::of(json)) {
         Ok(session) => session,
         Err(code) => return code,
     };
@@ -277,16 +337,13 @@ fn explain_memory(file: Option<&Path>, json: bool) -> ExitCode {
 
 /// An entry file, a project directory, or the project in the working
 /// directory when there is neither.
-fn open_session(file: Option<&Path>) -> Result<Session, ExitCode> {
+fn open_session(file: Option<&Path>, format: Format) -> Result<Session, ExitCode> {
     let opened = match file {
         Some(path) if path.is_dir() => Session::open_project(path),
         Some(path) => Session::open(path),
         None => Session::open_project(Path::new(".")),
     };
-    opened.map_err(|message| {
-        eprintln!("error: {message}");
-        ExitCode::FAILURE
-    })
+    opened.map_err(|error| fail(format, error))
 }
 
 fn report_diagnostics(session: &Session, found: &[wizc::api::FileDiagnostic]) {
@@ -300,7 +357,7 @@ fn report_diagnostics(session: &Session, found: &[wizc::api::FileDiagnostic]) {
 }
 
 fn doc(file: Option<&Path>, out: Option<&Path>, private: bool, json: bool) -> ExitCode {
-    let session = match open_session(file) {
+    let session = match open_session(file, Format::of(json)) {
         Ok(session) => session,
         Err(code) => return code,
     };
@@ -325,10 +382,7 @@ fn doc(file: Option<&Path>, out: Option<&Path>, private: bool, json: bool) -> Ex
                 println!("{}", path.display());
                 ExitCode::SUCCESS
             }
-            Err(error) => {
-                eprintln!("error: {}: {error}", path.display());
-                ExitCode::FAILURE
-            }
+            Err(error) => fail(Format::of(json), unwritable(path, &error)),
         },
         None => {
             print!("{page}");
@@ -475,7 +529,7 @@ fn explain(code: Option<&str>, list: bool, json: bool) -> ExitCode {
 /// Loads either one entry file and its imports, or the whole project.
 /// An entry file, a project directory, or the project in the working
 /// directory when there is neither.
-fn load(file: Option<&Path>) -> Result<(Vec<ModuleData>, usize), String> {
+fn load(file: Option<&Path>) -> Result<(Vec<ModuleData>, usize), project::LoadError> {
     match file {
         Some(path) if path.is_dir() => project::load_project(path),
         Some(path) => project::load_program(path).map(|modules| (modules, 0)),
@@ -508,7 +562,7 @@ impl Analyzed {
 
 /// An entry file, a project directory, or the project in the working
 /// directory when there is neither.
-fn analyze_at(entry: Option<&Path>) -> Result<Analyzed, String> {
+fn analyze_at(entry: Option<&Path>) -> Result<Analyzed, project::LoadError> {
     let (modules, entry) = match entry {
         Some(path) if path.is_dir() => project::load_project(path)?,
         Some(path) => (project::load_program(path)?, 0),
@@ -609,7 +663,7 @@ fn units(modules: &[ModuleData]) -> Vec<ModuleUnit<'_>> {
 
 fn check(file: Option<&Path>, format: Format, deny_warnings: bool) -> ExitCode {
     if format == Format::Sarif {
-        let session = match open_session(file) {
+        let session = match open_session(file, format) {
             Ok(session) => session,
             Err(code) => return code,
         };
@@ -638,10 +692,7 @@ fn check(file: Option<&Path>, format: Format, deny_warnings: bool) -> ExitCode {
     }
     let analyzed = match analyze_at(file) {
         Ok(a) => a,
-        Err(message) => {
-            eprintln!("error: {message}");
-            return ExitCode::FAILURE;
-        }
+        Err(error) => return fail(format, error),
     };
     let json = format == Format::Json;
     let clean = report(&analyzed, json);
@@ -663,7 +714,7 @@ fn check(file: Option<&Path>, format: Format, deny_warnings: bool) -> ExitCode {
 }
 
 fn capabilities(file: Option<&Path>, json: bool) -> ExitCode {
-    let session = match open_session(file) {
+    let session = match open_session(file, Format::of(json)) {
         Ok(session) => session,
         Err(code) => return code,
     };
@@ -796,10 +847,7 @@ fn test(file: Option<&Path>, tree_walk: bool, json: bool, seed: Option<u64>) -> 
     let seed = seed.unwrap_or_else(wizc::interp::eval::fresh_seed);
     let analyzed = match analyze_at(file) {
         Ok(analyzed) => analyzed,
-        Err(message) => {
-            eprintln!("error: {message}");
-            return ExitCode::FAILURE;
-        }
+        Err(error) => return fail(Format::of(json), error),
     };
     if !report(&analyzed, false) {
         return ExitCode::FAILURE;
@@ -866,10 +914,7 @@ fn fix(file: Option<&Path>, check_only: bool, json: bool) -> ExitCode {
     for _ in 0..8 {
         let (modules, entry) = match load(file) {
             Ok(loaded) => loaded,
-            Err(message) => {
-                eprintln!("error: {message}");
-                return ExitCode::FAILURE;
-            }
+            Err(error) => return fail(Format::of(json), error),
         };
         let checked = project::check_modules(&modules, entry);
         let mut edited = false;
@@ -895,8 +940,13 @@ fn fix(file: Option<&Path>, check_only: bool, json: bool) -> ExitCode {
                 continue;
             }
             let Some(patched) = apply_edits(&module.source, &edits) else {
-                eprintln!("error: overlapping fixes in {}", module.path);
-                return ExitCode::FAILURE;
+                return fail(
+                    Format::of(json),
+                    Failure {
+                        code: "overlapping-fixes",
+                        message: format!("overlapping fixes in {}", module.path),
+                    },
+                );
             };
             let patched = wizc::fmt::format(&patched).unwrap_or(patched);
             if patched == module.source {
@@ -907,8 +957,7 @@ fn fix(file: Option<&Path>, check_only: bool, json: bool) -> ExitCode {
                 changed.push(module.path.clone());
             }
             if !check_only && let Err(err) = std::fs::write(&module.path, &patched) {
-                eprintln!("error: cannot write {}: {err}", module.path);
-                return ExitCode::FAILURE;
+                return fail(Format::of(json), unwritable(Path::new(&module.path), &err));
             }
         }
         if !edited || check_only {
@@ -979,7 +1028,7 @@ fn apply_edits(source: &str, edits: &[wizc::diagnostics::TextEdit]) -> Option<St
 /// The effect tree: what each function can do, straight from the analysis the
 /// compiler already ran. Tools never re-derive what the compiler knows.
 fn effects(file: Option<&Path>, json: bool) -> ExitCode {
-    let session = match open_session(file) {
+    let session = match open_session(file, Format::of(json)) {
         Ok(session) => session,
         Err(code) => return code,
     };
@@ -1039,7 +1088,7 @@ fn effects(file: Option<&Path>, json: bool) -> ExitCode {
 }
 
 /// Every `.wzi` file under `paths`, or under `src/` and `tests/` by default.
-fn wzi_files(paths: &[PathBuf]) -> Result<Vec<PathBuf>, String> {
+fn wzi_files(paths: &[PathBuf]) -> Result<Vec<PathBuf>, Failure> {
     let roots: Vec<PathBuf> = if paths.is_empty() {
         [PathBuf::from("src"), PathBuf::from("tests")]
             .into_iter()
@@ -1049,16 +1098,18 @@ fn wzi_files(paths: &[PathBuf]) -> Result<Vec<PathBuf>, String> {
         paths.to_vec()
     };
     if roots.is_empty() {
-        return Err("no src/ or tests/ here — pass files or directories to format".into());
+        return Err(Failure {
+            code: "no-sources",
+            message: "no src/ or tests/ here — pass files or directories to format".into(),
+        });
     }
     let mut out = Vec::new();
     let mut stack = roots;
     while let Some(path) = stack.pop() {
         if path.is_dir() {
-            let entries = std::fs::read_dir(&path)
-                .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+            let entries = std::fs::read_dir(&path).map_err(|e| unreadable(&path, &e))?;
             for entry in entries {
-                stack.push(entry.map_err(|e| e.to_string())?.path());
+                stack.push(entry.map_err(|e| unreadable(&path, &e))?.path());
             }
         } else if path.extension().is_some_and(|e| e == "wzi") {
             out.push(path);
@@ -1071,10 +1122,7 @@ fn wzi_files(paths: &[PathBuf]) -> Result<Vec<PathBuf>, String> {
 fn fmt(paths: &[PathBuf], check_only: bool, json: bool) -> ExitCode {
     let files = match wzi_files(paths) {
         Ok(files) => files,
-        Err(message) => {
-            eprintln!("error: {message}");
-            return ExitCode::FAILURE;
-        }
+        Err(failure) => return fail(Format::of(json), failure),
     };
     let mut changed: Vec<String> = Vec::new();
     let mut problems: Vec<serde_json::Value> = Vec::new();
@@ -1085,7 +1133,9 @@ fn fmt(paths: &[PathBuf], check_only: bool, json: bool) -> ExitCode {
             Ok(source) => source,
             Err(err) => {
                 failed = true;
-                problems.push(serde_json::json!({ "file": name, "error": err.to_string() }));
+                problems.push(
+                    serde_json::json!({ "file": name, "code": "cannot-read", "error": err.to_string() }),
+                );
                 if !json {
                     eprintln!("error: cannot read {name}: {err}");
                 }
@@ -1098,7 +1148,9 @@ fn fmt(paths: &[PathBuf], check_only: bool, json: bool) -> ExitCode {
                 changed.push(name.clone());
                 if !check_only && let Err(err) = std::fs::write(path, formatted) {
                     failed = true;
-                    problems.push(serde_json::json!({ "file": name, "error": err.to_string() }));
+                    problems.push(
+                        serde_json::json!({ "file": name, "code": "cannot-write", "error": err.to_string() }),
+                    );
                     if !json {
                         eprintln!("error: cannot write {name}: {err}");
                     }

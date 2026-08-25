@@ -257,8 +257,11 @@ impl Service {
                     return Ok(json!({ "files": self.sessions[index].files() }));
                 }
                 let session = match (params.get("file"), params.get("root")) {
-                    (Some(file), _) => Session::open(Path::new(text(file, "file")?))?,
-                    (None, Some(root)) => Session::open_project(Path::new(text(root, "root")?))?,
+                    (Some(file), _) => {
+                        Session::open(Path::new(text(file, "file")?)).map_err(|e| e.message)?
+                    }
+                    (None, Some(root)) => Session::open_project(Path::new(text(root, "root")?))
+                        .map_err(|e| e.message)?,
                     (None, None) => return Err("open needs `file` or `root`".to_string()),
                 };
                 let files = session.files();

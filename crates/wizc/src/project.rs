@@ -11,6 +11,34 @@ use crate::lower::{self, Lowered};
 use crate::syntax::lexer::{self, Lexed};
 use crate::syntax::parser::{self, Parsed};
 
+/// Why a program could not be loaded, as data.
+///
+/// Loading fails before there is a file to put a span in, so this is not a
+/// [Diagnostic] — but a frontend that was asked for JSON still has to answer
+/// in JSON, and prose on stderr is not an answer.
+#[derive(Debug, Clone)]
+pub struct LoadError {
+    pub code: &'static str,
+    pub path: String,
+    pub message: String,
+}
+
+impl std::fmt::Display for LoadError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl LoadError {
+    fn unreadable(path: &Path, error: std::io::Error) -> LoadError {
+        LoadError {
+            code: "cannot-read",
+            path: path.display().to_string(),
+            message: format!("cannot read {}: {error}", path.display()),
+        }
+    }
+}
+
 pub struct ModuleData {
     pub name: String,
     pub path: String,
@@ -82,9 +110,8 @@ pub fn analyze_source(name: &str, path: &str, source: String) -> ModuleData {
 /// Loads the entry file and, transitively, every project-local import that
 /// exists on disk. Missing modules surface as `unknown-module` at check time.
 /// The entry module is always first.
-pub fn load_program(entry: &Path) -> Result<Vec<ModuleData>, String> {
-    let source = std::fs::read_to_string(entry)
-        .map_err(|e| format!("cannot read {}: {e}", entry.display()))?;
+pub fn load_program(entry: &Path) -> Result<Vec<ModuleData>, LoadError> {
+    let source = std::fs::read_to_string(entry).map_err(|e| LoadError::unreadable(entry, e))?;
     let name = module_name(entry);
     let entry_module = analyze_source(&name, &entry.display().to_string(), source);
 
@@ -115,8 +142,8 @@ pub fn load_program(entry: &Path) -> Result<Vec<ModuleData>, String> {
             else {
                 continue;
             };
-            let source = std::fs::read_to_string(&path)
-                .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+            let source =
+                std::fs::read_to_string(&path).map_err(|e| LoadError::unreadable(&path, e))?;
             loaded.insert(import.clone());
             modules.push(analyze_source(&import, &path.display().to_string(), source));
         }
@@ -126,7 +153,7 @@ pub fn load_program(entry: &Path) -> Result<Vec<ModuleData>, String> {
 
 /// Loads a whole project directory: every `.wzi` under `src/` and `tests/`.
 /// The entry is `src/main.wzi` when present, otherwise the first module.
-pub fn load_project(root: &Path) -> Result<(Vec<ModuleData>, usize), String> {
+pub fn load_project(root: &Path) -> Result<(Vec<ModuleData>, usize), LoadError> {
     let mut modules = Vec::new();
     for dir in ["src", "tests"] {
         let dir = root.join(dir);
@@ -134,14 +161,14 @@ pub fn load_project(root: &Path) -> Result<(Vec<ModuleData>, usize), String> {
             continue;
         }
         let mut paths: Vec<PathBuf> = std::fs::read_dir(&dir)
-            .map_err(|e| format!("cannot read {}: {e}", dir.display()))?
+            .map_err(|e| LoadError::unreadable(&dir, e))?
             .filter_map(|entry| entry.ok().map(|e| e.path()))
             .filter(|p| p.extension().is_some_and(|e| e == "wzi"))
             .collect();
         paths.sort();
         for path in paths {
-            let source = std::fs::read_to_string(&path)
-                .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+            let source =
+                std::fs::read_to_string(&path).map_err(|e| LoadError::unreadable(&path, e))?;
             modules.push(analyze_source(
                 &module_name(&path),
                 &path.display().to_string(),
@@ -150,11 +177,15 @@ pub fn load_project(root: &Path) -> Result<(Vec<ModuleData>, usize), String> {
         }
     }
     if modules.is_empty() {
-        return Err(format!(
-            "no .wzi files under {}/src or {}/tests",
-            root.display(),
-            root.display()
-        ));
+        return Err(LoadError {
+            code: "no-sources",
+            path: root.display().to_string(),
+            message: format!(
+                "no .wzi files under {}/src or {}/tests",
+                root.display(),
+                root.display()
+            ),
+        });
     }
     let entry = modules.iter().position(|m| m.name == "main").unwrap_or(0);
     Ok((with_prelude(modules), entry))

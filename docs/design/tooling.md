@@ -56,6 +56,13 @@ fuzzing.
    deleted. Three commands are outside the rule because their output is not the
    compiler's: `wzi run` prints what the *program* prints, `wzi repl` is a session rather
    than a command, and `wzi merge` writes a file and answers with its exit status.
+
+   **A failure is an answer too.** A command that cannot do the job at all — an unreadable
+   file, a directory with no sources — answers in the format it was asked for: an
+   `{"error": {"code", "message"}}` object under `--json`, and under `--format sarif` a
+   log whose invocation is `executionSuccessful: false` with a tool-execution notification.
+   Prose on stderr is what `--json` exists to avoid, and a caller that has to parse English
+   to learn why a run failed has no JSON twin at all.
 2. Anything the compiler knows, a tool can query — no private knowledge. The CLI, the
    JSON-RPC service, the LSP server, and the MCP server are four thin frontends over the
    same query database ([compiler-architecture.md](compiler-architecture.md)). They share

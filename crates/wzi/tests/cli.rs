@@ -176,3 +176,73 @@ fn fix_check_reports_a_syntax_fix_without_writing_it() {
     assert_eq!(std::fs::read_to_string(&main).expect("read"), before);
     let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
 }
+
+/// A caller that asked for JSON gets JSON when the tool fails.
+///
+/// It used to get prose on stderr and an empty stdout, so the only way to learn
+/// anything from a failed run was to parse English — which is the one thing the
+/// JSON twin exists to prevent ([docs/design/tooling.md] rule 1).
+#[test]
+fn a_failure_is_reported_in_the_format_that_was_asked_for() {
+    let root = project("failure");
+    for command in [
+        "check",
+        "capabilities",
+        "effects",
+        "doc",
+        "explain-memory",
+        "fix",
+        "test",
+    ] {
+        let output = wzi(&root, &[command, "no-such-file.wzi", "--json"]);
+        assert_eq!(output.status.code(), Some(1), "wzi {command}");
+        let answer: serde_json::Value =
+            serde_json::from_slice(&output.stdout).unwrap_or_else(|e| {
+                panic!(
+                    "`wzi {command} --json` answered in prose: {e}\n{}",
+                    out(&output)
+                )
+            });
+        assert_eq!(answer["error"]["code"], "cannot-read", "wzi {command}");
+        assert!(
+            output.stderr.is_empty(),
+            "`wzi {command} --json` also wrote prose: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
+}
+
+/// SARIF has a place for a run that did not happen. A CI consumer that gets
+/// prose instead cannot tell this apart from a clean run.
+#[test]
+fn a_failure_is_a_sarif_run_that_did_not_succeed() {
+    let root = project("sarif-failure");
+    let output = wzi(&root, &["check", "no-such-file.wzi", "--format", "sarif"]);
+    assert_eq!(output.status.code(), Some(1), "{}", out(&output));
+    let log: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("a SARIF log, not prose");
+    let run = &log["runs"][0];
+    assert_eq!(run["invocations"][0]["executionSuccessful"], false);
+    assert_eq!(
+        run["invocations"][0]["toolExecutionNotifications"][0]["descriptor"]["id"],
+        "cannot-read"
+    );
+    assert_eq!(run["results"].as_array().expect("results").len(), 0);
+    let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
+}
+
+/// Human output is unchanged: prose on stderr, nothing on stdout.
+#[test]
+fn a_failure_without_a_format_flag_is_still_prose_on_stderr() {
+    let root = project("failure-human");
+    let output = wzi(&root, &["check", "no-such-file.wzi"]);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty(), "{}", out(&output));
+    assert!(
+        String::from_utf8_lossy(&output.stderr).starts_with("error: cannot read"),
+        "{}",
+        out(&output)
+    );
+    let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
+}
