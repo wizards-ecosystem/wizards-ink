@@ -1681,7 +1681,25 @@ fn file_uri(path: &str) -> String {
         return path.to_string();
     }
     let slashed = path.replace('\\', "/");
-    let encoded = slashed.replace(' ', "%20");
+    // Every character outside the URI path's unreserved set, not just the
+    // space. A `#` ends the path and starts a fragment, so a directory named
+    // `#hash` truncated the URI at it and any conformant reader saw a different
+    // file; `?` starts a query, and a literal `%` in a name made `%20` decode
+    // back to a space. RFC 8089 and RFC 3986 §3.3.
+    let encoded: String = slashed
+        .chars()
+        .map(|c| match c {
+            'A'..='Z' | 'a'..='z' | '0'..='9' | '-' | '.' | '_' | '~' | '/' | ':' => c.to_string(),
+            other => {
+                let mut bytes = [0u8; 4];
+                other
+                    .encode_utf8(&mut bytes)
+                    .bytes()
+                    .map(|b| format!("%{b:02X}"))
+                    .collect()
+            }
+        })
+        .collect();
     if encoded.starts_with('/') {
         format!("file://{encoded}")
     } else if encoded.len() > 1 && encoded.as_bytes()[1] == b':' {

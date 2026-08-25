@@ -295,3 +295,60 @@ fn a_project_name_that_is_not_a_name_is_refused_before_anything_is_written() {
     assert!(root.join("good_name/src/main.wzi").is_file());
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// `--format` names what the caller asked for, and `--json` names the twin.
+///
+/// `--format` had a default of `human`, which made a written `--format human`
+/// indistinguishable from an absent one — so `--json --format human` gave JSON,
+/// the opposite of what the comment beside it claimed.
+#[test]
+fn an_explicit_format_wins_over_the_json_twin() {
+    let root = project("format");
+    let main = root.join("src/main.wzi");
+    std::fs::write(&main, "fn main() {\n    let x: Int = \"s\"\n}\n").expect("write");
+
+    let json = wzi(&root, &["check", "--json"]);
+    assert!(
+        serde_json::from_slice::<serde_json::Value>(&json.stdout).is_ok(),
+        "{}",
+        out(&json)
+    );
+    let human = wzi(&root, &["check", "--json", "--format", "human"]);
+    assert!(
+        serde_json::from_slice::<serde_json::Value>(&human.stdout).is_err(),
+        "`--format human` still gave JSON: {}",
+        out(&human)
+    );
+    assert!(out(&human).contains("type-mismatch"), "{}", out(&human));
+    let sarif = wzi(&root, &["check", "--json", "--format", "sarif"]);
+    let log: serde_json::Value = serde_json::from_slice(&sarif.stdout).expect("a SARIF log");
+    assert_eq!(log["version"], "2.1.0");
+    let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
+}
+
+/// A path is a URI, and a URI has more reserved characters than the space.
+///
+/// Only spaces were encoded, so a directory named `#hash` truncated the URI at
+/// a fragment and any conformant reader saw a different file.
+#[test]
+fn a_sarif_uri_encodes_every_reserved_character() {
+    let root = project("sarif-uri");
+    let odd = root.join("src").join("a#b&c d");
+    std::fs::create_dir_all(&odd).expect("temp");
+    std::fs::write(odd.join("m n.wzi"), "fn f() -> Int {\n    nope\n}\n").expect("write");
+
+    let output = wzi(
+        &root,
+        &["check", "src/a#b&c d/m n.wzi", "--format", "sarif"],
+    );
+    let log: serde_json::Value = serde_json::from_slice(&output.stdout).expect("a SARIF log");
+    let uri = log["runs"][0]["results"][0]["locations"][0]["physicalLocation"]["artifactLocation"]
+        ["uri"]
+        .as_str()
+        .expect("a uri");
+    assert!(uri.contains("%23"), "`#` not encoded: {uri}");
+    assert!(uri.contains("%26"), "`&` not encoded: {uri}");
+    assert!(uri.contains("%20"), "a space not encoded: {uri}");
+    assert!(!uri.contains('#'), "a fragment survived: {uri}");
+    let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
+}

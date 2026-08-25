@@ -63,6 +63,17 @@ fuzzing.
    log whose invocation is `executionSuccessful: false` with a tool-execution notification.
    Prose on stderr is what `--json` exists to avoid, and a caller that has to parse English
    to learn why a run failed has no JSON twin at all.
+
+   **Positions count from zero in JSON and from one everywhere else.** `--json` reports
+   `line` and `column` the way the LSP does, because its first consumer is an editor and
+   converting twice is how a caret ends up one character off. Human text and SARIF both
+   count from one, because that is what each of those readers expects. `span` is always a
+   byte offset into the file, and is the number to use when the other two disagree.
+
+   **`--format` has no default.** `--json` names the data twin and `--format` names an
+   emitter, so a caller may write either; when both are written, `--format` is what was
+   asked for. It had a default of `human`, which made a written `--format human`
+   indistinguishable from an absent one — so `--json --format human` gave JSON.
 2. Anything the compiler knows, a tool can query — no private knowledge. The CLI, the
    JSON-RPC service, the LSP server, and the MCP server are four thin frontends over the
    same query database ([compiler-architecture.md](compiler-architecture.md)). They share

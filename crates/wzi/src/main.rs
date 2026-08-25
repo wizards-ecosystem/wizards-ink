@@ -96,9 +96,9 @@ enum Command {
         file: Option<PathBuf>,
         #[arg(long)]
         json: bool,
-        /// How to render the diagnostics
-        #[arg(long, value_enum, default_value_t = Format::Human)]
-        format: Format,
+        /// How to render the diagnostics [default: human]
+        #[arg(long, value_enum)]
+        format: Option<Format>,
         /// Fail on warnings too — a `???` left in the code is not done
         #[arg(long)]
         deny_warnings: bool,
@@ -243,13 +243,14 @@ fn main() -> ExitCode {
         } => {
             // `--json` is the twin every answering command has; `--format`
             // additionally names the SARIF emitter. An explicit `--format` is
-            // what the caller actually asked for.
-            let format = if json && format == Format::Human {
-                Format::Json
-            } else {
-                format
-            };
-            check(file.as_deref(), format, deny_warnings)
+            // what the caller actually asked for — which is why it has no
+            // default: a defaulted `human` used to be indistinguishable from a
+            // written one, so `--json --format human` gave JSON.
+            check(
+                file.as_deref(),
+                format.unwrap_or(Format::of(json)),
+                deny_warnings,
+            )
         }
         Command::Run {
             file,
@@ -906,13 +907,22 @@ fn test(file: Option<&Path>, tree_walk: bool, json: bool, seed: Option<u64>) -> 
     }
 }
 
+/// How many times `wzi fix` will go round before deciding it is not
+/// converging. Fixing one file uncovers diagnostics another fix was masking, so
+/// a few rounds are ordinary; not settling at all means two fixes are undoing
+/// each other, which is a bug worth hearing about.
+const FIX_ROUNDS: usize = 8;
+
 /// Applies every `MachineApplicable` fix-it, then re-formats what changed.
 /// Anything less certain is left for a human — that is what applicability is for.
 fn fix(file: Option<&Path>, check_only: bool, json: bool) -> ExitCode {
     let mut changed: Vec<String> = Vec::new();
     // Fixing one file can uncover a diagnostic another fix was masking, so this
-    // runs to a fixpoint rather than once.
-    for _ in 0..8 {
+    // runs to a fixpoint rather than once. The bound is a backstop against a
+    // pair of fixes that undo each other; reaching it means the fixpoint was
+    // not reached, and that is worth saying rather than stopping quietly.
+    let mut settled = false;
+    for _ in 0..FIX_ROUNDS {
         let (modules, entry) = match load(file) {
             Ok(loaded) => loaded,
             Err(error) => return fail(Format::of(json), error),
@@ -962,8 +972,20 @@ fn fix(file: Option<&Path>, check_only: bool, json: bool) -> ExitCode {
             }
         }
         if !edited || check_only {
+            settled = true;
             break;
         }
+    }
+    if !settled {
+        return fail(
+            Format::of(json),
+            Failure {
+                code: "fixes-do-not-settle",
+                message: format!(
+                    "still finding fixes after {FIX_ROUNDS} rounds — two of them may be                      undoing each other. The files written so far are on disk."
+                ),
+            },
+        );
     }
 
     if json {

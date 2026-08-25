@@ -6,11 +6,16 @@
 //! scope may not end with one still live ([docs/design/resources.md]).
 //!
 //! The one place cleanup is implicit is a **non-local exit** — `return`, a
-//! failing `try`, `break`, `continue`, or a panic — where the resource is
-//! being abandoned rather than used, and abandonment has one right answer.
-//! Falling off the end of a scope is not abandonment, it is forgetting, and
-//! the compiler cannot guess whether you meant `commit` or `rollback`
+//! failing `try`, `break` or `continue` — where the resource is being
+//! abandoned rather than used, and abandonment has one right answer. Falling
+//! off the end of a scope is not abandonment, it is forgetting, and the
+//! compiler cannot guess whether you meant `commit` or `rollback`
 //! ([ADR-0025](../../../../docs/decisions/0025-resource-cleanup.md)).
+//!
+//! A **panic** is not in that list. ADR-0025 defers panic-time cleanup past
+//! v0.2, so a panic today aborts without closing what was live. This paragraph
+//! said otherwise, which matters because it is the first thing a reader of this
+//! pass trusts.
 //!
 //! The analysis is an ordinary forward walk over the typed AST. Branches are
 //! walked from the same entry state and joined; a slot moved on one path and
