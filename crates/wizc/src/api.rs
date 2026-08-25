@@ -981,9 +981,14 @@ impl Session {
         // The narrowest expression is not always the one with a type: a
         // direct call's callee has none of its own, so widen until something
         // does rather than answering nothing.
+        // A marked type is not an answer — `{error}` says only that the
+        // compiler already complained, which the diagnostic said better — so
+        // widening continues past one. An enclosing expression usually has a
+        // real type, and where nothing does, hover says nothing.
         let ty = self
             .widening(index, offset)
-            .find_map(|expr| tables.expr_tys.get(&expr))
+            .filter_map(|expr| tables.expr_tys.get(&expr))
+            .find(|ty| !matches!(ty, Ty::Error))
             .map(|ty| self.show_at(index, offset, ty));
         let (what, effects, docs) = match tables.name_res.get(&expr) {
             Some(NameRes::Fn(id)) => {

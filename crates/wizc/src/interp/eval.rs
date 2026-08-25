@@ -1611,6 +1611,10 @@ impl<'a> crate::interp::builtins::Host for Interp<'a> {
 /// point: a hole is not "unimplemented", it is "this is what belongs here".
 pub fn hole_message(world: &crate::check::world::World, expected: Option<&Ty>) -> String {
     match expected {
+        // A marked type is not what belongs here, it is the compiler saying
+        // it already complained. Printing it as `{error}` at run time tells
+        // the reader nothing they were not told at compile time.
+        Some(Ty::Error) => "reached a hole".to_string(),
         Some(ty) => format!(
             "reached a hole: `???` here has to be {}",
             crate::check::types::display(ty, world)

@@ -361,3 +361,51 @@ fn context_answers_where_no_hole_is_written() {
         "not a value position"
     );
 }
+
+/// A hole nothing pins down is reported once, where it is written.
+///
+/// It used to leave a free type variable behind, so every later reader of the
+/// binding was told its type could not be inferred: a second complaint about
+/// a `???` the compiler had already answered, at a place the reader cannot
+/// fix. What the hole leaves open is marked as soon as it has been described.
+#[test]
+fn an_unpinned_hole_is_the_only_thing_reported() {
+    let found =
+        session("fn main() uses io {\n    let n = ???\n    print(\"{n}\")\n}\n").diagnostics();
+    assert_eq!(
+        found.iter().map(|e| e.diagnostic.code).collect::<Vec<_>>(),
+        vec!["hole"]
+    );
+}
+
+#[test]
+fn a_partly_known_hole_still_shows_what_is_known() {
+    // Marking has to happen after the answer, or `fn(Int) -> _` — which says
+    // exactly what is and is not settled — becomes `fn(Int) -> {error}`.
+    let found = session(
+        "fn apply(f: fn(Int) -> Int, n: Int) -> Int {\n    f(n)\n}\n\nfn main() uses io {\n    let g = ???\n    print(\"{apply(g, 1)}\")\n}\n",
+    )
+    .diagnostics();
+    assert_eq!(
+        found.iter().map(|e| e.diagnostic.code).collect::<Vec<_>>(),
+        vec!["hole"]
+    );
+    assert_eq!(found[0].diagnostic.message, "`???` here is fn(Int) -> Int");
+}
+
+#[test]
+fn a_hole_the_run_reaches_says_what_belonged_there() {
+    // And when nothing pinned it down, it does not say `{error}`: a sentinel
+    // is the compiler's word for "already complained", not an answer.
+    let world = &session("fn main() uses io {\n    let n = ???\n    print(\"{n}\")\n}\n")
+        .checked
+        .world;
+    assert_eq!(
+        wizc::interp::eval::hole_message(world, Some(&wizc::check::types::Ty::Error)),
+        "reached a hole"
+    );
+    assert_eq!(
+        wizc::interp::eval::hole_message(world, Some(&wizc::check::types::Ty::Int)),
+        "reached a hole: `???` here has to be Int"
+    );
+}

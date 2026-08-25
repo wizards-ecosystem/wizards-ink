@@ -1689,8 +1689,19 @@ impl<'a> Checker<'a> {
                 None => match param.default {
                     Some(default) => sources.push(ArgSource::Default(default)),
                     None => {
-                        let what = param.name.clone().unwrap_or_else(|| format!("#{}", i + 1));
-                        self.error("missing-arg", span, format!("missing argument `{what}`"));
+                        // A builtin's parameters are types rather than
+                        // names, so there is nothing to put in backticks:
+                        // `#3` reads like a name the caller could have
+                        // written, and there is no such name.
+                        let message = match &param.name {
+                            Some(name) => format!("missing argument `{name}`"),
+                            None => format!(
+                                "missing the {} argument, which is {}",
+                                ordinal(i + 1),
+                                self.show(&param.ty)
+                            ),
+                        };
+                        self.error("missing-arg", span, message);
                         sources.push(ArgSource::Given(u32::MAX));
                     }
                 },
@@ -3626,6 +3637,50 @@ impl<'a> Checker<'a> {
     // ---- end-of-body validation ----
 
     fn finish(mut self) {
+        // Holes first: they answer about themselves, and what they leave open
+        // is marked so that nothing below reports it a second time.
+        // Not taken: `hole_inside` reads this below, to keep a hole from
+        // being reported twice at its own span.
+        for (expr, ty) in self.holes_found.clone() {
+            let span = self.ast.expr(expr).span;
+            // A hole is not an error: it is a question the compiler can answer,
+            // and the program still runs until it reaches one. Sometimes the
+            // answer is that nothing has pinned it down yet, which is still an
+            // answer and still not an error.
+            let shown = self.u.known(&ty);
+            let resolved = self.u.resolve(&ty);
+            let message = if matches!(shown, Ty::Var(_) | Ty::Error) {
+                "nothing here says what `???` should be — annotate it, or fill in \
+                 enough around it that the compiler can tell"
+                    .to_string()
+            } else {
+                format!("`???` here is {}", display(&shown, self.world))
+            };
+            let mut diagnostic = Diagnostic::error("hole", span, message);
+            diagnostic.severity = crate::diagnostics::Severity::Warning;
+            diagnostic.fixits.push(crate::diagnostics::FixIt {
+                message: "`wzi serve` and `wzi mcp` answer `fits` with what would go here"
+                    .to_string(),
+                edits: Vec::new(),
+                applicability: crate::diagnostics::Applicability::MaybeIncorrect,
+            });
+            self.tables.diagnostics.push(diagnostic);
+            self.tables.holes.push(crate::check::Hole {
+                expr,
+                span,
+                ty: resolved,
+            });
+            // Whatever the hole left open is answered now, so nothing below
+            // asks again: a free variable reaching another reader becomes
+            // "the type here can't be inferred", a second complaint about
+            // this `???` and one nobody can act on. Marking the type itself
+            // rather than the resolved copy is what actually binds those
+            // variables, and doing it after the message keeps
+            // `fn(Int) -> _` readable
+            // ([ADR-0029](../../../docs/decisions/0029-marked-core.md)).
+            self.u.mark(&ty);
+        }
+
         let mut reported: Vec<Span> = Vec::new();
         let audits = std::mem::take(&mut self.audit);
         for (span, ty) in audits {
@@ -3661,35 +3716,6 @@ impl<'a> Checker<'a> {
                     ),
                 );
             }
-        }
-
-        for (expr, ty) in std::mem::take(&mut self.holes_found) {
-            let span = self.ast.expr(expr).span;
-            // A hole is not an error: it is a question the compiler can answer,
-            // and the program still runs until it reaches one. Sometimes the
-            // answer is that nothing has pinned it down yet, which is still an
-            // answer and still not an error.
-            let shown = self.u.known(&ty);
-            let ty = self.u.resolve(&ty);
-            let message = if matches!(shown, Ty::Var(_) | Ty::Error) {
-                "nothing here says what `???` should be — annotate it, or fill in \
-                 enough around it that the compiler can tell"
-                    .to_string()
-            } else {
-                format!("`???` here is {}", display(&shown, self.world))
-            };
-            let mut diagnostic = Diagnostic::error("hole", span, message);
-            diagnostic.severity = crate::diagnostics::Severity::Warning;
-            diagnostic.fixits.push(crate::diagnostics::FixIt {
-                message: "`wzi serve` and `wzi mcp` answer `fits` with what would go here"
-                    .to_string(),
-                edits: Vec::new(),
-                applicability: crate::diagnostics::Applicability::MaybeIncorrect,
-            });
-            self.tables.diagnostics.push(diagnostic);
-            self.tables
-                .holes
-                .push(crate::check::Hole { expr, span, ty });
         }
 
         let holes = std::mem::take(&mut self.holes);
@@ -4035,4 +4061,16 @@ fn edit_distance(a: &str, b: &str) -> usize {
 /// `1 piece` / `3 pieces`, so a message reads like a sentence.
 fn plural(n: usize, noun: &str) -> String {
     format!("{n} {noun}{}", if n == 1 { "" } else { "s" })
+}
+
+/// `1` as `1st`. Used where a parameter has a position but no name.
+fn ordinal(n: usize) -> String {
+    let suffix = match (n % 10, n % 100) {
+        (_, 11..=13) => "th",
+        (1, _) => "st",
+        (2, _) => "nd",
+        (3, _) => "rd",
+        _ => "th",
+    };
+    format!("{n}{suffix}")
 }
