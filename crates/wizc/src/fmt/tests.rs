@@ -411,3 +411,37 @@ fn f(u: A) -> Option<A> {
     // which is what every other one does.
     assert_eq!(idempotent(source), source);
 }
+
+/// An effect row breaks like every other comma list.
+///
+/// It was one text node with no break in it, so it simply ran off the line —
+/// the only thing the formatter emitted past 90 columns. It is also the one
+/// construct a *machine* grows: `wzi fix` maintains it and `wzi merge` resolves
+/// a conflict to the union, so rows only ever get wider.
+///
+/// The first path stays on the `uses` line. spec/01 continues a line that ends
+/// with a comma, and `uses` is not one, so a break straight after the keyword
+/// ends the clause and the result does not parse.
+#[test]
+fn a_wide_effect_row_breaks_at_its_commas() {
+    let row = (1..=9)
+        .map(|n| format!("e{n:02}.read"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let formatted = idempotent(&format!(
+        "fn everything() uses {row} {{\n    print(\"x\")\n}}\n"
+    ));
+    assert_eq!(
+        formatted,
+        "fn everything()\n    uses e01.read,\n        e02.read,\n        e03.read,\n        e04.read,\n        e05.read,\n        e06.read,\n        e07.read,\n        e08.read,\n        e09.read\n{\n    print(\"x\")\n}\n"
+    );
+    for line in formatted.lines() {
+        assert!(line.chars().count() <= 90, "{line:?}");
+    }
+    // A row that fits stays on one line, and one that fits only on its own line
+    // still gets one.
+    assert_eq!(
+        idempotent("fn f() uses a, b {\n    print(\"x\")\n}\n"),
+        "fn f() uses a, b {\n    print(\"x\")\n}\n"
+    );
+}

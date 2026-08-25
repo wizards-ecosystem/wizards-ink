@@ -778,11 +778,49 @@ impl<'a> Builder<'a> {
         }
         paths.sort();
         paths.dedup();
-        let joined = paths.join(", ");
-        let rendered = if parenthesised {
-            self.arena.text(format!(" ({joined})"))
+        // A comma list like any other, rather than one text node with no break
+        // in it. An effect row is the one construct a *machine* grows — `wzi
+        // fix` maintains it and `wzi merge` resolves a conflict to the union —
+        // so it is the one most likely to arrive too wide, and it was the only
+        // thing the formatter emitted past 90 columns.
+        let rendered = if paths.is_empty() {
+            self.arena.text(if parenthesised { " ()" } else { " " })
         } else {
-            self.arena.text(format!(" {joined}"))
+            // One document per path, so the two shapes below can put the first
+            // one where each of them needs it.
+            let mut row: Vec<DocId> = Vec::new();
+            for (i, path) in paths.iter().enumerate() {
+                let text = self.arena.text(path.clone());
+                if i == 0 {
+                    row.push(text);
+                } else {
+                    let comma = self.arena.text(",");
+                    let line = self.arena.line();
+                    row.push(self.arena.concat(vec![comma, line, text]));
+                }
+            }
+            if parenthesised {
+                let row = self.arena.concat(row.clone());
+                let open = self.arena.text(" (");
+                let sl = self.arena.softline();
+                let inner = self.arena.concat(vec![sl, row]);
+                let inner = self.arena.indent(inner);
+                let sl = self.arena.softline();
+                let close = self.arena.text(")");
+                let all = self.arena.concat(vec![open, inner, sl, close]);
+                self.arena.group(all)
+            } else {
+                // The first path stays on the `uses` line. spec/01 continues a
+                // line that ends with a comma, and `uses` is not one — so a
+                // break straight after the keyword ends the clause instead, and
+                // the result does not parse.
+                let space = self.arena.text(" ");
+                let head = row.remove(0);
+                let rest = self.arena.concat(row);
+                let rest = self.arena.indent(rest);
+                let all = self.arena.concat(vec![space, head, rest]);
+                self.arena.group(all)
+            }
         };
         parts.push(rendered);
         // A comment inside an effect row goes after the whole row: dropping it
