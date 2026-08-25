@@ -82,6 +82,12 @@ fn is_pat_kind(kind: NodeKind) -> bool {
     matches!(
         kind,
         N::PathPat | N::TuplePat | N::LiteralPat | N::RangePat | N::OrPat
+        // As for expressions and types: a pattern the parser could not read is
+        // still one of the pieces. Dropping it made `(1.5, b)` a one-element
+        // tuple pattern, so the author was told their two-element pattern takes
+        // one piece apart — a mistake they had not made, on top of the one they
+        // had ([ADR-0029](../../../docs/decisions/0029-marked-core.md)).
+        | N::ErrorTree
     )
 }
 
@@ -172,10 +178,46 @@ impl<'s> Lowerer<'s> {
     /// design is against
     /// ([ADR-0029](../../../docs/decisions/0029-marked-core.md)).
     fn expr_after(&self, node: NodeId, marker: TokenKind) -> Option<NodeId> {
-        let at = self.tree.token_of(self.lexed, node, marker)?.span.end;
+        let at = self
+            .tree
+            .token_of(self.lexed, node, marker)
+            .map(|t| t.span.end);
+        self.expr_after_offset(node, at)
+    }
+
+    /// The first expression child at or after `at`, or — when there is no `at`
+    /// at all — the first one there is.
+    ///
+    /// A missing marker is a missing token, not a missing expression. `let a
+    /// zzz` has no `=`, and dropping the whole initialiser with it meant the
+    /// name in it was never resolved and the mistake in it never reported:
+    /// deleting the line produced exactly the same diagnostics. ADR-0029 says
+    /// the tree elaborates, so what survived is lowered where it stands.
+    fn expr_after_offset(&self, node: NodeId, at: Option<u32>) -> Option<NodeId> {
+        let at = at.unwrap_or(0);
         self.tree
             .child_nodes(node)
             .find(|n| is_expr_kind(self.tree.kind(*n)) && self.span(*n).start >= at)
+    }
+
+    /// Where the loop keyword ends, whichever word was written.
+    ///
+    /// `while` and `loop` are parsed as `for`, with the diagnostic already
+    /// given, so the keyword token is a reserved word rather than `T::For`.
+    /// Looking only for `T::For` found nothing and dropped the condition — so
+    /// `while tick() { .. }` became an infinite loop over no condition at all,
+    /// and `wzi effects` and `wzi capabilities` answered about a program that
+    /// was not the one on disk. `wzi check` then offered to delete the `uses`
+    /// clause the condition needed.
+    fn loop_keyword_end(&self, node: NodeId) -> Option<u32> {
+        self.tree
+            .tokens(self.lexed, node)
+            .find(|t| {
+                t.kind == T::For
+                    || (t.kind == T::Reserved
+                        && matches!(t.span.text(self.source), "while" | "loop"))
+            })
+            .map(|t| t.span.end)
     }
 
     fn expr_children(&self, node: NodeId) -> Vec<NodeId> {
@@ -629,7 +671,7 @@ impl<'s> Lowerer<'s> {
             }));
         }
         let cond = self
-            .expr_after(node, T::For)
+            .expr_after_offset(node, self.loop_keyword_end(node))
             .filter(|n| self.tree.kind(*n) != N::Block);
         match cond {
             Some(c) => {
