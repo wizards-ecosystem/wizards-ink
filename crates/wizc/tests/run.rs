@@ -355,3 +355,26 @@ fn map_iteration_is_insertion_ordered() {
     );
     assert_eq!(out, "bca\n");
 }
+
+/// `inout` is call-by-value-result, and "result" means every way out.
+///
+/// [spec/05](../../../docs/spec/05-functions.md) now says so: the copy goes
+/// back when the callee returns, whether that return carries an `Err`, comes
+/// from an early `return`, or falls off the end. A write-back conditional on
+/// how a function ended would make `inout` a reference in the easy case and
+/// something else in the hard one.
+#[test]
+fn inout_writes_back_on_every_way_out() {
+    let out = run_ok(
+        "fn fails() -> Result<Int, String> {\n    Err(\"no\")\n}\n\
+         fn errs(x: inout Int) -> Result<Int, String> {\n    x = 1\n    let n = try fails()\n    Ok(n)\n}\n\
+         fn early(x: inout Int) -> Int {\n    x = 2\n    if true {\n        return 7\n    }\n    x = 99\n    8\n}\n\
+         fn broke(x: inout Int) {\n    for i in 0..5 {\n        x += 1\n        if i == 2 {\n            break\n        }\n    }\n}\n\
+         fn main() uses io {\n\
+         \x20   var a = 0\n    let r = errs(&a)\n\
+         \x20   var b = 0\n    let s = early(&b)\n\
+         \x20   var c = 0\n    broke(&c)\n\
+         \x20   print(\"{a} {r} {b} {s} {c}\")\n}\n",
+    );
+    assert_eq!(out, "1 Err(\"no\") 2 7 3\n");
+}

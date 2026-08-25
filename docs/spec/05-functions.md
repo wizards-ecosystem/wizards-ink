@@ -95,6 +95,33 @@ var xs = [1]
 push_twice(&xs, 7)     // xs == [1, 7, 7]
 ```
 
+`inout` is **call-by-value-result**, not a reference: the argument's value is copied in,
+the body works on its own copy, and the copy is written back when the callee returns.
+That keeps value semantics exact — nothing the callee does is visible through any other
+name while it runs — and it is the whole of the rule, so the write-back happens on *every*
+return, an `Err` or an early `return` as much as a fallthrough.
+
+The call site says so, and the place has to be one:
+
+- **`&` at the call, always.** `push_twice(xs, 7)` is `inout-needs-ref`; `&` on a
+  parameter that is not `inout` is `ref-not-inout`. Which arguments a call can change is
+  something its reader should not have to look up.
+- **A place, and a mutable one.** `&` takes a `var`, a field path, or an index —
+  `&xs`, `&p.x`, `&xs[i]`, and paths through them. A `let` is `immutable`; anything that
+  is not a place at all, like `&f()` or `&1`, is `invalid-place`.
+- **Exclusivity.** Nothing else in the same call may touch a place passed `inout`:
+  `f(&n, n)` is `exclusivity`, and so is passing two paths that might be the same place.
+  Two paths are disjoint only when *statically distinct fields* tell them apart —
+  `both(&p.a, &p.b)` is fine, `both(&xs[0], &xs[1])` is not, because an index is a value
+  and the rule does not evaluate one to decide whether a program is legal.
+- **Only called, never passed.** A function with an `inout` parameter is not a value:
+  `let f = bump` is `inout-fn-value`. A `fn(Int)` type has nowhere to say that its
+  argument is written back.
+
+A function whose first parameter is `inout` is dot-callable on a mutable place, and the
+receiver is the `inout` argument — `xs.push_twice(7)` is `push_twice(&xs, 7)`. On a `let`
+it is `immutable`, at the receiver.
+
 ## First-class functions
 
 Functions are values with types written `fn(ParamTypes) -> Ret`:
