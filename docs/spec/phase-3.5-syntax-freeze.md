@@ -11,11 +11,17 @@ answered in the implementation, **D1**'s diagnostic half was taken in `c4ba44f`,
 answered in code is not a closed entry here: the exit gate asks for a record, and "the
 compiler already does this" is the argument a record makes, not a substitute for one.
 
-One entry was **wrong**, not stale. **E1** offered as an option a loop form
+Two entries were **wrong**, not stale. **E1** offered as an option a loop form
 [ADR-0019](../decisions/0019-one-loop.md) already decided and the compiler already runs,
-which would have spent a working session deciding something decided. It is restated as the
-question that survives. This is the argument for A2 in a second key: the slate is prose, so
-nothing checks it either.
+which would have spent a working session deciding something decided. And **E3** had its
+cause backwards — `try` does not fail to reach the second call, it reaches past it. Both are
+restated as the questions that survive. This is the argument for A2 in a second key: the
+slate is prose, so nothing checks it either.
+
+A **prior-art pass** over every entry followed — design documents, RFCs and practitioner
+threads for what other languages decided. It revised the shape of six entries, closed the
+diagnostic half of **C1**, **L2** and **E3**, and opened four questions this slate did not
+have, which are **Part F**.
 
 ## What this is, and why it sits in `spec/`
 
@@ -213,8 +219,12 @@ interpolation and escapes · keep. **Decides it:** interaction with always-on in
 is not raw, and one that does not is Wizzy's second string syntax, which chapter 8 exists to
 prevent. The sharpest tension on the slate.
 
-**L2. `::` is reserved and unused — *structural*.** Chapter 1: "`::` is reserved (unused in
-v0.1)." A held token with no claimant. Spend it or release it.
+**L2. `::` is reserved and unused — *structural; it earns its keep now*.** Chapter 1: "`::` is
+reserved (unused in v0.1)." A held token with no claimant, and one that said nothing —
+`let x = std::io` came back as "expected a newline to end the statement", naming neither the
+token nor the fix. It is `error[no-path-colons]` now, with a machine-applicable `.`, which is
+how `while` teaches `for`. Spend it or shut it permanently; the third option, releasing it,
+now costs a good error.
 
 **L3. `String.len()` is bytes; there is no `Char` — *evidence-bearing*.** `chars()` returns
 `List<String>` of one-character strings, so character iteration allocates a list per string. A
@@ -243,11 +253,17 @@ edit distance. The asymmetry itself stands, verified at `b2ecadd`. **Options:** 
 everywhere including the prelude · allow bare construction where one enum in scope has that
 variant · keep, now that the diagnostic teaches the rule.
 
-**D2. Struct patterns and struct construction disagree about labels — *structural*.**
-Construction requires every label: `User(id: 1, name: "Ada")`. The pattern allows bare
-positional shorthand: `User(id, name)`. [06](06-pattern-matching.md) says patterns "mirror
-call-syntax construction", and here they do not. If B1 admits named variant payloads, this
-asymmetry doubles.
+**D2. Struct patterns and struct construction disagree about labels — *structural; the false
+claim is gone*.**
+Construction requires every label: `User(id: 1, name: "Ada")`, and leaving one out is
+`missing-fields`. A pattern takes positional shorthand *and* a label with a rest —
+`User(id, name)` and `User(name: n, ..)` both compile, and the chapter documented neither
+while claiming patterns "mirror call-syntax construction". The claim is what was wrong: a
+constructor supplies values and a reader should see which, a pattern selects. [06](06-pattern-matching.md)
+now says that, with both forms shown.
+
+**Still a fork:** whether the asymmetry is worth keeping at all, and it doubles if B1 admits
+named variant payloads.
 
 ### Control flow
 
@@ -288,13 +304,26 @@ its complexity." The corpus now exists.
 of the eight programs"* while noting *"it reads fine"*. Note E1 and E2 interact — a condition
 form on `for` would not help here, and `while let` presupposes a `while` that does not exist.
 
-**E3. `try` does not distribute over an operand — *evidence-bearing*.**
-[07 — Errors](07-errors.md) says one `try` covers its entire operand expression and gives
-`try parse(read_line()) + parse(peek())` as the example. The compiler rejects it:
-`error[numeric-op]: arithmetic works on Int or Float, not Result<Int, String>`. The chapter now
-marks the gap rather than being quietly wrong, but the gap is a fork, not a typo — making it
-true turns `try` from an operator into a **scope**, and that has to say what happens to a
-`Result` that was meant as a value. This is the largest semantic entry on the slate.
+**E3. `try` does not distribute over an operand — *evidence-bearing; the diagnosis was
+backwards, and the diagnostic is fixed*.**
+[07 — Errors](07-errors.md) gives `try parse(read_line()) + parse(peek())` as the example, and
+the compiler rejected it as arithmetic on a `Result`. This entry read that as `try` failing to
+reach the second call. It reaches too far: the operand runs to the end of the expression, so
+the line is `try (parse(a) + parse(b))` — and a *nested* `try` does the same, so
+`x + try parse(b) + c` is `x + try (parse(b) + c)`, which nothing said anywhere.
+
+No operator in Wizzy produces a `Result`, so an operator handed one is always this rule. That
+is `error[try-scope]` now, whose span is the operand, and chapter 7 states the rule with both
+shapes written out. Swift, whose scoping this is, goes one step further and refuses the shape
+in the *parser* — `'try' cannot appear to the right of a non-assignment operator` — which is
+strictly clearer and rejects `a && try f()`, which compiles here today.
+
+**What is left is two questions, not one.** Whether `try` should *distribute* over every
+fallible subexpression — making the chapter's original example legal — turns `try` from an
+operator into a **scope** and has to say what happens to a `Result` meant as a value inside it;
+that is still the largest semantic entry on the slate. And separately, whether to adopt Swift's
+parse-level refusal, which costs an expressible form and buys a rule a reader can apply without
+knowing precedence.
 
 **E4. A statement in a match arm needs a block — *evidence-bearing*.** `Err(e) => return Err(e)`
 is `error[not-an-expression]`; the braced form is required. The diagnostic teaches the fix. The
@@ -312,10 +341,13 @@ values. The second half is answered: `for i in 1..0` was unspecified, which
 rather than find out, and a range whose start is not before its end is now specified as
 empty rather than an error.
 
-**E6. `for` binder destructuring is specified only for `Map` — *evidence-bearing*.** It works
-generally, and [the run](../../generated/runs/2026-08-24-opus-5.md) records two programs
-depending on that. The spec understates what the language does, which is the safer direction
-but still wrong.
+**E6. `for` binder destructuring is specified only for `Map` — ~~*evidence-bearing*~~ *closed*.**
+It works generally, and [the run](../../generated/runs/2026-08-24-opus-5.md) records two
+programs depending on that. [04](04-expressions-and-control-flow.md) now says so: the binder is
+an irrefutable pattern and `for (n, name) in pairs` is the same rule as `for x in xs`. Nothing
+here was a fork — the spec understated what the language does, which is the safer direction to
+be wrong in and still wrong. Kept on the slate only until the record says the general rule is
+the intended one.
 
 **E7. Tuples have no field access — *structural*.** Destructuring only, no `.0`/`.1` "in v0.1".
 The qualifier defers rather than decides. Tuples exist to serve multiple returns and map
@@ -338,10 +370,16 @@ method concept to fall back to. The entry most likely to get worse rather than s
 adds effect rows in function types ([ADR-0037](../decisions/0037-surface-forks.md) §4), whose
 whole purpose is to make stored and returned function values idiomatic. It is rare today only
 because storing functions is rare today. **Options:** dot-call prefers a function-typed field
-before UFCS · a distinct call syntax through a field · keep, and make the diagnostic name the
-field and suggest the binding. **Decides it:** ADR-0020's own terms — UFCS was taken because
-"if two constructs are secretly one, ship one"; a field call and a UFCS call are not secretly
-one.
+before UFCS · a distinct call syntax through a field · keep, and let the diagnostic teach.
+**Decides it:** ADR-0020's own terms — UFCS was taken because "if two constructs are secretly
+one, ship one"; a field call and a UFCS call are not secretly one. Prior art says the same
+harder: C++ spent years across four candidate-set rules and four resolution strategies, the
+leading proposal polled 24 for / 24 against / 21 abstaining, and the reason recorded was
+fragility of lookup — which is what "prefer the field" would import.
+
+**The third option's half is taken.** The diagnostic names the field, shows its type at this
+call, and carries a machine-applicable edit to `(h.f)(3)` — which already compiled and which
+nothing pointed at. What is left is whether the rule itself changes.
 
 **C2. Imports have no renaming and no glob — *structural*.** [09](09-modules.md): "no glob
 imports, no renaming in v0.1." `import` binds the last path segment, so two dependencies whose
@@ -422,6 +460,56 @@ code? Machine-applicable fixes, `wzi fix`, a tree transform and the merge driver
 have never been composed into a migration. Deciding the shape before the first one is cheaper
 than during it.
 
+## Part F — Opened by the prior-art pass
+
+Four entries the slate did not have, found by reading what other languages decided rather
+than by tripping over them in a program. Each is syntax, each is cheap now and expensive
+later, and none was written down anywhere.
+
+**F1. A trailing `.` does not continue a line — *evidence-bearing*.** Rule 3 continues a line
+when the next one *starts* with `.`; nothing continues a line that *ends* with one. Ruby
+accepts both and has argued the trade for a decade: leading dots give better diffs and let you
+comment out the last link, trailing dots can be pasted into a REPL and tell a forward reader
+the line continues.
+
+The cost is not hypothetical here. A session commits each entry as it is given, so a chain
+typed or pasted across lines cannot be read — `wzi repl` says so out loud since `82e7a2d`,
+because until then it silently rewrote a statement that had already run. **Options:** keep ·
+accept a trailing `.` as a continuation too. **Decides it:** whether "one canonical style"
+means one *accepted* spelling or one *written* spelling. Wizzy already has the machine for
+the second — accepting both and formatting to the leading-dot form costs one entry in a table
+the parser consults and changes nothing `wzi fmt` writes.
+
+**F2. Boolean operators are punctuation, and everything else that is control flow is a
+word — *structural*.** `&&`, `||` and `!` against `for`, `match`, `try`, `scope`, `spawn`.
+Zig's argument for `and`/`or` is not aesthetic: boolean operators short-circuit, so they *are*
+control flow, and writing them as ordinary binary operators teaches the wrong mental model of
+when the right side runs. Python and Ruby agree; Rust, Go, Swift and C inherit the punctuation
+rather than argue for it. It also frees `&` and `|` for the bitwise operators Wizzy does not
+have yet, which is the second half of Zig's reason. **Decides it:** whether short-circuiting is
+control flow in Wizzy's own vocabulary. It is everywhere else in the language.
+
+**F3. No diagnostic can be silenced, and no syntax could carry a suppression — *structural*.**
+There are no attributes, annotations or pragmas. Every other language with warnings has a way
+to say "I meant it": `#[allow]`, `@SuppressWarnings`, a comment directive — and a 2023 study of
+suppression finds heavy use, attributed partly to warnings that fail to explain themselves.
+
+Wizzy's position is defensible and unstated: it has two warnings, the set is closed because
+there are no user-defined lints, and each has an escape hatch *in the language* rather than a
+directive about the compiler — `_` for an unused binding, `let _ =` for a discarded value. If
+that is the rule, it has a consequence worth writing down: **a future diagnostic that cannot
+be answered in the language cannot be a warning.** N1 is the first test and fails it — there
+is no way to write "this name is deliberately not `snake_case`".
+
+**F4. The punctuation budget is unaccounted for — *structural*.** W1 accounts for all seventeen
+reserved words under three headings. No document accounts for a single reserved *character*,
+and a character is a name taken from users in exactly the same way. `@`, `#`, `$`, `~`, `^`,
+`\` and the backtick are all refused with one generic sentence — `` `@` is not part of Wizzy's
+syntax `` — which reserves nothing and teaches nothing. Everything scheduled after v0.3 wants
+some of them: tagged strings, attributes if F3 ever needs them, bitwise operators, the
+component boundary. Apply W1's three-way split — claimed, permanently shut, unexamined — and
+give each shut character the error it can give, the way `::` now has one.
+
 ## Exit gate
 
 1. A1 and A2 are merged; `cargo test` fails on an unformattable fixture or an unparseable spec
@@ -429,8 +517,8 @@ than during it.
 2. A3 has a second-model run recorded in `generated/runs/`, and its bucket-3 findings are on this
    slate or explicitly dismissed.
 3. Part B is reconciled — no chapter contradicts an accepted ADR or the compiler.
-4. Every entry in Parts C, D and E is an accepted ADR, including the ones decided "keep", which is
-   a decision and gets a record.
+4. Every entry in Parts C, D, E and F is an accepted ADR, including the ones decided "keep",
+   which is a decision and gets a record.
 5. The affected chapters are rewritten, the corpus and fixtures are canonical under `wzi fmt` at
    the frozen syntax, and **this file is deleted**.
 6. [ROADMAP.md](../../ROADMAP.md)'s v0.4 gate names syntax stability (P3).
