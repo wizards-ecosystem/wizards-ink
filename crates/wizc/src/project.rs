@@ -135,11 +135,7 @@ pub fn load_program(entry: &Path) -> Result<Vec<ModuleData>, LoadError> {
             if loaded.contains(&import) {
                 continue;
             }
-            let Some(path) = search_dirs
-                .iter()
-                .map(|d| d.join(format!("{import}.wzi")))
-                .find(|p| p.is_file())
-            else {
+            let Some(path) = search_dirs.iter().find_map(|dir| find_module(dir, &import)) else {
                 continue;
             };
             let source =
@@ -149,6 +145,25 @@ pub fn load_program(entry: &Path) -> Result<Vec<ModuleData>, LoadError> {
         }
     }
     Ok(with_prelude(modules))
+}
+
+/// `dir/import.wzi`, matching the name exactly.
+///
+/// Asking the filesystem whether the path exists asks the *filesystem's* idea
+/// of a name: NTFS says yes to `A.wzi` for `a.wzi`, so `import A` found `a.wzi`
+/// and registered it under `A` — while loading the same tree as a project named
+/// it `a` from the file, and the two never agreed. Worse, it let a program
+/// compile here and fail on Linux. Reading the directory and comparing stems
+/// asks Wizzy's idea of a name, which is the same everywhere.
+fn find_module(dir: &Path, import: &str) -> Option<PathBuf> {
+    std::fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .map(|entry| entry.path())
+        .find(|path| {
+            path.extension().is_some_and(|e| e == "wzi")
+                && path.file_stem().is_some_and(|stem| stem == import)
+        })
 }
 
 /// Loads a whole project directory: every `.wzi` under `src/` and `tests/`.
@@ -167,13 +182,26 @@ pub fn load_project(root: &Path) -> Result<(Vec<ModuleData>, usize), LoadError> 
             .collect();
         paths.sort();
         for path in paths {
+            let name = module_name(&path);
+            // Two files of the same name are one module name, and an `import`
+            // of it can only mean one of them. Both used to load and the later
+            // one won, so a program in `src/` silently ran the copy in
+            // `tests/`.
+            if let Some(first) = modules.iter().find(|m: &&ModuleData| m.name == name) {
+                return Err(LoadError {
+                    code: "duplicate-module",
+                    path: path.display().to_string(),
+                    message: format!(
+                        "two files are both module `{name}`: {} and {} — an `import {name}` \
+                         cannot say which",
+                        first.path,
+                        path.display()
+                    ),
+                });
+            }
             let source =
                 std::fs::read_to_string(&path).map_err(|e| LoadError::unreadable(&path, e))?;
-            modules.push(analyze_source(
-                &module_name(&path),
-                &path.display().to_string(),
-                source,
-            ));
+            modules.push(analyze_source(&name, &path.display().to_string(), source));
         }
     }
     if modules.is_empty() {

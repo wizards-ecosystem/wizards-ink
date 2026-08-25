@@ -221,6 +221,47 @@ fn a_closure_is_an_access_to_what_it_captures() {
     );
 }
 
+/// core.md §4: the walk that finds what a call reads must be total over the
+/// term syntax — a form it does not visit is a form that can read storage
+/// while the call holds it.
+///
+/// A path stopped at the place it named and never looked at the subscripts it
+/// walked through, so `ys[xs.len() - 3].a` read `xs` in silence while the
+/// identical `ys[0].a + xs.len()` was refused.
+#[test]
+fn a_subscript_inside_a_path_is_an_access_too() {
+    let take = "struct S {
+    a: Int
+}
+fn take(xs: inout List<Int>, v: Int) {
+    xs.push(v)
+}
+";
+    for read in ["ys[xs.len() - 3].a", "ys[0].a + xs.len()", "ys[xs.len()].a"] {
+        assert_code(
+            &format!(
+                "{take}fn g() {{
+    var xs = [1, 2, 3]
+    let ys = [S(a: 7)]
+    take(&xs, {read})
+}}
+"
+            ),
+            "exclusivity",
+        );
+    }
+    // A subscript that reads something else is still fine.
+    assert_clean(&format!(
+        "{take}fn g() {{
+    var xs = [1, 2, 3]
+    let ys = [S(a: 7)]
+    let i = 0
+    take(&xs, ys[i].a)
+}}
+"
+    ));
+}
+
 #[test]
 fn exclusivity_is_about_storage_not_about_names() {
     // "No other access to *overlapping storage*" (spec 02). A disjoint field

@@ -4172,11 +4172,34 @@ fn near(candidate: &str, written: &str) -> Option<usize> {
 /// here: adding an `ExprKind` must not compile until it has been considered.
 /// A match guard, an `assert` message and the body of a `spawn` or `scope`
 /// were each missing, and each let a `List<Int>` end up holding `()`.
+/// What a path reads on its way to the place it names.
+///
+/// `ys[xs.len() - 3].a` names a place under `ys`, and reads `xs` to find it.
+/// [access_path] reports the place; the subscripts it walked through are
+/// separate accesses, and reporting the place alone left them out — so
+/// `take(&xs, ys[xs.len() - 3].a)` was accepted while the identical
+/// `take(&xs, ys[0].a + xs.len())` was refused. core.md §4 requires this walk
+/// to be total over the term syntax: a form it does not visit is a form that
+/// can read storage while a call holds it.
+fn collect_in_path(ast: &ast::Module, expr: ExprId, f: &mut impl FnMut(&str, &[Seg])) {
+    match &ast.expr(expr).kind {
+        ExprKind::Field { base, .. } => collect_in_path(ast, *base, f),
+        ExprKind::Index { base, index } => {
+            collect_in_path(ast, *base, f);
+            collect_accesses(ast, *index, f);
+        }
+        _ => {}
+    }
+}
+
 fn collect_accesses(ast: &ast::Module, expr: ExprId, f: &mut impl FnMut(&str, &[Seg])) {
     match &ast.expr(expr).kind {
         ExprKind::Name(name) => f(name, &[]),
         ExprKind::Field { base, .. } => match access_path(ast, expr) {
-            Some((root, segs)) => f(&root, &segs),
+            Some((root, segs)) => {
+                f(&root, &segs);
+                collect_in_path(ast, expr, f);
+            }
             None => collect_accesses(ast, *base, f),
         },
         ExprKind::MethodCall { base, args, .. } => {
@@ -4191,13 +4214,16 @@ fn collect_accesses(ast: &ast::Module, expr: ExprId, f: &mut impl FnMut(&str, &[
                 collect_accesses(ast, arg.value, f);
             }
         }
-        ExprKind::Index { base, index } => {
-            match access_path(ast, expr) {
-                Some((root, segs)) => f(&root, &segs),
-                None => collect_accesses(ast, *base, f),
+        ExprKind::Index { base, index } => match access_path(ast, expr) {
+            Some((root, segs)) => {
+                f(&root, &segs);
+                collect_in_path(ast, expr, f);
             }
-            collect_accesses(ast, *index, f);
-        }
+            None => {
+                collect_accesses(ast, *base, f);
+                collect_accesses(ast, *index, f);
+            }
+        },
         ExprKind::Range { start, end, .. } => {
             collect_accesses(ast, *start, f);
             collect_accesses(ast, *end, f);

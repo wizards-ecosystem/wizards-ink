@@ -84,3 +84,75 @@ fn a_single_file_program_is_assembled_the_same_way() {
     assert!(!checked.has_errors());
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// A module is named by what the file is called, not by what the filesystem
+/// will answer to.
+///
+/// `load_program` asked whether `A.wzi` existed and NTFS said yes for `a.wzi`,
+/// then registered the module under the *import's* spelling — while
+/// `load_project` named it from the file. The same tree gave opposite answers
+/// depending on which way it was loaded, and a program that "worked" here could
+/// not build on Linux.
+#[test]
+fn an_import_matches_the_file_name_exactly() {
+    let root = std::env::temp_dir().join("wizzy-project-case");
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("src")).expect("temp");
+    std::fs::write(
+        root.join("src/main.wzi"),
+        "import A\n\nfn main() uses io {\n    print(A.hi())\n}\n",
+    )
+    .expect("write");
+    std::fs::write(
+        root.join("src/a.wzi"),
+        "pub fn hi() -> String {\n    \"hi\"\n}\n",
+    )
+    .expect("write");
+
+    // Neither way finds it, which is the point: they agree.
+    let program = project::load_program(&root.join("src/main.wzi")).expect("loads");
+    assert!(
+        !program.iter().any(|m| m.name == "A"),
+        "a case-insensitive filesystem answered for `A`"
+    );
+    let (project, entry) = project::load_project(&root).expect("loads");
+    assert!(!project.iter().any(|m| m.name == "A"));
+    let _ = entry;
+
+    // Spelled the way the file is, both find it.
+    std::fs::write(
+        root.join("src/main.wzi"),
+        "import a\n\nfn main() uses io {\n    print(a.hi())\n}\n",
+    )
+    .expect("write");
+    let program = project::load_program(&root.join("src/main.wzi")).expect("loads");
+    assert!(
+        program.iter().any(|m| m.name == "a"),
+        "exact name not found"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Two files of the same name are one module name, and an `import` of it can
+/// only mean one of them. Both used to load, the later one won, and a program
+/// in `src/` silently ran the copy in `tests/`.
+#[test]
+fn two_files_cannot_be_the_same_module() {
+    let root = std::env::temp_dir().join("wizzy-project-dup");
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("src")).expect("temp");
+    std::fs::create_dir_all(root.join("tests")).expect("temp");
+    for dir in ["src", "tests"] {
+        std::fs::write(
+            root.join(dir).join("foo.wzi"),
+            format!("pub fn hi() -> String {{\n    \"from {dir}\"\n}}\n"),
+        )
+        .expect("write");
+    }
+    let Err(error) = project::load_project(&root) else {
+        panic!("two modules named `foo` were both loaded");
+    };
+    assert_eq!(error.code, "duplicate-module");
+    assert!(error.message.contains("foo"), "{}", error.message);
+    let _ = std::fs::remove_dir_all(&root);
+}
