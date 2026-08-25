@@ -83,3 +83,17 @@ assert total == 100, "percentages must sum to 100, got {total}"
 - `assert cond` / `assert cond, message` — builtin statement, panics when `cond` is
   false. Usable **anywhere**, not just tests; it is always evaluated (no release-mode
   stripping in v0.1 — predictability first).
+
+A failed `assert` with no message of its own, on a **comparison**, says what the two
+sides were: `assert total == 100` on a total of 97 panics with
+
+```text
+assertion failed: 97 == 100
+```
+
+The caret already says which `assert` failed, so the values are the part a reader does
+not otherwise have — and it is the most-read message in a test suite. Both sides are
+evaluated exactly once, left then right, which is what comparing them did anyway, and
+each is rendered the way interpolation renders it, so a value looks the same wherever it
+is shown. A condition that is not a comparison has no two sides to name and panics with
+`assertion failed`; a written message replaces all of this and is used as given.

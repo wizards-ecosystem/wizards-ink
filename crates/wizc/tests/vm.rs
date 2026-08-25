@@ -884,3 +884,73 @@ fn main() uses io {
     );
     assert_eq!(vm, walked, "the backends disagree");
 }
+
+/// A failed `assert` on a comparison says what the two sides were.
+///
+/// "assertion failed" alone is the least useful sentence a test suite can
+/// print: the caret already says which assert, and the values are the part
+/// nobody has. Both sides are evaluated once, left then right — which is what
+/// comparing them did anyway — and rendered the way interpolation renders
+/// them, so there is one notion of what a value looks like.
+///
+/// The two backends build the text by different routes, the tree-walker by
+/// formatting and the VM by concatenating a register window, so this is on
+/// both.
+#[test]
+fn a_failed_comparison_shows_both_sides() {
+    for (source, expected) in [
+        ("assert 1 + 2 == 4", "assertion failed: 3 == 4"),
+        ("assert \"abc\" == \"abd\"", "assertion failed: abc == abd"),
+        (
+            "assert [1, 2] == [1, 3]",
+            "assertion failed: [1, 2] == [1, 3]",
+        ),
+        ("assert 5 < 3", "assertion failed: 5 < 3"),
+        ("assert 2.5 >= 9.0", "assertion failed: 2.5 >= 9.0"),
+        ("assert 1 != 1", "assertion failed: 1 != 1"),
+        // Not a comparison: there are no two sides, and `false` is what it is.
+        ("assert false", "assertion failed"),
+        ("assert 1 == 2, \"one is not two\"", "one is not two"),
+    ] {
+        let program = format!("fn main() {{\n    {source}\n}}\n");
+        let (walked, vm) = both(
+            vec![("main".to_string(), program.clone())],
+            vec!["main.wzi".to_string()],
+        );
+        assert!(
+            walked.1.starts_with(&format!("panic: {expected}")),
+            "{source}: got {:?}",
+            walked.1
+        );
+        assert_eq!(vm, walked, "the backends disagree on `{source}`");
+    }
+}
+
+/// Each side is evaluated exactly once, in source order.
+///
+/// Keeping the operands to show them must not evaluate them twice: a call with
+/// an effect on either side would happen twice, and a `var` read after one
+/// would see it.
+#[test]
+fn showing_both_sides_evaluates_neither_twice() {
+    let source = "\
+fn bump(n: inout Int) -> Int {
+    n += 1
+    n
+}
+fn main() {
+    var left = 0
+    var right = 10
+    assert bump(&left) == bump(&right)
+}
+";
+    let (walked, vm) = both(
+        vec![("main".to_string(), source.to_string())],
+        vec!["main.wzi".to_string()],
+    );
+    assert!(
+        walked.1.starts_with("panic: assertion failed: 1 == 11"),
+        "{walked:?}"
+    );
+    assert_eq!(vm, walked, "the backends disagree");
+}

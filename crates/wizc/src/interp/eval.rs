@@ -1176,16 +1176,46 @@ impl<'a> Interp<'a> {
                 Err(Box::new(Signal::Return(v)))
             }
             ast::StmtKind::Assert { cond, message } => {
-                let c = self.eval_expr(frame, *cond)?;
+                // A comparison with no message of its own keeps its two sides,
+                // so a failure can say what they were. "assertion failed" is
+                // the least useful sentence in a test suite: the caret already
+                // says which assert, and the values are the part nobody has.
+                //
+                // Both sides are evaluated exactly once, left then right, which
+                // is what comparing them did anyway.
+                let compared = match &self.ast(module).expr(*cond).kind {
+                    ast::ExprKind::Binary { op, lhs, rhs }
+                        if message.is_none() && op.is_comparison() =>
+                    {
+                        Some((*op, *lhs, *rhs))
+                    }
+                    _ => None,
+                };
+                let (held, c) = match compared {
+                    Some((op, lhs, rhs)) => {
+                        let a = self.eval_expr(frame, lhs)?;
+                        let b = self.eval_expr(frame, rhs)?;
+                        let outcome =
+                            self.apply_binop(op, a.clone(), b.clone(), module, stmt.span)?;
+                        (Some((op, a, b)), outcome)
+                    }
+                    None => (None, self.eval_expr(frame, *cond)?),
+                };
                 if matches!(c, Value::Bool(true)) {
                     return Ok(());
                 }
-                let text = match message {
-                    Some(m) => match self.eval_expr(frame, *m)? {
+                let text = match (message, held) {
+                    (Some(m), _) => match self.eval_expr(frame, *m)? {
                         Value::Str(s) => s.to_string(),
                         _ => unreachable!("assert message type survived checking"),
                     },
-                    None => "assertion failed".to_string(),
+                    (None, Some((op, a, b))) => format!(
+                        "assertion failed: {} {} {}",
+                        render_display(&a, self.world()),
+                        op.spelling(),
+                        render_display(&b, self.world())
+                    ),
+                    (None, None) => "assertion failed".to_string(),
                 };
                 Err(self.panic_at(module, stmt.span, text))
             }

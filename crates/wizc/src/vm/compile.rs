@@ -1262,13 +1262,56 @@ impl<'a> Compiler<'a> {
                 self.emit(Op::Return(reg), span);
             }
             ast::StmtKind::Assert { cond, message } => {
+                // A comparison with no message of its own keeps its two sides,
+                // so a failure can say what they were — the reference
+                // interpreter does the same, and the two texts are gated
+                // against each other.
+                let compared = match &self.ast(self.module()).expr(*cond).kind {
+                    ExprKind::Binary { op, lhs, rhs }
+                        if message.is_none() && op.is_comparison() =>
+                    {
+                        Some((*op, *lhs, *rhs))
+                    }
+                    _ => Option::None,
+                };
+                let (cond_reg, sides) = match compared {
+                    Some((op, lhs, rhs)) => {
+                        // The four pieces of the message sit in consecutive
+                        // registers because `Concat` reads a window, so the
+                        // operands are compiled straight into their places
+                        // rather than compared and then copied.
+                        let start = self.temps(4);
+                        let lead = self.program.intern_string("assertion failed: ");
+                        self.emit(Op::Str(start, lead), span);
+                        self.expr(lhs, start + 1);
+                        let middle = self.program.intern_string(&format!(" {} ", op.spelling()));
+                        self.emit(Op::Str(start + 2, middle), span);
+                        self.expr(rhs, start + 3);
+                        let reg = self.temp();
+                        let compare = match op {
+                            BinOp::Eq => Op::Eq(reg, start + 1, start + 3),
+                            BinOp::Ne => Op::Ne(reg, start + 1, start + 3),
+                            BinOp::Lt => Op::Lt(reg, start + 1, start + 3),
+                            BinOp::Le => Op::Le(reg, start + 1, start + 3),
+                            BinOp::Gt => Op::Gt(reg, start + 1, start + 3),
+                            _ => Op::Ge(reg, start + 1, start + 3),
+                        };
+                        self.emit(compare, span);
+                        (reg, Some(start))
+                    }
+                    Option::None => (self.expr_temp(*cond), Option::None),
+                };
+                let pass = self.emit(Op::JumpIfTrue(cond_reg, 0), span);
                 // The message is only built when the assertion fails, so its
                 // effects and its traps belong to the failing path alone.
-                let cond_reg = self.expr_temp(*cond);
-                let pass = self.emit(Op::JumpIfTrue(cond_reg, 0), span);
-                let message_reg = match message {
-                    Some(message) => self.expr_temp(*message),
-                    Option::None => {
+                let message_reg = match (message, sides) {
+                    (Some(message), _) => self.expr_temp(*message),
+                    (Option::None, Some(start)) => {
+                        let reg = self.temp();
+                        self.emit(Op::Concat(reg, start, 4), span);
+                        reg
+                    }
+                    (Option::None, Option::None) => {
                         let pool = self.program.intern_string("assertion failed");
                         let reg = self.temp();
                         self.emit(Op::Str(reg, pool), span);
