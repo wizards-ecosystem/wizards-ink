@@ -357,12 +357,26 @@ fn check_all(modules: &[(String, &ast::Module)], entry: usize) -> Checked {
 }
 
 fn validate_main(world: &World, entry: ModuleId, tables: &mut ModuleTables) {
-    let Some(id) = world
+    let set = world
         .module(entry)
         .values
         .get("main")
-        .and_then(|d| d.sole_fn())
-    else {
+        .map(|def| def.fns().to_vec())
+        .unwrap_or_default();
+    // A name carries several functions, told apart by their first argument
+    // ([ADR-0037](../../../docs/decisions/0037-surface-forks.md) §2). `main`
+    // takes no arguments, so there is nothing to tell two of them apart by —
+    // and it is the entry point, of which there is one.
+    if set.len() > 1 {
+        let info = world.fn_info(set[1]);
+        tables.diagnostics.push(Diagnostic::error(
+            "main-signature",
+            info.span,
+            "`main` is the entry point, so a program has exactly one",
+        ));
+        return;
+    }
+    let Some(id) = set.first().copied() else {
         return;
     };
     let info = world.fn_info(id);

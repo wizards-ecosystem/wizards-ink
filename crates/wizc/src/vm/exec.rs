@@ -151,6 +151,7 @@ impl<'a> Vm<'a> {
         program: &'a Program,
         checked: &'a Checked,
         args: Vec<String>,
+        seed: u64,
         out: &'a mut dyn Write,
     ) -> Self {
         Vm {
@@ -162,7 +163,7 @@ impl<'a> Vm<'a> {
             stack: Vec::new(),
             frames: Vec::new(),
             regs: Vec::new(),
-            rng: crate::interp::eval::seed_rng(),
+            rng: seed,
             tasks: vec![Some(Task {
                 state: TaskState::Running,
                 scope: None,
@@ -2104,7 +2105,13 @@ mod tests {
             Some(def) if def.sole_fn().is_some() => def.sole_fn().expect("checked"),
             _ => unreachable!("a main"),
         };
-        let mut vm = Vm::new(&program, &checked, Vec::new(), &mut out);
+        let mut vm = Vm::new(
+            &program,
+            &checked,
+            Vec::new(),
+            crate::interp::eval::TEST_SEED,
+            &mut out,
+        );
         assert!(vm.call_named_fn(main).is_ok(), "the program panicked");
         (vm.tasks.len(), vm.scopes.len())
     }

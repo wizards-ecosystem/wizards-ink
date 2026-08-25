@@ -20,10 +20,15 @@ pub use compile::compile;
 pub use exec::Vm;
 
 /// Runs `fn main()` on the VM. `Err` is a rendered panic report.
+///
+/// `seed` fixes every draw `std.random` makes; scheduling is deterministic
+/// already, so a seeded program is reproducible from it
+/// ([ADR-0030](../../../docs/decisions/0030-deterministic-simulation.md)).
 pub fn run_main(
     checked: &Checked,
     units: &[ModuleUnit],
     args: Vec<String>,
+    seed: u64,
     out: &mut dyn Write,
 ) -> Result<(), String> {
     let entry = checked.entry;
@@ -34,7 +39,7 @@ pub fn run_main(
         ));
     };
     let program = compile(checked, units);
-    let mut vm = Vm::new(&program, checked, args, out);
+    let mut vm = Vm::new(&program, checked, args, seed, out);
     match vm.call_named_fn(main) {
         Ok(_) => Ok(()),
         Err(panic) => Err(render_panic(&panic, units)),
@@ -42,7 +47,12 @@ pub fn run_main(
 }
 
 /// Runs every `test` block on the VM.
-pub fn run_tests(checked: &Checked, units: &[ModuleUnit], out: &mut dyn Write) -> TestOutcome {
+pub fn run_tests(
+    checked: &Checked,
+    units: &[ModuleUnit],
+    seed: u64,
+    out: &mut dyn Write,
+) -> TestOutcome {
     let program = compile(checked, units);
     let mut outcome = TestOutcome {
         passed: Vec::new(),
@@ -50,7 +60,7 @@ pub fn run_tests(checked: &Checked, units: &[ModuleUnit], out: &mut dyn Write) -
     };
     for index in 0..checked.world.tests.len() {
         let name = checked.world.tests[index].name.clone();
-        let mut vm = Vm::new(&program, checked, Vec::new(), out);
+        let mut vm = Vm::new(&program, checked, Vec::new(), seed, out);
         match vm.call_test(index) {
             Ok(()) => outcome.passed.push(name),
             Err(panic) => outcome.failed.push((name, render_panic(&panic, units))),

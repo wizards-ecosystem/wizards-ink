@@ -56,8 +56,14 @@ fn run(source: &str) -> String {
                     })
                     .collect();
                 let mut out = Vec::new();
-                wizc::interp::run_main(&checked, &units, vec!["main".into()], &mut out)
-                    .expect("runs");
+                wizc::interp::run_main(
+                    &checked,
+                    &units,
+                    vec!["main".into()],
+                    wizc::interp::eval::TEST_SEED,
+                    &mut out,
+                )
+                .expect("runs");
                 String::from_utf8(out).expect("utf-8")
             }
         })

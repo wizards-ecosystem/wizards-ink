@@ -61,14 +61,21 @@ fn output(body: &str) -> String {
     );
     let units = units(&modules);
     let mut walked = Vec::new();
-    let walk_panic = interp::run_main(&checked, &units, vec!["main.wzi".to_string()], &mut walked)
-        .err()
-        .unwrap_or_default();
+    let walk_panic = interp::run_main(
+        &checked,
+        &units,
+        vec!["main.wzi".to_string()],
+        wizc::interp::eval::TEST_SEED,
+        &mut walked,
+    )
+    .err()
+    .unwrap_or_default();
     let mut compiled = Vec::new();
     let vm_panic = vm::run_main(
         &checked,
         &units,
         vec!["main.wzi".to_string()],
+        wizc::interp::eval::TEST_SEED,
         &mut compiled,
     )
     .err()

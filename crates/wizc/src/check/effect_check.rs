@@ -263,25 +263,29 @@ fn verify_clauses(world: &World, analysis: &EffectAnalysis, tables: &mut [Module
             )
         };
 
+        // A `pub` clause is a promise about what this function may *ever* do,
+        // not a measurement of what it does today. Widening one is a major
+        // version ([ADR-0034](../../../docs/decisions/0034-effect-versioning.md)),
+        // so reserving headroom is a thing an author does deliberately — and
+        // reporting it at all would be reporting the deliberate act. A private
+        // clause has no compatibility to protect, so an unused effect there is
+        // simply wrong.
+        //
+        // The headroom stays visible: `wzi effects` shows declared beside
+        // inferred, which is where a reader looks for it.
+        if code == "dead-effect" && info.is_pub {
+            continue;
+        }
         let help = if wanted.is_empty() {
             "drop the clause — a bare signature is a proof of purity".to_string()
         } else {
             format!("write `{wanted}` — `wzi fix` does this for you")
         };
-        let mut diagnostic = Diagnostic::error(code, span, message).with_fixit(
+        let diagnostic = Diagnostic::error(code, span, message).with_fixit(
             help,
             vec![edit],
             Applicability::MachineApplicable,
         );
-        // A `pub` clause is a promise about what this function may *ever* do,
-        // not a measurement of what it does today — widening one is a major
-        // version, so an author has to be able to reserve headroom
-        // ([ADR-0034](../../../docs/decisions/0034-effect-versioning.md)).
-        // Private functions have no compatibility to protect, so an unused
-        // clause there is simply wrong.
-        if code == "dead-effect" && info.is_pub {
-            diagnostic.severity = crate::diagnostics::Severity::Warning;
-        }
         tables_mut(tables, info.module).diagnostics.push(diagnostic);
     }
 }

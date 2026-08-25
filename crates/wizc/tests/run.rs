@@ -47,7 +47,13 @@ fn run_on_vm(sources: Vec<(String, String)>, args: Vec<String>) -> (Result<(), S
         let checked = project::check_modules(&modules, 0);
         let units = units(&modules);
         let mut out = Vec::new();
-        let result = vm::run_main(&checked, &units, args, &mut out);
+        let result = vm::run_main(
+            &checked,
+            &units,
+            args,
+            wizc::interp::eval::TEST_SEED,
+            &mut out,
+        );
         (result, String::from_utf8(out).expect("utf-8 output"))
     })
 }
@@ -69,7 +75,13 @@ fn run_modules(sources: Vec<(String, String)>, args: Vec<String>) -> (Result<(),
         }
         let units = units(&modules);
         let mut out = Vec::new();
-        let result = interp::run_main(&checked, &units, args, &mut out);
+        let result = interp::run_main(
+            &checked,
+            &units,
+            args,
+            wizc::interp::eval::TEST_SEED,
+            &mut out,
+        );
         (result, String::from_utf8(out).expect("utf-8 output"))
     })
 }
@@ -164,14 +176,16 @@ fn corpus_test_blocks(version: &str) -> usize {
             let checked = project::check_modules(&modules, 0);
             let units = units(&modules);
             let mut out = Vec::new();
-            let walked = interp::run_tests(&checked, &units, &mut out);
+            let walked =
+                interp::run_tests(&checked, &units, wizc::interp::eval::TEST_SEED, &mut out);
             if walked
                 .failed
                 .iter()
                 .any(|(_, report)| report.contains(interp::VM_ONLY))
             {
                 let mut out = Vec::new();
-                let compiled = vm::run_tests(&checked, &units, &mut out);
+                let compiled =
+                    vm::run_tests(&checked, &units, wizc::interp::eval::TEST_SEED, &mut out);
                 return (compiled.passed.len(), compiled.failed);
             }
             (walked.passed.len(), walked.failed)

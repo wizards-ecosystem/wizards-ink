@@ -1213,14 +1213,23 @@ impl World {
                                 "`{}` already takes a first parameter this one could also match",
                                 b.name
                             ),
-                            if x.ty == y.ty {
-                                format!("this one takes {} too", display(&x.ty, self))
-                            } else {
-                                format!(
-                                    "this one takes {}, which {} also matches",
-                                    display(&x.ty, self),
-                                    display(&y.ty, self)
-                                )
+                            {
+                                let shown = |ty: &Ty, names: &[String]| {
+                                    display(
+                                        ty,
+                                        &crate::check::types::WithParams {
+                                            names: self,
+                                            params: names,
+                                        },
+                                    )
+                                };
+                                let mine = shown(&x.ty, &a.generic_names);
+                                let theirs = shown(&y.ty, &b.generic_names);
+                                if mine == theirs {
+                                    format!("this one takes {mine} too")
+                                } else {
+                                    format!("this one takes {mine}, which {theirs} also matches")
+                                }
                             },
                         ),
                         _ => (
@@ -1447,6 +1456,7 @@ impl World {
         &self,
         key: &Ty,
         bounds: &[BTreeSet<Trait>],
+        names: &[String],
         span: Span,
         diagnostics: &mut Vec<Diagnostic>,
     ) {
@@ -1454,8 +1464,14 @@ impl World {
             return;
         }
         let culprit = traits::blame(self, key, Trait::Hash, bounds).unwrap_or_else(|| key.clone());
-        let shown = display(key, self);
-        let blamed = display(&culprit, self);
+        // A type parameter is an index in the IR and a name in the source; the
+        // author has to be able to recognise the one being complained about.
+        let named = crate::check::types::WithParams {
+            names: self,
+            params: names,
+        };
+        let shown = display(key, &named);
+        let blamed = display(&culprit, &named);
         let detail = if matches!(culprit, Ty::Param(_)) {
             format!("`{blamed}` needs a `Hash` bound")
         } else if matches!(culprit, Ty::Float) {
@@ -1629,7 +1645,7 @@ impl World {
                         }
                         let mut it = args.into_iter();
                         let key = it.next().unwrap();
-                        self.require_hashable_key(&key, bounds, span, diagnostics);
+                        self.require_hashable_key(&key, bounds, generics, span, diagnostics);
                         return Ty::Map(Box::new(key), Box::new(it.next().unwrap()));
                     }
                     "Option" => {
@@ -1792,29 +1808,94 @@ fn is_std_builtin(kind: Builtin) -> bool {
 /// under implication so `T: Ord` never needs `+ Eq` beside it.
 /// Whether one argument could match both types.
 ///
-/// A type parameter matches anything, so `f(x: Int)` and `f<T>(x: T)` are not
-/// distinguishable. `{error}` matches anything too, so a type that failed to
-/// resolve never produces a second complaint about overlapping.
+/// This is unifiability with each side's type parameters as its own variables:
+/// `(Int, String)` and `(T, T)` do *not* overlap, because no argument is both
+/// — a parameter is one variable, not a wildcard at every position it appears.
+/// The two signatures have separate parameter spaces, so a binding remembers
+/// which side it came from.
 fn overlaps(a: &Ty, b: &Ty) -> bool {
-    match (a, b) {
-        (Ty::Param(_), _) | (_, Ty::Param(_)) => true,
-        (Ty::Error, _) | (_, Ty::Error) => true,
-        (Ty::List(x), Ty::List(y)) | (Ty::Task(x), Ty::Task(y)) | (Ty::Chan(x), Ty::Chan(y)) => {
-            overlaps(x, y)
+    let mut bound: HashMap<(bool, u32), (bool, Ty)> = HashMap::new();
+    unifiable(a, true, b, false, &mut bound, 0)
+}
+
+/// Follows a parameter's bindings to whatever it stands for.
+fn settle(ty: &Ty, side: bool, bound: &HashMap<(bool, u32), (bool, Ty)>) -> (Ty, bool) {
+    let mut here = (ty.clone(), side);
+    let mut steps = 0;
+    while let Ty::Param(index) = here.0 {
+        match bound.get(&(here.1, index)) {
+            Some((from, ty)) => here = (ty.clone(), *from),
+            None => break,
         }
-        (Ty::Map(k1, v1), Ty::Map(k2, v2)) => overlaps(k1, k2) && overlaps(v1, v2),
+        steps += 1;
+        if steps > 64 {
+            break;
+        }
+    }
+    here
+}
+
+fn unifiable(
+    a: &Ty,
+    sa: bool,
+    b: &Ty,
+    sb: bool,
+    bound: &mut HashMap<(bool, u32), (bool, Ty)>,
+    depth: u32,
+) -> bool {
+    // A signature is finite, so this is a guard against a pathological one
+    // rather than a real recursion bound — and it errs toward "they overlap",
+    // which refuses the pair rather than admitting an ambiguous call.
+    if depth > 64 {
+        return true;
+    }
+    let (a, sa) = settle(a, sa, bound);
+    let (b, sb) = settle(b, sb, bound);
+    let next = depth + 1;
+    match (&a, &b) {
+        (Ty::Param(i), Ty::Param(j)) if sa == sb && i == j => true,
+        (Ty::Param(i), _) => {
+            bound.insert((sa, *i), (sb, b.clone()));
+            true
+        }
+        (_, Ty::Param(j)) => {
+            bound.insert((sb, *j), (sa, a.clone()));
+            true
+        }
+        // A type that already produced a diagnostic must not produce a second.
+        (Ty::Error, _) | (_, Ty::Error) => true,
+        (Ty::List(x), Ty::List(y)) => unifiable(x, sa, y, sb, bound, next),
+        (Ty::Task(x), Ty::Task(y)) => unifiable(x, sa, y, sb, bound, next),
+        (Ty::Chan(x), Ty::Chan(y)) => unifiable(x, sa, y, sb, bound, next),
+        (Ty::Map(k1, v1), Ty::Map(k2, v2)) => {
+            unifiable(k1, sa, k2, sb, bound, next) && unifiable(v1, sa, v2, sb, bound, next)
+        }
         (Ty::Tuple(x), Ty::Tuple(y)) => {
-            x.len() == y.len() && x.iter().zip(y).all(|(a, b)| overlaps(a, b))
+            x.len() == y.len()
+                && x.iter()
+                    .zip(y)
+                    .all(|(x, y)| unifiable(x, sa, y, sb, bound, next))
         }
         (Ty::Fn(p1, r1), Ty::Fn(p2, r2)) => {
             p1.len() == p2.len()
-                && p1.iter().zip(p2).all(|(a, b)| overlaps(a, b))
-                && overlaps(r1, r2)
+                && p1
+                    .iter()
+                    .zip(p2)
+                    .all(|(x, y)| unifiable(x, sa, y, sb, bound, next))
+                && unifiable(r1, sa, r2, sb, bound, next)
         }
         (Ty::Struct(i, x), Ty::Struct(j, y)) => {
-            i == j && x.iter().zip(y).all(|(a, b)| overlaps(a, b))
+            i == j
+                && x.iter()
+                    .zip(y)
+                    .all(|(x, y)| unifiable(x, sa, y, sb, bound, next))
         }
-        (Ty::Enum(i, x), Ty::Enum(j, y)) => i == j && x.iter().zip(y).all(|(a, b)| overlaps(a, b)),
+        (Ty::Enum(i, x), Ty::Enum(j, y)) => {
+            i == j
+                && x.iter()
+                    .zip(y)
+                    .all(|(x, y)| unifiable(x, sa, y, sb, bound, next))
+        }
         _ => a == b,
     }
 }

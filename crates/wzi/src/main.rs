@@ -55,6 +55,9 @@ enum Command {
     Run {
         /// Entry file, or a whole project when omitted
         file: Option<PathBuf>,
+        /// Fix every `std.random` draw, so the run reproduces exactly
+        #[arg(long)]
+        seed: Option<u64>,
         /// Shrink what the program may do: `--allow io --allow fs.read`.
         /// A grant is a namespace, so `--allow fs` covers both halves of it.
         #[arg(long)]
@@ -73,6 +76,9 @@ enum Command {
     },
     /// Run test blocks — of one file, or of the whole project
     Test {
+        /// Fix every `std.random` draw, so the run reproduces exactly
+        #[arg(long)]
+        seed: Option<u64>,
         file: Option<PathBuf>,
         #[arg(long)]
         tree_walk: bool,
@@ -187,17 +193,19 @@ fn main() -> ExitCode {
         }
         Command::Run {
             file,
+            seed,
             allow,
             deny_all,
             tree_walk,
             args,
-        } => run(file.as_deref(), args, tree_walk, &allow, deny_all),
+        } => run(file.as_deref(), args, tree_walk, &allow, deny_all, seed),
         Command::Capabilities { file, json } => capabilities(file.as_deref(), json),
         Command::Test {
             file,
+            seed,
             tree_walk,
             json,
-        } => test(file.as_deref(), tree_walk, json),
+        } => test(file.as_deref(), tree_walk, json, seed),
         Command::New { name } => new_project(&name),
         Command::Fmt { paths, check, json } => fmt(&paths, check, json),
         Command::Fix { file, check, json } => fix(file.as_deref(), check, json),
@@ -717,7 +725,12 @@ fn run(
     tree_walk: bool,
     allow: &[String],
     deny_all: bool,
+    seed: Option<u64>,
 ) -> ExitCode {
+    // Every run has a seed. Picking one is how a failure is reproduced; not
+    // picking one is how a fleet of runs explores
+    // ([ADR-0030](../../../docs/decisions/0030-deterministic-simulation.md)).
+    let seed = seed.unwrap_or_else(wizc::interp::eval::fresh_seed);
     let analyzed = match analyze_at(file) {
         Ok(a) => a,
         Err(message) => {
@@ -746,20 +759,41 @@ fn run(
     let units = units(&analyzed.modules);
     let mut stdout = std::io::stdout();
     let result = if tree_walk {
-        interp::run_main(&analyzed.checked, &units, program_args, &mut stdout)
+        interp::run_main(&analyzed.checked, &units, program_args, seed, &mut stdout)
     } else {
-        wizc::vm::run_main(&analyzed.checked, &units, program_args, &mut stdout)
+        wizc::vm::run_main(&analyzed.checked, &units, program_args, seed, &mut stdout)
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(panic) => {
             eprint!("{panic}");
+            // A failure you cannot reproduce is a failure you cannot fix.
+            if uses_random(&analyzed) {
+                eprintln!("  reproduce with --seed {seed}");
+            }
             ExitCode::from(101)
         }
     }
 }
 
-fn test(file: Option<&Path>, tree_walk: bool, json: bool) -> ExitCode {
+/// Whether anything this program can reach draws from `std.random`.
+///
+/// The seed only matters to a program that uses it, and a line about seeds on
+/// a program that does not is noise.
+fn uses_random(analyzed: &Analyzed) -> bool {
+    let world = &analyzed.checked.world;
+    let Some(random) = world.effects.lookup("random") else {
+        return false;
+    };
+    analyzed.checked.main_fn().is_some_and(|id| {
+        analyzed.checked.effects.fns[id.0 as usize]
+            .ground
+            .contains(random)
+    })
+}
+
+fn test(file: Option<&Path>, tree_walk: bool, json: bool, seed: Option<u64>) -> ExitCode {
+    let seed = seed.unwrap_or_else(wizc::interp::eval::fresh_seed);
     let analyzed = match analyze_at(file) {
         Ok(analyzed) => analyzed,
         Err(message) => {
@@ -778,9 +812,9 @@ fn test(file: Option<&Path>, tree_walk: bool, json: bool) -> ExitCode {
         println!("running {total} test{}", if total == 1 { "" } else { "s" });
     }
     let outcome = if tree_walk {
-        interp::run_tests(&analyzed.checked, &units, &mut stdout)
+        interp::run_tests(&analyzed.checked, &units, seed, &mut stdout)
     } else {
-        wizc::vm::run_tests(&analyzed.checked, &units, &mut stdout)
+        wizc::vm::run_tests(&analyzed.checked, &units, seed, &mut stdout)
     };
     if json {
         let payload: Vec<serde_json::Value> = outcome
@@ -981,6 +1015,9 @@ fn effects(file: Option<&Path>, json: bool) -> ExitCode {
         };
         if !row.forwards.is_empty() {
             shown.push_str(&format!(" + whatever {} does", row.forwards.join(", ")));
+        }
+        if !row.reserved.is_empty() {
+            shown.push_str(&format!(" (reserves {})", row.reserved.join(", ")));
         }
         println!("  {} — {shown}", row.function);
     }

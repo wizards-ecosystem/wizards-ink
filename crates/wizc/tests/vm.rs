@@ -69,16 +69,28 @@ fn run(
 
         let mut walked = Vec::new();
         let walk_panic = if walk {
-            interp::run_main(&checked, &units, args.clone(), &mut walked)
-                .err()
-                .unwrap_or_default()
+            interp::run_main(
+                &checked,
+                &units,
+                args.clone(),
+                wizc::interp::eval::TEST_SEED,
+                &mut walked,
+            )
+            .err()
+            .unwrap_or_default()
         } else {
             String::new()
         };
         let mut compiled = Vec::new();
-        let vm_panic = vm::run_main(&checked, &units, args, &mut compiled)
-            .err()
-            .unwrap_or_default();
+        let vm_panic = vm::run_main(
+            &checked,
+            &units,
+            args,
+            wizc::interp::eval::TEST_SEED,
+            &mut compiled,
+        )
+        .err()
+        .unwrap_or_default();
 
         (
             (String::from_utf8(walked).expect("utf-8"), walk_panic),
@@ -164,9 +176,15 @@ fn every_test_block_agrees() {
                 let checked = project::check_modules(&modules, 0);
                 let units = units(&modules);
                 let mut walk_out = Vec::new();
-                let walked = interp::run_tests(&checked, &units, &mut walk_out);
+                let walked = interp::run_tests(
+                    &checked,
+                    &units,
+                    wizc::interp::eval::TEST_SEED,
+                    &mut walk_out,
+                );
                 let mut vm_out = Vec::new();
-                let compiled = vm::run_tests(&checked, &units, &mut vm_out);
+                let compiled =
+                    vm::run_tests(&checked, &units, wizc::interp::eval::TEST_SEED, &mut vm_out);
                 (
                     (walked.passed, walked.failed, walk_out),
                     (compiled.passed, compiled.failed, vm_out),

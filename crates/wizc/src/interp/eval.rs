@@ -69,6 +69,7 @@ impl<'a> Interp<'a> {
         checked: &'a Checked,
         units: &'a [ModuleUnit<'a>],
         args: Vec<String>,
+        seed: u64,
         out: &'a mut dyn Write,
     ) -> Self {
         Interp {
@@ -77,7 +78,7 @@ impl<'a> Interp<'a> {
             args,
             consts: vec![None; checked.world.consts.len()],
             stack: Vec::new(),
-            rng: seed_rng(),
+            rng: seed,
             out,
         }
     }
@@ -1446,7 +1447,13 @@ pub(crate) fn canonical(f: f64) -> f64 {
 
 /// The `random` effect's state. Seeded from the clock; `wzi test` will pin it
 /// once capability-value mocking lands.
-pub(crate) fn seed_rng() -> u64 {
+/// A seed nobody chose.
+///
+/// Every run has a seed; this is what a run gets when the caller did not pick
+/// one. It is reported when a program fails, because a failure you cannot
+/// reproduce is a failure you cannot fix
+/// ([ADR-0030](../../../docs/decisions/0030-deterministic-simulation.md)).
+pub fn fresh_seed() -> u64 {
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos() as u64)
@@ -1509,3 +1516,10 @@ pub fn hole_message(world: &crate::check::world::World, expected: Option<&Ty>) -
         None => "reached a hole".to_string(),
     }
 }
+
+/// The seed a test runs on.
+///
+/// A test suite that draws differently on every run is a test suite that
+/// cannot be trusted, so tests fix the seed rather than sample one
+/// ([ADR-0030](../../../docs/decisions/0030-deterministic-simulation.md)).
+pub const TEST_SEED: u64 = 0x5EED_0000_0000_0001;

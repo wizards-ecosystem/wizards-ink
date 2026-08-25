@@ -1632,6 +1632,72 @@ impl<'a> Checker<'a> {
         ret
     }
 
+    /// Picks among the functions one module offers under a name.
+    ///
+    /// A qualified call names the module it means, so the candidates are that
+    /// module's and nothing else — not the caller's, not the prelude's, not a
+    /// builtin's.
+    fn check_named_overload(
+        &mut self,
+        expr: ExprId,
+        name: &str,
+        set: &[FnId],
+        args: &[ast::Arg],
+        span: Span,
+    ) -> Ty {
+        let Some(first) = args.first().filter(|arg| arg.label.is_none()) else {
+            self.error(
+                "ambiguous-call",
+                span,
+                format!("`{name}` is several functions here, and they are told apart by their first argument"),
+            );
+            for arg in args {
+                self.infer_arg(arg.value, None);
+            }
+            return Ty::Error;
+        };
+        let first_ty = if first.is_ref {
+            self.check_place(first.value, true)
+        } else {
+            self.infer_arg(first.value, None)
+        };
+        if matches!(first_ty, Ty::Error) {
+            for arg in args.iter().skip(1) {
+                self.infer_arg(arg.value, None);
+            }
+            return Ty::Error;
+        }
+        let mut fits: Vec<FnId> = Vec::new();
+        for id in set {
+            if self.fn_takes_first(*id, &first_ty) {
+                fits.push(*id);
+            }
+        }
+        match fits.as_slice() {
+            [id] => self.check_fn_call(expr, CallTarget::Fn(*id), args, None, span),
+            [] => {
+                let shown = self.show(&first_ty);
+                self.error(
+                    "no-overload",
+                    span,
+                    format!("no `{name}` in that module takes {shown} first"),
+                );
+                for arg in args.iter().skip(1) {
+                    self.infer_arg(arg.value, None);
+                }
+                Ty::Error
+            }
+            _ => {
+                self.error(
+                    "ambiguous-call",
+                    span,
+                    format!("`{name}` matches more than one function in that module"),
+                );
+                Ty::Error
+            }
+        }
+    }
+
     /// Whether a function's first parameter accepts this type.
     fn fn_takes_first(&mut self, id: FnId, first_ty: &Ty) -> bool {
         let info = self.world.fn_info(id);
@@ -1899,8 +1965,8 @@ impl<'a> Checker<'a> {
                                 span,
                             );
                         }
-                        Some(ValueDef::Fns(_)) => {
-                            return self.check_builtin_overload(expr, &name.text, args, None, span);
+                        Some(ValueDef::Fns(set)) => {
+                            return self.check_named_overload(expr, &name.text, &set, args, span);
                         }
                         Some(ValueDef::Builtins(set)) if set.len() == 1 => {
                             return self.check_fn_call(
@@ -3468,8 +3534,13 @@ impl<'a> Checker<'a> {
         for (span, key) in map_keys {
             let resolved = self.u.resolve(&key);
             let mut diagnostics = Vec::new();
-            self.world
-                .require_hashable_key(&resolved, &self.param_bounds, span, &mut diagnostics);
+            self.world.require_hashable_key(
+                &resolved,
+                &self.param_bounds,
+                &self.generic_names,
+                span,
+                &mut diagnostics,
+            );
             self.tables.diagnostics.extend(diagnostics);
         }
 

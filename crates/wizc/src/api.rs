@@ -94,7 +94,16 @@ pub struct FnEffects {
     pub function: String,
     #[serde(rename = "pub")]
     pub is_pub: bool,
+    /// What the compiler proved it does.
     pub effects: Vec<String>,
+    /// What its signature claims, when that is *more* than it does.
+    ///
+    /// A `pub` clause is a promise about what a function may ever do, so
+    /// reserving headroom is deliberate and legal
+    /// ([ADR-0034](../../docs/decisions/0034-effect-versioning.md)). It is
+    /// reported here rather than as a diagnostic, because it is not a mistake
+    /// — but a reader still has to be able to see it.
+    pub reserved: Vec<String>,
     /// Parameters this function forwards its callers' effects through.
     pub forwards: Vec<String>,
 }
@@ -1236,11 +1245,18 @@ impl Session {
             .filter(|(_, info)| !world.is_prelude(info.module))
             .map(|(index, info)| {
                 let found = &self.checked.effects.fns[index];
+                let effects = self.render_effects(&world.effects.canonical(&found.ground));
+                let declared = self.render_effects(&info.declared_effects);
                 FnEffects {
                     module: world.module(info.module).name.clone(),
                     function: info.name.clone(),
                     is_pub: info.is_pub,
-                    effects: self.render_effects(&world.effects.canonical(&found.ground)),
+                    reserved: declared
+                        .iter()
+                        .filter(|effect| !effects.contains(effect))
+                        .cloned()
+                        .collect(),
+                    effects,
                     forwards: found
                         .params
                         .iter()

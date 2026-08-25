@@ -47,9 +47,15 @@ fn run(source: &str) -> (String, String) {
         );
         let units = units(&modules);
         let mut out = Vec::new();
-        let panic = vm::run_main(&checked, &units, vec!["main.wzi".to_string()], &mut out)
-            .err()
-            .unwrap_or_default();
+        let panic = vm::run_main(
+            &checked,
+            &units,
+            vec!["main.wzi".to_string()],
+            wizc::interp::eval::TEST_SEED,
+            &mut out,
+        )
+        .err()
+        .unwrap_or_default();
         (String::from_utf8(out).expect("utf-8"), panic)
     })
 }

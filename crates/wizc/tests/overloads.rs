@@ -17,6 +17,30 @@ fn session(source: &str) -> Session {
     Session::from_modules(modules, 0)
 }
 
+/// Runs a checked session on the VM and returns what it printed.
+fn run(session: &Session) -> String {
+    let units: Vec<wizc::interp::ModuleUnit> = session
+        .modules
+        .iter()
+        .map(|m| wizc::interp::ModuleUnit {
+            name: m.name.clone(),
+            path: m.path.clone(),
+            source: &m.source,
+            ast: &m.lowered.module,
+        })
+        .collect();
+    let mut out = Vec::new();
+    wizc::vm::run_main(
+        &session.checked,
+        &units,
+        vec!["main".to_string()],
+        wizc::interp::eval::TEST_SEED,
+        &mut out,
+    )
+    .expect("no panic");
+    String::from_utf8(out).expect("utf-8")
+}
+
 fn codes(source: &str) -> Vec<&'static str> {
     session(source)
         .diagnostics()
@@ -155,17 +179,30 @@ fn main() uses io {
 #[test]
 fn a_pub_clause_may_reserve_headroom() {
     // A `pub` clause is a promise about what a function may ever do, and
-    // widening one is a major version ([ADR-0034]). A private clause has no
-    // compatibility to protect.
+    // widening one is a major version ([ADR-0034]) — so reserving headroom is
+    // deliberate, and reporting it would be reporting the deliberate act. An
+    // audit found the alternative (a warning) fought two other mechanisms:
+    // `wzi fix` narrowed the clause back, and `--deny-warnings` failed CI.
     use wizc::diagnostics::Severity;
     let public = session(
         "import std.io\n\npub fn sync(url: String) -> String uses io {\n    \"got {url}\"\n}\n",
     );
-    let found = &public.diagnostics()[0].diagnostic;
-    assert_eq!(found.code, "dead-effect");
-    assert_eq!(found.severity, Severity::Warning);
-    assert!(!public.checked.has_errors());
+    assert!(
+        public.diagnostics().is_empty(),
+        "{:?}",
+        public.diagnostics()
+    );
 
+    // It stays visible where a reader looks for it, rather than vanishing.
+    let row = public
+        .effects()
+        .into_iter()
+        .find(|row| row.function == "sync")
+        .expect("sync");
+    assert!(row.effects.is_empty(), "it does nothing");
+    assert_eq!(row.reserved, vec!["io".to_string()], "and reserves io");
+
+    // A private clause has no compatibility to protect, so it is still wrong.
     let private = session("import std.io\n\nfn helper() -> Int uses io {\n    1\n}\n");
     let found = &private.diagnostics()[0].diagnostic;
     assert_eq!(found.code, "dead-effect");
@@ -193,4 +230,145 @@ fn a_reserved_word_says_what_it_is_reserved_for() {
             first.message
         );
     }
+}
+
+/// A program of several modules, entry first.
+fn program(sources: &[(&str, &str)]) -> Session {
+    let modules = sources
+        .iter()
+        .map(|(name, source)| {
+            project::analyze_source(name, &format!("{name}.wzi"), source.to_string())
+        })
+        .collect();
+    Session::from_modules(modules, 0)
+}
+
+#[test]
+fn a_qualified_call_resolves_inside_the_module_it_names() {
+    // An adversarial audit found `m.f(x)` resolving among the *caller's*
+    // candidates once `f` was overloaded — so a private local function, a
+    // builtin, or the prelude could silently answer for the module named.
+    let session = program(&[
+        (
+            "main",
+            "import lib\n\n\
+             fn describe(p: lib.Pixel) -> String {\n    \"MAIN\"\n}\n\n\
+             fn main() uses io {\n    print(\"{lib.describe(lib.Pixel(r: 1))}\")\n    print(\"{lib.describe(lib.Sound(hz: 9))}\")\n}\n",
+        ),
+        (
+            "lib",
+            "pub struct Pixel {\n    r: Int\n}\n\n\
+             pub struct Sound {\n    hz: Int\n}\n\n\
+             pub fn describe(p: Pixel) -> String {\n    \"LIB pixel {p.r}\"\n}\n\n\
+             pub fn describe(s: Sound) -> String {\n    \"LIB sound {s.hz}\"\n}\n",
+        ),
+    ]);
+    let found = session.diagnostics();
+    assert!(found.is_empty(), "{found:?}");
+    assert_eq!(run(&session), "LIB pixel 1\nLIB sound 9\n");
+}
+
+#[test]
+fn a_qualified_call_that_fits_nothing_says_which_module() {
+    let session = program(&[
+        (
+            "main",
+            "import lib\n\nfn main() uses io {\n    print(\"{lib.describe(1)}\")\n}\n",
+        ),
+        (
+            "lib",
+            "pub struct Pixel {\n    r: Int\n}\n\n\
+             pub struct Sound {\n    hz: Int\n}\n\n\
+             pub fn describe(p: Pixel) -> String {\n    \"p\"\n}\n\n\
+             pub fn describe(s: Sound) -> String {\n    \"s\"\n}\n",
+        ),
+    ]);
+    let found = session.diagnostics();
+    assert_eq!(found[0].diagnostic.code, "no-overload");
+    assert!(
+        found[0].diagnostic.message.contains("in that module"),
+        "{}",
+        found[0].diagnostic.message
+    );
+}
+
+#[test]
+fn a_module_with_two_resources_can_have_both_consumed_from_outside() {
+    // The use case ADR-0037 §2 exists for: `std.fs` needs a `FileHandle` and a
+    // `Dir`. UFCS is module-local, so `fs.close(h)` is the only way a consumer
+    // ends one — and it was the path the qualified-call bug broke.
+    let session = program(&[
+        (
+            "main",
+            "import fs2\n\nfn main() uses io {\n    fs2.close(fs2.open(\"a.txt\"))\n    fs2.close(fs2.open_dir(\"/tmp\"))\n}\n",
+        ),
+        (
+            "fs2",
+            "import std.io\n\n\
+             pub resource FileHandle {\n    path: String\n}\n\n\
+             pub resource Dir {\n    path: String\n}\n\n\
+             pub fn close(f: FileHandle) uses io {\n    match f {\n        FileHandle(path: p) => print(\"closed file {p}\")\n    }\n}\n\n\
+             pub fn close(d: Dir) uses io {\n    match d {\n        Dir(path: p) => print(\"closed dir {p}\")\n    }\n}\n\n\
+             pub fn open(path: String) -> FileHandle {\n    FileHandle(path: path)\n}\n\n\
+             pub fn open_dir(path: String) -> Dir {\n    Dir(path: path)\n}\n",
+        ),
+    ]);
+    let found = session.diagnostics();
+    assert!(found.is_empty(), "{found:?}");
+    assert_eq!(run(&session), "closed file a.txt\nclosed dir /tmp\n");
+}
+
+#[test]
+fn main_is_the_entry_point_so_there_is_one() {
+    // Two `main`s with disjoint first parameters passed the overlap test, and
+    // every consumer of `main` went through `sole_fn()` — so entry-point
+    // validation silently never ran and `wzi capabilities` reported nothing.
+    assert_eq!(
+        codes(
+            "fn main(n: Int) uses io {\n    print(\"a\")\n}\n\nfn main(s: String) uses io {\n    print(\"b\")\n}\n"
+        ),
+        vec!["main-signature"]
+    );
+}
+
+#[test]
+fn a_type_parameter_is_one_variable_and_not_a_wildcard() {
+    // `overlaps` recursed position-wise, so `(T, T)` matched `(Int, String)`.
+    // No argument is both, so they are distinguishable and must be legal.
+    assert!(
+        codes(
+            "fn f(x: (Int, String)) -> Int {\n    1\n}\n\nfn f<T>(x: (T, T)) -> Int {\n    2\n}\n"
+        )
+        .is_empty(),
+        "disjoint: {:?}",
+        codes(
+            "fn f(x: (Int, String)) -> Int {\n    1\n}\n\nfn f<T>(x: (T, T)) -> Int {\n    2\n}\n"
+        )
+    );
+    assert!(
+        codes("fn f(x: fn(Int) -> String) -> Int {\n    1\n}\n\nfn f<T>(x: fn(T) -> T) -> Int {\n    2\n}\n")
+            .is_empty(),
+        "a function type is disjoint the same way"
+    );
+    // And a parameter that really does match still clashes.
+    assert_eq!(
+        codes("fn f(x: List<Int>) -> Int {\n    1\n}\n\nfn f<T>(x: List<T>) -> Int {\n    2\n}\n"),
+        vec!["duplicate-name"]
+    );
+}
+
+#[test]
+fn a_type_parameter_is_named_the_way_it_was_written() {
+    // Design rule 3: a tool that says `T0` where the author wrote `Elem` is
+    // reading something the IR lost. That applies to every message.
+    let clash = session(
+        "fn g(x: List<Int>) -> Int {\n    1\n}\n\nfn g<Elem>(x: List<Elem>) -> Int {\n    2\n}\n",
+    );
+    let label = &clash.diagnostics()[0].diagnostic.labels[0].message;
+    assert!(label.contains("Elem"), "{label}");
+    assert!(!label.contains("T0") && !label.contains("T,"), "{label}");
+
+    let key = session("fn pick<Elem>(m: Map<Elem, Int>) -> Int {\n    1\n}\n");
+    let message = &key.diagnostics()[0].diagnostic.message;
+    assert!(message.contains("Elem"), "{message}");
 }

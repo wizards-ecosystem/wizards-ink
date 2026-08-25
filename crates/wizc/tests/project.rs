@@ -57,11 +57,18 @@ fn a_scaffolded_project_checks_runs_and_tests() {
 
     let units = units(&modules);
     let mut out = Vec::new();
-    wizc::vm::run_main(&checked, &units, vec![".".to_string()], &mut out).expect("no panic");
+    wizc::vm::run_main(
+        &checked,
+        &units,
+        vec![".".to_string()],
+        wizc::interp::eval::TEST_SEED,
+        &mut out,
+    )
+    .expect("no panic");
     assert_eq!(String::from_utf8(out).expect("utf-8"), "[2, 4, 6]\n");
 
     let mut out = Vec::new();
-    let outcome = wizc::vm::run_tests(&checked, &units, &mut out);
+    let outcome = wizc::vm::run_tests(&checked, &units, wizc::interp::eval::TEST_SEED, &mut out);
     assert_eq!(outcome.passed, vec!["it works".to_string()]);
     assert!(outcome.failed.is_empty(), "{:?}", outcome.failed);
 

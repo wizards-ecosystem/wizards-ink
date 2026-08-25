@@ -28,6 +28,9 @@ pub struct Repl {
     /// The clause `main` has earned. It is shown, never compiled: an entry
     /// that adds an effect would be rejected by a clause it does not have yet.
     clause: String,
+    /// One seed for the whole session, so a session that draws from
+    /// `std.random` replays the same way twice.
+    seed: u64,
 }
 
 /// A rejection reaches `feed` with its leading diagnostic code still attached,
@@ -59,6 +62,7 @@ impl Repl {
             registers: Vec::new(),
             values: 0,
             clause: String::new(),
+            seed: crate::interp::eval::fresh_seed(),
         }
     }
 
@@ -152,7 +156,13 @@ impl Repl {
         };
 
         let mut out = Vec::new();
-        let mut machine = vm::Vm::new(&program, &checked, vec!["repl".to_string()], &mut out);
+        let mut machine = vm::Vm::new(
+            &program,
+            &checked,
+            vec!["repl".to_string()],
+            self.seed,
+            &mut out,
+        );
         // The entry runs on a copy: a failed one leaves the session exactly as
         // it was, bindings included.
         let outcome = machine.resume_main(main, from, self.registers.clone());
