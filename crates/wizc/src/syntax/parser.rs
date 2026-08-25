@@ -347,15 +347,29 @@ impl<'s> Parser<'s> {
     /// inside it, so one over-deep expression is one diagnostic and the items
     /// after it still parse.
     fn nested(&mut self, parse: impl FnOnce(&mut Self) -> MarkClosed) -> MarkClosed {
+        self.nested_in(false, parse)
+    }
+
+    /// The same, for a construct whose brackets are `<` and `>`.
+    ///
+    /// Only a type knows that its angles are brackets rather than
+    /// comparisons, so only a type says so.
+    fn nested_in(
+        &mut self,
+        angles: bool,
+        parse: impl FnOnce(&mut Self) -> MarkClosed,
+    ) -> MarkClosed {
         if self.depth >= MAX_NESTING {
             let span = self.cur_span();
             self.diagnostics.push(
                 Diagnostic::error(
                     "nesting-limit",
                     span,
-                    format!(
-                        "this nests more than {MAX_NESTING} deep, which is deeper than Wizzy reads"
-                    ),
+                    // No number: the counter includes frames the reader
+                    // cannot see — the enclosing block, the statement's own
+                    // — so any figure printed here would be one they cannot
+                    // count to.
+                    "this nests deeper than Wizzy reads",
                 )
                 .with_fixit(
                     "give the inner part a name and use the name here",
@@ -364,7 +378,7 @@ impl<'s> Parser<'s> {
                 ),
             );
             let m = self.open();
-            self.skip_balanced();
+            self.skip_balanced(angles);
             return self.close(m, ErrorTree);
         }
         self.depth += 1;
@@ -375,21 +389,31 @@ impl<'s> Parser<'s> {
 
     /// Consumes one construct, brackets matched, leaving the closer that
     /// belongs to whoever called down here.
-    fn skip_balanced(&mut self) {
+    ///
+    /// A construct is not always one token followed by brackets — `List<Int>`
+    /// and `f(x)` both start with a name — so this stops only where nothing
+    /// is about to open. Stopping at the name left `<Int>` behind, and every
+    /// enclosing `>` then failed in turn: one refusal became 259 diagnostics.
+    fn skip_balanced(&mut self, angles: bool) {
+        let opens = |kind: TokenKind| {
+            matches!(kind, T::LParen | T::LBracket | T::LBrace) || (angles && kind == T::Lt)
+        };
+        let closes = |kind: TokenKind| {
+            matches!(kind, T::RParen | T::RBracket | T::RBrace) || (angles && kind == T::Gt)
+        };
         let mut open = 0u32;
         while !self.at_eof() {
-            match self.nth(0) {
-                T::LParen | T::LBracket | T::LBrace => open += 1,
-                T::RParen | T::RBracket | T::RBrace => {
-                    if open == 0 {
-                        return;
-                    }
-                    open -= 1;
+            let kind = self.nth(0);
+            if opens(kind) {
+                open += 1;
+            } else if closes(kind) {
+                if open == 0 {
+                    return;
                 }
-                _ => {}
+                open -= 1;
             }
             self.advance();
-            if open == 0 {
+            if open == 0 && !opens(self.nth(0)) {
                 return;
             }
         }
@@ -1464,7 +1488,7 @@ impl<'s> Parser<'s> {
     // ---- types ----
 
     fn type_ref(&mut self) -> MarkClosed {
-        self.nested(Self::type_ref_inner)
+        self.nested_in(true, Self::type_ref_inner)
     }
 
     fn type_ref_inner(&mut self) -> MarkClosed {
@@ -1527,17 +1551,22 @@ impl<'s> Parser<'s> {
                     self.advance();
                     loop {
                         self.skip_newlines();
-                        // A trailing comma is allowed in every other
-                        // comma-separated list Wizzy has, so it is allowed
-                        // here: one rule beats one rule and an exception,
-                        // and the exception was a formatter bug
-                        // ([spec/01](../../../docs/spec/01-lexical.md)).
-                        if self.at(T::Gt) || self.at_eof() {
+                        if self.at_eof() {
                             break;
                         }
                         self.type_ref();
                         self.skip_newlines();
                         if !self.eat(T::Comma) {
+                            break;
+                        }
+                        // A trailing comma is allowed in every other
+                        // comma-separated list Wizzy has, so it is allowed
+                        // here too — after a comma, which is what makes it
+                        // trailing. `Foo<>` is not a list with a trailing
+                        // comma, and is not Wizzy
+                        // ([spec/01](../../../docs/spec/01-lexical.md)).
+                        self.skip_newlines();
+                        if self.at(T::Gt) {
                             break;
                         }
                     }

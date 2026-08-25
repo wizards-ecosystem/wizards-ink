@@ -72,7 +72,10 @@ fn is_expr_kind(kind: NodeKind) -> bool {
 }
 
 fn is_type_kind(kind: NodeKind) -> bool {
-    matches!(kind, N::PathType | N::TupleType | N::FnType)
+    // A type the parser could not read is still a type argument. Dropping it
+    // left `List<...>` looking like it was written with none, so one refusal
+    // came back as an arity error about a type nobody wrote.
+    matches!(kind, N::PathType | N::TupleType | N::FnType | N::ErrorTree)
 }
 
 fn is_pat_kind(kind: NodeKind) -> bool {
@@ -157,6 +160,22 @@ impl<'s> Lowerer<'s> {
 
     fn has(&self, node: NodeId, kind: TokenKind) -> bool {
         self.tree.has_token(self.lexed, node, kind)
+    }
+
+    /// The expression written after `marker` among this node's children.
+    ///
+    /// The value of a `let`, the body of a match arm and the subject of a
+    /// `for` are each *the expression after a token*, not "the first
+    /// expression-ish child". The difference shows only when something before
+    /// it did not parse: `let @ = f()` made the mark the value and dropped
+    /// `f()` along with everything wrong inside it, which is the absence this
+    /// design is against
+    /// ([ADR-0029](../../docs/decisions/0029-marked-core.md)).
+    fn expr_after(&self, node: NodeId, marker: TokenKind) -> Option<NodeId> {
+        let at = self.tree.token_of(self.lexed, node, marker)?.span.end;
+        self.tree
+            .child_nodes(node)
+            .find(|n| is_expr_kind(self.tree.kind(*n)) && self.span(*n).start >= at)
     }
 
     fn expr_children(&self, node: NodeId) -> Vec<NodeId> {
@@ -411,7 +430,7 @@ impl<'s> Lowerer<'s> {
             return;
         };
         let ty = self.type_child(node).map(|t| self.lower_type(t));
-        let value = self.lower_expr_opt(self.expr_children(node).first().copied(), self.span(node));
+        let value = self.lower_expr_opt(self.expr_after(node, T::Eq), self.span(node));
         let span = self.span(node);
         self.module.items.push(Item::Const(ConstDef {
             docs: self.docs(node),
@@ -513,7 +532,7 @@ impl<'s> Lowerer<'s> {
         };
         self.require_binding_pat(target);
         let ty = self.type_child(node).map(|t| self.lower_type(t));
-        let value = self.lower_expr_opt(self.expr_children(node).first().copied(), span);
+        let value = self.lower_expr_opt(self.expr_after(node, T::Eq), span);
         Some(StmtKind::Let {
             mutable,
             target,
@@ -602,12 +621,7 @@ impl<'s> Lowerer<'s> {
                 None => self.alloc_pat(PatKind::Missing, span),
             };
             self.require_binding_pat(pat);
-            let iterable = self.lower_expr_opt(
-                self.tree
-                    .child_nodes(node)
-                    .find(|n| is_expr_kind(self.tree.kind(*n)) && self.tree.kind(*n) != N::Block),
-                span,
-            );
+            let iterable = self.lower_expr_opt(self.expr_after(node, T::In), span);
             return Some(StmtKind::For(ForLoop::Iter {
                 pat,
                 iterable,
@@ -615,9 +629,8 @@ impl<'s> Lowerer<'s> {
             }));
         }
         let cond = self
-            .tree
-            .child_nodes(node)
-            .find(|n| is_expr_kind(self.tree.kind(*n)) && self.tree.kind(*n) != N::Block);
+            .expr_after(node, T::For)
+            .filter(|n| self.tree.kind(*n) != N::Block);
         match cond {
             Some(c) => {
                 let cond = self.lower_expr(c);
@@ -789,8 +802,8 @@ impl<'s> Lowerer<'s> {
                         .node_of(arm, N::MatchGuard)
                         .and_then(|g| self.expr_children(g).first().copied())
                         .map(|e| self.lower_expr(e));
-                    let body = self
-                        .lower_expr_opt(self.expr_children(arm).first().copied(), self.span(arm));
+                    let body =
+                        self.lower_expr_opt(self.expr_after(arm, T::FatArrow), self.span(arm));
                     arms.push(MatchArm { pat, guard, body });
                 }
                 ExprKind::Match { scrutinee, arms }

@@ -184,8 +184,9 @@ walks that tree the same way the parser built it. A bound on how deep the
 tree may go is what keeps a pathological file a diagnostic rather than a hang
 — or, further in, a stack the compiler runs off the end of.
 
-The limit is 256 levels. Nothing written by hand comes near it; a file that
-hits it is almost always generated, and the answer is the same either way:
+The ceiling is around 256 levels — around, because what encloses a construct
+counts toward it too. Nothing written by hand comes near it; a file that hits it
+is almost always generated, and the answer is the same either way:
 
     let deep = [[[[[[ ... ]]]]]]        // no
 

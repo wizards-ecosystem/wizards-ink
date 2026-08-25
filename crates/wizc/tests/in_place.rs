@@ -89,8 +89,9 @@ fn both(source: &str) -> (String, Duration, Duration) {
 /// durations are milliseconds, so a busy machine turns it flaky. The margin
 /// here is what makes it reliable instead — 50,000 pushes take about a tenth
 /// of a second per backend, and copying the list each time is 1.25 billion
-/// element copies, which is minutes. Anything between the two is still a bug
-/// and still fails.
+/// element copies, which is minutes. The budget catches the shape of the bug
+/// rather than a regression of any particular size: between a tenth of a
+/// second and thirty of them, this says nothing.
 fn stays_linear(program: impl Fn(usize) -> String) {
     let budget = Duration::from_secs(30);
     let (_, walking, running) = both(&program(50_000));
@@ -162,19 +163,63 @@ fn two_disjoint_paths_of_one_value_are_both_written_back() {
     assert_eq!(out, "[0, 1] [9, 2]\n");
 }
 
-#[test]
-fn nothing_else_in_the_call_may_read_the_place() {
-    // This is what makes the move safe rather than merely fast: the value is
-    // gone from its slot between the take and the writeback, and exclusivity
-    // means no other argument was allowed to look.
+fn codes(source: &str) -> Vec<&'static str> {
     let modules = vec![project::analyze_source(
         "main",
         "main.wzi",
-        "fn take(xs: inout List<Int>, n: Int) {\n    xs.push(n)\n}\n\nfn main() uses io {\n    var xs = [1, 2, 3]\n    take(&xs, xs.len())\n}\n".to_string(),
+        source.to_string(),
     )];
-    let found = Session::from_modules(modules, 0).diagnostics();
-    assert_eq!(
-        found.iter().map(|e| e.diagnostic.code).collect::<Vec<_>>(),
-        vec!["exclusivity"]
-    );
+    Session::from_modules(modules, 0)
+        .diagnostics()
+        .iter()
+        .map(|entry| entry.diagnostic.code)
+        .collect()
+}
+
+/// Nothing in the call may read the place — in *any* expression form.
+///
+/// This is the whole of what makes the move safe rather than merely fast: the
+/// value is gone from its slot between the take and the writeback, and
+/// [Checker::check_exclusivity]'s walker is what says nothing looks. The
+/// walker had four blind spots, and each one let a program that checks clean
+/// put `()` into a `List<Int>` — one of them crashed the interpreter on
+/// `unreachable!` afterwards. The walker is exhaustive now, so a new
+/// expression form cannot compile until it has been considered; these are the
+/// four that were missing, plus the one case that was covered.
+#[test]
+fn nothing_else_in_the_call_may_read_the_place() {
+    const HOLD: &str = "fn hold(xs: inout List<Int>, f: fn() -> Int) -> Int {\n    let n = f()\n    xs.push(9)\n    n\n}\n\n";
+    const RUN: &str = "fn run(xs: inout List<Int>, f: fn()) {\n    f()\n    xs.push(9)\n}\n\n";
+    for (what, source) in [
+        (
+            "a plain argument",
+            "fn take(xs: inout List<Int>, n: Int) {\n    xs.push(n)\n}\n\nfn main() uses io {\n    var xs = [1, 2, 3]\n    take(&xs, xs.len())\n}\n".to_string(),
+        ),
+        (
+            "a match guard",
+            format!("{HOLD}fn main() uses io {{\n    var xs = [1, 2, 3]\n    let n = hold(&xs, fn() {{ match 0 {{ z if xs.len() > 0 => 1, _ => 2 }} }})\n    print(\"{{n}}\")\n}}\n"),
+        ),
+        (
+            "an assert message",
+            format!("{RUN}fn main() uses io {{\n    var xs = [1, 2, 3]\n    run(&xs, fn() {{ assert false, \"saw {{xs}}\" }})\n}}\n"),
+        ),
+        (
+            "a scope body",
+            format!("{RUN}fn main() uses io {{\n    var xs = [1, 2, 3]\n    run(&xs, fn() {{ scope {{ print(\"{{xs}}\") }} }})\n}}\n"),
+        ),
+        (
+            "a spawn body",
+            format!("{RUN}fn main() uses io {{\n    var xs = [1, 2, 3]\n    run(&xs, fn() {{ scope {{ let t = spawn print(\"{{xs}}\") }} }})\n}}\n"),
+        ),
+        (
+            "the right-hand side of an operator",
+            format!("{HOLD}fn main() uses io {{\n    var xs = [1, 2, 3]\n    let n = hold(&xs, fn() {{ 1 + xs.len() }})\n    print(\"{{n}}\")\n}}\n"),
+        ),
+    ] {
+        let found = codes(&source);
+        assert!(
+            found.contains(&"exclusivity"),
+            "{what} read the place and was allowed: {found:?}"
+        );
+    }
 }

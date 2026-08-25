@@ -319,12 +319,6 @@ impl<'a> Checker<'a> {
                 format!("{what} has type {found}, but {expected} is required here")
             };
             self.error("type-mismatch", span, message);
-            // Mark what did not unify, so nothing downstream asks again. A
-            // dangling variable would surface as a second complaint about a
-            // type nobody could have written — errors are marks, not walls
-            // ([ADR-0029](../../../docs/decisions/0029-marked-core.md)).
-            self.u.mark(&a);
-            self.u.mark(&b);
         }
     }
 
@@ -3634,6 +3628,31 @@ impl<'a> Checker<'a> {
     }
 
     /// Whether a `???` sits inside this span.
+    /// Whether something inside this span has already been reported.
+    ///
+    /// A type left unknown by a mistake is not a second mistake. Saying so
+    /// where the reader has already been told is the cascade
+    /// [ADR-0029](../../../docs/decisions/0029-marked-core.md) forbids —
+    /// and the alternative, pinning the unknown to `Error` when it is made,
+    /// silences later mistakes about the same variable instead.
+    fn already_failed(&self, span: Span) -> bool {
+        let reported = self.tables.diagnostics.iter().any(|d| {
+            d.severity == crate::diagnostics::Severity::Error
+                && span.start <= d.span.start
+                && d.span.end <= span.end
+        });
+        // A mark counts too. The parser and the lowerer report where they put
+        // one, and their diagnostics are not in this table, so an expression
+        // holding a mark has been complained about already even when nothing
+        // here has said a word.
+        reported
+            || self.ast.exprs.iter().any(|expr| {
+                matches!(expr.kind, ExprKind::Missing)
+                    && span.start <= expr.span.start
+                    && expr.span.end <= span.end
+            })
+    }
+
     fn hole_inside(&self, span: Span) -> bool {
         self.holes_found.iter().any(|(expr, _)| {
             let hole = self.ast.expr(*expr).span;
@@ -3695,6 +3714,7 @@ impl<'a> Checker<'a> {
                 && !reported
                     .iter()
                     .any(|r| span.start <= r.start && r.end <= span.end)
+                && !self.already_failed(span)
             {
                 reported.push(span);
                 self.error(
@@ -3911,6 +3931,16 @@ fn near(candidate: &str, written: &str) -> Option<usize> {
     (distance <= 4).then_some(distance)
 }
 
+/// Every place an expression reads, for [Checker::check_exclusivity].
+///
+/// This has to be **total**. `f(&x, ...)` moves `x` out of its slot for the
+/// duration of the call ([ADR-0003](../../../docs/decisions/0003-value-semantics-inout.md)),
+/// and what is left behind is `()`; nothing may read the place while it is
+/// gone, and this walker is what establishes that. A form it does not visit is
+/// a form that can read the place unnoticed, so there is no catch-all arm
+/// here: adding an `ExprKind` must not compile until it has been considered.
+/// A match guard, an `assert` message and the body of a `spawn` or `scope`
+/// were each missing, and each let a `List<Int>` end up holding `()`.
 fn collect_accesses(ast: &ast::Module, expr: ExprId, f: &mut impl FnMut(&str, &[Seg])) {
     match &ast.expr(expr).kind {
         ExprKind::Name(name) => f(name, &[]),
@@ -3993,18 +4023,33 @@ fn collect_accesses(ast: &ast::Module, expr: ExprId, f: &mut impl FnMut(&str, &[
         ExprKind::Match { scrutinee, arms } => {
             collect_accesses(ast, *scrutinee, f);
             for arm in arms {
+                // A guard runs, so a guard is an access. It was the way in.
+                if let Some(guard) = arm.guard {
+                    collect_accesses(ast, guard, f);
+                }
                 collect_accesses(ast, arm.body, f);
             }
         }
-        _ => {}
+        ExprKind::Spawn(inner) | ExprKind::Scope(inner) => collect_accesses(ast, *inner, f),
+        ExprKind::Missing
+        | ExprKind::Hole
+        | ExprKind::Int(_)
+        | ExprKind::Float(_)
+        | ExprKind::Bool(_) => {}
     }
 }
 
 fn collect_in_stmt(ast: &ast::Module, stmt: &ast::Stmt, f: &mut impl FnMut(&str, &[Seg])) {
     use ast::StmtKind as S;
     match &stmt.kind {
-        S::Expr(expr) | S::Return(Some(expr)) | S::Assert { cond: expr, .. } => {
-            collect_accesses(ast, *expr, f)
+        S::Expr(expr) | S::Return(Some(expr)) => collect_accesses(ast, *expr, f),
+        S::Assert { cond, message } => {
+            collect_accesses(ast, *cond, f);
+            // The message is built when the assert fails, which is while the
+            // call still holds the place.
+            if let Some(message) = message {
+                collect_accesses(ast, *message, f);
+            }
         }
         S::Let { value, .. } => collect_accesses(ast, *value, f),
         S::Assign { target, value, .. } => {
@@ -4025,7 +4070,7 @@ fn collect_in_stmt(ast: &ast::Module, stmt: &ast::Stmt, f: &mut impl FnMut(&str,
                 F::Infinite { body } => collect_accesses(ast, *body, f),
             }
         }
-        _ => {}
+        S::Break | S::Continue | S::Return(None) => {}
     }
 }
 

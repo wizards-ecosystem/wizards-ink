@@ -75,6 +75,11 @@ impl Ty {
 
 /// Unification over inference variables. `Never` and `Error` unify with anything
 /// without binding — divergence and prior errors never cascade.
+///
+/// Neither pins a variable, and an error must not: pinning one to `Error` makes
+/// every later use of it unify silently, so a second, unrelated mistake about
+/// the same variable goes unreported. What a mistake owes the reader is one
+/// diagnostic, not fewer.
 #[derive(Default, Debug)]
 pub struct Unifier {
     bindings: Vec<Option<Ty>>,
@@ -190,19 +195,7 @@ impl Unifier {
         let a = self.shallow(a);
         let b = self.shallow(b);
         match (&a, &b) {
-            // An error meets a variable and marks it. Succeeding without
-            // binding leaves the variable free, and the reader is then told
-            // the type cannot be inferred — a second diagnostic about a
-            // mistake already reported
-            // ([ADR-0029](../../../docs/decisions/0029-marked-core.md)).
-            (Ty::Error, _) => {
-                self.mark(&b);
-                Ok(())
-            }
-            (_, Ty::Error) => {
-                self.mark(&a);
-                Ok(())
-            }
+            (Ty::Error, _) | (_, Ty::Error) => Ok(()),
             (Ty::Never, _) | (_, Ty::Never) => Ok(()),
             (Ty::Var(x), Ty::Var(y)) if x == y => Ok(()),
             (Ty::Var(x), _) => self.bind(*x, b),
