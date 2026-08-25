@@ -683,3 +683,38 @@ fn one_order_for_the_whole_language() {
         "NaN last, -0 below +0: {out}"
     );
 }
+
+/// A value nests as deep as the program that built it, and nothing bounds
+/// that. Comparing, ordering or printing a deep one walked the Rust stack off
+/// its end — a process abort, no Wizzy panic, no diagnostic — while *building*
+/// it was fine. Building a value you cannot then compare or print is not a
+/// language, so all three traversals are iterative.
+#[test]
+fn a_deeply_nested_value_can_be_compared_and_printed() {
+    let source = "\
+struct N {
+    next: Option<N>
+}
+
+fn build(k: Int) -> N {
+    var cur = N(next: None)
+    for i in 1..=k {
+        cur = N(next: Some(cur))
+    }
+    cur
+}
+
+fn main() uses io {
+    let n = build(50000)
+    let m = build(50000)
+    print(\"{n == m} {n < m}\")
+    print(\"{\"{n}\".len()}\")
+}
+";
+    let (walked, vm) = both(
+        vec![("main".to_string(), source.to_string())],
+        vec!["main.wzi".to_string()],
+    );
+    assert_eq!(walked.0, "true false\n750013\n", "tree-walker: {walked:?}");
+    assert_eq!(vm, walked, "the backends disagree");
+}

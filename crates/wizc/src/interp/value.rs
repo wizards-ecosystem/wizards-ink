@@ -182,37 +182,65 @@ impl MapKey {
 /// for `String`, lexicographic for products, and declaration order for enum
 /// variants. Maps have no order — the checker rejects them.
 pub fn compare_values(a: &Value, b: &Value) -> Ordering {
-    match (a, b) {
-        (Value::Int(x), Value::Int(y)) => x.cmp(y),
-        (Value::Float(x), Value::Float(y)) => total_order(*x).cmp(&total_order(*y)),
-        (Value::Bool(x), Value::Bool(y)) => x.cmp(y),
-        (Value::Str(x), Value::Str(y)) => x.as_ref().cmp(y.as_ref()),
-        (Value::Tuple(x), Value::Tuple(y)) | (Value::List(x), Value::List(y)) => compare_all(x, y),
-        (Value::Struct { fields: x, .. }, Value::Struct { fields: y, .. }) => compare_all(x, y),
-        (
-            Value::Enum {
-                variant: xv,
-                payload: xp,
-                ..
-            },
-            Value::Enum {
-                variant: yv,
-                payload: yp,
-                ..
-            },
-        ) => xv.cmp(yv).then_with(|| compare_all(xp, yp)),
-        _ => Ordering::Equal,
+    // Depth-first, left to right, first difference wins — the same order the
+    // recursive form had, on an explicit stack so a deep value cannot end the
+    // process. `Lengths` is what `compare_all` did after its loop: two
+    // sequences that agree elementwise are ordered by how many elements they
+    // have, and that comparison happens *after* the elements, so it is pushed
+    // first.
+    enum Step<'v> {
+        Pair(&'v Value, &'v Value),
+        Lengths(usize, usize),
     }
-}
-
-fn compare_all(xs: &[Value], ys: &[Value]) -> Ordering {
-    for (x, y) in xs.iter().zip(ys) {
-        let ordering = compare_values(x, y);
+    /// Reversed, because a stack pops backwards and the leftmost difference is
+    /// the one that decides.
+    fn push_sequence<'v>(work: &mut Vec<Step<'v>>, xs: &'v [Value], ys: &'v [Value]) {
+        work.push(Step::Lengths(xs.len(), ys.len()));
+        for (x, y) in xs.iter().zip(ys).rev() {
+            work.push(Step::Pair(x, y));
+        }
+    }
+    let mut work = vec![Step::Pair(a, b)];
+    while let Some(step) = work.pop() {
+        let ordering = match step {
+            Step::Lengths(x, y) => x.cmp(&y),
+            Step::Pair(a, b) => match (a, b) {
+                (Value::Int(x), Value::Int(y)) => x.cmp(y),
+                (Value::Float(x), Value::Float(y)) => total_order(*x).cmp(&total_order(*y)),
+                (Value::Bool(x), Value::Bool(y)) => x.cmp(y),
+                (Value::Str(x), Value::Str(y)) => x.as_ref().cmp(y.as_ref()),
+                (Value::Tuple(x), Value::Tuple(y))
+                | (Value::List(x), Value::List(y))
+                | (Value::Struct { fields: x, .. }, Value::Struct { fields: y, .. }) => {
+                    push_sequence(&mut work, x, y);
+                    Ordering::Equal
+                }
+                (
+                    Value::Enum {
+                        variant: xv,
+                        payload: xp,
+                        ..
+                    },
+                    Value::Enum {
+                        variant: yv,
+                        payload: yp,
+                        ..
+                    },
+                ) => {
+                    let by_variant = xv.cmp(yv);
+                    if by_variant == Ordering::Equal {
+                        push_sequence(&mut work, xp, yp);
+                    }
+                    by_variant
+                }
+                _ => Ordering::Equal,
+            },
+        };
         if ordering != Ordering::Equal {
             return ordering;
         }
     }
-    xs.len().cmp(&ys.len())
+    Ordering::Equal
 }
 
 /// IEEE 754 totalOrder as a monotonic integer key: negatives reverse, and
@@ -281,37 +309,66 @@ impl WzMap {
 }
 
 /// Structural equality; Float follows IEEE (`NaN != NaN`, `-0.0 == 0.0`).
+///
+/// Iterative, like [compare_values] and [render_debug]. A value nests as deep
+/// as the program that built it, and nothing bounds that: a hundred thousand
+/// `Cons` cells build fine, and comparing two of them walked the Rust stack off
+/// its end — a process abort with no Wizzy panic and no diagnostic. Building a
+/// value you cannot then compare or print is not a language.
 pub fn values_equal(a: &Value, b: &Value) -> bool {
-    match (a, b) {
-        (Value::Int(x), Value::Int(y)) => x == y,
-        (Value::Float(x), Value::Float(y)) => x == y,
-        (Value::Bool(x), Value::Bool(y)) => x == y,
-        (Value::Str(x), Value::Str(y)) => x == y,
-        (Value::Tuple(x), Value::Tuple(y)) | (Value::List(x), Value::List(y)) => {
-            x.len() == y.len() && x.iter().zip(y.iter()).all(|(a, b)| values_equal(a, b))
+    let mut work = vec![(a, b)];
+    while let Some((a, b)) = work.pop() {
+        let same = match (a, b) {
+            (Value::Int(x), Value::Int(y)) => x == y,
+            (Value::Float(x), Value::Float(y)) => x == y,
+            (Value::Bool(x), Value::Bool(y)) => x == y,
+            (Value::Str(x), Value::Str(y)) => x == y,
+            (Value::Tuple(x), Value::Tuple(y)) | (Value::List(x), Value::List(y)) => {
+                x.len() == y.len() && {
+                    work.extend(x.iter().zip(y.iter()));
+                    true
+                }
+            }
+            (Value::Map(x), Value::Map(y)) => {
+                x.len() == y.len()
+                    && x.iter().all(|(k, v)| match y.get(k) {
+                        Some(other) => {
+                            work.push((v, other));
+                            true
+                        }
+                        None => false,
+                    })
+            }
+            (Value::Struct { id: xi, fields: xf }, Value::Struct { id: yi, fields: yf }) => {
+                xi == yi && xf.len() == yf.len() && {
+                    work.extend(xf.iter().zip(yf.iter()));
+                    true
+                }
+            }
+            (
+                Value::Enum {
+                    id: xi,
+                    variant: xv,
+                    payload: xp,
+                },
+                Value::Enum {
+                    id: yi,
+                    variant: yv,
+                    payload: yp,
+                },
+            ) => {
+                xi == yi && xv == yv && xp.len() == yp.len() && {
+                    work.extend(xp.iter().zip(yp.iter()));
+                    true
+                }
+            }
+            _ => false,
+        };
+        if !same {
+            return false;
         }
-        (Value::Map(x), Value::Map(y)) => {
-            x.len() == y.len()
-                && x.iter()
-                    .all(|(k, v)| y.get(k).is_some_and(|other| values_equal(v, other)))
-        }
-        (Value::Struct { id: xi, fields: xf }, Value::Struct { id: yi, fields: yf }) => {
-            xi == yi && xf.iter().zip(yf.iter()).all(|(a, b)| values_equal(a, b))
-        }
-        (
-            Value::Enum {
-                id: xi,
-                variant: xv,
-                payload: xp,
-            },
-            Value::Enum {
-                id: yi,
-                variant: yv,
-                payload: yp,
-            },
-        ) => xi == yi && xv == yv && xp.iter().zip(yp.iter()).all(|(a, b)| values_equal(a, b)),
-        _ => false,
     }
+    true
 }
 
 /// Top-level text form: strings appear raw. Used by interpolation holes.
@@ -323,67 +380,122 @@ pub fn render_display(value: &Value, world: &World) -> String {
 }
 
 /// Nested text form: strings appear quoted. Used inside collections.
+///
+/// Iterative for the reason [values_equal] is: a value nests as deep as the
+/// program that built it, and printing one a hundred thousand deep walked the
+/// Rust stack off its end.
 pub fn render_debug(value: &Value, world: &World) -> String {
-    match value {
-        Value::Int(n) => n.to_string(),
-        Value::Float(f) => render_float(*f),
-        Value::Bool(b) => b.to_string(),
-        Value::Str(s) => format!("{:?}", s.as_ref()),
-        Value::Tuple(elems) => {
-            let inner: Vec<String> = elems.iter().map(|v| render_debug(v, world)).collect();
-            format!("({})", inner.join(", "))
-        }
-        Value::List(elems) => {
-            let inner: Vec<String> = elems.iter().map(|v| render_debug(v, world)).collect();
-            format!("[{}]", inner.join(", "))
-        }
-        Value::Map(map) => {
-            if map.is_empty() {
-                return "[:]".to_string();
-            }
-            let inner: Vec<String> = map
-                .iter()
-                .map(|(k, v)| {
-                    format!(
-                        "{}: {}",
-                        render_debug(&k.to_value(), world),
-                        render_debug(v, world)
-                    )
-                })
-                .collect();
-            format!("[{}]", inner.join(", "))
-        }
-        Value::Struct { id, fields } => {
-            let info = world.struct_info(*id);
-            let inner: Vec<String> = info
-                .fields
-                .iter()
-                .zip(fields.iter())
-                .map(|((name, _), v)| format!("{name}: {}", render_debug(v, world)))
-                .collect();
-            format!("{}({})", info.name, inner.join(", "))
-        }
-        Value::Enum {
-            id,
-            variant,
-            payload,
-        } => {
-            let name = &world.enum_info(*id).variants[*variant as usize].0;
-            if payload.is_empty() {
-                name.clone()
-            } else {
-                let inner: Vec<String> = payload.iter().map(|v| render_debug(v, world)).collect();
-                format!("{name}({})", inner.join(", "))
-            }
-        }
-        Value::Fn(id) => format!("fn {}", world.fn_info(*id).name),
-        Value::Builtin(id) => format!("fn {}", world.builtin(*id).name),
-        Value::StructCtor(id) => world.struct_info(*id).name.clone(),
-        Value::VariantCtor(id, idx) => world.enum_info(*id).variants[*idx as usize].0.clone(),
-        Value::Closure(_) => "fn(..)".to_string(),
-        Value::Task(_) => "task".to_string(),
-        Value::Chan(_) => "channel".to_string(),
+    // Everything still to write, innermost last. A composite value expands into
+    // its own punctuation and its children, which is what the recursive form's
+    // `format!` did — the pieces are just named now instead of nested.
+    enum Piece<'v> {
+        Value(&'v Value),
+        Owned(String),
+        Text(&'static str),
     }
+    /// `count` items separated by `", "`, pushed so they come back out in the
+    /// order they were written — a stack pops backwards.
+    fn push_commas<'v>(
+        work: &mut Vec<Piece<'v>>,
+        count: usize,
+        mut push: impl FnMut(&mut Vec<Piece<'v>>, usize),
+    ) {
+        for index in (0..count).rev() {
+            push(work, index);
+            if index > 0 {
+                work.push(Piece::Text(", "));
+            }
+        }
+    }
+    let mut out = String::new();
+    let mut work = vec![Piece::Value(value)];
+    while let Some(piece) = work.pop() {
+        let value = match piece {
+            Piece::Text(text) => {
+                out.push_str(text);
+                continue;
+            }
+            Piece::Owned(text) => {
+                out.push_str(&text);
+                continue;
+            }
+            Piece::Value(value) => value,
+        };
+        match value {
+            Value::Int(n) => out.push_str(&n.to_string()),
+            Value::Float(f) => out.push_str(&render_float(*f)),
+            Value::Bool(b) => out.push_str(&b.to_string()),
+            Value::Str(s) => out.push_str(&format!("{:?}", s.as_ref())),
+            Value::Tuple(elems) => {
+                work.push(Piece::Text(")"));
+                push_commas(&mut work, elems.len(), |work, index| {
+                    work.push(Piece::Value(&elems[index]))
+                });
+                work.push(Piece::Text("("));
+            }
+            Value::List(elems) => {
+                work.push(Piece::Text("]"));
+                push_commas(&mut work, elems.len(), |work, index| {
+                    work.push(Piece::Value(&elems[index]))
+                });
+                work.push(Piece::Text("["));
+            }
+            Value::Map(map) => {
+                if map.is_empty() {
+                    out.push_str("[:]");
+                    continue;
+                }
+                let entries: Vec<&(MapKey, Value)> = map.iter().collect();
+                work.push(Piece::Text("]"));
+                push_commas(&mut work, entries.len(), |work, index| {
+                    let (key, entry) = entries[index];
+                    work.push(Piece::Value(entry));
+                    work.push(Piece::Text(": "));
+                    // A key becomes a `Value` only when it is asked for, and
+                    // then it owns itself — so it is rendered here rather than
+                    // pushed as a borrow of something about to be dropped. A
+                    // key is a scalar or a shallow product, never a deep one.
+                    work.push(Piece::Owned(render_debug(&key.to_value(), world)));
+                });
+                work.push(Piece::Text("["));
+            }
+            Value::Struct { id, fields } => {
+                let info = world.struct_info(*id);
+                work.push(Piece::Text(")"));
+                push_commas(&mut work, fields.len().min(info.fields.len()), |work, i| {
+                    work.push(Piece::Value(&fields[i]));
+                    work.push(Piece::Owned(format!("{}: ", info.fields[i].0)));
+                });
+                work.push(Piece::Owned(format!("{}(", info.name)));
+            }
+            Value::Enum {
+                id,
+                variant,
+                payload,
+            } => {
+                let name = &world.enum_info(*id).variants[*variant as usize].0;
+                if payload.is_empty() {
+                    out.push_str(name);
+                } else {
+                    work.push(Piece::Text(")"));
+                    push_commas(&mut work, payload.len(), |work, index| {
+                        work.push(Piece::Value(&payload[index]))
+                    });
+                    work.push(Piece::Owned(format!("{name}(")));
+                }
+            }
+            Value::Fn(id) => out.push_str(&format!("fn {}", world.fn_info(*id).name)),
+            Value::Builtin(id) => out.push_str(&format!("fn {}", world.builtin(*id).name)),
+            Value::StructCtor(id) => out.push_str(&world.struct_info(*id).name),
+            Value::VariantCtor(id, idx) => {
+                out.push_str(&world.enum_info(*id).variants[*idx as usize].0)
+            }
+            Value::Closure(_) => out.push_str("fn(..)"),
+            Value::Task(_) => out.push_str("task"),
+            Value::Chan(_) => out.push_str("channel"),
+        }
+    }
+    out
 }
 
 fn render_float(f: f64) -> String {
