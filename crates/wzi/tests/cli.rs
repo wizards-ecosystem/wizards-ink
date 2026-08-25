@@ -352,3 +352,84 @@ fn a_sarif_uri_encodes_every_reserved_character() {
     assert!(!uri.contains('#'), "a fragment survived: {uri}");
     let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
 }
+
+/// `--allow` and `--deny-all` are the only security surface the CLI has, and
+/// they are tested here rather than only in the library because the failure
+/// mode that matters is a flag parsed and not applied — which every
+/// library-level test would still pass.
+///
+/// The check is exhaustive rather than best-effort: `main` takes no parameters,
+/// so nothing it can reach is outside the effects the compiler proved
+/// ([docs/design/authority.md]). Refusal therefore happens before the program
+/// starts, not when it first tries something.
+#[test]
+fn a_program_cannot_do_what_it_was_not_allowed() {
+    let root = project("authority");
+    let main = root.join("src/main.wzi");
+    std::fs::write(&main, "fn main() uses io {\n    print(\"touched\")\n}\n").expect("write");
+
+    // Granted, by name and by namespace.
+    for grant in [vec!["--allow", "io"], vec![]] {
+        let mut args = vec!["run"];
+        args.extend(grant.iter().copied());
+        let output = wzi(&root, &args);
+        assert!(output.status.success(), "{:?}: {}", args, out(&output));
+        assert!(out(&output).contains("touched"), "{}", out(&output));
+    }
+
+    // Refused, and refused *before* it ran: nothing was printed.
+    for deny in [vec!["--deny-all"], vec!["--allow", "fs"]] {
+        let mut args = vec!["run"];
+        args.extend(deny.iter().copied());
+        let output = wzi(&root, &args);
+        assert_eq!(output.status.code(), Some(1), "{:?} was allowed", args);
+        assert!(
+            !out(&output).contains("touched"),
+            "{:?} ran the program anyway: {}",
+            args,
+            out(&output)
+        );
+        assert!(out(&output).contains("io"), "{}", out(&output));
+    }
+
+    // A grant that names nothing is a mistake worth stopping for, not a grant
+    // of nothing.
+    let output = wzi(&root, &["run", "--allow", "nonsense"]);
+    assert_eq!(output.status.code(), Some(1), "{}", out(&output));
+    assert!(out(&output).contains("nonsense"), "{}", out(&output));
+
+    // A program that declares nothing runs under `--deny-all`, because there is
+    // nothing to deny.
+    std::fs::write(&main, "fn main() {\n    let _ = 1 + 1\n}\n").expect("write");
+    let output = wzi(&root, &["run", "--deny-all"]);
+    assert!(output.status.success(), "{}", out(&output));
+    let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
+}
+
+/// `wzi explain` answers for every code it lists, and says so honestly for one
+/// it does not have.
+#[test]
+fn explain_answers_for_everything_it_lists() {
+    let root = project("explain");
+    let listed = wzi(&root, &["explain", "--list", "--json"]);
+    assert!(listed.status.success(), "{}", out(&listed));
+    let codes: Vec<String> = serde_json::from_slice::<Vec<String>>(&listed.stdout)
+        .unwrap_or_else(|e| panic!("a JSON list of codes: {e}\n{}", out(&listed)));
+    assert!(codes.len() > 10, "only {} codes", codes.len());
+
+    for code in &codes {
+        let output = wzi(&root, &["explain", code]);
+        assert!(output.status.success(), "`{code}`: {}", out(&output));
+        assert!(
+            out(&output).lines().count() > 2,
+            "`{code}` answered in one line: {}",
+            out(&output)
+        );
+    }
+
+    // And a code with no long form says which, rather than inventing one.
+    let output = wzi(&root, &["explain", "no-such-code"]);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(out(&output).contains("--list"), "{}", out(&output));
+    let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
+}
