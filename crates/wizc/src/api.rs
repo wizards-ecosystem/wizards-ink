@@ -772,23 +772,22 @@ impl Session {
     fn type_symbol(&self, name: &str, def: crate::check::world::TypeDef) -> Symbol {
         use crate::check::world::TypeDef;
         let world = &self.checked.world;
-        let (kind, docs) = match def {
-            TypeDef::Struct(id) => (SymbolKind::Struct, world.struct_info(id).docs.clone()),
-            TypeDef::Enum(id) => (SymbolKind::Enum, world.enum_info(id).docs.clone()),
-        };
-        let _ = docs;
-        let declared_at = match def {
+        // One dispatch. There were two, and the first also cloned the item's
+        // doc comment to discard it a line later — [Symbol] has nowhere to put
+        // one.
+        let (kind, module, span) = match def {
             TypeDef::Struct(id) => {
                 let info = world.struct_info(id);
-                self.module_index(info.module)
-                    .map(|module| self.locate(module, info.span))
+                (SymbolKind::Struct, info.module, info.span)
             }
             TypeDef::Enum(id) => {
                 let info = world.enum_info(id);
-                self.module_index(info.module)
-                    .map(|module| self.locate(module, info.span))
+                (SymbolKind::Enum, info.module, info.span)
             }
         };
+        let declared_at = self
+            .module_index(module)
+            .map(|module| self.locate(module, span));
         Symbol {
             name: name.to_string(),
             kind,
@@ -931,12 +930,12 @@ impl Session {
         let expr = self.expr_at(index, offset)?;
         let tables = &self.checked.module_tables[index];
         match tables.name_res.get(&expr)? {
-            NameRes::Local(slot) => {
+            NameRes::Local(_) => {
                 let name = match &self.modules[index].lowered.module.expr(expr).kind {
                     ast::ExprKind::Name(name) => name.clone(),
                     _ => return None,
                 };
-                let _ = slot;
+
                 let span = tables
                     .bindings
                     .iter()

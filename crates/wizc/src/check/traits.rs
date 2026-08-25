@@ -193,7 +193,6 @@ fn holds_inner(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::check::types::{EnumId, StructId};
 
     fn world() -> World {
         World::new()
@@ -253,7 +252,6 @@ mod tests {
         assert!(!holds(&world, &opt_float, Trait::Hash, &[]));
         let opt_int = Ty::Enum(world.option, vec![Ty::Int]);
         assert!(holds(&world, &opt_int, Trait::Hash, &[]));
-        let _ = (StructId(0), EnumId(0));
     }
 
     #[test]

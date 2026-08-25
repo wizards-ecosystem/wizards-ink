@@ -1046,7 +1046,6 @@ impl<'a> Interp<'a> {
     /// is perfectly well defined.
     fn eval_range(&mut self, frame: &mut Frame, expr: ExprId) -> Flow<(i64, i64, bool)> {
         let module = frame.module;
-        let span = self.ast(module).expr(expr).span;
         let ast::ExprKind::Range {
             start,
             end,
@@ -1055,7 +1054,6 @@ impl<'a> Interp<'a> {
         else {
             unreachable!("range position survived checking");
         };
-        let _ = span;
         let s = self.eval_int(frame, start)?;
         let e = self.eval_int(frame, end)?;
         Ok((s, e, inclusive))

@@ -58,9 +58,7 @@ pub fn merge(_base: &str, ours: &str, theirs: &str) -> Outcome {
     }
 
     // Everything but the clauses has to be identical, token for token.
-    if skeleton(ours, &ours_lexed, &ours_clauses)
-        != skeleton(theirs, &theirs_lexed, &theirs_clauses)
-    {
+    if skeleton(ours, &ours_clauses) != skeleton(theirs, &theirs_clauses) {
         return Outcome::Conflict("the two sides changed more than effect clauses");
     }
     if ours_clauses.len() != theirs_clauses.len() {
@@ -127,7 +125,7 @@ fn clauses(source: &str, lexed: &Lexed, tree: &SyntaxTree) -> Vec<Clause> {
                 out.push(Clause {
                     name,
                     span: Span::new(start, span.end),
-                    effects: effect_paths(source, lexed, tree, clause),
+                    effects: effect_paths(source, tree, clause),
                 });
             }
             None => {
@@ -156,7 +154,7 @@ fn clause_has_comment(lexed: &Lexed, tree: &SyntaxTree, clause: NodeId) -> bool 
     })
 }
 
-fn effect_paths(source: &str, lexed: &Lexed, tree: &SyntaxTree, clause: NodeId) -> Vec<String> {
+fn effect_paths(source: &str, tree: &SyntaxTree, clause: NodeId) -> Vec<String> {
     let mut paths = Vec::new();
     for path in tree.nodes_of(clause, NodeKind::EffectPath) {
         let span = tree.node(path).span;
@@ -169,7 +167,7 @@ fn effect_paths(source: &str, lexed: &Lexed, tree: &SyntaxTree, clause: NodeId) 
             paths.push(text);
         }
     }
-    let _ = lexed;
+
     paths
 }
 
@@ -210,8 +208,7 @@ fn signature_end(lexed: &Lexed, tree: &SyntaxTree, item: NodeId) -> Option<u32> 
 
 /// The file with every clause cut out, so two sides can be compared on the
 /// code alone.
-fn skeleton(source: &str, lexed: &Lexed, clauses: &[Clause]) -> String {
-    let _ = lexed;
+fn skeleton(source: &str, clauses: &[Clause]) -> String {
     let mut out = source.to_string();
     for clause in clauses.iter().rev() {
         out.replace_range(clause.span.start as usize..clause.span.end as usize, "");

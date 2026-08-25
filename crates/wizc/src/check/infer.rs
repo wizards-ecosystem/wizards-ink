@@ -35,7 +35,7 @@ pub fn check_fn_body(
     );
     checker.generic_names = fn_generic_names(ast, info.body, info.span);
 
-    checker.push_body(info.body, info.ret.clone(), false, false);
+    checker.push_body(info.body, info.ret.clone(), false);
     for param in &info.params {
         checker.declare_param(&param.name, param.inout, param.ty.clone(), param.span);
     }
@@ -70,7 +70,7 @@ pub fn check_test_body(
         Vec::new(),
         Vec::new(),
     );
-    checker.push_body(body, Ty::unit(), false, false);
+    checker.push_body(body, Ty::unit(), false);
     let body_ty = checker.infer_expr(body, None);
     checker.check_body_result(body, &body_ty, &Ty::unit());
     checker.pop_body();
@@ -96,7 +96,7 @@ pub fn check_const_body(
         Vec::new(),
         Vec::new(),
     );
-    checker.push_body(value, Ty::unit(), false, false);
+    checker.push_body(value, Ty::unit(), false);
     checker.const_mode = true;
     let ty = checker.infer_expr(value, annotation.as_ref());
     checker.const_mode = false;
@@ -367,8 +367,7 @@ impl<'a> Checker<'a> {
 
     // ---- bodies, scopes, locals ----
 
-    fn push_body(&mut self, key: ExprId, ret: Ty, is_closure: bool, escaping: bool) {
-        let _ = is_closure;
+    fn push_body(&mut self, key: ExprId, ret: Ty, escaping: bool) {
         self.scope_spans.push(self.ast.expr(key).span);
         self.bodies.push(BodyCtx {
             key,
@@ -1489,13 +1488,12 @@ impl<'a> Checker<'a> {
         let saved = std::mem::replace(&mut self.allow_fn_param, true);
         let callee_ty = self.infer_expr(callee, None);
         self.allow_fn_param = saved;
-        self.check_value_call(expr, callee, callee_ty, args, span)
+        self.check_value_call(expr, callee_ty, args, span)
     }
 
     fn check_value_call(
         &mut self,
         expr: ExprId,
-        callee: ExprId,
         callee_ty: Ty,
         args: &[ast::Arg],
         span: Span,
@@ -1543,7 +1541,7 @@ impl<'a> Checker<'a> {
                         args: sources,
                     },
                 );
-                let _ = callee;
+
                 (*ret).clone()
             }
             // An unresolved callee is a mark, not a wall: the arguments were
@@ -2680,7 +2678,7 @@ impl<'a> Checker<'a> {
             None => expected_ret.unwrap_or_else(|| self.u.fresh()),
         };
 
-        self.push_body(expr, ret_ty.clone(), true, escaping);
+        self.push_body(expr, ret_ty.clone(), escaping);
         for (p, ty) in params.iter().zip(&param_tys) {
             self.declare_param(&p.name.text, false, ty.clone(), p.name.span);
         }
@@ -2703,8 +2701,7 @@ impl<'a> Checker<'a> {
         match op {
             Add | Sub | Mul | Div | Rem => {
                 let lhs_ty = self.infer_expr(lhs, None);
-                let rhs_ty = self.infer_expr(rhs, Some(&lhs_ty));
-                let _ = rhs_ty;
+                self.infer_expr(rhs, Some(&lhs_ty));
                 match self.u.shallow(&lhs_ty) {
                     Ty::Int => Ty::Int,
                     Ty::Float => Ty::Float,
@@ -3687,8 +3684,7 @@ impl<'a> Checker<'a> {
                 field_ty
             }
             ExprKind::Index { base, index } => {
-                let base_place_ty = self.check_place(base, need_mut);
-                let _ = base_place_ty;
+                self.check_place(base, need_mut);
                 // Re-type the index against the base type computed as a place.
                 let (ty, _) = self.infer_index_on_place(expr, base, index, span);
                 self.audit.push((span, ty.clone()));
@@ -3950,7 +3946,6 @@ impl<'a> Checker<'a> {
                 Ty::Fn(..) => format!("`{blamed}` is a function"),
                 _ => format!("`{blamed}` does not"),
             };
-            let name = check.wanted.name();
             let requirement = check.wanted.requirement();
             self.error(
                 "missing-bound",
@@ -3960,7 +3955,6 @@ impl<'a> Checker<'a> {
                     check.why
                 ),
             );
-            let _ = name;
         }
     }
 

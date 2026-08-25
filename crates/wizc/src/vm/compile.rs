@@ -431,7 +431,7 @@ impl<'a> Compiler<'a> {
             ExprKind::Call { callee, args } => {
                 let target = self.tables(module).call_res.get(&expr).map(|r| r.target);
                 if let Some(CallTarget::Value) = target {
-                    return self.call_value(expr, callee, &args, dst, span);
+                    return self.call_value(callee, &args, dst, span);
                 }
                 // `a.f(b)` parses as a call of a field expression; the checker
                 // says which is the receiver.
@@ -898,14 +898,7 @@ impl<'a> Compiler<'a> {
 
     // ---- calls ----
 
-    fn call_value(
-        &mut self,
-        expr: ExprId,
-        callee: ExprId,
-        args: &[ast::Arg],
-        dst: Reg,
-        span: Span,
-    ) {
+    fn call_value(&mut self, callee: ExprId, args: &[ast::Arg], dst: Reg, span: Span) {
         let mark = self.mark();
         let callee_reg = self.expr_temp(callee);
         let start = self.temps(args.len() as u32);
@@ -917,7 +910,6 @@ impl<'a> Compiler<'a> {
             span,
         );
         self.release(mark);
-        let _ = expr;
     }
 
     fn call(
