@@ -95,8 +95,12 @@ for functions/variables/modules, `UpperCamelCase` for types and enum variants.
 ## Literals
 
 - Integer: `0`, `42`, `1_000_000` (underscore separators). Type `Int`.
-- Float: `3.14`, `0.5`, `1_000.25`. A leading or trailing bare `.` is not a float
-  (`1.` and `.5` are errors). Type `Float`.
+- Float: `3.14`, `0.5`, `1_000.25`, and scientific notation — `1.0e16`, `1e-9`,
+  `2.5E+3`. An exponent makes a literal a `Float` with or without a decimal point, and
+  needs at least one digit after its optional sign, which is what keeps the `e` in
+  `5.each(f)` the start of a name. A leading or trailing bare `.` is not a float
+  (`1.` and `.5` are errors). A literal outside what binary64 holds is an error, not an
+  infinity. Type `Float`.
 - Boolean: `true`, `false`.
 - String: double-quoted, always interpolating — see
   [chapter 8](08-strings.md). Escapes: `\n \t \\ \" \r \0 \u{XXXX}`; `{{` and `}}` for

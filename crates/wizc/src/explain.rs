@@ -156,6 +156,25 @@ containers, so they carry one; a value of such a type is linear too.
 See docs/spec/12-resources.md.",
     ),
     (
+        "float-literal-range",
+        "\
+A float literal names a value `Float` cannot hold.
+
+`Float` is IEEE 754 binary64
+([ADR-0013](../../docs/decisions/0013-numeric-semantics.md)), so the largest finite
+value is about 1.8e308 and `1e400` is not a number it can be. Rounding it to infinity
+would make the literal mean something nobody wrote, and reading it as 0.0 — which this
+used to do, silently — is further still.
+
+    let big = 1e400        // error
+    let big = 1e308        // fine
+
+Infinity is reachable by arithmetic (`1.0 / 0.0`), where it is IEEE's answer to a
+question actually asked. It is not something a literal can spell.
+
+See docs/spec/01-lexical.md.",
+    ),
+    (
         "nesting-limit",
         "\
 An expression, type or pattern nests deeper than Wizzy will follow.

@@ -81,6 +81,10 @@ impl<'s> Lexer<'s> {
         self.rest().chars().nth(1)
     }
 
+    fn peek3(&self) -> Option<char> {
+        self.rest().chars().nth(2)
+    }
+
     fn bump(&mut self) -> Option<char> {
         let c = self.peek()?;
         self.pos += c.len_utf8() as u32;
@@ -372,10 +376,18 @@ impl<'s> Lexer<'s> {
     // while `1..10` and `1.doubled()` lex as Int, then `..` / `.`.
     fn number(&mut self, start: u32) {
         self.digits();
-        let is_float = self.peek() == Some('.') && matches!(self.peek2(), Some('0'..='9'));
+        let mut is_float = self.peek() == Some('.') && matches!(self.peek2(), Some('0'..='9'));
         if is_float {
             self.bump();
             self.digits();
+        }
+        if self.at_exponent() {
+            self.bump();
+            if matches!(self.peek(), Some('+' | '-')) {
+                self.bump();
+            }
+            self.digits();
+            is_float = true;
         }
         self.emit(
             if is_float {
@@ -385,6 +397,22 @@ impl<'s> Lexer<'s> {
             },
             start,
         );
+    }
+
+    /// Whether an `e` here starts an exponent rather than a name.
+    ///
+    /// It does only when digits follow, optionally through one sign, which is
+    /// what keeps `1.doubled()` and `5.each(f)` reading as calls: an `e`
+    /// with no digits behind it is the start of an identifier.
+    fn at_exponent(&self) -> bool {
+        if !matches!(self.peek(), Some('e' | 'E')) {
+            return false;
+        }
+        match self.peek2() {
+            Some('0'..='9') => true,
+            Some('+' | '-') => matches!(self.peek3(), Some('0'..='9')),
+            _ => false,
+        }
     }
 
     fn digits(&mut self) {
@@ -542,6 +570,26 @@ mod tests {
         assert_eq!(kinds("1..10"), vec![Int, DotDot, Int]);
         assert_eq!(kinds("1..=100"), vec![Int, DotDotEq, Int]);
         assert_eq!(kinds("5.doubled()"), vec![Int, Dot, Ident, LParen, RParen]);
+    }
+
+    #[test]
+    fn exponents_are_floats_and_names_are_not() {
+        assert_eq!(kinds("1.0e16 1e-9 2.5E+3 7e0"), vec![Float; 4]);
+        // An exponent makes a Float of a literal with no point at all.
+        assert_eq!(kinds("1e9"), vec![Float]);
+        // No digits after the `e`, so it is the start of a name.
+        assert_eq!(
+            kinds("5.each(f)"),
+            vec![Int, Dot, Ident, LParen, Ident, RParen]
+        );
+        assert_eq!(kinds("1e"), vec![Int, Ident]);
+        assert_eq!(kinds("1e+"), vec![Int, Ident, Plus]);
+        // The range operator is not an exponent, and neither is a field.
+        assert_eq!(kinds("1e1..2e1"), vec![Float, DotDot, Float]);
+        assert_eq!(
+            kinds("1.0e2.round()"),
+            vec![Float, Dot, Ident, LParen, RParen]
+        );
     }
 
     #[test]

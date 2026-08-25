@@ -866,7 +866,20 @@ impl<'s> Lowerer<'s> {
             }
             T::Float => {
                 let digits: String = text.chars().filter(|c| *c != '_').collect();
-                ExprKind::Float(digits.parse::<f64>().unwrap_or(0.0))
+                // A literal too large to hold rounds to infinity, and silently
+                // reading it as 0.0 — which is what the fallback used to do —
+                // is the furthest possible thing from what was written.
+                match digits.parse::<f64>() {
+                    Ok(n) if n.is_finite() => ExprKind::Float(n),
+                    _ => {
+                        self.error(
+                            "float-literal-range",
+                            token.span,
+                            "this literal is outside what Float can hold (64-bit IEEE 754)",
+                        );
+                        ExprKind::Missing
+                    }
+                }
             }
             T::True => ExprKind::Bool(true),
             T::False => ExprKind::Bool(false),
