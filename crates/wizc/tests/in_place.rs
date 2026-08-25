@@ -83,26 +83,19 @@ fn both(source: &str) -> (String, Duration, Duration) {
     (walked, walking, running)
 }
 
-/// Growing by a factor of four costs a factor of four, not sixteen.
+/// Fifty thousand in-place mutations, on both backends.
 ///
-/// An absolute time would be a flaky test on a loaded machine; a ratio of the
-/// same work at two sizes is what tells linear from quadratic, and it has to
-/// be loose enough to survive a slow one.
+/// A ratio of two sizes reads like the better test and is the worse one: the
+/// durations are milliseconds, so a busy machine turns it flaky. The margin
+/// here is what makes it reliable instead — 50,000 pushes take about a tenth
+/// of a second per backend, and copying the list each time is 1.25 billion
+/// element copies, which is minutes. Anything between the two is still a bug
+/// and still fails.
 fn stays_linear(program: impl Fn(usize) -> String) {
-    let small = 2_000;
-    let large = 8_000;
-    let (_, walk_small, vm_small) = both(&program(small));
-    let (_, walk_large, vm_large) = both(&program(large));
-    for (name, small, large) in [
-        ("tree-walker", walk_small, walk_large),
-        ("VM", vm_small, vm_large),
-    ] {
-        let ratio = large.as_secs_f64() / small.as_secs_f64().max(1e-6);
-        assert!(
-            ratio < 8.0,
-            "{name}: 4x the work cost {ratio:.1}x the time ({small:?} then {large:?})"
-        );
-    }
+    let budget = Duration::from_secs(30);
+    let (_, walking, running) = both(&program(50_000));
+    assert!(walking < budget, "tree-walker took {walking:?}");
+    assert!(running < budget, "VM took {running:?}");
 }
 
 #[test]

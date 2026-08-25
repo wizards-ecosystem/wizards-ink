@@ -173,3 +173,54 @@ fn a_file_with_an_unreadable_character_is_not_formatted() {
     let source = "fn main() uses io {\n    let xs = [1, @, 3]\n    print(\"hi\")\n}\n";
     assert!(wizc::fmt::format(source).is_err());
 }
+
+/// A reserved word where a name goes is one diagnostic, at each place it is
+/// written.
+///
+/// The parser only noticed reserved words where an *expression* goes, so a
+/// field called `where` produced "expected an identifier" — about a word that
+/// plainly is one — and then several more complaints as the construct fell
+/// apart around it. It now says which word and why, takes it as the name it
+/// was meant to be, and the rest of the program elaborates.
+#[test]
+fn a_reserved_word_where_a_name_goes_is_reported_once() {
+    let found = codes(
+        "struct Query {\n    where: String\n}\n\nfn main() uses io {\n    let q = Query(where: \"x\")\n    print(q.where)\n}\n",
+    );
+    assert_eq!(
+        found,
+        vec!["reserved-word", "reserved-word", "reserved-word"],
+        "one per occurrence: the field, the label, the access"
+    );
+}
+
+#[test]
+fn a_reserved_word_can_be_read_and_written() {
+    // Five occurrences, five diagnostics. The body used to split in two at
+    // `where + 1`, which added a type error about a function that is fine.
+    let found = codes(
+        "fn spec(where: Int) -> Int {\n    where + 1\n}\n\nfn main() uses io {\n    print(\"{spec(where: 1)}\")\n}\n",
+    );
+    assert_eq!(found.iter().filter(|c| **c == "reserved-word").count(), 5);
+    assert_eq!(found.len(), 5, "{found:?}");
+}
+
+#[test]
+fn an_import_of_a_reserved_word_says_which_word() {
+    let found = codes("import spec\n\nfn main() uses io {\n    print(\"hi\")\n}\n");
+    assert!(found.contains(&"reserved-word"), "{found:?}");
+}
+
+#[test]
+fn a_loop_keyword_is_still_not_a_name() {
+    // `while` and `loop` are the loop they mean; `do` is a shape Wizzy does
+    // not have, so there is nothing to read it as.
+    assert_eq!(
+        codes("fn main() {\n    var i = 0\n    while i < 2 {\n        i = i + 1\n    }\n}\n"),
+        vec!["one-loop"]
+    );
+    assert!(
+        codes("fn main() uses io {\n    do {\n        print(\"x\")\n    }\n}\n")
+            .contains(&"one-loop")
+    );
+}

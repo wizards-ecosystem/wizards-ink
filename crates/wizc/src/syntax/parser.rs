@@ -130,9 +130,21 @@ impl<'s> Parser<'s> {
     }
 
     fn expect(&mut self, kind: TokenKind) {
-        if !self.eat(kind) {
-            self.err_here("expected", format!("expected {}", token_name(kind)));
+        if self.eat(kind) {
+            return;
         }
+        // A reserved word where a name goes is a name the author meant to
+        // write. Saying `expected an identifier` leaves them looking at a
+        // word that plainly is one, so say which word and why — and take it,
+        // so the field or parameter still has a name and the rest of the
+        // construct parses instead of resynchronising around it.
+        if kind == T::Ident && self.at(T::Reserved) {
+            let diagnostic = self.reserved_diagnostic();
+            self.diagnostics.push(diagnostic);
+            self.advance();
+            return;
+        }
+        self.err_here("expected", format!("expected {}", token_name(kind)));
     }
 
     fn skip_newlines(&mut self) {
@@ -787,7 +799,10 @@ impl<'s> Parser<'s> {
                 self.advance();
                 self.for_rest(m);
             }
-            T::Reserved => {
+            // `do` is a shape Wizzy does not have, so there is nothing to
+            // read it as. Every other reserved word is one somebody meant as
+            // a name, and falls through to be read as one.
+            T::Reserved if self.cur_text() == "do" => {
                 self.reserved_error();
             }
             _ => self.expr_or_assign_stmt(),
@@ -1005,7 +1020,20 @@ impl<'s> Parser<'s> {
                 self.expr(PREFIX_BP);
                 self.close(m, UnaryExpr)
             }
-            T::Reserved => self.reserved_error(),
+            // A word held for a future feature is one somebody meant as a
+            // name, and the parser takes it as a name where one is declared.
+            // Reading it as one here too is what lets `where + 1` stay a
+            // single expression instead of splitting into two statements and
+            // three more diagnostics. A loop keyword is nobody's variable, so
+            // it stays an error tree.
+            T::Reserved => {
+                let is_loop = matches!(self.cur_text(), "while" | "loop" | "do");
+                let diagnostic = self.reserved_diagnostic();
+                self.diagnostics.push(diagnostic);
+                let m = self.open();
+                self.advance();
+                self.close(m, if is_loop { ErrorTree } else { NameExpr })
+            }
             T::Return | T::Break | T::Continue => self.jump_in_expression(),
             _ => self.advance_with_error("expected-expression", "expected an expression"),
         }
@@ -1103,7 +1131,14 @@ impl<'s> Parser<'s> {
                 break;
             }
             let a = self.open();
-            if self.at(T::Ident) && self.nth(1) == T::Colon {
+            // A label is a name, so a reserved word in that position is the
+            // same mistake as one in a field declaration and gets the same
+            // answer rather than being parsed as an expression.
+            if matches!(self.nth(0), T::Ident | T::Reserved) && self.nth(1) == T::Colon {
+                if self.at(T::Reserved) {
+                    let diagnostic = self.reserved_diagnostic();
+                    self.diagnostics.push(diagnostic);
+                }
                 self.advance();
                 self.advance();
                 self.skip_newlines();

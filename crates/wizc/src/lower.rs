@@ -134,10 +134,16 @@ impl<'s> Lowerer<'s> {
         lines.join("\n")
     }
 
+    /// The names written in a node.
+    ///
+    /// A reserved word counts: the parser takes one where a name belongs and
+    /// reports it there, so the field or label still has the name the author
+    /// wrote and the rest of the program elaborates around it. Dropping it
+    /// here would turn one reported mistake into several unreported ones.
     fn idents(&self, node: NodeId) -> Vec<Name> {
         self.tree
             .tokens(self.lexed, node)
-            .filter(|t| t.kind == T::Ident)
+            .filter(|t| matches!(t.kind, T::Ident | T::Reserved))
             .map(|t| Name {
                 text: t.span.text(self.source).to_string(),
                 span: t.span,

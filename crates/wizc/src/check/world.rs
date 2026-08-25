@@ -1075,7 +1075,7 @@ impl World {
                         diagnostics.push(Diagnostic::error(
                             "unknown-module",
                             import.span,
-                            format!("cannot find module `{name}` â€” expected `{name}.wzi` in this project"),
+                            format!("cannot find module `{name}` — expected `{name}.wzi` in this project"),
                         ));
                         None
                     }
@@ -1712,7 +1712,7 @@ impl World {
                                 "private-item",
                                 span,
                                 format!(
-                                    "`{}.{}` is private â€” mark it `pub` to use it here",
+                                    "`{}.{}` is private — mark it `pub` to use it here",
                                     alias.text, type_name.text
                                 ),
                             ));
