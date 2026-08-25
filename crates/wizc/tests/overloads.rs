@@ -504,3 +504,67 @@ fn a_marked_first_argument_is_not_a_second_complaint() {
     ));
     assert_eq!(found, vec!["unknown-name"]);
 }
+
+/// A field holding a function is the one shape where a reader has every right
+/// to expect a dot-call to work, and there is no method concept to fall back
+/// on: `a.f(b)` *is* `f(a, b)`. So the diagnostic names the field and writes
+/// out the parentheses that say which of the two was meant.
+#[test]
+fn a_field_holding_a_function_says_how_to_call_it() {
+    const SOURCE: &str = "\
+struct Handler {
+    f: fn(Int) -> Int
+}
+
+fn main() uses io {
+    let h = Handler(f: fn(x: Int) -> Int { x + 1 })
+    print(\"{h.f(3)}\")
+}
+";
+    let opened = session(SOURCE);
+    let found = opened.diagnostics();
+    assert_eq!(found.len(), 1, "{found:?}");
+    let diagnostic = &found[0].diagnostic;
+    assert_eq!(diagnostic.code, "unknown-method");
+    assert!(
+        diagnostic.message.contains("is a field of Handler holding"),
+        "{}",
+        diagnostic.message
+    );
+
+    // And the fix-it is the whole answer: applying it compiles and runs.
+    let fixit = diagnostic.fixits.first().expect("a fix-it");
+    assert_eq!(
+        fixit.applicability,
+        wizc::diagnostics::Applicability::MachineApplicable
+    );
+    let mut patched = SOURCE.to_string();
+    let mut edits = fixit.edits.clone();
+    edits.sort_by_key(|e| std::cmp::Reverse(e.span.start));
+    for edit in edits {
+        patched.replace_range(
+            edit.span.start as usize..edit.span.end as usize,
+            &edit.replacement,
+        );
+    }
+    assert!(patched.contains("(h.f)(3)"), "{patched}");
+    let fixed = session(&patched);
+    assert!(fixed.diagnostics().is_empty(), "{:?}", fixed.diagnostics());
+    assert_eq!(run(&fixed), "4\n");
+}
+
+/// The generic case shows the type at the call rather than the declaration's
+/// parameter, because that is what the reader is holding.
+#[test]
+fn the_field_type_is_the_one_at_this_call() {
+    let found = session(
+        "struct Box<T> {\n    make: fn() -> T\n}\n\n\
+         fn main() {\n    let b = Box(make: fn() -> Int { 1 })\n    let _ = b.make()\n}\n",
+    );
+    let diagnostic = &found.diagnostics()[0].diagnostic;
+    assert!(
+        diagnostic.message.contains("fn() -> Int"),
+        "{}",
+        diagnostic.message
+    );
+}
