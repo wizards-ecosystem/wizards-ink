@@ -503,8 +503,23 @@ impl<'s> Parser<'s> {
             T::Let => self.const_item(),
             T::Test => self.test_item(),
             T::Effect => self.effect_item(),
+            // A reserved word where an item goes names a whole construct Wizzy
+            // does not have, so the whole construct is what is refused. Taking
+            // only the word left `Foo {` to be reported as a missing newline
+            // and the closing `}` as a bad item: one refusal, three sentences.
+            // This is what the statement-level `while`/`loop` arm already does.
             T::Reserved => {
-                self.reserved_error();
+                let diagnostic = self.reserved_diagnostic();
+                self.diagnostics.push(diagnostic);
+                let m = self.open();
+                self.advance();
+                while !self.at(T::Newline) && !self.at(T::LBrace) && !self.at_eof() {
+                    self.advance();
+                }
+                if self.at(T::LBrace) {
+                    self.skip_balanced(false);
+                }
+                self.close(m, ErrorTree);
             }
             _ => {
                 self.err_here(
@@ -1647,6 +1662,14 @@ impl<'s> Parser<'s> {
                     loop {
                         self.skip_newlines();
                         if self.at_eof() {
+                            break;
+                        }
+                        // `Foo<>` is one refusal. Reading the `>` as a type
+                        // consumed it, and then the list had no closer either —
+                        // two sentences for one mistake. `>` is a closing
+                        // bracket only here, so the guard is here rather than
+                        // in `is_closer`, where a comparison would meet it.
+                        if self.at(T::Gt) {
                             break;
                         }
                         self.type_ref();

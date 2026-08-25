@@ -1466,7 +1466,17 @@ impl<'a> Checker<'a> {
                 let _ = callee;
                 (*ret).clone()
             }
-            Ty::Error | Ty::Never => Ty::Error,
+            // An unresolved callee is a mark, not a wall: the arguments were
+            // still written and the mistakes in them are still mistakes
+            // ([ADR-0029](../../../../docs/decisions/0029-marked-core.md)).
+            // `g(1, zzz)` reported only the missing `g`, so removing the whole
+            // call produced the same diagnostics.
+            Ty::Error | Ty::Never => {
+                for arg in args {
+                    self.infer_arg(arg.value, None, false);
+                }
+                Ty::Error
+            }
             other => {
                 let shown = display(&self.u.resolve(&other), self.world);
                 self.error(

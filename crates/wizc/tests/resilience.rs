@@ -406,3 +406,65 @@ fn a_statement_after_a_deep_one_is_still_read() {
         assert!(codes.contains(&"unknown-name"), "{codes:?}");
     });
 }
+
+/// One refusal is one sentence.
+///
+/// Each of these produced several, because the parser took the token it
+/// objected to and then read the rest of the construct as if it were Wizzy.
+#[test]
+fn one_mistake_is_reported_once() {
+    for (source, code) in [
+        // `trait Foo { .. }` used to give `reserved-word`, then a missing
+        // newline for `Foo {`, then a bad item for the closing brace.
+        ("trait Foo {\n}\n\nfn g() {\n}\n", "reserved-word"),
+        (
+            "impl Foo for Bar {\n    fn a() {\n    }\n}\n",
+            "reserved-word",
+        ),
+        // `List<>` used to give `expected-type` and then `expected >`,
+        // because reading `>` as a type consumed the closer.
+        ("fn f(x: List<>) {\n}\n", "type-arity"),
+    ] {
+        let lexed = lexer::lex(source);
+        let parsed = parser::parse(source, &lexed);
+        let lowered = lower::lower(source, &lexed, &parsed.tree);
+        let checked = check::check_program(&[("main".to_string(), &lowered.module)], 0);
+        let codes: Vec<&str> = parsed
+            .diagnostics
+            .iter()
+            .chain(lowered.diagnostics.iter())
+            .map(|d| d.code)
+            .chain(
+                checked
+                    .module_tables
+                    .iter()
+                    .flat_map(|t| t.diagnostics.iter().map(|d| d.code)),
+            )
+            .collect();
+        assert_eq!(codes, vec![code], "{source:?}");
+    }
+}
+
+/// An unresolved callee is a mark, not a wall.
+///
+/// `g(1, zzz)` reported only the missing `g`, so deleting the whole call
+/// produced exactly the same diagnostics — the arguments contributed nothing.
+/// ADR-0029: the tree elaborates.
+#[test]
+fn the_arguments_of_an_unknown_call_are_still_checked() {
+    let source = "fn f() {\n    g(1, zzz_canary)\n}\n";
+    let lexed = lexer::lex(source);
+    let parsed = parser::parse(source, &lexed);
+    let lowered = lower::lower(source, &lexed, &parsed.tree);
+    let checked = check::check_program(&[("main".to_string(), &lowered.module)], 0);
+    let messages: Vec<&String> = checked
+        .module_tables
+        .iter()
+        .flat_map(|t| t.diagnostics.iter().map(|d| &d.message))
+        .collect();
+    assert!(messages.iter().any(|m| m.contains("`g`")), "{messages:?}");
+    assert!(
+        messages.iter().any(|m| m.contains("zzz_canary")),
+        "{messages:?}"
+    );
+}
