@@ -47,7 +47,26 @@ enum Ty {
     Bool,
     Str,
     Ints,
+    /// The two declared types every generated program carries, so the
+    /// generator never has to invent a name: a struct with a field of each
+    /// interesting kind, and an enum with an empty variant and two payloads.
+    Rec,
+    Tag,
 }
+
+/// The declarations every program starts with.
+const PRELUDE: &str = "struct P {
+    a: Int
+    b: String
+}
+
+enum E {
+    Zero
+    One(Int)
+    Two(Int, String)
+}
+
+";
 
 /// An expression of exactly this type. Type-first, so the program compiles by
 /// construction rather than by luck.
@@ -67,7 +86,7 @@ fn expr(rng: &mut Rng, ty: Ty, depth: usize, scope: &Scope) -> String {
     let leaf = depth == 0;
     match ty {
         Ty::Int => {
-            let choice = if leaf { 0 } else { rng.below(9) };
+            let choice = if leaf { 0 } else { rng.below(11) };
             match choice {
                 0 => rng
                     .pick(&[
@@ -109,6 +128,14 @@ fn expr(rng: &mut Rng, ty: Ty, depth: usize, scope: &Scope) -> String {
                     expr(rng, Ty::Int, depth - 1, scope)
                 ),
                 6 => format!("{}.len()", expr(rng, Ty::Ints, depth - 1, scope)),
+                // A field, and a match over every variant: the two ways an Int
+                // comes out of a declared type.
+                9 => format!("{}.a", expr(rng, Ty::Rec, depth - 1, scope)),
+                10 => format!(
+                    "match {} {{ E.Zero => {}, E.One(x) => x, E.Two(x, _) => x }}",
+                    expr(rng, Ty::Tag, depth - 1, scope),
+                    expr(rng, Ty::Int, depth - 1, scope)
+                ),
                 7 => format!(
                     "if {} {{ {} }} else {{ {} }}",
                     expr(rng, Ty::Bool, depth - 1, scope),
@@ -177,7 +204,7 @@ fn expr(rng: &mut Rng, ty: Ty, depth: usize, scope: &Scope) -> String {
             }
         }
         Ty::Str => {
-            let choice = if leaf { 0 } else { rng.below(5) };
+            let choice = if leaf { 0 } else { rng.below(7) };
             match choice {
                 0 => format!("\"{}\"", rng.pick(&["a", "", "x y", "\\n", "{{"])),
                 1 => format!("\"<{{{}}}>\"", expr(rng, Ty::Int, depth - 1, scope)),
@@ -192,10 +219,41 @@ fn expr(rng: &mut Rng, ty: Ty, depth: usize, scope: &Scope) -> String {
                     expr(rng, Ty::Int, depth - 1, scope),
                     expr(rng, Ty::Int, depth - 1, scope)
                 ),
+                4 => format!("{}.b", expr(rng, Ty::Rec, depth - 1, scope)),
+                // Rendering a declared value is what `render_debug` is for, and
+                // the two backends share it — so what this catches is a
+                // disagreement about the value that reaches it.
+                5 => format!(
+                    "\"<{{{}}}|{{{}}}>\"",
+                    expr(rng, Ty::Rec, depth - 1, scope),
+                    expr(rng, Ty::Tag, depth - 1, scope)
+                ),
                 _ => format!(
                     "\"<{{if {} {{ {} }} else {{ {} }}}}>\"",
                     expr(rng, Ty::Bool, depth - 1, scope),
                     expr(rng, Ty::Str, depth - 1, scope),
+                    expr(rng, Ty::Str, depth - 1, scope)
+                ),
+            }
+        }
+        Ty::Rec => {
+            if leaf {
+                return "P(a: 1, b: \"p\")".to_string();
+            }
+            format!(
+                "P(a: {}, b: {})",
+                expr(rng, Ty::Int, depth - 1, scope),
+                expr(rng, Ty::Str, depth - 1, scope)
+            )
+        }
+        Ty::Tag => {
+            let choice = if leaf { 0 } else { rng.below(3) };
+            match choice {
+                0 => "E.Zero".to_string(),
+                1 => format!("E.One({})", expr(rng, Ty::Int, depth - 1, scope)),
+                _ => format!(
+                    "E.Two({}, {})",
+                    expr(rng, Ty::Int, depth - 1, scope),
                     expr(rng, Ty::Str, depth - 1, scope)
                 ),
             }
@@ -225,10 +283,11 @@ type Scope = Vec<(String, Ty)>;
 
 /// A whole program: some bindings, a loop or two, and prints of what they hold.
 fn program(rng: &mut Rng) -> String {
-    let mut out = String::from("fn main() uses io {\n");
+    let mut out = String::from(PRELUDE);
+    out.push_str("fn main() uses io {\n");
     let mut scope: Scope = Vec::new();
     for _ in 0..(2 + rng.below(5)) {
-        match rng.below(6) {
+        match rng.below(7) {
             // A binding, which later statements may read.
             0 | 1 => {
                 let ty = ANY[rng.below(ANY.len())];
@@ -246,6 +305,23 @@ fn program(rng: &mut Rng) -> String {
                     expr(rng, Ty::Int, 1, &scope)
                 ));
                 scope.push((name, Ty::Int));
+            }
+            // A copy, mutated, with both printed. Value semantics is the
+            // language's central promise — a mutation is never visible through
+            // another variable — and it is where an ownership-threading VM and
+            // a tree-walker most easily part company: one may reuse a buffer in
+            // place where the other copies.
+            4 => {
+                let original = format!("v{}", scope.len());
+                let copy = format!("v{}", scope.len() + 1);
+                out.push_str(&format!(
+                    "    let {original} = {}\n    var {copy} = {original}\n    \
+                     {copy}.a = {}\n    print(\"{{{original}}}|{{{copy}}}\")\n",
+                    expr(rng, Ty::Rec, 2, &scope),
+                    expr(rng, Ty::Int, 1, &scope)
+                ));
+                scope.push((original, Ty::Rec));
+                scope.push((copy, Ty::Rec));
             }
             // An `if` statement, so a branch that is not taken is compiled
             // and not run.
@@ -276,7 +352,15 @@ fn program(rng: &mut Rng) -> String {
     out
 }
 
-const ANY: &[Ty] = &[Ty::Int, Ty::Float, Ty::Bool, Ty::Str, Ty::Ints];
+const ANY: &[Ty] = &[
+    Ty::Int,
+    Ty::Float,
+    Ty::Bool,
+    Ty::Str,
+    Ty::Ints,
+    Ty::Rec,
+    Ty::Tag,
+];
 
 /// Runs one program on both backends: `(output, panic)` for each.
 fn both(source: &str) -> ((String, String), (String, String)) {
