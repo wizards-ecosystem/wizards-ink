@@ -51,7 +51,17 @@ enum Ty {
 
 /// An expression of exactly this type. Type-first, so the program compiles by
 /// construction rather than by luck.
-fn expr(rng: &mut Rng, ty: Ty, depth: usize) -> String {
+fn expr(rng: &mut Rng, ty: Ty, depth: usize, scope: &Scope) -> String {
+    // A name already in scope, sometimes, when one of the right type exists.
+    // Reading a binding is the whole reason to have written it.
+    let of_type: Vec<&String> = scope
+        .iter()
+        .filter(|(_, held)| *held == ty)
+        .map(|(name, _)| name)
+        .collect();
+    if !of_type.is_empty() && rng.below(3) == 0 {
+        return of_type[rng.below(of_type.len())].clone();
+    }
     // Leaves only, past the bound: the tree has to end somewhere, and a
     // generator with no floor writes programs nothing can hold.
     let leaf = depth == 0;
@@ -73,43 +83,43 @@ fn expr(rng: &mut Rng, ty: Ty, depth: usize) -> String {
                     .to_string(),
                 1 => format!(
                     "({} + {})",
-                    expr(rng, Ty::Int, depth - 1),
-                    expr(rng, Ty::Int, depth - 1)
+                    expr(rng, Ty::Int, depth - 1, scope),
+                    expr(rng, Ty::Int, depth - 1, scope)
                 ),
                 2 => format!(
                     "({} - {})",
-                    expr(rng, Ty::Int, depth - 1),
-                    expr(rng, Ty::Int, depth - 1)
+                    expr(rng, Ty::Int, depth - 1, scope),
+                    expr(rng, Ty::Int, depth - 1, scope)
                 ),
                 3 => format!(
                     "({} * {})",
-                    expr(rng, Ty::Int, depth - 1),
-                    expr(rng, Ty::Int, depth - 1)
+                    expr(rng, Ty::Int, depth - 1, scope),
+                    expr(rng, Ty::Int, depth - 1, scope)
                 ),
                 // Division and remainder trap on zero, which is where two
                 // backends most easily disagree.
                 4 => format!(
                     "({} / {})",
-                    expr(rng, Ty::Int, depth - 1),
-                    expr(rng, Ty::Int, depth - 1)
+                    expr(rng, Ty::Int, depth - 1, scope),
+                    expr(rng, Ty::Int, depth - 1, scope)
                 ),
                 5 => format!(
                     "({} % {})",
-                    expr(rng, Ty::Int, depth - 1),
-                    expr(rng, Ty::Int, depth - 1)
+                    expr(rng, Ty::Int, depth - 1, scope),
+                    expr(rng, Ty::Int, depth - 1, scope)
                 ),
-                6 => format!("{}.len()", expr(rng, Ty::Ints, depth - 1)),
+                6 => format!("{}.len()", expr(rng, Ty::Ints, depth - 1, scope)),
                 7 => format!(
                     "if {} {{ {} }} else {{ {} }}",
-                    expr(rng, Ty::Bool, depth - 1),
-                    expr(rng, Ty::Int, depth - 1),
-                    expr(rng, Ty::Int, depth - 1)
+                    expr(rng, Ty::Bool, depth - 1, scope),
+                    expr(rng, Ty::Int, depth - 1, scope),
+                    expr(rng, Ty::Int, depth - 1, scope)
                 ),
                 _ => format!(
                     "{}({}, {})",
                     rng.pick(&["min", "max"]),
-                    expr(rng, Ty::Int, depth - 1),
-                    expr(rng, Ty::Int, depth - 1)
+                    expr(rng, Ty::Int, depth - 1, scope),
+                    expr(rng, Ty::Int, depth - 1, scope)
                 ),
             }
         }
@@ -121,20 +131,20 @@ fn expr(rng: &mut Rng, ty: Ty, depth: usize) -> String {
                     .to_string(),
                 1 => format!(
                     "({} + {})",
-                    expr(rng, Ty::Float, depth - 1),
-                    expr(rng, Ty::Float, depth - 1)
+                    expr(rng, Ty::Float, depth - 1, scope),
+                    expr(rng, Ty::Float, depth - 1, scope)
                 ),
                 2 => format!(
                     "({} * {})",
-                    expr(rng, Ty::Float, depth - 1),
-                    expr(rng, Ty::Float, depth - 1)
+                    expr(rng, Ty::Float, depth - 1, scope),
+                    expr(rng, Ty::Float, depth - 1, scope)
                 ),
                 3 => format!(
                     "({} / {})",
-                    expr(rng, Ty::Float, depth - 1),
-                    expr(rng, Ty::Float, depth - 1)
+                    expr(rng, Ty::Float, depth - 1, scope),
+                    expr(rng, Ty::Float, depth - 1, scope)
                 ),
-                _ => format!("Float({})", expr(rng, Ty::Int, depth - 1)),
+                _ => format!("Float({})", expr(rng, Ty::Int, depth - 1, scope)),
             }
         }
         Ty::Bool => {
@@ -143,26 +153,26 @@ fn expr(rng: &mut Rng, ty: Ty, depth: usize) -> String {
                 0 => rng.pick(&["true", "false"]).to_string(),
                 1 => format!(
                     "({} {} {})",
-                    expr(rng, Ty::Int, depth - 1),
+                    expr(rng, Ty::Int, depth - 1, scope),
                     rng.pick(&["<", "<=", ">", ">=", "==", "!="]),
-                    expr(rng, Ty::Int, depth - 1)
+                    expr(rng, Ty::Int, depth - 1, scope)
                 ),
                 2 => format!(
                     "({} {} {})",
-                    expr(rng, Ty::Float, depth - 1),
+                    expr(rng, Ty::Float, depth - 1, scope),
                     rng.pick(&["<", "<=", ">", ">=", "==", "!="]),
-                    expr(rng, Ty::Float, depth - 1)
+                    expr(rng, Ty::Float, depth - 1, scope)
                 ),
-                3 => format!("!{}", expr(rng, Ty::Bool, depth - 1)),
+                3 => format!("!{}", expr(rng, Ty::Bool, depth - 1, scope)),
                 4 => format!(
                     "({} && {})",
-                    expr(rng, Ty::Bool, depth - 1),
-                    expr(rng, Ty::Bool, depth - 1)
+                    expr(rng, Ty::Bool, depth - 1, scope),
+                    expr(rng, Ty::Bool, depth - 1, scope)
                 ),
                 _ => format!(
                     "({} || {})",
-                    expr(rng, Ty::Bool, depth - 1),
-                    expr(rng, Ty::Bool, depth - 1)
+                    expr(rng, Ty::Bool, depth - 1, scope),
+                    expr(rng, Ty::Bool, depth - 1, scope)
                 ),
             }
         }
@@ -170,23 +180,23 @@ fn expr(rng: &mut Rng, ty: Ty, depth: usize) -> String {
             let choice = if leaf { 0 } else { rng.below(5) };
             match choice {
                 0 => format!("\"{}\"", rng.pick(&["a", "", "x y", "\\n", "{{"])),
-                1 => format!("\"<{{{}}}>\"", expr(rng, Ty::Int, depth - 1)),
-                2 => format!("\"<{{{}}}>\"", expr(rng, Ty::Float, depth - 1)),
+                1 => format!("\"<{{{}}}>\"", expr(rng, Ty::Int, depth - 1, scope)),
+                2 => format!("\"<{{{}}}>\"", expr(rng, Ty::Float, depth - 1, scope)),
                 // A hole holding something that takes its own lines everywhere
                 // else. A string cannot hold a newline, so these are where the
                 // formatter has to find another way to say it — and where it
                 // once said something that did not parse.
                 3 => format!(
                     "\"<{{match {} {{ 0 => {}, _ => {} }}}}>\"",
-                    expr(rng, Ty::Int, depth - 1),
-                    expr(rng, Ty::Int, depth - 1),
-                    expr(rng, Ty::Int, depth - 1)
+                    expr(rng, Ty::Int, depth - 1, scope),
+                    expr(rng, Ty::Int, depth - 1, scope),
+                    expr(rng, Ty::Int, depth - 1, scope)
                 ),
                 _ => format!(
                     "\"<{{if {} {{ {} }} else {{ {} }}}}>\"",
-                    expr(rng, Ty::Bool, depth - 1),
-                    expr(rng, Ty::Str, depth - 1),
-                    expr(rng, Ty::Str, depth - 1)
+                    expr(rng, Ty::Bool, depth - 1, scope),
+                    expr(rng, Ty::Str, depth - 1, scope),
+                    expr(rng, Ty::Str, depth - 1, scope)
                 ),
             }
         }
@@ -196,25 +206,77 @@ fn expr(rng: &mut Rng, ty: Ty, depth: usize) -> String {
                 0 => "[1, 2, 3]".to_string(),
                 1 => format!(
                     "[{}, {}]",
-                    expr(rng, Ty::Int, depth - 1),
-                    expr(rng, Ty::Int, depth - 1)
+                    expr(rng, Ty::Int, depth - 1, scope),
+                    expr(rng, Ty::Int, depth - 1, scope)
                 ),
-                _ => format!("{}.map(fn(v) {{ v }})", expr(rng, Ty::Ints, depth - 1)),
+                _ => format!(
+                    "{}.map(fn(v) {{ v }})",
+                    expr(rng, Ty::Ints, depth - 1, scope)
+                ),
             }
         }
     }
 }
 
-/// A whole program: some statements, each printing one value.
+/// Names in scope, and what each holds. A generator that writes a name it did
+/// not bind writes a program that does not check, and this one is not allowed
+/// to do that.
+type Scope = Vec<(String, Ty)>;
+
+/// A whole program: some bindings, a loop or two, and prints of what they hold.
 fn program(rng: &mut Rng) -> String {
     let mut out = String::from("fn main() uses io {\n");
-    for _ in 0..(1 + rng.below(4)) {
-        let ty = [Ty::Int, Ty::Float, Ty::Bool, Ty::Str, Ty::Ints][rng.below(5)];
-        out.push_str(&format!("    print(\"{{{}}}\")\n", expr(rng, ty, 3)));
+    let mut scope: Scope = Vec::new();
+    for _ in 0..(2 + rng.below(5)) {
+        match rng.below(6) {
+            // A binding, which later statements may read.
+            0 | 1 => {
+                let ty = ANY[rng.below(ANY.len())];
+                let name = format!("v{}", scope.len());
+                out.push_str(&format!("    let {name} = {}\n", expr(rng, ty, 2, &scope)));
+                scope.push((name, ty));
+            }
+            // A counted loop accumulating into a `var`, which is the shape
+            // both backends compile most differently.
+            2 => {
+                let name = format!("v{}", scope.len());
+                let bound = rng.below(4);
+                out.push_str(&format!(
+                    "    var {name} = 0\n    for i in 0..{bound} {{\n        {name} += {}\n    }}\n",
+                    expr(rng, Ty::Int, 1, &scope)
+                ));
+                scope.push((name, Ty::Int));
+            }
+            // An `if` statement, so a branch that is not taken is compiled
+            // and not run.
+            3 => {
+                out.push_str(&format!(
+                    "    if {} {{\n        print({})\n    }} else {{\n        print({})\n    }}\n",
+                    expr(rng, Ty::Bool, 2, &scope),
+                    expr(rng, Ty::Str, 2, &scope),
+                    expr(rng, Ty::Str, 2, &scope)
+                ));
+            }
+            _ => {
+                let ty = ANY[rng.below(ANY.len())];
+                out.push_str(&format!(
+                    "    print(\"{{{}}}\")\n",
+                    expr(rng, ty, 3, &scope)
+                ));
+            }
+        }
     }
+    // Always print something, so a program that only binds still says so.
+    let ty = ANY[rng.below(ANY.len())];
+    out.push_str(&format!(
+        "    print(\"{{{}}}\")\n",
+        expr(rng, ty, 3, &scope)
+    ));
     out.push_str("}\n");
     out
 }
+
+const ANY: &[Ty] = &[Ty::Int, Ty::Float, Ty::Bool, Ty::Str, Ty::Ints];
 
 /// Runs one program on both backends: `(output, panic)` for each.
 fn both(source: &str) -> ((String, String), (String, String)) {
@@ -284,7 +346,7 @@ fn the_two_backends_agree_on_programs_nobody_wrote() {
     let mut ran = 0;
     for &seed in SEEDS {
         let mut rng = Rng(seed);
-        for case in 0..30 {
+        for case in 0..60 {
             let source = program(&mut rng);
             let (walked, compiled) = both(&source);
             assert_eq!(
@@ -304,7 +366,7 @@ fn the_two_backends_agree_on_programs_nobody_wrote() {
     // Traps are the interesting half — division by zero and overflow are where
     // two backends most easily disagree — so a run that never reaches one is a
     // run that tested less than it looks like it did.
-    assert!(ran >= 300, "only {ran} programs");
+    assert!(ran >= 700, "only {ran} programs");
     assert!(
         trapped > 10,
         "only {trapped} of {ran} programs trapped: the generator has stopped \
@@ -321,7 +383,7 @@ fn the_two_backends_agree_on_programs_nobody_wrote() {
 fn formatting_does_not_change_what_a_program_does() {
     for &seed in SEEDS {
         let mut rng = Rng(seed ^ 0x5EED);
-        for case in 0..20 {
+        for case in 0..40 {
             let source = program(&mut rng);
             let formatted = wizc::fmt::format(&source).unwrap_or_else(|found| {
                 panic!(
