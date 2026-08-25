@@ -242,15 +242,29 @@ impl Source<'_> {
             )
         };
 
+        // The caret line has to line up under the source line on a terminal,
+        // so it is padded in *columns*: a CJK ideograph takes two of them and a
+        // combining mark takes none, and counting characters put the caret four
+        // columns left of what it pointed at in a line of four ideographs.
+        let before: String = shown.chars().take(col).collect();
+        let under: String = shown.chars().skip(col).take(width).collect();
         (
             format!(
                 "{line_no} | {shown}\n{gutter} | {caret_pad}{carets}",
-                caret_pad = " ".repeat(col),
-                carets = "^".repeat(width),
+                caret_pad = " ".repeat(display_width(&before)),
+                carets = "^".repeat(display_width(&under).max(1)),
             ),
             gutter,
         )
     }
+}
+
+/// How many terminal columns `text` occupies (UAX #11).
+///
+/// A caret has to land under the thing it points at, and that is a question
+/// about columns: a CJK ideograph takes two and a combining mark takes none.
+fn display_width(text: &str) -> usize {
+    unicode_width::UnicodeWidthStr::width(text)
 }
 
 /// Where character `n` of `text` begins, in bytes. The inverse of [chars_in],
@@ -418,6 +432,33 @@ let bcd = 2
                 unicode,
             );
         }
+    }
+
+    /// A caret lands under the thing it points at, on a terminal.
+    ///
+    /// Padding was counted in characters, so a line of four CJK ideographs —
+    /// two columns each — put the caret four columns to the left of what it
+    /// pointed at.
+    #[test]
+    fn a_caret_is_padded_in_columns() {
+        let line = "let s = \"漢字漢字\" ; ok";
+        let semi = line.find(';').expect("the semicolon") as u32;
+        let rendered = render(
+            &Diagnostic::error("test", Span::new(semi, semi + 1), "here"),
+            "main.wzi",
+            line,
+        );
+        let source_line = rendered.lines().nth(2).expect("the source line");
+        let caret_line = rendered.lines().nth(3).expect("the caret line");
+        // Columns before the mark, which is not the byte offset of it — the
+        // source line is where those two differ, and that is the whole point.
+        let columns_before =
+            |text: &str, mark: char| display_width(&text[..text.find(mark).expect("the mark")]);
+        assert_eq!(
+            columns_before(caret_line, '^'),
+            columns_before(source_line, ';'),
+            "\n{rendered}"
+        );
     }
 
     #[test]

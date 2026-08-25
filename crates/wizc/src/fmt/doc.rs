@@ -127,7 +127,7 @@ impl Arena {
             match &self.nodes[id.0 as usize] {
                 Node::Text(text) => {
                     out.push_str(text);
-                    col += text.chars().count();
+                    col += width_of(text);
                 }
                 Node::Line => {
                     if mode == Mode::Flat {
@@ -177,7 +177,7 @@ impl Arena {
                 Node::IfBreak(broken, flat) => {
                     let text = if mode == Mode::Break { broken } else { flat };
                     out.push_str(text);
-                    col += text.chars().count();
+                    col += width_of(text);
                 }
                 Node::Concat(ids) => {
                     for id in ids.iter().rev() {
@@ -234,7 +234,7 @@ impl Arena {
                 }
             };
             match &self.nodes[id.0 as usize] {
-                Node::Text(text) => remaining -= text.chars().count() as i64,
+                Node::Text(text) => remaining -= width_of(text) as i64,
                 Node::Line => {
                     if mode == Mode::Break {
                         return true;
@@ -252,7 +252,7 @@ impl Arena {
                 Node::SoftBreak => return true,
                 Node::IfBreak(broken, flat) => {
                     let text = if mode == Mode::Break { broken } else { flat };
-                    remaining -= text.chars().count() as i64;
+                    remaining -= width_of(text) as i64;
                 }
                 Node::Concat(ids) => {
                     for id in ids.iter().rev() {
@@ -267,6 +267,17 @@ impl Arena {
             }
         }
     }
+}
+
+/// How many terminal columns `text` occupies.
+///
+/// Not how many characters it has. A CJK ideograph and most emoji take two
+/// columns and a combining mark takes none, so counting characters left a line
+/// of 40 emoji measured as 81 and printed at 121 — and broke a line of 30
+/// accented letters that would have fitted. The promise is one canonical style
+/// at 90 *columns* (UAX #11).
+fn width_of(text: &str) -> usize {
+    unicode_width::UnicodeWidthStr::width(text)
 }
 
 fn newline(out: &mut String, indent: usize, col: &mut usize) {

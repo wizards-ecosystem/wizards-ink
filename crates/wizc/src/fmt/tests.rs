@@ -445,3 +445,42 @@ fn a_wide_effect_row_breaks_at_its_commas() {
         "fn f() uses a, b {\n    print(\"x\")\n}\n"
     );
 }
+
+/// Ninety *columns*, not ninety characters.
+///
+/// Width was counted in Unicode scalar values, so a CJK ideograph and most
+/// emoji — two columns each — counted as one, and a combining mark counted as
+/// one instead of none. A line of 40 emoji measured 81 and printed at 121; a
+/// line of 30 accented letters measured 71 and was broken when the flat form
+/// would have fitted in 62.
+#[test]
+fn a_column_is_a_column() {
+    use unicode_width::UnicodeWidthStr;
+
+    let wide = format!(
+        "fn main() uses io {{\n    print(\"{}\", aaaaaaaaaa, bbbbbbbbbb, cc)\n}}\n",
+        "\u{4e2d}".repeat(40)
+    );
+    let formatted = idempotent(&wide);
+    assert!(
+        formatted.lines().count() > 3,
+        "121 columns went out flat:\n{formatted}"
+    );
+    // The string itself is 82 columns and nothing can break inside one, so the
+    // line it sits on is allowed past 90 — every other line is not.
+    for line in formatted.lines().filter(|l| !l.contains('\u{4e2d}')) {
+        assert!(line.width() <= 90, "{} columns: {line:?}", line.width());
+    }
+
+    // Narrow where it counts: a combining mark is not a column.
+    let narrow = format!(
+        "fn main() uses io {{\n    print(\"{}\", aa)\n}}\n",
+        "e\u{301}".repeat(30)
+    );
+    let formatted = idempotent(&narrow);
+    assert_eq!(
+        formatted.lines().count(),
+        3,
+        "62 columns was broken up:\n{formatted}"
+    );
+}
