@@ -107,3 +107,69 @@ fn do_has_no_loop_to_recover_into() {
     let found = codes("fn main() {\n    do {\n    }\n}\n");
     assert!(found.contains(&"one-loop"), "{found:?}");
 }
+
+fn deep(n: usize) -> String {
+    format!(
+        "fn main() uses io {{\n    let xs = {}1{}\n    print(\"done\")\n}}\n",
+        "[".repeat(n),
+        "]".repeat(n)
+    )
+}
+
+#[test]
+fn nesting_within_the_limit_is_fine() {
+    assert!(codes(&deep(200)).is_empty());
+}
+
+#[test]
+fn nesting_past_the_limit_is_one_diagnostic() {
+    // Not two: the construct is skipped whole, so the list that contained it
+    // is not then reported as a type nobody can infer.
+    assert_eq!(codes(&deep(300)), vec!["nesting-limit"]);
+}
+
+#[test]
+fn nesting_past_the_limit_does_not_hang() {
+    // The bound is what makes this a diagnostic instead of a wait. Twelve
+    // thousand levels used to be quadratic in the parser and cubic in the
+    // checker; it is now the same work as any other refused construct.
+    let start = std::time::Instant::now();
+    assert_eq!(codes(&deep(12_000)), vec!["nesting-limit"]);
+    assert!(start.elapsed().as_secs() < 10, "{:?}", start.elapsed());
+}
+
+#[test]
+fn an_item_after_an_over_deep_one_is_still_checked() {
+    let source = format!("{}\nfn later() -> Int {{\n    \"s\"\n}}\n", deep(300));
+    let found = codes(&source);
+    assert!(found.contains(&"nesting-limit"), "{found:?}");
+    assert!(found.contains(&"type-mismatch"), "{found:?}");
+}
+
+#[test]
+fn an_unreadable_character_does_not_invent_a_missing_argument() {
+    // The lexer used to drop what it could not read, so `f(1, @)` reached the
+    // checker as `f(1)` and the reader was told they had forgotten an
+    // argument they had written.
+    let found = codes(
+        "fn f(a: Int, b: Int) -> Int {\n    a + b\n}\n\nfn main() uses io {\n    print(\"{f(1, @)}\")\n}\n",
+    );
+    assert_eq!(found, vec!["invalid-character"]);
+}
+
+#[test]
+fn an_unreadable_character_in_a_list_is_one_diagnostic() {
+    assert_eq!(
+        codes("fn main() uses io {\n    let xs = [1, @, 3]\n    print(\"{xs}\")\n}\n"),
+        vec!["invalid-character"]
+    );
+}
+
+#[test]
+fn a_file_with_an_unreadable_character_is_not_formatted() {
+    // The formatter re-emits a program from its tree, so it declines a file
+    // it cannot read rather than printing one with a hole where the token
+    // was. (That the tree itself keeps the token is checked in the parser.)
+    let source = "fn main() uses io {\n    let xs = [1, @, 3]\n    print(\"hi\")\n}\n";
+    assert!(wizc::fmt::format(source).is_err());
+}

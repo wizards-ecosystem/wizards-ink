@@ -27,6 +27,7 @@ pub fn parse(source: &str, lexed: &Lexed) -> Parsed {
         events: Vec::new(),
         diagnostics: Vec::new(),
         nl_significant: true,
+        depth: 0,
     };
     parser.module();
     let tree = build_tree(lexed, &parser.events);
@@ -59,7 +60,19 @@ struct Parser<'s> {
     events: Vec<Event>,
     diagnostics: Vec<Diagnostic>,
     nl_significant: bool,
+    /// How deep the tree being built is right now.
+    depth: u32,
 }
+
+/// How deep a program may nest.
+///
+/// Recursive descent mirrors the source into a tree that every later pass
+/// walks recursively as well, so a bound here is a bound on all of them: the
+/// checker, the lowering, the formatter and both backends. Without it, a file
+/// of fifty thousand open brackets is not a diagnostic but a hang, and
+/// eventually a stack the compiler runs off the end of. No program a person
+/// writes comes close.
+const MAX_NESTING: u32 = 256;
 
 use NodeKind::*;
 use TokenKind as T;
@@ -181,6 +194,12 @@ impl<'s> Parser<'s> {
     // ---- diagnostics ----
 
     fn err_here(&mut self, code: &'static str, message: impl Into<String>) {
+        // The lexer already said what is wrong with this token. Saying it
+        // again in the grammar's words is two diagnostics for one character,
+        // and the second one is the vaguer of the two.
+        if self.at(T::Error) {
+            return;
+        }
         let span = self.cur_span();
         self.diagnostics
             .push(Diagnostic::error(code, span, message));
@@ -307,6 +326,60 @@ impl<'s> Parser<'s> {
                     None => format!("`{text}` is reserved for a future version of Wizzy"),
                 },
             ),
+        }
+    }
+
+    /// Runs `parse` one level deeper, or refuses.
+    ///
+    /// Refusing consumes the whole construct rather than resynchronising
+    /// inside it, so one over-deep expression is one diagnostic and the items
+    /// after it still parse.
+    fn nested(&mut self, parse: impl FnOnce(&mut Self) -> MarkClosed) -> MarkClosed {
+        if self.depth >= MAX_NESTING {
+            let span = self.cur_span();
+            self.diagnostics.push(
+                Diagnostic::error(
+                    "nesting-limit",
+                    span,
+                    format!(
+                        "this nests more than {MAX_NESTING} deep, which is deeper than Wizzy reads"
+                    ),
+                )
+                .with_fixit(
+                    "give the inner part a name and use the name here",
+                    Vec::new(),
+                    Applicability::MaybeIncorrect,
+                ),
+            );
+            let m = self.open();
+            self.skip_balanced();
+            return self.close(m, ErrorTree);
+        }
+        self.depth += 1;
+        let closed = parse(self);
+        self.depth -= 1;
+        closed
+    }
+
+    /// Consumes one construct, brackets matched, leaving the closer that
+    /// belongs to whoever called down here.
+    fn skip_balanced(&mut self) {
+        let mut open = 0u32;
+        while !self.at_eof() {
+            match self.nth(0) {
+                T::LParen | T::LBracket | T::LBrace => open += 1,
+                T::RParen | T::RBracket | T::RBrace => {
+                    if open == 0 {
+                        return;
+                    }
+                    open -= 1;
+                }
+                _ => {}
+            }
+            self.advance();
+            if open == 0 {
+                return;
+            }
         }
     }
 
@@ -630,6 +703,10 @@ impl<'s> Parser<'s> {
     // ---- statements ----
 
     fn block(&mut self) -> MarkClosed {
+        self.nested(Self::block_inner)
+    }
+
+    fn block_inner(&mut self) -> MarkClosed {
         let m = self.open();
         self.expect(T::LBrace);
         let saved = self.set_nl(true);
@@ -798,6 +875,10 @@ impl<'s> Parser<'s> {
     }
 
     fn expr(&mut self, min_bp: u8) -> MarkClosed {
+        self.nested(|me| me.expr_inner(min_bp))
+    }
+
+    fn expr_inner(&mut self, min_bp: u8) -> MarkClosed {
         let mut lhs = self.expr_atom();
         let mut lhs_is_cmp = false;
         loop {
@@ -1216,6 +1297,10 @@ impl<'s> Parser<'s> {
     // ---- patterns ----
 
     fn pattern(&mut self) -> MarkClosed {
+        self.nested(Self::pattern_inner)
+    }
+
+    fn pattern_inner(&mut self) -> MarkClosed {
         let lhs = self.pat_atom();
         if self.at(T::Pipe) {
             let m = self.open_before(lhs);
@@ -1321,6 +1406,10 @@ impl<'s> Parser<'s> {
     // ---- types ----
 
     fn type_ref(&mut self) -> MarkClosed {
+        self.nested(Self::type_ref_inner)
+    }
+
+    fn type_ref_inner(&mut self) -> MarkClosed {
         match self.nth(0) {
             T::Fn => {
                 let m = self.open();
@@ -1564,6 +1653,38 @@ mod tests {
         assert_eq!(parsed.diagnostics, vec![], "parse errors for {source:?}");
         assert_eq!(parsed.tree.reconstruct(&lexed, source), source, "lossless");
         parsed
+    }
+
+    /// The losslessness contract, for a file that does not parse.
+    fn reconstructs(source: &str) {
+        let lexed = lex(source);
+        let parsed = parse(source, &lexed);
+        assert_eq!(parsed.tree.reconstruct(&lexed, source), source, "lossless");
+    }
+
+    #[test]
+    fn a_token_nobody_can_read_still_holds_its_place() {
+        // It used to be trivia, which meant the tree simply did not have it:
+        // `f(1, @)` reached the checker as `f(1)`, and the reader was told
+        // about an argument they had written.
+        reconstructs("fn main() {\n    let xs = [1, @, 3]\n}\n");
+        reconstructs("fn f(a: Int, b: Int) {\n}\n\nfn main() {\n    f(1, @)\n}\n");
+        assert_eq!(
+            parse_codes("fn main() {\n    let xs = [1, @, 3]\n}\n"),
+            Vec::<&str>::new(),
+            "the lexer reports the character; the parser does not report it again"
+        );
+    }
+
+    #[test]
+    fn nesting_is_bounded_and_the_file_survives_it() {
+        let deep = format!(
+            "fn main() {{\n    let xs = {}1{}\n}}\n\nfn later() {{\n}}\n",
+            "[".repeat(300),
+            "]".repeat(300)
+        );
+        assert_eq!(parse_codes(&deep), vec!["nesting-limit"]);
+        reconstructs(&deep);
     }
 
     fn parse_codes(source: &str) -> Vec<&'static str> {

@@ -28,10 +28,17 @@ pub struct SyntaxTree {
     pub root: NodeId,
 }
 
+/// Whether a token carries no meaning for the grammar.
+///
+/// A token the lexer could not read is *not* trivia. Dropping it turns
+/// `f(1, @)` into `f(1)` and the checker then reports a missing argument the
+/// programmer plainly wrote: an unreadable thing has to occupy its position
+/// so it can be marked there
+/// ([ADR-0029](../../docs/decisions/0029-marked-core.md)).
 pub fn is_trivia(kind: TokenKind) -> bool {
     matches!(
         kind,
-        TokenKind::Whitespace | TokenKind::Comment | TokenKind::DocComment | TokenKind::Error
+        TokenKind::Whitespace | TokenKind::Comment | TokenKind::DocComment
     )
 }
 

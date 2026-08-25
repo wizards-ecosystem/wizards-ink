@@ -156,6 +156,27 @@ containers, so they carry one; a value of such a type is linear too.
 See docs/spec/12-resources.md.",
     ),
     (
+        "nesting-limit",
+        "\
+An expression, type or pattern nests deeper than Wizzy will follow.
+
+The compiler reads a program into a tree, and every pass after the parser
+walks that tree the same way the parser built it. A bound on how deep the
+tree may go is what keeps a pathological file a diagnostic rather than a hang
+— or, further in, a stack the compiler runs off the end of.
+
+The limit is 256 levels. Nothing written by hand comes near it; a file that
+hits it is almost always generated, and the answer is the same either way:
+
+    let deep = [[[[[[ ... ]]]]]]        // no
+
+    let inner = [1, 2, 3]               // yes
+    let deep = [[inner]]
+
+Give the inner part a name and use the name. The rest of the file is still
+parsed and checked — only the over-deep construct is skipped.",
+    ),
+    (
         "unconstructible-type",
         "\
 A type leads back to itself with no way out, so it holds no values.

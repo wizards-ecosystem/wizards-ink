@@ -190,7 +190,19 @@ impl Unifier {
         let a = self.shallow(a);
         let b = self.shallow(b);
         match (&a, &b) {
-            (Ty::Error, _) | (_, Ty::Error) => Ok(()),
+            // An error meets a variable and marks it. Succeeding without
+            // binding leaves the variable free, and the reader is then told
+            // the type cannot be inferred — a second diagnostic about a
+            // mistake already reported
+            // ([ADR-0029](../../../docs/decisions/0029-marked-core.md)).
+            (Ty::Error, _) => {
+                self.mark(&b);
+                Ok(())
+            }
+            (_, Ty::Error) => {
+                self.mark(&a);
+                Ok(())
+            }
             (Ty::Never, _) | (_, Ty::Never) => Ok(()),
             (Ty::Var(x), Ty::Var(y)) if x == y => Ok(()),
             (Ty::Var(x), _) => self.bind(*x, b),

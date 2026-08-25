@@ -62,6 +62,12 @@ fn is_expr_kind(kind: NodeKind) -> bool {
             | N::SpawnExpr
             | N::ScopeExpr
             | N::Block
+            // An expression the parser could not read is a mark, not an
+            // absence: dropping it turns `[x]` into `[]` and `f(a, x)` into a
+            // call with one argument, and the reader is then told about a
+            // mistake they did not make
+            // ([ADR-0029](../../docs/decisions/0029-marked-core.md)).
+            | N::ErrorTree
     )
 }
 
