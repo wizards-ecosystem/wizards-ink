@@ -216,8 +216,7 @@ fn a_malformed_line_is_a_parse_error_and_not_the_end() {
     let text = String::from_utf8_lossy(&output.stdout);
     let last: serde_json::Value = serde_json::from_str(
         text.lines()
-            .filter(|line| !line.trim().is_empty())
-            .next_back()
+            .rfind(|line| !line.trim().is_empty())
             .expect("a last reply"),
     )
     .expect("JSON");

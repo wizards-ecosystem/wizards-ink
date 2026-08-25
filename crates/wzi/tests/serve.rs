@@ -244,8 +244,7 @@ fn a_malformed_line_does_not_end_the_session() {
     let text = String::from_utf8_lossy(&output.stdout);
     let last = text
         .lines()
-        .filter(|line| !line.trim().is_empty())
-        .next_back()
+        .rfind(|line| !line.trim().is_empty())
         .expect("a last reply");
     let reply: serde_json::Value = serde_json::from_str(last).expect("JSON");
     assert_eq!(reply["ok"], true, "the session ended early: {reply}");
