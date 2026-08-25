@@ -1903,6 +1903,9 @@ impl<'a> Checker<'a> {
             Some(ValueDef::Builtins(set)) => set.clone(),
             _ => Vec::new(),
         };
+        // Where the argument's own diagnostics start, for the one path below
+        // that checks it a second time.
+        let before = self.tables.diagnostics.len();
         let first = match args.first() {
             Some(arg) if arg.label.is_none() => Some(arg),
             // A label is the parameter's real name and may be written
@@ -1946,12 +1949,10 @@ impl<'a> Checker<'a> {
             .copied()
             .filter(|id| {
                 let sig = self.world.builtin(*id);
-                let generic_args: Vec<Ty> = (0..sig.generics).map(|_| Ty::Error).collect();
                 let mut probe_args: Vec<Ty> = Vec::new();
                 for _ in 0..sig.generics {
                     probe_args.push(self.u.fresh());
                 }
-                let _ = generic_args;
                 match sig.params.first() {
                     Some(p) => self.u.probe(&first_ty, &p.instantiate(&probe_args)),
                     None => false,
@@ -1968,6 +1969,12 @@ impl<'a> Checker<'a> {
         // there is no name for "the prelude" to qualify a call with.
         let fn_matches = self.candidates_for(name, &first_ty);
         if let [id] = fn_matches.as_slice() {
+            // Asking what the first argument is, to find out which function
+            // this is, is not checking it: `check_fn_call` infers it again
+            // against the parameter it landed on, and reports there with the
+            // expected type in hand. Keeping both said every mistake inside
+            // that argument twice.
+            self.tables.diagnostics.truncate(before);
             return self.check_fn_call(expr, CallTarget::Fn(*id), args, receiver, span);
         }
         if fn_matches.len() > 1 {

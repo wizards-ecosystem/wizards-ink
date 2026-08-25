@@ -428,3 +428,20 @@ fn an_overloaded_name_used_as_a_value_says_which_one_is_missing() {
     ));
     assert!(found.contains(&"ambiguous-name"), "{found:?}");
 }
+
+/// One mistake inside an overloaded call is one diagnostic.
+///
+/// Resolving the name infers the first argument, and checking the call
+/// infers it again against the parameter it landed on. Both reported, so
+/// everything wrong in that argument was said twice.
+#[test]
+fn a_mistake_inside_an_overloaded_argument_is_reported_once() {
+    let found = codes(&format!(
+        "{SHAPES}
+fn main() uses io {{
+    print(describe(Pixel(r: \"not an int\")))
+}}
+"
+    ));
+    assert_eq!(found, vec!["type-mismatch"]);
+}
