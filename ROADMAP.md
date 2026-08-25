@@ -19,6 +19,10 @@ on the corpus:
   spine, lossless mode-stack lexer (full lexical spec incl. interpolation, format specs,
   reserved-token fix-its), structured diagnostics + `--json`, `wzi check` (lexical),
   `wzi new`. Gate held: both example corpora lex clean under test.
+  *The query spine is built and tested — an edit through it gives what a fresh
+  database gives — but no frontend is routed through it yet, so nothing in the
+  toolchain is incremental today. Routing it is the v0.3 tooling work; a spine
+  nothing calls looks like incrementality until someone measures it.*
 - **Phase 1 — done**: resilient event-based recursive-descent + Pratt parser (newline
   significance, leading-dot continuation, whitespace-sensitive prefix ops) → lossless
   syntax tree + arena AST; `wzi check` reports syntax diagnostics. Gate held: every
