@@ -3,7 +3,6 @@
 - Status: accepted
 - Date: 2026-08-24
 - Extends: [ADR-0023](0023-theory-first.md) §2, [ADR-0009](0009-layered-authority.md)
-- Closes: [considerations.md §8](../considerations.md)
 
 ## Problem
 
@@ -27,7 +26,8 @@ the annotator is a machine, which Dial-3 already is.
 
 **Data labels are capture-set labels. Wizzy commits to the full design now, ships the
 lint immediately, and treats the noninterference theorem as a race rather than a track
-item.**
+item.** The theorem is **not yet `specified`**; the lint ships regardless, and is a lint
+([ADR-0042](0042-theory-sequencing.md)).
 
 **1. The label model — fixed, tiny, and inferred.**
 
@@ -61,12 +61,16 @@ computed today. It is a warning, not an error, because the shape is sometimes co
 and the author is the one who knows.
 
 **4. The theorem is scheduled work, not a someday item.** Termination-insensitive
-noninterference over the capture-set core, mechanized in Lean. This is the one place
+noninterference over the capture-set core, mechanized in Lean — **not yet `specified`**
+today, and gating no release ([ADR-0042](0042-theory-sequencing.md)). This is the one place
 this ADR deliberately competes with shipping features, and the reason is that the slot
 is closing: EPFL has the mechanized calculus and the agent benchmark, their CAIS 2026
 best paper **explicitly concedes no formal proof of safety properties**, and they are
-one paper from it. No published work proves noninterference for a capture calculus or
-proposes capture sets as flow labels with a theorem.
+one paper from it. A 2026-08 search found no published work proving noninterference for a
+capture calculus, and none proposing capture sets as flow labels with a theorem
+([review](../research/review-2026-08-24.md) — a search, not a proof of absence). The race is worth
+running on that reading; if the reading is wrong, the theorem is still the one this design
+needs.
 
 ## The honest scope, stated up front
 

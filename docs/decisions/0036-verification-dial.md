@@ -3,14 +3,14 @@
 - Status: accepted
 - Date: 2026-08-24
 - Extends: [ADR-0023](0023-theory-first.md)
-- Closes: [considerations.md §11](../considerations.md)
 
 ## Problem
 
 Types catch "you passed a `String` where an `Int` goes". They do not catch "this returns
 a negative index" or "this list is sorted". Nothing decided whether ordinary Wizzy code
 can opt into machine-checked *behavioural* properties without Wizzy becoming a proof
-assistant.
+assistant. (What follows decides the mechanism; the properties themselves are **not yet
+`specified`** — [ADR-0042](0042-theory-sequencing.md).)
 
 One fact, confirmed by five independent lines, decides most of the design: **the alias
 freedom Wizzy already has is what makes verification cheap.** Verus verifies up to 61×
@@ -42,7 +42,7 @@ fn get(xs: List<Int>, i: Int where i >= 0 and i < xs.len()) -> Int
 - **Default: a deterministic e-graph entailment core, no SMT.** In every build, on every
   machine, with the same answer every time. This is the contrarian call and it is newly
   practical: refinement entailment by deterministic e-graph, mechanized, in the same
-  compiler that hosts capture checking (Bovel, Kunčak & Odersky, 2026).
+  compiler that hosts capture checking (Bovel, Kunčak & Odersky, 2026 — `cited`).
 - **Opt-in: quantifier-free SMT**, with a pinned solver version, a cache, and a hard
   rule — *it never blocks the default build path*. That is the Mariposa rule, adopted
   verbatim.

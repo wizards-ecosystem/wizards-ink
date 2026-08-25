@@ -3,7 +3,6 @@
 - Status: accepted
 - Date: 2026-08-24
 - Extends: [ADR-0005](0005-colorless-concurrency.md), [ADR-0015](0015-object-model.md) §resources
-- Closes: [considerations.md §6](../considerations.md)
 
 ## Problem
 
@@ -15,8 +14,8 @@ remove.
 
 There is a mechanized result that removes both at once: **deadlock and leak freedom fall
 out of linearity alone when the thread/channel connectivity graph stays acyclic**
-(LinearActris, POPL 2024, Coq/Iris; connectivity graphs, POPL 2022). Wizzy meets two of
-its three preconditions already — per-green-thread heap confinement removes
+(LinearActris, POPL 2024, Coq/Iris; connectivity graphs, POPL 2022 — `cited`, and
+theirs). Wizzy meets two of its three preconditions already — per-green-thread heap confinement removes
 shared-memory back-edges, and scopes give a tree of lifetimes.
 
 The third precondition is that each endpoint has one owner. `Channel<T>` is currently an
@@ -58,14 +57,19 @@ freedom. It is a compile error today, from machinery that already ships.
 thread/channel connectivity graph acyclic: an endpoint may be moved into a task the
 current scope spawns, or returned to its scope, but not into a task that already holds
 one this task can reach. The rule is surfaced as a diagnostic naming the two tasks and
-the two endpoints that would close the loop — never as an annotation. **No
-industrial-style language has shipped machine-checked deadlock freedom.**
+the two endpoints that would close the loop — never as an annotation. Wizzy's own
+deadlock freedom is **not yet `specified`**: the rule is implemented and the theorem is
+a statement about a calculus that is not written ([ADR-0042](0042-theory-sequencing.md)).
+**A 2026-08 search found no industrial-style language shipping machine-checked deadlock
+freedom** ([review](../research/review-2026-08-24.md) — a search, not a proof of absence).
 
-**3. The first mechanized nursery semantics.** Quiescence on scope exit, error-group
-determinism, cancellation-safety of shielded cleanup. **No formal semantics or
-mechanized theorem exists for Trio-style nurseries** — the whole discipline has never
-been formalized by anyone. Wizzy's scope theorem, stated maximally, is the first account
-of structured concurrency itself.
+**3. Nursery semantics, mechanized.** Quiescence on scope exit, error-group determinism,
+cancellation-safety of shielded cleanup — **not yet `specified`**, and no theorem gates a
+release ([ADR-0042](0042-theory-sequencing.md)). **A 2026-08 search found no formal semantics or
+mechanized theorem for Trio-style nurseries** ([review](../research/review-2026-08-24.md) — a
+search, not a proof of absence). If that holds, Wizzy's scope theorem stated maximally is
+the first account of structured concurrency itself; if it does not, the theorem is worth
+the same and the claim around it is smaller.
 
 **4. `deterministic` scopes are opt-in.** A scope declared `deterministic` may not use
 `time`, `random`, `Shared` or `select`, and its channels are single-consumer and

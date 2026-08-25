@@ -3,7 +3,6 @@
 - Status: accepted
 - Date: 2026-08-24
 - Extends: [ADR-0023](0023-theory-first.md) §3
-- Closes: [considerations.md §4](../considerations.md)
 
 ## Problem
 
@@ -35,8 +34,10 @@ same sense that "no macros" and "one mechanism per job" are.
 rather than an error that stops effect inference, so `wzi effects`, `wzi capabilities`
 and the manifest still answer on a program whose `uses` clause is wrong. Without this
 the rule is half-kept: types would be total and effects would not, and the effect system
-is exactly what the manifest and the AI queries read. No published work extends marking
-to effects; this is Wizzy-first territory and it is implementation work, not research.
+is exactly what the manifest and the AI queries read. A 2026-08 search found no published
+work extending marking to effects ([review](../research/review-2026-08-24.md) — a search, not a
+proof of absence); on that reading this is Wizzy-first territory, and either way it is
+implementation work, not research.
 
 **3. `context_for(hole)` joins the query API.** One query assembles what is needed to
 fill a gap: the expected type, what is in scope, and the *semantically* related
@@ -47,7 +48,8 @@ that exists: holes, types, scope and the call graph are all already queries.
 **4. Two theorems join the Lean track, with no release gate.**
 
 - *Totality:* marking succeeds on every parse tree. The recipe is mechanized (POPL 2024
-  distinguished paper, Agda, in production in Hazel).
+  distinguished paper, Agda, in production in Hazel — `cited`, and Hazel's; for Wizzy's
+  core this is not yet `specified`).
 - *Incremental ≡ batch:* the answer `wzi lsp` gives after an edit is the answer a
   from-scratch check would give. No language has proved this about a production
   incremental checker; the OOPSLA 2025 distinguished paper is the recipe.

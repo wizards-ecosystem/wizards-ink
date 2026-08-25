@@ -3,7 +3,6 @@
 - Status: accepted
 - Date: 2026-08-24
 - Extends: [ADR-0008](0008-effects-dial-3.md), [ADR-0029](0029-marked-core.md)
-- Closes: [considerations.md §10](../considerations.md)
 
 ## Problem
 
@@ -62,8 +61,8 @@ atomics. Shared caches wait for `Shared<T>` and inherit its acyclicity rule
 
 **5. Incremental collections are the growth path.** DBSP-style `IncrSet`/`IncrMap` land
 as an ordinary ring library ([ADR-0028](0028-stdlib-scope.md)) after v0.1. The theory is
-**already mechanized in Lean** (VLDB 2023 best paper; existing Lean development to
-port), and its purity precondition — which Feldera cannot check for its Rust user
+**already mechanized in Lean** (VLDB 2023 best paper; existing Lean development to port —
+`cited`, and theirs), and its purity precondition — which Feldera cannot check for its Rust user
 functions — is a type-level fact here.
 
 **6. The cost is documented, not hidden.** Opt-in per function, coarse granularity by

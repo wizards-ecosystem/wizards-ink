@@ -3,7 +3,6 @@
 - Status: accepted
 - Date: 2026-08-24
 - Extends: [ADR-0028](0028-stdlib-scope.md), [ADR-0008](0008-effects-dial-3.md)
-- Closes: [considerations.md §5](../considerations.md)
 
 ## Problem
 
@@ -17,7 +16,9 @@ The demand is not speculative. FoundationDB built a language (Flow) to get this;
 Antithesis built a deterministic hypervisor because no runtime owns scheduling, time and
 entropy together; Go shipped the time-only slice as `testing/synctest` in 1.25. No
 language makes whole-program DST a compiler-checked guarantee, and no mechanized theorem
-links any simulator's schedule space to real executions.
+links any simulator's schedule space to real executions (`cited` — a 2026-08 survey of
+the field, and a statement about what other people have published rather than about
+Wizzy).
 
 Wizzy already owns the three things everyone else works around: scheduling (fuel
 preemption, deterministic by design), the effect system, and value semantics. And it has

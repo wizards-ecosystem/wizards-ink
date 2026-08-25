@@ -28,29 +28,25 @@ const CLAIMS: &[&str] = &[
     "deadlock freedom",
 ];
 
-/// The four classes, as ADR-0042 defines them, written in backticks.
-const CLASSES: &[&str] = &["`specified`", "`argued`", "`mechanized`", "`assumed`"];
+/// The four classes, as ADR-0042 defines them, written in backticks — and
+/// `cited`, which is not a class but the answer to a different question: this
+/// sentence is about a result someone else published, so Wizzy is not claiming
+/// anything and has no class to name.
+const CLASSES: &[&str] = &[
+    "`specified`",
+    "`argued`",
+    "`mechanized`",
+    "`assumed`",
+    "`cited`",
+];
 
 /// Claims written before the rule existed, and how many are left in each file.
 ///
-/// A ratchet, not an exemption. A new claim anywhere fails immediately, which
-/// is the whole point of the check; these are the ones already written, held
-/// at a number that may only go down. Lowering a count is part of naming the
-/// class — the test says so when a file improves, so the list cannot quietly
-/// stop shrinking.
-const OUTSTANDING: &[(&str, usize)] = &[
-    ("decisions/0003-value-semantics-inout.md", 1),
-    ("decisions/0023-theory-first.md", 1),
-    ("decisions/0026-interop-components.md", 1),
-    ("decisions/0029-marked-core.md", 1),
-    ("decisions/0030-deterministic-simulation.md", 1),
-    ("decisions/0031-liveness.md", 3),
-    ("decisions/0032-shared-acyclic.md", 1),
-    ("decisions/0033-information-flow.md", 2),
-    ("decisions/0035-query-fn.md", 1),
-    ("decisions/0036-verification-dial.md", 2),
-    ("design/concurrency.md", 2),
-];
+/// Empty, and the shape stays: a ratchet that has reached zero is the only kind
+/// worth keeping, because the next claim written without a class has nowhere to
+/// land. Adding a file here is allowed and is a debt; the test says so when one
+/// improves, so a number can never quietly stop shrinking.
+const OUTSTANDING: &[(&str, usize)] = &[];
 
 fn outstanding(file: &str) -> usize {
     OUTSTANDING
@@ -141,7 +137,8 @@ fn a_guarantee_names_its_evidence() {
         let lower = text.to_lowercase();
         // A paragraph, not a line: these files are hard-wrapped, and a
         // sentence is spread over several lines.
-        for (number, para) in lower.split("\n\n").enumerate() {
+        let paragraphs: Vec<&str> = lower.split("\n\n").collect();
+        for (number, para) in paragraphs.iter().enumerate() {
             // A word in backticks is being named, not claimed: this very
             // paragraph lists the vocabulary, and the rule that defines a
             // rule must live under it.
@@ -151,7 +148,15 @@ fn a_guarantee_names_its_evidence() {
                 .copied()
                 .filter(|word| mentions(&prose, word))
                 .collect();
-            if claimed.is_empty() || CLASSES.iter().any(|class| para.contains(class)) {
+            // A note attached directly beneath a claim is where the reader
+            // reads it, so it counts as the same place: that is the form a
+            // supersession takes, and the class belongs with the correction
+            // rather than inside text nobody may edit.
+            let attached = paragraphs
+                .get(number + 1)
+                .filter(|next| next.trim_start().starts_with('>'));
+            let named = |text: &str| CLASSES.iter().any(|class| text.contains(class));
+            if claimed.is_empty() || named(para) || attached.is_some_and(|next| named(next)) {
                 continue;
             }
             here.push(format!(

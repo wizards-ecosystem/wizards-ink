@@ -81,6 +81,16 @@ paragraph in `docs/` uses theorem vocabulary — `mechanized`, `machine-checked`
 `noninterference`, `race-free`, `race freedom`, `deadlock-free`, `deadlock freedom` —
 without naming one of the four classes in the same paragraph.
 
+A fifth marker, `cited`, answers a different question: *this sentence is about a result
+someone else published*, so Wizzy claims nothing and has no class to name. The corpus is
+full of these — the marking recipe is `mechanized` in Agda, LinearActris is `mechanized`
+in Coq — and they are the right word for what those papers did. Marking them is better
+than the two alternatives: rewording to dodge the vocabulary makes the prose worse and
+loses the term of art, and exempting a directory puts a place in the tree where a claim
+about Wizzy can sit unchecked. A marker travels with the sentence; a directory does not.
+(`docs/research/` keeps its exemption because every sentence in it is a citation, but the
+marker is what the rule leans on.)
+
 The word list is short on purpose, and every omission is deliberate. It is the vocabulary
 of a `mechanized` claim and nothing else. `sound` names theorems
 and appears in citations constantly; `proven` is how one writes "production-proven engine"

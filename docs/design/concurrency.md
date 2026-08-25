@@ -1,4 +1,4 @@
-# Design: Concurrency — Colorless, Structured, Race-Free
+# Design: Concurrency — Colorless and Structured
 
 Decision: [ADR-0005](../decisions/0005-colorless-concurrency.md), amended by
 [ADR-0018](../decisions/0018-research-pass-refinements.md) after the research pass
@@ -97,7 +97,12 @@ The internally-tracked `suspend` effect is likewise not built: nothing consumes 
 (`@nosuspend` is a v0.3 surface), and inferring an effect no one reads would be
 ceremony. It lands with the construct that needs it.
 
-## Data-race freedom is structural
+## What keeps tasks from racing
+
+The design intends data-race freedom to be structural, and that is **not yet
+`specified`**: the calculus such a theorem would be stated in is not written, so nothing
+below has been proven and no document may say otherwise
+([ADR-0042](../decisions/0042-theory-sequencing.md)).
 
 Value semantics does the heavy lifting: values crossing task boundaries are semantically
 copies. There is no shared mutable memory to race on. Channels (`Channel<T>`, v0.2)

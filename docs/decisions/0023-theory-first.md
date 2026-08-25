@@ -1,6 +1,7 @@
 # ADR-0023: Theory-First Stance and the Upgrades It Commits
 
-- Status: accepted (amends ADR-0008/0009's internal semantics; extends the roadmap)
+- Status: accepted (amends ADR-0008/0009's internal semantics; extends the roadmap);
+  decision 3's sequencing superseded by [ADR-0042](0042-theory-sequencing.md)
 - Date: 2026-08-23
 
 ## Problem
@@ -37,6 +38,14 @@ data-race-freedom theorem** for inout + COW values + green threads *before* stru
 concurrency ships (meeting the bar set by DRF-à-la-Mode POPL 2025 and Verona PLDI 2025);
 and a published analysis of fuel-based preemption — currently engineering folklore with
 zero academic treatment, i.e. a contribution Wizzy can make, not just consume.
+
+> The *sequencing* here is superseded by [ADR-0042](0042-theory-sequencing.md): the gate
+> is the calculus and it gates v0.3, no theorem gates a release, and every guarantee names
+> its evidence class where it is claimed. The theorems above are unchanged and still
+> wanted; as of 2026-08-24 every one of them is **not yet `specified`**, because the
+> calculus they would be statements about is not written. The gate this ADR set was not
+> merely missed — it asked for a proof about an artifact that does not exist, and could
+> not have been met in the order written.
 
 **4. The memory analysis is framed as inferred modes.** The compiler's internal
 uniqueness/borrow/locality analysis (ADR-0010/0018) is specified in the vocabulary of

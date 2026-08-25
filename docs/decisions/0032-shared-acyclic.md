@@ -3,7 +3,6 @@
 - Status: accepted
 - Date: 2026-08-24
 - Extends: [ADR-0010](0010-memory-optimized-rc.md), amends [ADR-0018](0018-research-pass-refinements.md)
-- Closes: [considerations.md §7](../considerations.md)
 
 ## Problem
 
@@ -13,7 +12,7 @@ zero, and the memory is gone forever.
 
 Wizzy's answer has always been that cycles cannot happen — under value semantics a value
 cannot contain itself, so the heap is a DAG and RC is a *complete* collector. That claim
-is currently **assumed**. The Perceus line assumes it too: the PLDI 2021 soundness and
+is currently `assumed`. The Perceus line assumes it too: the PLDI 2021 soundness and
 garbage-freedom theorems are stated for cycle-free programs, with cycles deferred to
 future work. No mechanized "acyclicity by construction" theorem exists for any full
 language.
@@ -62,8 +61,9 @@ fn reverse(xs: List<Int>) -> List<Int> fip
   signatures and on hover, written for you by `wzi fix`.
 - Writing it makes it a **promise**: the compiler holds the function to it, and a change
   that starts allocating is an error at the signature rather than a silent regression.
-- Koka ships `fip`/`fip(n)` as keywords the programmer writes. **Nobody infers and
-  displays it.** That is the same inversion Dial-3 makes for effects, applied to
+- Koka ships `fip`/`fip(n)` as keywords the programmer writes. **A 2026-08 search found
+  no language that infers and displays it** ([review](../research/review-2026-08-24.md) — a search,
+  not a proof of absence). That is the same inversion Dial-3 makes for effects, applied to
   allocation.
 - Enforcement is observable only on a compiled backend, so it is specified now and
   enforced on the bytecode VM and Cranelift — never on the tree-walker, which cannot
@@ -99,7 +99,7 @@ were considered.
   rendering rules follow `uses`: shown when true, written by `wzi fix`, an error when
   asserted and false.
 - A linear allocation-bound tier (`alloc O(n)`) is **declared future scope**; full
-  polynomial resource analysis stays out ([considerations.md, set aside](../considerations.md)).
+  polynomial resource analysis stays out ([the decision index](README.md)).
 
 ## Revisit if
 

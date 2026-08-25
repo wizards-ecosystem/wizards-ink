@@ -15,8 +15,11 @@ with compile-checked exclusivity. Shared mutable state exists only through futur
 explicit constructs (`Shared<T>`, actors) — never by accident.
 
 ## Rationale
-Kills the mutation-at-a-distance bug class; makes data-race freedom structural; is the
-precondition for the memory design's uniqueness/reuse analysis (ADR-0010). Copy-on-write
+Kills the mutation-at-a-distance bug class; makes data-race freedom structural rather
+than something each programmer maintains — a property that is **not yet `specified`**,
+because the calculus it would be stated in is not written
+([ADR-0042](0042-theory-sequencing.md)); is the precondition for the memory design's
+uniqueness/reuse analysis (ADR-0010). Copy-on-write
 plus that analysis makes the copies free in practice — Swift proves the surface model at
 scale. Reference semantics was rejected as undermining every downstream guarantee the
 language is built on.

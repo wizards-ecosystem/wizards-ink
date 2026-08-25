@@ -3,7 +3,6 @@
 - Status: accepted
 - Date: 2026-08-24
 - Extends: [ADR-0009](0009-layered-authority.md)
-- Closes: [considerations.md §1](../considerations.md)
 
 ## Problem
 
@@ -23,7 +22,7 @@ visibility stops:
 | --- | --- |
 | Derived authority manifest | degrades from **proved** to **asserted** |
 | Simulation adequacy ([ADR-0030](0030-deterministic-simulation.md)) | stops; foreign effects are unmediated |
-| Noninterference ([ADR-0033](0033-information-flow.md)) | stops; foreign data is unlabelled |
+| Noninterference ([ADR-0033](0033-information-flow.md)), itself not yet `specified` | stops; foreign data is unlabelled |
 
 Every language answers this by borrowing a host — Gleam on Erlang, Mojo on Python, Zig
 on C — and every one of them accepts the hole, because a linked call *is* the hole:
