@@ -11,13 +11,15 @@ defect as a `uses` clause that lies.
 
 The previous rule, "each theorem lands *before or with* the feature it guarantees," is
 gone. It was unmeetable as written: a theorem is a statement about an artifact, the
-data-race-freedom theorem is about Wizzy Core, and Wizzy Core is written down nowhere — so
+data-race-freedom theorem is about Wizzy Core, and Wizzy Core was written down nowhere — so
 the gate asked for a proof about something unspecified, and structured concurrency shipped
 straight through it.
 
-**Status, 2026-08-24: the track has not started.** Nothing in this document is `mechanized`,
-and nothing below is a claim about what has been proven. Green threads are not proven
-race-free.
+**Status, 2026-08-24: the calculus is written; no theorem is.**
+[formal/core.md](../formal/core.md) covers the shipped surface, which is what the v0.3 gate
+asks for. Every theorem below is now *statable*, and its class moves from "not yet
+`specified`" to `specified` — a definition, not a result. Nothing in this document is
+`argued` or `mechanized`, and green threads are not proven race-free.
 
 ## Why a formal core
 
@@ -32,7 +34,8 @@ included. That proof is the one this track exists to write.
 
 ## Wizzy Core (the calculus)
 
-**This is the gate, and it gates v0.3** ([ADR-0042](../decisions/0042-theory-sequencing.md)).
+**Written: [formal/core.md](../formal/core.md).** This is the gate, and it gates v0.3
+([ADR-0042](../decisions/0042-theory-sequencing.md)).
 It needs no proof assistant, and it must cover what has **shipped** rather than what is
 planned — values and `let`/`var`, `inout` paths and COW, capture-set effects, pattern
 matching, `spawn`/`scope`/channels, and resources. A calculus that does not cover the
@@ -62,13 +65,13 @@ lands — a theorem about an unwritten artifact has no class at all.
 
 | Theorem | Statement (informal) | Status | Leans on |
 | --- | --- | --- | --- |
-| Type soundness | well-typed Core programs don't go wrong (progress + preservation) | not yet `specified` | standard; marked-calculus error nodes included (Hazel) |
-| Effect soundness | a bare-signature function performs no effect; `uses` sets over-approximate actual capability use | not yet `specified` | Capless (OOPSLA 2025), Effekt capability-passing |
-| Exclusivity/aliasing | inout paths never alias observably; value semantics preserved under COW + reuse | not yet `specified` | MVS (Racordon), FBIP/Perceus papers |
-| **Data-race freedom** | well-typed programs with spawn/scope/channels/`Shared` have no data races | not yet `specified` — and the feature it covers has shipped | DRF-à-la-Mode (POPL 2025) as template |
-| Scope/cancellation semantics | scope exit guarantees child quiescence; ErrorGroup determinism; shielded cleanup terminates under fuel | not yet `specified` | Trio's informal model, formalized |
-| Fuel scheduling bounds | latency/starvation bounds for reduction-count preemption | not yet `specified` — no academic treatment to lean on | BEAM folklore made rigorous |
-| Manifest soundness | derived capability categories are a sound over-approximation; scope-soundness once capture tracking lands | not yet `specified` | capslock's caveats as the negative baseline |
+| Type soundness | well-typed Core programs don't go wrong (progress + preservation) | `specified` ([T1](../formal/core.md#8-stated-properties)) | standard; marked-calculus error nodes included (Hazel) |
+| Effect soundness | a bare-signature function performs no effect; `uses` sets over-approximate actual capability use | `specified` ([T2](../formal/core.md#8-stated-properties)) | Capless (OOPSLA 2025), Effekt capability-passing |
+| Exclusivity/aliasing | inout paths never alias observably; value semantics preserved under COW + reuse | `specified` ([T3](../formal/core.md#8-stated-properties), [T4](../formal/core.md#8-stated-properties)) | MVS (Racordon), FBIP/Perceus papers |
+| **Data-race freedom** | well-typed programs with spawn/scope/channels/`Shared` have no data races | `specified` ([T5](../formal/core.md#8-stated-properties)) — stated, not proven, and the feature it covers shipped a version ago | DRF-à-la-Mode (POPL 2025) as template |
+| Scope/cancellation semantics | scope exit guarantees child quiescence; ErrorGroup determinism; shielded cleanup terminates under fuel | `specified` ([T7](../formal/core.md#8-stated-properties)) | Trio's informal model, formalized |
+| Fuel scheduling bounds | latency/starvation bounds for reduction-count preemption | `specified` ([T6](../formal/core.md#8-stated-properties)) — no academic treatment to lean on | BEAM folklore made rigorous |
+| Manifest soundness | derived capability categories are a sound over-approximation; scope-soundness once capture tracking lands | not yet `specified` — manifests are outside Core | capslock's caveats as the negative baseline |
 
 Memory-engine correctness (Perceus garbage-freedom, drop-guided reuse, TRMC) is
 **imported, not re-proven** — the Koka line's published proofs cover the algorithms we

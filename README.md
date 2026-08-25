@@ -182,9 +182,10 @@ at `wzi mcp`. Both speak their protocol over stdio and need no configuration.
 | Where | What |
 | --- | --- |
 | [docs/vision.md](docs/vision.md) | Thesis, goals, evaluation criteria, research inspirations |
-| [docs/spec/](docs/spec/) | The language specification (12 chapters) |
+| [docs/spec/](docs/spec/) | The language specification (13 chapters) |
 | [docs/decisions/](docs/decisions/) | Decision records (ADRs) — every design fork, with rationale |
 | [docs/design/](docs/design/) | Decided architecture beyond v0.1: memory, effects, authority, concurrency, tooling |
+| [docs/formal/](docs/formal/) | Wizzy Core — the typed calculus the surface elaborates into, and what its theorems will be about |
 | [docs/research/](docs/research/) | Evidence trail — adversarial reports on every pillar, the 2026-08-24 corpus review, the original-brief audit |
 | [examples/v0.1/](examples/v0.1/) | Programs the v0.1 interpreter must run |
 | [examples/v0.2/](examples/v0.2/) | Programs exercising v0.2: effects, traits, concurrency, resources |

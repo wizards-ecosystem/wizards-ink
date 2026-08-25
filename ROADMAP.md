@@ -219,10 +219,10 @@ back is worse than no claim.
 - Tagged strings (`sql"..."`, `html"..."`) — library protocol over `{}` interpolation
 
 **Exit gate:** a sandboxed third-party package can be installed, capability-audited, and
-run with attenuated authority end-to-end — **and Wizzy Core is written**, covering the
-surface that has shipped ([ADR-0042](docs/decisions/0042-theory-sequencing.md)). It is the
-first gate on this roadmap that is not a program that must run, and it is the one the
-first success criterion rests on.
+run with attenuated authority end-to-end — **and Wizzy Core is written** — [done](docs/formal/core.md), covering the surface that has
+shipped ([ADR-0042](docs/decisions/0042-theory-sequencing.md)). It was the first gate on
+this roadmap that is not a program that must run, and the one the first success criterion
+rests on.
 
 ## v0.4+ — Self-hosting and native
 
@@ -238,14 +238,18 @@ first success criterion rests on.
 ## Theory track (parallel to all versions — ADR-0023, sequenced by ADR-0042)
 
 **The calculus is the gate; no theorem is** ([ADR-0042](docs/decisions/0042-theory-sequencing.md),
-[docs/design/formal.md](docs/design/formal.md)). The track has not started: nothing is
-mechanized, and Wizzy Core is written down nowhere. The old rule — each theorem lands
-before or with its feature — is superseded, because it was unmeetable as written: a
-theorem is about an artifact, and the artifact does not exist.
+[docs/design/formal.md](docs/design/formal.md)). The old rule — each theorem lands before
+or with its feature — is superseded, because it was unmeetable as written: a theorem is
+about an artifact, and the artifact did not exist. **It does now**
+([docs/formal/core.md](docs/formal/core.md)), covering the shipped surface, so every
+theorem below is `specified` — a definition, not a result. Nothing is `argued` and nothing
+is `mechanized`.
 
-- **Gates v0.3: Wizzy Core, written.** Syntax, typing, operational semantics, the
-  capture-set effect discipline, the mode vocabulary — covering what has *shipped*, not
-  what is planned. No proof assistant required, and the cheapest item on the track
+- **Gates v0.3: Wizzy Core, written — done** ([docs/formal/core.md](docs/formal/core.md)).
+  Syntax, typing with capture-set effects, call-by-value-result for `inout`, exclusivity,
+  linearity for resources, a fuel-metered concurrent semantics, marks, and the mode
+  vocabulary — covering what has *shipped*. No proof assistant required, and it was the
+  cheapest item on the track
 - **Then, in track order, gating nothing**: type soundness; effect soundness;
   exclusivity/COW aliasing; **data-race freedom** for inout + COW values + green threads
   (template: DRF-à-la-Mode, POPL 2025), whose gate did not hold and is not reinstated;
