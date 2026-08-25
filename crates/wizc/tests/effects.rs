@@ -219,9 +219,46 @@ fn an_effect_row_in_a_type_is_refused_with_its_arrival_named() {
 fn a_module_may_declare_its_own_effect() {
     // The compiler has no built-in effect list; `ai` is as real as `io`.
     let source = "effect ai\n\nfn ask(prompt: String) -> String uses ai {\n    prompt\n}\n\nfn main() uses ai {\n    let _ = ask(\"hi\")\n}\n";
-    // `ask` does not actually reach an `ai` primitive, so the clause is dead —
-    // declaring an effect does not conjure a primitive that carries it.
-    assert!(codes(source).contains(&"dead-effect"));
+    // Declaring an effect does not conjure a primitive that carries it, and
+    // that is not the same defect as a clause this body happens not to reach:
+    // *no* body can reach `ai`, so "claims it but never uses it" describes a
+    // mistake the author did not make and the fix — drop the clause — is the
+    // one thing they must not do.
+    let found = codes(source);
+    assert!(found.contains(&"unperformable-effect"), "{found:?}");
+    assert!(!found.contains(&"dead-effect"), "{found:?}");
+}
+
+/// `wzi fix` may not delete a clause the author meant.
+///
+/// The fix for `dead-effect` is machine-applicable and correct; the same fix
+/// for an effect nothing can perform silently undoes an intention, leaving a
+/// dangling `effect` declaration and a signature that no longer mentions it.
+#[test]
+fn an_unperformable_clause_is_not_machine_applicable() {
+    let source = "effect ai
+
+fn ask(prompt: String) -> String uses ai {
+    prompt
+}
+
+fn main() uses ai {
+    let _ = ask(\"hi\")
+}
+";
+    let (checked, _) = check(source);
+    let applicability = checked
+        .module_tables
+        .iter()
+        .flat_map(|t| t.diagnostics.iter())
+        .find(|d| d.code == "unperformable-effect")
+        .and_then(|d| d.fixits.first())
+        .map(|fixit| fixit.applicability)
+        .expect("a fixit");
+    assert_eq!(
+        applicability,
+        wizc::diagnostics::Applicability::MaybeIncorrect
+    );
 }
 
 #[test]

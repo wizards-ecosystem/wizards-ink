@@ -275,6 +275,26 @@ pub fn builtin_effects(kind: Builtin) -> &'static [&'static str] {
     }
 }
 
+/// Every effect some primitive can actually perform.
+///
+/// An effect reaches a function through a builtin and nowhere else, so an
+/// effect no builtin carries cannot be performed by any Wizzy program —
+/// a `uses` clause naming one is not a mistake about the body, it is a clause
+/// waiting on something the language does not have yet.
+impl World {
+    pub fn carriable_effects(&self) -> Vec<&'static str> {
+        let mut out: Vec<&'static str> = self
+            .builtins
+            .iter()
+            .flat_map(|sig| builtin_effects(sig.kind))
+            .copied()
+            .collect();
+        out.sort_unstable();
+        out.dedup();
+        out
+    }
+}
+
 /// Bounds a builtin's type parameters carry: `sort` needs an order, `contains`
 /// needs equality. Everything else is what every type supports.
 pub fn builtin_bounds(kind: Builtin) -> &'static [(u32, Trait)] {

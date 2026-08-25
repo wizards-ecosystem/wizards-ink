@@ -193,6 +193,7 @@ pub fn check(
 /// than quietly accepted. One effect set, one spelling — which is what lets
 /// `wzi fmt` and `wzi fix` agree without `wzi fmt` knowing the effect forest.
 fn verify_clauses(world: &World, analysis: &EffectAnalysis, tables: &mut [ModuleTables]) {
+    let carriable = world.carriable_effects();
     for index in 0..world.fns.len() {
         let info = &world.fns[index];
         // A clause is a proof about a body. A body with a `???` in it is not
@@ -255,15 +256,36 @@ fn verify_clauses(world: &World, analysis: &EffectAnalysis, tables: &mut [Module
                 ),
             )
         } else if missing.is_empty() {
-            (
-                "dead-effect",
-                format!(
-                    "`{}` claims {} but never uses {}",
-                    info.name,
-                    dead.join(", "),
-                    if dead.len() == 1 { "it" } else { "them" }
-                ),
-            )
+            // An effect no primitive carries is a different thing from an
+            // effect this body happens not to reach: no body can reach it, so
+            // "never uses it" reads as a mistake the author did not make, and
+            // the fix — drop the clause — is the one thing they must not do.
+            let unreachable: Vec<&str> = dead
+                .iter()
+                .copied()
+                .filter(|path| !carriable.contains(path))
+                .collect();
+            if unreachable.len() == dead.len() {
+                (
+                    "unperformable-effect",
+                    format!(
+                        "nothing can perform {} yet, so `{}` cannot use {}",
+                        unreachable.join(", "),
+                        info.name,
+                        if unreachable.len() == 1 { "it" } else { "them" }
+                    ),
+                )
+            } else {
+                (
+                    "dead-effect",
+                    format!(
+                        "`{}` claims {} but never uses {}",
+                        info.name,
+                        dead.join(", "),
+                        if dead.len() == 1 { "it" } else { "them" }
+                    ),
+                )
+            }
         } else {
             (
                 "wrong-effects",
@@ -289,16 +311,29 @@ fn verify_clauses(world: &World, analysis: &EffectAnalysis, tables: &mut [Module
         if code == "dead-effect" && info.is_pub {
             continue;
         }
-        let help = if wanted.is_empty() {
-            "drop the clause — a bare signature is a proof of purity".to_string()
+        // A clause naming an effect nothing can perform is not something to
+        // rewrite. `wzi fix` must leave it alone: the author declared the
+        // effect on purpose, and deleting the clause silently is how a machine
+        // undoes an intention it did not understand.
+        let (help, applicability) = if code == "unperformable-effect" {
+            (
+                "an effect reaches a function through a primitive, and every primitive is a builtin today — a declared effect waits on capability values (v0.3)"
+                    .to_string(),
+                Applicability::MaybeIncorrect,
+            )
+        } else if wanted.is_empty() {
+            (
+                "drop the clause — a bare signature is a proof of purity".to_string(),
+                Applicability::MachineApplicable,
+            )
         } else {
-            format!("write `{wanted}` — `wzi fix` does this for you")
+            (
+                format!("write `{wanted}` — `wzi fix` does this for you"),
+                Applicability::MachineApplicable,
+            )
         };
-        let diagnostic = Diagnostic::error(code, span, message).with_fixit(
-            help,
-            vec![edit],
-            Applicability::MachineApplicable,
-        );
+        let diagnostic =
+            Diagnostic::error(code, span, message).with_fixit(help, vec![edit], applicability);
         tables_mut(tables, info.module).diagnostics.push(diagnostic);
     }
 }

@@ -150,10 +150,18 @@ system without a compiler change.
 - **A user-declared effect cannot be performed.** `effect ai` declares the name and a
   `pub` signature may reserve it, but effects reach a function through *primitives*, and
   every primitive today is a compiler builtin (`print` carries `io`, `fs.read_text`
-  carries `fs.read`). Nothing in Wizzy source can introduce `ai`, so a function claiming
-  it is `dead-effect` unless `pub` headroom covers it. A user-declared effect becomes
-  performable when something can carry it: capability values (v0.3) or a component
-  boundary ([ADR-0026](../decisions/0026-interop-components.md)).
+  carries `fs.read`). Nothing in Wizzy source can introduce `ai`, so a private function
+  claiming it is `unperformable-effect` — distinct from `dead-effect`, because no body
+  can reach it and dropping the clause would undo what the author meant.
+
+  **It needs no new rule, only the primitives.** A `pub` signature may reserve the effect
+  today under [ADR-0034](../decisions/0034-effect-versioning.md)'s headroom, and a
+  capability value *is* a thing that performs an effect — so when v0.3 lands, or a
+  component boundary ([ADR-0026](../decisions/0026-interop-components.md)) provides one,
+  this resolves itself. The same wait blocks two other things:
+  [ADR-0039](../decisions/0039-ambient-boundary.md)'s obligation to promote a
+  capability-passing program into the running corpus, and `examples/future/08-ai.wzi`,
+  which declares `effect ai` and hands a capability to a client.
 - **Effect rows in function types.** `on_click: fn() uses net` parses and is refused with
   a note. Until it lands, an effectful function value may be called, bound or passed as
   an argument, but not stored or returned.

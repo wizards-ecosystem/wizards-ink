@@ -48,6 +48,34 @@ and a hand-written one are byte-identical.
 See docs/spec/05-functions.md and docs/design/effects.md.",
     ),
     (
+        "unperformable-effect",
+        "\
+A clause names an effect nothing can perform yet.
+
+An effect reaches a function through a **primitive** — `print` carries `io`,
+`fs.read_text` carries `fs.read` — and every primitive today is a compiler builtin.
+Declaring an effect gives the name a home; it does not conjure something that performs it.
+
+    effect ai
+
+    fn ask(q: String) -> String uses ai {    // unperformable-effect
+        \"...\"
+    }
+
+This is deliberately *not* `dead-effect`. That one means the body does not happen to
+reach the effect, and its fix — drop the clause — is right. Here no body can reach it, so
+dropping the clause would undo what the author meant, and `wzi fix` leaves it alone for
+exactly that reason.
+
+Two things make it go away, and neither is a new rule. A `pub` function may reserve the
+effect already, because a public clause is a promise about the future
+([ADR-0034](../../../docs/decisions/0034-effect-versioning.md)) — so this is silent on a
+`pub` signature. And when capability values arrive in v0.3, a capability is a value that
+performs an effect, which is the primitive that has been missing.
+
+See docs/spec/13-effects.md.",
+    ),
+    (
         "dead-effect",
         "\
 A `uses` clause claims an effect the body cannot reach.
