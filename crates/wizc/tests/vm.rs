@@ -832,3 +832,55 @@ fn main() uses io {
         "[[\"b\": 1, \"a\": 2]: 7]\n[[\"a\": 2, \"b\": 1]: 9]\n7 7\n"
     );
 }
+
+/// An exclusive range whose start is not before its end is empty, and slicing
+/// is the one place where that is a panic instead.
+///
+/// `for i in 0..n` is the shape nearly every loop has, and `n == 0` is an
+/// ordinary length; making it a panic would make every such loop wrong. Two
+/// slice bounds are positions the author picked in one list, so a start past
+/// the end there is a wrong answer rather than a small one.
+#[test]
+fn an_empty_range_is_empty_and_a_backwards_slice_is_not() {
+    let source = "\
+fn main() uses io {
+    var n = 0
+    for _ in 1..0 {
+        n += 1
+    }
+    for _ in 5..5 {
+        n += 1
+    }
+    for _ in 1..=0 {
+        n += 1
+    }
+    for _ in 5..=5 {
+        n += 1
+    }
+    let xs = [10, 20, 30, 40]
+    print(\"{n} {xs[2..2]} {xs[4..4]}\")
+}
+";
+    let (walked, vm) = both(
+        vec![("main".to_string(), source.to_string())],
+        vec!["main.wzi".to_string()],
+    );
+    assert_eq!(walked.0, "1 [] []\n", "{walked:?}");
+    assert_eq!(vm, walked, "the backends disagree");
+
+    let backwards = "\
+fn main() uses io {
+    let xs = [10, 20, 30, 40]
+    print(\"{xs[3..1]}\")
+}
+";
+    let (walked, vm) = both(
+        vec![("main".to_string(), backwards.to_string())],
+        vec!["main.wzi".to_string()],
+    );
+    assert!(
+        walked.1.contains("slice 3..1 is out of bounds"),
+        "{walked:?}"
+    );
+    assert_eq!(vm, walked, "the backends disagree");
+}

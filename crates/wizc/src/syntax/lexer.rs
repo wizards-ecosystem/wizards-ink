@@ -120,18 +120,24 @@ impl<'s> Lexer<'s> {
         let c = self.bump().expect("normal_token called at eof");
 
         match c {
-            ' ' | '\t' | '\r' => {
-                if c == '\r' && self.peek() == Some('\n') {
+            // A line ends at LF, at CRLF, or at a lone CR. Statements are
+            // newline-terminated, so which byte sequences end a line decides
+            // what the program *is* — and a lone CR read as whitespace turned a
+            // whole file into one line, which reported a baffling error about
+            // the first statement and nothing about the rest.
+            '\r' => {
+                if self.peek() == Some('\n') {
                     self.bump();
-                    self.emit(TokenKind::Newline, start);
-                    return;
                 }
+                self.emit(TokenKind::Newline, start);
+            }
+            '\n' => self.emit(TokenKind::Newline, start),
+            ' ' | '\t' => {
                 while matches!(self.peek(), Some(' ' | '\t')) {
                     self.bump();
                 }
                 self.emit(TokenKind::Whitespace, start);
             }
-            '\n' => self.emit(TokenKind::Newline, start),
             '/' if self.peek() == Some('/') => self.comment(start),
             '"' => {
                 self.emit(TokenKind::StringOpen, start);
@@ -351,7 +357,7 @@ impl<'s> Lexer<'s> {
     fn comment(&mut self, start: u32) {
         self.bump();
         let doc = self.peek() == Some('/') && self.peek2() != Some('/');
-        while !matches!(self.peek(), None | Some('\n')) {
+        while !matches!(self.peek(), None | Some('\n' | '\r')) {
             self.bump();
         }
         self.emit(
@@ -425,7 +431,7 @@ impl<'s> Lexer<'s> {
         let start = self.pos;
         loop {
             match self.peek() {
-                None | Some('\n') => {
+                None | Some('\n' | '\r') => {
                     self.flush_text(start);
                     self.error_here("unterminated-string", "string literal is never closed");
                     self.stack.pop();
@@ -546,7 +552,7 @@ impl<'s> Lexer<'s> {
     }
 
     fn format_spec(&mut self, start: u32) {
-        while !matches!(self.peek(), None | Some('}' | '\n' | '"')) {
+        while !matches!(self.peek(), None | Some('}' | '\n' | '\r' | '"')) {
             self.bump();
         }
         if self.peek() != Some('}') {
@@ -760,9 +766,33 @@ mod tests {
     }
 
     #[test]
-    fn crlf_newlines() {
-        let lexed = lex("let a = 1\r\nlet b = 2\r\n");
+    fn a_line_ends_at_lf_at_crlf_or_at_cr() {
+        for source in [
+            "let a = 1\nlet b = 2\n",
+            "let a = 1\r\nlet b = 2\r\n",
+            "let a = 1\rlet b = 2\r",
+        ] {
+            let lexed = lex(source);
+            assert_eq!(lexed.diagnostics, vec![], "{source:?}");
+            assert_eq!(
+                lexed.tokens.iter().filter(|t| t.kind == Newline).count(),
+                2,
+                "{source:?}"
+            );
+        }
+    }
+
+    /// A comment and an unterminated string each run to the end of their line,
+    /// so each has to agree with the rest of the lexer about where that is.
+    #[test]
+    fn a_cr_ends_a_comment_and_an_unclosed_string() {
+        let lexed = lex("let a = 1 // note\rlet b = 2\r");
         assert_eq!(lexed.diagnostics, vec![]);
-        assert_eq!(lexed.tokens.iter().filter(|t| t.kind == Newline).count(), 2);
+        assert_eq!(lexed.tokens.iter().filter(|t| t.kind == Let).count(), 2);
+
+        let lexed = lex("let a = \"open\rlet b = 2\r");
+        assert_eq!(lexed.diagnostics.len(), 1);
+        assert_eq!(lexed.diagnostics[0].code, "unterminated-string");
+        assert_eq!(lexed.tokens.iter().filter(|t| t.kind == Let).count(), 2);
     }
 }

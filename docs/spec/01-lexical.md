@@ -21,11 +21,27 @@ There are no block comments in v0.1.
 
 Statements are **newline-terminated**. There are no semicolons.
 
+A **line terminator** is `\n`, `\r\n`, or a lone `\r` — all three, because in a language
+where a newline ends a statement, which byte sequences end a line decides what the
+program *is*, and a file whose line endings the compiler does not recognise is not a
+file with an odd style but a file with one enormous line. None of the three is a
+diagnostic. `wzi fmt` writes `\n`, exactly as it drops a leading byte-order mark: an
+encoding detail the formatter canonicalises and `--check` reports like any other change.
+
 A line **continues** onto the next (the newline is not a terminator) if and only if:
 
 1. it ends inside an open delimiter — `(`, `[`, `{` of an expression context — or
 2. it ends with a binary operator, `=`, `=>`, or `,` — or
-3. the **next** line's first token is `.` (method/field chains continue leading-dot style)
+3. the **next** line's first token is `.` (method/field chains continue leading-dot style) — or
+4. it is part of a `fn` or `test` header and the **next** line's first token is `->`, `uses`,
+   or `{`
+
+Rule 4 covers headers only, and exists because a header has parts a body does not: a
+signature too long for one line breaks before its return type or its effects, and the `{`
+then reads as the start of the body rather than as the tail of a wrapped line. Everything
+that opens a block *inside* a body — `if`, `else`, `for`, `match`, `scope`, a closure —
+takes its `{` on the line that introduces it, with no exception, because there is nothing
+there to wrap.
 
 ```wzi
 let total = price +
@@ -39,6 +55,12 @@ let point = Point(
 let name = raw
     .trim()
     .to_lower()            // continues: next lines start with `.`
+
+fn summarise(rows: List<Row>, cutoff: Int) -> Summary
+    uses fs, io
+{                          // continues: a header, and `{` opens its body
+    ???
+}
 ```
 
 Two companion rules close the classic newline-inference bug holes

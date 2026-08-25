@@ -14,8 +14,8 @@
 //! Two rewrites are about bytes rather than layout, and are named here because
 //! nothing else would name them. A leading byte-order mark is removed: Wizzy
 //! source is UTF-8 and a mark saying so is noise that breaks other tools. CRLF
-//! line endings become LF. Both show up in `--check` like any other change, so
-//! neither happens without being reported first.
+//! and lone-CR line endings become LF. Both show up in `--check` like any other
+//! change, so neither happens without being reported first.
 
 mod doc;
 

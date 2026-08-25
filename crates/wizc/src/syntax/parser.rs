@@ -1431,9 +1431,6 @@ impl<'s> Parser<'s> {
     fn scope_expr(&mut self) -> MarkClosed {
         let m = self.open();
         self.expect(T::Scope);
-        if self.at_past_newlines(T::LBrace) {
-            self.skip_newlines();
-        }
         self.block();
         self.close(m, ScopeExpr)
     }
@@ -2048,5 +2045,31 @@ mod tests {
         let f = tree.node_of(root, FnItem).unwrap();
         let block = tree.node_of(f, Block).unwrap();
         assert_eq!(tree.child_nodes(block).count(), 2);
+    }
+
+    /// A header may wrap before `->`, `uses`, or `{` — the formatter's own
+    /// output does, for a signature too long for one line. Nothing inside a
+    /// body may, because nothing inside a body has a header to wrap.
+    #[test]
+    fn only_an_item_header_wraps_before_its_brace() {
+        for source in [
+            "fn f()\n{\n}\n",
+            "fn f()\n    -> Int\n{\n    1\n}\n",
+            "fn f() -> Int\n    uses io\n{\n    1\n}\n",
+            "test \"t\"\n{\n}\n",
+        ] {
+            assert_eq!(parse_codes(source), Vec::<&str>::new(), "{source:?}");
+        }
+        for source in [
+            "fn f() {\n    scope\n    {\n    }\n}\n",
+            "fn f() {\n    if true\n    {\n    }\n}\n",
+            "fn f() {\n    for x in xs\n    {\n    }\n}\n",
+            "fn f() {\n    match x\n    {\n    }\n}\n",
+        ] {
+            assert!(
+                parse_codes(source).contains(&"expected"),
+                "{source:?} was accepted"
+            );
+        }
     }
 }

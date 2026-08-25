@@ -390,3 +390,23 @@ fn v02_examples_are_canonical_and_stable() {
         assert_eq!(formatted, source, "{label} is not in canonical form");
     }
 }
+
+/// Line endings and the byte-order mark are the formatter's two byte-level
+/// rewrites, and every line ending the language accepts has to reach the same
+/// canonical output.
+#[test]
+fn every_line_ending_is_written_back_as_lf() {
+    let canonical = "fn f() -> Int {\n    let x = 1 // note\n    x\n}\n";
+    for ending in ["\n", "\r\n", "\r"] {
+        let source = canonical.replace('\n', ending);
+        assert_eq!(
+            fmt::format(&source).expect("formats"),
+            canonical,
+            "{ending:?}"
+        );
+    }
+    assert_eq!(
+        fmt::format(&format!("\u{feff}{canonical}")).expect("formats"),
+        canonical
+    );
+}

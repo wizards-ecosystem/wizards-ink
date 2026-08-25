@@ -159,6 +159,19 @@ a fit at all, however well it types.
 range patterns. Ranges are not first-class values in v0.1 — they appear only in those two
 positions.
 
+A range whose start is past its end is **empty**, and iterating it is not an error: `1..0`,
+`5..5`, and `1..=0` all run their body zero times, and `5..=5` runs it once. `for i in
+0..n` is the shape almost every loop has, and `n == 0` is an ordinary thing for a length to
+be; a language that made it a panic would make every such loop wrong. Ranges never count
+down — `for` over `b..a` with `b > a` is empty, not reversed.
+
+An inclusive range reaching `Int`'s largest value terminates and does not overflow.
+
+**Slicing is the exception, deliberately.** `xs[2..2]` is `[]`, but `xs[3..1]` panics. In a
+loop the bounds are usually a count that came out zero; in a slice they are two positions
+in one list the author picked, and a start past its end is not a small answer but a wrong
+one.
+
 ## Tuples
 
 Fixed-size anonymous products: `(1, "a")`, type `(Int, String)`, accessed by

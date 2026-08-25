@@ -375,6 +375,7 @@ fn an_empty_and_a_whitespace_only_file_are_programs() {
         "// just a comment\n",
         "\u{feff}",
         "\r\n",
+        "\r",
     ] {
         assert_eq!(front_end(text), text, "{text:?} lost bytes");
         if let Ok(once) = fmt::format(text) {
