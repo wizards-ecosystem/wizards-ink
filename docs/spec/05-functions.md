@@ -68,6 +68,13 @@ Rules:
   `x`'s type as first parameter are candidates (that is also what autocomplete shows).
   Two in-scope candidates with the same name and matching first parameter is a compile
   error asking for qualification (`geometry.area(x)`).
+- **A name therefore carries several functions**, as long as no single argument could
+  match two of them — `describe(p: Pixel)` and `describe(s: Sound)` coexist, and so do
+  a `close` per resource in a module ([chapter 12](12-resources.md)). Two whose first
+  parameters overlap is `duplicate-name`, naming the other one; a type parameter matches
+  everything, so `f(n: Int)` and `f<T>(x: T)` overlap. A function with no parameters has
+  nothing to resolve on and is always alone under its name — which is why `main` cannot
+  be overloaded ([ADR-0037](../decisions/0037-surface-forks.md) §2).
 - A function whose first parameter is `inout` is dot-callable on a `var` lvalue —
   `xs.push(7)` means `push(&xs, 7)`; the receiver position is the explicitness, so no
   `&` is written in dot form.

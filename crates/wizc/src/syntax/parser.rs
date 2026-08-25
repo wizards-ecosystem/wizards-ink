@@ -240,6 +240,23 @@ impl<'s> Parser<'s> {
             .map_or(self.cur_span().end, |token| token.span.start)
     }
 
+    /// What a reserved word is reserved *for*, when that is decided.
+    fn decided(text: &str) -> Option<&'static str> {
+        Some(match text {
+            "query" => "`query fn` is memoization the compiler guarantees, decided in ADR-0035",
+            "where" => "`where` refinements are the verification dial's first notch, ADR-0036",
+            "requires" | "ensures" | "spec" => {
+                "contracts and ghost code are the verification dial, ADR-0036"
+            }
+            "fip" => "`fip` is the inferred allocation badge, ADR-0032",
+            "component" => "a `component` is the foreign boundary, ADR-0026",
+            "shared" => "`Shared<T>` is acyclic-by-type shared state, ADR-0032",
+            "actor" => "actors arrive with `Shared<T>` in v0.3",
+            "extern" => "foreign code is a `component`, not a linked symbol — ADR-0026",
+            _ => return None,
+        })
+    }
+
     fn reserved_error(&mut self) -> MarkClosed {
         let text = self.cur_text();
         let span = self.cur_span();
@@ -260,10 +277,16 @@ impl<'s> Parser<'s> {
                     "Wizzy has one loop keyword — `{text}` does not exist, every loop is `for`"
                 ),
             ),
+            // A word reserved for a decided feature says which one, and where
+            // the decision is written. "Reserved" alone is a dead end; this is
+            // a pointer at the ADR that will deliver it.
             _ => Diagnostic::error(
                 "reserved-word",
                 span,
-                format!("`{text}` is reserved for a future version of Wizzy"),
+                match Self::decided(text) {
+                    Some(what) => format!("`{text}` is reserved — {what}"),
+                    None => format!("`{text}` is reserved for a future version of Wizzy"),
+                },
             ),
         };
         self.diagnostics.push(diagnostic);

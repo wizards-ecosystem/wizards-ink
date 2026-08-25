@@ -33,8 +33,8 @@ impl Checked {
     /// The entry module's `fn main`, if it has one.
     pub fn main_fn(&self) -> Option<crate::check::types::FnId> {
         match self.world.module(self.entry).values.get("main") {
-            Some(crate::check::world::ValueDef::Fn(id)) => Some(*id),
-            _ => None,
+            Some(def) => def.sole_fn(),
+            None => None,
         }
     }
 
@@ -228,6 +228,11 @@ fn check_all(modules: &[(String, &ast::Module)], entry: usize) -> Checked {
     for (((_, module), id), diags) in modules.iter().zip(&ids).zip(&mut module_diags) {
         world.lower_signatures(*id, module, diags);
     }
+    // Whether two functions under one name can be told apart is a question
+    // about their first parameters, so it is asked once those exist.
+    for (id, diags) in ids.iter().zip(&mut module_diags) {
+        world.check_overloads(*id, diags);
+    }
 
     if let Some(prelude) = modules
         .iter()
@@ -352,10 +357,15 @@ fn check_all(modules: &[(String, &ast::Module)], entry: usize) -> Checked {
 }
 
 fn validate_main(world: &World, entry: ModuleId, tables: &mut ModuleTables) {
-    let Some(world::ValueDef::Fn(id)) = world.module(entry).values.get("main") else {
+    let Some(id) = world
+        .module(entry)
+        .values
+        .get("main")
+        .and_then(|d| d.sole_fn())
+    else {
         return;
     };
-    let info = world.fn_info(*id);
+    let info = world.fn_info(id);
     if !info.params.is_empty() || info.generics > 0 || !info.ret.is_unit() {
         tables.diagnostics.push(Diagnostic::error(
             "main-signature",

@@ -390,7 +390,7 @@ fn a_pub_resource_needs_a_pub_close() {
 }
 
 #[test]
-fn two_resources_in_one_module_say_why() {
+fn a_resource_needs_a_close_that_takes_it() {
     let modules = project::with_prelude(vec![project::analyze_source(
         "main",
         "main.wzi",
@@ -404,7 +404,12 @@ fn two_resources_in_one_module_say_why() {
         .find(|d| d.code == "resource-without-close")
         .map(|d| d.message.clone())
         .expect("a diagnostic");
-    assert!(about.contains("cannot share a module"), "{about}");
+    // Two resources in one module is fine now — each needs its own `close`,
+    // and this module wrote only one ([ADR-0037] §2).
+    assert!(
+        about.contains("no `close` in this module takes a `B`"),
+        "{about}"
+    );
 }
 
 #[test]

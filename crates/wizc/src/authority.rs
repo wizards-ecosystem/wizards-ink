@@ -18,7 +18,7 @@ use serde::Serialize;
 use crate::api::Session;
 use crate::check::effects::EffectSet;
 use crate::check::types::FnId;
-use crate::check::world::{ValueDef, World};
+use crate::check::world::World;
 
 /// Effects that are not peers of `fs.read`: reaching one is equivalent to
 /// holding every authority there is, so a manifest says so rather than listing
@@ -55,7 +55,10 @@ pub fn manifest(session: &Session) -> Manifest {
     let entry = world.module(session.checked.entry);
 
     let main = match entry.values.get("main") {
-        Some(ValueDef::Fn(id)) => ground(session, *id),
+        Some(def) => match def.sole_fn() {
+            Some(id) => ground(session, id),
+            None => EffectSet::new(),
+        },
         _ => EffectSet::new(),
     };
 

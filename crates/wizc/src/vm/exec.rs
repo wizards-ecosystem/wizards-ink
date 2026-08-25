@@ -1515,19 +1515,9 @@ impl<'a> Vm<'a> {
 
     fn park(&mut self, blocked: bool, site: Site) -> Trap<()> {
         if self.nested > 0 {
-            let message = match self.in_builtin {
-                // The remedy is to get the blocking part out of the callback,
-                // because the callback is the part on the host stack. Which
-                // shape does that depends on what the builtin is for.
-                Some(name) => format!(
-                    "cannot suspend inside `{name}`: its callback runs on the host stack — {}",
-                    match name {
-                        "map" => "take the case apart with `match` instead",
-                        _ => "write the loop out with `for` instead",
-                    }
-                ),
-                None => "cannot suspend while evaluating a constant".to_string(),
-            };
+            // No builtin calls back into Wizzy any more, so the only nested
+            // run left is a constant's initializer.
+            let message = "cannot suspend while evaluating a constant".to_string();
             return Err(self.raise_boxed(site.module, site.span, message));
         }
         if blocked && !self.runnable() {
@@ -2111,7 +2101,7 @@ mod tests {
         let program = crate::vm::compile(&checked, &units);
         let mut out = Vec::new();
         let main = match checked.world.module(checked.entry).values.get("main") {
-            Some(world::ValueDef::Fn(id)) => *id,
+            Some(def) if def.sole_fn().is_some() => def.sole_fn().expect("checked"),
             _ => unreachable!("a main"),
         };
         let mut vm = Vm::new(&program, &checked, Vec::new(), &mut out);

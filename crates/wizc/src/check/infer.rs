@@ -524,8 +524,8 @@ impl<'a> Checker<'a> {
             }
             return self.value_def_to_resolved(def.clone());
         }
-        if let Some(id) = self.world.prelude_fns.get(name) {
-            return self.value_def_to_resolved(ValueDef::Fn(*id));
+        if let Some(set) = self.world.prelude_fns.get(name) {
+            return self.value_def_to_resolved(ValueDef::Fns(set.clone()));
         }
         if let Some(def) = module.types.get(name) {
             return match *def {
@@ -547,7 +547,11 @@ impl<'a> Checker<'a> {
 
     fn value_def_to_resolved(&mut self, def: ValueDef) -> Resolved {
         match def {
-            ValueDef::Fn(id) => {
+            // Several functions under one name is not a value; only a call
+            // site, which has a first argument, can say which one is meant.
+            ValueDef::Fns(set) if set.len() != 1 => Resolved::AmbiguousBuiltin,
+            ValueDef::Fns(set) => {
+                let id = set[0];
                 let info = self.world.fn_info(id);
                 if info.params.iter().any(|p| p.inout) {
                     // Callable, but not a first-class value; callers decide.
@@ -1133,7 +1137,7 @@ impl<'a> Checker<'a> {
         match self.world.module(module).values.get(&name.text).cloned() {
             Some(def) => {
                 let private = match &def {
-                    ValueDef::Fn(id) => !self.world.fn_info(*id).is_pub,
+                    ValueDef::Fns(set) => set.iter().all(|id| !self.world.fn_info(*id).is_pub),
                     ValueDef::Const(id) => !self.world.const_info(*id).is_pub,
                     _ => false,
                 };
@@ -1699,22 +1703,54 @@ impl<'a> Checker<'a> {
                 }
             })
             .collect();
-        match matches.as_slice() {
-            // A prelude *function* can share a name with a builtin overload
-            // set — `map` is one on `List` and the other on `Option`. It is
-            // one more candidate, held to the same first-argument test, so a
-            // first argument that fits nothing still gets `no-overload`.
-            [] if !matches!(first_ty, Ty::Error)
-                && self
-                    .world
+        // Functions under this name are candidates on the same footing —
+        // the module's own, then the prelude's. A builtin and a function can
+        // share a name (`map` is a builtin on `Option` and a prelude function
+        // on `List`), and only the first argument tells them apart.
+        let named: Vec<FnId> = self
+            .world
+            .module(self.module_id)
+            .values
+            .get(name)
+            .map(|def| def.fns().to_vec())
+            .unwrap_or_default()
+            .into_iter()
+            .chain(
+                self.world
                     .prelude_fns
                     .get(name)
-                    .copied()
-                    .is_some_and(|id| self.fn_takes_first(id, &first_ty)) =>
-            {
-                let id = self.world.prelude_fns[name];
-                self.check_fn_call(expr, CallTarget::Fn(id), args, receiver, span)
+                    .cloned()
+                    .unwrap_or_default(),
+            )
+            .collect();
+        let mut fn_matches: Vec<FnId> = Vec::new();
+        if !matches!(first_ty, Ty::Error) {
+            for id in named {
+                if self.fn_takes_first(id, &first_ty) && !fn_matches.contains(&id) {
+                    fn_matches.push(id);
+                }
             }
+        }
+        if !matches.is_empty() && !fn_matches.is_empty() {
+            self.error(
+                "ambiguous-call",
+                span,
+                format!("`{name}` matches more than one in-scope function — qualify the call"),
+            );
+            return Ty::Error;
+        }
+        if let [id] = fn_matches.as_slice() {
+            return self.check_fn_call(expr, CallTarget::Fn(*id), args, receiver, span);
+        }
+        if fn_matches.len() > 1 {
+            self.error(
+                "ambiguous-call",
+                span,
+                format!("`{name}` matches more than one in-scope function — qualify the call"),
+            );
+            return Ty::Error;
+        }
+        match matches.as_slice() {
             [] => {
                 let shown = self.show(&first_ty);
                 self.error(
@@ -1854,8 +1890,17 @@ impl<'a> Checker<'a> {
                         return self.const_call_error(span);
                     }
                     match self.world.module(module).values.get(&name.text).cloned() {
-                        Some(ValueDef::Fn(id)) => {
-                            return self.check_fn_call(expr, CallTarget::Fn(id), args, None, span);
+                        Some(ValueDef::Fns(set)) if set.len() == 1 => {
+                            return self.check_fn_call(
+                                expr,
+                                CallTarget::Fn(set[0]),
+                                args,
+                                None,
+                                span,
+                            );
+                        }
+                        Some(ValueDef::Fns(_)) => {
+                            return self.check_builtin_overload(expr, &name.text, args, None, span);
                         }
                         Some(ValueDef::Builtins(set)) if set.len() == 1 => {
                             return self.check_fn_call(
@@ -1953,11 +1998,11 @@ impl<'a> Checker<'a> {
 
         let mut candidates: Vec<CallTarget> = Vec::new();
         let mut named: Vec<FnId> = Vec::new();
-        if let Some(ValueDef::Fn(id)) = self.world.module(self.module_id).values.get(&name.text) {
-            named.push(*id);
+        if let Some(def) = self.world.module(self.module_id).values.get(&name.text) {
+            named.extend(def.fns());
         }
-        if let Some(id) = self.world.prelude_fns.get(&name.text) {
-            named.push(*id);
+        if let Some(set) = self.world.prelude_fns.get(&name.text) {
+            named.extend(set);
         }
         for id in named {
             let info = self.world.fn_info(id);

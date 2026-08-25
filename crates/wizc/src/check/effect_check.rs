@@ -268,11 +268,20 @@ fn verify_clauses(world: &World, analysis: &EffectAnalysis, tables: &mut [Module
         } else {
             format!("write `{wanted}` — `wzi fix` does this for you")
         };
-        let diagnostic = Diagnostic::error(code, span, message).with_fixit(
+        let mut diagnostic = Diagnostic::error(code, span, message).with_fixit(
             help,
             vec![edit],
             Applicability::MachineApplicable,
         );
+        // A `pub` clause is a promise about what this function may *ever* do,
+        // not a measurement of what it does today — widening one is a major
+        // version, so an author has to be able to reserve headroom
+        // ([ADR-0034](../../../docs/decisions/0034-effect-versioning.md)).
+        // Private functions have no compatibility to protect, so an unused
+        // clause there is simply wrong.
+        if code == "dead-effect" && info.is_pub {
+            diagnostic.severity = crate::diagnostics::Severity::Warning;
+        }
         tables_mut(tables, info.module).diagnostics.push(diagnostic);
     }
 }
@@ -744,9 +753,10 @@ impl<'a> Walker<'a> {
                     .iter()
                     .copied()
                     .collect(),
-                CallTarget::Builtin(id) => {
-                    world::builtin_effect_params(self.world.builtin(id).kind).to_vec()
-                }
+                // No builtin takes a callback any more — the higher-order
+                // library functions are Wizzy in the prelude — so no builtin
+                // forwards anything.
+                CallTarget::Builtin(_) => Vec::new(),
                 _ => Vec::new(),
             },
             None => Vec::new(),

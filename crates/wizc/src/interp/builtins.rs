@@ -384,21 +384,6 @@ impl dyn Host + '_ {
                     args[1].clone()
                 })
             }
-            B::OptMap => {
-                let f = args.pop().expect("arg");
-                let Value::Enum {
-                    variant, payload, ..
-                } = &args[0]
-                else {
-                    unreachable!()
-                };
-                if *variant == 0 {
-                    let mapped = self.call_value(f, vec![payload[0].clone()], module, span)?;
-                    plain(self.some_value(mapped))
-                } else {
-                    plain(self.builtin_none())
-                }
-            }
             B::OptIsSome | B::OptIsNone => {
                 let Value::Enum { variant, .. } = &args[0] else {
                     unreachable!()

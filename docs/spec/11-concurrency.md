@@ -131,10 +131,10 @@ panic: every task is blocked: the program cannot make progress
 
 ## What is not here yet
 
-- **Suspending inside a builtin's callback.** `xs.map(f)` and `xs.filter(f)` are prelude
-  functions written in Wizzy, so an `f` that blocks parks like anything else. `Option.map`
-  is still a host builtin, and an `f` that blocks inside one is a clear panic naming the
-  builtin and saying to take the case apart with `match` instead.
+- **Suspending inside a builtin's callback — closed.** `map` and `filter` are prelude
+  functions written in Wizzy, on `List` and on `Option` alike, so a callback that blocks
+  parks like anything else. No builtin calls back into Wizzy any more, and the host-stack
+  edge is gone rather than narrowed.
 - **Observable cancellation and shielded cleanup.** A cancelled task is dropped where it
   stands; running its teardown first waits for `resource` types.
 - **Detaching a task**, `Shared<T>`, and actors are v0.3

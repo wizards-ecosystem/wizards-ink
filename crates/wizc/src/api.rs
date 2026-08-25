@@ -596,15 +596,19 @@ impl Session {
     fn value_symbol(&self, name: &str, def: &ValueDef) -> Symbol {
         let world = &self.checked.world;
         let (kind, ty, effects) = match def {
-            ValueDef::Fn(id) => {
-                let info = world.fn_info(*id);
+            // An overloaded name is shown by its first candidate; completion
+            // offers the name, and the call site is what picks.
+            ValueDef::Fns(set) if !set.is_empty() => {
+                let id = set[0];
+                let info = world.fn_info(id);
                 let params: Vec<Ty> = info.params.iter().map(|p| p.ty.clone()).collect();
                 (
                     SymbolKind::Function,
-                    Some(self.show_fn(*id, &Ty::Fn(params, Box::new(info.ret.clone())))),
+                    Some(self.show_fn(id, &Ty::Fn(params, Box::new(info.ret.clone())))),
                     self.render_effects(&info.declared_effects),
                 )
             }
+            ValueDef::Fns(_) => (SymbolKind::Function, None, Vec::new()),
             ValueDef::Const(id) => (
                 SymbolKind::Constant,
                 Some(self.show(&self.checked.const_tys[id.0 as usize])),

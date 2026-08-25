@@ -254,16 +254,26 @@ fn a_callback_may_block_because_it_runs_on_the_wizzy_stack() {
 }
 
 #[test]
-fn a_builtin_that_still_calls_back_says_what_to_do_instead() {
-    // `Option.map` has not moved yet, and a builtin's callback is still on the
-    // host stack — a clear refusal rather than a corrupt machine.
-    let (_, panic) = run(
-        "fn main() uses io {\n    let ch: Channel<Int> = channel(1)\n    scope {\n        let t = spawn ch.send(5)\n        let some: Option<Int> = Some(1)\n        let got = some.map(fn(x) { x + (ch.receive() ?? 0) })\n        print(\"{got}\")\n    }\n}\n",
+fn no_builtin_calls_back_into_wizzy_any_more() {
+    // `Option.map` was the last one. It is a prelude function now, so its
+    // callback runs on the Wizzy stack and parks like anything else — the
+    // host-stack edge is closed rather than narrowed.
+    let (out, panic) = run("fn main() uses io {
+    let ch: Channel<Int> = channel(1)
+    scope {
+        let t = spawn ch.send(5)
+        let some: Option<Int> = Some(1)
+        let got = some.map(fn(x) { x + (ch.receive() ?? 0) })
+        print(\"{got}\")
+    }
+}
+");
+    assert!(panic.is_empty(), "{panic}");
+    assert_eq!(
+        out,
+        "Some(6)
+"
     );
-    assert!(panic.contains("cannot suspend inside `map`"), "{panic}");
-    // And the way out it names is one that exists: `Option.map` has no loop
-    // to write out with `for`.
-    assert!(panic.contains("`match`"), "{panic}");
 }
 
 #[test]

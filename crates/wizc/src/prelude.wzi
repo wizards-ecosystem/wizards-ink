@@ -20,3 +20,10 @@ pub fn filter<T>(xs: List<T>, keep: fn(T) -> Bool) -> List<T> {
     }
     out
 }
+
+pub fn map<T, U>(o: Option<T>, f: fn(T) -> U) -> Option<U> {
+    match o {
+        Some(x) => Some(f(x))
+        None => None
+    }
+}

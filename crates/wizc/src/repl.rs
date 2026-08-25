@@ -283,11 +283,15 @@ impl Repl {
             })
             .collect();
         let program = vm::compile(&checked, &units);
-        let Some(ValueDef::Fn(main)) = checked.world.module(checked.entry).values.get("main")
+        let Some(main) = checked
+            .world
+            .module(checked.entry)
+            .values
+            .get("main")
+            .and_then(ValueDef::sole_fn)
         else {
             return Err("the session lost its `main`".to_string());
         };
-        let main = *main;
         let body = program.body(program.fns[main.0 as usize]);
         let spans = body.spans.clone();
         // What `main` has earned, rendered the way `wzi fix` would write it.

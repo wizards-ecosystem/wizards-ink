@@ -132,7 +132,8 @@ pub fn keyword(text: &str) -> Option<TokenKind> {
         "scope" => Scope,
         "resource" => Resource,
         "trait" | "impl" | "actor" | "shared" | "unsafe" | "extern" | "where" | "defer"
-        | "while" | "do" | "loop" => Reserved,
+        | "while" | "do" | "loop" | "query" | "requires" | "ensures" | "spec" | "fip"
+        | "component" => Reserved,
         _ => return None,
     })
 }

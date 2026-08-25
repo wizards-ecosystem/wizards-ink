@@ -57,10 +57,10 @@ fn close(l: Ledger) uses io {
 }
 ```
 
-A type declared `resource` with no such `close` is `resource-without-close`. One name is
-one function per module ([chapter 5](05-functions.md)), so `close` also means **one
-resource per module** — a second one belongs in a module of its own. A `pub` resource
-needs a `pub` close, or nobody outside could end it.
+A type declared `resource` with no such `close` is `resource-without-close`. A module may
+declare as many resources as it likes: `close` is resolved on its first parameter like
+any other name ([chapter 5](05-functions.md)), so each resource has its own. A `pub`
+resource needs a `pub` close, or nobody outside could end it.
 
 Only these consume it. Everything else that could copy, drop or duplicate one is
 rejected:

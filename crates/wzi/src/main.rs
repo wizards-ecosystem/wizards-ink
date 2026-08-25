@@ -531,8 +531,11 @@ fn permitted(analyzed: &Analyzed, allow: &[String], deny_all: bool) -> Result<()
         }
     };
     let entry = analyzed.checked.entry;
-    let Some(wizc::check::world::ValueDef::Fn(main)) =
-        world.module(entry).values.get("main").cloned()
+    let Some(main) = world
+        .module(entry)
+        .values
+        .get("main")
+        .and_then(wizc::check::world::ValueDef::sole_fn)
     else {
         return Ok(());
     };

@@ -20,11 +20,12 @@ pub struct World {
     pub tests: Vec<TestInfo>,
     pub builtins: Vec<BuiltinSig>,
     pub prelude_values: HashMap<String, ValueDef>,
-    /// What the prelude module itself defines. Separate from `prelude_values`
-    /// because a builtin name can carry several first-parameter overloads and
-    /// a Wizzy function cannot yet — `map` is a prelude function on `List` and
-    /// still a builtin on `Option` (docs/considerations.md §6c).
-    pub prelude_fns: HashMap<String, FnId>,
+    /// What the prelude module itself defines, beside the builtins in
+    /// `prelude_values`. Two shelves because a `ValueDef` is either builtins or
+    /// functions, and a name could one day be both — no name is today, so
+    /// merging them would mean inventing a variant for a case that does not
+    /// exist.
+    pub prelude_fns: HashMap<String, Vec<FnId>>,
     /// The prelude's own module, which is part of every program and part of
     /// nobody's program: tools report on what was written, not on this.
     pub prelude_module: Option<ModuleId>,
@@ -50,10 +51,32 @@ pub enum TypeDef {
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum ValueDef {
-    Fn(FnId),
+    /// One name, one or more functions — resolved on the first argument's
+    /// type ([ADR-0037](../../../docs/decisions/0037-surface-forks.md) §2).
+    Fns(Vec<FnId>),
     Const(ConstId),
     Builtins(Vec<BuiltinId>),
     Variant(EnumId, u32),
+}
+
+impl ValueDef {
+    /// The function this name means, when it means exactly one.
+    ///
+    /// A name that carries several is resolved on its first argument, which
+    /// only a call site can do — every other caller wants the sole one.
+    pub fn sole_fn(&self) -> Option<FnId> {
+        match self {
+            ValueDef::Fns(set) if set.len() == 1 => Some(set[0]),
+            _ => None,
+        }
+    }
+
+    pub fn fns(&self) -> &[FnId] {
+        match self {
+            ValueDef::Fns(set) => set,
+            _ => &[],
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -214,7 +237,6 @@ pub enum Builtin {
     StrParseFloat,
     OptUnwrap,
     OptUnwrapOr,
-    OptMap,
     OptIsSome,
     OptIsNone,
     ResUnwrap,
@@ -249,16 +271,6 @@ pub fn builtin_effects(kind: Builtin) -> &'static [&'static str] {
         B::EnvArgs | B::EnvVar => &["env"],
         B::TimeNowMs | B::TimeSleepMs => &["time"],
         B::RandomInt | B::RandomFloat => &["random"],
-        _ => &[],
-    }
-}
-
-/// Parameters through which a builtin forwards its argument's effects —
-/// `xs.map(f)` has whatever effects `f` has.
-pub fn builtin_effect_params(kind: Builtin) -> &'static [u32] {
-    use Builtin as B;
-    match kind {
-        B::OptMap => &[1],
         _ => &[],
     }
 }
@@ -448,7 +460,6 @@ impl World {
 
         let list = |t: Ty| Ty::List(Box::new(t));
         let map = |k: Ty, v: Ty| Ty::Map(Box::new(k), Box::new(v));
-        let func = |params: Vec<Ty>, ret: Ty| Ty::Fn(params, Box::new(ret));
         let unit = Ty::unit();
 
         let option = EnumId(0);
@@ -638,13 +649,6 @@ impl World {
                 vec![opt(Param(0)), Param(0)],
                 Param(0),
                 B::OptUnwrapOr,
-            ),
-            sig(
-                "map",
-                2,
-                vec![opt(Param(0)), func(vec![Param(0)], Param(1))],
-                opt(Param(1)),
-                B::OptMap,
             ),
             sig("is_some", 1, vec![opt(Param(0))], Bool, B::OptIsSome),
             sig("is_none", 1, vec![opt(Param(0))], Bool, B::OptIsNone),
@@ -909,12 +913,20 @@ impl World {
                     info.types.insert(def.name.text.clone(), TypeDef::Enum(id));
                 }
                 ast::Item::Fn(def) => {
-                    if info.values.contains_key(&def.name.text) {
+                    // A name may carry several functions; whether they can be
+                    // told apart is a question about their first parameters,
+                    // and those are not lowered yet. `check_overloads` asks it
+                    // once signatures exist.
+                    if info
+                        .values
+                        .get(&def.name.text)
+                        .is_some_and(|def| !matches!(def, ValueDef::Fns(_)))
+                    {
                         diagnostics.push(Diagnostic::error(
                             "duplicate-name",
                             def.name.span,
                             format!(
-                                "`{}` is already defined in this module â€” one name is one function",
+                                "`{}` is already defined in this module, and not as a function",
                                 def.name.text
                             ),
                         ));
@@ -939,7 +951,13 @@ impl World {
                         is_pub: def.is_pub,
                         span: def.span,
                     });
-                    info.values.insert(def.name.text.clone(), ValueDef::Fn(id));
+                    match info.values.get_mut(&def.name.text) {
+                        Some(ValueDef::Fns(set)) => set.push(id),
+                        _ => {
+                            info.values
+                                .insert(def.name.text.clone(), ValueDef::Fns(vec![id]));
+                        }
+                    }
                 }
                 ast::Item::Const(def) => {
                     if info.values.contains_key(&def.name.text) {
@@ -1094,16 +1112,23 @@ impl World {
             let info = &self.structs[index];
             let (module, span, name, is_pub) =
                 (info.module, info.span, info.name.clone(), info.is_pub);
-            let named = match self.module(module).values.get("close") {
-                Some(ValueDef::Fn(fn_id)) => Some(*fn_id),
-                _ => None,
-            };
-            let takes_it = named.is_some_and(|fn_id| {
-                let info = self.fn_info(fn_id);
-                info.params.len() == 1
-                    && !info.params[0].inout
-                    && matches!(info.params[0].ty, Ty::Struct(got, _) if got == id)
-            });
+            // A module may declare several resources, so `close` is several
+            // functions; this resource's is the one that takes it by value.
+            let named = self
+                .module(module)
+                .values
+                .get("close")
+                .map(|def| def.fns())
+                .unwrap_or_default()
+                .iter()
+                .copied()
+                .find(|fn_id| {
+                    let info = self.fn_info(*fn_id);
+                    info.params.len() == 1
+                        && !info.params[0].inout
+                        && matches!(info.params[0].ty, Ty::Struct(got, _) if got == id)
+                });
+            let takes_it = named.is_some();
             if takes_it {
                 self.structs[index].close = named;
                 if is_pub && !self.fn_info(named.expect("a close")).is_pub {
@@ -1125,39 +1150,28 @@ impl World {
             }
 
             let slot = module.0 as usize - STD_MODULES;
-            let (message, help) = match named {
-                // A `close` that takes something else is the giveaway that this
-                // module already spent its one `close` on another resource.
-                Some(fn_id) => {
-                    let other = match &self.fn_info(fn_id).params.first().map(|p| &p.ty) {
-                        Some(Ty::Struct(got, _))
-                            if *got != id && self.struct_info(*got).is_resource =>
-                        {
-                            Some(self.struct_info(*got).name.clone())
-                        }
-                        _ => None,
-                    };
-                    match other {
-                        Some(other) => (
-                            format!(
-                                "`{name}` and `{other}` cannot share a module: a resource is ended by its module's `close`, and one name is one function"
-                            ),
-                            format!("give `{name}` a module of its own"),
-                        ),
-                        None => (
-                            format!("this module's `close` does not take a `{name}`"),
-                            format!(
-                                "a cleanup is exactly `fn close(r: {name})` — one parameter, by value"
-                            ),
-                        ),
-                    }
-                }
-                None => (
+            // A module may hold as many resources as it likes; what this
+            // one lacks is a `close` that takes *it*.
+            let others = self
+                .module(module)
+                .values
+                .get("close")
+                .map(|def| def.fns().len())
+                .unwrap_or(0);
+            let (message, help) = if others > 0 {
+                (
+                    format!("no `close` in this module takes a `{name}`"),
+                    format!(
+                        "write `fn close(r: {name})` — one parameter, by value; a name carries one `close` per resource"
+                    ),
+                )
+            } else {
+                (
                     format!("`{name}` is a resource, so this module needs a `close`"),
                     format!(
                         "write `fn close(r: {name})` — a `return` or a failing `try` abandons the value to it"
                     ),
-                ),
+                )
             };
             diagnostics[slot].push(
                 Diagnostic::error("resource-without-close", span, message).with_fixit(
@@ -1166,6 +1180,67 @@ impl World {
                     Applicability::MaybeIncorrect,
                 ),
             );
+        }
+    }
+
+    /// Whether two functions may share a name in one module.
+    ///
+    /// A dot-call resolves among in-scope functions whose *first parameter*
+    /// matches ([spec/05](../../../docs/spec/05-functions.md)), so two of them
+    /// are distinguishable exactly when no single argument could match both.
+    /// A function with no parameters has nothing to resolve on, so it is
+    /// always alone under its name — which is also why `main` can never be
+    /// overloaded.
+    pub fn check_overloads(&self, module_id: ModuleId, diagnostics: &mut Vec<Diagnostic>) {
+        for def in self.module(module_id).values.values() {
+            let set = def.fns();
+            if set.len() < 2 {
+                continue;
+            }
+            for (at, later) in set.iter().enumerate().skip(1) {
+                for earlier in &set[..at] {
+                    let (a, b) = (&self.fns[earlier.0 as usize], &self.fns[later.0 as usize]);
+                    let clash = match (a.params.first(), b.params.first()) {
+                        (Some(x), Some(y)) => overlaps(&x.ty, &y.ty),
+                        _ => true,
+                    };
+                    if !clash {
+                        continue;
+                    }
+                    let (why, other) = match (a.params.first(), b.params.first()) {
+                        (Some(x), Some(y)) => (
+                            format!(
+                                "`{}` already takes a first parameter this one could also match",
+                                b.name
+                            ),
+                            if x.ty == y.ty {
+                                format!("this one takes {} too", display(&x.ty, self))
+                            } else {
+                                format!(
+                                    "this one takes {}, which {} also matches",
+                                    display(&x.ty, self),
+                                    display(&y.ty, self)
+                                )
+                            },
+                        ),
+                        _ => (
+                            format!("`{}` is already defined, and takes no parameters", b.name),
+                            "this one — a name carries several functions only when a first parameter tells them apart".to_string(),
+                        ),
+                    };
+                    let mut diagnostic = Diagnostic::error("duplicate-name", b.name_span, why)
+                        .with_fixit(
+                            "two functions share a name only when no single argument fits both",
+                            Vec::new(),
+                            crate::diagnostics::Applicability::MaybeIncorrect,
+                        );
+                    diagnostic.labels.push(crate::diagnostics::Label {
+                        span: a.name_span,
+                        message: other,
+                    });
+                    diagnostics.push(diagnostic);
+                }
+            }
         }
     }
 
@@ -1181,12 +1256,14 @@ impl World {
             .module(module_id)
             .values
             .iter()
-            .filter(|(_, def)| matches!(def, ValueDef::Fn(id) if self.fn_info(*id).is_pub))
+            .filter(|(_, def)| {
+                matches!(def, ValueDef::Fns(set) if set.iter().any(|id| self.fn_info(*id).is_pub))
+            })
             .map(|(name, def)| (name.clone(), def.clone()))
             .collect();
         for (name, def) in published {
-            if let ValueDef::Fn(id) = def {
-                self.prelude_fns.insert(name, id);
+            if let ValueDef::Fns(set) = def {
+                self.prelude_fns.insert(name, set);
             }
         }
     }
@@ -1281,16 +1358,19 @@ impl World {
                     self.enums[id.0 as usize].variants = variants;
                 }
                 ast::Item::Fn(def) => {
-                    let Some(ValueDef::Fn(id)) = self.modules[module_id.0 as usize]
+                    let Some(ValueDef::Fns(set)) = self.modules[module_id.0 as usize]
                         .values
                         .get(&def.name.text)
                         .cloned()
                     else {
                         continue;
                     };
-                    if self.fns[id.0 as usize].body != def.body {
+                    let Some(id) = set
+                        .into_iter()
+                        .find(|id| self.fns[id.0 as usize].body == def.body)
+                    else {
                         continue;
-                    }
+                    };
                     let generics: Vec<String> =
                         def.generics.iter().map(|g| g.name.text.clone()).collect();
                     let bounds = self.fns[id.0 as usize].bounds.clone();
@@ -1710,6 +1790,35 @@ fn is_std_builtin(kind: Builtin) -> bool {
 
 /// `<T: Ord, K: Hash>` — the traits a type parameter is bounded by, closed
 /// under implication so `T: Ord` never needs `+ Eq` beside it.
+/// Whether one argument could match both types.
+///
+/// A type parameter matches anything, so `f(x: Int)` and `f<T>(x: T)` are not
+/// distinguishable. `{error}` matches anything too, so a type that failed to
+/// resolve never produces a second complaint about overlapping.
+fn overlaps(a: &Ty, b: &Ty) -> bool {
+    match (a, b) {
+        (Ty::Param(_), _) | (_, Ty::Param(_)) => true,
+        (Ty::Error, _) | (_, Ty::Error) => true,
+        (Ty::List(x), Ty::List(y)) | (Ty::Task(x), Ty::Task(y)) | (Ty::Chan(x), Ty::Chan(y)) => {
+            overlaps(x, y)
+        }
+        (Ty::Map(k1, v1), Ty::Map(k2, v2)) => overlaps(k1, k2) && overlaps(v1, v2),
+        (Ty::Tuple(x), Ty::Tuple(y)) => {
+            x.len() == y.len() && x.iter().zip(y).all(|(a, b)| overlaps(a, b))
+        }
+        (Ty::Fn(p1, r1), Ty::Fn(p2, r2)) => {
+            p1.len() == p2.len()
+                && p1.iter().zip(p2).all(|(a, b)| overlaps(a, b))
+                && overlaps(r1, r2)
+        }
+        (Ty::Struct(i, x), Ty::Struct(j, y)) => {
+            i == j && x.iter().zip(y).all(|(a, b)| overlaps(a, b))
+        }
+        (Ty::Enum(i, x), Ty::Enum(j, y)) => i == j && x.iter().zip(y).all(|(a, b)| overlaps(a, b)),
+        _ => a == b,
+    }
+}
+
 fn resolve_bounds(
     generics: &[ast::GenericParam],
     diagnostics: &mut Vec<Diagnostic>,
