@@ -66,6 +66,22 @@ enum E {
     Two(Int, String)
 }
 
+fn twice(n: Int) -> Int {
+    n * 2
+}
+
+fn label(p: P) -> String {
+    \"{p.a}:{p.b}\"
+}
+
+fn apply(n: Int, f: fn(Int) -> Int) -> Int {
+    f(n)
+}
+
+fn bump(x: inout Int, by: Int) {
+    x += by
+}
+
 ";
 
 /// An expression of exactly this type. Type-first, so the program compiles by
@@ -86,7 +102,7 @@ fn expr(rng: &mut Rng, ty: Ty, depth: usize, scope: &Scope) -> String {
     let leaf = depth == 0;
     match ty {
         Ty::Int => {
-            let choice = if leaf { 0 } else { rng.below(11) };
+            let choice = if leaf { 0 } else { rng.below(14) };
             match choice {
                 0 => rng
                     .pick(&[
@@ -131,6 +147,22 @@ fn expr(rng: &mut Rng, ty: Ty, depth: usize, scope: &Scope) -> String {
                 // A field, and a match over every variant: the two ways an Int
                 // comes out of a declared type.
                 9 => format!("{}.a", expr(rng, Ty::Rec, depth - 1, scope)),
+                // A call to a function written in Wizzy, and one taking a
+                // closure — which is the position `check::escape` decides
+                // about. `apply` only calls its parameter, so the closure is
+                // non-escaping and may capture.
+                11 => format!("twice({})", expr(rng, Ty::Int, depth - 1, scope)),
+                12 => format!(
+                    "apply({}, fn(n) {{ n + {} }})",
+                    expr(rng, Ty::Int, depth - 1, scope),
+                    expr(rng, Ty::Int, depth - 1, scope)
+                ),
+                // The same call the other way round: `a.f(b)` *is* `f(a, b)`,
+                // so both spellings have to reach the same code. Parenthesised,
+                // because postfix binds tighter than a prefix `-` — `-1.twice()`
+                // is `-(1.twice())`, which puts a negative literal's magnitude
+                // out of range.
+                13 => format!("({}).twice()", expr(rng, Ty::Int, depth - 1, scope)),
                 10 => format!(
                     "match {} {{ E.Zero => {}, E.One(x) => x, E.Two(x, _) => x }}",
                     expr(rng, Ty::Tag, depth - 1, scope),
@@ -219,7 +251,7 @@ fn expr(rng: &mut Rng, ty: Ty, depth: usize, scope: &Scope) -> String {
                     expr(rng, Ty::Int, depth - 1, scope),
                     expr(rng, Ty::Int, depth - 1, scope)
                 ),
-                4 => format!("{}.b", expr(rng, Ty::Rec, depth - 1, scope)),
+                4 => format!("label({})", expr(rng, Ty::Rec, depth - 1, scope)),
                 // Rendering a declared value is what `render_debug` is for, and
                 // the two backends share it — so what this catches is a
                 // disagreement about the value that reaches it.
@@ -287,7 +319,7 @@ fn program(rng: &mut Rng) -> String {
     out.push_str("fn main() uses io {\n");
     let mut scope: Scope = Vec::new();
     for _ in 0..(2 + rng.below(5)) {
-        match rng.below(7) {
+        match rng.below(8) {
             // A binding, which later statements may read.
             0 | 1 => {
                 let ty = ANY[rng.below(ANY.len())];
@@ -302,6 +334,20 @@ fn program(rng: &mut Rng) -> String {
                 let bound = rng.below(4);
                 out.push_str(&format!(
                     "    var {name} = 0\n    for i in 0..{bound} {{\n        {name} += {}\n    }}\n",
+                    expr(rng, Ty::Int, 1, &scope)
+                ));
+                scope.push((name, Ty::Int));
+            }
+            // An `inout` call: `f(&x)` moves `x` out of its place, runs, and
+            // writes the result back, so nothing else in the call may touch it.
+            // The place is a name nothing has bound yet, and the argument is
+            // generated before it enters scope — so the exclusivity rule holds
+            // by construction rather than by filtering afterwards.
+            5 => {
+                let name = format!("v{}", scope.len());
+                out.push_str(&format!(
+                    "    var {name} = {}\n    bump(&{name}, {})\n",
+                    expr(rng, Ty::Int, 1, &scope),
                     expr(rng, Ty::Int, 1, &scope)
                 ));
                 scope.push((name, Ty::Int));
