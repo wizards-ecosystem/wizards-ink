@@ -321,7 +321,7 @@ fn explain_memory(file: Option<&Path>, json: bool) -> ExitCode {
         .iter()
         .any(|entry| entry.diagnostic.severity == wizc::diagnostics::Severity::Error)
     {
-        report_diagnostics(&session, &found);
+        report_diagnostics(&session, &found, Format::of(json));
         return ExitCode::FAILURE;
     }
     let explained = wizc::memory::explain(&session);
@@ -347,7 +347,22 @@ fn open_session(file: Option<&Path>, format: Format) -> Result<Session, ExitCode
     opened.map_err(|error| fail(format, error))
 }
 
-fn report_diagnostics(session: &Session, found: &[wizc::api::FileDiagnostic]) {
+/// Reports why a command could not do its job, in the shape it was asked for.
+///
+/// A caller that passed `--json` and gets prose has to parse prose to find out
+/// anything at all, which is the one thing the JSON twin exists to prevent
+/// ([docs/design/tooling.md] rule 1). `effects --json` used to print the
+/// rendered diagnostics to stdout and then the JSON after it, so the whole
+/// stream parsed as neither; `test`, `doc` and `explain-memory` printed prose
+/// and no JSON at all.
+fn report_diagnostics(session: &Session, found: &[wizc::api::FileDiagnostic], format: Format) {
+    if format != Format::Human {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&found).expect("diagnostics serialize")
+        );
+        return;
+    }
     // One prepared source per file, not per diagnostic: preparing one is the
     // length of the file, and a file that does not compile is exactly the file
     // with many diagnostics in it. Diagnostics arrive grouped by file.
@@ -373,7 +388,7 @@ fn doc(file: Option<&Path>, out: Option<&Path>, private: bool, json: bool) -> Ex
     // check has nothing trustworthy to say about itself.
     let found = session.diagnostics();
     if !found.is_empty() {
-        report_diagnostics(&session, &found);
+        report_diagnostics(&session, &found, Format::of(json));
         return ExitCode::FAILURE;
     }
     let page = if json {
@@ -857,7 +872,7 @@ fn test(file: Option<&Path>, tree_walk: bool, json: bool, seed: Option<u64>) -> 
         Ok(analyzed) => analyzed,
         Err(error) => return fail(Format::of(json), error),
     };
-    if !report(&analyzed, false) {
+    if !report(&analyzed, json) {
         return ExitCode::FAILURE;
     }
 
@@ -1065,29 +1080,26 @@ fn effects(file: Option<&Path>, json: bool) -> ExitCode {
         Ok(session) => session,
         Err(code) => return code,
     };
-    // Diagnostics are printed, but the tree still goes out: `missing-effect` is
-    // exactly when someone wants to see what the compiler thinks a function does.
+    // Diagnostics are reported, but the tree still goes out: `missing-effect`
+    // is exactly when someone wants to see what the compiler thinks a function
+    // does.
     let found = session.diagnostics();
-    let mut current: Option<wizc::diagnostics::Source<'_>> = None;
-    let mut current_file = "";
-    for entry in &found {
-        if current.is_none() || current_file != entry.file {
-            let source = session.source(&entry.file).unwrap_or_default();
-            current = Some(wizc::diagnostics::Source::new(&entry.file, source));
-            current_file = &entry.file;
-        }
-        let prepared = current.as_ref().expect("prepared just above");
-        println!("{}\n", prepared.render(&entry.diagnostic));
-    }
     let clean = found
         .iter()
         .all(|entry| entry.diagnostic.severity != wizc::diagnostics::Severity::Error);
 
     let rows = session.effects();
     if json {
+        // Both halves in one object. They used to be the rendered diagnostics
+        // printed to stdout and then the JSON after them, so the stream parsed
+        // as neither.
         println!(
             "{}",
-            serde_json::to_string_pretty(&rows).expect("effects serialize")
+            serde_json::to_string_pretty(&serde_json::json!({
+                "diagnostics": found,
+                "effects": rows,
+            }))
+            .expect("effects serialize")
         );
         return if clean {
             ExitCode::SUCCESS
@@ -1095,6 +1107,7 @@ fn effects(file: Option<&Path>, json: bool) -> ExitCode {
             ExitCode::FAILURE
         };
     }
+    report_diagnostics(&session, &found, Format::Human);
     let mut current = String::new();
     for row in &rows {
         if row.module != current {

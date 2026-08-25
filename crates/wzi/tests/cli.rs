@@ -459,3 +459,46 @@ fn fix_leaves_a_maybe_incorrect_fixit_and_still_succeeds() {
     assert!(fixed.contains("n++"), "{fixed}");
     let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
 }
+
+/// `--json` answers in JSON even when the program does not check.
+///
+/// A caller that asked for JSON and got prose has to parse prose to learn
+/// anything, which is the one thing the twin exists to prevent
+/// (docs/design/tooling.md rule 1). Four commands broke it: `effects` printed
+/// the rendered diagnostics to stdout and then the JSON after them, so the
+/// stream parsed as neither, and `test`, `doc` and `explain-memory` printed
+/// prose and no JSON at all.
+#[test]
+fn every_json_command_answers_in_json_on_a_broken_program() {
+    let root = project("jsonshape");
+    std::fs::write(
+        root.join("src/main.wzi"),
+        "fn f() {\n    let x = 1\n    x = 2\n}\n\nfn main() uses io {\n    print(\"hi\")\n}\n",
+    )
+    .expect("write");
+
+    for command in [
+        "check",
+        "capabilities",
+        "effects",
+        "test",
+        "doc",
+        "explain-memory",
+    ] {
+        let output = wzi(&root, &[command, "--json"]);
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            !stdout.trim().is_empty(),
+            "`{command} --json` said nothing on stdout"
+        );
+        serde_json::from_str::<serde_json::Value>(&stdout).unwrap_or_else(|error| {
+            panic!("`{command} --json` did not emit JSON: {error}\n{stdout}")
+        });
+        // And the prose did not leak out alongside it.
+        assert!(
+            !stdout.contains("error["),
+            "`{command} --json` mixed rendered diagnostics into its stdout:\n{stdout}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
+}
