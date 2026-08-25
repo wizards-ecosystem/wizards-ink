@@ -114,6 +114,7 @@ Reserved for future versions (cannot be used as identifiers now):
 ```
 trait impl actor shared unsafe
 extern where defer while do loop
+query requires ensures spec fip component
 ```
 
 `???` is a typed hole ([chapter 4](04-expressions-and-control-flow.md)), which is why a
