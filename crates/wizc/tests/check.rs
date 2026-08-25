@@ -1086,3 +1086,28 @@ fn a_format_spec_must_suit_its_type() {
         assert_clean(&source);
     }
 }
+
+/// A range outside a `for` header or an index says so.
+///
+/// `..` was read only in those two places, so writing one anywhere else drew
+/// whatever the generic parser happened to say next — `let r = 1..5` was
+/// "expected a newline", `f(1..5)` was "expected `)`", and `if 1..5 {` was
+/// four errors, none of which mentioned ranges. `range-position` existed and
+/// said the right thing, and nothing could reach it. `..` is an expression
+/// operator now, so the parser reads what was written (ADR-0029) and the
+/// checker is the one that decides where a range may stand.
+#[test]
+fn a_range_where_one_cannot_go_says_so() {
+    for source in [
+        "fn f() {\n    let r = 1..5\n    let _ = r\n}\n",
+        "fn g(n: Int) -> Int {\n    n\n}\nfn f() {\n    let _ = g(1..5)\n}\n",
+        "fn f() {\n    let _ = [1..5]\n}\n",
+        "fn f() -> Int {\n    return 1..5\n}\n",
+    ] {
+        assert_eq!(check_codes(source), vec!["range-position"], "{source}");
+    }
+    // And the two places one may stand still parse, bounds and all.
+    assert_clean(
+        "fn f(a: Int, b: Int) {\n    let xs = [1, 2, 3, 4, 5, 6]\n    let _ = xs[a + 1..b * 2]\n    for _ in a..=b {\n        let _ = 1\n    }\n}\n",
+    );
+}

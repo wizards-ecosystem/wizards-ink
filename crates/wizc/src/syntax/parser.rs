@@ -927,7 +927,7 @@ impl<'s> Parser<'s> {
                 self.close(p, PathPat);
             }
             self.expect(T::In);
-            self.expr_or_range();
+            self.expr(0);
             self.block();
         } else {
             self.expr(0);
@@ -1045,7 +1045,7 @@ impl<'s> Parser<'s> {
                     self.advance();
                     let saved = self.set_nl(false);
                     self.skip_newlines();
-                    self.expr_or_range();
+                    self.expr(0);
                     self.skip_newlines();
                     self.expect(T::RBracket);
                     self.restore_nl(saved);
@@ -1077,22 +1077,17 @@ impl<'s> Parser<'s> {
                     self.advance();
                     self.skip_newlines();
                     self.expr(r_bp);
-                    lhs = self.close(m, BinaryExpr);
+                    lhs = self.close(
+                        m,
+                        if matches!(k, T::DotDot | T::DotDotEq) {
+                            RangeExpr
+                        } else {
+                            BinaryExpr
+                        },
+                    );
                     lhs_is_cmp = is_cmp(k);
                 }
             }
-        }
-        lhs
-    }
-
-    fn expr_or_range(&mut self) -> MarkClosed {
-        let lhs = self.expr(0);
-        if self.at(T::DotDot) || self.at(T::DotDotEq) {
-            let m = self.open_before(lhs);
-            self.advance();
-            self.skip_newlines();
-            self.expr(0);
-            return self.close(m, RangeExpr);
         }
         lhs
     }
@@ -1728,6 +1723,10 @@ const POSTFIX_BP: u8 = 15;
 
 fn infix_bp(kind: TokenKind) -> Option<(u8, u8)> {
     Some(match kind {
+        // Loosest, and its right side is parsed at 0 — the bounds of a range
+        // are whole expressions, so `a + 1..b * 2` is the range anyone reading
+        // it expects.
+        T::DotDot | T::DotDotEq => (1, 0),
         T::QuestionQuestion => (1, 2),
         T::PipePipe => (3, 4),
         T::AmpAmp => (5, 6),
