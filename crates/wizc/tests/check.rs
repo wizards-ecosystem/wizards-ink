@@ -884,3 +884,63 @@ fn an_escape_that_names_no_character_is_refused() {
         assert!(literal_codes(&program).is_empty(), "{program}");
     }
 }
+
+/// A range the arms above cover only *between* them is still covered.
+///
+/// The matrix kept a range row only when it contained the range being tested,
+/// so `0..=4` and `5..=9` together did not cover `0..=9` and a third arm
+/// spelling it looked useful. The direction was safe — a false negative, never
+/// a false `unreachable` — but it is the one the reader notices.
+#[test]
+fn a_range_covered_by_a_union_of_arms_is_unreachable() {
+    assert_code(
+        "fn f(n: Int) -> Int {
+    match n {
+        0..=4 => 1
+        5..=9 => 2
+        0..=9 => 3
+        _ => 4
+    }
+}
+",
+        "unreachable-arm",
+    );
+    // Three arms, and the fourth still covered.
+    assert_code(
+        "fn f(n: Int) -> Int {
+    match n {
+        0..=2 => 1
+        3..=5 => 2
+        6..=9 => 3
+        1..=8 => 4
+        _ => 5
+    }
+}
+",
+        "unreachable-arm",
+    );
+    // A range that reaches past what is covered is not unreachable.
+    assert_clean(
+        "fn f(n: Int) -> Int {
+    match n {
+        0..=4 => 1
+        5..=9 => 2
+        3..=12 => 3
+        _ => 4
+    }
+}
+",
+    );
+    // And a guard never counts toward coverage.
+    assert_clean(
+        "fn f(n: Int) -> Int {
+    match n {
+        0..=4 if n > 2 => 1
+        5..=9 => 2
+        0..=9 => 3
+        _ => 4
+    }
+}
+",
+    );
+}

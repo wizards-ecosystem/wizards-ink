@@ -161,6 +161,25 @@ impl<'a> Cx<'a> {
                 None
             }
             DPat::Ctor(ctor, args) => {
+                // A range the rows cover only between them is still covered.
+                // `specialize_matrix` keeps a range row when it *contains* the
+                // one being tested, so `0..=4` and `5..=9` together did not
+                // cover `0..=9` and a third arm spelling it looked useful. The
+                // tested range is split at the rows' own boundaries first, the
+                // way the wildcard path already does it.
+                if let DCtor::Range(lo, hi) = ctor {
+                    let ranges = head_ranges(&rows);
+                    for atom in atoms(&ranges, (*lo, *hi)) {
+                        let piece = DCtor::Range(atom.0, atom.1);
+                        let spec = specialize_matrix(&rows, &piece, 0);
+                        if let Some(w) = self.useful(&spec, &v[1..], &tys[1..]) {
+                            let mut out = vec![render_int(atom.0)];
+                            out.extend(w);
+                            return Some(out);
+                        }
+                    }
+                    return None;
+                }
                 let sub = self.sub_tys(ty, ctor);
                 let spec = specialize_matrix(&rows, ctor, sub.len());
                 // A pattern whose shape does not fit its type — `(1)` against
@@ -206,12 +225,7 @@ impl<'a> Cx<'a> {
                     }
                 }
                 Domain::Int => {
-                    let mut ranges: Vec<(i128, i128)> = Vec::new();
-                    for row in &rows {
-                        if let DPat::Ctor(DCtor::Range(a, b), _) = &row[0] {
-                            ranges.push((*a, *b));
-                        }
-                    }
+                    let ranges = head_ranges(&rows);
                     let full = (i64::MIN as i128, i64::MAX as i128);
                     if let Some(gap) = first_gap(&ranges, full) {
                         let default = default_matrix(&rows);
@@ -415,6 +429,16 @@ fn first_gap(ranges: &[(i128, i128)], full: (i128, i128)) -> Option<i128> {
         }
     }
     if next <= full.1 { Some(next) } else { None }
+}
+
+/// The ranges the matrix tests in its first column.
+fn head_ranges(rows: &[Vec<DPat>]) -> Vec<(i128, i128)> {
+    rows.iter()
+        .filter_map(|row| match &row[0] {
+            DPat::Ctor(DCtor::Range(a, b), _) => Some((*a, *b)),
+            _ => None,
+        })
+        .collect()
 }
 
 /// Splits `full` into maximal intervals that no range boundary crosses.
