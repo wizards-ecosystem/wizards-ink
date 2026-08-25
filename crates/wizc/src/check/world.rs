@@ -914,8 +914,7 @@ impl World {
                         close: None,
                         span: def.span,
                     });
-                    info.types
-                        .insert(def.name.text.clone(), TypeDef::Struct(id));
+                    info.types.insert(key_of(&def.name), TypeDef::Struct(id));
                 }
                 ast::Item::Enum(def) => {
                     if !self.check_type_name(&def.name, &info, diagnostics) {
@@ -933,7 +932,7 @@ impl World {
                         is_pub: def.is_pub,
                         span: def.span,
                     });
-                    info.types.insert(def.name.text.clone(), TypeDef::Enum(id));
+                    info.types.insert(key_of(&def.name), TypeDef::Enum(id));
                 }
                 ast::Item::Fn(def) => {
                     // A name may carry several functions; whether they can be
@@ -942,7 +941,7 @@ impl World {
                     // once signatures exist.
                     if info
                         .values
-                        .get(&def.name.text)
+                        .get(&key_of(&def.name))
                         .is_some_and(|def| !matches!(def, ValueDef::Fns(_)))
                     {
                         diagnostics.push(Diagnostic::error(
@@ -974,16 +973,16 @@ impl World {
                         is_pub: def.is_pub,
                         span: def.span,
                     });
-                    match info.values.get_mut(&def.name.text) {
+                    match info.values.get_mut(&key_of(&def.name)) {
                         Some(ValueDef::Fns(set)) => set.push(id),
                         _ => {
                             info.values
-                                .insert(def.name.text.clone(), ValueDef::Fns(vec![id]));
+                                .insert(key_of(&def.name), ValueDef::Fns(vec![id]));
                         }
                     }
                 }
                 ast::Item::Const(def) => {
-                    if info.values.contains_key(&def.name.text) {
+                    if info.values.contains_key(&key_of(&def.name)) {
                         diagnostics.push(Diagnostic::error(
                             "duplicate-name",
                             def.name.span,
@@ -1002,8 +1001,7 @@ impl World {
                         is_pub: def.is_pub,
                         span: def.span,
                     });
-                    info.values
-                        .insert(def.name.text.clone(), ValueDef::Const(id));
+                    info.values.insert(key_of(&def.name), ValueDef::Const(id));
                 }
                 ast::Item::Effect(def) => {
                     let path: Vec<&str> = def.path.iter().map(|n| n.text.as_str()).collect();
@@ -1311,7 +1309,7 @@ impl World {
                 ast::Item::Struct(def) => {
                     let Some(TypeDef::Struct(id)) = self.modules[module_id.0 as usize]
                         .types
-                        .get(&def.name.text)
+                        .get(&key_of(&def.name))
                         .copied()
                     else {
                         continue;
@@ -1347,7 +1345,7 @@ impl World {
                 ast::Item::Enum(def) => {
                     let Some(TypeDef::Enum(id)) = self.modules[module_id.0 as usize]
                         .types
-                        .get(&def.name.text)
+                        .get(&key_of(&def.name))
                         .copied()
                     else {
                         continue;
@@ -1392,7 +1390,7 @@ impl World {
                 ast::Item::Fn(def) => {
                     let Some(ValueDef::Fns(set)) = self.modules[module_id.0 as usize]
                         .values
-                        .get(&def.name.text)
+                        .get(&key_of(&def.name))
                         .cloned()
                     else {
                         continue;
@@ -1457,7 +1455,7 @@ impl World {
                 ast::Item::Const(def) => {
                     let Some(ValueDef::Const(id)) = self.modules[module_id.0 as usize]
                         .values
-                        .get(&def.name.text)
+                        .get(&key_of(&def.name))
                         .cloned()
                     else {
                         continue;
@@ -1949,4 +1947,28 @@ fn resolve_bounds(
             traits::close(named)
         })
         .collect()
+}
+
+/// The key an item is registered under.
+///
+/// Normally its name. An item whose name the parser could not read still has a
+/// body, and that body still has mistakes in it worth reporting — ADR-0029 says
+/// the tree elaborates — so it is registered too, under a key no identifier can
+/// spell. Nothing resolves to it, and two of them are not duplicates of each
+/// other, because the key is where the missing name would have been.
+///
+/// Dropping the item instead meant `fn (a: Int) { let b = zzz }` reported only
+/// the missing name: the body was never checked at all, which is the common
+/// case while someone is typing.
+pub fn key_of(name: &ast::Name) -> String {
+    if name.text.is_empty() {
+        format!("\0{}", name.span.start)
+    } else {
+        name.text.clone()
+    }
+}
+
+/// Whether a key is one [key_of] invented, rather than one somebody wrote.
+pub fn is_anonymous(key: &str) -> bool {
+    key.starts_with('\0')
 }

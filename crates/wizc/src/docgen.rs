@@ -49,7 +49,7 @@ pub fn collect(session: &Session, private: bool) -> Vec<Module> {
         let mut entries = Vec::new();
 
         for info in world.structs.iter().filter(|s| s.module == id) {
-            if !info.is_pub && !private {
+            if info.name.is_empty() || (!info.is_pub && !private) {
                 continue;
             }
             let fields: Vec<String> = info
@@ -70,7 +70,7 @@ pub fn collect(session: &Session, private: bool) -> Vec<Module> {
             });
         }
         for info in world.enums.iter().filter(|e| e.module == id) {
-            if !info.is_pub && !private {
+            if info.name.is_empty() || (!info.is_pub && !private) {
                 continue;
             }
             let variants: Vec<String> = info
@@ -94,7 +94,7 @@ pub fn collect(session: &Session, private: bool) -> Vec<Module> {
             });
         }
         for (position, info) in world.fns.iter().enumerate() {
-            if info.module != id || (!info.is_pub && !private) {
+            if info.module != id || info.name.is_empty() || (!info.is_pub && !private) {
                 continue;
             }
             let params: Vec<String> = info
@@ -126,7 +126,7 @@ pub fn collect(session: &Session, private: bool) -> Vec<Module> {
             });
         }
         for info in world.consts.iter().filter(|c| c.module == id) {
-            if !info.is_pub && !private {
+            if info.name.is_empty() || (!info.is_pub && !private) {
                 continue;
             }
             entries.push(Entry {

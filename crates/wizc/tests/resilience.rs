@@ -515,3 +515,71 @@ fn an_else_on_its_own_line_is_read_anyway() {
         "fn f(a: Bool) -> Int {\n    if a { 1 } else { zzz_canary }\n}\n"
     );
 }
+
+/// An item the parser could not name still has a body, and that body still has
+/// mistakes in it worth reporting.
+///
+/// Every unnamed item was dropped whole, so `fn (a: Int) { let b = zzz }`
+/// reported only the missing name — a half-typed item is the common case while
+/// someone is typing, and nothing inside one was ever checked. ADR-0029: the
+/// tree elaborates.
+#[test]
+fn an_item_with_no_name_still_has_its_body_checked() {
+    for source in [
+        "fn (a: Int) {\n    let b = zzz_canary\n}\n",
+        "struct {\n    x: zzz_canary\n}\n",
+        "enum {\n    P(zzz_canary)\n}\n",
+        "let = zzz_canary\nfn main() {\n}\n",
+    ] {
+        let lexed = lexer::lex(source);
+        let parsed = parser::parse(source, &lexed);
+        let lowered = lower::lower(source, &lexed, &parsed.tree);
+        let checked = check::check_program(&[("main".to_string(), &lowered.module)], 0);
+        let messages: Vec<String> = checked
+            .module_tables
+            .iter()
+            .flat_map(|t| t.diagnostics.iter().map(|d| d.message.clone()))
+            .collect();
+        assert!(
+            messages.iter().any(|m| m.contains("zzz_canary")),
+            "{source:?}: {messages:?}"
+        );
+    }
+
+    // Two of them are not duplicates of each other: the name each is registered
+    // under is where its missing name would have been.
+    let source = "fn (a: Int) {\n    let b = zzz_one\n}\nfn (c: Int) {\n    let d = zzz_two\n}\n";
+    let lexed = lexer::lex(source);
+    let parsed = parser::parse(source, &lexed);
+    let lowered = lower::lower(source, &lexed, &parsed.tree);
+    let checked = check::check_program(&[("main".to_string(), &lowered.module)], 0);
+    let codes: Vec<&str> = checked
+        .module_tables
+        .iter()
+        .flat_map(|t| t.diagnostics.iter().map(|d| d.code))
+        .collect();
+    assert!(!codes.contains(&"duplicate-name"), "{codes:?}");
+    assert_eq!(codes.iter().filter(|c| **c == "unknown-name").count(), 2);
+}
+
+/// And nothing can refer to it, or be told to.
+#[test]
+fn an_unnamed_item_is_not_offered_as_a_name() {
+    let source = "fn (a: Int) {\n    let b = 1\n}\nfn main() {\n    let c = ???\n}\n";
+    let session = Session::from_modules(
+        vec![project::analyze_source(
+            "main",
+            "main.wzi",
+            source.to_string(),
+        )],
+        0,
+    );
+    let offset = source.find("???").expect("the hole") as u32;
+    for symbol in session.symbols("main.wzi", offset) {
+        assert!(
+            !symbol.name.is_empty() && !symbol.name.starts_with('\0'),
+            "offered {:?}",
+            symbol.name
+        );
+    }
+}

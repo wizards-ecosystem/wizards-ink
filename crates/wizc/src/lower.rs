@@ -163,6 +163,21 @@ impl<'s> Lowerer<'s> {
             .collect()
     }
 
+    /// The name of an item, marked when there is none.
+    ///
+    /// A half-typed item is the common case while someone is typing, and
+    /// dropping it took its body with it: `fn (a: Int) { let b = zzz }`
+    /// reported only the missing name, and nothing in the body was ever
+    /// checked. A marked name is empty, which no identifier is, so the item is
+    /// registered and checked and nothing can refer to it
+    /// ([ADR-0029](../../../docs/decisions/0029-marked-core.md)).
+    fn item_name(&self, node: NodeId) -> Name {
+        self.first_ident(node).unwrap_or_else(|| Name {
+            text: String::new(),
+            span: Span::new(self.span(node).start, self.span(node).start),
+        })
+    }
+
     fn first_ident(&self, node: NodeId) -> Option<Name> {
         self.idents(node).into_iter().next()
     }
@@ -311,9 +326,7 @@ impl<'s> Lowerer<'s> {
 
     fn struct_item(&mut self, node: NodeId) {
         let is_pub = self.has(node, T::Pub);
-        let Some(name) = self.first_ident(node) else {
-            return;
-        };
+        let name = self.item_name(node);
         let generics = self.generics(node);
         let mut fields = Vec::new();
         for field in self.tree.nodes_of(node, N::FieldDef).collect::<Vec<_>>() {
@@ -340,9 +353,7 @@ impl<'s> Lowerer<'s> {
 
     fn enum_item(&mut self, node: NodeId) {
         let is_pub = self.has(node, T::Pub);
-        let Some(name) = self.first_ident(node) else {
-            return;
-        };
+        let name = self.item_name(node);
         let generics = self.generics(node);
         let mut variants = Vec::new();
         for variant in self.tree.nodes_of(node, N::VariantDef).collect::<Vec<_>>() {
@@ -375,9 +386,7 @@ impl<'s> Lowerer<'s> {
 
     fn fn_item(&mut self, node: NodeId) {
         let is_pub = self.has(node, T::Pub);
-        let Some(name) = self.first_ident(node) else {
-            return;
-        };
+        let name = self.item_name(node);
         let generics = self.generics(node);
         let params = self
             .tree
@@ -471,9 +480,7 @@ impl<'s> Lowerer<'s> {
 
     fn const_item(&mut self, node: NodeId) {
         let is_pub = self.has(node, T::Pub);
-        let Some(name) = self.first_ident(node) else {
-            return;
-        };
+        let name = self.item_name(node);
         let ty = self.type_child(node).map(|t| self.lower_type(t));
         let value = self.lower_expr_opt(self.expr_after(node, T::Eq), self.span(node));
         let span = self.span(node);

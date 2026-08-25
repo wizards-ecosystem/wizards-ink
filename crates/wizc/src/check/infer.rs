@@ -721,7 +721,16 @@ impl<'a> Checker<'a> {
                 out.extend(scope.iter().map(|(n, _)| n.clone()));
             }
         }
-        out.extend(self.world.module(self.module_id).values.keys().cloned());
+        // An item the parser could not name is registered under a key nobody
+        // can write, and suggesting it would be advice nobody can take.
+        out.extend(
+            self.world
+                .module(self.module_id)
+                .values
+                .keys()
+                .filter(|key| !crate::check::world::is_anonymous(key))
+                .cloned(),
+        );
         out.extend(self.world.prelude_values.keys().cloned());
         out.extend(self.world.prelude_fns.keys().cloned());
         out.sort();
@@ -734,8 +743,13 @@ impl<'a> Checker<'a> {
     /// Ordered, so two enums with a variant of the same name give the same
     /// answer every run.
     fn variant_named(&self, name: &str) -> Option<String> {
-        let mut types: Vec<(&String, &TypeDef)> =
-            self.world.module(self.module_id).types.iter().collect();
+        let mut types: Vec<(&String, &TypeDef)> = self
+            .world
+            .module(self.module_id)
+            .types
+            .iter()
+            .filter(|(key, _)| !crate::check::world::is_anonymous(key))
+            .collect();
         types.sort_by_key(|(name, _)| *name);
         types.iter().find_map(|(_, def)| {
             let TypeDef::Enum(id) = def else {

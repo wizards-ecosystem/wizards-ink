@@ -670,7 +670,13 @@ impl Session {
             });
         }
         let info = self.checked.world.module(module_id);
+        // An item the parser could not name is registered so its body is
+        // checked, under a key nobody can write. Offering it in completion
+        // would offer a name that cannot be typed.
         for (name, def) in &info.values {
+            if crate::check::world::is_anonymous(name) {
+                continue;
+            }
             out.push(self.value_symbol(name, def));
         }
         for (name, def) in &self.checked.world.prelude_values {
@@ -686,6 +692,9 @@ impl Session {
         // A type is nameable too: its constructor is how a struct is made, and
         // completion that cannot offer one is missing the common case.
         for (name, def) in &info.types {
+            if crate::check::world::is_anonymous(name) {
+                continue;
+            }
             out.push(self.type_symbol(name, *def));
         }
         for name in crate::check::world::RESERVED_TYPE_NAMES {
