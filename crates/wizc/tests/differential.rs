@@ -15,6 +15,8 @@
 //! two backends most easily disagree, and a panic is part of a program's
 //! meaning ([ADR-0030](../../../docs/decisions/0030-deterministic-simulation.md)).
 
+mod shrink;
+
 use wizc::interp::{self, ModuleUnit};
 use wizc::project;
 use wizc::vm;
@@ -313,10 +315,36 @@ fn expr(rng: &mut Rng, ty: Ty, depth: usize, scope: &Scope) -> String {
 /// to do that.
 type Scope = Vec<(String, Ty)>;
 
-/// A whole program: some bindings, a loop or two, and prints of what they hold.
-fn program(rng: &mut Rng) -> String {
+/// One statement per `push_str`, which is how the generator already writes
+/// them — a `for` or an `if` arrives as one multi-line piece, and that piece is
+/// the unit the shrinker may keep or drop.
+struct Statements(Vec<String>);
+
+impl Statements {
+    fn push_str(&mut self, statement: &str) {
+        self.0.push(statement.to_string());
+    }
+}
+
+/// A program from statements: the declarations every one of them shares, and a
+/// `main` holding these.
+fn assemble(statements: &[String]) -> String {
     let mut out = String::from(PRELUDE);
     out.push_str("fn main() uses io {\n");
+    for statement in statements {
+        out.push_str(statement);
+    }
+    out.push_str("}\n");
+    out
+}
+
+/// The body of `main`, one statement per element.
+///
+/// A list rather than a string because that is what the shrinker takes apart:
+/// a failure that arrives as a whole program is a puzzle, and the same failure
+/// with everything irrelevant deleted is a bug report.
+fn program(rng: &mut Rng) -> Vec<String> {
+    let mut out = Statements(Vec::new());
     let mut scope: Scope = Vec::new();
     for _ in 0..(2 + rng.below(5)) {
         match rng.below(8) {
@@ -394,8 +422,7 @@ fn program(rng: &mut Rng) -> String {
         "    print(\"{{{}}}\")\n",
         expr(rng, ty, 3, &scope)
     ));
-    out.push_str("}\n");
-    out
+    out.0
 }
 
 const ANY: &[Ty] = &[
@@ -408,18 +435,25 @@ const ANY: &[Ty] = &[
     Ty::Tag,
 ];
 
-/// Runs one program on both backends: `(output, panic)` for each.
-fn both(source: &str) -> ((String, String), (String, String)) {
+/// What one program did on each backend: `(output, panic)`.
+type Ran = ((String, String), (String, String));
+
+/// Runs one program on both backends, or says why it never ran.
+///
+/// Fallible because the shrinker asks about programs the generator did not
+/// write: deleting a statement can leave a name unbound, and a candidate that
+/// no longer compiles is one the shrinker must reject rather than one the test
+/// should die on.
+fn outcome(source: &str) -> Result<Ran, String> {
     let source = source.to_string();
     wizc::on_big_stack(move || {
         let modules =
             project::with_prelude(vec![project::analyze_source("main", "main.wzi", source)]);
         for module in &modules {
             let found = module.syntax_diagnostics();
-            assert!(
-                found.is_empty(),
-                "the generator wrote bad syntax: {found:?}"
-            );
+            if !found.is_empty() {
+                return Err(format!("bad syntax: {found:?}"));
+            }
         }
         let checked = project::check_modules(&modules, 0);
         for tables in &checked.module_tables {
@@ -432,10 +466,9 @@ fn both(source: &str) -> ((String, String), (String, String)) {
                 .iter()
                 .filter(|d| d.severity == wizc::diagnostics::Severity::Error)
                 .collect();
-            assert!(
-                refused.is_empty(),
-                "the generator wrote a program that does not check: {refused:?}"
-            );
+            if !refused.is_empty() {
+                return Err(format!("does not check: {refused:?}"));
+            }
         }
         let units: Vec<ModuleUnit<'_>> = modules
             .iter()
@@ -468,11 +501,37 @@ fn both(source: &str) -> ((String, String), (String, String)) {
         )
         .err()
         .unwrap_or_default();
-        (
+        Ok((
             (String::from_utf8(walked).expect("utf-8"), walk_panic),
             (String::from_utf8(compiled).expect("utf-8"), vm_panic),
-        )
+        ))
     })
+}
+
+/// The same, for a program the generator wrote — where anything but a run is
+/// a generator bug and the test says so rather than skipping it.
+fn both(source: &str) -> Ran {
+    outcome(source).unwrap_or_else(|why| panic!("the generator wrote a program that {why}"))
+}
+
+/// The smallest program from these statements that still fails.
+fn shrink(statements: &[String], fails: impl Fn(&str) -> bool) -> String {
+    assemble(&shrink::smallest(statements, |kept| fails(&assemble(kept))))
+}
+
+/// The shrunk program and what it did, ready to print in a failure.
+fn report(statements: &[String], seed: u64, case: usize, what: &str) -> String {
+    let smallest = shrink(
+        statements,
+        |source| matches!(outcome(source), Ok((walked, compiled)) if walked != compiled),
+    );
+    let (walked, compiled) = both(&smallest);
+    format!(
+        "seed {seed}, case {case}: {what} diverged\n\
+         {smallest}\n\
+         tree-walker: {walked:?}\n\
+         vm:          {compiled:?}"
+    )
 }
 
 /// Seeds, not a count: each names a run that can be re-run on its own.
@@ -485,15 +544,18 @@ fn the_two_backends_agree_on_programs_nobody_wrote() {
     for &seed in SEEDS {
         let mut rng = Rng(seed);
         for case in 0..60 {
-            let source = program(&mut rng);
+            let statements = program(&mut rng);
+            let source = assemble(&statements);
             let (walked, compiled) = both(&source);
-            assert_eq!(
-                walked.0, compiled.0,
-                "seed {seed}, case {case}: output diverged\n{source}"
+            assert!(
+                walked.0 == compiled.0,
+                "{}",
+                report(&statements, seed, case, "output")
             );
-            assert_eq!(
-                walked.1, compiled.1,
-                "seed {seed}, case {case}: panic diverged\n{source}"
+            assert!(
+                walked.1 == compiled.1,
+                "{}",
+                report(&statements, seed, case, "panic")
             );
             ran += 1;
             if !walked.1.is_empty() {
@@ -522,7 +584,7 @@ fn formatting_does_not_change_what_a_program_does() {
     for &seed in SEEDS {
         let mut rng = Rng(seed ^ 0x5EED);
         for case in 0..40 {
-            let source = program(&mut rng);
+            let source = assemble(&program(&mut rng));
             let formatted = wizc::fmt::format(&source).unwrap_or_else(|found| {
                 panic!(
                     "seed {seed}, case {case}: {:?}\n{source}",
@@ -568,15 +630,18 @@ fn a_long_soak_finds_nothing_either() {
     for seed in 0..400u64 {
         let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9));
         for case in 0..50 {
-            let source = program(&mut rng);
+            let statements = program(&mut rng);
+            let source = assemble(&statements);
             let (walked, compiled) = both(&source);
-            assert_eq!(
-                walked.0, compiled.0,
-                "seed {seed}, case {case}: output diverged\n{source}"
+            assert!(
+                walked.0 == compiled.0,
+                "{}",
+                report(&statements, seed, case, "output")
             );
-            assert_eq!(
-                walked.1, compiled.1,
-                "seed {seed}, case {case}: panic diverged\n{source}"
+            assert!(
+                walked.1 == compiled.1,
+                "{}",
+                report(&statements, seed, case, "panic")
             );
             // Formatting is meaning-preserving on the same programs.
             let formatted = wizc::fmt::format(&source).unwrap_or_else(|found| {
@@ -602,4 +667,49 @@ fn a_long_soak_finds_nothing_either() {
         }
     }
     println!("{ran} programs, {trapped} of them trapped");
+}
+
+/// The shrinker keeps what fails and drops everything else.
+///
+/// A shrinker nobody checks is a shrinker that quietly returns its input, and
+/// the failure it was supposed to make readable arrives as a whole program
+/// anyway.
+#[test]
+fn a_failure_shrinks_to_the_statement_that_caused_it() {
+    let statements: Vec<String> = (0..16)
+        .map(|n| {
+            format!(
+                "    print(\"{}\")\n",
+                if n == 11 { "boom" } else { "quiet" }
+            )
+        })
+        .collect();
+    let smallest = shrink(&statements, |source| source.contains("boom"));
+    assert_eq!(smallest.matches("print(").count(), 1, "{smallest}");
+    assert!(smallest.contains("boom"), "{smallest}");
+}
+
+/// And it never hands back a program that stopped compiling.
+///
+/// Statements read names earlier ones bound, so most single deletions break
+/// the rest. The rule is "still fails", and a candidate that no longer checks
+/// does not fail — which is the whole reason [outcome] returns a result rather
+/// than panicking.
+#[test]
+fn shrinking_will_not_break_the_program_it_is_shrinking() {
+    let mut statements = vec!["    let v0 = 6 * 7\n".to_string()];
+    for n in 0..8 {
+        statements.push(format!("    print(\"{n}\")\n"));
+    }
+    statements.push("    print(\"{v0}\")\n".to_string());
+
+    // The failure is the binding's value reaching the output, which only
+    // happens while both the binding and the print that reads it survive.
+    let smallest = shrink(
+        &statements,
+        |source| matches!(outcome(source), Ok((walked, _)) if walked.0.contains("42")),
+    );
+    assert_eq!(smallest.matches("print(").count(), 1, "{smallest}");
+    assert!(smallest.contains("let v0 = 6 * 7"), "{smallest}");
+    assert!(outcome(&smallest).is_ok(), "{smallest}");
 }

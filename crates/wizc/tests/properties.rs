@@ -23,6 +23,8 @@
 //! property failure nobody can reproduce is a rumour
 //! ([ADR-0030](../../../docs/decisions/0030-deterministic-simulation.md)).
 
+mod shrink;
+
 use wizc::syntax::{lexer, parser};
 use wizc::{check, fmt, lower, project};
 
@@ -146,12 +148,18 @@ const PIECES: &[&str] = &[
     "/// d\n",
 ];
 
-fn source(rng: &mut Rng, pieces: usize) -> String {
-    let mut out = String::new();
-    for _ in 0..pieces {
-        out.push_str(rng.pick(PIECES));
-    }
-    out
+/// Soup, in the pieces it was made of — so a failure can be narrowed to the
+/// few that cause it rather than reported as the hundred that surround them.
+fn source(rng: &mut Rng, pieces: usize) -> Vec<&'static str> {
+    (0..pieces).map(|_| rng.pick(PIECES)).collect()
+}
+
+/// One part of a generated program. `main` holds the statements and the items
+/// sit above it, whichever of each survive shrinking.
+#[derive(Clone)]
+enum Piece {
+    Item(String),
+    Stmt(String),
 }
 
 /// A program that parses, and means nothing.
@@ -159,14 +167,29 @@ fn source(rng: &mut Rng, pieces: usize) -> String {
 /// The formatter's properties are about text it accepts, and soup is never
 /// that: the shape has to be right even when the content is nonsense. Names
 /// are not resolved and types are not checked, so this need only be grammar.
-fn program(rng: &mut Rng) -> String {
-    let mut out = String::new();
+fn program(rng: &mut Rng) -> Vec<Piece> {
+    let mut out = Vec::new();
     for _ in 0..rng.below(3) {
-        out.push_str(&item(rng));
+        out.push(Piece::Item(item(rng)));
+    }
+    for _ in 0..(1 + rng.below(5)) {
+        out.push(Piece::Stmt(stmt(rng, 0)));
+    }
+    out
+}
+
+fn assemble(pieces: &[Piece]) -> String {
+    let mut out = String::new();
+    for piece in pieces {
+        if let Piece::Item(text) = piece {
+            out.push_str(text);
+        }
     }
     out.push_str("fn main() uses io {\n");
-    for _ in 0..(1 + rng.below(5)) {
-        out.push_str(&stmt(rng, 0));
+    for piece in pieces {
+        if let Piece::Stmt(text) = piece {
+            out.push_str(text);
+        }
     }
     out.push_str("}\n");
     out
@@ -257,17 +280,41 @@ const SEEDS: &[u64] = &[
     1, 2, 3, 5, 8, 13, 21, 34, 55, 89, 144, 233, 377, 610, 987, 1597,
 ];
 
+/// Whether the formatter accepts this text and formatting it again is a
+/// no-op. Text it refuses outright is not a failure of either property, so it
+/// answers `true`: there is nothing here for the shrinker to keep.
+fn formats_the_same_way_twice(text: &str) -> bool {
+    let Ok(once) = fmt::format(text) else {
+        return true;
+    };
+    fmt::format(&once).is_ok_and(|twice| twice == once)
+}
+
+/// Whether the front end returns, and returns the source unchanged.
+///
+/// A panic counts as failing rather than as the end of the run, because
+/// "nothing panics" is the first property here and a panic is exactly the
+/// failure worth narrowing to the few bytes that cause it. The panic messages
+/// the shrinker's rejected candidates print are only ever seen in a run that
+/// is already failing.
+fn survives_intact(text: &str) -> bool {
+    std::panic::catch_unwind(|| front_end(text) == text).unwrap_or(false)
+}
+
 #[test]
 fn the_front_end_survives_anything_and_loses_nothing() {
     for &seed in SEEDS {
         let mut rng = Rng(seed);
         for case in 0..40 {
-            let pieces = 1 + rng.below(120);
-            let text = source(&mut rng, pieces);
-            let rebuilt = front_end(&text);
-            assert_eq!(
-                rebuilt, text,
-                "seed {seed}, case {case}: the tree lost or moved bytes\n{text:?}"
+            let count = 1 + rng.below(120);
+            let pieces = source(&mut rng, count);
+            if survives_intact(&pieces.concat()) {
+                continue;
+            }
+            let smallest = shrink::smallest(&pieces, |kept| !survives_intact(&kept.concat()));
+            panic!(
+                "seed {seed}, case {case}: the front end panicked or lost bytes on\n{:?}",
+                smallest.concat()
             );
         }
     }
@@ -279,24 +326,30 @@ fn formatting_twice_is_formatting_once() {
     for &seed in SEEDS {
         let mut rng = Rng(seed ^ 0xF0F0);
         for case in 0..40 {
-            let text = program(&mut rng);
+            let pieces = program(&mut rng);
+            let text = assemble(&pieces);
             // Most generated text does not parse, and refusing it is correct;
             // the property is about the text it accepts.
             let Ok(once) = fmt::format(&text) else {
                 continue;
             };
             checked += 1;
-            let twice = fmt::format(&once).unwrap_or_else(|found| {
-                panic!(
-                    "seed {seed}, case {case}: output the formatter accepted is not \
-                     formattable: {:?}\n{once}",
-                    found.iter().map(|d| d.code).collect::<Vec<_>>()
-                )
-            });
-            assert_eq!(
-                twice, once,
-                "seed {seed}, case {case}: formatting is not idempotent\n{text:?}"
-            );
+            match fmt::format(&once) {
+                Ok(twice) if twice == once => {}
+                outcome => {
+                    let smallest = assemble(&shrink::smallest(&pieces, |kept| {
+                        !formats_the_same_way_twice(&assemble(kept))
+                    }));
+                    let what = match outcome {
+                        Ok(_) => "formatting is not idempotent".to_string(),
+                        Err(found) => format!(
+                            "output the formatter accepted is not formattable: {:?}",
+                            found.iter().map(|d| d.code).collect::<Vec<_>>()
+                        ),
+                    };
+                    panic!("seed {seed}, case {case}: {what}\n{smallest}");
+                }
+            }
         }
     }
     // A property that never fired is a property nobody tested.
