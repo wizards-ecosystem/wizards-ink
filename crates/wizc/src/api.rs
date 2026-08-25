@@ -1399,11 +1399,16 @@ fn module_id(index: usize) -> crate::check::types::ModuleId {
 pub fn diagnostics_of(modules: &[ModuleData], checked: &Checked) -> Vec<FileDiagnostic> {
     let mut all = Vec::new();
     for (index, module) in modules.iter().enumerate() {
+        // Both halves, always. A file that does not parse still elaborates —
+        // that is what the resilient parser and the marked core are for
+        // ([ADR-0029](../../docs/decisions/0029-marked-core.md)) — and holding
+        // the semantic diagnostics back meant one missing bracket hid every
+        // type error in the file, while `wzi serve` answered about them
+        // happily. A frontend that knows less than the query behind it is the
+        // drift the query API exists to prevent.
         let mut found = module.syntax_diagnostics();
-        if found.is_empty() {
-            found.extend(checked.module_tables[index].diagnostics.iter().cloned());
-            found.sort_by_key(|d| (d.span.start, d.span.end));
-        }
+        found.extend(checked.module_tables[index].diagnostics.iter().cloned());
+        found.sort_by_key(|d| (d.span.start, d.span.end));
         let lines = LineIndex::new(&module.source);
         for diagnostic in found {
             all.push(FileDiagnostic {

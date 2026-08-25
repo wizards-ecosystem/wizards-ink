@@ -56,6 +56,46 @@ let s = Shape.Circle(2.0)
 Variants may carry positional payloads or none. Construction is `EnumName.Variant(...)`;
 inside a `match`, bare variant names are allowed in patterns ([chapter 6](06-pattern-matching.md)).
 
+## Recursive types
+
+A type may refer to itself, as long as the recursion can stop:
+
+```wzi
+struct Tree {
+    value: Int
+    kids: List<Tree>
+}
+
+enum Chain {
+    End
+    Link(Int, Chain)
+}
+```
+
+`List`, `Map`, `Option` and a variant with no recursive payload all give the
+recursion somewhere to bottom out. A type that leads back to itself with no way
+out holds no values at all, and is rejected where it is declared
+(`unconstructible-type`):
+
+```wzi
+struct Node {
+    next: Node        // building a Node needs a Node
+}
+
+enum Loop {
+    More(Loop)        // every variant needs a Loop
+    Also(Loop)
+}
+```
+
+This is a question about values, not about size: every struct and enum is one
+pointer wide whatever it holds. A generic wrapper carries the recursion like any
+other field, so `struct A { b: Box<A> }` is rejected when `Box<T>` holds a `T`,
+and accepted when it can be empty.
+
+An uninhabited type that does *not* recurse — an empty `enum`, or a struct
+holding one — is a deliberate thing and is left alone.
+
 ## Generics (restricted)
 
 Structs, enums, and functions may take type parameters. An **unbounded** parameter

@@ -121,6 +121,35 @@ impl Unifier {
         }
     }
 
+    /// Binds every variable still free in a type to `Error`.
+    ///
+    /// A unification that failed has already been reported; leaving its
+    /// variables free means the next reader asks about a type nobody could
+    /// have written, and complains again. Errors are marks, not walls
+    /// ([ADR-0029](../../../docs/decisions/0029-marked-core.md)).
+    pub fn mark(&mut self, ty: &Ty) {
+        match self.shallow(ty) {
+            Ty::Var(v) => self.bindings[v as usize] = Some(Ty::Error),
+            Ty::List(t) | Ty::Task(t) | Ty::Chan(t) => self.mark(&t),
+            Ty::Map(k, v) => {
+                self.mark(&k);
+                self.mark(&v);
+            }
+            Ty::Tuple(items) | Ty::Struct(_, items) | Ty::Enum(_, items) => {
+                for item in items {
+                    self.mark(&item);
+                }
+            }
+            Ty::Fn(params, ret) => {
+                for param in params {
+                    self.mark(&param);
+                }
+                self.mark(&ret);
+            }
+            _ => {}
+        }
+    }
+
     /// Fully resolves, leaving what is still unknown as a variable.
     ///
     /// `resolve` answers "what is this type" and has to give an answer;

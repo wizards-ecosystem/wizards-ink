@@ -156,6 +156,46 @@ containers, so they carry one; a value of such a type is linear too.
 See docs/spec/12-resources.md.",
     ),
     (
+        "unconstructible-type",
+        "\
+A type leads back to itself with no way out, so it holds no values.
+
+    struct Node {
+        next: Node
+    }
+
+Building a `Node` needs a `Node`. The type has a name and can never have a
+value, and every function that claims to return one is a promise nothing can
+keep. This is not about size — every aggregate is behind one pointer already —
+it is about whether the recursion ever bottoms out.
+
+Put something that can be empty in the way:
+
+    struct Node {
+        next: Option<Node>
+    }
+
+    struct Tree {
+        kids: List<Tree>
+    }
+
+An `enum` bottoms out through a variant that does not recurse, which is what
+`Nil` and `None` are for:
+
+    enum Chain {
+        End
+        Link(Int, Chain)
+    }
+
+Generic indirection does not help by itself: if `Box<T>` holds a `T`, then
+`struct A { b: Box<A> }` still needs an `A` to build an `A`.
+
+An uninhabited type that does *not* recurse — an empty `enum`, or a struct
+holding one — is a deliberate choice and is left alone.
+
+See docs/spec/03-types.md.",
+    ),
+    (
         "resource-without-close",
         "\
 A `resource` type has no `close`.

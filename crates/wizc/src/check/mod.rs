@@ -2,6 +2,7 @@ pub mod effect_check;
 pub mod effects;
 pub mod exhaust;
 pub mod infer;
+pub mod inhabited;
 pub mod linear;
 pub mod traits;
 pub mod types;
@@ -244,6 +245,7 @@ fn check_all(modules: &[(String, &ast::Module)], entry: usize) -> Checked {
     }
 
     world.resolve_resource_cleanups(&mut module_diags);
+    inhabited::check(&world, &mut module_diags);
 
     let mut tables: Vec<ModuleTables> = module_diags
         .into_iter()

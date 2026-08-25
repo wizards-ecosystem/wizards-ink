@@ -258,9 +258,17 @@ impl<'s> Parser<'s> {
     }
 
     fn reserved_error(&mut self) -> MarkClosed {
+        let diagnostic = self.reserved_diagnostic();
+        self.diagnostics.push(diagnostic);
+        let m = self.open();
+        self.advance();
+        self.close(m, ErrorTree)
+    }
+
+    fn reserved_diagnostic(&mut self) -> Diagnostic {
         let text = self.cur_text();
         let span = self.cur_span();
-        let diagnostic = match text {
+        match text {
             "while" => Diagnostic::error("one-loop", span, "Wizzy has one loop keyword")
                 .with_fixit(
                     "write `for` — a `for` with just a condition is Wizzy's while loop",
@@ -270,12 +278,23 @@ impl<'s> Parser<'s> {
                     }],
                     Applicability::MachineApplicable,
                 ),
-            "do" | "loop" => Diagnostic::error(
+            "loop" => Diagnostic::error(
                 "one-loop",
                 span,
-                format!(
-                    "Wizzy has one loop keyword — `{text}` does not exist, every loop is `for`"
-                ),
+                "Wizzy has one loop keyword — every loop is `for`, and a `for` with no condition never ends",
+            )
+            .with_fixit(
+                "write `for`",
+                vec![TextEdit {
+                    span,
+                    replacement: "for".into(),
+                }],
+                Applicability::MachineApplicable,
+            ),
+            "do" => Diagnostic::error(
+                "one-loop",
+                span,
+                "Wizzy has one loop keyword — `do` does not exist, every loop is `for`",
             ),
             // A word reserved for a decided feature says which one, and where
             // the decision is written. "Reserved" alone is a dead end; this is
@@ -288,11 +307,7 @@ impl<'s> Parser<'s> {
                     None => format!("`{text}` is reserved for a future version of Wizzy"),
                 },
             ),
-        };
-        self.diagnostics.push(diagnostic);
-        let m = self.open();
-        self.advance();
-        self.close(m, ErrorTree)
+        }
     }
 
     // ---- module and items ----
@@ -684,6 +699,17 @@ impl<'s> Parser<'s> {
                 }
                 self.close(m, AssertStmt);
             }
+            // `while` and `loop` are `for` with and without a condition. The
+            // word is wrong and the loop is not, so the diagnostic is the whole
+            // of the damage: parsing it as anything else turns one mistake into
+            // a paragraph of them.
+            T::Reserved if matches!(self.cur_text(), "while" | "loop") => {
+                let diagnostic = self.reserved_diagnostic();
+                self.diagnostics.push(diagnostic);
+                let m = self.open();
+                self.advance();
+                self.for_rest(m);
+            }
             T::Reserved => {
                 self.reserved_error();
             }
@@ -707,6 +733,10 @@ impl<'s> Parser<'s> {
     fn for_stmt(&mut self) {
         let m = self.open();
         self.expect(T::For);
+        self.for_rest(m);
+    }
+
+    fn for_rest(&mut self, m: MarkOpened) {
         if self.at(T::LBrace) {
             self.block();
         } else if self.for_is_iteration() {

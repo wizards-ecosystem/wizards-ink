@@ -308,13 +308,23 @@ impl<'a> Checker<'a> {
 
     fn unify_at(&mut self, found: &Ty, expected: &Ty, span: Span, what: &str) {
         if let Err((a, b)) = self.u.unify(found, expected) {
-            let found = display(&self.u.resolve(&a), self.world);
-            let expected = display(&self.u.resolve(&b), self.world);
-            self.error(
-                "type-mismatch",
-                span,
-                format!("{what} has type {found}, but {expected} is required here"),
-            );
+            let found = self.show(&a);
+            let expected = self.show(&b);
+            // A type the checker could not work out is not a requirement it can
+            // state, so the sentence says what it wanted rather than printing
+            // `Option<{error}>` at the author.
+            let message = if expected.contains("{error}") {
+                format!("{what} has type {found}")
+            } else {
+                format!("{what} has type {found}, but {expected} is required here")
+            };
+            self.error("type-mismatch", span, message);
+            // Mark what did not unify, so nothing downstream asks again. A
+            // dangling variable would surface as a second complaint about a
+            // type nobody could have written — errors are marks, not walls
+            // ([ADR-0029](../../../docs/decisions/0029-marked-core.md)).
+            self.u.mark(&a);
+            self.u.mark(&b);
         }
     }
 
@@ -608,19 +618,85 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// The name the author probably meant, when one is close enough.
+    ///
+    /// Ties break on the name itself, never on iteration order: two of the
+    /// candidate sources are hash maps, and a diagnostic that changes between
+    /// runs breaks snapshot tests, CI diffs, and anything caching an answer
+    /// ([ADR-0030](../../../docs/decisions/0030-deterministic-simulation.md)).
     fn suggest(&self, name: &str) -> Option<String> {
-        let mut candidates: Vec<String> = Vec::new();
-        for body in &self.bodies {
-            for scope in &body.scopes {
-                candidates.extend(scope.iter().map(|(n, _)| n.clone()));
+        self.suggest_among(name, |_| true)
+    }
+
+    /// The same, restricted to names that would actually work here.
+    ///
+    /// A suggestion that cannot compile is worse than none: `y.len()` on an
+    /// `Int` used to answer "did you mean `send`?", which does not take an
+    /// `Int` either — and `send` suggested `len` right back.
+    fn suggest_for(&mut self, name: &str, receiver: &Ty) -> Option<String> {
+        let mut best: Option<(usize, String)> = None;
+        for candidate in self.nameable() {
+            let Some(distance) = near(&candidate, name) else {
+                continue;
+            };
+            // Nothing is better than a suggestion that does not compile: the
+            // message this decorates is *about* the first-parameter test, so
+            // the suggestion has to pass it.
+            let fits = !self.candidates_for(&candidate, receiver).is_empty()
+                || self.builtin_takes_first(&candidate, receiver);
+            if !fits {
+                continue;
+            }
+            if best
+                .as_ref()
+                .is_none_or(|(d, c)| distance < *d || (distance == *d && candidate < *c))
+            {
+                best = Some((distance, candidate));
             }
         }
-        candidates.extend(self.world.module(self.module_id).values.keys().cloned());
-        candidates.extend(self.world.prelude_values.keys().map(|k| k.to_string()));
-        candidates
+        best.map(|(_, name)| name)
+    }
+
+    /// Whether a builtin under this name takes such a receiver.
+    fn builtin_takes_first(&mut self, name: &str, receiver: &Ty) -> bool {
+        let Some(ValueDef::Builtins(set)) = self.world.prelude_values.get(name).cloned() else {
+            return false;
+        };
+        set.iter().any(|id| {
+            let sig = self.world.builtin(*id);
+            let params = sig.params.clone();
+            let generics = sig.generics as usize;
+            let args = self.u.fresh_many(generics);
+            match params.first() {
+                Some(first) => self.u.probe(receiver, &first.instantiate(&args)),
+                None => false,
+            }
+        })
+    }
+
+    /// Every name a program could write here.
+    fn nameable(&self) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        for body in &self.bodies {
+            for scope in &body.scopes {
+                out.extend(scope.iter().map(|(n, _)| n.clone()));
+            }
+        }
+        out.extend(self.world.module(self.module_id).values.keys().cloned());
+        out.extend(self.world.prelude_values.keys().cloned());
+        out.extend(self.world.prelude_fns.keys().cloned());
+        out.sort();
+        out.dedup();
+        out
+    }
+
+    fn suggest_among(&self, name: &str, keep: impl Fn(&str) -> bool) -> Option<String> {
+        self.nameable()
             .into_iter()
-            .filter(|c| c != name && edit_distance(c, name) <= 2 && name.len() > 2)
-            .min_by_key(|c| edit_distance(c, name))
+            .filter(|c| keep(c))
+            .filter_map(|c| near(&c, name).map(|d| (d, c)))
+            .min_by(|a, b| a.cmp(b))
+            .map(|(_, c)| c)
     }
 
     // ---- expressions ----
@@ -981,7 +1057,7 @@ impl<'a> Checker<'a> {
             let elem = self.u.fresh();
             let opt = self.world.option_of(elem.clone());
             let base_span = self.ast.expr(base).span;
-            self.unify_at(&base_ty, &opt, base_span, "`?.` needs an Option, but this");
+            self.unify_at(&base_ty, &opt, base_span, "`?.` needs an Option, and this");
             elem
         } else {
             base_ty
@@ -2083,12 +2159,18 @@ impl<'a> Checker<'a> {
             let elem = self.u.fresh();
             let opt = self.world.option_of(elem.clone());
             let base_span = self.ast.expr(base).span;
-            self.unify_at(&base_ty, &opt, base_span, "`?.` needs an Option, but this");
+            self.unify_at(&base_ty, &opt, base_span, "`?.` needs an Option, and this");
             elem
         } else {
             base_ty
         };
 
+        if matches!(self.u.shallow(&recv_ty), Ty::Error) {
+            for arg in args {
+                self.infer_arg(arg.value, None);
+            }
+            return Ty::Error;
+        }
         if !self.u.is_resolved(&recv_ty) {
             self.error(
                 "cannot-infer",
@@ -2119,7 +2201,7 @@ impl<'a> Checker<'a> {
                 let shown = self.show(&recv_ty);
                 let mut message =
                     format!("no in-scope function `{}` takes {shown} first", name.text);
-                if let Some(suggestion) = self.suggest(&name.text) {
+                if let Some(suggestion) = self.suggest_for(&name.text, &recv_ty) {
                     message.push_str(&format!(" — did you mean `{suggestion}`?"));
                 }
                 self.error("unknown-method", name.span, message);
@@ -2327,7 +2409,7 @@ impl<'a> Checker<'a> {
                 let opt = self.world.option_of(inner.clone());
                 let lhs_span = self.ast.expr(lhs).span;
                 let lhs_ty = self.infer_expr(lhs, None);
-                self.unify_at(&lhs_ty, &opt, lhs_span, "`??` unwraps an Option, but this");
+                self.unify_at(&lhs_ty, &opt, lhs_span, "`??` unwraps an Option, and this");
                 self.infer_expr(rhs, Some(&inner));
                 inner
             }
@@ -2551,6 +2633,39 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// Binds every name a pattern introduces, with nothing known about it.
+    ///
+    /// Used where the value's type is already marked: the pattern cannot be
+    /// checked, but the names it writes are still in scope for the body, and
+    /// a body full of `cannot find x` is a cascade rather than a diagnosis.
+    fn mark_pattern(&mut self, pat: PatId, shared: Option<&[(String, u32)]>) {
+        let span = self.ast.pat(pat).span;
+        match self.ast.pat(pat).kind.clone() {
+            ast::PatKind::Tuple(elems) => {
+                for elem in elems {
+                    self.mark_pattern(elem, shared);
+                }
+            }
+            ast::PatKind::Path { segments, args } => {
+                match args {
+                    Some(args) => {
+                        for arg in &args.args {
+                            self.mark_pattern(arg.pat, shared);
+                        }
+                    }
+                    // A bare lowercase path is a binding; a qualified one names
+                    // a variant, and binds nothing.
+                    None if segments.len() == 1 => {
+                        let name = segments[0].text.clone();
+                        self.bind_name(pat, &name, &Ty::Error, shared, span);
+                    }
+                    None => {}
+                }
+            }
+            _ => {}
+        }
+    }
+
     fn current_scope_bindings(&mut self) -> Vec<(String, u32)> {
         self.body().scopes.last().cloned().unwrap_or_default()
     }
@@ -2685,14 +2800,20 @@ impl<'a> Checker<'a> {
                 }
                 self.bind_struct_pattern(pat, id, &targs, pat_args, shared, span);
             }
-            (Ty::Error | Ty::Never, _) => {}
+            // Nothing is known about the value, and that was already
+            // reported where it became unknown. The pattern still binds its
+            // names — marked — so the arm's body is checked rather than
+            // complaining about names the reader can plainly see
+            // ([ADR-0029](../../../docs/decisions/0029-marked-core.md)).
+            (Ty::Error | Ty::Never | Ty::Var(_), _) => self.mark_pattern(pat, shared),
             (other, Some(_)) => {
-                let shown = display(&self.u.resolve(other), self.world);
+                let shown = self.show(other);
                 self.error(
                     "pattern-type",
                     span,
                     format!("this pattern destructures, but the value is {shown}"),
                 );
+                self.mark_pattern(pat, shared);
             }
         }
     }
@@ -3699,6 +3820,20 @@ fn access_path(ast: &ast::Module, mut expr: ExprId) -> Option<(String, Vec<Seg>)
             _ => return None,
         }
     }
+}
+
+/// How far a written name is from one that exists, when it is close at all.
+///
+/// Case is nearly free, because `Prin` is a typo for `print` and not for
+/// `join` — but an exact-case match still wins a tie, so `Some` beats `some`.
+fn near(candidate: &str, written: &str) -> Option<usize> {
+    if candidate == written || written.len() <= 2 {
+        return None;
+    }
+    let folded = edit_distance(&candidate.to_lowercase(), &written.to_lowercase()) * 2;
+    let exact = edit_distance(candidate, written) * 2;
+    let distance = folded.min(exact) + usize::from(folded < exact);
+    (distance <= 4).then_some(distance)
 }
 
 fn collect_accesses(ast: &ast::Module, expr: ExprId, f: &mut impl FnMut(&str, &[Seg])) {

@@ -565,38 +565,34 @@ fn permitted(analyzed: &Analyzed, allow: &[String], deny_all: bool) -> Result<()
 
 /// Prints every diagnostic; returns whether the program is clean.
 fn report(analyzed: &Analyzed, json: bool) -> bool {
-    let mut all = Vec::new();
-    for (i, module) in analyzed.modules.iter().enumerate() {
-        let mut diagnostics = module.syntax_diagnostics();
-        if diagnostics.is_empty() {
-            diagnostics.extend(
-                analyzed.checked.module_tables[i]
-                    .diagnostics
-                    .iter()
-                    .cloned(),
-            );
-            diagnostics.sort_by_key(|d| (d.span.start, d.span.end));
-        }
-        for d in diagnostics {
-            all.push((module.path.clone(), module.source.clone(), d));
-        }
-    }
+    // One answer, rendered two ways. Building the human list separately is
+    // exactly the drift tooling rule 1 forbids, and it had already happened:
+    // the text half hid every type error in a file with one missing bracket
+    // while the JSON half reported them.
+    let found = analyzed.session_diagnostics();
     if json {
-        // The JSON twin is the query's own answer, not a second rendering of
-        // it: one of those can drift, and this one did.
-        let payload = analyzed.session_diagnostics();
         println!(
             "{}",
-            serde_json::to_string_pretty(&payload).expect("diagnostics serialize")
+            serde_json::to_string_pretty(&found).expect("diagnostics serialize")
         );
     } else {
-        for (path, source, d) in &all {
-            println!("{}\n", wizc::diagnostics::render(d, path, source));
+        for entry in &found {
+            let source = analyzed
+                .modules
+                .iter()
+                .find(|m| m.path == entry.file)
+                .map(|m| m.source.as_str())
+                .unwrap_or_default();
+            println!(
+                "{}\n",
+                wizc::diagnostics::render(&entry.diagnostic, &entry.file, source)
+            );
         }
     }
     // A warning is worth printing and not worth stopping for.
-    all.iter()
-        .all(|(_, _, d)| d.severity != wizc::diagnostics::Severity::Error)
+    found
+        .iter()
+        .all(|entry| entry.diagnostic.severity != wizc::diagnostics::Severity::Error)
 }
 
 fn units(modules: &[ModuleData]) -> Vec<ModuleUnit<'_>> {
@@ -878,11 +874,18 @@ fn fix(file: Option<&Path>, check_only: bool, json: bool) -> ExitCode {
         let checked = project::check_modules(&modules, entry);
         let mut edited = false;
         for (index, module) in modules.iter().enumerate() {
-            if !module.syntax_diagnostics().is_empty() {
-                continue;
-            }
-            let edits: Vec<wizc::diagnostics::TextEdit> = checked.module_tables[index]
-                .diagnostics
+            // A file that does not parse is fixed one layer at a time: its
+            // syntax edits first, and the semantic ones on the next pass, once
+            // they come from a tree that says what the file says. `while` is
+            // the case that matters — a wrong word, a right loop, and a fix
+            // that used to be printed and never applied.
+            let syntax = module.syntax_diagnostics();
+            let reported = if syntax.is_empty() {
+                checked.module_tables[index].diagnostics.clone()
+            } else {
+                syntax
+            };
+            let edits: Vec<wizc::diagnostics::TextEdit> = reported
                 .iter()
                 .flat_map(|d| &d.fixits)
                 .filter(|f| f.applicability == wizc::diagnostics::Applicability::MachineApplicable)

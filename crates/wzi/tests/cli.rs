@@ -139,3 +139,40 @@ fn a_missing_file_is_a_message_and_not_a_stack_trace() {
     assert!(!text.contains("panicked"), "{text}");
     let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
 }
+
+#[test]
+fn fix_applies_a_syntax_fix_and_then_the_semantic_ones() {
+    // `fix` used to skip any file that did not parse, which is precisely the
+    // file whose fixes are certain: the parser had already written the edit
+    // and printed it, and nothing ever applied it.
+    let root = project("fixable");
+    let main = root.join("src/main.wzi");
+    std::fs::write(
+        &main,
+        "fn main() uses io {\n    var i = 0\n    while i < 2 {\n        i = i + 1\n        print(\"tick\")\n    }\n}\n",
+    )
+    .expect("write");
+    let output = wzi(&root, &["fix"]);
+    assert!(output.status.success(), "{}", out(&output));
+    let fixed = std::fs::read_to_string(&main).expect("read");
+    assert!(fixed.contains("for i < 2 {"), "{fixed}");
+    assert!(!fixed.contains("while"), "{fixed}");
+
+    let checked = wzi(&root, &["check"]);
+    assert!(checked.status.success(), "{}", out(&checked));
+    let ran = wzi(&root, &["run"]);
+    assert_eq!(out(&ran), "tick\ntick\n", "{}", out(&ran));
+    let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
+}
+
+#[test]
+fn fix_check_reports_a_syntax_fix_without_writing_it() {
+    let root = project("fixcheck");
+    let main = root.join("src/main.wzi");
+    let before = "fn main() {\n    while true {\n        break\n    }\n}\n";
+    std::fs::write(&main, before).expect("write");
+    let output = wzi(&root, &["fix", "--check"]);
+    assert_eq!(output.status.code(), Some(1), "{}", out(&output));
+    assert_eq!(std::fs::read_to_string(&main).expect("read"), before);
+    let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
+}
