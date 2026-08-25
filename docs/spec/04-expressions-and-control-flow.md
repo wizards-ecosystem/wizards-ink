@@ -99,6 +99,18 @@ Form 3 with a `break` in the middle also covers everything do-while ever did
 `Map<K, V>` (binding `(key, value)` in insertion order — see tuple note below). Loops
 are statements and evaluate to `()`.
 
+The binder is a **pattern**, not a name, and it destructures whatever it is given —
+not only the pair a `Map` yields:
+
+```wzi
+for (n, name) in [(1, "one"), (2, "two")] {
+    print("{n} is {name}")
+}
+```
+
+An irrefutable pattern only: the binder runs on every element, so there is nowhere for
+a non-match to go. `for (a, b) in pairs` and `for x in xs` are the same rule.
+
 ## `break` and `continue`
 
 - `break` exits the nearest enclosing loop.

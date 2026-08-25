@@ -89,7 +89,6 @@ pub enum TokenKind {
     DotDotEq,
     Comma,
     Colon,
-    ColonColon,
     Amp,
     LParen,
     RParen,

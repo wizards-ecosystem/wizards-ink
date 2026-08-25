@@ -23,13 +23,30 @@ statements used for effect).
 | Binding | `n` | anything; binds it (immutably) |
 | Wildcard | `_` | anything; binds nothing |
 | Variant | `Some(x)`, `Shape.Rect(w, h)`, `None` | that variant, destructuring payloads |
-| Struct | `User(id, name)`, `User(id: n, ..)` | destructures fields; mirrors call-syntax construction ([ADR-0017](../decisions/0017-call-syntax-constructors.md)): `field: pattern`, bare `field` is shorthand for `field: field`, `..` ignores the rest |
+| Struct | `User(id, name)`, `User(id: n, ..)` | destructures fields: `field: pattern`, bare `field` is shorthand for `field: field`, `..` ignores the rest |
 | Tuple | `(a, b)` | destructures a tuple |
 | Or | `0 \| 1 \| 2` | any alternative (alternatives must bind identical names) |
 
 Variant patterns may use the bare variant name when the scrutinee's type makes it
 unambiguous (`Circle(r)` inside a `match` on `Shape`); the qualified form
 (`Shape.Circle(r)`) always works.
+
+A struct pattern is written with the same parentheses as a call-syntax constructor
+([ADR-0017](../decisions/0017-call-syntax-constructors.md)) and is **not** the same
+shape. A constructor names every field — `User(id: 1, name: "Ada")`, and leaving one
+out is `error[missing-fields]` — because it is supplying values and a reader should see
+which. A pattern is selecting, so it takes positional shorthand and `..`:
+
+```wzi
+let u = User(id: 1, name: "Ada")     // construction: every field, labelled
+
+match u {
+    User(id, name) => ...            // pattern: positional shorthand
+    User(name: n, ..) => ...         // pattern: one field by label, rest ignored
+}
+```
+
+The two differ because their jobs differ, not by accident.
 
 ## Guards
 

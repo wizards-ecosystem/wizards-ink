@@ -202,7 +202,28 @@ impl<'s> Lexer<'s> {
                     self.format_spec(start);
                 } else if self.peek() == Some(':') {
                     self.bump();
-                    self.emit(TokenKind::ColonColon, start);
+                    // Held shut rather than merely unused: a reserved token
+                    // earns its reservation by giving a good error, which is
+                    // how `while` teaches `for`. It used to reach the parser
+                    // and come back as "expected a newline to end the
+                    // statement", which names neither the token nor the fix.
+                    let span = Span::new(start, self.pos);
+                    self.diagnostics.push(
+                        Diagnostic::error(
+                            "no-path-colons",
+                            span,
+                            "Wizzy paths are written with `.` — `std.io`, not `std::io`",
+                        )
+                        .with_fixit(
+                            "write `.`",
+                            vec![TextEdit {
+                                span,
+                                replacement: ".".into(),
+                            }],
+                            Applicability::MachineApplicable,
+                        ),
+                    );
+                    self.emit(TokenKind::Error, start);
                 } else {
                     self.emit(TokenKind::Colon, start);
                 }
@@ -858,6 +879,13 @@ mod tests {
         assert_eq!(codes("x--"), vec!["no-decrement"]);
         assert_eq!(codes("let x = 1;"), vec!["no-semicolons"]);
         assert_eq!(codes("a ? b"), vec!["bare-question"]);
+        // `::` is held shut rather than merely unused, so it says so and
+        // carries the `.` that was meant.
+        assert_eq!(codes("import std::io"), vec!["no-path-colons"]);
+        let held = lex("import std::io");
+        let fixit = held.diagnostics[0].fixits.first().expect("a fix-it");
+        assert_eq!(fixit.edits[0].replacement, ".");
+        assert_eq!(fixit.applicability, Applicability::MachineApplicable);
     }
 
     #[test]
