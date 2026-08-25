@@ -2931,7 +2931,15 @@ impl<'a> Checker<'a> {
         let span = self.ast.pat(pat).span;
         let kind = self.ast.pat(pat).kind.clone();
         match kind {
-            ast::PatKind::Missing | ast::PatKind::Wildcard => {}
+            ast::PatKind::Missing => {}
+            // The arguments `_` does not take, which lowering has already
+            // refused. Their names are still in scope as far as the author is
+            // concerned, and nothing is known about them.
+            ast::PatKind::Wildcard(refused) => {
+                for arg in refused {
+                    self.mark_pattern(arg, shared);
+                }
+            }
             ast::PatKind::LitInt(_) => {
                 self.unify_at(&Ty::Int, expected, span, "this pattern");
             }
@@ -3448,7 +3456,12 @@ impl<'a> Checker<'a> {
         self.pat_tys.push((pat, ty.clone()));
         let span = self.ast.pat(pat).span;
         match self.ast.pat(pat).kind.clone() {
-            ast::PatKind::Wildcard | ast::PatKind::Missing => {}
+            ast::PatKind::Missing => {}
+            ast::PatKind::Wildcard(refused) => {
+                for arg in refused {
+                    self.mark_pattern(arg, None);
+                }
+            }
             ast::PatKind::Path {
                 segments,
                 args: None,

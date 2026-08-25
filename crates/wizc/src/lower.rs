@@ -609,7 +609,7 @@ impl<'s> Lowerer<'s> {
             (p.kind.clone(), p.span)
         };
         match kind {
-            PatKind::Wildcard | PatKind::Missing => {}
+            PatKind::Wildcard(_) | PatKind::Missing => {}
             PatKind::Path { segments, args } if segments.len() == 1 && args.is_none() => {}
             PatKind::Tuple(elems) => {
                 for elem in elems {
@@ -1117,10 +1117,14 @@ impl<'s> Lowerer<'s> {
                     PatArgs { args, has_rest }
                 });
                 if segments.len() == 1 && segments[0].text == "_" {
-                    if args.is_some() {
-                        self.error("wildcard-args", span, "`_` takes no arguments");
-                    }
-                    PatKind::Wildcard
+                    let refused = match args {
+                        Some(args) => {
+                            self.error("wildcard-args", span, "`_` takes no arguments");
+                            args.args.into_iter().map(|arg| arg.pat).collect()
+                        }
+                        None => Vec::new(),
+                    };
+                    PatKind::Wildcard(refused)
                 } else {
                     PatKind::Path { segments, args }
                 }

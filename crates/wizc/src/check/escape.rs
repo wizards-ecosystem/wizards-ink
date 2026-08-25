@@ -82,9 +82,10 @@ impl Walk<'_> {
                     .flat_map(|a| &a.args)
                     .any(|a| self.pat_binds(a.pat))
             }
-            PatKind::Tuple(items) | PatKind::Or(items) => items.iter().any(|&p| self.pat_binds(p)),
+            PatKind::Tuple(items) | PatKind::Or(items) | PatKind::Wildcard(items) => {
+                items.iter().any(|&p| self.pat_binds(p))
+            }
             PatKind::Missing
-            | PatKind::Wildcard
             | PatKind::LitInt(_)
             | PatKind::LitBool(_)
             | PatKind::LitStr(_)

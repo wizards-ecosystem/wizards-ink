@@ -1073,7 +1073,7 @@ impl<'a> Compiler<'a> {
     fn pattern(&mut self, pat: PatId, value: Reg, fails: &mut Vec<usize>, span: Span) {
         let module = self.module();
         match self.ast(module).pat(pat).kind.clone() {
-            ast::PatKind::Missing | ast::PatKind::Wildcard => {}
+            ast::PatKind::Missing | ast::PatKind::Wildcard(_) => {}
             ast::PatKind::LitInt(n) => {
                 let mark = self.mark();
                 let expected = self.temp();
@@ -1189,7 +1189,7 @@ impl<'a> Compiler<'a> {
     fn bind(&mut self, pat: PatId, value: Reg, span: Span) {
         let module = self.module();
         match self.ast(module).pat(pat).kind.clone() {
-            ast::PatKind::Wildcard | ast::PatKind::Missing => {}
+            ast::PatKind::Wildcard(_) | ast::PatKind::Missing => {}
             ast::PatKind::Tuple(elems) => {
                 let mark = self.mark();
                 for (index, elem) in elems.iter().enumerate() {

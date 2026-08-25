@@ -617,3 +617,28 @@ fn a_cut_short_statement_still_reports_what_is_wrong_inside_it() {
     assert!(!found.contains(&"unused-result"), "{found:?}");
 }
 
+/// `_` takes no arguments, and the names written inside a pair the author did
+/// write anyway still bind. Reporting the refusal and then `cannot find x`
+/// about `x` is a cascade about a mistake nobody made.
+#[test]
+fn a_wildcard_written_with_arguments_still_binds_them() {
+    let found = codes(
+        "enum Shape {\n    Circle(Int)\n    Square(Int)\n}\n\n\
+         fn area(s: Shape) -> Int {\n    match s {\n        Shape.Circle(r) => r\n\
+         \x20       _(x) => x\n    }\n}\n",
+    );
+    assert_eq!(found, vec!["wildcard-args"], "{found:?}");
+}
+
+/// Including a name nested inside one, which is where a `cannot find` would
+/// otherwise land furthest from the diagnostic that caused it.
+#[test]
+fn a_name_nested_in_a_refused_wildcard_binds_too() {
+    let found = codes(
+        "enum Shape {\n    Circle(Int)\n    Square(Int)\n}\n\n\
+         fn area(s: Shape) -> Int {\n    match s {\n        Shape.Circle(r) => r\n\
+         \x20       _(Shape.Square(w)) => w\n    }\n}\n",
+    );
+    assert_eq!(found, vec!["wildcard-args"], "{found:?}");
+}
+

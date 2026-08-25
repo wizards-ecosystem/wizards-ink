@@ -93,7 +93,7 @@ struct Cx<'a> {
 impl<'a> Cx<'a> {
     fn normalize(&self, pat: PatId) -> DPat {
         match &self.ast.pat(pat).kind {
-            PatKind::Missing | PatKind::Wildcard => DPat::Wild,
+            PatKind::Missing | PatKind::Wildcard(_) => DPat::Wild,
             PatKind::LitInt(n) => DPat::Ctor(DCtor::Range(*n as i128, *n as i128), Vec::new()),
             PatKind::LitBool(b) => DPat::Ctor(DCtor::Bool(*b), Vec::new()),
             PatKind::LitStr(s) => DPat::Ctor(DCtor::Str(s.clone()), Vec::new()),

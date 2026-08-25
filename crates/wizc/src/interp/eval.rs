@@ -1082,7 +1082,7 @@ impl<'a> Interp<'a> {
     fn match_pattern(&mut self, frame: &mut Frame, pat: PatId, value: &Value) -> bool {
         let module = frame.module;
         match self.ast(module).pat(pat).kind.clone() {
-            ast::PatKind::Missing | ast::PatKind::Wildcard => true,
+            ast::PatKind::Missing | ast::PatKind::Wildcard(_) => true,
             ast::PatKind::LitInt(n) => matches!(value, Value::Int(v) if *v == n),
             ast::PatKind::LitBool(b) => matches!(value, Value::Bool(v) if *v == b),
             ast::PatKind::LitStr(s) => matches!(value, Value::Str(v) if v.as_ref() == s),
@@ -1225,7 +1225,7 @@ impl<'a> Interp<'a> {
     fn bind_irrefutable(&mut self, frame: &mut Frame, pat: PatId, value: Value) {
         let module = frame.module;
         match self.ast(module).pat(pat).kind.clone() {
-            ast::PatKind::Wildcard | ast::PatKind::Missing => {}
+            ast::PatKind::Wildcard(_) | ast::PatKind::Missing => {}
             ast::PatKind::Tuple(elems) => {
                 let Value::Tuple(values) = value else {
                     unreachable!("tuple binding type survived checking")

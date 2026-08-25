@@ -438,7 +438,7 @@ impl<'a> Walk<'a> {
                 // the only way to know what to end.
                 _ if matches!(
                     self.ast.pat(pat).kind,
-                    ast::PatKind::Wildcard | ast::PatKind::Missing
+                    ast::PatKind::Wildcard(_) | ast::PatKind::Missing
                 ) =>
                 {
                     self.discarded(self.ast.pat(pat).span)

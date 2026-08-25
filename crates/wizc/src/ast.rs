@@ -409,7 +409,11 @@ pub struct Pat {
 #[derive(Clone, Debug)]
 pub enum PatKind {
     Missing,
-    Wildcard,
+    /// `_`, carrying the arguments it does not take. Lowering refuses those,
+    /// and keeping them is what lets their names still bind: a body told
+    /// `cannot find x` about a name the author did write is a cascade rather
+    /// than a diagnosis ([ADR-0029](../../../docs/decisions/0029-marked-core.md)).
+    Wildcard(Vec<PatId>),
     Path {
         segments: Vec<Name>,
         args: Option<PatArgs>,
