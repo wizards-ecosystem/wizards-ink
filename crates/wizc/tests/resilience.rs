@@ -468,3 +468,50 @@ fn the_arguments_of_an_unknown_call_are_still_checked() {
         "{messages:?}"
     );
 }
+
+/// `else` on its own line is one mistake with one name.
+///
+/// It used to be four diagnostics, none of them naming `else`: the `if` lost
+/// its else branch and was blamed for producing no value, the else body was
+/// swallowed by statement recovery, and the closing brace of the function was
+/// reparented to the module. spec/01 does not continue a line onto an `else`,
+/// so it is an error — but refusing to read it is what turned one into four.
+#[test]
+fn an_else_on_its_own_line_is_read_anyway() {
+    let source = "fn f(a: Bool) -> Int {\n    if a { 1 }\n    else { zzz_canary }\n}\n";
+    let lexed = lexer::lex(source);
+    let parsed = parser::parse(source, &lexed);
+    let lowered = lower::lower(source, &lexed, &parsed.tree);
+    let checked = check::check_program(&[("main".to_string(), &lowered.module)], 0);
+    let codes: Vec<&str> = parsed
+        .diagnostics
+        .iter()
+        .chain(lowered.diagnostics.iter())
+        .map(|d| d.code)
+        .chain(
+            checked
+                .module_tables
+                .iter()
+                .flat_map(|t| t.diagnostics.iter().map(|d| d.code)),
+        )
+        .collect();
+    // The mistake, and the real error inside the branch it used to swallow.
+    assert_eq!(
+        codes,
+        vec!["else-on-its-own-line", "unknown-name"],
+        "{codes:?}"
+    );
+
+    // And the fix-it joins the lines.
+    let fix = parsed.diagnostics[0].fixits.first().expect("a fix-it");
+    let edit = fix.edits.first().expect("an edit");
+    let mut fixed = source.to_string();
+    fixed.replace_range(
+        edit.span.start as usize..edit.span.end as usize,
+        &edit.replacement,
+    );
+    assert_eq!(
+        fixed,
+        "fn f(a: Bool) -> Int {\n    if a { 1 } else { zzz_canary }\n}\n"
+    );
+}

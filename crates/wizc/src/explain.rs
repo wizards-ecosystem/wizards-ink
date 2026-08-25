@@ -581,6 +581,26 @@ the callee asked for it.
 See docs/spec/05-functions.md.",
     ),
     (
+        "else-on-its-own-line",
+        "\\
+An `else` belongs on the line its `}` is on.
+
+    if ready { go() }
+    else { wait() }           // error
+
+    if ready { go() } else { wait() }
+
+Statements end at newlines, and a line continues onto the next only when it
+ends inside a bracket, ends with an operator, `=`, `=>` or `,`, or the next
+line starts with `.`. None of those reaches an `else`, so the newline ends the
+`if` and the `else` starts a statement of its own.
+
+The compiler reads it as the `else` you meant anyway, so the rest of the file
+is still checked and `wzi fix` can join the two lines for you.
+
+See docs/spec/01-lexical.md.",
+    ),
+    (
         "escaping-capture",
         "A closure that outlives the frame it was written in captures copies, so a write
 to one would never be visible outside it.

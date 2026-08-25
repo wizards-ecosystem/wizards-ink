@@ -1290,6 +1290,33 @@ impl<'s> Parser<'s> {
         self.expect(T::If);
         self.expr(0);
         self.block();
+        // `else` on its own line is an error — spec/01's continuation list is
+        // "if and only if", and none of its rules reaches across to an `else`.
+        // But refusing to *read* it is what turned one mistake into four: the
+        // `if` lost its else branch and was blamed for producing no value, the
+        // else body was swallowed by statement recovery, and the function's own
+        // closing brace ended up reparented to the module. Say it once, take
+        // it, and read the rest of the program.
+        if !self.at(T::Else) && self.at_past_newlines(T::Else) {
+            let after_block = self.cur_span().start;
+            self.skip_newlines();
+            let at_else = self.cur_span();
+            self.diagnostics.push(
+                Diagnostic::error(
+                    "else-on-its-own-line",
+                    at_else,
+                    "`else` continues the line its `}` is on — write `} else {`",
+                )
+                .with_fixit(
+                    "bring it up to the closing brace",
+                    vec![TextEdit {
+                        span: Span::new(after_block, at_else.start),
+                        replacement: " ".into(),
+                    }],
+                    Applicability::MachineApplicable,
+                ),
+            );
+        }
         if self.at(T::Else) {
             self.advance();
             if self.at(T::If) {
