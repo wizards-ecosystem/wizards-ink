@@ -25,6 +25,7 @@ found was resolved in [ADR-0017](../decisions/0017-call-syntax-constructors.md) 
 | [alignment.md](alignment.md) | All 22 ADRs vs 2026 practitioner surveys + 2025-26 academic literature | 5 clusters strongly aligned, 1 ahead of the field, 2 contrarian-but-gated; 3 named rejection risks and 3 revision-forcing research threads |
 | [review-2026-08-24.md](review-2026-08-24.md) | The decision corpus against the code implementing it | Five forks reopened and decided (ADRs 0038–0042); six novelty claims rest on one search pass; effects shipped with no spec chapter |
 | [audit-2026-08-25.md](audit-2026-08-25.md) | Phases 0–3 of the implementation, four auditors, one phase each | 41 defects, all fixed — four of them wrong answers rather than poor ones, including a closure that could read the uninitialised hole; and the list of what was attacked hard and held |
+| [audit-2026-08-26.md](audit-2026-08-26.md) | Phases 0–3 again, aimed where the first audit did not go: feature interactions, unreachable diagnostics, `pub` across modules, format specs, comments | 10 defects — a default argument reading a parameter aborted both backends, and a public signature could hand out a private type; three spec sections written to match rules the compiler was enforcing alone |
 | [brief-audit.md](brief-audit.md) | The original ChatGPT-generated draft brief | Contradictions, semantic holes and sequencing errors in the first brief — every defect resolved, each linking the ADR that closed it |
 
 Method note: reports were produced by independent web-research agents with full context
