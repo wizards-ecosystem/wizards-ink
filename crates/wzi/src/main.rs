@@ -363,20 +363,9 @@ fn report_diagnostics(session: &Session, found: &[wizc::api::FileDiagnostic], fo
         );
         return;
     }
-    // One prepared source per file, not per diagnostic: preparing one is the
-    // length of the file, and a file that does not compile is exactly the file
-    // with many diagnostics in it. Diagnostics arrive grouped by file.
-    let mut current: Option<wizc::diagnostics::Source<'_>> = None;
-    let mut current_file = "";
-    for entry in found {
-        if current.is_none() || current_file != entry.file {
-            let source = session.source(&entry.file).unwrap_or_default();
-            current = Some(wizc::diagnostics::Source::new(&entry.file, source));
-            current_file = &entry.file;
-        }
-        let prepared = current.as_ref().expect("prepared just above");
-        eprintln!("{}\n", prepared.render(&entry.diagnostic));
-    }
+    // To stderr: these commands produce something else, and a page or a tree
+    // should be redirectable without diagnostics landing in it.
+    eprint!("{}", rendered_diagnostics(&session.modules, found));
 }
 
 fn doc(file: Option<&Path>, out: Option<&Path>, private: bool, json: bool) -> ExitCode {
@@ -636,6 +625,37 @@ fn permitted(analyzed: &Analyzed, allow: &[String], deny_all: bool) -> Result<()
     ))
 }
 
+/// Every diagnostic, rendered.
+///
+/// The caller picks the stream, because the answer differs: a command whose
+/// product *is* the report writes it to stdout, and one that produces something
+/// else — a tree, a page — keeps diagnostics off it so the product can be
+/// redirected. The rendering itself was written out three times.
+///
+/// One prepared source per file, not per diagnostic: preparing one is the
+/// length of the file, and a file that does not compile is exactly the file
+/// with many diagnostics in it. Diagnostics arrive grouped by file.
+fn rendered_diagnostics(modules: &[ModuleData], found: &[wizc::api::FileDiagnostic]) -> String {
+    let mut out = String::new();
+    let mut current: Option<wizc::diagnostics::Source<'_>> = None;
+    let mut current_file = "";
+    for entry in found {
+        if current.is_none() || current_file != entry.file {
+            let source = modules
+                .iter()
+                .find(|m| m.path == entry.file)
+                .map(|m| m.source.as_str())
+                .unwrap_or_default();
+            current = Some(wizc::diagnostics::Source::new(&entry.file, source));
+            current_file = &entry.file;
+        }
+        let prepared = current.as_ref().expect("prepared just above");
+        out.push_str(&prepared.render(&entry.diagnostic));
+        out.push_str("\n\n");
+    }
+    out
+}
+
 /// Prints every diagnostic; returns whether the program is clean.
 fn report(analyzed: &Analyzed, json: bool) -> bool {
     // One answer, rendered two ways. Building the human list separately is
@@ -649,22 +669,8 @@ fn report(analyzed: &Analyzed, json: bool) -> bool {
             serde_json::to_string_pretty(&found).expect("diagnostics serialize")
         );
     } else {
-        let mut current: Option<wizc::diagnostics::Source<'_>> = None;
-        let mut current_file = "";
-        for entry in &found {
-            if current.is_none() || current_file != entry.file {
-                let source = analyzed
-                    .modules
-                    .iter()
-                    .find(|m| m.path == entry.file)
-                    .map(|m| m.source.as_str())
-                    .unwrap_or_default();
-                current = Some(wizc::diagnostics::Source::new(&entry.file, source));
-                current_file = &entry.file;
-            }
-            let prepared = current.as_ref().expect("prepared just above");
-            println!("{}\n", prepared.render(&entry.diagnostic));
-        }
+        // `check`'s product is the report, so it goes to stdout.
+        print!("{}", rendered_diagnostics(&analyzed.modules, &found));
     }
     // A warning is worth printing and not worth stopping for.
     found
