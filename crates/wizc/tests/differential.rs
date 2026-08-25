@@ -333,7 +333,7 @@ fn program(rng: &mut Rng) -> String {
                 let name = format!("v{}", scope.len());
                 let bound = rng.below(4);
                 out.push_str(&format!(
-                    "    var {name} = 0\n    for i in 0..{bound} {{\n        {name} += {}\n    }}\n",
+                    "    var {name} = 0\n    for _ in 0..{bound} {{\n        {name} += {}\n    }}\n",
                     expr(rng, Ty::Int, 1, &scope)
                 ));
                 scope.push((name, Ty::Int));
@@ -423,10 +423,18 @@ fn both(source: &str) -> ((String, String), (String, String)) {
         }
         let checked = project::check_modules(&modules, 0);
         for tables in &checked.module_tables {
+            // Errors only. A warning says the program is unfinished, not that
+            // it does not check — and a generator that binds a name it then
+            // chooses not to read has written an unfinished program, which
+            // still runs and is still worth running on both backends.
+            let refused: Vec<&wizc::diagnostics::Diagnostic> = tables
+                .diagnostics
+                .iter()
+                .filter(|d| d.severity == wizc::diagnostics::Severity::Error)
+                .collect();
             assert!(
-                tables.diagnostics.is_empty(),
-                "the generator wrote a program that does not check: {:?}",
-                tables.diagnostics
+                refused.is_empty(),
+                "the generator wrote a program that does not check: {refused:?}"
             );
         }
         let units: Vec<ModuleUnit<'_>> = modules

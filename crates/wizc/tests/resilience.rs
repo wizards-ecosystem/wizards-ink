@@ -111,7 +111,7 @@ fn do_has_no_loop_to_recover_into() {
 
 fn deep(n: usize) -> String {
     format!(
-        "fn main() uses io {{\n    let xs = {}1{}\n    print(\"done\")\n}}\n",
+        "fn main() uses io {{\n    let _ = {}1{}\n    print(\"done\")\n}}\n",
         "[".repeat(n),
         "]".repeat(n)
     )

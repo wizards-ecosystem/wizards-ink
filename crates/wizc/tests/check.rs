@@ -944,3 +944,59 @@ fn a_range_covered_by_a_union_of_arms_is_unreachable() {
 ",
     );
 }
+
+/// spec/01: a value you do not want is written `_`, and a name bound and never
+/// mentioned is the same situation with a name attached.
+///
+/// A warning rather than an error, for the reason `???` is one: an unfinished
+/// body is in progress, not broken. `unused-result` was strict about a
+/// *discarded* value while a bound one went unremarked, which is the
+/// inconsistency this closes.
+#[test]
+fn a_name_that_is_never_used_says_so() {
+    for source in [
+        "fn f() {\n    let unused = 5\n}\n",
+        "fn f() {\n    var unused = 5\n}\n",
+        "fn f() uses io {\n    for i in 0..3 {\n        print(\"x\")\n    }\n}\n",
+        "fn f(o: Option<Int>) -> Int {\n    match o {\n        Some(n) => 1\n        None => 0\n    }\n}\n",
+    ] {
+        assert!(
+            check_codes(source).contains(&"unused-binding".to_string()),
+            "not reported: {source}"
+        );
+    }
+
+    // Mentioning it at all is using it, including assigning to it: telling a
+    // read from a write is a narrower question than this one asks.
+    for source in [
+        "fn f() -> Int {\n    let used = 5\n    used\n}\n",
+        "fn f() {\n    var used = 5\n    used = 6\n}\n",
+        "fn f() -> Int {\n    var used = 5\n    used += 1\n    used\n}\n",
+        // `_` is the spelling for "I do not want this".
+        "fn f() {\n    let _ = 5\n}\n",
+        "fn f() uses io {\n    for _ in 0..3 {\n        print(\"x\")\n    }\n}\n",
+        // A parameter is the caller's contract, not the body's choice.
+        "fn f(unused: Int) -> Int {\n    1\n}\n",
+        // And a closure's parameter is a parameter.
+        "fn f(xs: List<Int>) -> List<Int> {\n    xs.map(fn(unused) { 0 })\n}\n",
+    ] {
+        assert!(
+            !check_codes(source).contains(&"unused-binding".to_string()),
+            "wrongly reported: {source}"
+        );
+    }
+}
+
+/// A `resource` binding is its own lifetime: it is closed when the scope it was
+/// bound in ends, so a name never mentioned again is doing its whole job — and
+/// `_` there would say discard it now, which is a different program.
+#[test]
+fn a_resource_bound_and_left_alone_is_not_unused() {
+    // A `return` is a non-local exit, where cleanup is implicit — so this
+    // closes `h` without ever naming it again, which is the whole point.
+    assert_clean(
+        "resource Handle {\n    name: String\n}\n\
+         fn close(h: Handle) -> String {\n    match h {\n        Handle(name: n) => n\n    }\n}\n\
+         fn f() -> Int {\n    let h = Handle(name: \"a\")\n    return 1\n}\n",
+    );
+}

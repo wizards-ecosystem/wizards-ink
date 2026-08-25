@@ -51,6 +51,14 @@ Two companion rules close the classic newline-inference bug holes
 - **An unused non-unit expression result is a compile error.** Only the final expression
   of a block may produce a value without consuming it; a discarded value must be written
   `let _ = expr`. A stray `-c` statement is therefore an error, never silently dead code.
+- **A name bound and never mentioned is a warning.** `_` is how you say you do not want
+  something, so a name that is never used has an obvious spelling: `let _ = f()`,
+  `for _ in 0..n`. It is a *warning* and not an error because an unfinished body is in
+  progress rather than broken — the same reason `???` is one — and `wzi check
+  --deny-warnings` is what makes it fatal in CI. Two exemptions, both because `_` would
+  mean something else there: a **parameter** is the caller's contract rather than the
+  body's choice, and a **`resource`** binding *is* the resource's lifetime, so a name
+  never mentioned again is doing its whole job.
 
 Struct fields, enum variants, function parameters and arguments, list/map elements, type
 arguments, and match arms are separated by **newlines or commas** — a trailing comma is

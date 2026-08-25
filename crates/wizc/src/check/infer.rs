@@ -122,6 +122,14 @@ struct LocalInfo {
     assignable: bool,
     is_param: bool,
     ty: Ty,
+    /// Which [Binding] this is, so an unused one can say where it was written.
+    binding: usize,
+    /// Whether the name was ever mentioned after it was bound.
+    ///
+    /// Any mention counts, including assigning to a `var`: telling a read from
+    /// a write is a narrower question than this one asks, and answering it
+    /// wrongly would report a name the author does use.
+    used: bool,
 }
 
 struct CaptureInfo {
@@ -378,6 +386,34 @@ impl<'a> Checker<'a> {
     fn pop_body(&mut self) {
         self.scope_spans.pop();
         let body = self.bodies.pop().expect("body");
+        // spec/01: a value you do not want is written `_`. A name bound and
+        // never mentioned is the same situation with a name attached, and the
+        // same answer applies — so this is a warning rather than an error, for
+        // the reason `???` is: an unfinished body is in progress, not broken.
+        // `--deny-warnings` is what makes it fatal.
+        for local in &body.locals {
+            if local.used {
+                continue;
+            }
+            // A `resource` is exempt: the binding *is* its lifetime. It is
+            // closed when the scope it was bound in ends, so a name that is
+            // never mentioned again is doing its whole job — and `_` would say
+            // something else entirely, namely discard it now.
+            if let Ty::Struct(id, _) = self.u.shallow(&local.ty)
+                && self.world.struct_info(id).is_resource
+            {
+                continue;
+            }
+            let binding = &self.tables.bindings[local.binding];
+            let (name, span) = (binding.name.clone(), binding.decl);
+            let mut diagnostic = Diagnostic::error(
+                "unused-binding",
+                span,
+                format!("`{name}` is never used — write `_` if that is deliberate"),
+            );
+            diagnostic.severity = crate::diagnostics::Severity::Warning;
+            self.tables.diagnostics.push(diagnostic);
+        }
         self.tables.bodies.insert(
             body.key,
             BodyInfo {
@@ -437,12 +473,18 @@ impl<'a> Checker<'a> {
             assignable,
             is_param,
         });
+        let binding = self.tables.bindings.len() - 1;
         let body = self.bodies.last_mut().expect("body");
         let slot = body.locals.len() as u32;
         body.locals.push(LocalInfo {
             assignable,
             is_param,
             ty,
+            binding,
+            // A parameter is the caller's contract, not the body's choice, so
+            // it is never unused in the sense worth reporting. `_` is the
+            // spelling for "I do not want this", so it is already answered.
+            used: is_param || name == "_",
         });
         body.scopes
             .last_mut()
@@ -487,6 +529,10 @@ impl<'a> Checker<'a> {
             }
         }
         let (level, slot) = owner?;
+        // The one place a local name is resolved, whether to read it, to assign
+        // to it, or to capture it — so it is the one place that has to say the
+        // name was mentioned.
+        self.bodies[level].locals[slot as usize].used = true;
 
         if level == top {
             let local = &self.bodies[level].locals[slot as usize];

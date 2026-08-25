@@ -489,7 +489,7 @@ fn audited_divergences_stay_fixed() {
         ),
         (
             "a lazily-taken range costs nothing past the break",
-            "fn main() uses io {\n    var total = 0\n    for i in 0..1000000000 {\n        total += 1\n        if total == 5 {\n            break\n        }\n    }\n    print(\"{total}\")\n}\n",
+            "fn main() uses io {\n    var total = 0\n    for _ in 0..1000000000 {\n        total += 1\n        if total == 5 {\n            break\n        }\n    }\n    print(\"{total}\")\n}\n",
         ),
     ];
     for (label, source) in cases {
@@ -697,7 +697,7 @@ struct N {
 
 fn build(k: Int) -> N {
     var cur = N(next: None)
-    for i in 1..=k {
+    for _ in 1..=k {
         cur = N(next: Some(cur))
     }
     cur
@@ -730,11 +730,11 @@ fn an_inclusive_range_reaches_its_last_element() {
 fn main() uses io {
     let mx = 9223372036854775807
     var touching = 0
-    for i in (mx - 2)..=mx {
+    for _ in (mx - 2)..=mx {
         touching += 1
     }
     var single = 0
-    for i in mx..=mx {
+    for _ in mx..=mx {
         single += 1
     }
     var sum = 0
@@ -742,7 +742,7 @@ fn main() uses io {
         sum += i
     }
     var empty = 0
-    for i in 5..=1 {
+    for _ in 5..=1 {
         empty += 1
     }
     var stopped = 0

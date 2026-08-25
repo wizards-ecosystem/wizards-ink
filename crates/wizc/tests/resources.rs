@@ -141,7 +141,7 @@ fn a_field_read_borrows_without_consuming() {
 fn a_resource_may_not_be_moved_in_a_loop() {
     assert_eq!(
         codes(
-            "fn main() uses io {\n    let l = Ledger(name: \"a\")\n    for i in 0..3 {\n        close(l)\n    }\n}\n"
+            "fn main() uses io {\n    let l = Ledger(name: \"a\")\n    for _ in 0..3 {\n        close(l)\n    }\n}\n"
         ),
         vec!["resource-moved-in-loop".to_string()]
     );

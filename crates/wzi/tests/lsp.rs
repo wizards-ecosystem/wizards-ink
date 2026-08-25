@@ -214,8 +214,14 @@ fn a_column_is_a_utf16_code_unit() {
         .iter()
         .find(|reply| reply["method"] == "textDocument/publishDiagnostics")
         .expect("diagnostics");
-    let first = &published["params"]["diagnostics"][0];
-    assert!(!first.is_null(), "no diagnostic: {published}");
+    // By code rather than by position in the list: which diagnostics a program
+    // draws is not this test's subject, and indexing made it one.
+    let first = published["params"]["diagnostics"]
+        .as_array()
+        .expect("a list")
+        .iter()
+        .find(|d| d["code"] == "no-string-plus")
+        .unwrap_or_else(|| panic!("no `no-string-plus`: {published}"));
     // Everything before the `"` is ASCII, so the start is 12 in all three
     // counts and says nothing. The end is where they diverge: the diagnostic
     // covers `"😀😀" + wrong`, which ends 24 characters, 26
@@ -240,7 +246,9 @@ fn an_edit_is_rechecked() {
             "method": "textDocument/didChange",
             "params": {
                 "textDocument": { "uri": URI },
-                "contentChanges": [{ "text": "fn main() {\n    let x: Int = 1\n}\n" }],
+                "contentChanges": [{
+                    "text": "fn main() uses io {\n    let x: Int = 1\n    print(\"{x}\")\n}\n",
+                }],
             },
         }),
         request(2, "shutdown", serde_json::json!({})),

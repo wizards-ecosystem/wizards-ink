@@ -70,7 +70,7 @@ import std.random
 
 fn main() uses io, random {
     var xs: List<Int> = []
-    for i in 0..20 {
+    for _ in 0..20 {
         xs.push(random.int(1, 1000000))
     }
     print(\"{xs}\")
@@ -105,9 +105,9 @@ fn main() uses io {
     var seen: List<Int> = []
     scope {
         for id in 0..8 {
-            let t = spawn work(id, ch)
+            let _ = spawn work(id, ch)
         }
-        for i in 0..8 {
+        for _ in 0..8 {
             seen.push(ch.receive() ?? 0)
         }
     }

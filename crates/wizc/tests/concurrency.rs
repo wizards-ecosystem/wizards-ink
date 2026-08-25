@@ -84,7 +84,7 @@ fn diagnostics(source: &str) -> Vec<String> {
 #[test]
 fn a_scope_joins_every_task_it_started() {
     let out = output(
-        "fn main() uses io {\n    scope {\n        let t = spawn print(\"child ran\")\n    }\n    print(\"scope closed\")\n}\n",
+        "fn main() uses io {\n    scope {\n        let _ = spawn print(\"child ran\")\n    }\n    print(\"scope closed\")\n}\n",
     );
     assert_eq!(out, "child ran\nscope closed\n");
 }
@@ -116,7 +116,7 @@ fn a_scope_returns_the_value_of_its_block() {
 #[test]
 fn a_return_out_of_a_scope_still_waits() {
     let out = output(
-        "fn pick() -> Int uses io {\n    scope {\n        let t = spawn slow()\n        return 1\n    }\n}\nfn slow() -> Int uses io {\n    for i in 0..20000 {\n        let x = i\n    }\n    print(\"slow finished\")\n    0\n}\nfn main() uses io {\n    print(\"{pick()}\")\n}\n",
+        "fn pick() -> Int uses io {\n    scope {\n        let _ = spawn slow()\n        return 1\n    }\n}\nfn slow() -> Int uses io {\n    for i in 0..20000 {\n        let _ = i\n    }\n    print(\"slow finished\")\n    0\n}\nfn main() uses io {\n    print(\"{pick()}\")\n}\n",
     );
     assert_eq!(out, "slow finished\n1\n");
 }
@@ -124,7 +124,7 @@ fn a_return_out_of_a_scope_still_waits() {
 #[test]
 fn a_break_out_of_a_scope_still_waits() {
     let out = output(
-        "fn main() uses io {\n    for round in 1..=3 {\n        scope {\n            let t = spawn print(\"round {round}\")\n            if round == 2 {\n                break\n            }\n        }\n    }\n    print(\"done\")\n}\n",
+        "fn main() uses io {\n    for round in 1..=3 {\n        scope {\n            let _ = spawn print(\"round {round}\")\n            if round == 2 {\n                break\n            }\n        }\n    }\n    print(\"done\")\n}\n",
     );
     assert_eq!(out, "round 1\nround 2\ndone\n");
 }
@@ -140,7 +140,7 @@ fn threads_are_preempted_by_fuel_not_by_yielding() {
 #[test]
 fn a_failing_child_cancels_its_siblings_and_re_raises() {
     let (out, panic) = run(
-        "fn boom() -> Int {\n    panic(\"child failed\")\n}\nfn spin() -> Int uses io {\n    for i in 0..2000000 {\n        let x = i\n    }\n    print(\"never printed\")\n    0\n}\nfn main() uses io {\n    scope {\n        let a = spawn spin()\n        let b = spawn boom()\n        print(\"{a.join()}\")\n    }\n}\n",
+        "fn boom() -> Int {\n    panic(\"child failed\")\n}\nfn spin() -> Int uses io {\n    for i in 0..2000000 {\n        let _ = i\n    }\n    print(\"never printed\")\n    0\n}\nfn main() uses io {\n    scope {\n        let a = spawn spin()\n        let _ = spawn boom()\n        print(\"{a.join()}\")\n    }\n}\n",
     );
     assert_eq!(out, "");
     assert!(panic.starts_with("panic: child failed"), "{panic}");
@@ -153,7 +153,7 @@ fn a_failing_child_cancels_its_siblings_and_re_raises() {
 #[test]
 fn cancellation_reaches_a_thread_that_never_blocks() {
     let (out, panic) = run(
-        "fn boom() -> Int {\n    panic(\"stop\")\n}\nfn main() {\n    scope {\n        let a = spawn forever()\n        let b = spawn boom()\n        let _ = a.join()\n    }\n}\nfn forever() -> Int {\n    for {\n        let x = 1\n    }\n    0\n}\n",
+        "fn boom() -> Int {\n    panic(\"stop\")\n}\nfn main() {\n    scope {\n        let a = spawn forever()\n        let _ = spawn boom()\n        let _ = a.join()\n    }\n}\nfn forever() -> Int {\n    for {\n        let _ = 1\n    }\n    0\n}\n",
     );
     assert_eq!(out, "");
     assert!(panic.starts_with("panic: stop"), "{panic}");
@@ -162,7 +162,7 @@ fn cancellation_reaches_a_thread_that_never_blocks() {
 #[test]
 fn a_failure_reaches_a_parent_that_is_only_computing() {
     let (_, panic) = run(
-        "fn boom() -> Int {\n    panic(\"stop\")\n}\nfn main() uses io {\n    scope {\n        let b = spawn boom()\n        var total = 0\n        for i in 0..2000000 {\n            total += i\n        }\n        print(\"{total}\")\n    }\n}\n",
+        "fn boom() -> Int {\n    panic(\"stop\")\n}\nfn main() uses io {\n    scope {\n        let _ = spawn boom()\n        var total = 0\n        for i in 0..2000000 {\n            total += i\n        }\n        print(\"{total}\")\n    }\n}\n",
     );
     assert!(panic.starts_with("panic: stop"), "{panic}");
 }
@@ -249,7 +249,7 @@ fn a_callback_may_block_because_it_runs_on_the_wizzy_stack() {
     // Wizzy stack and parks like anything else. This is the host-stack edge
     // that closed ([docs/design/concurrency.md]).
     let (out, panic) = run(
-        "fn main() uses io {\n    let ch: Channel<Int> = channel(1)\n    scope {\n        let t = spawn ch.send(5)\n        let got = [1].map(fn(x) { x + (ch.receive() ?? 0) })\n        print(\"{got}\")\n    }\n}\n",
+        "fn main() uses io {\n    let ch: Channel<Int> = channel(1)\n    scope {\n        let _ = spawn ch.send(5)\n        let got = [1].map(fn(x) { x + (ch.receive() ?? 0) })\n        print(\"{got}\")\n    }\n}\n",
     );
     assert!(panic.is_empty(), "{panic}");
     assert_eq!(
@@ -267,7 +267,7 @@ fn no_builtin_calls_back_into_wizzy_any_more() {
     let (out, panic) = run("fn main() uses io {
     let ch: Channel<Int> = channel(1)
     scope {
-        let t = spawn ch.send(5)
+        let _ = spawn ch.send(5)
         let some: Option<Int> = Some(1)
         let got = some.map(fn(x) { x + (ch.receive() ?? 0) })
         print(\"{got}\")
@@ -284,7 +284,7 @@ fn no_builtin_calls_back_into_wizzy_any_more() {
 
 #[test]
 fn spawn_needs_a_scope() {
-    let found = diagnostics("fn main() uses io {\n    let t = spawn print(\"hi\")\n}\n");
+    let found = diagnostics("fn main() uses io {\n    let _ = spawn print(\"hi\")\n}\n");
     assert_eq!(
         found,
         vec!["spawn-outside-scope: `spawn` needs an enclosing `scope`".to_string()]
@@ -305,7 +305,7 @@ fn a_closure_body_is_its_own_place_to_run() {
 #[test]
 fn spawn_absorbs_what_the_spawned_body_does() {
     let found = diagnostics(
-        "fn quiet() {\n    scope {\n        let t = spawn print(\"loud\")\n    }\n}\nfn main() uses io {\n    quiet()\n}\n",
+        "fn quiet() {\n    scope {\n        let _ = spawn print(\"loud\")\n    }\n}\nfn main() uses io {\n    quiet()\n}\n",
     );
     assert!(
         found.iter().any(|d| d.starts_with("missing-effect")),
@@ -323,14 +323,14 @@ fn a_task_handle_has_no_derived_traits() {
 
 #[test]
 fn a_task_is_not_a_constant() {
-    let found = diagnostics("const T = scope { 1 }\nfn main() {\n    let x = T\n}\n");
+    let found = diagnostics("const T = scope { 1 }\nfn main() {\n    let _ = T\n}\n");
     assert!(!found.is_empty(), "a scope is not a constant expression");
 }
 
 #[test]
 fn a_failing_task_cancels_what_it_started_itself() {
     let (out, panic) = run(
-        "fn a() -> Int uses io {\n    scope {\n        let g = spawn print(\"grandchild ran\")\n        panic(\"boom\")\n    }\n}\nfn main() uses io {\n    scope {\n        let ta = spawn a()\n        let _ = ta.join()\n    }\n}\n",
+        "fn a() -> Int uses io {\n    scope {\n        let _ = spawn print(\"grandchild ran\")\n        panic(\"boom\")\n    }\n}\nfn main() uses io {\n    scope {\n        let ta = spawn a()\n        let _ = ta.join()\n    }\n}\n",
     );
     // Nothing a dying task started may outlive the frame that started it.
     assert_eq!(out, "");
