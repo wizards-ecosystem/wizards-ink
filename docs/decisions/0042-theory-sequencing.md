@@ -8,7 +8,8 @@
 ## Problem
 
 [ADR-0023](0023-theory-first.md) §3 scheduled a **machine-checked data-race-freedom
-theorem** *before structured concurrency ships*. Structured concurrency shipped in v0.2 —
+theorem** — a `mechanized` claim, in the vocabulary decision 3 sets out below — *before
+structured concurrency ships*. Structured concurrency shipped in v0.2 —
 green threads, fuel preemption, `spawn`/`scope`, channels, Trio failure semantics — under
 test, in the corpus, on both backends. No mechanization exists. There is no Lean project,
 no `.lean` file, and **Wizzy Core is referenced in five documents and written down in
@@ -72,11 +73,28 @@ boundary — it fires on every sentence, which is why it will actually fire. Wha
 missing was never proof effort; it was any check at all between "we intend to prove this"
 and "this is proven".
 
+**4. A test enforces decision 3.** Everything above is a rule about prose, and a rule about
+prose enforced by whoever remembers is the rule this ADR is replacing, in a smaller font:
+"each theorem lands before or with the feature it guarantees" was also a rule, and it went
+unnoticed for a version and a half. `crates/wizc/tests/claims.rs` fails the build when a
+paragraph in `docs/` uses theorem vocabulary — `mechanized`, `machine-checked`,
+`noninterference`, `race-free`, `race freedom`, `deadlock-free`, `deadlock freedom` —
+without naming one of the four classes in the same paragraph.
+
+The word list is short on purpose, and every omission is deliberate. It is the vocabulary
+of a `mechanized` claim and nothing else. `sound` names theorems
+and appears in citations constantly; `proven` is how one writes "production-proven engine"
+and "Go's proven model"; `guarantees` is how one says a compiler checks something. A check
+that cries wolf is one people learn to silence, so the list holds only words that cannot be
+said by accident. `docs/research/` is exempt: it records what other people published, and a
+paper that mechanized something is a fact about that paper.
+
 ## Rationale
 
 Three answers were on the table.
 
-**Hold the gate and start Lean now** — v0.3 blocked on mechanized DRF. Rejected because it
+**Hold the gate and start Lean now** — v0.3 blocked on a `mechanized` DRF theorem.
+Rejected because it
 is not executable in the order written: there is no calculus to mechanize a theorem about,
 so the first months of that effort would be writing Wizzy Core anyway, with the release
 held behind a proof about a document still being drafted. Decision 1 is that work, named
@@ -116,6 +134,18 @@ half.
 - Fuel-scheduling bounds — the piece with no academic treatment and therefore the clearest
   contribution — stay on the track. Nothing here demotes the ambition; it removes a
   sequencing claim that could not have been honoured and replaces it with one that can.
+
+The check ships as a **ratchet**. Eighteen paragraphs were written before the rule
+existed, and they are recorded per file in `OUTSTANDING` at a number that may only go
+down — the test fails if a file gets worse *and* if a file gets better without the number
+following, so the list cannot quietly stop shrinking. A claim written from now on fails
+immediately, in a file the corpus has never seen or one already on the list, which is the
+property that matters: the next person to write that Wizzy is `deadlock-free` gets a
+signal, where the last one got nothing for a version and a half.
+
+Recording debt is not the same as excusing it. The eighteen are the corpus's real theorem
+claims, which is also the evidence the word list is calibrated right: it is short enough
+to have found them and nothing else.
 
 ## Revisit if
 
