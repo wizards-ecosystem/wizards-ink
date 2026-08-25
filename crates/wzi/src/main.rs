@@ -347,12 +347,19 @@ fn open_session(file: Option<&Path>, format: Format) -> Result<Session, ExitCode
 }
 
 fn report_diagnostics(session: &Session, found: &[wizc::api::FileDiagnostic]) {
+    // One prepared source per file, not per diagnostic: preparing one is the
+    // length of the file, and a file that does not compile is exactly the file
+    // with many diagnostics in it. Diagnostics arrive grouped by file.
+    let mut current: Option<wizc::diagnostics::Source<'_>> = None;
+    let mut current_file = "";
     for entry in found {
-        let source = session.source(&entry.file).unwrap_or_default();
-        eprintln!(
-            "{}\n",
-            wizc::diagnostics::render(&entry.diagnostic, &entry.file, source)
-        );
+        if current.is_none() || current_file != entry.file {
+            let source = session.source(&entry.file).unwrap_or_default();
+            current = Some(wizc::diagnostics::Source::new(&entry.file, source));
+            current_file = &entry.file;
+        }
+        let prepared = current.as_ref().expect("prepared just above");
+        eprintln!("{}\n", prepared.render(&entry.diagnostic));
     }
 }
 
@@ -620,17 +627,21 @@ fn report(analyzed: &Analyzed, json: bool) -> bool {
             serde_json::to_string_pretty(&found).expect("diagnostics serialize")
         );
     } else {
+        let mut current: Option<wizc::diagnostics::Source<'_>> = None;
+        let mut current_file = "";
         for entry in &found {
-            let source = analyzed
-                .modules
-                .iter()
-                .find(|m| m.path == entry.file)
-                .map(|m| m.source.as_str())
-                .unwrap_or_default();
-            println!(
-                "{}\n",
-                wizc::diagnostics::render(&entry.diagnostic, &entry.file, source)
-            );
+            if current.is_none() || current_file != entry.file {
+                let source = analyzed
+                    .modules
+                    .iter()
+                    .find(|m| m.path == entry.file)
+                    .map(|m| m.source.as_str())
+                    .unwrap_or_default();
+                current = Some(wizc::diagnostics::Source::new(&entry.file, source));
+                current_file = &entry.file;
+            }
+            let prepared = current.as_ref().expect("prepared just above");
+            println!("{}\n", prepared.render(&entry.diagnostic));
         }
     }
     // A warning is worth printing and not worth stopping for.
@@ -1025,12 +1036,16 @@ fn effects(file: Option<&Path>, json: bool) -> ExitCode {
     // Diagnostics are printed, but the tree still goes out: `missing-effect` is
     // exactly when someone wants to see what the compiler thinks a function does.
     let found = session.diagnostics();
+    let mut current: Option<wizc::diagnostics::Source<'_>> = None;
+    let mut current_file = "";
     for entry in &found {
-        let source = session.source(&entry.file).unwrap_or_default();
-        println!(
-            "{}\n",
-            wizc::diagnostics::render(&entry.diagnostic, &entry.file, source)
-        );
+        if current.is_none() || current_file != entry.file {
+            let source = session.source(&entry.file).unwrap_or_default();
+            current = Some(wizc::diagnostics::Source::new(&entry.file, source));
+            current_file = &entry.file;
+        }
+        let prepared = current.as_ref().expect("prepared just above");
+        println!("{}\n", prepared.render(&entry.diagnostic));
     }
     let clean = found
         .iter()
@@ -1148,16 +1163,14 @@ fn fmt(paths: &[PathBuf], check_only: bool, json: bool) -> ExitCode {
             }
             Err(diagnostics) => {
                 failed = true;
+                let prepared = wizc::diagnostics::Source::new(&name, &source);
                 for diagnostic in &diagnostics {
                     let mut value =
                         serde_json::to_value(diagnostic).expect("diagnostics serialize");
                     value["file"] = serde_json::Value::String(name.clone());
                     problems.push(value);
                     if !json {
-                        println!(
-                            "{}\n",
-                            wizc::diagnostics::render(diagnostic, &name, &source)
-                        );
+                        println!("{}\n", prepared.render(diagnostic));
                     }
                 }
             }

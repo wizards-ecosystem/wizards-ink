@@ -108,14 +108,17 @@ impl<'s> Lowerer<'s> {
     /// the item ends the run — documentation belongs to what it sits on.
     fn docs(&self, node: NodeId) -> String {
         let start = self.span(node).start;
-        let Some(first) = self
+        // Tokens are in source order, so this is a search rather than a scan.
+        // It runs once per item and the scan was the length of the file, so a
+        // file's items cost their own number squared: 16,000 of them spent 3.6
+        // seconds here against 17 milliseconds in the parser.
+        let first = self
             .lexed
             .tokens
-            .iter()
-            .position(|token| token.span.start >= start)
-        else {
+            .partition_point(|token| token.span.start < start);
+        if first >= self.lexed.tokens.len() {
             return String::new();
-        };
+        }
         let mut lines: Vec<&str> = Vec::new();
         let mut index = first;
         let mut newlines = 0;

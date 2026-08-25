@@ -29,6 +29,13 @@ pub fn parse(source: &str, lexed: &Lexed) -> Parsed {
         nl_significant: true,
         depth: 0,
         reported_too_deep: false,
+        newlines: lexed
+            .tokens
+            .iter()
+            .enumerate()
+            .filter(|(_, token)| token.kind == TokenKind::Newline)
+            .map(|(index, _)| index as u32)
+            .collect(),
     };
     parser.module();
     let tree = build_tree(lexed, &parser.events);
@@ -63,7 +70,10 @@ struct Parser<'s> {
     nl_significant: bool,
     /// How deep the tree being built is right now.
     depth: u32,
+    /// Whether this statement has already been refused for nesting too deep.
     reported_too_deep: bool,
+    /// Where every newline token is, so [Parser::line_end] can search.
+    newlines: Vec<u32>,
 }
 
 /// How deep a program may nest.
@@ -272,13 +282,16 @@ impl<'s> Parser<'s> {
     }
 
     /// Where the line the parser is on ends, in bytes. Newlines are not
-    /// significant tokens, so this reads the raw stream.
+    /// significant tokens, so this reads the raw stream — but through an index
+    /// rather than a scan. It is asked once per `return` in expression
+    /// position, and the scan was the length of the line, so a line full of
+    /// them cost their number squared: 8,000 took eleven seconds.
     fn line_end(&self) -> u32 {
-        let from = self.sig.get(self.pos).copied().unwrap_or(0);
-        self.lexed.tokens[from..]
-            .iter()
-            .find(|token| token.kind == T::Newline)
-            .map_or(self.cur_span().end, |token| token.span.start)
+        let from = self.sig.get(self.pos).copied().unwrap_or(0) as u32;
+        let at = self.newlines.partition_point(|index| *index < from);
+        self.newlines.get(at).map_or(self.cur_span().end, |index| {
+            self.lexed.tokens[*index as usize].span.start
+        })
     }
 
     /// What a reserved word is reserved *for*, when that is decided.

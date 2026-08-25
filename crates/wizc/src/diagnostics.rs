@@ -72,37 +72,107 @@ impl Diagnostic {
     }
 }
 
-pub fn render(diagnostic: &Diagnostic, path: &str, source: &str) -> String {
-    let index = LineIndex::new(source);
-    let severity = match diagnostic.severity {
-        Severity::Error => "error",
-        Severity::Warning => "warning",
-    };
-    let (source_line, gutter) = excerpt(&index, source, diagnostic.span);
-    let mut out = format!(
-        "{severity}[{code}]: {message}\n{gutter}--> {path}:{line_col}\n{source_line}",
-        code = diagnostic.code,
-        message = diagnostic.message,
-        line_col = line_col(&index, source, diagnostic.span),
-    );
-    for label in &diagnostic.labels {
-        let (note, note_gutter) = excerpt(&index, source, label.span);
-        out.push_str(&format!(
-            "\n{note_gutter} note: {}\n{note_gutter}--> {path}:{line_col}\n{note}",
-            label.message,
-            line_col = line_col(&index, source, label.span),
-        ));
-    }
-    for fixit in &diagnostic.fixits {
-        out.push_str(&format!("\n{gutter} = help: {}", fixit.message));
-    }
-    out
+/// One file, prepared to render diagnostics against.
+///
+/// Building the line index is the length of the file, so building one per
+/// diagnostic costs their product — and a file that does not compile is
+/// exactly the file with many diagnostics in it. Eight thousand of them on a
+/// 64 KB file took three and a half seconds to print and a sixth of a second
+/// to work out.
+pub struct Source<'a> {
+    path: &'a str,
+    text: &'a str,
+    index: LineIndex,
+    /// Whether a character is a byte here.
+    ///
+    /// Asked once for the file rather than once per diagnostic per line: a
+    /// column in characters is a column in bytes when it is, and when it is not
+    /// the answer costs a walk of the line. Most files are ASCII, and the ones
+    /// with thousands of diagnostics on one very long line are all of them.
+    ascii: bool,
 }
 
-fn line_col(index: &LineIndex, source: &str, span: Span) -> String {
-    let pos = index.line_col(clamped(source, span.start));
-    let line = source.lines().nth(pos.line as usize).unwrap_or("");
-    format!("{}:{}", pos.line + 1, chars_in(line, pos.col as usize) + 1)
+impl<'a> Source<'a> {
+    pub fn new(path: &'a str, text: &'a str) -> Source<'a> {
+        Source {
+            path,
+            text,
+            index: LineIndex::new(text),
+            ascii: text.is_ascii(),
+        }
+    }
+
+    fn chars_in(&self, text: &str, bytes: usize) -> usize {
+        if self.ascii {
+            bytes.min(text.len())
+        } else {
+            chars_in(text, bytes)
+        }
+    }
+
+    fn byte_of(&self, text: &str, n: usize) -> usize {
+        if self.ascii {
+            n.min(text.len())
+        } else {
+            byte_of(text, n)
+        }
+    }
+
+    pub fn render(&self, diagnostic: &Diagnostic) -> String {
+        let severity = match diagnostic.severity {
+            Severity::Error => "error",
+            Severity::Warning => "warning",
+        };
+        let path = self.path;
+        let (source_line, gutter) = self.excerpt(diagnostic.span);
+        let mut out = format!(
+            "{severity}[{code}]: {message}\n{gutter}--> {path}:{line_col}\n{source_line}",
+            code = diagnostic.code,
+            message = diagnostic.message,
+            line_col = self.line_col(diagnostic.span),
+        );
+        for label in &diagnostic.labels {
+            let (note, note_gutter) = self.excerpt(label.span);
+            out.push_str(&format!(
+                "\n{note_gutter} note: {}\n{note_gutter}--> {path}:{line_col}\n{note}",
+                label.message,
+                line_col = self.line_col(label.span),
+            ));
+        }
+        for fixit in &diagnostic.fixits {
+            out.push_str(&format!("\n{gutter} = help: {}", fixit.message));
+        }
+        out
+    }
+
+    /// The line `line` sits on, found through the index rather than by counting
+    /// lines from the top of the file — which was the other half of the same
+    /// product.
+    fn line_text(&self, line: u32) -> &str {
+        match self.index.line(line) {
+            Some(range) => {
+                let start: usize = range.start().into();
+                let end: usize = range.end().into();
+                self.text[start..end].trim_end_matches(['\n', '\r'])
+            }
+            None => "",
+        }
+    }
+
+    fn line_col(&self, span: Span) -> String {
+        let pos = self.index.line_col(clamped(self.text, span.start));
+        let line = self.line_text(pos.line);
+        format!(
+            "{}:{}",
+            pos.line + 1,
+            self.chars_in(line, pos.col as usize) + 1
+        )
+    }
+}
+
+/// One diagnostic against one file. A run of them wants a [Source].
+pub fn render(diagnostic: &Diagnostic, path: &str, source: &str) -> String {
+    Source::new(path, source).render(diagnostic)
 }
 
 /// How many characters of `text` start before byte `bytes`.
@@ -142,43 +212,45 @@ const EXCERPT_WIDTH: usize = 100;
 ///
 /// A line wider than [EXCERPT_WIDTH] is windowed around the span, with `...`
 /// marking each end that was cut.
-fn excerpt(index: &LineIndex, source: &str, span: Span) -> (String, String) {
-    let pos = index.line_col(clamped(source, span.start));
-    let line_text = source.lines().nth(pos.line as usize).unwrap_or("");
-    let line_no = pos.line + 1;
-    let col = chars_in(line_text, pos.col as usize);
-    let rest = line_text.get(pos.col as usize..).unwrap_or("");
-    let width = chars_in(rest, span.len() as usize).max(1);
-    let gutter = " ".repeat(line_no.to_string().len());
+impl Source<'_> {
+    fn excerpt(&self, span: Span) -> (String, String) {
+        let pos = self.index.line_col(clamped(self.text, span.start));
+        let line_text = self.line_text(pos.line);
+        let line_no = pos.line + 1;
+        let col = self.chars_in(line_text, pos.col as usize);
+        let rest = line_text.get(pos.col as usize..).unwrap_or("");
+        let width = self.chars_in(rest, span.len() as usize).max(1);
+        let gutter = " ".repeat(line_no.to_string().len());
 
-    // Enough of the line to see the span in context, and no more. The span
-    // itself is windowed too: a caret run the width of a 100 KB line says
-    // nothing a bounded one does not.
-    let chars = chars_in(line_text, line_text.len());
-    let (shown, col, width) = if chars <= EXCERPT_WIDTH {
-        (line_text.to_string(), col, width)
-    } else {
-        let want = width.min(EXCERPT_WIDTH / 2);
-        let from = col.saturating_sub((EXCERPT_WIDTH - want) / 2).min(chars);
-        let to = (from + EXCERPT_WIDTH).min(chars);
-        let body = &line_text[byte_of(line_text, from)..byte_of(line_text, to)];
-        let head = if from > 0 { "..." } else { "" };
-        let tail = if to < chars { "..." } else { "" };
+        // Enough of the line to see the span in context, and no more. The span
+        // itself is windowed too: a caret run the width of a 100 KB line says
+        // nothing a bounded one does not.
+        let chars = self.chars_in(line_text, line_text.len());
+        let (shown, col, width) = if chars <= EXCERPT_WIDTH {
+            (line_text.to_string(), col, width)
+        } else {
+            let want = width.min(EXCERPT_WIDTH / 2);
+            let from = col.saturating_sub((EXCERPT_WIDTH - want) / 2).min(chars);
+            let to = (from + EXCERPT_WIDTH).min(chars);
+            let body = &line_text[self.byte_of(line_text, from)..self.byte_of(line_text, to)];
+            let head = if from > 0 { "..." } else { "" };
+            let tail = if to < chars { "..." } else { "" };
+            (
+                format!("{head}{body}{tail}"),
+                col - from + head.len(),
+                want.min(to - col.min(to)).max(1),
+            )
+        };
+
         (
-            format!("{head}{body}{tail}"),
-            col - from + head.len(),
-            want.min(to - col.min(to)).max(1),
+            format!(
+                "{line_no} | {shown}\n{gutter} | {caret_pad}{carets}",
+                caret_pad = " ".repeat(col),
+                carets = "^".repeat(width),
+            ),
+            gutter,
         )
-    };
-
-    (
-        format!(
-            "{line_no} | {shown}\n{gutter} | {caret_pad}{carets}",
-            caret_pad = " ".repeat(col),
-            carets = "^".repeat(width),
-        ),
-        gutter,
-    )
+    }
 }
 
 /// Where character `n` of `text` begins, in bytes. The inverse of [chars_in],
