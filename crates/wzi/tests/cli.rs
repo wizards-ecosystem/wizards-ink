@@ -433,3 +433,29 @@ fn explain_answers_for_everything_it_lists() {
     assert!(out(&output).contains("--list"), "{}", out(&output));
     let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
 }
+
+/// A fix-it that is not machine-applicable is left alone, and leaving it does
+/// not count as a failure.
+///
+/// `fix` writes a patch unformatted when the patch does not parse yet, because
+/// the next round is what repairs it. Guarding that fallback against a fix-it
+/// that *breaks* a file has to distinguish "still broken" from "broken by
+/// this": `n++` carries a `MaybeIncorrect` fix-it, so `fix` correctly declines
+/// to apply it and correctly leaves a file `wzi fmt` still refuses.
+#[test]
+fn fix_leaves_a_maybe_incorrect_fixit_and_still_succeeds() {
+    let root = project("maybe");
+    let main = root.join("src/main.wzi");
+    std::fs::write(
+        &main,
+        "fn main() uses io {\n    var n = 0\n    n++\n    while n < 3 {\n        print(\"{n}\")\n        n += 1\n    }\n}\n",
+    )
+    .expect("write");
+    let output = wzi(&root, &["fix"]);
+    assert!(output.status.success(), "{}", out(&output));
+    let fixed = std::fs::read_to_string(&main).expect("read");
+    // The certain fix was applied; the guess was not.
+    assert!(fixed.contains("for n < 3 {"), "{fixed}");
+    assert!(fixed.contains("n++"), "{fixed}");
+    let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
+}

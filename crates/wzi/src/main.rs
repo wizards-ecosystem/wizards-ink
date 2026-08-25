@@ -962,7 +962,33 @@ fn fix(file: Option<&Path>, check_only: bool, json: bool) -> ExitCode {
                     },
                 );
             };
-            let patched = wizc::fmt::format(&patched).unwrap_or(patched);
+            // A partly-fixed file may not format yet: the errors still in it
+            // are what the next round repairs, or are the ones no *machine
+            // applicable* fix-it covers, and the formatter refuses anything it
+            // cannot lex or parse. So it is written unformatted and formatted
+            // once it parses.
+            //
+            // What that must not hide is a fix-it that breaks a file which was
+            // fine — the fallback would write the wreckage and report success.
+            // The test is whether this patch made things worse, not whether the
+            // result is perfect.
+            let patched = match wizc::fmt::format(&patched) {
+                Ok(formatted) => formatted,
+                Err(_) if wizc::fmt::format(&module.source).is_ok() => {
+                    return fail(
+                        Format::of(json),
+                        Failure {
+                            code: "fix-broke-the-file",
+                            message: format!(
+                                "a fix applied to {} left source `wzi fmt` refuses, and the file \
+                                 parsed before it — the fix-it is wrong. Nothing was written.",
+                                module.path
+                            ),
+                        },
+                    );
+                }
+                Err(_) => patched,
+            };
             if patched == module.source {
                 continue;
             }
@@ -985,7 +1011,8 @@ fn fix(file: Option<&Path>, check_only: bool, json: bool) -> ExitCode {
             Failure {
                 code: "fixes-do-not-settle",
                 message: format!(
-                    "still finding fixes after {FIX_ROUNDS} rounds — two of them may be                      undoing each other. The files written so far are on disk."
+                    "still finding fixes after {FIX_ROUNDS} rounds — two of them may be \
+                     undoing each other. The files written so far are on disk."
                 ),
             },
         );
