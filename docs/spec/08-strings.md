@@ -25,6 +25,13 @@ let lit = "a literal {{brace}}"          // → a literal {brace}
   ```wzi
   let n = "words: {text.split(", ").len()}"
   ```
+
+  Escaping the quote anyway — `"{f(\"a\")}"` — is a compile error naming the `\`, with
+  a fix-it that removes it. It is the habit every interpolation before this one taught,
+  so it needs an answer rather than a cascade: a string opened by `\"` is closed by the
+  matching `\"`, and the rest of the file lexes as written. Inside a nested string,
+  where the author is writing string text again, `\"` stays the ordinary escape it is
+  everywhere else — `"{f("a\"b")}"` is `a"b`.
 - Interpolation is compiled to direct concatenation/formatting calls at compile time —
   there is no runtime template parser.
 

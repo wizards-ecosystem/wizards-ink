@@ -61,6 +61,20 @@ jobs:
       - name: every example is already in canonical form
         run: ./target/release/wzi fmt --check examples/v0.1 examples/v0.2
 
+  # A number, not a gate. Coverage thresholds get met by writing tests for the
+  # lines that are easy to reach, which is the opposite of what the number is
+  # for; this reports it and leaves the judgement to a reader.
+  coverage:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: llvm-tools-preview
+      - uses: taiki-e/install-action@cargo-llvm-cov
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo llvm-cov --workspace --summary-only
+
   # Randomised: the generated-program differential gate and the long soak. Time
   # spent here finds more than a fixed budget on every push would.
   soak:

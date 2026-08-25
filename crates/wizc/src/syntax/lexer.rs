@@ -12,8 +12,16 @@ pub struct Lexed {
 // Each frame is one nesting level; Hole tracks bracket depth so `}` at depth 0
 // closes the hole and `:` at depth 0 starts a format spec.
 enum Frame {
-    Str,
-    Hole { nesting: u32 },
+    /// `from_escape` marks a string opened by a `\"` inside a hole — a
+    /// mistake already reported. Only such a string reads its own `\"` as the
+    /// close, which is the best reading of a program that is certainly wrong
+    /// and changes nothing about one that is not.
+    Str {
+        from_escape: bool,
+    },
+    Hole {
+        nesting: u32,
+    },
 }
 
 pub fn lex(source: &str) -> Lexed {
@@ -43,7 +51,7 @@ impl<'s> Lexer<'s> {
         }
         loop {
             match self.stack.last() {
-                Some(Frame::Str) => {
+                Some(Frame::Str { .. }) => {
                     if self.at_eof() {
                         self.error_here("unterminated-string", "string literal is never closed");
                         break;
@@ -141,7 +149,7 @@ impl<'s> Lexer<'s> {
             '/' if self.peek() == Some('/') => self.comment(start),
             '"' => {
                 self.emit(TokenKind::StringOpen, start);
-                self.stack.push(Frame::Str);
+                self.stack.push(Frame::Str { from_escape: false });
             }
             'a'..='z' | 'A'..='Z' | '_' => self.ident(start),
             '0'..='9' => self.number(start),
@@ -334,6 +342,20 @@ impl<'s> Lexer<'s> {
                 );
                 self.emit(TokenKind::Error, start);
             }
+            // Inside a hole you are writing code, not string text, so a quote
+            // needs no escape — but every interpolation that came before this
+            // one made escaping it a habit. Skipping the `\` rather than
+            // marking it lets the string it guards lex normally: the same
+            // mistake used to draw six errors, five of them about the wreckage
+            // of the first.
+            '\\' if self.peek() == Some('"')
+                && matches!(self.stack.last(), Some(Frame::Hole { .. })) =>
+            {
+                self.escaped_quote(start);
+                self.bump();
+                self.emit(TokenKind::StringOpen, start);
+                self.stack.push(Frame::Str { from_escape: true });
+            }
             _ => {
                 self.error_span(
                     "invalid-character",
@@ -343,6 +365,26 @@ impl<'s> Lexer<'s> {
                 self.emit(TokenKind::Error, start);
             }
         }
+    }
+
+    /// `\"` where a bare `"` was meant, at `start`.
+    fn escaped_quote(&mut self, start: u32) {
+        let span = Span::new(start, start + 1);
+        self.diagnostics.push(
+            Diagnostic::error(
+                "escaped-quote-in-hole",
+                span,
+                "a `{}` hole holds code, and a string in code needs no escape",
+            )
+            .with_fixit(
+                "remove the `\\`",
+                vec![TextEdit {
+                    span,
+                    replacement: String::new(),
+                }],
+                Applicability::MachineApplicable,
+            ),
+        );
     }
 
     fn maybe_eq(&mut self, start: u32, plain: TokenKind, with_eq: TokenKind) {
@@ -469,6 +511,22 @@ impl<'s> Lexer<'s> {
                         Span::new(brace, self.pos),
                         "lone `}` in a string — write `}}` for a literal brace",
                     );
+                }
+                // A string whose opening quote was escaped closes on an
+                // escaped quote too: the author escaped both, and reading the
+                // second as text leaves the rest of the file inside a string.
+                Some('\\')
+                    if self.peek2() == Some('"')
+                        && matches!(self.stack.last(), Some(Frame::Str { from_escape: true })) =>
+                {
+                    self.flush_text(start);
+                    let quote = self.pos;
+                    self.escaped_quote(quote);
+                    self.bump();
+                    self.bump();
+                    self.emit(TokenKind::StringClose, quote);
+                    self.stack.pop();
+                    return;
                 }
                 Some('\\') => self.escape(),
                 Some(_) => {
@@ -794,5 +852,26 @@ mod tests {
         assert_eq!(lexed.diagnostics.len(), 1);
         assert_eq!(lexed.diagnostics[0].code, "unterminated-string");
         assert_eq!(lexed.tokens.iter().filter(|t| t.kind == Let).count(), 2);
+    }
+
+    /// Escaping a quote inside a hole is the habit every other interpolation
+    /// taught, and it used to draw six errors — five about the wreckage of the
+    /// first.
+    #[test]
+    fn an_escaped_quote_in_a_hole_is_one_error_each_and_nothing_else() {
+        let lexed = lex("let s = \"{f(\\\"a\\\")}\"\nlet t = 1\n");
+        let codes: Vec<&str> = lexed.diagnostics.iter().map(|d| d.code).collect();
+        assert_eq!(codes, vec!["escaped-quote-in-hole"; 2]);
+        assert!(lexed.diagnostics.iter().all(|d| !d.fixits.is_empty()));
+        // The rest of the file lexed as written rather than as string text.
+        assert_eq!(lexed.tokens.iter().filter(|t| t.kind == Let).count(), 2);
+    }
+
+    /// And a nested string's own escape is untouched: inside one, the author
+    /// is writing string text again.
+    #[test]
+    fn a_nested_string_still_escapes_its_own_quotes() {
+        let lexed = lex("let s = \"{f(\"a\\\"b\")}\"\n");
+        assert_eq!(lexed.diagnostics, vec![]);
     }
 }
