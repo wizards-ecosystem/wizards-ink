@@ -598,7 +598,12 @@ impl<'s> Parser<'s> {
     fn generic_params(&mut self) {
         let m = self.open();
         self.expect(T::Lt);
+        // Newlines inside the brackets are layout, not statement ends: the
+        // formatter breaks a long parameter list across lines, and what it
+        // writes has to be readable back.
+        let saved = self.set_nl(false);
         loop {
+            self.skip_newlines();
             let p = self.open();
             self.expect(T::Ident);
             if self.eat(T::Colon) {
@@ -613,8 +618,14 @@ impl<'s> Parser<'s> {
             if !self.eat(T::Comma) {
                 break;
             }
+            self.skip_newlines();
+            if self.at(T::Gt) {
+                break;
+            }
         }
+        self.skip_newlines();
         self.expect(T::Gt);
+        self.restore_nl(saved);
         self.close(m, GenericParamList);
     }
 

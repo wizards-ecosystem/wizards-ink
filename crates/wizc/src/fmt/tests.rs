@@ -304,3 +304,43 @@ fn empty_brackets_with_nothing_in_them_stay_together() {
     );
     assert!(out.starts_with("fn nothing_to_break() -> Map<\n"), "{out}");
 }
+
+/// A comment in the signature breaks what it is in, not the parameters.
+///
+/// Making the signature one group so that it breaks at its parameters had a
+/// second effect nobody asked for: a comment carries a hard line, a hard line
+/// makes the whole group break, and a 22-column parameter list came apart
+/// because a comment sat in the return type. When something in the signature
+/// must break anyway, the parameters are not the reason and get their own
+/// decision back.
+#[test]
+fn a_comment_does_not_break_the_parameters() {
+    let out = idempotent(
+        "fn f(x: Int) -> Result<\n    Int, // the value\n    Error,\n> {\n    x\n}\n\nenum Error {\n    Bad\n}\n",
+    );
+    assert!(out.starts_with("fn f(x: Int) -> Result<\n"), "{out}");
+}
+
+#[test]
+fn a_comment_after_the_parameter_list_leaves_it_alone() {
+    let out = idempotent("fn f(x: Int) // why\n    -> Int\n{\n    x\n}\n");
+    assert!(out.starts_with("fn f(x: Int) // why\n"), "{out}");
+}
+
+/// A generic parameter list is a comma-separated list like any other.
+///
+/// It took no trailing comma and no newlines, so the formatter's own output
+/// for five type parameters was a file the parser rejected — `fmt --check`
+/// caught it, which is the verify pass doing its job and the grammar not
+/// doing its part.
+#[test]
+fn a_long_generic_parameter_list_formats_and_parses() {
+    let out = idempotent(
+        "fn transform_and_accumulate<Element: Show, Accumulator: Show, Container: Show, Key: Show, Value: Show>(x: Int) -> Int {\n    x\n}\n",
+    );
+    assert!(
+        out.starts_with("fn transform_and_accumulate<\n    Element: Show,\n"),
+        "{out}"
+    );
+    assert!(out.contains(",\n>"), "{out}");
+}

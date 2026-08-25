@@ -51,7 +51,8 @@ impl Arena {
         DocId(self.nodes.len() as u32 - 1)
     }
 
-    fn is_hard(&self, id: DocId) -> bool {
+    /// Whether this document contains a break that is not optional.
+    pub fn is_hard(&self, id: DocId) -> bool {
         self.hard[id.0 as usize]
     }
 
