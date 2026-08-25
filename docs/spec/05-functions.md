@@ -160,7 +160,7 @@ A bare `fn` type in **parameter position** is implicitly effect-polymorphic — 
 effects their argument has. A bare `fn` type in a **struct field or return position**
 means *pure*; storing or returning an effectful function requires the effect in the
 type: `fn() -> Response uses net`. (Enforced from v0.2 with the rest of the effect
-system — [design/effects.md](../design/effects.md).)
+system — [chapter 13](13-effects.md).)
 
 ## Effect clauses (`uses`) — enforced
 
@@ -179,8 +179,8 @@ The clause is a contract checked in **both** directions: an effect the body reac
 the clause omits is an error, and an effect the clause claims and the body never reaches
 is an error too. **A bare signature is a compiler-verified proof of purity.** Nobody
 writes a clause by hand — every such error carries a machine-applicable fix, and
-`wzi fix` applies them all. Semantics: [design/effects.md](../design/effects.md),
-decision: [ADR-0008](../decisions/0008-effects-dial-3.md).
+`wzi fix` applies them all. The whole of it is [chapter 13](13-effects.md); decision:
+[ADR-0008](../decisions/0008-effects-dial-3.md).
 
 Effects are **declared**, never built in. A module that owns effectful primitives
 declares the effect they carry:

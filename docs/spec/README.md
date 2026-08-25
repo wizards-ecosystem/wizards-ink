@@ -1,6 +1,6 @@
 # The Wizzy Specification
 
-Twelve short chapters. Each one is meant to be read in a sitting, and every code sample in
+Thirteen short chapters. Each one is meant to be read in a sitting, and every code sample in
 them follows every accepted [decision record](../decisions/) — samples are the first place
 a contradiction shows up.
 
@@ -18,8 +18,9 @@ a contradiction shows up.
 | [10 — Traits](10-traits.md) | `Show` / `Eq` / `Ord` / `Hash` derived structurally; bounds are the only trait syntax |
 | [11 — Concurrency](11-concurrency.md) | `spawn` and `scope`, `Task<T>`, `Channel<T>`, cancellation, preemption |
 | [12 — Resources](12-resources.md) | `resource`: linear, non-copyable, must be consumed, cleaned up on the way out |
+| [13 — Effects](13-effects.md) | `uses` clauses checked both ways, canonical spelling, effect-polymorphic parameters, `pub` headroom |
 
-Chapters 1–9 are v0.1 and complete. Chapters 10–12 are v0.2. Where a chapter describes
+Chapters 1–9 are v0.1 and complete. Chapters 10–13 are v0.2. Where a chapter describes
 something that is specified but not built, it says so at the end, under **What is not here
 yet** — the standard the whole project holds itself to is that an unbuilt promise is named
 rather than implied.

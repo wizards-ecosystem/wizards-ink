@@ -1,0 +1,165 @@
+# Wizzy Spec — 13. Effects (v0.2)
+
+Decision: [ADR-0008](../decisions/0008-effects-dial-3.md), with
+[ADR-0034](../decisions/0034-effect-versioning.md) on versioning and
+[ADR-0038](../decisions/0038-signature-disclosure.md) on what gets written into source.
+Design and rationale: [design/effects.md](../design/effects.md).
+
+An **effect** is a static label for something a function may do to the world outside its
+own values: `io`, `fs.read`, `fs.write`, `net`, `env`, `time`, `random`. A function's
+`uses` clause names its effects, and the clause is a **promise** — which is the whole of
+why it is written down at all.
+
+```wzi
+fn score(user: User) -> Int {
+    user.points * 2
+}
+
+fn shout(message: String) uses io {
+    print(message)
+}
+```
+
+`score` has no clause, and that is not an omission: **a bare signature is a promise of
+purity**, and the compiler holds the function to it. There is no third state.
+
+## The clause is checked in both directions
+
+Claiming less than you do is a lie. Claiming more is also a lie, and the costlier one —
+every caller has to claim it too, so one stale effect spreads upward through every
+signature above it.
+
+```wzi
+fn missing(s: String) {          // error[missing-effect]: uses io but does not say so
+    print(s)
+}
+
+fn dead(n: Int) -> Int uses io { // error[dead-effect]: claims io but never uses it
+    n
+}
+```
+
+Effects are **transitive**: a function has the union of what it does itself and what
+everything it calls does. The compiler computes that across the whole call graph,
+including through recursion, and holds the clause to exactly it.
+
+## Nobody writes these by hand
+
+`wzi fix` inserts a missing clause, deletes a dead one, and rewrites one that is spelled
+uncanonically. The compiler always knows the true set, so the diagnostic for a wrong
+clause is one keystroke from correct.
+
+That is what makes a promise cheap enough to be everywhere. It is not what makes it a
+promise: `uses` is written into source because a caller depends on it, not because the
+compiler happens to know it ([ADR-0038](../decisions/0038-signature-disclosure.md)).
+Facts the compiler infers and nobody promises — an allocation badge, a dataflow label —
+are shown on hover and in `wzi effects`, and are *not* written into the file. Writing one
+by hand is how a fact becomes a promise, and then the compiler holds you to it.
+
+## One set has one spelling
+
+Effects are a dotted hierarchy. `fs.read` and `fs.write` roll up to `fs`, and `uses fs`
+grants both:
+
+```wzi
+fn both(path: String) uses fs {       // not `uses fs.read, fs.write`
+    let _ = fs.read_text(path)
+    let _ = fs.write_text(path, "x")
+}
+```
+
+A clause is checked against the canonical rendering: sorted, and rolled up when every
+effect under a namespace applies. Writing `uses fs.write, fs.read` is
+`uncanonical-effects`, with the fix. One spelling per set is what lets `wzi fmt`, which
+sorts, and `wzi fix`, which rolls up, agree without the formatter knowing anything about
+effects — and it is why a `uses` line never produces a merge conflict that means nothing.
+
+Only a *namespace* rolls up. `fs` is a namespace, so `fs.read` and `fs.write` render as
+`fs`; `io` is an effect a primitive carries, so a hypothetical `io.ask` would never render
+as `io` — otherwise a body doing real `io` could hide behind a name it invented.
+
+## Function parameters are effect-polymorphic
+
+A bare `fn(A) -> B` in **parameter position** carries whatever the function passed to it
+carries. Nothing is written, by anyone:
+
+```wzi
+fn run(f: fn()) {                 // no clause, and not pure
+    f()
+}
+
+fn main() uses io {
+    run(fn() { print("hi") })     // `run` is io *here*
+}
+```
+
+`wzi effects` says so directly: `run — pure + whatever f does`. Adding `uses io` to `run`
+is `dead-effect`, because `run` does no `io` — its argument does, at each call site that
+passes one.
+
+A bare `fn(A) -> B` in **data** — a struct field, a return type — means **pure**. Storing
+or returning an effectful function is `escaping-effectful-fn`. This is the one place the
+promise "you never write effect syntax" draws a boundary, and it is drawn where every
+effect-typed language has drawn it.
+
+## `pub` may reserve headroom
+
+A `pub` function may claim an effect it does not yet use. Its clause is its public API,
+and widening one later is a breaking change for every caller
+([ADR-0034](../decisions/0034-effect-versioning.md)), so a library may reserve room:
+
+```wzi
+pub fn later(n: Int) -> Int uses io {
+    n
+}
+```
+
+This is not `dead-effect`, and it is not silent either: `wzi effects` renders it
+`later — pure (reserves io)`. Reservation is only for `pub`; inside a module, a dead
+clause is a dead clause.
+
+## What is not an effect
+
+**Panics are not effects.** A panic is a bug — overflow, an index out of bounds, a failed
+`assert` — and a `panics` clause would end up on nearly every function and prove nothing.
+Recoverable failure is already visible in the type, as `Result`
+([chapter 7](07-errors.md)).
+
+**Suspension is not displayed.** The compiler tracks which functions may yield the green
+thread, because the scheduler needs it. It never appears in a `uses` clause: under green
+threads nearly every I/O effect implies it, so showing it would be a tautology that
+doubles diff churn and quietly re-introduces function colouring.
+
+**A `test` block needs no clause.** A test may do anything; it is not something another
+function calls.
+
+## Declaring an effect
+
+The compiler hard-codes no effect list. An effect belongs to the module that declares it:
+
+```wzi
+pub effect ai
+```
+
+It may be declared once, `pub` exports the name, and a module may not declare an effect
+under a namespace it does not own. This is what lets a third-party library extend the
+system without a compiler change.
+
+## What is not here yet
+
+- **A user-declared effect cannot be performed.** `effect ai` declares the name and a
+  `pub` signature may reserve it, but effects reach a function through *primitives*, and
+  every primitive today is a compiler builtin (`print` carries `io`, `fs.read_text`
+  carries `fs.read`). Nothing in Wizzy source can introduce `ai`, so a function claiming
+  it is `dead-effect` unless `pub` headroom covers it. A user-declared effect becomes
+  performable when something can carry it: capability values (v0.3) or a component
+  boundary ([ADR-0026](../decisions/0026-interop-components.md)).
+- **Effect rows in function types.** `on_click: fn() uses net` parses and is refused with
+  a note. Until it lands, an effectful function value may be called, bound or passed as
+  an argument, but not stored or returned.
+- **Capability-value mocking.** `with time = FakeClock(start: 0) { ... }` is specified in
+  [design/effects.md](../design/effects.md) and needs the v0.3 capability runtime.
+- **`ambient`.** The convenience-mode authority effect ([design/authority.md](../design/authority.md),
+  [ADR-0039](../decisions/0039-ambient-boundary.md)) is not implemented.
+- **Trait method effect bounds.** An effect budget that implementations must fit is
+  designed, not built.

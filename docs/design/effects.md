@@ -4,6 +4,12 @@ Decision: [ADR-0008](../decisions/0008-effects-dial-3.md), amended by
 [ADR-0018](../decisions/0018-research-pass-refinements.md) after the adversarial
 research pass ([research/effects.md](../research/effects.md)).
 
+**The normative surface is [spec/13](../spec/13-effects.md).** What a clause means, what
+the compiler checks, and what is not built yet are settled there; this document is the
+rationale — why Dial 3 rather than the four alternatives, why suspension is never
+displayed, why mocking is capability values and not handlers. Where the two differ, the
+chapter is right and this is stale.
+
 **Status: enforced.** Set-based rank-1 inference over the call graph, both-directions
 clause checking, machine-applicable fixes behind `wzi fix`, sorted-and-rolled-up
 canonical rendering in `wzi fmt`, and `wzi effects` over the same analysis. The two
