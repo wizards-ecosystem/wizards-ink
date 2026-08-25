@@ -276,3 +276,56 @@ fn a_reserved_word_does_not_become_an_unknown_name() {
     assert!(found.contains(&"missing-effect"), "{found:?}");
     assert!(!found.contains(&"unknown-name"), "{found:?}");
 }
+
+/// A chain is nesting too.
+///
+/// `a + b + c` leans left and is built by a loop rather than by recursion, so
+/// the depth counter never saw it — while every pass after the parser walks
+/// the tree the way the parser did not. Four hundred thousand terms
+/// overflowed the stack with no diagnostic at all, which is the one outcome
+/// the bound exists to prevent. So does a long `else if`, which recursed
+/// straight back into itself.
+#[test]
+fn a_chain_is_nesting_too() {
+    let long: String = std::iter::repeat_n("1", 4000)
+        .collect::<Vec<_>>()
+        .join(" + ");
+    let found = codes(&format!(
+        "fn f() -> Int {{
+    {long}
+}}
+"
+    ));
+    assert!(found.contains(&"nesting-limit"), "{found:?}");
+
+    let mut chain = String::from(
+        "fn f(n: Int) -> Int {
+    if n == 0 { 0 }",
+    );
+    for i in 1..2_000 {
+        chain.push_str(&format!(" else if n == {i} {{ {i} }}"));
+    }
+    chain.push_str(
+        " else { 0 }
+}
+",
+    );
+    let found = codes(&chain);
+    assert!(found.contains(&"nesting-limit"), "{found:?}");
+}
+
+#[test]
+fn a_chain_a_person_might_write_is_fine() {
+    let ordinary: String = std::iter::repeat_n("1", 200)
+        .collect::<Vec<_>>()
+        .join(" + ");
+    assert!(
+        codes(&format!(
+            "fn f() -> Int {{
+    {ordinary}
+}}
+"
+        ))
+        .is_empty()
+    );
+}

@@ -356,17 +356,29 @@ fn spacing_in_the_input_never_survives() {
 /// uses.
 #[test]
 fn deep_expressions_do_not_overflow() {
-    let chain = std::iter::repeat_n("1", 4000)
+    // A chain is a tree that leans left, and every pass after the parser walks
+    // it recursively. This used to be held open by a 256 MB stack, which is a
+    // CLI detail and not a guarantee: the same file through `wizc` as a
+    // library overflowed at a twentieth of the size, and four hundred thousand
+    // terms overflowed regardless, with no diagnostic at all. It is bounded
+    // like any other nesting now, so a chain nobody would write is a
+    // diagnostic rather than a stack the compiler runs off the end of.
+    let long = std::iter::repeat_n("1", 4000)
         .collect::<Vec<_>>()
         .join(" + ");
-    let source = format!("fn f() -> Int {{\n    {chain}\n}}\n");
-    let formatted = std::thread::Builder::new()
-        .stack_size(256 * 1024 * 1024)
-        .spawn(move || fmt::format(&source).map(|out| out.len()))
-        .expect("thread")
-        .join()
-        .expect("no overflow");
-    assert!(formatted.is_ok());
+    let refused = fmt::format(&format!("fn f() -> Int {{\n    {long}\n}}\n"));
+    let codes: Vec<&str> = refused
+        .expect_err("a chain past the bound is refused")
+        .iter()
+        .map(|d| d.code)
+        .collect();
+    assert!(codes.contains(&"nesting-limit"), "{codes:?}");
+
+    // One a person might actually write still formats, on an ordinary stack.
+    let ordinary = std::iter::repeat_n("1", 200)
+        .collect::<Vec<_>>()
+        .join(" + ");
+    assert!(fmt::format(&format!("fn f() -> Int {{\n    {ordinary}\n}}\n")).is_ok());
 }
 
 #[test]

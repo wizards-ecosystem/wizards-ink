@@ -341,6 +341,26 @@ impl<'s> Parser<'s> {
         }
     }
 
+    /// Reports one construct as deeper than the compiler will follow.
+    fn too_deep(&mut self) {
+        let span = self.cur_span();
+        self.diagnostics.push(
+            Diagnostic::error(
+                "nesting-limit",
+                span,
+                // No number: the counter includes frames the reader cannot
+                // see — the enclosing block, the statement's own — so any
+                // figure printed here would be one they cannot count to.
+                "this nests deeper than Wizzy reads",
+            )
+            .with_fixit(
+                "give the inner part a name and use the name here",
+                Vec::new(),
+                Applicability::MaybeIncorrect,
+            ),
+        );
+    }
+
     /// Runs `parse` one level deeper, or refuses.
     ///
     /// Refusing consumes the whole construct rather than resynchronising
@@ -360,23 +380,7 @@ impl<'s> Parser<'s> {
         parse: impl FnOnce(&mut Self) -> MarkClosed,
     ) -> MarkClosed {
         if self.depth >= MAX_NESTING {
-            let span = self.cur_span();
-            self.diagnostics.push(
-                Diagnostic::error(
-                    "nesting-limit",
-                    span,
-                    // No number: the counter includes frames the reader
-                    // cannot see — the enclosing block, the statement's own
-                    // — so any figure printed here would be one they cannot
-                    // count to.
-                    "this nests deeper than Wizzy reads",
-                )
-                .with_fixit(
-                    "give the inner part a name and use the name here",
-                    Vec::new(),
-                    Applicability::MaybeIncorrect,
-                ),
-            );
+            self.too_deep();
             let m = self.open();
             self.skip_balanced(angles);
             return self.close(m, ErrorTree);
@@ -939,7 +943,18 @@ impl<'s> Parser<'s> {
     fn expr_inner(&mut self, min_bp: u8) -> MarkClosed {
         let mut lhs = self.expr_atom();
         let mut lhs_is_cmp = false;
+        // A chain nests too. `a + b + c` is a tree that leans left, built by
+        // this loop rather than by recursion, so the depth counter never saw
+        // it — and every pass after the parser walks that tree the way the
+        // parser did not. Four hundred thousand terms overflowed the stack
+        // with no diagnostic at all, which is the one outcome the bound
+        // exists to prevent.
+        let mut chained = 0u32;
         loop {
+            if chained >= MAX_NESTING {
+                self.too_deep();
+                break;
+            }
             if self.nl_significant {
                 if self.at(T::Newline) {
                     if self.peek_past_newlines() == T::Dot {
@@ -955,6 +970,7 @@ impl<'s> Parser<'s> {
             let k = self.nth(0);
             match k {
                 T::Dot | T::QuestionDot if POSTFIX_BP >= min_bp => {
+                    chained += 1;
                     let m = self.open_before(lhs);
                     self.advance();
                     self.expect(T::Ident);
@@ -962,12 +978,14 @@ impl<'s> Parser<'s> {
                     lhs_is_cmp = false;
                 }
                 T::LParen if POSTFIX_BP >= min_bp => {
+                    chained += 1;
                     let m = self.open_before(lhs);
                     self.arg_list();
                     lhs = self.close(m, CallExpr);
                     lhs_is_cmp = false;
                 }
                 T::LBracket if POSTFIX_BP >= min_bp => {
+                    chained += 1;
                     let m = self.open_before(lhs);
                     self.advance();
                     let saved = self.set_nl(false);
@@ -999,6 +1017,7 @@ impl<'s> Parser<'s> {
                              write `a - b` for subtraction, or start a new line",
                         );
                     }
+                    chained += 1;
                     let m = self.open_before(lhs);
                     self.advance();
                     self.skip_newlines();
@@ -1219,7 +1238,11 @@ impl<'s> Parser<'s> {
         if self.at(T::Else) {
             self.advance();
             if self.at(T::If) {
-                self.if_expr();
+                // `else if` is one more level of tree, so it counts as one:
+                // recursing straight back in walked past the bound, and a
+                // long chain of them overflowed a stack the CLI happens to
+                // make large and a library caller does not.
+                self.nested(Self::if_expr);
             } else {
                 self.block();
             }
