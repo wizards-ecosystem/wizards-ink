@@ -661,7 +661,8 @@ impl<'s> Lexer<'s> {
         while !matches!(self.peek(), None | Some('}' | '\n' | '\r' | '"')) {
             self.bump();
         }
-        if self.peek() != Some('}') {
+        let closed = self.peek() == Some('}');
+        if !closed {
             self.error_span(
                 "unterminated-format-spec",
                 Span::new(start, self.pos),
@@ -669,6 +670,16 @@ impl<'s> Lexer<'s> {
             );
         }
         self.emit(TokenKind::FormatSpec, start);
+        // A spec that ran to the end of its line or to the closing quote ends
+        // the hole with it. Leaving the hole open handed that quote to
+        // `normal_token`, which opened a *second* string with it and swallowed
+        // the rest of the file: one missing `}` drew ten diagnostics, nine of
+        // them about the wreckage. The close is zero-width, so the token
+        // stream still reconstructs the source byte for byte.
+        if !closed {
+            self.stack.pop();
+            self.emit_at(TokenKind::HoleClose, self.pos);
+        }
     }
 }
 
@@ -946,5 +957,35 @@ mod tests {
         let lexed = lex("let a = 1\n/* never\n");
         assert_eq!(lexed.diagnostics.len(), 1);
         assert!(lexed.diagnostics[0].message.contains("no `*/`"));
+    }
+
+    /// A format spec that runs to the closing quote ends its hole there.
+    ///
+    /// Leaving the hole open handed that quote to the code lexer, which opened
+    /// a second string with it and swallowed the rest of the file: one missing
+    /// `}` drew ten diagnostics, nine about the wreckage.
+    #[test]
+    fn an_unclosed_format_spec_ends_its_hole() {
+        let lexed = lex("let s = \"{n:.2\"\nlet t = 1\n");
+        let codes: Vec<&str> = lexed.diagnostics.iter().map(|d| d.code).collect();
+        assert_eq!(codes, vec!["unterminated-format-spec"]);
+        // The string closed where its quote is, so the next line is code.
+        assert_eq!(lexed.tokens.iter().filter(|t| t.kind == Let).count(), 2);
+        assert_eq!(
+            lexed
+                .tokens
+                .iter()
+                .filter(|t| t.kind == StringClose)
+                .count(),
+            1
+        );
+        // And the stream still rebuilds the source: the inserted close is
+        // zero-width.
+        let rebuilt: String = lexed
+            .tokens
+            .iter()
+            .map(|t| &"let s = \"{n:.2\"\nlet t = 1\n"[t.span.start as usize..t.span.end as usize])
+            .collect();
+        assert_eq!(rebuilt, "let s = \"{n:.2\"\nlet t = 1\n");
     }
 }
