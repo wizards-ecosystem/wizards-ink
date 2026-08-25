@@ -31,3 +31,15 @@ ADR citing new evidence.
 | [0023](0023-theory-first.md) | Theory-first stance: capture-set effect core; mechanized theory track; mode-framed memory |
 | [0024](0024-derived-traits.md) | Traits derived structurally (`Show`/`Eq`/`Ord`/`Hash`); bounds are the only trait syntax |
 | [0025](0025-resource-cleanup.md) | What "must be consumed" means at a non-local exit |
+| [0026](0026-interop-components.md) | The foreign boundary is a capability boundary (Wasm components) |
+| [0027](0027-serialization.md) | `Json` is the fifth derived trait, structural, with `as "key"` |
+| [0028](0028-stdlib-scope.md) | A large standard library over a small trusted core |
+| [0029](0029-marked-core.md) | Wizzy Core is a marked calculus — every program text has a meaning |
+| [0030](0030-deterministic-simulation.md) | A capability ships with its simulator |
+| [0031](0031-liveness.md) | Channel endpoints are resources; deadlock and leak freedom |
+| [0032](0032-shared-acyclic.md) | `Shared<T>` acyclic by type; no cycle collector; `fip` inferred |
+| [0033](0033-information-flow.md) | Capture sets are flow labels; declassification is a capability |
+| [0034](0034-effect-versioning.md) | A widened capture set is a major version; diff certificates |
+| [0035](0035-query-fn.md) | `query fn` — memoization the compiler guarantees |
+| [0036](0036-verification-dial.md) | The verification dial is solver-free by default |
+| [0037](0037-surface-forks.md) | Channel effects, first-parameter overloading, tag payloads, effect rows |
