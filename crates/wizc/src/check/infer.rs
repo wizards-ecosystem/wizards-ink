@@ -4202,39 +4202,43 @@ impl<'a> Checker<'a> {
             return;
         }
         let shown = display(ty, self.world);
-        if spec.precision.is_some() && !is_float {
-            self.error(
-                "bad-format-for-type",
-                span,
-                format!("`.N` fixes decimal digits on Float — this is {shown}"),
-            );
-        }
-        match spec.kind {
+        // One diagnostic, not one per rule the spec breaks: `{n:.1%}` on an Int
+        // breaks two and is one mistake.
+        let wrong = match spec.kind {
             Some(ast::FmtKind::HexLower | ast::FmtKind::HexUpper | ast::FmtKind::Binary)
                 if !is_int =>
             {
-                self.error(
-                    "bad-format-for-type",
-                    span,
-                    format!("hex and binary formats need Int — this is {shown}"),
-                );
+                format!("hex and binary formats need Int — this is {shown}")
             }
             Some(ast::FmtKind::Scientific | ast::FmtKind::Percent) if !is_float => {
-                self.error(
-                    "bad-format-for-type",
-                    span,
-                    format!("`e` and `%` formats need Float — this is {shown}"),
-                );
+                format!("`e` and `%` formats need Float — this is {shown}")
             }
-            _ => {}
-        }
-        if (spec.comma || spec.plus || spec.zero) && !is_num {
-            self.error(
-                "bad-format-for-type",
-                span,
-                format!("`,`, `+`, and zero-padding are numeric — this is {shown}"),
-            );
-        }
+            // `,` groups decimal digits into thousands, and neither base 16,
+            // base 2 nor an exponent has thousands to group. It used to be
+            // applied anyway: `{1234567:,x}` was `12d,687`, digits cut into
+            // threes that mean nothing, and `{1.5e9:,e}` dropped it in silence.
+            Some(kind)
+                if spec.comma
+                    && matches!(
+                        kind,
+                        ast::FmtKind::HexLower
+                            | ast::FmtKind::HexUpper
+                            | ast::FmtKind::Binary
+                            | ast::FmtKind::Scientific
+                    ) =>
+            {
+                "`,` groups thousands, which base 16, base 2 and an exponent do not have"
+                    .to_string()
+            }
+            _ if spec.precision.is_some() && !is_float => {
+                format!("`.N` fixes decimal digits on Float — this is {shown}")
+            }
+            _ if (spec.comma || spec.plus || spec.zero) && !is_num => {
+                format!("`,`, `+`, and zero-padding are numeric — this is {shown}")
+            }
+            _ => return,
+        };
+        self.error("bad-format-for-type", span, wrong);
     }
 }
 

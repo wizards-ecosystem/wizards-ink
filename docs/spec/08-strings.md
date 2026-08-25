@@ -57,6 +57,20 @@ Anything else is a compile error. Type letters are terminal, so the grammar is
 prefix-extensible. All formatting compiles to direct append calls — no intermediate
 template object, no runtime spec parsing.
 
+Two rules the grammar alone does not give, both `bad-format-for-type`:
+
+- **`,` needs thousands to group**, so it does not combine with `x`, `X`, `b` or `e`.
+  Base 16 and base 2 have no thousands and an exponent has one digit before the point;
+  applied anyway, `{1234567:,x}` reads `12d,687`, which is digits cut into threes that
+  mean nothing.
+- **A spec that is wrong for its type draws one diagnostic**, not one per rule it breaks.
+  `{n:.1%}` on an `Int` is one mistake.
+
+`x`, `X` and `b` on a negative `Int` are **sign-magnitude**: `{-255:x}` is `-ff`, not the
+two's-complement `ffffffffffffff01`. `Int` is one 64-bit type here rather than a family of
+widths, so a two's-complement rendering would be a fact about the representation rather
+than about the number, and the width it implies is not one the author wrote down.
+
 ## Tagged strings (v0.2+ design, specified here for direction)
 
 A bare identifier immediately before a string literal makes it a **tagged string**. The

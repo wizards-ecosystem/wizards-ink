@@ -1047,3 +1047,42 @@ fn reaching_for_a_null_is_told_about_option() {
         );
     }
 }
+
+/// The format-spec matrix, which had no test of its own until it was found to
+/// be holding two defects: `{n:,x}` grouped hex digits into threes, and one
+/// wrong spec drew one diagnostic per rule it broke.
+#[test]
+fn a_format_spec_must_suit_its_type() {
+    for (spec, why) in [
+        ("{n:,x}", "`,` on hex"),
+        ("{n:,X}", "`,` on upper hex"),
+        ("{n:,b}", "`,` on binary"),
+        ("{f:,e}", "`,` on an exponent"),
+        ("{n:.1}", "precision on an Int"),
+        ("{n:e}", "an exponent on an Int"),
+        ("{n:%}", "a percentage of an Int"),
+        ("{f:x}", "hex of a Float"),
+        ("{s:,}", "a separator on a String"),
+        ("{s:+}", "a sign on a String"),
+        ("{s:08}", "zero-padding a String"),
+        ("{b:x}", "hex of a Bool"),
+    ] {
+        let source = format!(
+            "fn f(n: Int, f: Float, s: String, b: Bool) -> String {{\n    \"{spec}\"\n}}\n"
+        );
+        let codes = check_codes(&source);
+        assert_eq!(codes, vec!["bad-format-for-type"], "{why}: {spec}");
+    }
+
+    // And every combination that does suit its type stays clean.
+    for spec in [
+        "{n:,}", "{n:+}", "{n:08}", "{n:x}", "{n:X}", "{n:b}", "{n:>10}", "{n:^10}", "{n:+,}",
+        "{f:.2}", "{f:,.2}", "{f:e}", "{f:.1%}", "{f:08.2}", "{f:+.2}", "{s:<5}", "{s:>5}",
+        "{s:^5}", "{b:>6}",
+    ] {
+        let source = format!(
+            "fn f(n: Int, f: Float, s: String, b: Bool) -> String {{\n    \"{spec}\"\n}}\n"
+        );
+        assert_clean(&source);
+    }
+}

@@ -378,3 +378,32 @@ fn inout_writes_back_on_every_way_out() {
     );
     assert_eq!(out, "1 Err(\"no\") 2 7 3\n");
 }
+
+/// What every format spec actually renders, on both backends.
+///
+/// [spec/08](../../../docs/spec/08-strings.md) gives the grammar and a table of
+/// meanings; this is the table run rather than read. Negative hex is here
+/// because it is the one the spec had to choose: sign-magnitude, since `Int` is
+/// one 64-bit type and a two's-complement rendering states a width nobody wrote.
+#[test]
+fn every_format_spec_renders_what_the_table_says() {
+    let out = run_ok(
+        "fn main() uses io {\n\
+         \x20   let n = 1234567\n\
+         \x20   let f = 3.14159\n\
+         \x20   let s = \"hi\"\n\
+         \x20   print(\"{n:,}|{n:+}|{n:08}|{n:x}|{n:X}|{n:b}|{n:+,}|{n:>10}|{n:^11}\")\n\
+         \x20   print(\"{-42:,}|{-42:08}|{-42:+}|{-255:x}|{-255:b}|{0:x}\")\n\
+         \x20   print(\"{f:.2}|{f:.0}|{f:8.2}|{f:<8.2}|{f:^8.2}|{f:+.2}|{f:e}|{f:.1%}|{f:08.2}\")\n\
+         \x20   print(\"{s:<5}|{s:>5}|{s:^5}|{s:2}|{true:>6}\")\n\
+         \x20   print(\"{1234567.5:,}|{1234567.5:,.2}\")\n}\n",
+    );
+    assert_eq!(
+        out,
+        "1,234,567|+1234567|01234567|12d687|12D687|100101101011010000111|+1,234,567|   1234567|  1234567  \n\
+         -42|-0000042|-42|-ff|-11111111|0\n\
+         3.14|3|    3.14|3.14    |  3.14  |+3.14|3.14159e0|314.2%|00003.14\n\
+         hi   |   hi| hi  |hi|  true\n\
+         1,234,567.5|1,234,567.50\n"
+    );
+}
