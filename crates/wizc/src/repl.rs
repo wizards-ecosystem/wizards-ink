@@ -7,6 +7,13 @@
 //! `let`, a function is an ordinary `fn`, an error is the diagnostic you would
 //! have got from a file, and nothing that already ran runs twice
 //! ([docs/design/tooling.md]).
+//!
+//! The session has exactly one rule of its own: a name written again **takes
+//! over**, and what held it is renamed rather than lost. Wizzy has no
+//! shadowing, which is right in a file and wrong at a prompt, where every
+//! session is an experiment. Renaming rather than deleting is what keeps
+//! `:source` a file that does what the session did — the statements that ran
+//! against the old value still run against it.
 
 use std::io::Write;
 
@@ -46,13 +53,18 @@ pub struct Rejection {
     /// The leading diagnostic's code, when a diagnostic produced this.
     pub code: Option<&'static str>,
     pub text: String,
+    /// The name the entry could not have, when the session already holds it.
+    /// Read from the diagnostic's span rather than out of the prose that
+    /// renders it — which name is taken is a fact, and facts travel as facts.
+    taken: Option<String>,
 }
 
 impl Rejection {
-    fn new(code: &'static str, text: String) -> Rejection {
+    fn new(code: &'static str, text: String, taken: Option<String>) -> Rejection {
         Rejection {
             code: Some(code),
             text,
+            taken,
         }
     }
 
@@ -61,6 +73,7 @@ impl Rejection {
         Rejection {
             code: None,
             text: text.into(),
+            taken: None,
         }
     }
 }
@@ -124,16 +137,71 @@ impl Repl {
     }
 
     fn add_item(&mut self, entry: &str) -> Answer {
+        let kept = self.items.len();
         self.items.push(entry.to_string());
-        match self.compile() {
-            Ok(built) => {
-                self.clause = built.clause;
-                Answer::Quiet
+        let built = match self.compile() {
+            Ok(built) => built,
+            Err(report) => match self.take_over(&report, kept, self.statements.len()) {
+                Some(built) => built,
+                None => {
+                    self.items.truncate(kept);
+                    return Answer::Rejected(report);
+                }
+            },
+        };
+        self.clause = built.clause;
+        Answer::Quiet
+    }
+
+    /// Lets a new entry take a name the session already holds, by renaming
+    /// what held it everywhere it was written before this entry.
+    ///
+    /// A name already in use is a mistake in a file and an experiment at a
+    /// prompt, where a session is a thing being rewritten. The old value is
+    /// still there under its new name — the statements that used it ran
+    /// against it, and rewriting their history to say otherwise would make
+    /// `:source` a file that does something else.
+    ///
+    /// `None` when the entry was refused for any other reason, or when the
+    /// rename does not make the session compile: then the original refusal
+    /// stands, which is the honest answer rather than a second one about a
+    /// name nobody wrote.
+    fn take_over(&mut self, report: &Rejection, items: usize, statements: usize) -> Option<Built> {
+        let taken = report.taken.as_deref()?;
+        let fresh = self.fresh_name(taken);
+        let mut renamed_items = self.items.clone();
+        let mut renamed_statements = self.statements.clone();
+        for text in renamed_items[..items]
+            .iter_mut()
+            .chain(renamed_statements[..statements].iter_mut())
+        {
+            *text = rename(text, taken, &fresh);
+        }
+        let built = self
+            .compile_with(&renamed_items, &renamed_statements)
+            .ok()?;
+        self.items = renamed_items;
+        self.statements = renamed_statements;
+        Some(built)
+    }
+
+    /// A name like `x_1` that the session does not already use anywhere.
+    fn fresh_name(&self, name: &str) -> String {
+        let source = self.render_with(&self.items, &self.statements, "");
+        let lexed = crate::syntax::lexer::lex(&source);
+        let used: Vec<&str> = lexed
+            .tokens
+            .iter()
+            .filter(|t| t.kind == crate::syntax::token::TokenKind::Ident)
+            .map(|t| t.span.text(&source))
+            .collect();
+        let mut n = 1;
+        loop {
+            let candidate = format!("{name}_{n}");
+            if !used.contains(&candidate.as_str()) {
+                return candidate;
             }
-            Err(report) => {
-                self.items.pop();
-                Answer::Rejected(report)
-            }
+            n += 1;
         }
     }
 
@@ -142,10 +210,13 @@ impl Repl {
         self.statements.extend(entries.iter().cloned());
         let built = match self.compile() {
             Ok(built) => built,
-            Err(report) => {
-                self.statements.truncate(before);
-                return Answer::Rejected(report);
-            }
+            Err(report) => match self.take_over(&report, self.items.len(), before) {
+                Some(built) => built,
+                None => {
+                    self.statements.truncate(before);
+                    return Answer::Rejected(report);
+                }
+            },
         };
         let Built {
             modules,
@@ -237,12 +308,12 @@ impl Repl {
     }
 
     fn render(&self, statements: &[String]) -> String {
-        self.render_with(statements, &self.clause)
+        self.render_with(&self.items, statements, &self.clause)
     }
 
-    fn render_with(&self, statements: &[String], clause: &str) -> String {
+    fn render_with(&self, items: &[String], statements: &[String], clause: &str) -> String {
         let mut text = String::new();
-        for item in &self.items {
+        for item in items {
             text.push_str(item);
             text.push_str("\n\n");
         }
@@ -262,11 +333,11 @@ impl Repl {
     }
 
     fn compile(&self) -> Result<Built, Rejection> {
-        self.compile_with(&self.statements)
+        self.compile_with(&self.items, &self.statements)
     }
 
-    fn compile_with(&self, statements: &[String]) -> Result<Built, Rejection> {
-        let source = self.render_with(statements, "");
+    fn compile_with(&self, items: &[String], statements: &[String]) -> Result<Built, Rejection> {
+        let source = self.render_with(items, statements, "");
         let modules =
             project::with_prelude(vec![project::analyze_source("repl", "repl.wzi", source)]);
         let syntax = modules[0].syntax_diagnostics();
@@ -274,6 +345,7 @@ impl Repl {
             return Err(Rejection::new(
                 first.code,
                 crate::diagnostics::render(first, "repl", &modules[0].source),
+                None,
             ));
         }
         // Before anything about types: a `return` in the session's `main`
@@ -301,7 +373,9 @@ impl Repl {
                 .iter()
                 .map(|d| crate::diagnostics::render(d, "repl", &modules[0].source))
                 .collect();
-            return Err(Rejection::new(lead.code, text.join("\n\n")));
+            let taken = matches!(lead.code, "duplicate-binding" | "duplicate-name")
+                .then(|| lead.span.text(&modules[0].source).to_string());
+            return Err(Rejection::new(lead.code, text.join("\n\n"), taken));
         }
         let units: Vec<ModuleUnit> = modules
             .iter()
@@ -369,6 +443,30 @@ fn is_main_effect(code: &str) -> bool {
         code,
         "missing-effect" | "dead-effect" | "uncanonical-effects"
     )
+}
+
+/// Rewrites every occurrence of `from` in one entry.
+///
+/// Over tokens, not over text: a comment or a string that happens to hold the
+/// word is prose, and an interpolation hole is code, so `"{x}"` is renamed and
+/// `"x"` is not. Renaming every identifier of a given spelling at once renames
+/// a coarser set than resolution would — a parameter elsewhere with the same
+/// name goes with it — which is still the same program, because it renames
+/// that name's every occurrence too. `fresh_name` is what makes it safe.
+fn rename(entry: &str, from: &str, to: &str) -> String {
+    use crate::syntax::token::TokenKind as T;
+    let mut out = String::new();
+    let mut at = 0usize;
+    for token in &crate::syntax::lexer::lex(entry).tokens {
+        if token.kind != T::Ident || token.span.text(entry) != from {
+            continue;
+        }
+        out.push_str(&entry[at..token.span.start as usize]);
+        out.push_str(to);
+        at = token.span.end as usize;
+    }
+    out.push_str(&entry[at..]);
+    out
 }
 
 /// Whether an entry is still open — a brace, paren or bracket it has not
@@ -445,7 +543,7 @@ pub fn run(input: &mut dyn std::io::BufRead, out: &mut dyn Write) -> std::io::Re
             ":help" => {
                 writeln!(
                     out,
-                    ":source  the session as one file\n:quit    leave\n\nAnything else is Wizzy: a declaration is remembered, a statement runs, an\nexpression runs and prints."
+                    ":source  the session as one file\n:quit    leave\n\nAnything else is Wizzy: a declaration is remembered, a statement runs, an\nexpression runs and prints. A name written again takes over, and what held\nit keeps its value under a new one."
                 )?;
                 continue;
             }
@@ -662,5 +760,77 @@ mod tests {
         // A closure has no `Show`, so there is nothing to print — but the
         // binding is worth keeping.
         assert_eq!(printed(&mut repl, "f(41) + 1"), "42\n");
+    }
+
+    #[test]
+    fn a_name_written_again_takes_over() {
+        let mut repl = Repl::new();
+        printed(&mut repl, "let x = 1");
+        assert_eq!(printed(&mut repl, "x"), "1\n");
+        printed(&mut repl, "let x = 2");
+        assert_eq!(printed(&mut repl, "x"), "2\n");
+        // Including at a different type, which is what a prompt is for.
+        printed(&mut repl, "let x = \"third\"");
+        assert_eq!(printed(&mut repl, "x"), "third\n");
+    }
+
+    #[test]
+    fn a_declaration_written_again_takes_over_too() {
+        let mut repl = Repl::new();
+        printed(&mut repl, "fn f() -> Int {\n    1\n}");
+        assert_eq!(printed(&mut repl, "f()"), "1\n");
+        printed(&mut repl, "fn f() -> Int {\n    2\n}");
+        assert_eq!(printed(&mut repl, "f()"), "2\n");
+
+        printed(&mut repl, "struct P {\n    a: Int\n}");
+        printed(&mut repl, "let p = P(a: 1)");
+        printed(&mut repl, "struct P {\n    a: String\n}");
+        printed(&mut repl, "let p = P(a: \"hi\")");
+        assert_eq!(printed(&mut repl, "p.a"), "hi\n");
+    }
+
+    /// What held the name keeps its value, so the statements that ran against
+    /// it still do — which is what makes `:source` a file that does what the
+    /// session did.
+    #[test]
+    fn what_held_the_name_keeps_its_value() {
+        let mut repl = Repl::new();
+        printed(&mut repl, "let x = 1");
+        assert_eq!(printed(&mut repl, "print(\"first {x}\")"), "first 1\n");
+        printed(&mut repl, "let x = 2");
+        assert_eq!(printed(&mut repl, "x"), "2\n");
+
+        let source = repl.source();
+        assert!(source.contains("let x_1 = 1"), "{source}");
+        assert!(source.contains("print(\"first {x_1}\")"), "{source}");
+        assert!(source.contains("let x = 2"), "{source}");
+        let modules = crate::project::with_prelude(vec![crate::project::analyze_source(
+            "s", "s.wzi", source,
+        )]);
+        let checked = crate::project::check_modules(&modules, 0);
+        assert!(!checked.has_errors());
+    }
+
+    /// Over tokens, not over text: the word inside a string is prose, and the
+    /// one inside an interpolation hole is a name.
+    #[test]
+    fn taking_a_name_over_does_not_reach_into_a_string() {
+        let mut repl = Repl::new();
+        printed(&mut repl, "let x = 1");
+        printed(&mut repl, "print(\"the letter x is {x}\")");
+        printed(&mut repl, "let x = 2");
+        let source = repl.source();
+        assert!(source.contains("\"the letter x is {x_1}\""), "{source}");
+    }
+
+    /// A rename that does not make the session compile is not an answer: the
+    /// refusal the entry actually earned stands.
+    #[test]
+    fn an_entry_that_is_wrong_for_another_reason_is_still_refused() {
+        let mut repl = Repl::new();
+        printed(&mut repl, "let x = 1");
+        let report = rejected(&mut repl, "let x = nowhere()");
+        assert!(report.contains("unknown-name"), "{report}");
+        assert_eq!(printed(&mut repl, "x"), "1\n");
     }
 }

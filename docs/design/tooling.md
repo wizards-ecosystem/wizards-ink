@@ -27,7 +27,7 @@ Bikeshedding is spent once, here, never again.
 | `wzi lsp` | The Language Server Protocol, over the same queries. **Shipped.** |
 | `wzi mcp` | The Model Context Protocol, over the same queries. **Shipped.** |
 | `wzi doc` | Render the `///` docs of a program's `pub` items to one self-contained HTML page — `--private` for the rest too, `--json` for the same items as data. **Shipped.** |
-| `wzi repl` | Interactive session on the VM. **Shipped.** |
+| `wzi repl` | Interactive session on the VM. **Shipped.** A name written again takes the name over, and what held it keeps its value under a fresh one — the session's one rule of its own, and the reason `:source` stays a file that does what the session did. |
 | `wzi merge` | The semantic merge driver for `uses` clauses (rule 4 below). **Shipped.** |
 
 ## v0.3 commands
