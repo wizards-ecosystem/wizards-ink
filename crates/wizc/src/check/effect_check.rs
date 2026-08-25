@@ -194,6 +194,19 @@ pub fn check(
 /// `wzi fmt` and `wzi fix` agree without `wzi fmt` knowing the effect forest.
 fn verify_clauses(world: &World, analysis: &EffectAnalysis, tables: &mut [ModuleTables]) {
     let carriable = world.carriable_effects();
+    // A function value that may not carry effects has had its effects *erased*
+    // to make its type fit, so what the analysis knows is an under-estimate —
+    // and an under-estimate can only ever make a clause look too generous.
+    //
+    // Which is exactly what happened: `main` calling a closure that prints was
+    // told it claims `io` and never uses it, and offered a fix that deletes a
+    // correct clause. `missing-effect` stays, because an effect the analysis
+    // *did* find is real; `dead-effect` cannot be trusted at all.
+    let effects_erased = tables.iter().any(|t| {
+        t.diagnostics
+            .iter()
+            .any(|d| d.code == "escaping-effectful-fn")
+    });
     for index in 0..world.fns.len() {
         let info = &world.fns[index];
         // A clause is a proof about a body. A body with a `???` in it is not
@@ -308,7 +321,7 @@ fn verify_clauses(world: &World, analysis: &EffectAnalysis, tables: &mut [Module
         //
         // The headroom stays visible: `wzi effects` shows declared beside
         // inferred, which is where a reader looks for it.
-        if code == "dead-effect" && info.is_pub {
+        if code == "dead-effect" && (info.is_pub || effects_erased) {
             continue;
         }
         // A clause naming an effect nothing can perform is not something to

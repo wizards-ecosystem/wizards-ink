@@ -48,6 +48,88 @@ and a hand-written one are byte-identical.
 See docs/spec/05-functions.md and docs/design/effects.md.",
     ),
     (
+        "arity",
+        "\
+A call has more arguments than the function has parameters, or fewer.
+
+The count in the message includes the receiver: `xs.sort(f)` supplies two arguments,
+because `a.f(b)` *is* `f(a, b)` — there is no separate method concept
+([spec/05](../../../docs/spec/05-functions.md)).
+
+That is also the usual cause of this error. Wizzy's `sort` takes a list and nothing else:
+
+    xs.sort(fn(a, b) { a.score > b.score })    // arity: takes 1, given 2
+
+There is no comparator parameter and no `sort_by`. To order by something other than the
+natural order, sort a list of keys and read the values back out:
+
+    var keyed: List<(Int, String, Player)> = []
+    for p in players {
+        keyed.push((-p.score, p.name, p))
+    }
+    keyed.sort()
+
+Tuples compare left to right, so that is \"score descending, then name ascending\" —
+descending is a negated key, which works for numbers and not for strings.
+
+A missing argument is reported as `missing-arg` instead, naming the parameter.
+
+See docs/spec/05-functions.md.",
+    ),
+    (
+        "exclusivity",
+        "\
+Two parts of one call reach the same storage, and one of them is mutating it.
+
+`f(&x)` *moves* `x` out of its place for the duration of the call and writes the result
+back when it returns ([ADR-0003](../../../docs/decisions/0003-value-semantics-inout.md)) — so
+while the call runs there is nothing there to read. The rule that keeps that invisible is
+that nothing else in the same call may touch it:
+
+    take(&xs, xs.len())          // exclusivity: xs is read here too
+
+Bind the read first, so it happens before the call rather than during it:
+
+    let n = xs.len()
+    take(&xs, n)
+
+The same rule stops two `inout` arguments overlapping. Disjoint paths are fine, because
+they are different storage:
+
+    both(&p.a, &p.b)             // fine
+    both(&xs, &xs)               // exclusivity
+
+It applies to *every* part of the call, including places that do not look like arguments:
+a match guard, an `assert` message, and the body of a closure passed alongside.
+
+See docs/spec/02-bindings-and-mutation.md.",
+    ),
+    (
+        "numeric-op",
+        "\
+Arithmetic was applied to something that is not a number.
+
+`+ - * / %` are built in and purely numeric, on `Int` and `Float`
+([ADR-0021](../../../docs/decisions/0021-calls-and-constants.md)). No user-written function
+ever hides behind an operator symbol, and `Int` and `Float` never mix implicitly — write
+`Float(n)` to convert.
+
+There is no string `+`. Build strings by interpolation:
+
+    \"{first} {second}\"
+
+A common surprise is arithmetic on a `Result`. `try` takes **one** operand expression and
+that whole expression has to be the `Result`, so it does not distribute over two fallible
+calls:
+
+    Ok(try l.eval() + r.eval())    // numeric-op: r.eval() is still a Result
+
+    let a = try l.eval()
+    Ok(a + try r.eval())           // one `try` per fallible call
+
+See docs/spec/04-expressions-and-control-flow.md and docs/spec/07-errors.md.",
+    ),
+    (
         "unperformable-effect",
         "\
 A clause names an effect nothing can perform yet.

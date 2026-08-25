@@ -676,6 +676,13 @@ impl Session {
         for (name, def) in &self.checked.world.prelude_values {
             out.push(self.value_symbol(name, def));
         }
+        // The prelude keeps its builtins and its Wizzy-written functions on
+        // separate shelves, and this read one of them: `map` and `filter` are
+        // written in Wizzy, so nothing that asks what is in scope could see
+        // them — including completion, which is how an agent finds its way.
+        for (name, set) in &self.checked.world.prelude_fns {
+            out.push(self.value_symbol(name, &ValueDef::Fns(set.clone())));
+        }
         // A type is nameable too: its constructor is how a struct is made, and
         // completion that cannot offer one is missing the common case.
         for (name, def) in &info.types {

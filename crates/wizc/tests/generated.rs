@@ -205,6 +205,18 @@ fn judge(source: &str) -> Verdict {
         Err(payload) => return Verdict::Crashed(panic_message(payload.as_ref())),
     };
 
+    // Green threads are the VM's alone, and the tree-walker says so rather
+    // than pretending: a program it refuses on those grounds is not a
+    // divergence, and treating it as one would have the harness cry wolf on
+    // every concurrent program forever.
+    let refused = |result: &Result<(), String>| matches!(result, Err(message) if message.contains(interp::VM_ONLY));
+    if refused(&tw_result) {
+        return match vm_result {
+            Ok(()) => Verdict::Passes,
+            Err(panic) => Verdict::Panicked(panic),
+        };
+    }
+
     // The differential gate, on a population nobody curated. A program that
     // runs on one backend and not the other is the clearest kind of finding
     // there is: the two are supposed to be the same language.

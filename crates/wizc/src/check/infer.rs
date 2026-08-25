@@ -274,7 +274,7 @@ impl<'a> Checker<'a> {
         // type unknown, so "this type is unknown" is its diagnostic and not a
         // second one. A hole never cascades — that is what makes it usable on
         // a program still being written.
-        if code == "cannot-infer" && self.hole_inside(span) {
+        if code == "cannot-infer" && (self.hole_inside(span) || self.already_failed(span)) {
             return;
         }
         self.tables
@@ -1642,8 +1642,31 @@ impl<'a> Checker<'a> {
                     }
                     let idx = i + offset;
                     if idx >= params.len() {
-                        self.error("arity", arg_span, "too many arguments");
-                        self.infer_arg(arg.value, None);
+                        // How many it takes, because "too many" leaves the
+                        // reader counting — and the count is the whole of what
+                        // they need to see the mistake.
+                        let takes = params.len();
+                        self.error(
+                            "arity",
+                            arg_span,
+                            format!(
+                                "this takes {takes} argument{}, and there {} {}",
+                                if takes == 1 { "" } else { "s" },
+                                if args.len() + offset == 1 {
+                                    "is"
+                                } else {
+                                    "are"
+                                },
+                                args.len() + offset
+                            ),
+                        );
+                        let extra = self.infer_arg(arg.value, None);
+                        // No parameter checked this argument, because there is
+                        // no parameter — so nothing will ever settle its type,
+                        // and every unsettled part would be reported again as a
+                        // type nobody can infer. A closure argument costs four
+                        // such reports. One mistake, one diagnostic.
+                        self.u.mark(&extra);
                         continue;
                     }
                     idx
@@ -2545,13 +2568,18 @@ impl<'a> Checker<'a> {
                     }
                     other => {
                         let shown = display(&self.u.resolve(&other), self.world);
+                        // The mixing clause is only about mixing. On a `Result`
+                        // it sent a reader looking for a numeric conversion,
+                        // which is not the problem they have.
+                        let aside = if matches!(other, Ty::Int | Ty::Float) {
+                            " — Int and Float never mix implicitly"
+                        } else {
+                            ""
+                        };
                         self.error(
                             "numeric-op",
                             span,
-                            format!(
-                                "arithmetic works on Int or Float, not {shown} — \
-                                 Int and Float never mix implicitly"
-                            ),
+                            format!("arithmetic works on Int or Float, not {shown}{aside}"),
                         );
                         Ty::Error
                     }
@@ -3775,10 +3803,16 @@ impl<'a> Checker<'a> {
     /// and the alternative, pinning the unknown to `Error` when it is made,
     /// silences later mistakes about the same variable instead.
     fn already_failed(&self, span: Span) -> bool {
+        // Either way round: an error reported *inside* this span already
+        // explains it, and an error whose span *contains* it was reported about
+        // the very expression this type came from. `f(a, b)` with one parameter
+        // too many is one mistake, and the closure argument nobody checked
+        // supplied four more reports about types nothing was ever going to
+        // settle.
         let reported = self.tables.diagnostics.iter().any(|d| {
             d.severity == crate::diagnostics::Severity::Error
-                && span.start <= d.span.start
-                && d.span.end <= span.end
+                && ((span.start <= d.span.start && d.span.end <= span.end)
+                    || (d.span.start <= span.start && span.end <= d.span.end))
         });
         // A mark counts too. The parser and the lowerer report where they put
         // one, and their diagnostics are not in this table, so an expression
@@ -3853,7 +3887,6 @@ impl<'a> Checker<'a> {
                 && !reported
                     .iter()
                     .any(|r| span.start <= r.start && r.end <= span.end)
-                && !self.already_failed(span)
             {
                 reported.push(span);
                 self.error(

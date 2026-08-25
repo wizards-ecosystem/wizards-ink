@@ -6,7 +6,7 @@
 my-project/
 ├── wzi.toml
 ├── src/
-│   ├── main.wzi           // entry module: has fn main()
+│   ├── main.wzi           // entry module: has fn main() uses io
 │   └── geometry.wzi       // project module `geometry`
 └── tests/
     └── geometry_test.wzi  // extra test modules (also runnable: any file's test blocks)

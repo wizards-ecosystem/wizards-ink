@@ -29,6 +29,22 @@ fn load_config(path: String) -> Result<Config, ConfigError> {
   `let n = try parse(read_line()) + parse(peek())`, both fallible calls are marked by
   the single `try` — so "try try try" within one line never occurs, and try-density in
   source tracks *statements* that can fail, which is the signal worth reading.
+
+  > **Not implemented.** The compiler takes `try` as an operator on one `Result`: the
+  > operand as a whole must be one, so the line above is rejected — and confusingly, as
+  > arithmetic on a `Result`. Today each fallible call needs its own `try`, and one
+  > `try` nested inside a larger expression is fine:
+  >
+  > ```wzi
+  > let a = try parse(read_line())
+  > let n = a + try parse(peek())
+  > ```
+  >
+  > Distributing over every fallible subexpression is a real change — it makes `try` a
+  > scope rather than an operator, and it has to say what happens to a `Result` that was
+  > *meant* as a value. Found by the generated corpus
+  > ([ADR-0041](../decisions/0041-evidence-source.md)); recorded here rather than decided
+  > in passing.
 - The operand must begin on the **same line** as `try` (restricted production — a bare
   `try` at end of line is a parse error, closing the JS-`return` newline hazard).
 - `try expr` where `expr: Result<T, E>` has type `T`.

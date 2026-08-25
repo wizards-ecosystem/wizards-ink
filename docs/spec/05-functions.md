@@ -221,6 +221,8 @@ the capability runtime in v0.3.
 
 ## Entry point
 
-`fn main()` (unit return, no parameters in v0.1). Command-line arguments come from
-`std.env` ([chapter 9](09-modules.md)). In v0.3+, `main` is also where the root capability
+`fn main()` (unit return, no parameters in v0.1) — and it carries an effect clause like
+any other function, so a `main` that prints is `fn main() uses io`
+([chapter 13](13-effects.md)). Command-line arguments come from `std.env`
+([chapter 9](09-modules.md)). In v0.3+, `main` is also where the root capability
 arrives ([design/authority.md](../design/authority.md)).
