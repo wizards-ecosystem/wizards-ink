@@ -1,8 +1,21 @@
 # Phase 3.5 — Syntax and Style, Before the Freeze
 
 - Status: **temporary working agenda — not normative, not a chapter**
-- Opened: 2026-08-24 · Evidence verified against `d66b995`
+- Opened: 2026-08-24 · Evidence verified against `d66b995`, re-verified at `b2ecadd`
 - Deleted when: every entry below is an accepted ADR and the chapters here say so
+
+Every evidence-bearing entry was reproduced again before the phase opened, sixty-five
+commits after the first pass. Five had moved — **N2**, **N5** and half of **E5** were
+answered in the implementation, **D1**'s diagnostic half was taken in `c4ba44f`, and
+**N4**'s quoted chapter text had changed — and each says so where it stands. An entry
+answered in code is not a closed entry here: the exit gate asks for a record, and "the
+compiler already does this" is the argument a record makes, not a substitute for one.
+
+One entry was **wrong**, not stale. **E1** offered as an option a loop form
+[ADR-0019](../decisions/0019-one-loop.md) already decided and the compiler already runs,
+which would have spent a working session deciding something decided. It is restated as the
+question that survives. This is the argument for A2 in a second key: the slate is prose, so
+nothing checks it either.
 
 ## What this is, and why it sits in `spec/`
 
@@ -50,9 +63,11 @@ Not forks. Work, and it gates Part D.
 ### A1. Embedded test programs become migratable
 
 332 Wizzy programs are embedded in the Rust test suite as **escaped** string literals —
-`assert_code("fn f() {\n    let x = 1\n}\n", "immutable")` — and there are **zero** raw
-strings in [crates/wizc/tests/](../../crates/wizc/tests/).
-[check.rs](../../crates/wizc/tests/check.rs) alone holds 67.
+`assert_code("fn f() {\n    let x = 1\n}\n", "immutable")` —
+and [check.rs](../../crates/wizc/tests/check.rs) alone held 67 at `d66b995`. The count has
+only grown since. Not one of them is a raw string: the handful of `r"..."` literals that
+have arrived hold escape sequences and a Windows path, and no Wizzy program is written as
+one.
 
 `wzi fmt` cannot reach any of them. This is the largest manual cost in any syntax change,
 it is invisible in the corpus, and it grows with every feature. Extract to `.wzi` fixtures,
@@ -63,7 +78,7 @@ them.
 
 [README.md](README.md) claims: *"every code sample in them follows every accepted decision
 record — samples are the first place a contradiction shows up."* Nothing in the repository
-parses a markdown fence, across all 68 wzi fences in this folder. The claim is not enforced,
+parses a markdown fence, across all 70 wzi fences in this folder's chapters. The claim is not enforced,
 and Part B is four contradictions it should have caught — one of which
 ([the first corpus run](../../generated/runs/2026-08-24-opus-5.md), finding 11) cost a
 generator real attempts, and two of which it *still* would not catch, because they are prose
@@ -134,13 +149,18 @@ canonical format at 90 columns, no options — and the same argument runs for na
 against: Wizzy has no lint-suppression syntax, so a warning nobody can silence is a warning
 people learn to ignore.
 
-**N2. Unused bindings — *evidence-bearing*.** Neither unused locals nor unused loop
-variables are diagnosed (verified: `let unused = 42` reports nothing), which
+**N2. Unused bindings — *evidence-bearing, half answered in `f8b3354`*.** The finding was
+that neither unused locals nor unused loop variables were diagnosed, which
 [the run](../../generated/runs/2026-08-24-opus-5.md) records as surprising a generator *"given
-how strict `unused-result` is"*. The inconsistency is the finding: discarding a value is an
-error, binding one and ignoring it is silent. Decide both together, and decide whether
-`_name` means "deliberately unused" — the convention only earns its place if there is a
-diagnostic to silence.
+how strict `unused-result` is"* — discarding a value an error, binding one and ignoring it
+silent. Both are `warning[unused-binding]` now, on locals and on loop binders alike, with
+parameters and `resource` bindings exempt for reasons the code states.
+
+What is left is the sharper half. It is a **warning**, where `unused-result` is an error,
+so the inconsistency is narrowed rather than gone; and `_name` still means nothing —
+verified at `b2ecadd`, `let _unused = 42` warns exactly as `let unused = 42` does, so only
+bare `_` silences it. Decide both, together: a convention that reads as "deliberately
+unused" and is not one is worse than no convention.
 
 **N3. Doc comment structure.** [ADR-0007](../decisions/0007-comments-doc-comments.md) settles
 `///`, and [docs.rs](../../crates/wizc/tests/docs.rs) enforces that the first paragraph
@@ -149,19 +169,26 @@ has *sections* (parameters, returns, panics, examples), and whether examples in 
 checked the way A2 will check chapter fences. Expensive at v0.3, not v0.4 — it is the shape
 of every package's rendered docs.
 
-**N4. Block comments.** [01 — Lexical](01-lexical.md): "There are no block comments in v0.1."
-No ADR gives a reason, so this is a deferral wearing a decision's clothes. Either an ADR says
-why line comments are the whole story — defensible: they nest badly and `///` already exists
-— or `/* */` lands before the freeze.
+**N4. Block comments.** [01 — Lexical](01-lexical.md): "There are no block comments." The
+"in v0.1" qualifier is gone and `/* ... */` is a compile error naming itself, so the chapter
+now reads as permanent — and no ADR gives a reason, which is a deferral wearing a decision's
+clothes and now wearing a firmer one. Either an ADR says why line comments are the whole
+story — defensible: they nest badly and `///` already exists — or `/* */` lands before the
+freeze.
 
-**N5. `Float`'s `Show` renders `2.0` as `2` — *evidence-bearing*.** Verified at HEAD:
-`print("{2.0}")` emits `2`, while `0.25` emits `0.25`. Unspecified anywhere.
+**N5. `Float`'s `Show` renders `2.0` as `2` — *evidence-bearing, answered in `209614c`*.**
+`print("{2.0}")` emitted `2` while `0.25` emitted `0.25`, and it was unspecified anywhere.
 [The run](../../generated/runs/2026-08-24-opus-5.md) records that a generator found it in its
 own output and *"could not have predicted it"*. In a language where `Int` and `Float` never
 mix implicitly, printing a `Float` indistinguishably from an `Int` makes output quietly
-wrong. **Options:** `2.0` always renders a decimal point · keep and specify it · a distinct
-debug rendering. This is a `Show` decision, so it is also the rule for every interpolation in
-every program.
+wrong.
+
+Taken: a finite `Float` always carries a point or an exponent, `1e300` stops printing three
+hundred digits, and a format spec still overrides both — `"{2.0:.0}"` is `2`, because that
+is what it asked for. [03 — Types](03-types.md) says so with the cases; three golden files
+and six expectations moved with it. Verified at `b2ecadd`. **What remains is the record**:
+this is a `Show` decision, so it is the rule for every interpolation in every program, and
+it is currently a rule the chapter states and no ADR decided.
 
 **N6. The formatter's canonical style is confirmed frozen.** 90 columns, one style, no
 options, comments and blank lines carried across. Built, idempotent on the corpus, gated.
@@ -210,9 +237,11 @@ whole value is that exactly one token continues.
 **D1. Variant qualification is asymmetric — *evidence-bearing*.** Construction requires
 `Color.Red`; patterns accept bare `Red`. But `Some`, `None`, `Ok` and `Err` construct bare,
 being prelude values — so the rule a learner induces from the prelude is false for their own
-enums, and the error suggests an unrelated name. **Options:** qualify everywhere including the
-prelude · allow bare construction where one enum in scope has that variant · keep and fix the
-diagnostic.
+enums. The diagnostic half was taken in `c4ba44f`: a bare name that is a variant of an enum
+in scope is answered `did you mean `Color.Red`?` rather than the nearest prelude function by
+edit distance. The asymmetry itself stands, verified at `b2ecadd`. **Options:** qualify
+everywhere including the prelude · allow bare construction where one enum in scope has that
+variant · keep, now that the diagnostic teaches the rule.
 
 **D2. Struct patterns and struct construction disagree about labels — *structural*.**
 Construction requires every label: `User(id: 1, name: "Ada")`. The pattern allows bare
@@ -237,8 +266,19 @@ for {
 Five of these appeared in one 230-line tokenizer. The guard-and-break prologue does what a
 condition would, one line lower and one indent deeper. **Standing: weak** — one program, one
 author who already knows the language. Recorded because a self-hosted compiler is *made of*
-lexers. **Options:** keep · a superseding ADR admitting `for cond { }`, which is one loop with
-an optional condition rather than a second construct · keep and let the guard-break stand.
+lexers.
+
+**The entry's own diagnosis was wrong, and correcting it is the finding.** It offered "a
+superseding ADR admitting `for cond { }`" as an option; `for cond { }` is
+[ADR-0019](../decisions/0019-one-loop.md)'s **form 2**, [04](04-expressions-and-control-flow.md)
+teaches it under that number, and it compiles and runs at `b2ecadd` — `for i < cs.len() { }`
+is exactly what those five loops could have said. So nothing here is a syntax fork. What is
+left is a question with a smaller shape: an author who knew the language wrote form 3 with a
+guard five times where form 2 fits, which is evidence about **which form the language leads
+you to**, not about which forms it has. **Options:** keep, and let A3 say whether a second
+model reaches for the guard-break too · a diagnostic or a lint that names form 2 when a
+`for { }` opens with `if <cond> { break }` · nothing, if the second run does not reproduce
+it.
 
 **E2. No `if let` or `while let` — *evidence-bearing, A3-gated*.** [06](06-pattern-matching.md)
 names its own reopening condition: "sugar is added only if the example corpus shows it earning
@@ -262,12 +302,15 @@ fork is whether the brace should be needed in the one position where a statement
 position is unambiguous. Low stakes; listed because a freeze is when small things get spent or
 dropped.
 
-**E5. Ranges are not first-class, and their edge is unspecified — *evidence-bearing*.**
+**E5. Ranges are not first-class — *evidence-bearing; the edge case was specified in
+`fa32f00`*.**
 [04](04-expressions-and-control-flow.md): ranges "appear only in those two positions". A range
-that cannot be bound, passed or returned is a special form, and Wizzy has few. Separately,
-`for i in 1..0` is **unspecified** — it runs zero times (verified), and
+that cannot be bound, passed or returned is a special form, and Wizzy has few — `let r = 1..5`
+is still `error[range-position]` at `b2ecadd`, which is the fork: whether ranges become
+values. The second half is answered: `for i in 1..0` was unspecified, which
 [the run](../../generated/runs/2026-08-24-opus-5.md) records a generator guarding defensively
-rather than find out. Decide the semantics and whether ranges become values.
+rather than find out, and a range whose start is not before its end is now specified as
+empty rather than an error.
 
 **E6. `for` binder destructuring is specified only for `Map` — *evidence-bearing*.** It works
 generally, and [the run](../../generated/runs/2026-08-24-opus-5.md) records two programs
@@ -357,7 +400,7 @@ structured concurrency and effect rows each enter it or do not. Narrower means v
 and Part D costs less; wider means the compiler is a real test of the language, which is half the
 point of self-hosting.
 
-**P2. `std` cannot host a compiler yet — *evidence-bearing*.** There are 62 builtins; `std` is
+**P2. `std` cannot host a compiler yet — *evidence-bearing*.** There are 60 builtins; `std` is
 `fs` (`read_text`, `write_text`, `exists`), `env`, `io.read_line`, `time`, `random`. Three gaps
 are hard blockers rather than inconveniences:
 
