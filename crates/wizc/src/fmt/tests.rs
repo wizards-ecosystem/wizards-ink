@@ -244,3 +244,63 @@ fn a_trailing_comma_between_angle_brackets_is_kept_readable() {
         "fn f() -> Result<Float, String> {\n    Ok(1.0)\n}\n"
     );
 }
+
+/// A comment means what it is next to, so it stays next to it.
+#[test]
+fn a_comment_keeps_what_it_describes() {
+    // It used to be swept up with the `uses` keyword and re-emitted after the
+    // effect row, where the same words describe the effects instead.
+    assert_eq!(
+        idempotent(
+            "fn f(a: Int) -> Int // why this returns Int\n    uses io\n{\n    print(\"{a}\")\n    a\n}\n"
+        ),
+        "fn f(a: Int) -> Int // why this returns Int\n    uses io\n{\n    print(\"{a}\")\n    a\n}\n"
+    );
+}
+
+#[test]
+fn a_comment_on_its_own_line_stays_before_the_uses_clause() {
+    let out = idempotent(
+        "fn f(a: Int) -> Int\n    // the effects below are the point\n    uses io\n{\n    print(\"{a}\")\n    a\n}\n",
+    );
+    assert!(
+        out.contains("// the effects below are the point\n    uses io"),
+        "{out}"
+    );
+}
+
+#[test]
+fn a_comment_inside_an_effect_row_still_moves_after_it() {
+    // The one case that has to move: left where it was, it would comment out
+    // the rest of the clause.
+    let out = idempotent(
+        "fn g(a: Int) -> Int uses io, // an aside\n    fs.read\n{\n    print(\"{a}\")\n    a\n}\n",
+    );
+    assert!(out.contains("uses fs.read, io // an aside"), "{out}");
+}
+
+#[test]
+fn a_comment_between_brackets_is_indented_between_them() {
+    assert_eq!(
+        idempotent("fn g() -> Int {\n    let c = (\n// just a comment\n)\n    1\n}\n"),
+        "fn g() -> Int {\n    let c = (\n        // just a comment\n    )\n    1\n}\n"
+    );
+    assert_eq!(
+        idempotent("fn g() -> List<Int> {\n    [\n// nothing yet\n]\n}\n"),
+        "fn g() -> List<Int> {\n    [\n        // nothing yet\n    ]\n}\n"
+    );
+}
+
+#[test]
+fn empty_brackets_with_nothing_in_them_stay_together() {
+    // The softline that lets a comment sit inside must not split `()` when
+    // there is nothing to sit there.
+    assert_eq!(
+        idempotent("fn f() -> Int {\n    1\n}\n"),
+        "fn f() -> Int {\n    1\n}\n"
+    );
+    let out = idempotent(
+        "fn nothing_to_break() -> Map<String, List<Map<String, List<Result<Map<String, Int>, Int>>>>> {\n    [:]\n}\n",
+    );
+    assert!(out.starts_with("fn nothing_to_break() -> Map<\n"), "{out}");
+}

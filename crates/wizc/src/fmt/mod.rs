@@ -316,10 +316,13 @@ impl<'a> Builder<'a> {
     }
 
     /// Comments sitting just before a closing delimiter, kept inside it.
-    fn closing_comments(&mut self, target: usize) -> DocId {
+    /// The comments between what was last emitted and `target`, or `None`
+    /// when there are none — which is what tells an empty pair of brackets
+    /// holding a comment from one holding nothing at all.
+    fn closing_comments(&mut self, target: usize) -> Option<DocId> {
         let gap = self.gap(target);
         if gap.comments.is_empty() {
-            return self.arena.nil();
+            return None;
         }
         let mut parts = Vec::new();
         for comment in gap.comments {
@@ -332,7 +335,7 @@ impl<'a> Builder<'a> {
             parts.push(brk);
             parts.push(text);
         }
-        self.arena.concat(parts)
+        Some(self.arena.concat(parts))
     }
 
     /// Own-line comments in front of `target`, as sequence pieces.
@@ -650,6 +653,11 @@ impl<'a> Builder<'a> {
         let sig = self.arena.group(sig);
         let head = match uses {
             Some(clause) => {
+                // A comment on the signature's own line is about the
+                // signature. It used to be swept into the clause and re-emitted
+                // after the effect row, where the same words are a remark about
+                // the effects instead.
+                let same_line = self.trailing_comment();
                 let uses_doc = self.uses_clause(clause);
                 // A comment after the clause is part of the header, so that it
                 // lands in the same place whether or not the author's newline
@@ -659,7 +667,7 @@ impl<'a> Builder<'a> {
                 let inner = self.arena.concat(vec![line, uses_doc, trailing]);
                 let inner = self.arena.indent(inner);
                 let tail = self.arena.line();
-                let group = self.arena.concat(vec![sig, inner, tail]);
+                let group = self.arena.concat(vec![sig, same_line, inner, tail]);
                 self.arena.group(group)
             }
             None => {
@@ -690,7 +698,18 @@ impl<'a> Builder<'a> {
             match kid {
                 Kid::Tok(index) => match self.kind(index) {
                     T::Uses => {
-                        self.collect_comments(index, &mut stray);
+                        // A comment on its own line before `uses` stays before
+                        // it: there is nothing after it on that line to comment
+                        // out, which is the only reason the ones inside the row
+                        // have to move.
+                        let mut before = Vec::new();
+                        self.collect_comments(index, &mut before);
+                        for comment in before {
+                            let text = self.arena.text(comment);
+                            parts.push(text);
+                            let brk = self.arena.hardline();
+                            parts.push(brk);
+                        }
                         let doc = self.tok(index);
                         parts.push(doc);
                     }
@@ -1041,6 +1060,7 @@ impl<'a> Builder<'a> {
             | K::ListExpr
             | K::MapExpr
             | K::TupleExpr
+            | K::ParenExpr
             | K::CallExpr
             | K::Block => true,
             K::UnaryExpr | K::RefExpr | K::TryExpr | K::SpawnExpr | K::ScopeExpr => self
@@ -1220,20 +1240,44 @@ impl<'a> Builder<'a> {
     }
 
     fn paren_expr(&mut self, node: NodeId) -> DocId {
-        let mut parts = Vec::new();
+        let mut open = self.arena.nil();
+        let mut close = None;
+        let mut inner = Vec::new();
         for kid in self.kids(node) {
             match kid {
-                Kid::Tok(index) => {
-                    let doc = self.tok(index);
-                    parts.push(doc);
-                }
+                Kid::Tok(index) => match self.kind(index) {
+                    T::RParen => close = Some(index),
+                    T::LParen if inner.is_empty() => open = self.tok(index),
+                    _ => {
+                        let doc = self.tok(index);
+                        inner.push(doc);
+                    }
+                },
                 Kid::Node(n) => {
                     let doc = self.expr(n, false);
-                    parts.push(doc);
+                    inner.push(doc);
                 }
             }
         }
-        self.arena.concat(parts)
+        // Comments just before the closer sit inside it, one level in, the way
+        // they do in every other bracketed construct. Without the indent a
+        // comment alone in a pair of parentheses came out level with them.
+        let trailing_inside = close
+            .and_then(|index| self.closing_comments(index))
+            .unwrap_or_else(|| self.arena.nil());
+        let close_doc = match close {
+            Some(index) => self.tok(index),
+            None => self.arena.nil(),
+        };
+        let lead = self.arena.softline();
+        let mut body = vec![lead];
+        body.append(&mut inner);
+        body.push(trailing_inside);
+        let body = self.arena.concat(body);
+        let body = self.arena.indent(body);
+        let sl = self.arena.softline();
+        let all = self.arena.concat(vec![open, body, sl, close_doc]);
+        self.arena.group(all)
     }
 
     fn tuple_expr(&mut self, node: NodeId) -> DocId {
@@ -2043,15 +2087,21 @@ impl<'a> Builder<'a> {
             None => self.arena.text(open_text),
         };
         if elements.is_empty() {
-            let mut parts = vec![open_doc];
-            if let Some(index) = close {
-                let doc = self.tok(index);
-                parts.push(doc);
-            } else {
-                let doc = self.arena.text(close_text);
-                parts.push(doc);
-            }
-            return self.arena.concat(parts);
+            // Empty of elements is not empty of comments, and one written
+            // between the brackets belongs between them, one level in.
+            let inside = close.and_then(|index| self.closing_comments(index));
+            let close_doc = match close {
+                Some(index) => self.tok(index),
+                None => self.arena.text(close_text),
+            };
+            return match inside {
+                Some(inside) => {
+                    let inside = self.arena.indent(inside);
+                    let sl = self.arena.softline();
+                    self.arena.concat(vec![open_doc, inside, sl, close_doc])
+                }
+                None => self.arena.concat(vec![open_doc, close_doc]),
+            };
         }
 
         let last = elements.len() - 1;
@@ -2086,10 +2136,9 @@ impl<'a> Builder<'a> {
         }
         let body = self.arena.concat(parts);
         // Comments just before the closer stay inside it, at member indent.
-        let trailing_inside = match close {
-            Some(index) => self.closing_comments(index),
-            None => self.arena.nil(),
-        };
+        let trailing_inside = close
+            .and_then(|index| self.closing_comments(index))
+            .unwrap_or_else(|| self.arena.nil());
         let sl = self.arena.softline();
         let body = self.arena.concat(vec![sl, body, trailing_inside]);
         let body = self.arena.indent(body);
