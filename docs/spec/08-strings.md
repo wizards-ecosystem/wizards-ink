@@ -65,22 +65,35 @@ let q = sql"SELECT * FROM users WHERE id = {id} AND org = {org}"
 let page = html"<li>{comment}</li>"      // comment is auto-escaped by the html tag
 ```
 
-A tag is an ordinary library function taking the template protocol type:
+A tag is an ordinary library function taking the template protocol type — plain Wizzy,
+no generics needed ([ADR-0037](../decisions/0037-surface-forks.md) §3 decided the
+value's shape):
 
 ```wzi
-struct StringTemplate<..> {
+struct StringTemplate {
     parts: List<String>            // N+1 static parts, {{ }} already unescaped
     values: List<TemplateValue>    // N interpolated holes
 }
 
-struct TemplateValue<T> {
-    value: T                       // the evaluated expression
+struct TemplateValue {
+    value: TemplateScalar          // the evaluated expression
     expr: String                   // the SOURCE TEXT of the expression, e.g. "user.id"
     format: Option<String>         // the format spec, if any
 }
+
+enum TemplateScalar {
+    Int(Int)
+    Float(Float)
+    Bool(Bool)
+    Text(String)
+    Other(String, String)          // anything else: its Show rendering, its type's name
+}
 ```
 
-`parts.len() == values.len() + 1` is guaranteed, so tags can zip safely. Carrying the
+The scalar enum is a closed world on purpose: a tag escapes and quotes, which is a
+question about scalars, and `Other` names the type so a tag can refuse what it does not
+understand. `parts.len() == values.len() + 1` is guaranteed, so tags can zip safely.
+Carrying the
 expression **source text** is what makes debug tags (`dbg"{user.id}"` → `user.id = 7`),
 named SQL parameters, and structured logging possible — the decisive lesson of Python's
 PEP 750 ([research](../research/syntax-tooling.md)). No new language machinery per use

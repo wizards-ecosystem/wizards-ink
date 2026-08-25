@@ -75,20 +75,22 @@ Three things need it:
 
 ## 3. A tag receives an enum, not a variadic (§6d)
 
-[spec/08](../spec/08-strings.md) specifies the tagged-string protocol as
+[spec/08](../spec/08-strings.md) originally specified the tagged-string protocol as
 `List<TemplateValue<T>>`, which cannot be written: a `List` is homogeneous, so a literal
 with an `Int` hole and a `String` hole has no type.
 
-**Decision: `TemplateValue` is an enum over the scalar types, plus a rendered fallback.**
+**Decision: a hole's value is an enum over the scalar types (`TemplateScalar`), plus a
+rendered fallback; `TemplateValue` stays the per-hole record spec/08 specifies, wrapping
+that enum beside the hole's source text and format spec.**
 
 ```wzi
-enum TemplateValue {
+enum TemplateScalar {
     Int(Int)
     Float(Float)
     Bool(Bool)
     Text(String)
-    /// Anything else, rendered through `Show`, with its type named.
-    Other(rendered: String, type_name: String)
+    /// Anything else: its `Show` rendering, then its type's name.
+    Other(String, String)
 }
 ```
 
@@ -98,6 +100,15 @@ question is whether a tag ever needs a user type it did not anticipate, and SQL,
 logging all say no — a tag escapes and quotes, which is a question about scalars. `Other`
 carries the type's name so a tag can still *refuse* what it does not understand, which is
 the behaviour that matters.
+
+Two defect-driven corrections after acceptance, neither changing the decision: the
+`Other` payload is positional, because named variant payloads are not Wizzy
+([spec/03](../spec/03-types.md)); and the enum replaces only the *value* half of
+[spec/08](../spec/08-strings.md)'s protocol. The hole's `expr` (source text) and
+`format` fields were argued for there — the PEP 750 lesson behind debug tags, named SQL
+parameters, and structured logging — and this record never weighed dropping them, so
+they stand, on the `TemplateValue` struct that wraps the enum. The full protocol, which
+is writable v0.1 Wizzy, is in [spec/08](../spec/08-strings.md).
 
 Note what the enum is: a **closed-world existential**, which is the small version of the
 general answer. If a tag ever genuinely needs open user types, existential packaging is

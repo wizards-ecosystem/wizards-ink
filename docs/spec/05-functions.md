@@ -214,8 +214,11 @@ Higher-order functions are effect-polymorphic with nothing written: a bare `fn` 
 **parameter** position forwards whatever its argument does, so `map`'s bare-looking
 signature is *polymorphic*, not a claim of purity. Anywhere else — a struct field, a
 return type, a list element — a bare `fn` type means **pure**, and the compiler enforces
-it: a function value carrying effects may be called, bound to a local, or passed as an
-argument, but not stored or returned. Writing the effect into the type
+it: a function value carrying effects may be called, bound to a local, or passed to a
+parameter the callee only *calls* — but not stored or returned. That rule follows the
+value: a parameter the callee stores or returns escapes too, and a bare `fn` nested
+inside a parameter's type (`List<fn() -> Int>`) is a data position, not a parameter.
+Writing the effect into the type
 (`fn() -> Response uses net`) parses today and is refused with a note; it arrives with
 the capability runtime in v0.3.
 

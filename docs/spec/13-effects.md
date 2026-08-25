@@ -163,8 +163,9 @@ system without a compiler change.
   capability-passing program into the running corpus, and `examples/future/08-ai.wzi`,
   which declares `effect ai` and hands a capability to a client.
 - **Effect rows in function types.** `on_click: fn() uses net` parses and is refused with
-  a note. Until it lands, an effectful function value may be called, bound or passed as
-  an argument, but not stored or returned.
+  a note. Until it lands, an effectful function value may be called, bound, or passed to
+  a parameter the callee only calls — not stored, returned, or placed in a container
+  (`List<fn() -> Int>` is a data position).
 - **Capability-value mocking.** `with time = FakeClock(start: 0) { ... }` is specified in
   [design/effects.md](../design/effects.md) and needs the v0.3 capability runtime.
 - **`ambient`.** The convenience-mode authority effect ([design/authority.md](../design/authority.md),

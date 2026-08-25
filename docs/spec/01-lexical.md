@@ -89,8 +89,8 @@ error: Wizzy has one loop keyword
 
 ## Identifiers
 
-`[A-Za-z_][A-Za-z0-9_]*`. Convention (enforced by `wzi fmt` as warnings): `snake_case`
-for functions/variables/modules, `UpperCamelCase` for types and enum variants.
+`[A-Za-z_][A-Za-z0-9_]*`. Convention, not yet machine-enforced: `snake_case` for
+functions/variables/modules, `UpperCamelCase` for types and enum variants.
 
 ## Literals
 
