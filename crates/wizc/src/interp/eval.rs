@@ -463,7 +463,11 @@ impl<'a> Interp<'a> {
             };
             if first_inout {
                 let place = self.eval_place(frame, base)?;
-                receiver_value = Some(self.place_read(frame, &place)?);
+                // Read to check it — an index or a key is out of bounds here,
+                // where the reader wrote it — and throw the reading away. The
+                // value itself moves out below, once every other argument has
+                // been evaluated and nothing else can look.
+                self.place_read(frame, &place)?;
                 receiver_place = Some(place);
             } else {
                 let value = self.eval_expr(frame, base)?;
@@ -484,7 +488,7 @@ impl<'a> Interp<'a> {
         for (i, arg) in args.iter().enumerate() {
             if arg.is_ref {
                 let place = self.eval_place(frame, arg.value)?;
-                given_values[i] = Some(self.place_read(frame, &place)?);
+                self.place_read(frame, &place)?;
                 given_places[i] = Some(place);
             } else {
                 given_values[i] = Some(self.eval_expr(frame, arg.value)?);
@@ -496,17 +500,23 @@ impl<'a> Interp<'a> {
         let mut writebacks: Vec<(usize, Place)> = Vec::new();
         for (param_idx, source) in res.args.iter().enumerate() {
             match source {
-                ArgSource::Receiver => {
-                    param_values.push(receiver_value.clone().expect("receiver present"));
-                    if let Some(place) = receiver_place.take() {
+                ArgSource::Receiver => match receiver_place.take() {
+                    Some(place) => {
                         writebacks.push((param_idx, place));
+                        param_values.push(Value::unit());
                     }
-                }
+                    None => param_values.push(receiver_value.clone().expect("receiver present")),
+                },
                 ArgSource::Given(i) => {
                     let i = *i as usize;
-                    param_values.push(given_values[i].clone().expect("argument evaluated"));
-                    if let Some(place) = given_places[i].take() {
-                        writebacks.push((param_idx, place));
+                    match given_places[i].take() {
+                        Some(place) => {
+                            writebacks.push((param_idx, place));
+                            param_values.push(Value::unit());
+                        }
+                        None => {
+                            param_values.push(given_values[i].clone().expect("argument evaluated"))
+                        }
                     }
                 }
                 ArgSource::Default(default) => {
@@ -519,6 +529,14 @@ impl<'a> Interp<'a> {
                     param_values.push(value);
                 }
             }
+        }
+
+        // `f(&x)` is `x = f(x_owned)`, so the argument is a move and not a
+        // copy. It happens here rather than where the argument was written:
+        // by now every other argument has its value, so nothing can read a
+        // place between the check above and the move.
+        for (param_idx, place) in &writebacks {
+            param_values[*param_idx] = self.place_take(frame, place)?;
         }
 
         let result = match res.target {
@@ -1343,49 +1361,114 @@ impl<'a> Interp<'a> {
         Ok(value)
     }
 
+    /// Writes through a place, in the place.
+    ///
+    /// Reading the root out first would make the slot a second owner, and
+    /// every `Rc::make_mut` under it would then copy a collection the program
+    /// asked to update in place: `xs.push(x)` in a loop cost the length of
+    /// `xs` each time. So the root is *taken* — a cell is borrowed where it
+    /// lives, a direct slot is emptied for the duration — and the uniqueness
+    /// [ADR-0010](../../../docs/decisions/0010-memory-optimized-rc.md) counts
+    /// on survives the write.
     fn place_write(&mut self, frame: &mut Frame, place: &Place, new: Value) -> Flow<()> {
         let module = frame.module;
-        let mut root = match place.root {
-            NameRes::Local(slot) => self.read_slot(frame, slot),
-            NameRes::Capture(idx) => frame.captures[idx as usize].read(),
-            _ => unreachable!("place root survived checking"),
-        };
-        self.write_projected(&mut root, &place.projs, new, module, place.span)?;
-        match place.root {
-            NameRes::Local(slot) => self.write_slot(frame, slot, root),
-            NameRes::Capture(idx) => match &frame.captures[idx as usize] {
-                Capture::Cell(cell) => *cell.borrow_mut() = root,
-                Capture::Snapshot(_) => unreachable!("checker rejects snapshot mutation"),
-            },
-            _ => unreachable!(),
-        }
-        Ok(())
+        self.at_root(frame, place.root, |me, root| {
+            me.swap_projected(root, &place.projs, Some(new), module, place.span)
+        })
+        .map(|_| ())
     }
 
-    fn write_projected(
+    /// Moves a place's value out, leaving `()` behind.
+    ///
+    /// The gap lasts until the call returns and the writeback fills it, and
+    /// nothing can look into it: exclusivity forbids reading a place the same
+    /// call passes inout, and the only exit that skips the writeback is a
+    /// panic, which ends the program.
+    fn place_take(&mut self, frame: &mut Frame, place: &Place) -> Flow<Value> {
+        let module = frame.module;
+        let taken = self.at_root(frame, place.root, |me, root| {
+            me.swap_projected(root, &place.projs, None, module, place.span)
+        })?;
+        Ok(taken.expect("a take moves a value out or panics"))
+    }
+
+    /// Runs `act` on the value a place is rooted in, where it lives.
+    ///
+    /// Reading the root out first would make the slot a second owner, and
+    /// every `Rc::make_mut` under it would then copy the collection the
+    /// program asked to update in place: `xs.push(x)` in a loop cost the
+    /// length of `xs` each time. So a cell is borrowed where it sits and a
+    /// direct slot is emptied for the duration, and the uniqueness
+    /// [ADR-0010](../../../docs/decisions/0010-memory-optimized-rc.md) counts
+    /// on survives.
+    fn at_root<T>(
+        &mut self,
+        frame: &mut Frame,
+        root: NameRes,
+        act: impl FnOnce(&Self, &mut Value) -> Flow<T>,
+    ) -> Flow<T> {
+        match root {
+            NameRes::Local(slot) => match &frame.slots[slot as usize] {
+                Slot::Cell(cell) => {
+                    let cell = Rc::clone(cell);
+                    let mut held = cell.borrow_mut();
+                    act(self, &mut held)
+                }
+                Slot::Uninit => unreachable!("checker guarantees definite assignment"),
+                Slot::Direct(_) => {
+                    let held = std::mem::replace(&mut frame.slots[slot as usize], Slot::Uninit);
+                    let Slot::Direct(mut value) = held else {
+                        unreachable!("just matched")
+                    };
+                    let done = act(self, &mut value);
+                    // Back even if it failed: a slot the program can still
+                    // name has to hold what it held.
+                    self.write_slot(frame, slot, value);
+                    done
+                }
+            },
+            NameRes::Capture(idx) => match &frame.captures[idx as usize] {
+                Capture::Cell(cell) => {
+                    let cell = Rc::clone(cell);
+                    let mut held = cell.borrow_mut();
+                    act(self, &mut held)
+                }
+                Capture::Snapshot(_) => unreachable!("checker rejects snapshot mutation"),
+            },
+            _ => unreachable!("place root survived checking"),
+        }
+    }
+
+    /// Swaps a value into a place and hands back what was there.
+    ///
+    /// `new` is `None` for a take. Writing and moving out walk a place the
+    /// same way and differ only at the leaf, so they are one function: two
+    /// would be two chances to disagree about what `m[k]` means.
+    fn swap_projected(
         &self,
         target: &mut Value,
         projs: &[Proj],
-        new: Value,
+        new: Option<Value>,
         module: ModuleId,
         span: Span,
-    ) -> Flow<()> {
+    ) -> Flow<Option<Value>> {
         let Some((first, rest)) = projs.split_first() else {
-            *target = new;
-            return Ok(());
+            return Ok(Some(std::mem::replace(
+                target,
+                new.unwrap_or_else(Value::unit),
+            )));
         };
         match (first, target) {
             (Proj::Field(idx), Value::Struct { fields, .. }) => {
                 let fields = Rc::make_mut(fields);
-                self.write_projected(&mut fields[*idx as usize], rest, new, module, span)
+                self.swap_projected(&mut fields[*idx as usize], rest, new, module, span)
             }
             (Proj::ListIdx(i), Value::List(items)) => {
                 let len = items.len();
-                let idx = usize::try_from(*i).ok().filter(|&i| i < len);
-                match idx {
-                    Some(i) => {
+                match usize::try_from(*i).ok().filter(|&i| i < len) {
+                    Some(at) => {
                         let items = Rc::make_mut(items);
-                        self.write_projected(&mut items[i], rest, new, module, span)
+                        self.swap_projected(&mut items[at], rest, new, module, span)
                     }
                     None => Err(self.panic_at(
                         module,
@@ -1396,41 +1479,57 @@ impl<'a> Interp<'a> {
             }
             (Proj::Key(key), Value::Map(map)) => {
                 let map = Rc::make_mut(map);
-                if rest.is_empty() {
-                    map.insert(key.clone(), new);
-                    Ok(())
-                } else {
-                    match map.get(key) {
-                        Some(existing) => {
-                            let mut inner = existing.clone();
-                            self.write_projected(&mut inner, rest, new, module, span)?;
-                            map.insert(key.clone(), inner);
-                            Ok(())
+                if !map.contains(key) {
+                    // Writing to a key a map does not have is how it gains
+                    // one; moving out of one is the missing key a read
+                    // reports.
+                    return match new {
+                        Some(value) if rest.is_empty() => {
+                            map.insert(key.clone(), value);
+                            Ok(None)
                         }
-                        None => Err(self.panic_at(module, span, "no value for this key")),
-                    }
+                        _ => Err(self.panic_at(module, span, "no value for this key")),
+                    };
                 }
+                let slot = map.get_mut(key).expect("just checked");
+                if rest.is_empty() {
+                    let previous = std::mem::replace(slot, new.unwrap_or_else(Value::unit));
+                    return Ok(Some(previous));
+                }
+                // Out and back rather than through, so the entry keeps its
+                // place in the map and nothing else owns it meanwhile.
+                let mut inner = std::mem::replace(slot, Value::unit());
+                let swapped = self.swap_projected(&mut inner, rest, new, module, span);
+                if let Some(slot) = map.get_mut(key) {
+                    *slot = inner;
+                }
+                swapped
             }
+            // A slice is where ownership threading stops: `xs[a..b]` is a
+            // fresh list either way, so there is nothing to move out of the
+            // original and the writeback splices the result back in.
             (Proj::Slice(start, end), Value::List(items)) => {
                 let len = items.len();
                 let (a, b) = self.slice_bounds(*start, *end, len, module, span)?;
                 if rest.is_empty() {
-                    let Value::List(seg) = new else {
-                        unreachable!("slice assignment type survived checking")
+                    return match new {
+                        Some(Value::List(seg)) => {
+                            let items = Rc::make_mut(items);
+                            items.splice(a..b, seg.iter().cloned());
+                            Ok(None)
+                        }
+                        Some(_) => unreachable!("slice assignment type survived checking"),
+                        None => Ok(Some(Value::List(Rc::new(items[a..b].to_vec())))),
                     };
-                    let items = Rc::make_mut(items);
-                    items.splice(a..b, seg.iter().cloned());
-                    Ok(())
-                } else {
-                    let mut inner = Value::List(Rc::new(items[a..b].to_vec()));
-                    self.write_projected(&mut inner, rest, new, module, span)?;
-                    let Value::List(seg) = inner else {
-                        unreachable!()
-                    };
-                    let items = Rc::make_mut(items);
-                    items.splice(a..b, seg.iter().cloned());
-                    Ok(())
                 }
+                let mut inner = Value::List(Rc::new(items[a..b].to_vec()));
+                let swapped = self.swap_projected(&mut inner, rest, new, module, span)?;
+                let Value::List(seg) = inner else {
+                    unreachable!()
+                };
+                let items = Rc::make_mut(items);
+                items.splice(a..b, seg.iter().cloned());
+                Ok(swapped)
             }
             _ => unreachable!("place projection survived checking"),
         }
