@@ -175,37 +175,31 @@ fn every_test_block_agrees() {
                     project::with_prelude(vec![project::analyze_source(&stem, "x.wzi", source)]);
                 let checked = project::check_modules(&modules, 0);
                 let units = units(&modules);
-                let mut walk_out = Vec::new();
-                let walked = interp::run_tests(
-                    &checked,
-                    &units,
-                    wizc::interp::eval::TEST_SEED,
-                    &mut walk_out,
-                );
-                let mut vm_out = Vec::new();
-                let compiled =
-                    vm::run_tests(&checked, &units, wizc::interp::eval::TEST_SEED, &mut vm_out);
-                (
-                    (walked.passed, walked.failed, walk_out),
-                    (compiled.passed, compiled.failed, vm_out),
-                )
+                let walked = interp::run_tests(&checked, &units, wizc::interp::eval::TEST_SEED);
+                let compiled = vm::run_tests(&checked, &units, wizc::interp::eval::TEST_SEED);
+                (walked.tests, compiled.tests)
             });
-            if walked
-                .1
-                .iter()
-                .any(|(_, report)| report.contains(interp::VM_ONLY))
-            {
+            // A test the tree-walker refuses because it needs the VM is not a
+            // disagreement: the reference backend is frozen short of green
+            // threads on purpose.
+            if walked.iter().any(|test| {
+                test.failure
+                    .as_deref()
+                    .is_some_and(|f| f.contains(interp::VM_ONLY))
+            }) {
+                let vm_failures: Vec<&interp::TestRun> =
+                    compiled.iter().filter(|t| t.failure.is_some()).collect();
                 assert!(
-                    compiled.1.is_empty(),
-                    "{}: VM test failures {:?}",
-                    path.display(),
-                    compiled.1
+                    vm_failures.is_empty(),
+                    "{}: VM test failures {vm_failures:?}",
+                    path.display()
                 );
                 continue;
             }
-            assert_eq!(walked.0, compiled.0, "{} passed set", path.display());
-            assert_eq!(walked.1, compiled.1, "{} failed set", path.display());
-            assert_eq!(walked.2, compiled.2, "{} output", path.display());
+            // One comparison covers all three of what used to be compared
+            // separately — and covers each test's *own* output, which sharing
+            // one stream had made impossible to check.
+            assert_eq!(walked, compiled, "{}", path.display());
         }
     }
 }

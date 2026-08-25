@@ -141,6 +141,9 @@ enum Command {
         file: Option<PathBuf>,
         #[arg(long)]
         tree_walk: bool,
+        /// Show what tests printed even when they pass
+        #[arg(long)]
+        nocapture: bool,
         #[arg(long)]
         json: bool,
     },
@@ -265,8 +268,9 @@ fn main() -> ExitCode {
             file,
             seed,
             tree_walk,
+            nocapture,
             json,
-        } => test(file.as_deref(), tree_walk, json, seed),
+        } => test(file.as_deref(), tree_walk, nocapture, json, seed),
         Command::New { name } => new_project(&name),
         Command::Fmt { paths, check, json } => fmt(&paths, check, json),
         Command::Fix { file, check, json } => fix(file.as_deref(), check, json),
@@ -872,60 +876,112 @@ fn uses_random(analyzed: &Analyzed) -> bool {
     })
 }
 
-fn test(file: Option<&Path>, tree_walk: bool, json: bool, seed: Option<u64>) -> ExitCode {
+fn test(
+    file: Option<&Path>,
+    tree_walk: bool,
+    nocapture: bool,
+    json: bool,
+    seed: Option<u64>,
+) -> ExitCode {
     let seed = seed.unwrap_or_else(wizc::interp::eval::fresh_seed);
     let analyzed = match analyze_at(file) {
         Ok(analyzed) => analyzed,
         Err(error) => return fail(Format::of(json), error),
     };
-    if !report(&analyzed, json) {
+    // Under `--json` the answer is the results array, so the diagnostics are a
+    // document of their own only when there will be no results — one JSON
+    // document on stdout either way, never two.
+    let found = analyzed.session_diagnostics();
+    let refusing = found
+        .iter()
+        .any(|entry| entry.diagnostic.severity == wizc::diagnostics::Severity::Error);
+    if refusing || !json {
+        if json {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&found).expect("diagnostics serialize")
+            );
+        } else {
+            print!("{}", rendered_diagnostics(&analyzed.modules, &found));
+        }
+    }
+    if refusing {
         return ExitCode::FAILURE;
     }
 
     let units = units(&analyzed.modules);
-    let mut stdout = std::io::stdout();
     let total = analyzed.checked.world.tests.len();
     if !json {
         println!("running {total} test{}", if total == 1 { "" } else { "s" });
     }
     let outcome = if tree_walk {
-        interp::run_tests(&analyzed.checked, &units, seed, &mut stdout)
+        interp::run_tests(&analyzed.checked, &units, seed)
     } else {
-        wizc::vm::run_tests(&analyzed.checked, &units, seed, &mut stdout)
+        wizc::vm::run_tests(&analyzed.checked, &units, seed)
     };
+    let failed = outcome.failed();
     if json {
         let payload: Vec<serde_json::Value> = outcome
-            .passed
+            .tests
             .iter()
-            .map(|name| serde_json::json!({ "test": name, "passed": true }))
-            .chain(outcome.failed.iter().map(|(name, report)| {
-                serde_json::json!({ "test": name, "passed": false, "report": report })
-            }))
+            .map(|test| {
+                serde_json::json!({
+                    "test": test.name,
+                    "passed": test.failure.is_none(),
+                    "output": test.output,
+                    "report": test.failure,
+                })
+            })
             .collect();
         println!(
             "{}",
             serde_json::to_string_pretty(&payload).expect("results serialize")
         );
-        return if outcome.failed.is_empty() {
+        return if failed == 0 {
             ExitCode::SUCCESS
         } else {
             ExitCode::FAILURE
         };
     }
-    for name in &outcome.passed {
-        println!("test {name} ... ok");
+    // In the order they were written, not grouped by outcome: the results used
+    // to be sorted passes-first while everything the tests printed arrived in
+    // one earlier block, so the two orders disagreed and neither said which
+    // test wrote which line.
+    for test in &outcome.tests {
+        let verdict = if test.failure.is_none() {
+            "ok"
+        } else {
+            "FAILED"
+        };
+        println!("test {} ... {verdict}", test.name);
     }
-    for (name, message) in &outcome.failed {
-        println!("test {name} ... FAILED");
-        for line in message.lines() {
+    // What a failing test printed belongs with its failure, and a passing
+    // test's output is noise between them. `--nocapture` is for wanting it
+    // anyway.
+    for test in outcome.tests.iter().filter(|t| t.failure.is_some()) {
+        println!("\n---- {} ----", test.name);
+        for line in test.output.lines() {
+            println!("    {line}");
+        }
+        for line in test.failure.iter().flat_map(|f| f.lines()) {
             println!("    {line}");
         }
     }
-    let failed = outcome.failed.len();
+    if nocapture {
+        for test in outcome.tests.iter().filter(|t| t.failure.is_none()) {
+            if test.output.is_empty() {
+                continue;
+            }
+            println!("\n---- {} ----", test.name);
+            for line in test.output.lines() {
+                println!("    {line}");
+            }
+        }
+    }
     println!(
         "\ntest result: {}. {} passed; {failed} failed",
         if failed == 0 { "ok" } else { "FAILED" },
-        outcome.passed.len(),
+        outcome.passed(),
     );
     if failed == 0 {
         ExitCode::SUCCESS

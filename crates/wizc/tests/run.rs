@@ -175,20 +175,24 @@ fn corpus_test_blocks(version: &str) -> usize {
             let modules = analyze(&[(&stem, &source)]);
             let checked = project::check_modules(&modules, 0);
             let units = units(&modules);
-            let mut out = Vec::new();
-            let walked =
-                interp::run_tests(&checked, &units, wizc::interp::eval::TEST_SEED, &mut out);
-            if walked
-                .failed
+            let walked = interp::run_tests(&checked, &units, wizc::interp::eval::TEST_SEED);
+            let vm_only = |run: &interp::TestRun| {
+                run.failure
+                    .as_deref()
+                    .is_some_and(|report| report.contains(interp::VM_ONLY))
+            };
+            let outcome = if walked.tests.iter().any(vm_only) {
+                vm::run_tests(&checked, &units, wizc::interp::eval::TEST_SEED)
+            } else {
+                walked
+            };
+            let failures: Vec<interp::TestRun> = outcome
+                .tests
                 .iter()
-                .any(|(_, report)| report.contains(interp::VM_ONLY))
-            {
-                let mut out = Vec::new();
-                let compiled =
-                    vm::run_tests(&checked, &units, wizc::interp::eval::TEST_SEED, &mut out);
-                return (compiled.passed.len(), compiled.failed);
-            }
-            (walked.passed.len(), walked.failed)
+                .filter(|t| t.failure.is_some())
+                .cloned()
+                .collect();
+            (outcome.passed(), failures)
         });
         assert!(outcome.1.is_empty(), "failed tests: {:?}", outcome.1);
         total += outcome.0;

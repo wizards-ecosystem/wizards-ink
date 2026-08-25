@@ -47,24 +47,22 @@ pub fn run_main(
 }
 
 /// Runs every `test` block on the VM.
-pub fn run_tests(
-    checked: &Checked,
-    units: &[ModuleUnit],
-    seed: u64,
-    out: &mut dyn Write,
-) -> TestOutcome {
+pub fn run_tests(checked: &Checked, units: &[ModuleUnit], seed: u64) -> TestOutcome {
     let program = compile(checked, units);
-    let mut outcome = TestOutcome {
-        passed: Vec::new(),
-        failed: Vec::new(),
-    };
+    let mut tests = Vec::new();
     for index in 0..checked.world.tests.len() {
         let name = checked.world.tests[index].name.clone();
-        let mut vm = Vm::new(&program, checked, Vec::new(), seed, out);
-        match vm.call_test(index) {
-            Ok(()) => outcome.passed.push(name),
-            Err(panic) => outcome.failed.push((name, render_panic(&panic, units))),
-        }
+        let mut captured = Vec::new();
+        let mut vm = Vm::new(&program, checked, Vec::new(), seed, &mut captured);
+        let failure = match vm.call_test(index) {
+            Ok(()) => None,
+            Err(panic) => Some(render_panic(&panic, units)),
+        };
+        tests.push(crate::interp::TestRun {
+            name,
+            output: String::from_utf8_lossy(&captured).into_owned(),
+            failure,
+        });
     }
-    outcome
+    TestOutcome { tests }
 }

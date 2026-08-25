@@ -67,10 +67,10 @@ fn a_scaffolded_project_checks_runs_and_tests() {
     .expect("no panic");
     assert_eq!(String::from_utf8(out).expect("utf-8"), "[2, 4, 6]\n");
 
-    let mut out = Vec::new();
-    let outcome = wizc::vm::run_tests(&checked, &units, wizc::interp::eval::TEST_SEED, &mut out);
-    assert_eq!(outcome.passed, vec!["it works".to_string()]);
-    assert!(outcome.failed.is_empty(), "{:?}", outcome.failed);
+    let outcome = wizc::vm::run_tests(&checked, &units, wizc::interp::eval::TEST_SEED);
+    let names: Vec<&str> = outcome.tests.iter().map(|t| t.name.as_str()).collect();
+    assert_eq!(names, vec!["it works"]);
+    assert_eq!(outcome.failed(), 0, "{:?}", outcome.tests);
 
     let _ = std::fs::remove_dir_all(&root);
 }

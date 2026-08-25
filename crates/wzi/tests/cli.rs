@@ -502,3 +502,71 @@ fn every_json_command_answers_in_json_on_a_broken_program() {
     }
     let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
 }
+
+/// What a test printed belongs with that test.
+///
+/// Every test used to write to one shared stream, so everything printed
+/// arrived in a single block before any result line, with nothing to say which
+/// test wrote which line — and the results were grouped passes-then-failures,
+/// so the two orders did not even match. Output is captured per test now:
+/// results in source order, and a failure carries what its own test printed.
+#[test]
+fn a_failing_test_carries_its_own_output() {
+    let root = project("testoutput");
+    std::fs::write(
+        root.join("src/main.wzi"),
+        "fn main() {\n}\n\n\
+         test \"one\" {\n    print(\"from one\")\n    assert 1 == 1\n}\n\n\
+         test \"two\" {\n    print(\"from two\")\n    assert 41 == 42\n}\n\n\
+         test \"three\" {\n    print(\"from three\")\n    assert true\n}\n",
+    )
+    .expect("write");
+
+    let output = wzi(&root, &["test"]);
+    assert!(!output.status.success(), "{}", out(&output));
+    let text = out(&output);
+
+    // Source order, not grouped by outcome.
+    let at = |needle: &str| {
+        text.find(needle)
+            .unwrap_or_else(|| panic!("no {needle:?} in\n{text}"))
+    };
+    assert!(at("test one ... ok") < at("test two ... FAILED"));
+    assert!(at("test two ... FAILED") < at("test three ... ok"));
+
+    // The failure carries its own output and nobody else's.
+    let section = &text[at("---- two ----")..];
+    assert!(section.contains("from two"), "{text}");
+    assert!(section.contains("assertion failed: 41 == 42"), "{text}");
+    assert!(
+        !text.contains("from one"),
+        "a passing test's output leaked:\n{text}"
+    );
+    assert!(
+        !text.contains("from three"),
+        "a passing test's output leaked:\n{text}"
+    );
+
+    // `--nocapture` is for wanting it anyway.
+    let loud = out(&wzi(&root, &["test", "--nocapture"]));
+    assert!(loud.contains("from one"), "{loud}");
+    assert!(loud.contains("from three"), "{loud}");
+
+    // And the JSON twin is one document carrying both halves per test.
+    let json = wzi(&root, &["test", "--json"]);
+    let parsed: serde_json::Value =
+        serde_json::from_slice(&json.stdout).expect("one JSON document");
+    // By name: `wzi new` scaffolds a test of its own alongside these.
+    let tests = parsed.as_array().expect("an array of tests");
+    let two = tests
+        .iter()
+        .find(|t| t["test"] == "two")
+        .expect("the failing test is in the results");
+    assert_eq!(two["passed"], false);
+    assert_eq!(
+        two["output"],
+        "from two
+"
+    );
+    let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
+}

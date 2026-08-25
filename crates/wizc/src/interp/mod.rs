@@ -38,8 +38,33 @@ pub struct StackEntry {
 }
 
 pub struct TestOutcome {
-    pub passed: Vec<String>,
-    pub failed: Vec<(String, String)>,
+    /// Every test, in the order they were written.
+    pub tests: Vec<TestRun>,
+}
+
+impl TestOutcome {
+    pub fn passed(&self) -> usize {
+        self.tests.iter().filter(|t| t.failure.is_none()).count()
+    }
+
+    pub fn failed(&self) -> usize {
+        self.tests.iter().filter(|t| t.failure.is_some()).count()
+    }
+}
+
+/// One test block, and what running it produced.
+///
+/// The output is captured per test rather than written straight through.
+/// Sharing one stream meant everything printed arrived in a single block
+/// before any result line, with nothing to say which test wrote which line —
+/// and the block's order and the result lines' order were not even the same.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct TestRun {
+    pub name: String,
+    /// What this test printed.
+    pub output: String,
+    /// The rendered panic, when it failed.
+    pub failure: Option<String>,
 }
 
 /// Runs `fn main()` of the entry module. `Err` is a rendered panic report.
@@ -71,31 +96,27 @@ pub fn run_main(
     }
 }
 
-/// Runs every `test` block in every loaded module.
-pub fn run_tests(
-    checked: &Checked,
-    units: &[ModuleUnit],
-    seed: u64,
-    out: &mut dyn Write,
-) -> TestOutcome {
-    let mut outcome = TestOutcome {
-        passed: Vec::new(),
-        failed: Vec::new(),
-    };
+/// Runs every `test` block in every loaded module, each on its own output.
+pub fn run_tests(checked: &Checked, units: &[ModuleUnit], seed: u64) -> TestOutcome {
+    let mut tests = Vec::new();
     for index in 0..checked.world.tests.len() {
         let name = checked.world.tests[index].name.clone();
-        let mut interp = Interp::new(checked, units, Vec::new(), seed, out);
-        match interp.call_test(index) {
-            Ok(()) => outcome.passed.push(name),
+        let mut captured = Vec::new();
+        let mut interp = Interp::new(checked, units, Vec::new(), seed, &mut captured);
+        let failure = match interp.call_test(index) {
+            Ok(()) => None,
             Err(signal) => match *signal {
-                Signal::Panic(panic) => {
-                    outcome.failed.push((name, render_panic(&panic, units)));
-                }
+                Signal::Panic(panic) => Some(render_panic(&panic, units)),
                 _ => unreachable!("only panics escape a test"),
             },
-        }
+        };
+        tests.push(TestRun {
+            name,
+            output: String::from_utf8_lossy(&captured).into_owned(),
+            failure,
+        });
     }
-    outcome
+    TestOutcome { tests }
 }
 
 fn unit_of<'a>(units: &'a [ModuleUnit<'a>], module: ModuleId) -> &'a ModuleUnit<'a> {
