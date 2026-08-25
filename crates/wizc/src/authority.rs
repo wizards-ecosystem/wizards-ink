@@ -43,6 +43,46 @@ pub struct Manifest {
     pub package: Vec<Requirement>,
     /// True when anything here is full-authority-equivalent.
     pub full_authority: bool,
+    /// Why this manifest might understate, when it might.
+    ///
+    /// A manifest is derived from *inferred* effects, so a wrong `uses` clause
+    /// does not weaken it — the clause is what is wrong, and the inference is
+    /// what the manifest reads. An unresolved call is different: its effects
+    /// are unknown, so anything downstream of it is missing.
+    /// ([ADR-0029](../../../docs/decisions/0029-marked-core.md))
+    pub unsound: Option<String>,
+}
+
+/// Whether a diagnostic code is only about a written `uses` clause.
+///
+/// These say the *declaration* disagrees with the inference. The inference
+/// itself is complete, so the manifest is as sound as on a clean program.
+fn only_about_a_clause(code: &str) -> bool {
+    matches!(
+        code,
+        "missing-effect" | "dead-effect" | "wrong-effects" | "uncanonical-effects"
+    )
+}
+
+/// What stops this program's manifest from being sound, if anything.
+pub fn unsoundness(session: &Session) -> Option<String> {
+    let blocking: Vec<&'static str> = session
+        .diagnostics()
+        .iter()
+        .filter(|entry| entry.diagnostic.severity == crate::diagnostics::Severity::Error)
+        .map(|entry| entry.diagnostic.code)
+        .filter(|code| !only_about_a_clause(code))
+        .collect();
+    let first = blocking.first()?;
+    Some(format!(
+        "this program does not check ({}{}), so a call the compiler could not resolve may reach an effect that is not listed here",
+        first,
+        if blocking.len() > 1 {
+            format!(" and {} more", blocking.len() - 1)
+        } else {
+            String::new()
+        }
+    ))
 }
 
 /// Computes a program's authority from its effects.
@@ -51,6 +91,7 @@ pub struct Manifest {
 /// caller passes and absorbs nothing, so it contributes nothing — which is why
 /// the categories are sound rather than best-effort.
 pub fn manifest(session: &Session) -> Manifest {
+    let unsound = unsoundness(session);
     let world = &session.checked.world;
     let entry = world.module(session.checked.entry);
 
@@ -88,6 +129,7 @@ pub fn manifest(session: &Session) -> Manifest {
         program,
         package,
         full_authority,
+        unsound,
     }
 }
 

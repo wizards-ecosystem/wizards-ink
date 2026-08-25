@@ -110,9 +110,44 @@ pub struct Fit {
     pub effects: Vec<String>,
 }
 
-/// Everything the compiler can say about a `???`.
 /// What is written into a program to ask it what belongs at a position.
 const HOLE: &str = "???";
+
+/// Every struct a type mentions, outermost first.
+fn referenced_types(ty: &Ty) -> Vec<crate::check::types::StructId> {
+    let mut out = Vec::new();
+    fn walk(ty: &Ty, out: &mut Vec<crate::check::types::StructId>) {
+        match ty {
+            Ty::Struct(id, args) => {
+                if !out.contains(id) {
+                    out.push(*id);
+                }
+                for arg in args {
+                    walk(arg, out);
+                }
+            }
+            Ty::List(t) | Ty::Task(t) | Ty::Chan(t) => walk(t, out),
+            Ty::Map(k, v) => {
+                walk(k, out);
+                walk(v, out);
+            }
+            Ty::Tuple(items) | Ty::Enum(_, items) => {
+                for item in items {
+                    walk(item, out);
+                }
+            }
+            Ty::Fn(params, ret) => {
+                for param in params {
+                    walk(param, out);
+                }
+                walk(ret, out);
+            }
+            _ => {}
+        }
+    }
+    walk(ty, &mut out);
+    out
+}
 
 /// Whether a rendered type says anything.
 ///
@@ -123,6 +158,38 @@ fn settled(ty: &str) -> bool {
     ty != "_" && !ty.contains("{error}")
 }
 
+/// Everything that bears on one gap in a program.
+///
+/// The point is *semantic* locality rather than lexical: what a reader needs
+/// to fill this hole is the declaration of the type that belongs there and the
+/// signatures of what could fill it, not whatever happens to be written
+/// nearby. Assembling that is a compiler question, so it is a compiler query
+/// ([ADR-0029](../../docs/decisions/0029-marked-core.md); ChatLSP, OOPSLA 2024
+/// measured it beating plain retrieval).
+#[derive(Clone, Serialize)]
+pub struct HoleContext {
+    #[serde(flatten)]
+    pub hole: HoleAt,
+    /// The signature this hole is being written inside.
+    pub enclosing: Option<Definition>,
+    /// The declarations that bear on it: the expected type's own, the types
+    /// that type is built from, and everything `fits` names.
+    pub related: Vec<Definition>,
+}
+
+/// One declaration, as a reader of the hole would need to see it.
+#[derive(Clone, Serialize)]
+pub struct Definition {
+    /// `struct User`, `fn quiet`, `enum Shape`.
+    pub what: String,
+    /// The shape, rendered the way a signature is.
+    pub signature: String,
+    /// The `///` lines above it.
+    pub docs: String,
+    pub at: Option<Location>,
+}
+
+/// Everything the compiler can say about a `???`.
 #[derive(Clone, Serialize)]
 pub struct HoleAt {
     pub at: Location,
@@ -454,6 +521,25 @@ impl Session {
     /// What a `???` written at this position would be — type, effects, and
     /// what would fill it — without the `???` having to be written.
     pub fn hole_at(&self, file: &str, offset: u32) -> Option<HoleAt> {
+        let found = self.probe(file, offset, |probe, file, at| {
+            probe.written_hole(file, at).map(|(hole, _)| hole)
+        })?;
+        // A hole whose type nothing pins down is not an answer about this
+        // position — it is the probe saying the position is not one where a
+        // value goes. The caller has a better answer than `{error}`.
+        settled(&found.expected).then_some(found)
+    }
+
+    /// Writes `???` at a position and asks the resulting program the question.
+    ///
+    /// The answer is assembled inside the probe session, because a probed
+    /// hole's type names that session's declarations.
+    fn probe<T>(
+        &self,
+        file: &str,
+        offset: u32,
+        ask: impl Fn(&Session, &str, u32) -> Option<T>,
+    ) -> Option<T> {
         let index = self.index_of(file)?;
         if !self.value_position(index, offset) {
             return None;
@@ -478,11 +564,11 @@ impl Session {
                 project::analyze_source(&m.name, &m.path, source)
             })
             .collect();
-        let found = Session::from_modules(modules, self.entry).written_hole(file, offset + 1)?;
-        // A hole whose type nothing pins down is not an answer about this
-        // position — it is the probe saying the position is not one where a
-        // value goes. The caller has a better answer than `{error}`.
-        settled(&found.expected).then_some(found)
+        ask(
+            &Session::from_modules(modules, self.entry),
+            file,
+            offset + 1,
+        )
     }
 
     /// What a function written here is allowed to do: the enclosing function's
@@ -909,17 +995,125 @@ impl Session {
     /// The hole at this position, whether or not one is written there.
     pub fn fits(&self, file: &str, offset: u32) -> Option<HoleAt> {
         self.written_hole(file, offset)
+            .map(|(hole, _)| hole)
             .or_else(|| self.hole_at(file, offset))
     }
 
-    fn written_hole(&self, file: &str, offset: u32) -> Option<HoleAt> {
+    fn written_hole(&self, file: &str, offset: u32) -> Option<(HoleAt, Ty)> {
         let index = self.index_of(file)?;
         let hole = self.checked.module_tables[index]
             .holes
             .iter()
             .find(|hole| hole.span.start <= offset && offset <= hole.span.end)?
             .clone();
-        Some(self.describe_hole(index, &hole))
+        Some((self.describe_hole(index, &hole), hole.ty))
+    }
+
+    /// What a `???` at this position needs to be filled — types, scope, and
+    /// the declarations that bear on it.
+    pub fn context_for(&self, file: &str, offset: u32) -> Option<HoleContext> {
+        // A probed hole lives in a throwaway session, and its type names that
+        // session's declarations — so the context is assembled *there*, where
+        // the type and the world agree, rather than carried across.
+        match self.written_context(file, offset) {
+            Some(context) => Some(context),
+            None => self.probe(file, offset, Session::written_context),
+        }
+    }
+
+    fn written_context(&self, file: &str, offset: u32) -> Option<HoleContext> {
+        let index = self.index_of(file)?;
+        let (hole, ty) = self.written_hole(file, offset)?;
+        let enclosing = self
+            .fn_at(index, offset)
+            .and_then(|id| self.fn_definition(id));
+
+        let mut related: Vec<Definition> = Vec::new();
+        let mut seen: Vec<String> = Vec::new();
+        // The type that belongs here, and the types its fields are built from
+        // — a reader needs the shape, not the whole graph.
+        for id in referenced_types(&ty) {
+            self.push_type(id, &mut related, &mut seen);
+        }
+        // And whatever could fill it: a candidate is no use without its shape.
+        for fit in &hole.fits {
+            let name = fit.text.split('(').next().unwrap_or(&fit.text).to_string();
+            if let Some(def) = self.named_definition(index, &name)
+                && !seen.contains(&def.what)
+            {
+                seen.push(def.what.clone());
+                related.push(def);
+            }
+        }
+        Some(HoleContext {
+            hole,
+            enclosing,
+            related,
+        })
+    }
+
+    fn fn_definition(&self, id: crate::check::types::FnId) -> Option<Definition> {
+        let info = self.checked.world.fn_info(id);
+        let params: Vec<Ty> = info.params.iter().map(|p| p.ty.clone()).collect();
+        Some(Definition {
+            what: format!("fn {}", info.name),
+            signature: self.show_fn(id, &Ty::Fn(params, Box::new(info.ret.clone()))),
+            docs: info.docs.clone(),
+            at: self.openable(info.module, info.name_span),
+        })
+    }
+
+    fn push_type(
+        &self,
+        id: crate::check::types::StructId,
+        out: &mut Vec<Definition>,
+        seen: &mut Vec<String>,
+    ) {
+        let info = self.checked.world.struct_info(id);
+        let what = format!(
+            "{} {}",
+            if info.is_resource {
+                "resource"
+            } else {
+                "struct"
+            },
+            info.name
+        );
+        if seen.contains(&what) {
+            return;
+        }
+        seen.push(what.clone());
+        let fields: Vec<String> = info
+            .fields
+            .iter()
+            .map(|(name, ty)| format!("    {name}: {}", self.show(ty)))
+            .collect();
+        let field_tys: Vec<Ty> = info.fields.iter().map(|(_, ty)| ty.clone()).collect();
+        out.push(Definition {
+            what,
+            signature: format!("{{\n{}\n}}", fields.join("\n")),
+            docs: info.docs.clone(),
+            at: self.openable(info.module, info.name_span),
+        });
+        // A field's type is part of this type's shape, so it comes too.
+        for ty in field_tys {
+            for id in referenced_types(&ty) {
+                self.push_type(id, out, seen);
+            }
+        }
+    }
+
+    /// The declaration a name refers to, when it is one this query can show.
+    fn named_definition(&self, index: usize, name: &str) -> Option<Definition> {
+        let module = module_id(index);
+        let world = &self.checked.world;
+        let def = world
+            .module(module)
+            .values
+            .get(name)
+            .or_else(|| world.prelude_values.get(name))?;
+        let id = def.sole_fn().or_else(|| def.fns().first().copied())?;
+        self.fn_definition(id)
     }
 
     fn describe_hole(&self, index: usize, hole: &crate::check::Hole) -> HoleAt {

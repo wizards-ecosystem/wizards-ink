@@ -663,10 +663,10 @@ fn capabilities(file: Option<&Path>, json: bool) -> ExitCode {
         Ok(session) => session,
         Err(code) => return code,
     };
-    if session.checked.has_errors() {
-        eprintln!("error: a program that does not check cannot be audited");
-        return ExitCode::FAILURE;
-    }
+    // A wrong `uses` clause is not a reason to refuse: the manifest reads the
+    // *inferred* effects, and the inference is what the clause disagrees with.
+    // An unresolved call is a reason to warn, because its effects are unknown
+    // ([ADR-0029](../../../docs/decisions/0029-marked-core.md)).
     let manifest = wizc::authority::manifest(&session);
     if json {
         println!(
@@ -693,10 +693,22 @@ fn capabilities(file: Option<&Path>, json: bool) -> ExitCode {
             }
         }
     };
+    if let Some(why) = &manifest.unsound {
+        println!(
+            "⚠ this manifest may be incomplete: {why}
+"
+        );
+    }
     show("running it can:", &manifest.program);
     println!();
     show("calling its public API can:", &manifest.package);
-    ExitCode::SUCCESS
+    // A manifest that might understate is not a manifest anyone should act on,
+    // so the exit status says so even though the answer was printed.
+    if manifest.unsound.is_some() {
+        ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
+    }
 }
 
 fn run(

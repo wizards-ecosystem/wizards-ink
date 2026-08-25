@@ -260,3 +260,104 @@ fn a_position_with_no_answer_says_so() {
     assert!(session.expected_type("main.wzi", nowhere).is_none());
     assert!(session.expected_type("nowhere.wzi", 0).is_none());
 }
+
+const DOCUMENTED: &str = "\
+/// A person the system knows about.
+struct User {
+    id: Int
+    name: String
+}
+
+/// The default, when nothing is known.
+fn anonymous() -> User {
+    User(id: 0, name: \"anon\")
+}
+
+fn lookup(id: Int) -> User {
+    ???
+}
+
+fn main() uses io {
+    print(\"{lookup(1).name}{anonymous().name}\")
+}
+";
+
+#[test]
+fn context_for_a_hole_is_assembled_by_the_compiler() {
+    // What a reader needs to fill a gap is the declaration of the type that
+    // belongs there and the shape of what could fill it — not whatever is
+    // written nearby. That is a compiler question, so it is a compiler query.
+    let session = session(DOCUMENTED);
+    let at = DOCUMENTED.find("???").expect("a hole") as u32;
+    let context = session.context_for("main.wzi", at).expect("a context");
+
+    assert_eq!(context.hole.expected, "User");
+    let enclosing = context.enclosing.expect("the function it is inside");
+    assert_eq!(enclosing.what, "fn lookup");
+    assert_eq!(enclosing.signature, "fn(Int) -> User");
+
+    let related: Vec<&str> = context.related.iter().map(|d| d.what.as_str()).collect();
+    assert!(related.contains(&"struct User"), "{related:?}");
+    assert!(related.contains(&"fn anonymous"), "{related:?}");
+
+    // And the docs come with them, which is the point of assembling rather
+    // than retrieving.
+    let user = context
+        .related
+        .iter()
+        .find(|d| d.what == "struct User")
+        .expect("User");
+    assert_eq!(user.docs, "A person the system knows about.");
+    assert!(user.signature.contains("id: Int"), "{}", user.signature);
+    assert!(user.at.is_some(), "a declaration is somewhere");
+}
+
+#[test]
+fn context_reaches_the_types_a_type_is_built_from() {
+    let source = "\
+struct Point {
+    x: Int
+}
+
+struct Line {
+    from: Point
+    to: Point
+}
+
+fn draw() -> Line {
+    ???
+}
+
+fn main() uses io {
+    print(\"{draw().from.x}\")
+}
+";
+    let session = session(source);
+    let at = source.find("???").expect("a hole") as u32;
+    let context = session.context_for("main.wzi", at).expect("a context");
+    let related: Vec<&str> = context.related.iter().map(|d| d.what.as_str()).collect();
+    assert!(related.contains(&"struct Line"), "{related:?}");
+    assert!(
+        related.contains(&"struct Point"),
+        "the shape of a field's type is part of the shape: {related:?}"
+    );
+}
+
+#[test]
+fn context_answers_where_no_hole_is_written() {
+    // A cursor is a hole, so this works between tokens too.
+    let source = "struct User {\n    id: Int\n}\n\nfn f() -> User {\n    \n}\n";
+    let session = session(source);
+    let at = source.find("-> User {\n    ").expect("a body") as u32 + 15;
+    let context = session.context_for("main.wzi", at).expect("a context");
+    assert_eq!(context.hole.expected, "User");
+    assert!(
+        context.related.iter().any(|d| d.what == "struct User"),
+        "{:?}",
+        context.related.iter().map(|d| &d.what).collect::<Vec<_>>()
+    );
+    assert!(
+        session.context_for("main.wzi", 0).is_none(),
+        "not a value position"
+    );
+}

@@ -132,6 +132,15 @@ pub const QUERIES: &[Query] = &[
         ],
     },
     Query {
+        name: "contextFor",
+        summary: "Everything that bears on the gap at a position: the type that belongs                   there, what is in scope, what would fit, and the declarations a reader                   needs — the expected type's own, and every candidate's.",
+        params: &[
+            ("file", true, "path"),
+            ("line", true, "zero-based line"),
+            ("column", true, "zero-based column"),
+        ],
+    },
+    Query {
         name: "effects",
         summary: "What every function in the program can do.",
         params: &[],
@@ -322,6 +331,11 @@ impl Service {
                 let (file, offset) = self.position(params)?;
                 let session = self.for_file(&file)?;
                 Ok(json!(session.fits(&file, offset)))
+            }
+            "contextFor" => {
+                let (file, offset) = self.position(params)?;
+                let session = self.for_file(&file)?;
+                Ok(json!(session.context_for(&file, offset)))
             }
             "effects" => {
                 self.any_open()?;
