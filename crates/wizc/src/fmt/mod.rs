@@ -627,7 +627,7 @@ impl<'a> Builder<'a> {
                         sig.push(doc);
                     }
                     K::ParamList => {
-                        let doc = self.param_list(n);
+                        let doc = self.param_list_in_signature(n);
                         sig.push(doc);
                     }
                     K::UsesClause => uses = Some(n),
@@ -644,6 +644,10 @@ impl<'a> Builder<'a> {
             }
         }
         let sig = self.arena.concat(sig);
+        // The parameters and the return type decide together; the `uses`
+        // clause below decides separately, so a long effect row moves to its
+        // own line without dragging the parameters apart with it.
+        let sig = self.arena.group(sig);
         let head = match uses {
             Some(clause) => {
                 let uses_doc = self.uses_clause(clause);
@@ -1660,6 +1664,19 @@ impl<'a> Builder<'a> {
         self.comma_list(Delims::parens(open, close), &params, Self::param)
     }
 
+    /// A signature's parameter list, whose breaks belong to the signature
+    /// rather than to a group of its own.
+    ///
+    /// A signature too long for one line breaks at its parameters. In its own
+    /// group the list never got the chance: measuring it stops at the first
+    /// break anything after it could take, so
+    /// `fn f(a: A, b: B) -> Result<T, E>` reported that the parameters fit
+    /// and then broke the return type instead.
+    fn param_list_in_signature(&mut self, node: NodeId) -> DocId {
+        let (open, close, params) = self.split_delimited(node);
+        self.comma_list_inner(Delims::parens(open, close), &params, Self::param)
+    }
+
     fn param(&mut self, node: NodeId) -> DocId {
         let mut parts = Vec::new();
         let mut seen_eq = false;
@@ -2002,6 +2019,18 @@ impl<'a> Builder<'a> {
         elements: &[NodeId],
         emit: fn(&mut Self, NodeId) -> DocId,
     ) -> DocId {
+        let inner = self.comma_list_inner(delims, elements, emit);
+        self.arena.group(inner)
+    }
+
+    /// The list without a group of its own, for a caller that owns the
+    /// decision to break it.
+    fn comma_list_inner(
+        &mut self,
+        delims: Delims,
+        elements: &[NodeId],
+        emit: fn(&mut Self, NodeId) -> DocId,
+    ) -> DocId {
         let Delims {
             open,
             close,
@@ -2069,8 +2098,7 @@ impl<'a> Builder<'a> {
             Some(index) => self.tok(index),
             None => self.arena.text(close_text),
         };
-        let all = self.arena.concat(vec![open_doc, body, sl, close_doc]);
-        self.arena.group(all)
+        self.arena.concat(vec![open_doc, body, sl, close_doc])
     }
 
     /// The comma that separates the element just emitted from the next one, if

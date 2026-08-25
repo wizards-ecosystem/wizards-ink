@@ -1469,6 +1469,14 @@ impl<'s> Parser<'s> {
                     self.advance();
                     loop {
                         self.skip_newlines();
+                        // A trailing comma is allowed in every other
+                        // comma-separated list Wizzy has, so it is allowed
+                        // here: one rule beats one rule and an exception,
+                        // and the exception was a formatter bug
+                        // ([spec/01](../../../docs/spec/01-lexical.md)).
+                        if self.at(T::Gt) || self.at_eof() {
+                            break;
+                        }
                         self.type_ref();
                         self.skip_newlines();
                         if !self.eat(T::Comma) {

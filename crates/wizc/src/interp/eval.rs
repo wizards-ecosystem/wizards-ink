@@ -880,11 +880,13 @@ impl<'a> Interp<'a> {
                         if b == 0 {
                             return Err(self.panic_at(module, span, "modulo by zero"));
                         }
-                        Value::Int(
-                            a.checked_rem(b).ok_or_else(|| {
-                                self.panic_at(module, span, "Int overflow in `%`")
-                            })?,
-                        )
+                        // `MIN % -1` is 0, and 0 is an `Int`. `checked_rem`
+                        // refuses it because the instruction it shares with
+                        // division traps on the quotient — which is not this
+                        // expression's answer, and
+                        // [ADR-0013](../../../docs/decisions/0013-numeric-semantics.md)
+                        // traps on overflow, not on arithmetic that fits.
+                        Value::Int(a.wrapping_rem(b))
                     }
                     Lt => Value::Bool(a < b),
                     Le => Value::Bool(a <= b),

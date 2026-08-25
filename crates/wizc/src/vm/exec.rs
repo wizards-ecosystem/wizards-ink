@@ -929,8 +929,12 @@ impl<'a> Vm<'a> {
             let what = if remainder { "modulo" } else { "division" };
             return Err(self.raise_boxed(module, span, format!("{what} by zero")));
         }
+        // `MIN % -1` is 0, and 0 is an `Int`: `checked_rem` refuses it only
+        // because the instruction it shares with division traps on the
+        // quotient. Overflow traps; arithmetic that fits does not
+        // ([ADR-0013](../../../docs/decisions/0013-numeric-semantics.md)).
         let value = if remainder {
-            x.checked_rem(y)
+            Some(x.wrapping_rem(y))
         } else {
             x.checked_div(y)
         };

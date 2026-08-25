@@ -52,9 +52,10 @@ Two companion rules close the classic newline-inference bug holes
   of a block may produce a value without consuming it; a discarded value must be written
   `let _ = expr`. A stray `-c` statement is therefore an error, never silently dead code.
 
-Struct fields, enum variants, function arguments, list/map elements, and match arms are
-separated by **newlines or commas** — a trailing comma is always allowed. (The original
-draft's ambiguous "two spaces" separator does not exist.)
+Struct fields, enum variants, function parameters and arguments, list/map elements, type
+arguments, and match arms are separated by **newlines or commas** — a trailing comma is
+always allowed, in every one of them. (The original draft's ambiguous "two spaces"
+separator does not exist.)
 
 ## Keywords
 

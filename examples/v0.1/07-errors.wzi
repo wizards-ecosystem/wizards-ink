@@ -32,6 +32,15 @@ fn parse_config(text: String) -> Result<Config, ConfigError> {
     Ok(Config(host: host, port: port))
 }
 
+fn describe_failure(
+    source: String,
+    line: Int,
+    error: ConfigError,
+    verbose: Bool,
+) -> Result<String, ConfigError> {
+    if verbose { Ok("{source}:{line}: {error}") } else { Ok("{error}") }
+}
+
 fn main() uses io {
     match parse_config("localhost\n8080") {
         Ok(cfg) => print("connecting to {cfg.host}:{cfg.port}")
@@ -42,6 +51,11 @@ fn main() uses io {
         Ok(_) => panic("should not parse")
         Err(ConfigError.BadPort(raw)) => print("rejected port: {raw}")
         Err(e) => print("other error: {e}")
+    }
+
+    match describe_failure("wizzy.conf", 2, ConfigError.Empty, true) {
+        Ok(line) => print(line)
+        Err(e) => print("{e}")
     }
 }
 

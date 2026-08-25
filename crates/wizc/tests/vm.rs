@@ -449,6 +449,22 @@ fn audited_divergences_stay_fixed() {
             "fn n(v: Int, tag: String) -> Int uses io {\n    print(tag)\n    v\n}\nfn main() uses io {\n    var g = [[0]]\n    g[n(0, \"outer\")][n(0, \"inner\")] = 1\n    var m = [\"a\": [\"b\": 0]]\n    m[key(\"first\")][key(\"second\")] = 7\n    print(\"{g} {m}\")\n}\nfn key(tag: String) -> String uses io {\n    print(tag)\n    if tag == \"first\" { \"a\" } else { \"b\" }\n}\n",
         ),
         (
+            "the least Int modulo -1 is 0, which is an Int",
+            "fn main() uses io {
+    let lo = -9223372036854775807 - 1
+    print(\"{lo % -1}\")
+}
+",
+        ),
+        (
+            "the least Int divided by -1 is not an Int, and traps",
+            "fn main() uses io {
+    let lo = -9223372036854775807 - 1
+    print(\"{lo / -1}\")
+}
+",
+        ),
+        (
             "modulo by zero says modulo",
             "fn main() uses io {\n    let d = 0\n    print(\"{7 % d}\")\n}\n",
         ),

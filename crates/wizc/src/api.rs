@@ -291,11 +291,19 @@ impl Session {
 
     // ---- positions ----
 
+    /// A line and column as a person counts them, turned into the byte
+    /// offset everything here uses.
+    ///
+    /// Characters, to match what [At] reports; `offset_of_utf16` is the twin
+    /// for editors, which count in UTF-16 code units.
     pub fn offset_of(&self, file: &str, line: u32, column: u32) -> Option<u32> {
         let source = self.source(file)?;
         let lines = LineIndex::new(source);
-        let offset = lines.offset(line_index::LineCol { line, col: column })?;
-        Some(u32::from(offset))
+        let narrow = lines.to_utf8(
+            line_index::WideEncoding::Utf32,
+            line_index::WideLineCol { line, col: column },
+        )?;
+        lines.offset(narrow).map(u32::from)
     }
 
     /// An editor's column, in the UTF-16 code units LSP counts, turned into
@@ -308,6 +316,13 @@ impl Session {
             line_index::WideLineCol { line, col: column },
         )?;
         lines.offset(narrow).map(u32::from)
+    }
+
+    /// The reverse of [Session::offset_of]: a byte offset as a person would
+    /// point at it.
+    pub fn at(&self, file: &str, offset: u32) -> Option<At> {
+        let source = self.source(file)?;
+        Some(at(&LineIndex::new(source), offset))
     }
 
     /// The reverse: a byte offset as an editor would point at it.
@@ -1585,9 +1600,15 @@ fn narrower(a: Span, b: Span) -> bool {
 
 fn at(lines: &LineIndex, offset: u32) -> At {
     let pos = lines.line_col(TextSize::new(offset));
-    At {
-        line: pos.line,
-        column: pos.col,
+    match lines.to_wide(line_index::WideEncoding::Utf32, pos) {
+        Some(wide) => At {
+            line: wide.line,
+            column: wide.col,
+        },
+        None => At {
+            line: pos.line,
+            column: pos.col,
+        },
     }
 }
 

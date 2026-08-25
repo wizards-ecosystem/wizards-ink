@@ -83,14 +83,14 @@ pub fn render(diagnostic: &Diagnostic, path: &str, source: &str) -> String {
         "{severity}[{code}]: {message}\n{gutter}--> {path}:{line_col}\n{source_line}",
         code = diagnostic.code,
         message = diagnostic.message,
-        line_col = line_col(&index, diagnostic.span),
+        line_col = line_col(&index, source, diagnostic.span),
     );
     for label in &diagnostic.labels {
         let (note, note_gutter) = excerpt(&index, source, label.span);
         out.push_str(&format!(
             "\n{note_gutter} note: {}\n{note_gutter}--> {path}:{line_col}\n{note}",
             label.message,
-            line_col = line_col(&index, label.span),
+            line_col = line_col(&index, source, label.span),
         ));
     }
     for fixit in &diagnostic.fixits {
@@ -99,9 +99,19 @@ pub fn render(diagnostic: &Diagnostic, path: &str, source: &str) -> String {
     out
 }
 
-fn line_col(index: &LineIndex, span: Span) -> String {
+fn line_col(index: &LineIndex, source: &str, span: Span) -> String {
     let pos = index.line_col(line_index::TextSize::new(span.start));
-    format!("{}:{}", pos.line + 1, pos.col + 1)
+    let line = source.lines().nth(pos.line as usize).unwrap_or("");
+    format!("{}:{}", pos.line + 1, chars_in(line, pos.col as usize) + 1)
+}
+
+/// How many characters of `text` start before byte `bytes`.
+///
+/// A column counted in bytes drifts one to the right for every extra byte of
+/// every character before it on the line, which puts the caret under the
+/// wrong thing in exactly the files where a reader needs it most.
+fn chars_in(text: &str, bytes: usize) -> usize {
+    text.char_indices().take_while(|(i, _)| *i < bytes).count()
 }
 
 /// The source line a span sits on, with carets under it, and the blank gutter
@@ -110,8 +120,9 @@ fn excerpt(index: &LineIndex, source: &str, span: Span) -> (String, String) {
     let pos = index.line_col(line_index::TextSize::new(span.start));
     let line_text = source.lines().nth(pos.line as usize).unwrap_or("");
     let line_no = pos.line + 1;
-    let col = pos.col as usize;
-    let width = (span.len() as usize).clamp(1, line_text.len().saturating_sub(col).max(1));
+    let col = chars_in(line_text, pos.col as usize);
+    let rest = line_text.get(pos.col as usize..).unwrap_or("");
+    let width = chars_in(rest, span.len() as usize).max(1);
     let gutter = " ".repeat(line_no.to_string().len());
     (
         format!(
@@ -121,4 +132,58 @@ fn excerpt(index: &LineIndex, source: &str, span: Span) -> (String, String) {
         ),
         gutter,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `é` is two bytes, so a column counted in bytes lands one past the
+    /// thing it points at — and further with every character before it.
+    const LINE: &str = "let s = \"hé\" + wrong";
+
+    fn at_wrong() -> Span {
+        let start = LINE.find("wrong").expect("in the line") as u32;
+        Span::new(start, start + "wrong".len() as u32)
+    }
+
+    #[test]
+    fn a_column_counts_characters() {
+        let rendered = render(
+            &Diagnostic::error("test", at_wrong(), "here"),
+            "main.wzi",
+            LINE,
+        );
+        assert!(rendered.contains("main.wzi:1:16"), "{rendered}");
+    }
+
+    #[test]
+    fn the_caret_lands_under_the_span() {
+        let rendered = render(
+            &Diagnostic::error("test", at_wrong(), "here"),
+            "main.wzi",
+            LINE,
+        );
+        let caret_line = rendered.lines().last().expect("a caret line");
+        let source_line = rendered
+            .lines()
+            .find(|l| l.contains(LINE))
+            .expect("the source line");
+        // Characters on both sides: the caret line is ASCII and the source
+        // line is not, so their byte offsets are not comparable.
+        let carets = chars_in(caret_line, caret_line.find('^').expect("carets"));
+        let word = chars_in(source_line, source_line.find("wrong").expect("the word"));
+        assert_eq!(carets, word, "\n{rendered}");
+        assert_eq!(caret_line.matches('^').count(), "wrong".len());
+    }
+
+    #[test]
+    fn a_caret_is_as_wide_as_the_characters_it_covers() {
+        let start = LINE.find("\"hé\"").expect("in the line") as u32;
+        let span = Span::new(start, start + "\"hé\"".len() as u32);
+        let rendered = render(&Diagnostic::error("test", span, "here"), "main.wzi", LINE);
+        let caret_line = rendered.lines().last().expect("a caret line");
+        // Four characters, five bytes.
+        assert_eq!(caret_line.matches('^').count(), 4, "\n{rendered}");
+    }
 }

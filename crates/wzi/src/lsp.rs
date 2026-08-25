@@ -338,15 +338,13 @@ fn at(service: &mut Service, params: &Value, method: &str) -> Result<Value, Stri
         .pointer("/position/character")
         .and_then(Value::as_u64)
         .unwrap_or(0) as u32;
+    // An editor counts a column in UTF-16 code units and the query service
+    // counts it in characters, so the offset is what the two agree on.
     let column = service
         .session_of(&path)
-        .and_then(|session| session.offset_of_utf16(&path, line, character))
-        .and_then(|offset| {
-            service.session_of(&path).and_then(|session| {
-                session
-                    .offset_of(&path, line, 0)
-                    .map(|start| offset - start)
-            })
+        .and_then(|session| {
+            let offset = session.offset_of_utf16(&path, line, character)?;
+            session.at(&path, offset).map(|at| at.column)
         })
         .unwrap_or(character);
     service.call(

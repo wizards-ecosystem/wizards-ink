@@ -184,3 +184,63 @@ fn an_effect_row_in_a_type_keeps_its_parentheses() {
     let single = "fn f(g: fn() -> Int uses io) -> Int {\n    g()\n}\n";
     assert_eq!(idempotent(single), single);
 }
+
+/// A signature too long for one line breaks at its parameters.
+///
+/// It used to break inside the return type instead, leaving the parameters
+/// on a 94-column line — and the result did not parse, because the trailing
+/// comma the formatter emits was rejected between angle brackets. Both ends
+/// of that are fixed: the list breaks in the right place, and a trailing
+/// comma is allowed in every comma-separated list Wizzy has.
+#[test]
+fn a_signature_breaks_at_its_parameters() {
+    assert_eq!(
+        idempotent(
+            "fn parse_atom(ts: List<Int>, i: inout Int, env: Map<String, Float>) -> Result<Float, String> {\n    Ok(1.0)\n}\n"
+        ),
+        "fn parse_atom(\n    ts: List<Int>,\n    i: inout Int,\n    env: Map<String, Float>,\n) -> Result<Float, String> {\n    Ok(1.0)\n}\n"
+    );
+}
+
+#[test]
+fn a_signature_that_fits_stays_on_one_line() {
+    assert_eq!(
+        idempotent("fn f(a: Int, b: Int) -> Result<Int, String> {\n    Ok(a + b)\n}\n"),
+        "fn f(a: Int, b: Int) -> Result<Int, String> {\n    Ok(a + b)\n}\n"
+    );
+}
+
+#[test]
+fn a_return_type_breaks_only_when_nothing_else_can() {
+    // No parameters to break, so the type arguments are the only give in the
+    // line — and the trailing comma there has to be legal, or the formatter
+    // writes a file the parser rejects.
+    let out = idempotent(
+        "fn nothing_to_break() -> Map<String, List<Map<String, List<Result<Map<String, Int>, Int>>>>> {\n    [:]\n}\n",
+    );
+    assert!(out.starts_with("fn nothing_to_break() -> Map<\n"), "{out}");
+    assert!(out.contains(",\n> {"), "{out}");
+}
+
+#[test]
+fn the_uses_clause_breaks_without_taking_the_parameters_with_it() {
+    let out = idempotent(
+        "fn with_effects(path: String, contents: String, mode: Int, retries: Int) uses io, fs.write {\n    print(\"{path}{contents}{mode}{retries}\")\n}\n",
+    );
+    assert!(
+        out.starts_with(
+            "fn with_effects(path: String, contents: String, mode: Int, retries: Int)\n    uses fs.write, io\n{\n"
+        ),
+        "{out}"
+    );
+}
+
+#[test]
+fn a_trailing_comma_between_angle_brackets_is_kept_readable() {
+    // What the author wrote collapses to one line when it fits; what matters
+    // is that neither spelling is a syntax error.
+    assert_eq!(
+        idempotent("fn f() -> Result<\n    Float,\n    String,\n> {\n    Ok(1.0)\n}\n"),
+        "fn f() -> Result<Float, String> {\n    Ok(1.0)\n}\n"
+    );
+}
