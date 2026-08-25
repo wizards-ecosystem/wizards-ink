@@ -161,6 +161,9 @@ pub struct ParamSig {
     pub ty: Ty,
     pub default: Option<ast::ExprId>,
     pub span: Span,
+    /// Whether a closure written here can outlive the call
+    /// ([escape](super::escape)). Only a `fn`-typed parameter is ever asked.
+    pub nonescaping: bool,
 }
 
 #[derive(Debug)]
@@ -1403,8 +1406,9 @@ impl World {
                     let generics: Vec<String> =
                         def.generics.iter().map(|g| g.name.text.clone()).collect();
                     let bounds = self.fns[id.0 as usize].bounds.clone();
+                    let nonescaping = super::escape::nonescaping_params(module, def);
                     let mut params = Vec::new();
-                    for param in &def.params {
+                    for (index, param) in def.params.iter().enumerate() {
                         if params.iter().any(|p: &ParamSig| p.name == param.name.text) {
                             diagnostics.push(Diagnostic::error(
                                 "duplicate-param",
@@ -1427,6 +1431,7 @@ impl World {
                             ty,
                             default: param.default,
                             span: param.name.span,
+                            nonescaping: nonescaping[index],
                         });
                     }
                     let ret = match def.ret {

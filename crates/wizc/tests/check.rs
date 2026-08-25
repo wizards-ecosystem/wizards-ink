@@ -445,9 +445,55 @@ fn nonescaping_closures_may_mutate_captures() {
 
 #[test]
 fn escaping_closures_cannot_mutate_captures() {
+    // spec/05 names this error. It used to come out as `immutable`, telling the
+    // author to declare `var` on a variable already declared `var` — which
+    // sends them looking for a typo instead of at the closure.
     assert_code(
         "fn f() -> fn() -> Int {\n    var count = 0\n    fn() {\n        count += 1\n        count\n    }\n}\n",
-        "immutable",
+        "escaping-capture",
+    );
+    // A struct field is a store, so a closure written there outlives the frame
+    // exactly as a returned one does.
+    assert_code(
+        "struct H {\n    g: fn() -> Int\n}\nfn f() -> H {\n    var count = 0\n    H(g: fn() {\n        count += 1\n        count\n    })\n}\n",
+        "escaping-capture",
+    );
+    // And so does an enum payload.
+    assert_code(
+        "enum C {\n    Get(fn() -> Int)\n}\nfn f() -> C {\n    var count = 0\n    C.Get(fn() {\n        count += 1\n        count\n    })\n}\n",
+        "escaping-capture",
+    );
+}
+
+/// spec/05: a closure parameter is non-escaping unless the function stores or
+/// returns it, and the compiler infers which.
+///
+/// Both halves matter. Losing the first makes the accumulator idiom the spec
+/// prints uncompilable. Losing the second let a closure stored in a struct keep
+/// a live reference into a frame that had already returned — through which
+/// `inout` handed it the uninitialised hole, and a program that checked clean
+/// put `()` into a `List<Int>`.
+#[test]
+fn a_closure_escapes_exactly_when_the_callee_can_keep_it() {
+    // Only ever called, so it cannot outlive the call, so it may mutate.
+    assert_clean(
+        "fn each(xs: List<Int>, f: fn(Int)) {\n    for x in xs {\n        f(x)\n    }\n}\nfn g() {\n    var total = 0\n    each([1, 2], fn(s) {\n        total += s\n    })\n}\n",
+    );
+    // Returned.
+    assert_code(
+        "fn keep(f: fn() -> Int) -> fn() -> Int {\n    f\n}\nfn g() {\n    var n = 0\n    let k = keep(fn() {\n        n += 1\n        n\n    })\n}\n",
+        "escaping-capture",
+    );
+    // Stored in a collection the caller keeps.
+    assert_code(
+        "fn hold(f: fn() -> Int) -> List<fn() -> Int> {\n    [f]\n}\nfn g() {\n    var n = 0\n    let k = hold(fn() {\n        n += 1\n        n\n    })\n}\n",
+        "escaping-capture",
+    );
+    // A generic parameter is a store as far as this pass can see: `T` comes
+    // back out, so whatever went in can outlive the call.
+    assert_code(
+        "fn id<T>(x: T) -> T {\n    x\n}\nfn g() {\n    var n = 0\n    let k = id(fn() {\n        n += 1\n        n\n    })\n}\n",
+        "escaping-capture",
     );
 }
 

@@ -1,5 +1,6 @@
 pub mod effect_check;
 pub mod effects;
+pub mod escape;
 pub mod exhaust;
 pub mod infer;
 pub mod inhabited;

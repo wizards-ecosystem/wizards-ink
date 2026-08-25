@@ -128,8 +128,24 @@ struct CaptureInfo {
     source: CaptureSource,
     name: String,
     ty: Ty,
-    can_mutate: bool,
+    mutability: Mutability,
     is_fn_param: bool,
+}
+
+/// Whether a captured name can be assigned through, and if not, why not.
+///
+/// The reason is kept rather than folded into a `bool`, because the two are
+/// different mistakes and the advice for one is wrong for the other: telling
+/// someone to write `var` on a variable they already wrote `var` on sends
+/// them looking for a typo instead of at the closure.
+#[derive(Clone, Copy, PartialEq)]
+enum Mutability {
+    Yes,
+    /// Declared with `let`.
+    Declared,
+    /// Reached through a closure that outlives the frame, so what it holds is
+    /// a copy ([spec/05](../../../../docs/spec/05-functions.md)).
+    Copied,
 }
 
 /// A point in the checker's accumulators, for [Checker::rewind].
@@ -450,7 +466,7 @@ impl<'a> Checker<'a> {
             return Some((
                 NameRes::Capture(idx as u32),
                 c.ty.clone(),
-                c.can_mutate,
+                c.mutability == Mutability::Yes,
                 c.is_fn_param,
                 true,
             ));
@@ -489,7 +505,11 @@ impl<'a> Checker<'a> {
         let is_fn_param = self.bodies[level].locals[slot as usize].is_param
             && matches!(self.u.shallow(&ty), Ty::Fn(..));
         let all_nonescaping = self.bodies[level + 1..=top].iter().all(|b| !b.escaping);
-        let can_mutate = assignable && all_nonescaping;
+        let mutability = match (assignable, all_nonescaping) {
+            (false, _) => Mutability::Declared,
+            (true, false) => Mutability::Copied,
+            (true, true) => Mutability::Yes,
+        };
 
         let mut source = CaptureSource::Local(slot);
         let mut idx = 0u32;
@@ -513,7 +533,7 @@ impl<'a> Checker<'a> {
                         source,
                         name: name.to_string(),
                         ty: ty.clone(),
-                        can_mutate,
+                        mutability,
                         is_fn_param,
                     });
                     self.bodies[i].captures.len() as u32 - 1
@@ -521,7 +541,13 @@ impl<'a> Checker<'a> {
             };
             source = CaptureSource::Capture(idx);
         }
-        Some((NameRes::Capture(idx), ty, can_mutate, is_fn_param, true))
+        Some((
+            NameRes::Capture(idx),
+            ty,
+            mutability == Mutability::Yes,
+            is_fn_param,
+            true,
+        ))
     }
 
     // ---- name resolution ----
@@ -1397,11 +1423,11 @@ impl<'a> Checker<'a> {
                             "`&` marks inout parameters; function values have none",
                         );
                     }
-                    self.infer_arg(arg.value, Some(param));
+                    self.infer_arg(arg.value, Some(param), false);
                     sources.push(ArgSource::Given(i as u32));
                 }
                 for arg in args.iter().skip(params.len()) {
-                    self.infer_arg(arg.value, None);
+                    self.infer_arg(arg.value, None, false);
                 }
                 self.tables.call_res.insert(
                     expr,
@@ -1422,7 +1448,7 @@ impl<'a> Checker<'a> {
                     format!("this has type {shown}, which is not callable"),
                 );
                 for arg in args {
-                    self.infer_arg(arg.value, None);
+                    self.infer_arg(arg.value, None, false);
                 }
                 Ty::Error
             }
@@ -1467,7 +1493,7 @@ impl<'a> Checker<'a> {
                     "enum variants take positional values",
                 );
             }
-            self.infer_arg(arg.value, payload.get(i));
+            self.infer_arg(arg.value, payload.get(i), false);
             sources.push(ArgSource::Given(i as u32));
         }
         self.tables.call_res.insert(
@@ -1505,7 +1531,7 @@ impl<'a> Checker<'a> {
                     arg_span,
                     format!("`{struct_name}` construction labels every field — `{struct_name}(field: value)`"),
                 );
-                self.infer_arg(arg.value, None);
+                self.infer_arg(arg.value, None, false);
                 continue;
             };
             match fields.iter().position(|(n, _)| n == &label.text) {
@@ -1517,7 +1543,7 @@ impl<'a> Checker<'a> {
                             format!("field `{}` is given twice", label.text),
                         );
                     }
-                    self.infer_arg(arg.value, Some(&fields[idx].1.clone()));
+                    self.infer_arg(arg.value, Some(&fields[idx].1.clone()), false);
                     sources[idx] = Some(ArgSource::Given(i as u32));
                 }
                 None => {
@@ -1526,7 +1552,7 @@ impl<'a> Checker<'a> {
                         label.span,
                         format!("`{struct_name}` has no field `{}`", label.text),
                     );
-                    self.infer_arg(arg.value, None);
+                    self.infer_arg(arg.value, None, false);
                 }
             }
         }
@@ -1568,6 +1594,7 @@ impl<'a> Checker<'a> {
             inout: bool,
             ty: Ty,
             default: Option<ExprId>,
+            nonescaping: bool,
         }
         let params: Vec<ParamView>;
         let ret: Ty;
@@ -1592,6 +1619,7 @@ impl<'a> Checker<'a> {
                         inout: p.inout,
                         ty: p.ty.instantiate(&generic_args),
                         default: p.default,
+                        nonescaping: p.nonescaping,
                     })
                     .collect();
                 ret = info.ret.instantiate(&generic_args);
@@ -1609,6 +1637,9 @@ impl<'a> Checker<'a> {
                         inout: i == 0 && sig.first_inout,
                         ty: t.instantiate(&generic_args),
                         default: None,
+                        // No builtin takes a closure; every one that looks like
+                        // it does is the Wizzy prelude.
+                        nonescaping: false,
                     })
                     .collect();
                 ret = sig.ret.instantiate(&generic_args);
@@ -1660,7 +1691,7 @@ impl<'a> Checker<'a> {
                                 args.len() + offset
                             ),
                         );
-                        let extra = self.infer_arg(arg.value, None);
+                        let extra = self.infer_arg(arg.value, None, false);
                         // No parameter checked this argument, because there is
                         // no parameter — so nothing will ever settle its type,
                         // and every unsettled part would be reported again as a
@@ -1690,7 +1721,7 @@ impl<'a> Checker<'a> {
                                     .push_str(&format!(" — parameters are: {}", names.join(", ")));
                             }
                             self.error("unknown-label", label.span, message);
-                            self.infer_arg(arg.value, None);
+                            self.infer_arg(arg.value, None, false);
                             continue;
                         }
                     }
@@ -1698,7 +1729,7 @@ impl<'a> Checker<'a> {
             };
             if filled[param_idx].is_some() {
                 self.error("duplicate-arg", arg_span, "this parameter is already given");
-                self.infer_arg(arg.value, None);
+                self.infer_arg(arg.value, None, false);
                 continue;
             }
             let param = &params[param_idx];
@@ -1717,11 +1748,12 @@ impl<'a> Checker<'a> {
                 );
             }
             let expected = param.ty.clone();
+            let nonescaping = param.nonescaping;
             if arg.is_ref {
                 let place_ty = self.check_place(arg.value, true);
                 self.unify_at(&place_ty, &expected, arg_span, "this inout argument");
             } else {
-                self.infer_arg(arg.value, Some(&expected));
+                self.infer_arg(arg.value, Some(&expected), nonescaping);
             }
             filled[param_idx] = Some(ArgSource::Given(i as u32));
         }
@@ -1789,18 +1821,18 @@ impl<'a> Checker<'a> {
                 format!("`{name}` is several functions here, and they are told apart by their first argument"),
             );
             for arg in args {
-                self.infer_arg(arg.value, None);
+                self.infer_arg(arg.value, None, false);
             }
             return Ty::Error;
         };
         let first_ty = if first.is_ref {
             self.check_place(first.value, true)
         } else {
-            self.infer_arg(first.value, None)
+            self.infer_arg(first.value, None, false)
         };
         if matches!(first_ty, Ty::Error) {
             for arg in args.iter().skip(1) {
-                self.infer_arg(arg.value, None);
+                self.infer_arg(arg.value, None, false);
             }
             return Ty::Error;
         }
@@ -1820,7 +1852,7 @@ impl<'a> Checker<'a> {
                     format!("no `{name}` in that module takes {shown} first"),
                 );
                 for arg in args.iter().skip(1) {
-                    self.infer_arg(arg.value, None);
+                    self.infer_arg(arg.value, None, false);
                 }
                 Ty::Error
             }
@@ -2034,7 +2066,7 @@ impl<'a> Checker<'a> {
                         ),
                     );
                     for arg in args {
-                        self.infer_arg(arg.value, None);
+                        self.infer_arg(arg.value, None, false);
                     }
                     return Ty::Error;
                 }
@@ -2047,7 +2079,7 @@ impl<'a> Checker<'a> {
                     if arg.is_ref {
                         self.check_place(arg.value, true)
                     } else {
-                        self.infer_arg(arg.value, None)
+                        self.infer_arg(arg.value, None, false)
                     }
                 }
                 None => {
@@ -2102,7 +2134,7 @@ impl<'a> Checker<'a> {
         if matches!(first_ty, Ty::Error) {
             let done = first.map(|arg| arg.value);
             for arg in args.iter().filter(|arg| Some(arg.value) != done) {
-                self.infer_arg(arg.value, None);
+                self.infer_arg(arg.value, None, false);
             }
             return Ty::Error;
         }
@@ -2142,7 +2174,7 @@ impl<'a> Checker<'a> {
                 // unreported because nothing ever looked at it.
                 let done = first.map(|arg| arg.value);
                 for arg in args.iter().filter(|arg| Some(arg.value) != done) {
-                    self.infer_arg(arg.value, None);
+                    self.infer_arg(arg.value, None, false);
                 }
                 Ty::Error
             }
@@ -2205,11 +2237,11 @@ impl<'a> Checker<'a> {
                                     "built-in functions take positional arguments",
                                 );
                             }
-                            self.infer_arg(arg.value, Some(param));
+                            self.infer_arg(arg.value, Some(param), false);
                             sources.push(ArgSource::Given(i as u32));
                         }
                         for arg in args.iter().skip(params.len().max(1)) {
-                            self.infer_arg(arg.value, None);
+                            self.infer_arg(arg.value, None, false);
                         }
                         self.check_exclusivity(args, None, span);
                         self.tables.call_res.insert(
@@ -2372,7 +2404,7 @@ impl<'a> Checker<'a> {
 
         if matches!(self.u.shallow(&recv_ty), Ty::Error) {
             for arg in args {
-                self.infer_arg(arg.value, None);
+                self.infer_arg(arg.value, None, false);
             }
             return Ty::Error;
         }
@@ -2414,7 +2446,7 @@ impl<'a> Checker<'a> {
                 }
                 self.error("unknown-method", name.span, message);
                 for arg in args {
-                    self.infer_arg(arg.value, None);
+                    self.infer_arg(arg.value, None, false);
                 }
                 return Ty::Error;
             }
@@ -2463,10 +2495,20 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// Argument inference: closures passed directly are non-escaping.
-    fn infer_arg(&mut self, expr: ExprId, expected: Option<&Ty>) -> Ty {
+    /// Infers an argument, given whether a closure written here dies with the
+    /// call.
+    ///
+    /// A non-escaping closure captures enclosing `var`s as cells it can still
+    /// reach, which is sound exactly when it cannot outlive them
+    /// ([spec/05](../../../../docs/spec/05-functions.md)). Whether it can is
+    /// the callee's property, computed by [escape](super::escape) — so it is
+    /// passed in rather than assumed. Every position that does not know the
+    /// callee says `false`: a struct field and an enum payload are stores, a
+    /// call through a function value has no body to inspect, and a surplus
+    /// argument has no parameter at all.
+    fn infer_arg(&mut self, expr: ExprId, expected: Option<&Ty>, nonescaping: bool) -> Ty {
         if matches!(self.ast.expr(expr).kind, ExprKind::Closure { .. }) {
-            let ty = self.infer_closure(expr, expected, false);
+            let ty = self.infer_closure(expr, expected, !nonescaping);
             if let Some(exp) = expected {
                 self.unify_at(&ty, exp, self.ast.expr(expr).span, "this closure");
             }
@@ -3437,22 +3479,39 @@ impl<'a> Checker<'a> {
                 Resolved::Value(res, ty) => {
                     self.tables.name_res.insert(expr, res);
                     if need_mut {
-                        let ok = match res {
-                            NameRes::Local(slot) => self.body().locals[slot as usize].assignable,
-                            NameRes::Capture(idx) => self.body().captures[idx as usize].can_mutate,
-                            _ => false,
-                        };
-                        if !ok {
-                            let message = match res {
-                                NameRes::Local(_) | NameRes::Capture(_) => format!(
-                                    "`{name}` is immutable — declare it with `var` to mutate it"
-                                ),
-                                NameRes::Const(_) => {
-                                    format!("`{name}` is a constant and can never change")
+                        let how = match res {
+                            NameRes::Local(slot) => {
+                                if self.body().locals[slot as usize].assignable {
+                                    Mutability::Yes
+                                } else {
+                                    Mutability::Declared
                                 }
-                                _ => format!("`{name}` is not a variable"),
+                            }
+                            NameRes::Capture(idx) => self.body().captures[idx as usize].mutability,
+                            _ => Mutability::Declared,
+                        };
+                        if how != Mutability::Yes {
+                            // A closure that outlives the frame holds copies, so
+                            // the write would land somewhere nobody can read
+                            // ([spec/05](../../../../docs/spec/05-functions.md)).
+                            let (code, message) = match (res, how) {
+                                (_, Mutability::Copied) => (
+                                    "escaping-capture",
+                                    format!("`{name}` is captured by value in an escaping closure"),
+                                ),
+                                (NameRes::Const(_), _) => (
+                                    "immutable",
+                                    format!("`{name}` is a constant and can never change"),
+                                ),
+                                (NameRes::Local(_) | NameRes::Capture(_), _) => (
+                                    "immutable",
+                                    format!(
+                                        "`{name}` is immutable — declare it with `var` to mutate it"
+                                    ),
+                                ),
+                                _ => ("immutable", format!("`{name}` is not a variable")),
                             };
-                            self.error("immutable", span, message);
+                            self.error(code, span, message);
                         }
                     }
                     self.audit.push((span, ty.clone()));

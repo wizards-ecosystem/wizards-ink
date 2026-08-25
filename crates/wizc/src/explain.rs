@@ -571,6 +571,31 @@ the callee asked for it.
 See docs/spec/05-functions.md.",
     ),
     (
+        "escaping-capture",
+        "A closure that outlives the frame it was written in captures copies, so a write
+to one would never be visible outside it.
+
+    fn make() -> Handler {
+        var count = 0
+        Handler(on: fn() { count += 1 })    // error
+    }
+
+A closure is escaping when whatever receives it can keep it: a struct field, an
+enum payload, a list, a return value, or a parameter the callee stores rather
+than only calls. A closure that is only called during the call it was passed to
+is non-escaping, and may capture and mutate freely:
+
+    var total = 0
+    scores.for_each(fn(s) { total += s })    // fine
+
+For state that has to live longer, take and return it instead of mutating a
+capture — the reducer shape:
+
+    fn(state: State, event: Event) -> State
+
+See docs/spec/05-functions.md.",
+    ),
+    (
         "immutable",
         "\
 A `let` binding cannot be reassigned.
