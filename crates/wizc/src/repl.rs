@@ -33,13 +33,41 @@ pub struct Repl {
     seed: u64,
 }
 
-/// A rejection reaches `feed` with its leading diagnostic code still attached,
-/// so deciding what an entry *was* is a test on the code rather than on the
-/// prose that renders it. Everyone else sees the prose.
-fn readable(report: String) -> String {
-    match report.split_once(char::from(0)) {
-        Some((_, text)) => text.to_string(),
-        None => report,
+/// Why an entry was refused: the code the session decides on, and the prose a
+/// person reads.
+///
+/// Two fields rather than one string. Deciding what an entry *was* is a test on
+/// the diagnostic, and the code used to reach `feed` glued to the front of the
+/// rendered text with a NUL between them, to be split apart again — structured
+/// data flattened into a string and re-parsed, in a compiler whose diagnostics
+/// are structured data first. It also could not survive a message containing a
+/// NUL, which a Wizzy string literal may hold.
+pub struct Rejection {
+    /// The leading diagnostic's code, when a diagnostic produced this.
+    pub code: Option<&'static str>,
+    pub text: String,
+}
+
+impl Rejection {
+    fn new(code: &'static str, text: String) -> Rejection {
+        Rejection {
+            code: Some(code),
+            text,
+        }
+    }
+
+    /// A refusal that is the session's own rule rather than a diagnostic.
+    fn bare(text: impl Into<String>) -> Rejection {
+        Rejection {
+            code: None,
+            text: text.into(),
+        }
+    }
+}
+
+impl std::fmt::Display for Rejection {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.text)
     }
 }
 
@@ -47,7 +75,7 @@ pub enum Answer {
     /// Nothing to say: an item, or a statement with no value.
     Quiet,
     /// The program does not check. These are exactly `wzi check`'s words.
-    Rejected(String),
+    Rejected(Rejection),
     /// It ran and printed this.
     Printed(String),
     /// It ran and panicked.
@@ -73,29 +101,24 @@ impl Repl {
         if entry.trim().is_empty() {
             return Answer::Quiet;
         }
-        let answer = if is_item(entry) {
-            self.add_item(entry)
-        } else {
-            // A statement is a statement. An *expression* is the one the
-            // compiler complains about, and the complaint is exactly the
-            // signal: a value nobody used is a value worth showing.
-            match self.add(&[entry.to_string()]) {
-                Answer::Rejected(report) if report.starts_with("unused-result") => {
-                    self.values += 1;
-                    let name = format!("_{}", self.values);
-                    let bind = format!("let {name} = {entry}");
-                    match self.add(&[bind.clone(), format!("print(\"{{{name}}}\")")]) {
-                        // No text form: keep the binding, which is still worth
-                        // having, and say nothing.
-                        Answer::Rejected(_) => self.add(&[bind]),
-                        answer => answer,
-                    }
+        if is_item(entry) {
+            return self.add_item(entry);
+        }
+        // A statement is a statement. An *expression* is the one the compiler
+        // complains about, and the complaint is exactly the signal: a value
+        // nobody used is a value worth showing.
+        match self.add(&[entry.to_string()]) {
+            Answer::Rejected(why) if why.code == Some("unused-result") => {
+                self.values += 1;
+                let name = format!("_{}", self.values);
+                let bind = format!("let {name} = {entry}");
+                match self.add(&[bind.clone(), format!("print(\"{{{name}}}\")")]) {
+                    // No text form: keep the binding, which is still worth
+                    // having, and say nothing.
+                    Answer::Rejected(_) => self.add(&[bind]),
+                    answer => answer,
                 }
-                answer => answer,
             }
-        };
-        match answer {
-            Answer::Rejected(report) => Answer::Rejected(readable(report)),
             answer => answer,
         }
     }
@@ -238,20 +261,19 @@ impl Repl {
         text
     }
 
-    fn compile(&self) -> Result<Built, String> {
+    fn compile(&self) -> Result<Built, Rejection> {
         self.compile_with(&self.statements)
     }
 
-    fn compile_with(&self, statements: &[String]) -> Result<Built, String> {
+    fn compile_with(&self, statements: &[String]) -> Result<Built, Rejection> {
         let source = self.render_with(statements, "");
         let modules =
             project::with_prelude(vec![project::analyze_source("repl", "repl.wzi", source)]);
         let syntax = modules[0].syntax_diagnostics();
         if let Some(first) = syntax.first() {
-            return Err(crate::diagnostics::render(
-                first,
-                "repl",
-                &modules[0].source,
+            return Err(Rejection::new(
+                first.code,
+                crate::diagnostics::render(first, "repl", &modules[0].source),
             ));
         }
         // Before anything about types: a `return` in the session's `main`
@@ -259,10 +281,9 @@ impl Repl {
         // never holds one, so finding one means this entry wrote it — which
         // is worth saying whether or not the entry also fails to check.
         if returns_from_main(&modules[0].lowered.module) {
-            return Err(
-                "return\u{0}error: `return` would end the session, which keeps going — bind the value instead"
-                    .to_string(),
-            );
+            return Err(Rejection::bare(
+                "error: `return` would end the session, which keeps going — bind the value instead",
+            ));
         }
         let checked = project::check_modules(&modules, 0);
         // `main` has no `uses` clause, and a session should not be nagged into
@@ -273,15 +294,14 @@ impl Repl {
             .iter()
             .filter(|d| d.severity == Severity::Error && !is_main_effect(d.code))
             .collect();
-        if !complaints.is_empty() {
+        if let Some(lead) = complaints.first() {
             // The first code leads, so deciding what an entry *was* is a test
             // on the diagnostic rather than on the prose that renders it.
-            let lead = complaints[0].code;
             let text: Vec<String> = complaints
                 .iter()
                 .map(|d| crate::diagnostics::render(d, "repl", &modules[0].source))
                 .collect();
-            return Err(format!("{lead}\u{0}{}", text.join("\n\n")));
+            return Err(Rejection::new(lead.code, text.join("\n\n")));
         }
         let units: Vec<ModuleUnit> = modules
             .iter()
@@ -293,15 +313,17 @@ impl Repl {
             })
             .collect();
         let program = vm::compile(&checked, &units);
-        let Some(main) = checked
+        // Not a rejection: `render_with` writes `fn main` every time, and the
+        // program checked clean above. A missing one is this file being wrong,
+        // and telling the person at the prompt that their entry was bad would
+        // be a compiler fault wearing a user's.
+        let main = checked
             .world
             .module(checked.entry)
             .values
             .get("main")
             .and_then(ValueDef::sole_fn)
-        else {
-            return Err("the session lost its `main`".to_string());
-        };
+            .expect("the session renders a `main`, and this program checked");
         let body = program.body(program.fns[main.0 as usize]);
         let spans = body.spans.clone();
         // What `main` has earned, rendered the way `wzi fix` would write it.
@@ -499,7 +521,7 @@ mod tests {
 
     fn rejected(repl: &mut Repl, entry: &str) -> String {
         match repl.feed(entry) {
-            Answer::Rejected(report) => report,
+            Answer::Rejected(report) => report.text,
             other => panic!(
                 "expected `{entry}` to be rejected, got {}",
                 match other {

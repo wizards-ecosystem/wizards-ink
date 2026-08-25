@@ -45,6 +45,24 @@ struct Site {
     span: Span,
 }
 
+/// One `Op::Call`'s operands, together: where the result goes, what is being
+/// called, which registers hold the arguments, and how many of them are
+/// written back.
+///
+/// They travel as a group because they are one instruction's payload. Passed
+/// one by one they pushed `call` past the argument count clippy warns at, and
+/// the warning was answered with an `#[allow]` — the lint was right, and the
+/// argument window was an unnamed `(Reg, u32)` besides.
+#[derive(Clone, Copy)]
+struct Invocation {
+    dst: Reg,
+    callee: Callee,
+    /// The first argument register, and how many follow it.
+    start: Reg,
+    count: u32,
+    writebacks: u32,
+}
+
 /// Where a frame's result goes when it returns.
 #[derive(Clone, Copy)]
 struct Ret {
@@ -708,10 +726,13 @@ impl<'a> Vm<'a> {
                 return self.call(
                     index,
                     base,
-                    dst,
-                    callee,
-                    (start, argc),
-                    writebacks,
+                    Invocation {
+                        dst,
+                        callee,
+                        start,
+                        count: argc,
+                        writebacks,
+                    },
                     Site { module, span },
                 );
             }
@@ -1293,23 +1314,26 @@ impl<'a> Vm<'a> {
 
     // ---- calls ----
 
-    #[allow(clippy::too_many_arguments)]
     fn call(
         &mut self,
         frame: usize,
         base: usize,
-        dst: Reg,
-        callee: Callee,
-        window: (Reg, u32),
-        writebacks: u32,
+        call: Invocation,
         site: Site,
     ) -> Trap<Option<Value>> {
         let Site { module, span } = site;
+        let Invocation {
+            dst,
+            callee,
+            start,
+            count,
+            writebacks,
+        } = call;
         let restartable = match callee {
             Callee::Builtin(id) => blocking(self.checked.world.builtin(id).kind),
             _ => false,
         };
-        let args = self.collect(base, window.0, window.1, restartable);
+        let args = self.collect(base, start, count, restartable);
         match callee {
             Callee::Fn(id) => {
                 let body = self.program.fns[id.0 as usize];

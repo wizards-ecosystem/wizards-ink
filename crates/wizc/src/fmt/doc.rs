@@ -40,7 +40,11 @@ enum Node {
 #[derive(Default, Debug)]
 pub struct Arena {
     nodes: Vec<Node>,
-    hard: Vec<bool>,
+    /// Per node: whether it has to be laid out broken. Usually because it holds
+    /// a break that is not optional, and sometimes because a caller decided —
+    /// so the flag is named for what it means rather than for the commoner of
+    /// the two reasons it becomes true.
+    must_break: Vec<bool>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -50,9 +54,9 @@ enum Mode {
 }
 
 impl Arena {
-    fn push(&mut self, node: Node, hard: bool) -> DocId {
+    fn push(&mut self, node: Node, must_break: bool) -> DocId {
         self.nodes.push(node);
-        self.hard.push(hard);
+        self.must_break.push(must_break);
         DocId(self.nodes.len() as u32 - 1)
     }
 
@@ -62,12 +66,12 @@ impl Arena {
     /// are separate groups, and each measuring itself alone laid one out broken
     /// and the other inline.
     pub fn force_break(&mut self, id: DocId) {
-        self.hard[id.0 as usize] = true;
+        self.must_break[id.0 as usize] = true;
     }
 
-    /// Whether this document contains a break that is not optional.
-    pub fn is_hard(&self, id: DocId) -> bool {
-        self.hard[id.0 as usize]
+    /// Whether this document has to be laid out broken.
+    pub fn must_break(&self, id: DocId) -> bool {
+        self.must_break[id.0 as usize]
     }
 
     pub fn text(&mut self, text: impl Into<String>) -> DocId {
@@ -114,18 +118,18 @@ impl Arena {
         if parts.len() == 1 {
             return parts[0];
         }
-        let hard = parts.iter().any(|p| self.is_hard(*p));
-        self.push(Node::Concat(parts), hard)
+        let must_break = parts.iter().any(|p| self.must_break(*p));
+        self.push(Node::Concat(parts), must_break)
     }
 
     pub fn indent(&mut self, inner: DocId) -> DocId {
-        let hard = self.is_hard(inner);
-        self.push(Node::Indent(inner), hard)
+        let must_break = self.must_break(inner);
+        self.push(Node::Indent(inner), must_break)
     }
 
     pub fn group(&mut self, inner: DocId) -> DocId {
-        let hard = self.is_hard(inner);
-        self.push(Node::Group(inner), hard)
+        let must_break = self.must_break(inner);
+        self.push(Node::Group(inner), must_break)
     }
 
     pub fn render(&self, root: DocId, width: usize) -> String {
@@ -209,7 +213,7 @@ impl Arena {
                 }
                 Node::Indent(inner) => stack.push((ind + INDENT, mode, *inner)),
                 Node::Group(inner) => {
-                    let mode = if self.is_hard(id) {
+                    let mode = if self.must_break(id) {
                         Mode::Break
                     } else if self.fits(
                         width as i64 - col as i64,
@@ -284,7 +288,11 @@ impl Arena {
                 }
                 Node::Indent(inner) => work.push((ind + INDENT, mode, *inner)),
                 Node::Group(inner) => {
-                    let mode = if self.is_hard(id) { Mode::Break } else { mode };
+                    let mode = if self.must_break(id) {
+                        Mode::Break
+                    } else {
+                        mode
+                    };
                     work.push((ind, mode, *inner));
                 }
             }

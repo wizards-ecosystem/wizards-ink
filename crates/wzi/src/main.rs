@@ -580,8 +580,11 @@ fn permitted(analyzed: &Analyzed, allow: &[String], deny_all: bool) -> Result<()
     let allowance = match Allowance::parse(world, allow, deny_all) {
         Ok(allowance) => allowance,
         Err(AllowanceError::Scoped(grant)) => {
+            let whole = grant.split('.').next().unwrap_or(grant.as_str());
             return Err(format!(
-                "error: `--allow {grant}` narrows an effect to one target, which needs the capability runtime — grant the whole effect for now"
+                "error: `--allow {grant}` narrows an effect to one target, and narrowing is a \
+                 capability value rather than a flag — the capability runtime that carries one \
+                 arrives in v0.3. Grant the whole effect: `--allow {whole}`"
             ));
         }
         Err(AllowanceError::Unknown(grant)) => {

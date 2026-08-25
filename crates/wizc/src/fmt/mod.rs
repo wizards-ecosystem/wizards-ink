@@ -31,7 +31,12 @@ use crate::syntax::tree::{Child, NodeId, SyntaxTree, is_trivia};
 /// The one column limit. Not configurable — see docs/design/tooling.md.
 pub const MAX_WIDTH: usize = 90;
 
-/// A width nothing reaches — used to render string-hole expressions flat.
+/// A width nothing reaches — used to render string-hole expressions flat, since
+/// a hole's layout is the string's own text and cannot carry indentation.
+///
+/// Large rather than `usize::MAX` because [doc::Arena::render] measures in
+/// `i64`: the maximum would overflow the subtraction that gives the remaining
+/// columns, and a negative remainder reads as "nothing fits".
 const FLAT_WIDTH: usize = 1 << 24;
 
 /// Formats a source file. Refuses on lexical or syntax errors: a formatter that
@@ -707,7 +712,7 @@ impl<'a> Builder<'a> {
         let forced = sig
             .iter()
             .enumerate()
-            .any(|(i, doc)| Some(i) != params_at && self.arena.is_hard(*doc));
+            .any(|(i, doc)| Some(i) != params_at && self.arena.must_break(*doc));
         let sig = match params_at.filter(|_| forced) {
             Some(at) => {
                 sig[at] = self.arena.group(sig[at]);
@@ -1618,7 +1623,7 @@ impl<'a> Builder<'a> {
             // arguments is the argument list's business, not the chain's.
             let indent_tail = links
                 .iter()
-                .any(|&(is_dot, doc)| is_dot && self.arena.is_hard(doc));
+                .any(|&(is_dot, doc)| is_dot && self.arena.must_break(doc));
             let mut parts = Vec::new();
             for (_, doc) in links {
                 parts.push(doc);
@@ -1728,7 +1733,7 @@ impl<'a> Builder<'a> {
         // comment, breaks the others with it. Each branch is its own group and
         // measures itself alone, which laid `if c {\n    // note\n    x\n}` next
         // to `else { 0 }` on the same statement.
-        if branches.iter().any(|&doc| self.arena.is_hard(doc)) {
+        if branches.iter().any(|&doc| self.arena.must_break(doc)) {
             for doc in branches {
                 self.arena.force_break(doc);
             }

@@ -156,14 +156,38 @@ impl<'a> Interp<'a> {
 
     // ---- frames ----
 
+    /// A frame for a body the checker walked, sized by what it found there.
     fn new_frame(&self, module: ModuleId, body: ExprId) -> Frame {
-        let info = self.tables(module).bodies.get(&body);
-        let slots = info.map(|b| b.slots).unwrap_or(0) as usize;
-        let cells = info.map(|b| b.cells.clone()).unwrap_or_default();
+        // Every body the checker walks is recorded, so a missing one is not a
+        // body. This used to fall back to a frame of no slots, which is the
+        // right frame for a compile-time expression — see [Self::const_frame] —
+        // and quietly the wrong one for anything else: a default argument that
+        // read a parameter got an index out of bounds several steps later
+        // instead of a diagnostic.
+        let info = self
+            .tables(module)
+            .bodies
+            .get(&body)
+            .expect("the checker records every body it walks");
         Frame {
             module,
-            slots: (0..slots).map(|_| Slot::Uninit).collect(),
-            cells,
+            slots: (0..info.slots as usize).map(|_| Slot::Uninit).collect(),
+            cells: info.cells.clone(),
+            captures: Vec::new(),
+        }
+    }
+
+    /// A frame for a compile-time expression, which has no locals.
+    ///
+    /// A constant's value and a default argument are evaluated where the
+    /// *caller* stands, outside any body — nothing in one can bind a name, and
+    /// [const_mode](crate::check::infer) refuses anything that would read one.
+    /// So the empty frame is the answer here rather than a fallback.
+    fn const_frame(&self, module: ModuleId) -> Frame {
+        Frame {
+            module,
+            slots: Vec::new(),
+            cells: HashSet::new(),
             captures: Vec::new(),
         }
     }
@@ -208,7 +232,7 @@ impl<'a> Interp<'a> {
         }
         let info = self.world().const_info(id);
         let (module, expr) = (info.module, info.value);
-        let mut frame = self.new_frame(module, expr);
+        let mut frame = self.const_frame(module);
         let value = self.eval_expr(&mut frame, expr)?;
         self.consts[id.0 as usize] = Some(value.clone());
         Ok(value)
@@ -524,7 +548,7 @@ impl<'a> Interp<'a> {
                         CallTarget::Fn(id) => self.world().fn_info(id).module,
                         _ => module,
                     };
-                    let mut const_frame = self.new_frame(callee_module, *default);
+                    let mut const_frame = self.const_frame(callee_module);
                     let value = self.eval_expr(&mut const_frame, *default)?;
                     param_values.push(value);
                 }
