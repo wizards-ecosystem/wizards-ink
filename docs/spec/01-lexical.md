@@ -15,7 +15,19 @@ This chapter is normative for v0.1. Source files are UTF-8 text with extension `
 fn documented() {}
 ```
 
-There are no block comments in v0.1.
+There are no block comments. `/* ... */` is a compile error naming itself, the way
+`while` and `++` are — every language a newcomer arrives from has one, and read as the
+two arithmetic operators it otherwise is, it produces errors about anything but itself:
+
+```text
+error: Wizzy has no block comments — a comment is `//` to the end of the line
+   2 │     /* a note */
+       ^^^^^^^^^^^^
+       = help: write `//`
+```
+
+The text is taken as a comment regardless, so one mistake stays one diagnostic. A `/*`
+with no `*/` says so instead, because everything after it is inside it.
 
 ## Statement termination and line continuation
 

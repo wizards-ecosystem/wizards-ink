@@ -1140,7 +1140,9 @@ impl<'a> Checker<'a> {
                 // written bare because the prelude exports them. Edit distance
                 // answered with whatever was spelled nearest — `Red` suggested
                 // the prelude's `get` — which points away from the fix.
-                if let Some(qualified) = self.variant_named(name) {
+                if let Some(help) = absent_value(name) {
+                    message.push_str(help);
+                } else if let Some(qualified) = self.variant_named(name) {
                     message.push_str(&format!(" — did you mean `{qualified}`?"));
                 } else if let Some(suggestion) = self.suggest(name) {
                     message.push_str(&format!(" — did you mean `{suggestion}`?"));
@@ -3619,7 +3621,9 @@ impl<'a> Checker<'a> {
                     // on the left of an `=` is the same mistake as one
                     // misspelled on the right.
                     let mut message = format!("cannot find `{name}`");
-                    if let Some(suggestion) = self.suggest(&name) {
+                    if let Some(help) = absent_value(&name) {
+                        message.push_str(help);
+                    } else if let Some(suggestion) = self.suggest(&name) {
                         message.push_str(&format!(" — did you mean `{suggestion}`?"));
                     }
                     self.error("unknown-name", span, message);
@@ -4433,6 +4437,21 @@ fn collect_in_stmt(ast: &ast::Module, stmt: &ast::Stmt, f: &mut impl FnMut(&str,
         }
         S::Break | S::Continue | S::Return(None) => {}
     }
+}
+
+/// What to say when someone reached for a null.
+///
+/// Wizzy has no null, which is the kind of absence a compiler has to name
+/// rather than leave to a spelling suggestion: edit distance has nothing near
+/// `null` to offer, so the answer arrived as `cannot find` and stopped there.
+fn absent_value(name: &str) -> Option<&'static str> {
+    ["null", "nil", "undefined"]
+        .iter()
+        .any(|spelling| name.eq_ignore_ascii_case(spelling))
+        .then_some(
+            " — Wizzy has no null: an absent value is `None`, and a type that may be \
+             absent is `Option<T>`",
+        )
 }
 
 /// Whether this name is a word Wizzy is holding for a future version.

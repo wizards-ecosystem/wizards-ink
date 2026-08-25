@@ -1000,3 +1000,24 @@ fn a_resource_bound_and_left_alone_is_not_unused() {
          fn f() -> Int {\n    let h = Handle(name: \"a\")\n    return 1\n}\n",
     );
 }
+
+/// Wizzy has no null, and edit distance has nothing near `null` to offer — so
+/// the one thing the reader needs to hear is the one thing a spelling
+/// suggestion cannot say.
+#[test]
+fn reaching_for_a_null_is_told_about_option() {
+    for source in [
+        "fn f() -> Option<Int> {\n    null\n}\n",
+        "fn f() -> Option<Int> {\n    nil\n}\n",
+        "fn f() -> Option<Int> {\n    undefined\n}\n",
+        "fn f() {\n    var a = 1\n    a = NULL\n}\n",
+    ] {
+        assert!(
+            check_messages(source)
+                .iter()
+                .any(|m| m.contains("an absent value is `None`")),
+            "{source}: {:?}",
+            check_messages(source)
+        );
+    }
+}

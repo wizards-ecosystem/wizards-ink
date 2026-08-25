@@ -147,6 +147,7 @@ impl<'s> Lexer<'s> {
                 self.emit(TokenKind::Whitespace, start);
             }
             '/' if self.peek() == Some('/') => self.comment(start),
+            '/' if self.peek() == Some('*') => self.block_comment(start),
             '"' => {
                 self.emit(TokenKind::StringOpen, start);
                 self.stack.push(Frame::Str { from_escape: false });
@@ -365,6 +366,53 @@ impl<'s> Lexer<'s> {
                 self.emit(TokenKind::Error, start);
             }
         }
+    }
+
+    /// `/* ... */`, which Wizzy does not have.
+    ///
+    /// Every language a newcomer arrives from has it, so it needs an answer
+    /// rather than the pair of arithmetic operators `/*` otherwise lexes as.
+    /// The text is taken as a comment: it is trivia, so nothing downstream
+    /// sees it and one mistake stays one diagnostic.
+    fn block_comment(&mut self, start: u32) {
+        self.bump();
+        let closed = loop {
+            match self.bump() {
+                None => break false,
+                Some('*') if self.peek() == Some('/') => {
+                    self.bump();
+                    break true;
+                }
+                Some(_) => {}
+            }
+        };
+        let span = Span::new(start, self.pos);
+        let mut diagnostic = Diagnostic::error(
+            "no-block-comments",
+            span,
+            if closed {
+                "Wizzy has no block comments — a comment is `//` to the end of the line"
+            } else {
+                "Wizzy has no block comments, and this one has no `*/` — everything \
+                 after it is inside it"
+            },
+        );
+        // Only when it is one line: a fix-it that rewrites several is a fix-it
+        // whose result the author has not seen.
+        let text = span.text(self.source);
+        if closed && !text.contains(['\n', '\r']) {
+            let inner = text[2..text.len() - 2].trim();
+            diagnostic = diagnostic.with_fixit(
+                "write `//`",
+                vec![TextEdit {
+                    span,
+                    replacement: format!("// {inner}"),
+                }],
+                Applicability::MachineApplicable,
+            );
+        }
+        self.diagnostics.push(diagnostic);
+        self.emit(TokenKind::Comment, start);
     }
 
     /// `\"` where a bare `"` was meant, at `start`.
@@ -873,5 +921,30 @@ mod tests {
     fn a_nested_string_still_escapes_its_own_quotes() {
         let lexed = lex("let s = \"{f(\"a\\\"b\")}\"\n");
         assert_eq!(lexed.diagnostics, vec![]);
+    }
+
+    /// `/*` is two arithmetic operators to a lexer that has never heard of
+    /// block comments, so it must be told about them first.
+    #[test]
+    fn a_block_comment_says_so_and_stops_there() {
+        let lexed = lex("let a = 1\n/* a note */\nlet b = 2\n");
+        let codes: Vec<&str> = lexed.diagnostics.iter().map(|d| d.code).collect();
+        assert_eq!(codes, vec!["no-block-comments"]);
+        assert_eq!(
+            lexed.diagnostics[0].fixits[0].edits[0].replacement,
+            "// a note"
+        );
+        // Trivia, so nothing after it is affected.
+        assert_eq!(lexed.tokens.iter().filter(|t| t.kind == Let).count(), 2);
+
+        // Several lines: no fix-it, because its result is not on screen.
+        let lexed = lex("/* one\n   two */\nlet a = 1\n");
+        assert_eq!(lexed.diagnostics.len(), 1);
+        assert!(lexed.diagnostics[0].fixits.is_empty());
+
+        // And one that never closes says that instead.
+        let lexed = lex("let a = 1\n/* never\n");
+        assert_eq!(lexed.diagnostics.len(), 1);
+        assert!(lexed.diagnostics[0].message.contains("no `*/`"));
     }
 }
