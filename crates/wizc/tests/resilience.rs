@@ -224,3 +224,55 @@ fn a_loop_keyword_is_still_not_a_name() {
             .contains(&"one-loop")
     );
 }
+
+/// A reserved word is a name in every position a name can go.
+///
+/// It was one in some and not in others, so the same word cost one diagnostic
+/// as a field and several as a loop binding: `for spec in xs` went down the
+/// *condition* branch, and `for (spec, b) in pairs` destructured a one-element
+/// tuple because the binding vanished from the pattern.
+#[test]
+fn a_reserved_word_is_a_name_in_every_position() {
+    for source in [
+        "fn main() uses io {
+    let xs = [1, 2]
+    for spec in xs {
+        print(\"{spec}\")
+    }
+}
+",
+        "fn main() uses io {
+    let pairs = [(1, 2)]
+    for (spec, b) in pairs {
+        print(\"{spec} {b}\")
+    }
+}
+",
+    ] {
+        let found = codes(source);
+        assert!(
+            found.iter().all(|code| *code == "reserved-word"),
+            "{found:?}"
+        );
+    }
+}
+
+/// A reserved word is not an undefined name.
+///
+/// The parser says the word is reserved; name resolution said `cannot find`
+/// about the same word, which is a mistake the author did not make — and an
+/// unknown name stops effect checking, so the invented diagnostic hid a real
+/// one.
+#[test]
+fn a_reserved_word_does_not_become_an_unknown_name() {
+    let found = codes(
+        "fn main() {
+    let a = where + 1
+    print(\"{a}\")
+}
+",
+    );
+    assert!(found.contains(&"reserved-word"), "{found:?}");
+    assert!(found.contains(&"missing-effect"), "{found:?}");
+    assert!(!found.contains(&"unknown-name"), "{found:?}");
+}

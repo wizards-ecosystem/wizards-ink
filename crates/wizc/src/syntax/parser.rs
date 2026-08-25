@@ -884,13 +884,21 @@ impl<'s> Parser<'s> {
         self.close(m, ForStmt);
     }
 
+    /// Whether this `for` walks something, rather than testing a condition.
+    ///
+    /// A reserved word counts as a name: `expect(T::Ident)` takes one and
+    /// reports it, so refusing to see one here sent `for spec in xs` down the
+    /// condition branch and produced a type error about a loop that is not a
+    /// condition and two complaints about a name the reader was told is
+    /// reserved.
     fn for_is_iteration(&self) -> bool {
-        if self.nth(0) == T::Ident && self.nth(1) == T::In {
+        let names = |kind: TokenKind| matches!(kind, T::Ident | T::Reserved);
+        if names(self.nth(0)) && self.nth(1) == T::In {
             return true;
         }
         if self.nth(0) == T::LParen {
             let mut n = 1;
-            while matches!(self.nth(n), T::Ident | T::Comma | T::Newline) {
+            while names(self.nth(n)) || matches!(self.nth(n), T::Comma | T::Newline) {
                 n += 1;
             }
             return self.nth(n) == T::RParen && self.nth(n + 1) == T::In;
@@ -1456,7 +1464,16 @@ impl<'s> Parser<'s> {
                 }
                 self.close(m, PathPat)
             }
-            T::Reserved => self.reserved_error(),
+            // A reserved word binds, like the name it plainly is. As an
+            // error tree it vanished from the pattern instead, so
+            // `for (spec, b) in pairs` destructured a one-element tuple.
+            T::Reserved => {
+                let diagnostic = self.reserved_diagnostic();
+                self.diagnostics.push(diagnostic);
+                let m = self.open();
+                self.advance();
+                self.close(m, PathPat)
+            }
             _ => self.advance_with_error("expected-pattern", "expected a pattern"),
         }
     }
@@ -1476,7 +1493,11 @@ impl<'s> Parser<'s> {
                 self.close(r, RestPat);
             } else {
                 let a = self.open();
-                if self.at(T::Ident) && self.nth(1) == T::Colon {
+                if matches!(self.nth(0), T::Ident | T::Reserved) && self.nth(1) == T::Colon {
+                    if self.at(T::Reserved) {
+                        let diagnostic = self.reserved_diagnostic();
+                        self.diagnostics.push(diagnostic);
+                    }
                     self.advance();
                     self.advance();
                     self.skip_newlines();

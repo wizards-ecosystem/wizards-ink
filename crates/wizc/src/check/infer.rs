@@ -1020,6 +1020,14 @@ impl<'a> Checker<'a> {
                 Ty::Error
             }
             Resolved::Unknown => {
+                // A reserved word is not a name the author got wrong; it is a
+                // name they are not allowed yet, and the parser said so where
+                // they wrote it. Saying `cannot find where` on top of that
+                // invents a second mistake — and an unknown name stops effect
+                // checking, so the invented one hid a real diagnostic.
+                if reserved(name) {
+                    return Ty::Error;
+                }
                 let mut message = format!("cannot find `{name}`");
                 if let Some(suggestion) = self.suggest(name) {
                     message.push_str(&format!(" — did you mean `{suggestion}`?"));
@@ -4172,6 +4180,14 @@ fn collect_in_stmt(ast: &ast::Module, stmt: &ast::Stmt, f: &mut impl FnMut(&str,
         }
         S::Break | S::Continue | S::Return(None) => {}
     }
+}
+
+/// Whether this name is a word Wizzy is holding for a future version.
+fn reserved(name: &str) -> bool {
+    matches!(
+        crate::syntax::token::keyword(name),
+        Some(crate::syntax::token::TokenKind::Reserved)
+    )
 }
 
 fn const_allowed(kind: &ExprKind) -> bool {
