@@ -450,3 +450,26 @@ fn a_dot_does_not_offer_another_modules_function() {
         .collect();
     assert_eq!(names, vec!["n".to_string()], "only the field is in scope");
 }
+
+/// `a.f(b)` is `f(a, b)`, including when `a` is a map entry.
+///
+/// `m[k]` denotes two things and [spec/03](../../../docs/spec/03-types.md)
+/// says both: a lookup, which is `Option<V>`, and a place, which is the `V`.
+/// Only the lookup was ever asked, so `push(&m[k], 1)` worked and
+/// `m[k].push(1)` did not — the one identity [spec/05] leads with.
+#[test]
+fn a_map_entry_is_both_a_lookup_and_a_place() {
+    let session = session(
+        "fn main() uses io {
+    var m: Map<String, List<Int>> = [:]
+    m[\"k\"] = []
+    push(&m[\"k\"], 1)
+    m[\"k\"].push(2)
+    let n: Map<String, Int> = [\"a\": 1]
+    print(\"{m} {n[\"a\"].unwrap_or(0)}\")
+}
+",
+    );
+    let found = session.diagnostics();
+    assert!(found.is_empty(), "{found:?}");
+}

@@ -1948,6 +1948,26 @@ impl<'a> Checker<'a> {
         self.bound_checks.truncate(to.bound_checks);
     }
 
+    /// Every function and builtin whose first parameter takes this receiver.
+    fn dot_candidates(&mut self, name: &str, recv_ty: &Ty) -> Vec<CallTarget> {
+        let mut candidates: Vec<CallTarget> = Vec::new();
+        for id in self.candidates_for(name, recv_ty) {
+            candidates.push(CallTarget::Fn(id));
+        }
+        if let Some(ValueDef::Builtins(set)) = self.world.prelude_values.get(name) {
+            for id in set.clone() {
+                let sig = self.world.builtin(id);
+                if let Some(first) = sig.params.first().cloned() {
+                    let generic_args = self.u.fresh_many(sig.generics as usize);
+                    if self.u.probe(recv_ty, &first.instantiate(&generic_args)) {
+                        candidates.push(CallTarget::Builtin(id));
+                    }
+                }
+            }
+        }
+        candidates
+    }
+
     /// Whether a function's first parameter accepts this type.
     fn fn_takes_first(&mut self, id: FnId, first_ty: &Ty) -> bool {
         let info = self.world.fn_info(id);
@@ -2342,18 +2362,21 @@ impl<'a> Checker<'a> {
             return Ty::Error;
         }
 
-        let mut candidates: Vec<CallTarget> = Vec::new();
-        for id in self.candidates_for(&name.text, &recv_ty) {
-            candidates.push(CallTarget::Fn(id));
-        }
-        if let Some(ValueDef::Builtins(set)) = self.world.prelude_values.get(&name.text) {
-            for id in set {
-                let sig = self.world.builtin(*id);
-                if let Some(first) = sig.params.first() {
-                    let generic_args = self.u.fresh_many(sig.generics as usize);
-                    if self.u.probe(&recv_ty, &first.instantiate(&generic_args)) {
-                        candidates.push(CallTarget::Builtin(*id));
-                    }
+        let mut candidates = self.dot_candidates(&name.text, &recv_ty);
+        // `m[k]` denotes two things, and the spec says both: a lookup, which
+        // is `Option<V>`, and a place, which is the `V`. Reading it only as
+        // the lookup broke the identity `a.f(b)` is `f(a, b)` — `push(&m[k], 1)`
+        // worked and `m[k].push(1)` did not — so when nothing takes what it
+        // reads as, the place is asked. `m[k].unwrap()` still finds the
+        // `Option`, because the lookup is asked first.
+        let mut recv_ty = recv_ty;
+        if candidates.is_empty() && !optional {
+            let as_place = self.place_type_only(base);
+            if !matches!(as_place, Ty::Error) && as_place != recv_ty {
+                let found = self.dot_candidates(&name.text, &as_place);
+                if !found.is_empty() {
+                    candidates = found;
+                    recv_ty = as_place;
                 }
             }
         }

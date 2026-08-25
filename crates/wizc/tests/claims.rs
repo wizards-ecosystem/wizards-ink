@@ -49,9 +49,7 @@ const OUTSTANDING: &[(&str, usize)] = &[
     ("decisions/0033-information-flow.md", 2),
     ("decisions/0035-query-fn.md", 1),
     ("decisions/0036-verification-dial.md", 2),
-    ("decisions/README.md", 2),
     ("design/concurrency.md", 2),
-    ("design/formal.md", 2),
 ];
 
 fn outstanding(file: &str) -> usize {
