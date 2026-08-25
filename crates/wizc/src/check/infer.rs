@@ -132,6 +132,21 @@ struct CaptureInfo {
     is_fn_param: bool,
 }
 
+/// A point in the checker's accumulators, for [Checker::rewind].
+///
+/// Every list the checker appends to and reads at the end belongs here. One
+/// that does not is one a probe can leave a duplicate in.
+#[derive(Clone, Copy)]
+struct Found {
+    diagnostics: usize,
+    audit: usize,
+    holes_found: usize,
+    holes: usize,
+    map_keys: usize,
+    stmt_results: usize,
+    bound_checks: usize,
+}
+
 struct BodyCtx {
     key: ExprId,
     ret: Ty,
@@ -270,8 +285,12 @@ impl<'a> Checker<'a> {
     fn show(&self, ty: &Ty) -> String {
         // The body being checked is the one whose type parameters these are,
         // so they are shown by the names the author wrote.
+        //
+        // `known`, not `resolve`: a type nothing has settled yet reads as `_`,
+        // which says what it is. `resolve` turned it into `{error}` first, and
+        // that word means the compiler already complained — which it had not.
         display(
-            &self.u.resolve(ty),
+            &self.u.known(ty),
             &crate::check::types::WithParams {
                 names: self.world,
                 params: &self.generic_names,
@@ -1849,7 +1868,7 @@ impl<'a> Checker<'a> {
         &self,
         name: &str,
         args: &'args [ast::Arg],
-    ) -> Option<&'args ast::Arg> {
+    ) -> Result<Option<&'args ast::Arg>, ()> {
         let mut ids: Vec<FnId> = self
             .world
             .module(self.module_id)
@@ -1865,11 +1884,60 @@ impl<'a> Checker<'a> {
             .filter_map(|id| self.world.fn_info(*id).params.first())
             .map(|param| param.name.as_str())
             .collect();
-        args.iter().find(|arg| {
-            arg.label
-                .as_ref()
-                .is_some_and(|label| firsts.contains(&label.text.as_str()))
-        })
+        // A label names one candidate's first parameter. Two *different*
+        // such names in one call name two candidates equally, and taking the
+        // one written first made `f(a: 1, b: true)` and `f(b: true, a: 1)` —
+        // the same call, since a label may be written anywhere — mean
+        // different functions, silently. Candidates that happen to agree on
+        // the name are still told apart by the type, below.
+        let mut named: Vec<&'args ast::Arg> = Vec::new();
+        let mut seen: Vec<&str> = Vec::new();
+        for arg in args {
+            let Some(label) = arg.label.as_ref() else {
+                continue;
+            };
+            let text = label.text.as_str();
+            if firsts.contains(&text) && !seen.contains(&text) {
+                seen.push(text);
+                named.push(arg);
+            }
+        }
+        match named.as_slice() {
+            [] => Ok(None),
+            [one] => Ok(Some(one)),
+            _ => Err(()),
+        }
+    }
+
+    /// How much has been found so far, so that a probe can be undone.
+    ///
+    /// Resolving an overloaded name infers its first argument to find out
+    /// which function this is, and the call below then checks that same
+    /// argument properly and reports there. Everything the probe found is a
+    /// duplicate of what the check will find. Rolling back only the
+    /// diagnostics left the rest — a `???` in that argument was answered
+    /// twice, and so was a value with no text form, because those are
+    /// reported at the end from lists nobody rewound.
+    fn found_so_far(&self) -> Found {
+        Found {
+            diagnostics: self.tables.diagnostics.len(),
+            audit: self.audit.len(),
+            holes_found: self.holes_found.len(),
+            holes: self.holes.len(),
+            map_keys: self.map_keys.len(),
+            stmt_results: self.stmt_results.len(),
+            bound_checks: self.bound_checks.len(),
+        }
+    }
+
+    fn rewind(&mut self, to: Found) {
+        self.tables.diagnostics.truncate(to.diagnostics);
+        self.audit.truncate(to.audit);
+        self.holes_found.truncate(to.holes_found);
+        self.holes.truncate(to.holes);
+        self.map_keys.truncate(to.map_keys);
+        self.stmt_results.truncate(to.stmt_results);
+        self.bound_checks.truncate(to.bound_checks);
     }
 
     /// Whether a function's first parameter accepts this type.
@@ -1897,14 +1965,29 @@ impl<'a> Checker<'a> {
             Some(ValueDef::Builtins(set)) => set.clone(),
             _ => Vec::new(),
         };
-        // Where the argument's own diagnostics start, for the one path below
-        // that checks it a second time.
-        let before = self.tables.diagnostics.len();
+        // Where everything found so far ends, for the one path below that
+        // checks the same argument a second time.
+        let before = self.found_so_far();
         let first = match args.first() {
             Some(arg) if arg.label.is_none() => Some(arg),
             // A label is the parameter's real name and may be written
             // anywhere, so a labelled first argument is not a missing one.
-            _ => self.labelled_first(name, args),
+            _ => match self.labelled_first(name, args) {
+                Ok(found) => found,
+                Err(()) => {
+                    self.error(
+                        "ambiguous-call",
+                        span,
+                        format!(
+                            "`{name}` is several functions, and these labels name more than one of them first"
+                        ),
+                    );
+                    for arg in args {
+                        self.infer_arg(arg.value, None);
+                    }
+                    return Ty::Error;
+                }
+            },
         };
         let first_ty = match &receiver {
             Some((_, ty)) => ty.clone(),
@@ -1961,6 +2044,17 @@ impl<'a> Checker<'a> {
         // prelude's, and both before a builtin. Ambiguity is only ever among
         // candidates at the same distance, which is what keeps it reportable:
         // there is no name for "the prelude" to qualify a call with.
+        // A first argument that is already a mark tells us nothing about
+        // which function this is, and saying so is a second complaint about a
+        // mistake the reader has been told about
+        // ([ADR-0029](../../../docs/decisions/0029-marked-core.md)).
+        if matches!(first_ty, Ty::Error) {
+            let done = first.map(|arg| arg.value);
+            for arg in args.iter().filter(|arg| Some(arg.value) != done) {
+                self.infer_arg(arg.value, None);
+            }
+            return Ty::Error;
+        }
         let fn_matches = self.candidates_for(name, &first_ty);
         if let [id] = fn_matches.as_slice() {
             // Asking what the first argument is, to find out which function
@@ -1968,7 +2062,7 @@ impl<'a> Checker<'a> {
             // against the parameter it landed on, and reports there with the
             // expected type in hand. Keeping both said every mistake inside
             // that argument twice.
-            self.tables.diagnostics.truncate(before);
+            self.rewind(before);
             return self.check_fn_call(expr, CallTarget::Fn(*id), args, receiver, span);
         }
         if fn_matches.len() > 1 {
@@ -1990,7 +2084,13 @@ impl<'a> Checker<'a> {
                     span,
                     format!("`{name}` does not accept {shown}"),
                 );
-                for arg in args.iter().skip(usize::from(receiver.is_none())) {
+                // Every argument but the one already inferred. Skipping
+                // `args[0]` assumed that was the one, which stopped being
+                // true when a label could pick a later argument instead —
+                // and an undefined name inside `args[0]` then went
+                // unreported because nothing ever looked at it.
+                let done = first.map(|arg| arg.value);
+                for arg in args.iter().filter(|arg| Some(arg.value) != done) {
                     self.infer_arg(arg.value, None);
                 }
                 Ty::Error

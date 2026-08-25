@@ -445,3 +445,62 @@ fn main() uses io {{
     ));
     assert_eq!(found, vec!["type-mismatch"]);
 }
+
+/// The same call means the same thing however its labels are ordered.
+///
+/// A label may be written anywhere ([spec/05](../../../docs/spec/05-functions.md)),
+/// so `f(a: 1, b: true)` and `f(b: true, a: 1)` are one call. Taking the
+/// first label in source order made them two different functions — quietly,
+/// with no diagnostic, on a program that checked clean.
+#[test]
+fn labels_that_name_two_candidates_first_are_ambiguous() {
+    let found = codes(
+        "fn f(a: Int, b: Bool) -> String {\n    \"first\"\n}\n\nfn f(b: Bool, a: Int) -> String {\n    \"second\"\n}\n\nfn main() uses io {\n    print(f(a: 1, b: true))\n    print(f(b: true, a: 1))\n}\n",
+    );
+    assert_eq!(found, vec!["ambiguous-call", "ambiguous-call"]);
+}
+
+/// Every argument is checked, whichever one the labels picked.
+///
+/// The cleanup loop skipped `args[0]` on the assumption it was the one
+/// already inferred. A label can pick a later one, and then `args[0]` was
+/// never looked at: an undefined name in it was reported or not depending on
+/// the order the labels were written in.
+#[test]
+fn an_argument_a_label_did_not_pick_is_still_checked() {
+    let found = codes(
+        "struct Pixel {\n    r: Int\n}\n\nfn describe(p: Pixel, tag: String) -> String {\n    tag\n}\n\nfn describe(n: Int, tag: String) -> String {\n    tag\n}\n\nfn main() uses io {\n    print(describe(tag: nosuchA(), p: \"not a pixel\"))\n}\n",
+    );
+    assert!(found.contains(&"unknown-name"), "{found:?}");
+}
+
+/// What the resolution probe found is not kept, in any of the places the
+/// checker keeps things.
+///
+/// Rolling back only the diagnostics left the lists that are read at the end:
+/// a `???` inside an overloaded call's first argument was answered twice, and
+/// so was a value with no text form.
+#[test]
+fn a_probe_leaves_nothing_behind() {
+    let hole = codes(&format!(
+        "{SHAPES}\nfn main() uses io {{\n    print(describe(Pixel(r: ???)))\n}}\n"
+    ));
+    assert_eq!(hole.iter().filter(|c| **c == "hole").count(), 1, "{hole:?}");
+
+    let shown = codes(
+        "fn describe(s: String) -> String {\n    s\n}\n\nfn describe(n: Int) -> String {\n    \"n\"\n}\n\nfn main() uses io {\n    let g = fn(x: Int) -> Int {\n        x\n    }\n    print(describe(\"{g}\"))\n}\n",
+    );
+    assert_eq!(
+        shown.iter().filter(|c| **c == "not-displayable").count(),
+        1,
+        "{shown:?}"
+    );
+}
+
+#[test]
+fn a_marked_first_argument_is_not_a_second_complaint() {
+    let found = codes(&format!(
+        "{SHAPES}\nfn main() uses io {{\n    print(describe(nosuch()))\n}}\n"
+    ));
+    assert_eq!(found, vec!["unknown-name"]);
+}

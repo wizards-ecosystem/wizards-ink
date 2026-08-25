@@ -146,3 +146,43 @@ fn the_rejection_points_at_the_name() {
         "Alpha"
     );
 }
+
+/// A type that is uninhabited for some *other* reason is not this pass's
+/// business.
+///
+/// `A` holds a `Void`, so it holds no values — and it also mentions itself
+/// through a `List`, which bottoms out perfectly well. Reporting on the
+/// strength of "uninhabited and cyclic" blamed the recursion and offered a fix
+/// (`hold it behind a List<A>`) that the type had already taken.
+#[test]
+fn a_type_with_a_non_recursive_reason_is_left_alone() {
+    assert!(check("enum Void {\n}\n\nstruct A {\n    v: Void\n    l: List<A>\n}").is_empty());
+    assert!(check("enum Void {\n}\n\nstruct A {\n    v: Void\n}").is_empty());
+}
+
+#[test]
+fn a_recursive_type_holding_an_empty_enum_is_still_left_alone() {
+    // Uninhabited whichever way the cycle is read, so the cycle is not why.
+    assert!(check("enum Void {\n}\n\nstruct A {\n    v: Void\n    a: A\n}").is_empty());
+}
+
+/// Forty independent either-or fields, in a file that is fine.
+///
+/// The exact answer is a monotone function of the parameters and `and`
+/// multiplies clause counts, so k of these cost 2^k: sixteen took four
+/// minutes. The formula widens to "inhabited" past a bound instead, which can
+/// only miss a type that holds no values — never reject one that does.
+#[test]
+fn independent_choices_do_not_multiply() {
+    let mut source = String::from("enum Sel<A, B> {\n    L(A)\n    R(B)\n}\n\nstruct Blow<");
+    let params: Vec<String> = (0..80).map(|i| format!("T{i}")).collect();
+    source.push_str(&params.join(", "));
+    source.push_str("> {\n");
+    for i in 0..40 {
+        source.push_str(&format!("    f{i}: Sel<T{}, T{}>\n", i * 2, i * 2 + 1));
+    }
+    source.push('}');
+    let start = std::time::Instant::now();
+    assert!(check(&source).is_empty());
+    assert!(start.elapsed().as_secs() < 10, "{:?}", start.elapsed());
+}

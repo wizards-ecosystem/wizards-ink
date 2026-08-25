@@ -13,15 +13,31 @@
 //! parameters that clause needs inhabited. `{}` is false, `{{}}` is true.
 //! Minimal DNF is canonical for monotone functions, so equality is logical
 //! equality and iteration from false terminates.
+//!
+//! The same iteration runs twice, from opposite ends. From false, a cycle
+//! reads as uninhabited and the answer is the truth. From true, a cycle reads
+//! as inhabited and the answer is what the type would be if its recursion
+//! bottomed out. A type that is uninhabited both ways is uninhabited for some
+//! *other* reason — an empty `enum` in a field, say — which is a deliberate
+//! thing and none of this pass's business.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::BTreeSet;
 
 use crate::diagnostics::{Applicability, Diagnostic};
 
-use super::types::{EnumId, StructId, Ty};
+use super::types::Ty;
 use super::world::{STD_MODULES, World};
 
 type Clause = BTreeSet<u32>;
+
+/// How many clauses a formula may carry before it is widened to "inhabited".
+///
+/// `and` multiplies clause counts, so k independent either-or fields cost
+/// 2^k: sixteen of them took four minutes on a twenty-line file. This is a
+/// detector, not a decision procedure — past the bound it declines to
+/// conclude, which can only ever miss a type that holds no values, never
+/// reject one that does.
+const MAX_CLAUSES: usize = 32;
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 struct Formula(BTreeSet<Clause>);
@@ -45,6 +61,9 @@ impl Formula {
 
     /// Drops every clause another one implies: `a or (a and b)` is `a`.
     fn minimal(clauses: BTreeSet<Clause>) -> Formula {
+        if clauses.len() > MAX_CLAUSES {
+            return Formula::always();
+        }
         let kept = clauses
             .iter()
             .filter(|c| !clauses.iter().any(|o| o != *c && o.is_subset(c)))
@@ -58,6 +77,10 @@ impl Formula {
     }
 
     fn and(self, other: Formula) -> Formula {
+        // Before the product, not after: the point is not to build it.
+        if self.0.len().saturating_mul(other.0.len()) > MAX_CLAUSES {
+            return Formula::always();
+        }
         let mut clauses = BTreeSet::new();
         for a in &self.0 {
             for b in &other.0 {
@@ -95,6 +118,43 @@ struct Table {
 }
 
 impl Table {
+    /// The fixed point reached from `start`.
+    ///
+    /// From `never` a cycle reads as uninhabited, which is the truth; from
+    /// `always` it reads as inhabited, which is what the type would be if the
+    /// recursion bottomed out.
+    fn solve(world: &World, start: fn() -> Formula) -> Table {
+        let mut table = Table {
+            structs: vec![start(); world.structs.len()],
+            enums: vec![start(); world.enums.len()],
+        };
+        loop {
+            let mut changed = false;
+            for index in 0..table.structs.len() {
+                let next = world.structs[index]
+                    .fields
+                    .iter()
+                    .fold(Formula::always(), |acc, (_, ty)| acc.and(table.of(ty)));
+                changed |= replace(&mut table.structs[index], next);
+            }
+            for index in 0..table.enums.len() {
+                let next = world.enums[index].variants.iter().fold(
+                    Formula::never(),
+                    |acc, (_, payload)| {
+                        let variant = payload
+                            .iter()
+                            .fold(Formula::always(), |acc, ty| acc.and(table.of(ty)));
+                        acc.or(variant)
+                    },
+                );
+                changed |= replace(&mut table.enums[index], next);
+            }
+            if !changed {
+                return table;
+            }
+        }
+    }
+
     fn of(&self, ty: &Ty) -> Formula {
         match ty {
             // Anything that can be empty is inhabited whatever it holds,
@@ -122,41 +182,11 @@ impl Table {
 /// Reports every definition that can never hold a value because it leads back
 /// to itself.
 pub fn check(world: &World, diagnostics: &mut [Vec<Diagnostic>]) {
-    let mut table = Table {
-        structs: vec![Formula::never(); world.structs.len()],
-        enums: vec![Formula::never(); world.enums.len()],
-    };
-
-    loop {
-        let mut changed = false;
-        for index in 0..table.structs.len() {
-            let next = world.structs[index]
-                .fields
-                .iter()
-                .fold(Formula::always(), |acc, (_, ty)| acc.and(table.of(ty)));
-            changed |= replace(&mut table.structs[index], next);
-        }
-        for index in 0..table.enums.len() {
-            let next =
-                world.enums[index]
-                    .variants
-                    .iter()
-                    .fold(Formula::never(), |acc, (_, payload)| {
-                        let variant = payload
-                            .iter()
-                            .fold(Formula::always(), |acc, ty| acc.and(table.of(ty)));
-                        acc.or(variant)
-                    });
-            changed |= replace(&mut table.enums[index], next);
-        }
-        if !changed {
-            break;
-        }
-    }
+    let truth = Table::solve(world, Formula::never);
+    let bottomed_out = Table::solve(world, Formula::always);
 
     for index in 0..world.structs.len() {
-        let id = Nominal::Struct(StructId(index as u32));
-        if !table.structs[index].is_never() || !cyclic(world, id) {
+        if !blames_recursion(&truth.structs[index], &bottomed_out.structs[index]) {
             continue;
         }
         let info = &world.structs[index];
@@ -181,8 +211,7 @@ pub fn check(world: &World, diagnostics: &mut [Vec<Diagnostic>]) {
     }
 
     for index in 0..world.enums.len() {
-        let id = Nominal::Enum(EnumId(index as u32));
-        if !table.enums[index].is_never() || !cyclic(world, id) {
+        if !blames_recursion(&truth.enums[index], &bottomed_out.enums[index]) {
             continue;
         }
         let info = &world.enums[index];
@@ -207,6 +236,17 @@ pub fn check(world: &World, diagnostics: &mut [Vec<Diagnostic>]) {
     }
 }
 
+/// Whether the recursion is what makes this type unbuildable.
+///
+/// Uninhabited in truth, and inhabited if its cycles bottomed out. A type that
+/// is uninhabited *both* ways has some other reason — a field whose type has
+/// no values — and that is a deliberate thing to write, so the pass says
+/// nothing about it rather than blaming a recursion that was never the
+/// problem and offering a fix the type has already applied.
+fn blames_recursion(truth: &Formula, bottomed_out: &Formula) -> bool {
+    truth.is_never() && !bottomed_out.is_never()
+}
+
 fn replace(slot: &mut Formula, next: Formula) -> bool {
     let changed = *slot != next;
     *slot = next;
@@ -216,72 +256,4 @@ fn replace(slot: &mut Formula, next: Formula) -> bool {
 fn slot(module: u32, len: usize) -> Option<usize> {
     let slot = (module as usize).checked_sub(STD_MODULES)?;
     (slot < len).then_some(slot)
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-enum Nominal {
-    Struct(StructId),
-    Enum(EnumId),
-}
-
-/// Whether a definition mentions itself, however indirectly.
-///
-/// An uninhabited type that does not is a deliberate one — an empty `enum`,
-/// or a field of one — and saying nothing about those is the difference
-/// between reporting a mistake and second-guessing a choice.
-fn cyclic(world: &World, from: Nominal) -> bool {
-    let mut seen = HashSet::new();
-    let mut stack = mentions(world, from);
-    while let Some(next) = stack.pop() {
-        if next == from {
-            return true;
-        }
-        if seen.insert(next) {
-            stack.extend(mentions(world, next));
-        }
-    }
-    false
-}
-
-fn mentions(world: &World, of: Nominal) -> Vec<Nominal> {
-    let mut found = Vec::new();
-    match of {
-        Nominal::Struct(id) => {
-            for (_, ty) in &world.structs[id.0 as usize].fields {
-                walk(ty, &mut found);
-            }
-        }
-        Nominal::Enum(id) => {
-            for (_, payload) in &world.enums[id.0 as usize].variants {
-                for ty in payload {
-                    walk(ty, &mut found);
-                }
-            }
-        }
-    }
-    found
-}
-
-fn walk(ty: &Ty, found: &mut Vec<Nominal>) {
-    match ty {
-        Ty::Struct(id, args) => {
-            found.push(Nominal::Struct(*id));
-            args.iter().for_each(|t| walk(t, found));
-        }
-        Ty::Enum(id, args) => {
-            found.push(Nominal::Enum(*id));
-            args.iter().for_each(|t| walk(t, found));
-        }
-        Ty::List(t) | Ty::Task(t) | Ty::Chan(t) => walk(t, found),
-        Ty::Map(k, v) => {
-            walk(k, found);
-            walk(v, found);
-        }
-        Ty::Tuple(items) => items.iter().for_each(|t| walk(t, found)),
-        Ty::Fn(params, ret) => {
-            params.iter().for_each(|t| walk(t, found));
-            walk(ret, found);
-        }
-        _ => {}
-    }
 }
