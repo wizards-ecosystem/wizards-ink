@@ -385,14 +385,25 @@ impl<'a> Checker<'a> {
         });
     }
 
-    fn pop_body(&mut self) {
-        self.scope_spans.pop();
-        let body = self.bodies.pop().expect("body");
-        // spec/01: a value you do not want is written `_`. A name bound and
-        // never mentioned is the same situation with a name attached, and the
-        // same answer applies — so this is a warning rather than an error, for
-        // the reason `???` is: an unfinished body is in progress, not broken.
-        // `--deny-warnings` is what makes it fatal.
+    /// spec/01: a value you do not want is written `_`. A name bound and never
+    /// mentioned is the same situation with a name attached, and the same
+    /// answer applies — so this is a warning rather than an error, for the
+    /// reason `???` is: an unfinished body is in progress, not broken.
+    /// `--deny-warnings` is what makes it fatal.
+    ///
+    /// Not, though, in a body holding something the compiler could not read:
+    /// the mention that would have used the name may be exactly what did not
+    /// parse. `Err(e) => return Err(e)` is a statement where an expression
+    /// goes, and reporting `e` unused on top of that is a second complaint
+    /// about the first one's damage.
+    fn report_unused_bindings(&mut self, body: &BodyCtx) {
+        // Only a body that has one asks the question, which is a scan of the
+        // module's expressions.
+        if body.locals.iter().all(|local| local.used)
+            || self.holds_a_mark(self.ast.expr(body.key).span)
+        {
+            return;
+        }
         for local in &body.locals {
             if local.used {
                 continue;
@@ -416,6 +427,12 @@ impl<'a> Checker<'a> {
             diagnostic.severity = crate::diagnostics::Severity::Warning;
             self.tables.diagnostics.push(diagnostic);
         }
+    }
+
+    fn pop_body(&mut self) {
+        self.scope_spans.pop();
+        let body = self.bodies.pop().expect("body");
+        self.report_unused_bindings(&body);
         self.tables.bodies.insert(
             body.key,
             BodyInfo {
@@ -478,6 +495,7 @@ impl<'a> Checker<'a> {
         let binding = self.tables.bindings.len() - 1;
         let body = self.bodies.last_mut().expect("body");
         let slot = body.locals.len() as u32;
+        let nothing_known = matches!(ty, Ty::Error);
         body.locals.push(LocalInfo {
             assignable,
             is_param,
@@ -486,7 +504,10 @@ impl<'a> Checker<'a> {
             // A parameter is the caller's contract, not the body's choice, so
             // it is never unused in the sense worth reporting. `_` is the
             // spelling for "I do not want this", so it is already answered.
-            used: is_param || name == "_",
+            // And a name bound with nothing known about it is one `mark_pattern`
+            // put in scope so the body would not report a name the author did
+            // write — whether it is a binding at all is what was not known.
+            used: is_param || name == "_" || nothing_known,
         });
         body.scopes
             .last_mut()
@@ -3992,7 +4013,6 @@ impl<'a> Checker<'a> {
         lowered
     }
 
-    /// Whether a `???` sits inside this span.
     /// Whether something inside this span has already been reported.
     ///
     /// A type left unknown by a mistake is not a second mistake. Saying so
@@ -4016,12 +4036,16 @@ impl<'a> Checker<'a> {
         // one, and their diagnostics are not in this table, so an expression
         // holding a mark has been complained about already even when nothing
         // here has said a word.
-        reported
-            || self.ast.exprs.iter().any(|expr| {
-                matches!(expr.kind, ExprKind::Missing)
-                    && span.start <= expr.span.start
-                    && expr.span.end <= span.end
-            })
+        reported || self.holds_a_mark(span)
+    }
+
+    /// Whether an expression the compiler could not read sits inside this span.
+    fn holds_a_mark(&self, span: Span) -> bool {
+        self.ast.exprs.iter().any(|expr| {
+            matches!(expr.kind, ExprKind::Missing)
+                && span.start <= expr.span.start
+                && expr.span.end <= span.end
+        })
     }
 
     fn hole_inside(&self, span: Span) -> bool {

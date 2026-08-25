@@ -642,3 +642,34 @@ fn a_name_nested_in_a_refused_wildcard_binds_too() {
     assert_eq!(found, vec!["wildcard-args"], "{found:?}");
 }
 
+/// A name is reported unused on the evidence that nothing mentions it, and a
+/// body holding something the compiler could not read is not that evidence:
+/// the mention may be exactly what did not parse.
+#[test]
+fn a_body_that_did_not_parse_reports_no_unused_bindings() {
+    let found = codes(
+        "fn f(r: Result<Int, String>) -> Result<Int, String> {\n    match r {\n\
+         \x20       Ok(n) => Ok(n)\n        Err(e) => return Err(e)\n    }\n}\n",
+    );
+    assert!(!found.contains(&"unused-binding"), "{found:?}");
+    assert!(found.contains(&"not-an-expression"), "{found:?}");
+}
+
+/// And a name bound with nothing known about it was put in scope by the
+/// compiler so the body would not report a name the author did write — whether
+/// it is a binding at all is what was not known.
+#[test]
+fn a_marked_binding_is_not_reported_unused() {
+    let found = codes(
+        "enum Color {\n    Red\n    Blue\n}\n\nfn main() uses io {\n    let c = Red\n\
+         \x20   match c {\n        Red => print(\"r\")\n        Blue => print(\"b\")\n    }\n}\n",
+    );
+    assert_eq!(found, vec!["unknown-name"], "{found:?}");
+}
+
+/// The warning itself is untouched where the body reads clean.
+#[test]
+fn a_name_nothing_mentions_is_still_reported() {
+    let found = codes("fn main() {\n    let unused = 42\n}\n");
+    assert_eq!(found, vec!["unused-binding"], "{found:?}");
+}
