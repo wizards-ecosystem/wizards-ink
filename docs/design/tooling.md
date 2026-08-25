@@ -64,6 +64,16 @@ fuzzing.
    Prose on stderr is what `--json` exists to avoid, and a caller that has to parse English
    to learn why a run failed has no JSON twin at all.
 
+   **So are the diagnostics of a program that does not check.** A command that refuses to
+   run because the program is broken still answers under `--json`, with the diagnostics as
+   data — not the rendered text, and not the rendered text *followed by* the JSON, which
+   parses as neither.
+
+   **Which stream: the product goes to stdout.** For `wzi check` the product *is* the
+   diagnostics, so they go there. Every other command produces something else — a page, an
+   effect tree, a memory report — and writes its diagnostics to stderr, so that
+   `wzi doc > page.html` yields a page rather than a page with errors in it.
+
    **Positions count from zero in JSON and from one everywhere else.** `--json` reports
    `line` and `column` the way the LSP does, because its first consumer is an editor and
    converting twice is how a caret ends up one character off. Human text and SARIF both
