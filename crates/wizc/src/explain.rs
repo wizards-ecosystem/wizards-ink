@@ -936,6 +936,316 @@ explicit exit rather than a returned code.
 See docs/spec/09-modules.md.",
     ),
     (
+        "hole",
+        "\
+`???` is a typed hole: a piece of program you have not written yet.
+
+It is a *warning* rather than an error, because a body in progress is not a
+broken one. Everything around it is still checked, and the message says what
+type belongs there — or says that nothing has pinned one down yet, which is
+also an answer rather than a failure.
+
+`wzi serve` and `wzi mcp` answer `fits` with what is in scope that would go
+there, ranked by whether it already has the type or would after a call.
+
+See docs/spec/04-expressions-and-control-flow.md.",
+    ),
+    (
+        "missing-arg",
+        "\
+A call left out a parameter that has no default.
+
+Wizzy has no implicit values: a parameter is supplied at the call, or it
+declares a compile-time-evaluable default and every call may omit it. There is
+no third case, so this is always one of those two edits.
+
+See docs/spec/05-functions.md.",
+    ),
+    (
+        "unknown-field",
+        "\
+This struct has no field by that name.
+
+Field names are fixed at the declaration — there is no dynamic access and no
+way to add one later — so the set this could be is written down in one place.
+
+See docs/spec/03-types.md.",
+    ),
+    (
+        "unknown-label",
+        "\
+An argument was labelled with a name the callee does not have.
+
+Labels are the parameter's own name, checked against the declaration; they are
+optional at the call and never rename anything. Built-in functions take
+positional arguments only.
+
+See docs/spec/05-functions.md.",
+    ),
+    (
+        "duplicate-arg",
+        "\
+One parameter, or one struct field, was given twice.
+
+Positional arguments fill parameters in order and labelled ones fill them by
+name, so a label naming a parameter an earlier positional argument already
+filled is this error rather than a silent overwrite.
+
+See docs/spec/05-functions.md.",
+    ),
+    (
+        "empty-match",
+        "\
+A `match` with no arms.
+
+It cannot produce a value and cannot be exhaustive, so there is no type it
+could have. A `match` over a type with no values is written with no arms in
+some languages; here an uninhabited type is `unconstructible-type` at its
+declaration instead, and never reaches a match.
+
+See docs/spec/06-pattern-matching.md.",
+    ),
+    (
+        "bad-index",
+        "\
+This value cannot be indexed that way.
+
+Lists take an `Int` or a range, maps take a key and never a range, and strings
+are read by range and never written. Indexing is not an overloadable operator,
+so what each type accepts is fixed rather than something a program can extend.
+
+See docs/spec/03-types.md.",
+    ),
+    (
+        "optional-place",
+        "\
+A `?.` path cannot be assigned to.
+
+`a?.b` produces `None` when `a` is `None`, so a write through one would have
+somewhere to go only sometimes — and an assignment that silently does nothing
+is the bug `?.` exists to prevent. Match on the `Option` and write through the
+binding.
+
+See docs/spec/04-expressions-and-control-flow.md.",
+    ),
+    (
+        "bad-format-for-type",
+        "\
+A format spec that its value's type cannot take.
+
+`.N` fixes decimal digits, so it needs a `Float`; `x`, `X` and `b` render an
+integer's digits, so they need an `Int`; `,`, `+` and zero-padding are numeric.
+And `,` groups decimal thousands, which base 16, base 2 and an exponent do not
+have.
+
+One spec, one diagnostic: a spec that breaks two of these rules is one mistake.
+
+See docs/spec/08-strings.md.",
+    ),
+    (
+        "bad-format-spec",
+        "\
+A character that is not part of the format-spec grammar.
+
+The grammar is `[align][sign][0][width][,][.prec][type]`, and the type letters
+are terminal — nothing follows them. Keeping it closed is what lets it be
+extended later without changing what anything already written means.
+
+See docs/spec/08-strings.md.",
+    ),
+    (
+        "empty-range-pattern",
+        "\
+A range pattern whose start is past its end, which matches nothing.
+
+An empty range is legal to *iterate* — `for i in 0..n` with `n == 0` runs its
+body no times, and that is ordinary. As a pattern it is different: an arm that
+can never match is an arm the author meant to write differently.
+
+See docs/spec/06-pattern-matching.md.",
+    ),
+    (
+        "wildcard-args",
+        "\
+`_` given arguments.
+
+`_` matches anything and binds nothing, so there is no shape for arguments to
+take apart. A variant's payload is matched by naming the variant.
+
+See docs/spec/06-pattern-matching.md.",
+    ),
+    (
+        "duplicate-effect",
+        "\
+This effect is already declared.
+
+An effect is declared once, by the module owning the primitives that cause it,
+and every other module reaches it by that path. Two declarations of one name
+would make `uses` ambiguous about which is meant.
+
+See docs/design/effects.md.",
+    ),
+    (
+        "resource-discarded",
+        "\
+A `resource` value was thrown away rather than consumed.
+
+A resource is linear: it is used exactly once, and `let _ = ...` — which is how
+an ordinary unwanted value is discarded — is precisely what a resource may not
+be. Bind it and consume it; `close(it)` is the usual ending.
+
+See docs/spec/12-resources.md.",
+    ),
+    (
+        "no-decrement",
+        "\
+Wizzy has no `--` operator.
+
+`--` and `++` are reserved as tokens so that this message can exist rather than
+`-` twice. Write `-= 1`.
+
+See docs/spec/01-lexical.md.",
+    ),
+    (
+        "unused-binding",
+        "\
+A name was bound and never mentioned again.
+
+`_` is how you say you do not want something, so a name that is never used has
+an obvious spelling: `let _ = f()`, `for _ in 0..n`. It is a warning rather
+than an error because an unfinished body is in progress rather than broken —
+the same reason `???` is one — and `wzi check --deny-warnings` is what makes it
+fatal in CI.
+
+Two exemptions, both because `_` would mean something else there: a parameter
+is the caller's contract rather than the body's choice, and a `resource`
+binding *is* the resource's lifetime, so one never mentioned again is doing its
+whole job.
+
+See docs/spec/01-lexical.md.",
+    ),
+    (
+        "outside-loop",
+        "\
+`break` or `continue` outside a loop.
+
+Both name the innermost enclosing `for`, and there is not one here. A `match`
+arm or an `if` inside a loop is still inside it; a closure body is not, because
+the loop it was written in may have finished by the time it runs.
+
+See docs/spec/04-expressions-and-control-flow.md.",
+    ),
+    (
+        "no-block-comments",
+        "\
+Wizzy has no `/* ... */`.
+
+Every comment is `//` to the end of the line. `/*` is reported by name rather
+than read as the two arithmetic operators it otherwise is, because every
+language a newcomer arrives from has block comments and the errors those two
+operators produce are about anything but the mistake.
+
+The text is taken as a comment regardless, so one mistake stays one diagnostic.
+
+See docs/spec/01-lexical.md.",
+    ),
+    (
+        "range-position",
+        "\
+A range where one cannot stand.
+
+`a..b` and `a..=b` appear in a `for` header and in an index position, and are
+not first-class values in v0.1 — there is no `Range` type to give this one. The
+parser reads it wherever it is written so that this is what you hear, rather
+than whatever the grammar would have said next.
+
+See docs/spec/04-expressions-and-control-flow.md.",
+    ),
+    (
+        "invalid-assign-target",
+        "\
+The left of an `=` is not a place.
+
+A place is a variable, a field path, an index, or a tuple of those — something
+with a location to write to. A call's result and a literal have none.
+
+See docs/spec/02-bindings-and-mutation.md.",
+    ),
+    (
+        "not-callable",
+        "\
+This value is not a function.
+
+Calling is not an overloadable operator: a value is callable when its type is
+`fn(..) -> ..`, and no user-written type can become callable by declaring
+something.
+
+See docs/spec/05-functions.md.",
+    ),
+    (
+        "not-iterable",
+        "\
+`for` cannot walk this.
+
+It iterates a `List`, a `Map` — which yields `(key, value)` pairs in insertion
+order — or a range. Iteration is not a protocol a type can implement in v0.1,
+so the three are the whole set.
+
+See docs/spec/04-expressions-and-control-flow.md.",
+    ),
+    (
+        "reserved-type-name",
+        "\
+A declaration used a built-in type's name.
+
+`Int`, `Float`, `Bool`, `String`, `List`, `Map`, `Option` and `Result` are the
+language's own. Shadowing one would make a signature mean different things in
+different modules, which is precisely what a type name must not do.
+
+See docs/spec/03-types.md.",
+    ),
+    (
+        "duplicate-field",
+        "\
+A struct declares one field name twice.
+
+Fields are matched by name — at construction, in patterns, and in `.` access —
+so two with one name would make every mention ambiguous.
+
+See docs/spec/03-types.md.",
+    ),
+    (
+        "duplicate-param",
+        "\
+A function declares one parameter name twice.
+
+The body could not say which it meant, and a labelled argument at the call
+could not either.
+
+See docs/spec/05-functions.md.",
+    ),
+    (
+        "duplicate-variant",
+        "\
+An enum declares one variant name twice.
+
+A pattern names a variant, so two with one name would make the match ambiguous
+and exhaustiveness unanswerable.
+
+See docs/spec/03-types.md.",
+    ),
+    (
+        "one-tuple",
+        "\
+`(x,)` is not a one-element tuple; it is `x` with a stray comma.
+
+A one-element tuple would be a wrapper indistinguishable from what it wraps
+everywhere except its type, and the trailing comma that spells it in some
+languages is allowed everywhere in Wizzy — so it could not spell anything.
+
+See docs/spec/03-types.md.",
+    ),
+    (
         "reserved-word",
         "\
 This word is reserved for a future version of the language.
