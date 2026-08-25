@@ -495,6 +495,42 @@ fn try_operand_must_be_result() {
     );
 }
 
+/// `try` takes everything to its right, which is what makes a chain read well
+/// and what surprises everyone in the middle of an expression. No operator in
+/// Wizzy produces a Result, so one handed a Result is always this rule — and
+/// saying "arithmetic works on Int or Float" sent the reader looking for a
+/// numeric conversion they never needed.
+#[test]
+fn a_try_that_swallowed_an_operator_says_so() {
+    const PARSE: &str = "fn parse(s: String) -> Result<Int, ParseError> {\n    s.parse_int()\n}\n";
+    for body in [
+        "    Ok(try parse(a) + parse(b))\n",
+        "    Ok(1 + try parse(a) + 2)\n",
+        "    Ok(try parse(a) * 2)\n",
+    ] {
+        let source =
+            format!("{PARSE}fn f(a: String, b: String) -> Result<Int, ParseError> {{\n{body}}}\n");
+        let codes = check_codes(&source);
+        assert_eq!(codes, vec!["try-scope"], "{source}");
+    }
+}
+
+/// And the forms that do work are untouched — a `try` with nothing after it
+/// needs no parentheses.
+#[test]
+fn a_try_with_nothing_after_it_is_ordinary() {
+    const PARSE: &str = "fn parse(s: String) -> Result<Int, ParseError> {\n    s.parse_int()\n}\n";
+    for body in [
+        "    Ok((try parse(a)) + (try parse(b)))\n",
+        "    Ok(1 + (try parse(a)))\n",
+        "    let n = try parse(a)\n    Ok(n)\n",
+    ] {
+        let source =
+            format!("{PARSE}fn f(a: String, b: String) -> Result<Int, ParseError> {{\n{body}}}\n");
+        assert_clean(&source);
+    }
+}
+
 // ---- UFCS ----
 
 #[test]

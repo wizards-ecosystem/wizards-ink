@@ -11,7 +11,7 @@ use crate::check::{
     ArgSource, Binding, BodyInfo, CallRes, CallTarget, CaptureSource, ClosureInfo, IndexKind,
     ModuleTables, NameRes, PatRes,
 };
-use crate::diagnostics::Diagnostic;
+use crate::diagnostics::{Applicability, Diagnostic, TextEdit};
 use crate::span::Span;
 
 pub fn check_fn_body(
@@ -245,6 +245,9 @@ struct Checker<'a> {
     /// Resource-nesting shapes already reported in this body.
     nested_resources: HashSet<String>,
     const_mode: bool,
+    /// The span of the expression currently being inferred as a `try`'s
+    /// operand, so a diagnostic can tell "this is what the `try` took".
+    try_operand: Option<Span>,
     allow_fn_param: bool,
     /// How many `scope` blocks enclose what is being checked — a `spawn`
     /// outside one would outlive everything.
@@ -287,11 +290,31 @@ impl<'a> Checker<'a> {
             nested_resources: HashSet::new(),
             scope_depth: 0,
             const_mode: false,
+            try_operand: None,
             allow_fn_param: false,
         }
     }
 
     // ---- diagnostics ----
+
+    /// The rendered type of a field holding a function, when this receiver has
+    /// one under that name. Substituted, so a generic struct shows the type at
+    /// this call rather than the declaration's parameters.
+    fn fn_field(&mut self, recv: &Ty, name: &str) -> Option<String> {
+        let Ty::Struct(id, args) = self.u.shallow(recv) else {
+            return None;
+        };
+        let field = self
+            .world
+            .struct_info(id)
+            .fields
+            .iter()
+            .find(|(field, _)| field == name)?
+            .1
+            .clone();
+        let field = field.instantiate(&args);
+        matches!(field, Ty::Fn(..)).then(|| self.show(&field))
+    }
 
     fn error(&mut self, code: &'static str, span: Span, message: impl Into<String>) {
         // A `???` is the one thing in the language that is *meant* to leave a
@@ -1001,7 +1024,13 @@ impl<'a> Checker<'a> {
             }
             ExprKind::Try(operand) => {
                 let operand_span = self.ast.expr(operand).span;
+                // `try` takes everything to its right, so the operand of a
+                // `try` is exactly the place where that scope surprises
+                // someone. Held as a span rather than a flag: an inner
+                // expression is the operand only if it *is* the operand.
+                let outer_try = self.try_operand.replace(operand_span);
                 let operand_ty = self.infer_expr(operand, None);
+                self.try_operand = outer_try;
                 let ok = self.u.fresh();
                 let err = self.u.fresh();
                 let result_ty = self.world.result_of(ok.clone(), err.clone());
@@ -2578,6 +2607,43 @@ impl<'a> Checker<'a> {
         let result_ty = match candidates.as_slice() {
             [] => {
                 let shown = self.show(&recv_ty);
+                // A field holding a function is the one shape where the reader
+                // has every right to expect a dot-call to work. `a.f(b)` *is*
+                // `f(a, b)` ([ADR-0020]), and there is no method concept to
+                // fall back to — so the answer is the parentheses that say
+                // which of the two is meant, written out.
+                if let Some(field) = self.fn_field(&recv_ty, &name.text) {
+                    let base_span = self.ast.expr(base).span;
+                    self.tables.diagnostics.push(
+                        Diagnostic::error(
+                            "unknown-method",
+                            name.span,
+                            format!(
+                                "`{}` is a field of {shown} holding `{field}`, and a dot-call is \
+                                 a call to a function taking {shown} first",
+                                name.text
+                            ),
+                        )
+                        .with_fixit(
+                            "call what the field holds",
+                            vec![
+                                TextEdit {
+                                    span: Span::new(base_span.start, base_span.start),
+                                    replacement: "(".into(),
+                                },
+                                TextEdit {
+                                    span: Span::new(name.span.end, name.span.end),
+                                    replacement: ")".into(),
+                                },
+                            ],
+                            Applicability::MachineApplicable,
+                        ),
+                    );
+                    for arg in args {
+                        self.infer_arg(arg.value, None, false);
+                    }
+                    return Ty::Error;
+                }
                 let mut message =
                     format!("no in-scope function `{}` takes {shown} first", name.text);
                 if let Some(suggestion) = self.suggest_for(&name.text, &recv_ty) {
@@ -2725,6 +2791,22 @@ impl<'a> Checker<'a> {
         match op {
             Add | Sub | Mul | Div | Rem => {
                 let lhs_ty = self.infer_expr(lhs, None);
+                // Asked before the right side is checked against the left:
+                // once a `Result` is the expected type, `c` in `try f() + c`
+                // draws a mismatch of its own, and that one is about the scope
+                // rule rather than about `c`.
+                if self.try_operand == Some(span)
+                    && matches!(self.u.shallow(&lhs_ty), Ty::Enum(id, _) if id == self.world.result)
+                {
+                    self.error(
+                        "try-scope",
+                        span,
+                        "`try` covers everything to its right, so this whole expression is its \
+                         operand — and an operator is given a Result",
+                    );
+                    self.infer_expr(rhs, None);
+                    return Ty::Error;
+                }
                 self.infer_expr(rhs, Some(&lhs_ty));
                 match self.u.shallow(&lhs_ty) {
                     Ty::Int => Ty::Int,

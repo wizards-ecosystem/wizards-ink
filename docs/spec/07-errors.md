@@ -25,24 +25,37 @@ fn load_config(path: String) -> Result<Config, ConfigError> {
 }
 ```
 
-- One `try` covers its **entire operand expression** (Swift scoping): in
-  `let n = try parse(read_line()) + parse(peek())`, both fallible calls are marked by
-  the single `try` — so "try try try" within one line never occurs, and try-density in
-  source tracks *statements* that can fail, which is the signal worth reading.
+- One `try` covers its **entire operand expression** (Swift scoping), and what it
+  unwraps is that whole operand — which must therefore be a `Result` itself. This is
+  what makes a chain read well: `try conn.open().read().parse()` marks the chain once,
+  so "try try try" within one line never occurs.
 
-  > **Not implemented.** The compiler takes `try` as an operator on one `Result`: the
-  > operand as a whole must be one, so the line above is rejected — and confusingly, as
-  > arithmetic on a `Result`. Today each fallible call needs its own `try`, and one
-  > `try` nested inside a larger expression is fine:
-  >
-  > ```wzi
-  > let a = try parse(read_line())
-  > let n = a + try parse(peek())
-  > ```
-  >
-  > Distributing over every fallible subexpression is a real change — it makes `try` a
-  > scope rather than an operator, and it has to say what happens to a `Result` that was
-  > *meant* as a value. Found by the generated corpus
+  It also means a `try` takes more than it looks like it takes. The operand runs to the
+  end of the expression, past operators that bind more tightly than the one the `try` is
+  an operand of:
+
+  ```wzi
+  try parse(a) + parse(b)      // is try (parse(a) + parse(b))
+  x + try parse(b) + c         // is x + try (parse(b) + c)
+  ```
+
+  No operator in Wizzy produces a `Result` — `+` is numeric, comparisons are `Bool` —
+  so an operator handed one is always this rule, and the compiler says so:
+  `error[try-scope]`. The parentheses say which part was meant:
+
+  ```wzi
+  let n = (try parse(read_line())) + (try parse(peek()))
+  let m = add(try parse(read_line()), try parse(peek()))
+  ```
+
+  A `try` with nothing after it needs no parentheses, so an argument and a whole
+  right-hand side are ordinary. **The rule worth remembering is that a `try` which is
+  not the leftmost thing in its expression is parenthesised.**
+
+  > **Open.** Whether one `try` should instead *distribute* over every fallible
+  > subexpression — making `try parse(a) + parse(b)` legal — is undecided. It turns
+  > `try` from an operator into a scope, and a scope has to say what happens to a
+  > `Result` that was *meant* as a value inside it. Found by the generated corpus
   > ([ADR-0041](../decisions/0041-evidence-source.md)); recorded here rather than decided
   > in passing.
 - The operand must begin on the **same line** as `try` (restricted production — a bare
