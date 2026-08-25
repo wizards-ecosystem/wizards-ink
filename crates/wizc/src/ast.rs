@@ -21,11 +21,26 @@ pub struct Module {
     pub exprs: Vec<Expr>,
     pub pats: Vec<Pat>,
     pub types: Vec<TypeRef>,
+    /// The value of every expression statement the parser had to cut short.
+    /// Empty for a program that parses.
+    truncated: Vec<ExprId>,
 }
 
 impl Module {
     pub fn expr(&self, id: ExprId) -> &Expr {
         &self.exprs[id.0 as usize]
+    }
+
+    /// Whether junk after this expression ended its statement early. Such a
+    /// value was never deliberately discarded, so `unused-result` about it
+    /// would be the vaguer of two diagnostics for one mistake — the rule
+    /// [`Parser::err_here`](syntax/parser.rs) already follows.
+    pub fn cut_short(&self, id: ExprId) -> bool {
+        self.truncated.contains(&id)
+    }
+
+    pub fn mark_cut_short(&mut self, id: ExprId) {
+        self.truncated.push(id);
     }
 
     pub fn pat(&self, id: PatId) -> &Pat {

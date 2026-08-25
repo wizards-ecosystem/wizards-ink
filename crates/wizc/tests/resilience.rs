@@ -583,3 +583,37 @@ fn an_unnamed_item_is_not_offered_as_a_name() {
         );
     }
 }
+
+/// One mistake, one diagnostic. A statement the parser had to cut short did
+/// not deliberately discard its value, so `unused-result` about it is the
+/// vaguer of the two — and it sorts one column ahead of the cause, so it was
+/// also the first thing read.
+#[test]
+fn junk_that_ends_a_statement_is_the_whole_complaint() {
+    for (source, cause) in [
+        ("fn main() {\n    var n = 1\n    n++\n}\n", "no-increment"),
+        ("fn main() {\n    var n = 1\n    n--\n}\n", "no-decrement"),
+        (
+            "fn main() {\n    var n = 1\n    n;\n    n = 2\n}\n",
+            "no-semicolons",
+        ),
+        (
+            "fn f(xs: List<Int>) {\n    xs.len() @\n}\n",
+            "invalid-character",
+        ),
+    ] {
+        let found = codes(source);
+        assert_eq!(found, vec![cause], "{source}");
+    }
+}
+
+/// The statement's own errors are not what is withheld — only the claim that
+/// its value was thrown away.
+#[test]
+fn a_cut_short_statement_still_reports_what_is_wrong_inside_it() {
+    let found = codes("fn main() {\n    nowhere() @\n}\n");
+    assert!(found.contains(&"unknown-name"), "{found:?}");
+    assert!(found.contains(&"invalid-character"), "{found:?}");
+    assert!(!found.contains(&"unused-result"), "{found:?}");
+}
+

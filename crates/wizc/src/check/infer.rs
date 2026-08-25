@@ -326,13 +326,16 @@ impl<'a> Checker<'a> {
     /// result, not a return-type mismatch — the fix is different.
     fn check_body_result(&mut self, body: ExprId, body_ty: &Ty, ret: &Ty) {
         if ret.is_unit() {
-            let span = match &self.ast.expr(body).kind {
-                ExprKind::Block(block) => block
-                    .tail
-                    .map(|t| self.ast.expr(t).span)
-                    .unwrap_or(self.ast.expr(body).span),
-                _ => self.ast.expr(body).span,
+            let tail = match &self.ast.expr(body).kind {
+                ExprKind::Block(block) => block.tail,
+                _ => None,
             };
+            if tail.is_some_and(|t| self.ast.cut_short(t)) {
+                return;
+            }
+            let span = tail
+                .map(|t| self.ast.expr(t).span)
+                .unwrap_or(self.ast.expr(body).span);
             self.stmt_results.push((span, body_ty.clone()));
         } else {
             let span = self.ast.expr(body).span;
@@ -3392,8 +3395,10 @@ impl<'a> Checker<'a> {
             }
             ast::StmtKind::Expr(expr) => {
                 let ty = self.infer_expr(*expr, None);
-                let span = self.ast.expr(*expr).span;
-                self.stmt_results.push((span, ty.clone()));
+                if !self.ast.cut_short(*expr) {
+                    let span = self.ast.expr(*expr).span;
+                    self.stmt_results.push((span, ty.clone()));
+                }
                 matches!(self.u.shallow(&ty), Ty::Never)
             }
             ast::StmtKind::For(for_loop) => {
@@ -3512,6 +3517,7 @@ impl<'a> Checker<'a> {
         let ty = self.infer_expr(body, None);
         if let ExprKind::Block(block) = &self.ast.expr(body).kind
             && let Some(tail) = block.tail
+            && !self.ast.cut_short(tail)
         {
             let resolved = self.u.shallow(&ty);
             if !(resolved.is_unit() || matches!(resolved, Ty::Never | Ty::Error)) {

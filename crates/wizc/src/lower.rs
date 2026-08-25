@@ -529,7 +529,8 @@ impl<'s> Lowerer<'s> {
 
     fn lower_block(&mut self, node: NodeId) -> Block {
         let mut stmts = Vec::new();
-        for child in self.tree.child_nodes(node).collect::<Vec<_>>() {
+        let children = self.tree.child_nodes(node).collect::<Vec<_>>();
+        for (position, &child) in children.iter().enumerate() {
             let span = self.span(child);
             let kind = match self.tree.kind(child) {
                 N::LetStmt => self.let_stmt(child),
@@ -537,6 +538,15 @@ impl<'s> Lowerer<'s> {
                 N::ExprStmt => {
                     let expr =
                         self.lower_expr_opt(self.expr_children(child).first().copied(), span);
+                    // Junk right after it is where the parser gave up reading
+                    // this statement, so its value was never deliberately
+                    // discarded — which is what `unused-result` would say.
+                    if children
+                        .get(position + 1)
+                        .is_some_and(|&next| self.tree.kind(next) == N::ErrorTree)
+                    {
+                        self.module.mark_cut_short(expr);
+                    }
                     Some(StmtKind::Expr(expr))
                 }
                 N::ForStmt => self.for_stmt(child),
