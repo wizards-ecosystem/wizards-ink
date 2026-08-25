@@ -45,7 +45,9 @@ Language surface in v0.1:
 - **UFCS**: `a.f(b)` ≡ `f(a, b)` — no separate method concept (ADR-0020); string `+` removed (`+` is numeric only)
 - `??` or-else, `?.` optional chaining, tuple assignment (ADR-0022); no `++`
 - Optional argument labels, constant default values, top-level `let` constants; no
-  operator overloading or function overloading (ADR-0021)
+  operator overloading, and one name per first-parameter type
+  ([ADR-0021](docs/decisions/0021-calls-and-constants.md),
+  [ADR-0037](docs/decisions/0037-surface-forks.md) §2)
 - Pattern matching with exhaustiveness checking
 - `try` propagation, panics, `assert`
 - Always-on `{}` string interpolation with format specs
@@ -158,8 +160,15 @@ uniquify-chain. Accumulation is linear:
 | `xs[i] = v` | 7628 ms | 48 ms |
 | map insert + struct `inout` + nested list | 17910 ms | 58 ms |
 
-The tree-walker keeps the old shape on purpose: it is v0.1's frozen reference backend,
-and memory.md says in as many words not to prototype this there.
+The tree-walker moves too, now. What [memory.md](docs/design/memory.md) rules out there
+is *reuse analysis and borrow inference* — IR-level optimizations that belong in the VM
+compiler — and this is neither: `f(&x)` is a move by
+[ADR-0003](docs/decisions/0003-value-semantics-inout.md), so the evaluator takes the
+value out of its place rather than reading a copy beside it. Reading it out was the bug.
+It left the slot holding a second reference, so `Rc::make_mut` copied every time and the
+copy-on-write behaviour memory.md asks this placeholder to make real from day one was
+not real at all. 200k pushes went from 3m0.6s to 0.26s, and the differential gate, which
+runs every corpus program on both backends, is no longer the slowest thing in the suite.
 
 What the gate still asks for is the **comparison**: ~1.5x of Go on the churn suite, and
 Nim, Swift and the remaining six benchmarks beside it. That needs those toolchains, and

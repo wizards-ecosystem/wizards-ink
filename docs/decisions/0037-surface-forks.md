@@ -3,6 +3,7 @@
 - Status: accepted
 - Date: 2026-08-24
 - Closes: [considerations.md §6b, §6c, §6d, §6e](../considerations.md)
+- Supersedes: [ADR-0021](0021-calls-and-constants.md) decision 2's overloading clause (§2 below)
 
 Four small forks, each recorded when an audit or an implementation ran into it. They are
 decided together because three of them turn on the same question — *what is a `uses`
@@ -41,6 +42,10 @@ value, the exclusivity checker treats it as one, and after
 shared reference.
 
 ## 2. A name may be overloaded on its first parameter (§6c)
+
+This supersedes the sentence in [ADR-0021](0021-calls-and-constants.md) decision 2 that
+overloading "remains disallowed". That sentence read ADR-0020's UFCS rule as forbidding
+it; the rule resolves on the first parameter, which is a weaker thing.
 
 [spec/05](../spec/05-functions.md) already says a dot-call resolves among in-scope
 functions *whose first parameter type matches*, and that two candidates with the same

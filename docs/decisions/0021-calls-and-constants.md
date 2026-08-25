@@ -1,6 +1,7 @@
 # ADR-0021: Operators Stay Built-In; Optional Labels; Constant Defaults; Top-Level `let`
 
-- Status: accepted
+- Status: accepted; decision 2's overloading clause superseded by
+  [ADR-0037](0037-surface-forks.md) §2
 - Date: 2026-08-23
 
 ## Problem
@@ -25,10 +26,18 @@ order among themselves. A wrong label is a compile error with a did-you-mean. Fu
 **overloading remains disallowed** (one name = one function per scope; already implied
 by ADR-0020's UFCS resolution rule).
 
+> Superseded by [ADR-0037](0037-surface-forks.md) §2. That clause read ADR-0020's UFCS
+> rule as forbidding overloading; the rule in fact *resolves* on the first parameter, and
+> [spec/05](../spec/05-functions.md) had said so all along. A name now carries as many
+> functions as their first parameters distinguish. Nothing else here changes: labels stay
+> optional, and two candidates whose first parameters overlap are still an error.
+
 **3. Default parameter values**, restricted to **compile-time-constant expressions**:
-`fn connect(host: String, port: Int = 443, timeout: Int = 30)`. With no overloading,
-defaults are the pressure valve that keeps optional knobs from spawning extra function
-names or `Option` parameters. Defaults compose with labels:
+`fn connect(host: String, port: Int = 443, timeout: Int = 30)`. Defaults are the pressure
+valve that keeps optional knobs from spawning extra function names or `Option`
+parameters — overloading distinguishes only the *first* parameter
+([ADR-0037](0037-surface-forks.md) §2), so everything after it is defaults and labels.
+Defaults compose with labels:
 `connect("db.local", timeout: 5)`.
 
 **4. Module-level constants are top-level `let`** — no new keyword. Restricted to
