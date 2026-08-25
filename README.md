@@ -186,7 +186,7 @@ at `wzi mcp`. Both speak their protocol over stdio and need no configuration.
 | [docs/decisions/](docs/decisions/) | Decision records (ADRs) — every design fork, with rationale |
 | [docs/design/](docs/design/) | Decided architecture beyond v0.1: memory, effects, authority, concurrency, tooling |
 | [docs/research/](docs/research/) | Adversarial research reports stress-testing every pillar, with sources |
-| [docs/considerations.md](docs/considerations.md) | Identified design forks awaiting ADRs |
+| [docs/considerations.md](docs/considerations.md) | Researched and deliberately not taken, with kill reasons |
 | [examples/v0.1/](examples/v0.1/) | Programs the v0.1 interpreter must run |
 | [examples/v0.2/](examples/v0.2/) | Programs exercising v0.2: effects, traits, concurrency, resources |
 | [examples/future/](examples/future/) | Design sketches of what is not built yet |

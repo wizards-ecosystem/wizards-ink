@@ -131,8 +131,9 @@ copy-on-write behind a `Value`/`Heap` abstraction (see
   `expectedType` answers **between tokens** too: the question is what a value written
   here would have to be, which is what a `???` written here would be, so that is what is
   asked — the cursor is a hole. `fits` answers at any position on the same footing.
-  Still open here: `possible_tokens`, where logit masking pays only inside an inference
-  server.
+  Decided and not taken: `possible_tokens` and the rest of the decoding-side queries pay
+  off only inside an inference server's loop, which Wizzy does not own
+  ([ADR-0029](docs/decisions/0029-marked-core.md)).
 
 **Exit gate:** memory benchmarks within ~1.5x of Go on the churn suite; all v0.1 examples
 plus the concurrency/resource examples from `examples/future/` promoted and passing.
@@ -192,12 +193,17 @@ back is worse than no claim.
   backends when reached; `holes` and `fits` rank what would fill one — what already has
   the type, then what would after a call — and drop any candidate whose effects the
   enclosing clause does not allow. `expected_type(position)` and
-  `allowed_effects(position)` shipped with the query API. Still open here:
-  partial-program compilation (running *around* a hole rather than trapping at it).
+  `allowed_effects(position)` shipped with the query API, and `context_for(hole)` joins
+  them ([ADR-0029](docs/decisions/0029-marked-core.md)). Still open here:
+  partial-program compilation — running *around* a hole rather than trapping at it —
+  which is the marked calculus taken all the way to execution.
 - **Effect rows in function types** (`fn() -> T uses net`), so an effectful function
-  value can be stored or returned — the rank-1 boundary v0.2 draws
-- **Actors** for isolated shared state; `Shared<T>` + weak references + debug-mode cycle
-  detector
+  value can be stored or returned — the rank-1 boundary v0.2 draws. Rows are ordered by
+  set inclusion, and that is the only subtyping in the language
+  ([ADR-0037](docs/decisions/0037-surface-forks.md) §4)
+- **Actors** for isolated shared state; `Shared<T>`, **acyclic by type** — no weak
+  references, no cycle detector, no cycle collector, ever
+  ([ADR-0032](docs/decisions/0032-shared-acyclic.md))
 - Tagged strings (`sql"..."`, `html"..."`) — library protocol over `{}` interpolation
 
 **Exit gate:** a sandboxed third-party package can be installed, capability-audited, and
@@ -230,6 +236,63 @@ Runs alongside implementation; each theorem lands before or with its feature
   over-approximations; capture tracking graduates scopes)
 - Imported, not re-proven: Perceus garbage-freedom, drop-guided reuse, TRMC (the Koka
   line's published proofs cover the algorithms we specified)
+
+Six more joined on 2026-08-24, when the last sixteen open forks were decided
+([docs/considerations.md](docs/considerations.md)). Each is a first — the published prior
+art stops one step short, or the absence was verified by search. None gates a release;
+one is deliberately a race.
+
+| Theorem | Why it is open | Decided in |
+| --- | --- | --- |
+| **Noninterference** over the capture-set core | EPFL has the calculus and the benchmark and concedes no proof — treated as a **race**, and the one place theory competes with shipping | [ADR-0033](docs/decisions/0033-information-flow.md) |
+| **Totality**: marking succeeds on every parse tree | the recipe is mechanized (Hazel, POPL 2024); nobody has applied it to *effects* | [ADR-0029](docs/decisions/0029-marked-core.md) |
+| **Incremental ≡ batch** for the query spine | no language has proved this about a production incremental checker | [ADR-0029](docs/decisions/0029-marked-core.md) |
+| **Nursery semantics** — quiescence, error groups, shielded cleanup | Trio-style structured concurrency has *never* been formalized by anyone | [ADR-0031](docs/decisions/0031-liveness.md) |
+| **Deadlock and leak freedom** in the default fragment | falls out of endpoint linearity plus acyclic connectivity (LinearActris, POPL 2024) | [ADR-0031](docs/decisions/0031-liveness.md) |
+| **Acyclicity**: the safe fragment ⇒ every heap is a DAG ⇒ RC is complete | the load-bearing lemma under the no-GC identity, which the Perceus line *assumes* | [ADR-0032](docs/decisions/0032-shared-acyclic.md) |
+| **Simulation adequacy**: the test scheduler explores real schedules | no mechanized link exists between any simulator and a real runtime | [ADR-0030](docs/decisions/0030-deterministic-simulation.md) |
+
+## What the 2026-08-24 decisions schedule
+
+Sixteen open forks were decided at once ([docs/considerations.md](docs/considerations.md)).
+Most were about *what Wizzy is*; these are the ones that add work, in the order they
+become expensive to delay.
+
+**Landed already** — first-parameter overloading ([ADR-0037](docs/decisions/0037-surface-forks.md) §2),
+which closed the last host-stack edge and let a module hold more than one resource; `pub`
+clause headroom ([ADR-0034](docs/decisions/0034-effect-versioning.md)); the grammar
+reservations for `query`, `where`, `requires`, `ensures`, `spec`, `fip` and `component`.
+
+**v0.2 remainder**
+
+- Effect marks: a bad `uses` clause becomes a mark rather than a wall, so `wzi effects`
+  and the manifest still answer ([ADR-0029](docs/decisions/0029-marked-core.md))
+- `context_for(hole)` — expected type, scope, and *semantically* related definitions
+- The lethal-trifecta lint — a capture set holding a secret source, untrusted input and a
+  sink ([ADR-0033](docs/decisions/0033-information-flow.md)); days of work, no new theory
+- The cursor-as-hole probe through the Salsa spine rather than a full re-check
+- Channel endpoints as resources, and the acyclic endpoint-transfer rule
+  ([ADR-0031](docs/decisions/0031-liveness.md)) — a breaking change to `Channel<T>`
+- `deterministic` scopes, and the two-driver scheduler seam
+  ([ADR-0030](docs/decisions/0030-deterministic-simulation.md))
+- The standard library's determinism discipline, as spec-level requirements
+
+**v0.3**
+
+- Effect-aware semver and `diff_certificate` ([ADR-0034](docs/decisions/0034-effect-versioning.md))
+  — weeks of tooling, and the cheapest first-mover claim in the design
+- The component boundary ([ADR-0026](docs/decisions/0026-interop-components.md)), which
+  is also the Wasm backend: a Wizzy program *is* a component
+- `Json` as the fifth derived trait ([ADR-0027](docs/decisions/0027-serialization.md))
+- The standard library's outer ring ([ADR-0028](docs/decisions/0028-stdlib-scope.md)),
+  each minting capability shipping with its simulated twin
+- Flow-label inference, and `declassify` as a capability
+- `Shared<T>`, acyclic by type; `fip` inferred and displayed
+
+**Post-0.1, decided and scheduled later** — `query fn` and `Source<T>`
+([ADR-0035](docs/decisions/0035-query-fn.md)); the verification dial's e-graph notch
+([ADR-0036](docs/decisions/0036-verification-dial.md)); `TemplateValue` as an enum, when
+a tag is actually written.
 
 ## Explicit non-goals
 
