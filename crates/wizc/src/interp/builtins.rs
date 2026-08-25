@@ -164,12 +164,15 @@ impl dyn Host + '_ {
                 plain(Value::Bool(found))
             }
             B::ListSort => {
-                let Value::List(items) = &args[0] else {
+                let Value::List(mut items) = args.swap_remove(0) else {
                     unreachable!()
                 };
-                let mut sorted = items.as_ref().clone();
-                sorted.sort_by(crate::interp::value::compare_values);
-                Ok((Value::unit(), Some(Value::List(Rc::new(sorted)))))
+                // In place when nothing else holds it, which after ownership
+                // threading is the ordinary case. Cloning unconditionally was
+                // the exact copy that work set out to remove; `push`, `pop`
+                // and `swap` all use `make_mut` already.
+                Rc::make_mut(&mut items).sort_by(crate::interp::value::compare_values);
+                Ok((Value::unit(), Some(Value::List(items))))
             }
             B::ListSwap => {
                 let Value::Int(j) = args[2] else {

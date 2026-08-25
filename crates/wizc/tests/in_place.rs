@@ -223,3 +223,33 @@ fn nothing_else_in_the_call_may_read_the_place() {
         );
     }
 }
+
+/// A slice with more path after it writes through to the original.
+///
+/// The place checker read a range index as an element, so `xs[a..b][0]` was
+/// `Int is not indexable` and no program could reach the branches all three
+/// place navigators carry for exactly this shape. Three copies of unreachable
+/// code are three copies of untested code.
+#[test]
+fn a_slice_with_a_path_after_it_reaches_the_original() {
+    let (out, _, _) = both(
+        "fn touch(xs: inout List<Int>) {
+    xs.push(0)
+}
+
+fn main() uses io {
+    var g = [[1, 2], [3, 4], [5, 6]]
+    g[1..3][0] = [9, 9]
+    var xs = [1, 2, 3, 4, 5]
+    xs[1..4][0] = 99
+    touch(&g[0..2][0])
+    print(\"{g} {xs}\")
+}
+",
+    );
+    assert_eq!(
+        out,
+        "[[1, 2, 0], [9, 9], [5, 6]] [1, 99, 3, 4, 5]
+"
+    );
+}

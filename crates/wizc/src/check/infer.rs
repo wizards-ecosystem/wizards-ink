@@ -3542,9 +3542,17 @@ impl<'a> Checker<'a> {
                     _ => Ty::Error,
                 }
             }
-            ExprKind::Index { base, .. } => {
+            ExprKind::Index { base, index } => {
                 let base_ty = self.place_type_only(base);
+                // A range index is a slice, not an element. Reading it as one
+                // typed `xs[a..b]` inside a place chain as `Int`, so
+                // `xs[a..b][0]` was `Int is not indexable` — and the branches
+                // in all three place navigators that handle a slice with more
+                // path after it were unreachable from any source program.
+                let ranged = matches!(self.ast.expr(index).kind, ExprKind::Range { .. });
                 match self.u.shallow(&base_ty) {
+                    Ty::List(elem) if ranged => Ty::List(elem),
+                    Ty::Str if ranged => Ty::Str,
                     Ty::List(elem) => (*elem).clone(),
                     Ty::Map(_, v) => (*v).clone(),
                     _ => Ty::Error,
