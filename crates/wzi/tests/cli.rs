@@ -246,3 +246,52 @@ fn a_failure_without_a_format_flag_is_still_prose_on_stderr() {
     );
     let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
 }
+
+/// `wzi new ""` scaffolded into the working directory and overwrote whatever
+/// `src/main.wzi` was already there, with exit 0 and no prompt.
+///
+/// `PathBuf::from("")` does not exist, so the "already exists" guard passed,
+/// and `root.join("src")` was just `src`. The other spellings are the same
+/// hole: a name that is not an identifier is not a project name.
+#[test]
+fn a_project_name_that_is_not_a_name_is_refused_before_anything_is_written() {
+    let root = std::env::temp_dir().join("wizzy-cli-newname");
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("src")).expect("temp");
+    let precious = root.join("src/main.wzi");
+    std::fs::write(&precious, "MINE\n").expect("write");
+
+    for name in [
+        "",
+        "..",
+        "../escaped",
+        "a/b",
+        "a\\",
+        "fn",
+        "1abc",
+        "my proj",
+        "a-b",
+    ] {
+        let output = wzi(&root, &["new", name]);
+        assert_eq!(
+            output.status.code(),
+            Some(1),
+            "`wzi new {name:?}` succeeded"
+        );
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("is not a project name"),
+            "`wzi new {name:?}`: {}",
+            out(&output)
+        );
+        assert_eq!(
+            std::fs::read_to_string(&precious).expect("still there"),
+            "MINE\n",
+            "`wzi new {name:?}` overwrote the file it was standing in"
+        );
+    }
+
+    let made = wzi(&root, &["new", "good_name"]);
+    assert!(made.status.success(), "{}", out(&made));
+    assert!(root.join("good_name/src/main.wzi").is_file());
+    let _ = std::fs::remove_dir_all(&root);
+}

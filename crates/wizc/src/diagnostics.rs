@@ -100,7 +100,7 @@ pub fn render(diagnostic: &Diagnostic, path: &str, source: &str) -> String {
 }
 
 fn line_col(index: &LineIndex, source: &str, span: Span) -> String {
-    let pos = index.line_col(line_index::TextSize::new(span.start));
+    let pos = index.line_col(clamped(source, span.start));
     let line = source.lines().nth(pos.line as usize).unwrap_or("");
     format!("{}:{}", pos.line + 1, chars_in(line, pos.col as usize) + 1)
 }
@@ -110,28 +110,100 @@ fn line_col(index: &LineIndex, source: &str, span: Span) -> String {
 /// A column counted in bytes drifts one to the right for every extra byte of
 /// every character before it on the line, which puts the caret under the
 /// wrong thing in exactly the files where a reader needs it most.
+///
+/// The ASCII case answers without walking: counting character by character is
+/// once per diagnostic and the walk is the length of the line, so a long line
+/// with many diagnostics on it costs their product. `is_ascii` is a byte scan
+/// and almost every source line is one.
 fn chars_in(text: &str, bytes: usize) -> usize {
-    text.char_indices().take_while(|(i, _)| *i < bytes).count()
+    let mut bytes = bytes.min(text.len());
+    while !text.is_char_boundary(bytes) {
+        bytes -= 1;
+    }
+    let prefix = &text[..bytes];
+    if prefix.is_ascii() {
+        bytes
+    } else {
+        prefix.chars().count()
+    }
 }
+
+/// How much of one line an excerpt will show, in characters.
+///
+/// Without a bound the excerpt is as long as the line, and a file whose lines
+/// are long enough to be the problem is exactly the file with a diagnostic on
+/// every one of them: 105 KB of source rendered to a gigabyte of output, most
+/// of it the same line reprinted under itself. A window keeps a diagnostic the
+/// size of the mistake.
+const EXCERPT_WIDTH: usize = 100;
 
 /// The source line a span sits on, with carets under it, and the blank gutter
 /// that lines up beside it.
+///
+/// A line wider than [EXCERPT_WIDTH] is windowed around the span, with `...`
+/// marking each end that was cut.
 fn excerpt(index: &LineIndex, source: &str, span: Span) -> (String, String) {
-    let pos = index.line_col(line_index::TextSize::new(span.start));
+    let pos = index.line_col(clamped(source, span.start));
     let line_text = source.lines().nth(pos.line as usize).unwrap_or("");
     let line_no = pos.line + 1;
     let col = chars_in(line_text, pos.col as usize);
     let rest = line_text.get(pos.col as usize..).unwrap_or("");
     let width = chars_in(rest, span.len() as usize).max(1);
     let gutter = " ".repeat(line_no.to_string().len());
+
+    // Enough of the line to see the span in context, and no more. The span
+    // itself is windowed too: a caret run the width of a 100 KB line says
+    // nothing a bounded one does not.
+    let chars = chars_in(line_text, line_text.len());
+    let (shown, col, width) = if chars <= EXCERPT_WIDTH {
+        (line_text.to_string(), col, width)
+    } else {
+        let want = width.min(EXCERPT_WIDTH / 2);
+        let from = col.saturating_sub((EXCERPT_WIDTH - want) / 2).min(chars);
+        let to = (from + EXCERPT_WIDTH).min(chars);
+        let body = &line_text[byte_of(line_text, from)..byte_of(line_text, to)];
+        let head = if from > 0 { "..." } else { "" };
+        let tail = if to < chars { "..." } else { "" };
+        (
+            format!("{head}{body}{tail}"),
+            col - from + head.len(),
+            want.min(to - col.min(to)).max(1),
+        )
+    };
+
     (
         format!(
-            "{line_no} | {line_text}\n{gutter} | {caret_pad}{carets}",
+            "{line_no} | {shown}\n{gutter} | {caret_pad}{carets}",
             caret_pad = " ".repeat(col),
             carets = "^".repeat(width),
         ),
         gutter,
     )
+}
+
+/// Where character `n` of `text` begins, in bytes. The inverse of [chars_in],
+/// with the same reason for its fast path.
+fn byte_of(text: &str, n: usize) -> usize {
+    if text.is_ascii() {
+        n.min(text.len())
+    } else {
+        text.char_indices()
+            .nth(n)
+            .map_or(text.len(), |(index, _)| index)
+    }
+}
+
+/// A byte offset that is certainly inside `source`.
+///
+/// `render` is public and takes a span the caller chose, so a span from another
+/// file — or one built by hand — reaches it. Answering about the wrong place is
+/// a poor diagnostic; killing the process is not a diagnostic at all.
+fn clamped(source: &str, offset: u32) -> line_index::TextSize {
+    let mut offset = (offset as usize).min(source.len());
+    while !source.is_char_boundary(offset) {
+        offset -= 1;
+    }
+    line_index::TextSize::new(offset as u32)
 }
 
 #[cfg(test)]
@@ -185,5 +257,100 @@ mod tests {
         let caret_line = rendered.lines().last().expect("a caret line");
         // Four characters, five bytes.
         assert_eq!(caret_line.matches('^').count(), 4, "\n{rendered}");
+    }
+    /// A diagnostic is the size of the mistake, not the size of the line.
+    ///
+    /// Every diagnostic reprints its line and pads a caret across to it, so a
+    /// file of long lines with a diagnostic on each rendered to roughly the
+    /// square of its own size: 105 KB of source became a gigabyte of output.
+    #[test]
+    fn a_long_line_is_windowed_around_the_span() {
+        let line = format!("let x = {}wrong", " ".repeat(4000));
+        let start = line.find("wrong").expect("in the line") as u32;
+        let rendered = render(
+            &Diagnostic::error("test", Span::new(start, start + 5), "here"),
+            "main.wzi",
+            &line,
+        );
+        for shown in rendered.lines() {
+            assert!(
+                shown.chars().count() < EXCERPT_WIDTH + 40,
+                "{shown:?} is {} characters",
+                shown.chars().count()
+            );
+        }
+        // Windowed, and still pointing at the thing.
+        let source_line = rendered.lines().nth(2).expect("the source line");
+        let caret_line = rendered.lines().nth(3).expect("the caret line");
+        assert!(
+            source_line.contains("wrong"),
+            "
+{rendered}"
+        );
+        assert_eq!(
+            caret_line.matches('^').count(),
+            5,
+            "
+{rendered}"
+        );
+        assert_eq!(
+            caret_line.find('^'),
+            source_line.find("wrong"),
+            "
+{rendered}"
+        );
+    }
+
+    /// A caret run as wide as the span is as long as the span, and a span can
+    /// cover the whole file.
+    #[test]
+    fn a_caret_run_is_bounded_too() {
+        let line = format!("let x = {}", "a".repeat(50_000));
+        let rendered = render(
+            &Diagnostic::error("test", Span::new(8, 50_008), "here"),
+            "main.wzi",
+            &line,
+        );
+        let caret_line = rendered.lines().nth(3).expect("the caret line");
+        assert!(
+            caret_line.matches('^').count() <= EXCERPT_WIDTH,
+            "{} carets",
+            caret_line.matches('^').count()
+        );
+    }
+
+    /// `render` is public and takes whatever span it is given. Answering about
+    /// the wrong place is a poor diagnostic; aborting is not a diagnostic.
+    #[test]
+    fn a_span_from_somewhere_else_does_not_abort() {
+        let source = "let a = 1
+let bcd = 2
+";
+        for span in [
+            Span::new(14, 10),
+            Span::new(500, 505),
+            Span::new(0, 9_999),
+            Span::new(u32::MAX, u32::MAX),
+            Span::new(5, 5),
+        ] {
+            let rendered = render(&Diagnostic::error("probe", span, "boom"), "f.wzi", source);
+            assert!(rendered.contains("probe"), "{span:?}");
+        }
+        // The same, mid-character.
+        let unicode = "let s = \"héllo\"
+";
+        for start in 0..unicode.len() as u32 + 4 {
+            let _ = render(
+                &Diagnostic::error("probe", Span::new(start, start + 2), "boom"),
+                "f.wzi",
+                unicode,
+            );
+        }
+    }
+
+    #[test]
+    fn a_reversed_span_has_no_length() {
+        assert_eq!(Span::new(5, 2).len(), 0);
+        assert_eq!(Span::new(2, 5).len(), 3);
     }
 }

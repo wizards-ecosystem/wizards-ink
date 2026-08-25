@@ -1210,11 +1210,50 @@ fn fmt(paths: &[PathBuf], check_only: bool, json: bool) -> ExitCode {
     ExitCode::SUCCESS
 }
 
+/// A project name is a Wizzy identifier, and nothing else is one.
+///
+/// The name is three things at once: a directory, the `name` in `wzi.toml`,
+/// and what the project is called. Anything that is not an identifier breaks at
+/// least one of them — `wzi new ""` scaffolded into the working directory and
+/// overwrote the `src/main.wzi` that was already there, `wzi new ../x` wrote
+/// outside it, and a backslash in the name produced a `wzi.toml` that is not
+/// TOML. Checking the shape once, before anything is written, answers all of
+/// them.
+fn project_name(name: &str) -> Result<(), Failure> {
+    let refuse = |why: &str| {
+        Err(Failure {
+            code: "bad-project-name",
+            message: format!(
+                "`{name}` is not a project name — {why}. A project name is a Wizzy \
+                 identifier: a letter, then letters, digits or `_`."
+            ),
+        })
+    };
+    let mut chars = name.chars();
+    match chars.next() {
+        None => refuse("it is empty"),
+        Some(first) if !first.is_ascii_alphabetic() => refuse("it must start with a letter"),
+        Some(_) if !chars.all(|c| c.is_ascii_alphanumeric() || c == '_') => {
+            refuse("it may only contain letters, digits and `_`")
+        }
+        Some(_) if wizc::syntax::token::keyword(name).is_some() => refuse("it is a Wizzy keyword"),
+        Some(_) => Ok(()),
+    }
+}
+
 fn new_project(name: &str) -> ExitCode {
+    if let Err(failure) = project_name(name) {
+        return fail(Format::Human, failure);
+    }
     let root = PathBuf::from(name);
     if root.exists() {
-        eprintln!("error: `{name}` already exists");
-        return ExitCode::FAILURE;
+        return fail(
+            Format::Human,
+            Failure {
+                code: "already-exists",
+                message: format!("`{name}` already exists"),
+            },
+        );
     }
 
     let manifest = format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n");
@@ -1233,8 +1272,16 @@ fn new_project(name: &str) -> ExitCode {
             ExitCode::SUCCESS
         }
         Err(err) => {
-            eprintln!("error: could not scaffold {name}: {err}");
-            ExitCode::FAILURE
+            // Half a project is worse than none: it is the shape that makes the
+            // next `wzi new` say the name is taken.
+            let _ = std::fs::remove_dir_all(&root);
+            fail(
+                Format::Human,
+                Failure {
+                    code: "cannot-write",
+                    message: format!("could not scaffold {name}: {err}"),
+                },
+            )
         }
     }
 }

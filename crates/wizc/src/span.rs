@@ -11,8 +11,11 @@ impl Span {
         Self { start, end }
     }
 
+    /// A span whose end precedes its start is nonsense, and answering `0` is
+    /// the one reading that cannot make a caller worse: subtracting would abort
+    /// the process instead of rendering a poor excerpt.
     pub fn len(&self) -> u32 {
-        self.end - self.start
+        self.end.saturating_sub(self.start)
     }
 
     pub fn is_empty(&self) -> bool {
