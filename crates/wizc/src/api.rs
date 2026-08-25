@@ -100,7 +100,7 @@ pub struct FnEffects {
     ///
     /// A `pub` clause is a promise about what a function may ever do, so
     /// reserving headroom is deliberate and legal
-    /// ([ADR-0034](../../docs/decisions/0034-effect-versioning.md)). It is
+    /// ([ADR-0034](../../../docs/decisions/0034-effect-versioning.md)). It is
     /// reported here rather than as a diagnostic, because it is not a mistake
     /// — but a reader still has to be able to see it.
     pub reserved: Vec<String>,
@@ -173,7 +173,7 @@ fn settled(ty: &str) -> bool {
 /// to fill this hole is the declaration of the type that belongs there and the
 /// signatures of what could fill it, not whatever happens to be written
 /// nearby. Assembling that is a compiler question, so it is a compiler query
-/// ([ADR-0029](../../docs/decisions/0029-marked-core.md); ChatLSP, OOPSLA 2024
+/// ([ADR-0029](../../../docs/decisions/0029-marked-core.md); ChatLSP, OOPSLA 2024
 /// measured it beating plain retrieval).
 #[derive(Clone, Serialize)]
 pub struct HoleContext {
@@ -843,7 +843,7 @@ impl Session {
     /// reach, described as itself.
     ///
     /// A name carries as many functions as can be told apart by their first
-    /// parameter ([ADR-0037](../../docs/decisions/0037-surface-forks.md) §2),
+    /// parameter ([ADR-0037](../../../docs/decisions/0037-surface-forks.md) §2),
     /// so asking for "the" first parameter under a name answered for whichever
     /// was declared first: `sound.describe()` was not offered at all when
     /// `describe(Pixel)` came before `describe(Sound)`, and the one that was
@@ -1472,7 +1472,7 @@ pub fn diagnostics_of(modules: &[ModuleData], checked: &Checked) -> Vec<FileDiag
     for (index, module) in modules.iter().enumerate() {
         // Both halves, always. A file that does not parse still elaborates —
         // that is what the resilient parser and the marked core are for
-        // ([ADR-0029](../../docs/decisions/0029-marked-core.md)) — and holding
+        // ([ADR-0029](../../../docs/decisions/0029-marked-core.md)) — and holding
         // the semantic diagnostics back meant one missing bracket hid every
         // type error in the file, while `wzi serve` answered about them
         // happily. A frontend that knows less than the query behind it is the

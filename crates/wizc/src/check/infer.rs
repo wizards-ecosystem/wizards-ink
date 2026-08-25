@@ -636,7 +636,7 @@ impl<'a> Checker<'a> {
     /// Ties break on the name itself, never on iteration order: two of the
     /// candidate sources are hash maps, and a diagnostic that changes between
     /// runs breaks snapshot tests, CI diffs, and anything caching an answer
-    /// ([ADR-0030](../../../docs/decisions/0030-deterministic-simulation.md)).
+    /// ([ADR-0030](../../../../docs/decisions/0030-deterministic-simulation.md)).
     fn suggest(&self, name: &str) -> Option<String> {
         self.suggest_among(name, |_| true)
     }
@@ -2075,7 +2075,7 @@ impl<'a> Checker<'a> {
         // A first argument that is already a mark tells us nothing about
         // which function this is, and saying so is a second complaint about a
         // mistake the reader has been told about
-        // ([ADR-0029](../../../docs/decisions/0029-marked-core.md)).
+        // ([ADR-0029](../../../../docs/decisions/0029-marked-core.md)).
         if matches!(first_ty, Ty::Error) {
             let done = first.map(|arg| arg.value);
             for arg in args.iter().filter(|arg| Some(arg.value) != done) {
@@ -2989,7 +2989,7 @@ impl<'a> Checker<'a> {
             // reported where it became unknown. The pattern still binds its
             // names — marked — so the arm's body is checked rather than
             // complaining about names the reader can plainly see
-            // ([ADR-0029](../../../docs/decisions/0029-marked-core.md)).
+            // ([ADR-0029](../../../../docs/decisions/0029-marked-core.md)).
             (Ty::Error | Ty::Never | Ty::Var(_), _) => self.mark_pattern(pat, shared),
             (other, Some(_)) => {
                 let shown = self.show(other);
@@ -3771,7 +3771,7 @@ impl<'a> Checker<'a> {
     ///
     /// A type left unknown by a mistake is not a second mistake. Saying so
     /// where the reader has already been told is the cascade
-    /// [ADR-0029](../../../docs/decisions/0029-marked-core.md) forbids —
+    /// [ADR-0029](../../../../docs/decisions/0029-marked-core.md) forbids —
     /// and the alternative, pinning the unknown to `Error` when it is made,
     /// silences later mistakes about the same variable instead.
     fn already_failed(&self, span: Span) -> bool {
@@ -3842,7 +3842,7 @@ impl<'a> Checker<'a> {
             // rather than the resolved copy is what actually binds those
             // variables, and doing it after the message keeps
             // `fn(Int) -> _` readable
-            // ([ADR-0029](../../../docs/decisions/0029-marked-core.md)).
+            // ([ADR-0029](../../../../docs/decisions/0029-marked-core.md)).
             self.u.mark(&ty);
         }
 
@@ -4073,7 +4073,7 @@ fn near(candidate: &str, written: &str) -> Option<usize> {
 /// Every place an expression reads, for [Checker::check_exclusivity].
 ///
 /// This has to be **total**. `f(&x, ...)` moves `x` out of its slot for the
-/// duration of the call ([ADR-0003](../../../docs/decisions/0003-value-semantics-inout.md)),
+/// duration of the call ([ADR-0003](../../../../docs/decisions/0003-value-semantics-inout.md)),
 /// and what is left behind is `()`; nothing may read the place while it is
 /// gone, and this walker is what establishes that. A form it does not visit is
 /// a form that can read the place unnoticed, so there is no catch-all arm
@@ -4136,7 +4136,7 @@ fn collect_accesses(ast: &ast::Module, expr: ExprId, f: &mut impl FnMut(&str, &[
         ExprKind::Try(inner) => collect_accesses(ast, *inner, f),
         // A closure body is an access to everything it captures. A
         // non-escaping one captures an enclosing `var` by *reference*
-        // ([spec/05](../../../docs/spec/05-functions.md) §closure capture), so
+        // ([spec/05](../../../../docs/spec/05-functions.md) §closure capture), so
         // `f(&x, fn() { x })` reads `x` while the call holds it — which the VM
         // saw as the hole ownership threading leaves behind.
         ExprKind::Closure { body, .. } => collect_accesses(ast, *body, f),

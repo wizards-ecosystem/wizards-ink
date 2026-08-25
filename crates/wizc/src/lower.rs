@@ -66,7 +66,7 @@ fn is_expr_kind(kind: NodeKind) -> bool {
             // absence: dropping it turns `[x]` into `[]` and `f(a, x)` into a
             // call with one argument, and the reader is then told about a
             // mistake they did not make
-            // ([ADR-0029](../../docs/decisions/0029-marked-core.md)).
+            // ([ADR-0029](../../../docs/decisions/0029-marked-core.md)).
             | N::ErrorTree
     )
 }
@@ -170,7 +170,7 @@ impl<'s> Lowerer<'s> {
     /// it did not parse: `let @ = f()` made the mark the value and dropped
     /// `f()` along with everything wrong inside it, which is the absence this
     /// design is against
-    /// ([ADR-0029](../../docs/decisions/0029-marked-core.md)).
+    /// ([ADR-0029](../../../docs/decisions/0029-marked-core.md)).
     fn expr_after(&self, node: NodeId, marker: TokenKind) -> Option<NodeId> {
         let at = self.tree.token_of(self.lexed, node, marker)?.span.end;
         self.tree

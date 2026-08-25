@@ -65,7 +65,7 @@ pub struct EffectAnalysis {
 /// The two halves separate because they answer to different callers. Inference
 /// runs on every program, however broken, so `wzi effects` and the derived
 /// manifest always have something to say
-/// ([ADR-0029](../../../docs/decisions/0029-marked-core.md)). Reporting waits
+/// ([ADR-0029](../../../../docs/decisions/0029-marked-core.md)). Reporting waits
 /// for the rest of the program to check: a clause that disagrees with an
 /// inference drawn through an unresolved call is not news.
 pub fn check(
@@ -278,7 +278,7 @@ fn verify_clauses(world: &World, analysis: &EffectAnalysis, tables: &mut [Module
 
         // A `pub` clause is a promise about what this function may *ever* do,
         // not a measurement of what it does today. Widening one is a major
-        // version ([ADR-0034](../../../docs/decisions/0034-effect-versioning.md)),
+        // version ([ADR-0034](../../../../docs/decisions/0034-effect-versioning.md)),
         // so reserving headroom is a thing an author does deliberately — and
         // reporting it at all would be reporting the deliberate act. A private
         // clause has no compatibility to protect, so an unused effect there is

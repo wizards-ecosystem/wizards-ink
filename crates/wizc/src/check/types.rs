@@ -131,7 +131,7 @@ impl Unifier {
     /// A unification that failed has already been reported; leaving its
     /// variables free means the next reader asks about a type nobody could
     /// have written, and complains again. Errors are marks, not walls
-    /// ([ADR-0029](../../../docs/decisions/0029-marked-core.md)).
+    /// ([ADR-0029](../../../../docs/decisions/0029-marked-core.md)).
     pub fn mark(&mut self, ty: &Ty) {
         match self.shallow(ty) {
             Ty::Var(v) => self.bindings[v as usize] = Some(Ty::Error),

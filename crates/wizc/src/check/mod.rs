@@ -342,7 +342,7 @@ fn check_all(modules: &[(String, &ast::Module)], entry: usize) -> Checked {
     // report `pure` and `nothing` for a program that reads files and prints —
     // an understatement, which is the dangerous direction for a manifest, and
     // the wall a marked calculus rules out
-    // ([ADR-0029](../../../docs/decisions/0029-marked-core.md)).
+    // ([ADR-0029](../../../../docs/decisions/0029-marked-core.md)).
     //
     // What an unresolved call costs is honest and bounded: its effects are
     // unknown, so anything past it is missing. `authority::unsoundness` says
@@ -367,7 +367,7 @@ fn validate_main(world: &World, entry: ModuleId, tables: &mut ModuleTables) {
         .map(|def| def.fns().to_vec())
         .unwrap_or_default();
     // A name carries several functions, told apart by their first argument
-    // ([ADR-0037](../../../docs/decisions/0037-surface-forks.md) §2). `main`
+    // ([ADR-0037](../../../../docs/decisions/0037-surface-forks.md) §2). `main`
     // takes no arguments, so there is nothing to tell two of them apart by —
     // and it is the entry point, of which there is one.
     if set.len() > 1 {

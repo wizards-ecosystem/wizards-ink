@@ -52,7 +52,7 @@ pub enum TypeDef {
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum ValueDef {
     /// One name, one or more functions — resolved on the first argument's
-    /// type ([ADR-0037](../../../docs/decisions/0037-surface-forks.md) §2).
+    /// type ([ADR-0037](../../../../docs/decisions/0037-surface-forks.md) §2).
     Fns(Vec<FnId>),
     Const(ConstId),
     Builtins(Vec<BuiltinId>),
@@ -1186,7 +1186,7 @@ impl World {
     /// Whether two functions may share a name in one module.
     ///
     /// A dot-call resolves among in-scope functions whose *first parameter*
-    /// matches ([spec/05](../../../docs/spec/05-functions.md)), so two of them
+    /// matches ([spec/05](../../../../docs/spec/05-functions.md)), so two of them
     /// are distinguishable exactly when no single argument could match both.
     /// A function with no parameters has nothing to resolve on, so it is
     /// always alone under its name — which is also why `main` can never be

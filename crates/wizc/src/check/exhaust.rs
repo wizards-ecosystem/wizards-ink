@@ -46,7 +46,7 @@ pub fn check_match(
     // are about patterns: treating it as a wildcard makes every later arm
     // unreachable, treating it as nothing makes the match non-exhaustive, and
     // neither is a fact about this program
-    // ([ADR-0029](../../../docs/decisions/0029-marked-core.md)).
+    // ([ADR-0029](../../../../docs/decisions/0029-marked-core.md)).
     if arms.iter().any(|arm| marked(ast, arm.pat)) {
         return;
     }

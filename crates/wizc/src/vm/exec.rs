@@ -932,7 +932,7 @@ impl<'a> Vm<'a> {
         // `MIN % -1` is 0, and 0 is an `Int`: `checked_rem` refuses it only
         // because the instruction it shares with division traps on the
         // quotient. Overflow traps; arithmetic that fits does not
-        // ([ADR-0013](../../../docs/decisions/0013-numeric-semantics.md)).
+        // ([ADR-0013](../../../../docs/decisions/0013-numeric-semantics.md)).
         let value = if remainder {
             Some(x.wrapping_rem(y))
         } else {

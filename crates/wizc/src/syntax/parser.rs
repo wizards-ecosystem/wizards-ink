@@ -1619,7 +1619,7 @@ impl<'s> Parser<'s> {
                         // here too — after a comma, which is what makes it
                         // trailing. `Foo<>` is not a list with a trailing
                         // comma, and is not Wizzy
-                        // ([spec/01](../../../docs/spec/01-lexical.md)).
+                        // ([spec/01](../../../../docs/spec/01-lexical.md)).
                         self.skip_newlines();
                         if self.at(T::Gt) {
                             break;

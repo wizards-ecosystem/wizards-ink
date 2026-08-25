@@ -34,7 +34,7 @@ pub struct SyntaxTree {
 /// `f(1, @)` into `f(1)` and the checker then reports a missing argument the
 /// programmer plainly wrote: an unreadable thing has to occupy its position
 /// so it can be marked there
-/// ([ADR-0029](../../docs/decisions/0029-marked-core.md)).
+/// ([ADR-0029](../../../../docs/decisions/0029-marked-core.md)).
 pub fn is_trivia(kind: TokenKind) -> bool {
     matches!(
         kind,

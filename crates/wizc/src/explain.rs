@@ -161,7 +161,7 @@ See docs/spec/12-resources.md.",
 A float literal names a value `Float` cannot hold.
 
 `Float` is IEEE 754 binary64
-([ADR-0013](../../docs/decisions/0013-numeric-semantics.md)), so the largest finite
+([ADR-0013](../../../docs/decisions/0013-numeric-semantics.md)), so the largest finite
 value is about 1.8e308 and `1e400` is not a number it can be. Rounding it to infinity
 would make the literal mean something nobody wrote, and reading it as 0.0 — which this
 used to do, silently — is further still.

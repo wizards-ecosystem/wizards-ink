@@ -884,7 +884,7 @@ impl<'a> Interp<'a> {
                         // refuses it because the instruction it shares with
                         // division traps on the quotient — which is not this
                         // expression's answer, and
-                        // [ADR-0013](../../../docs/decisions/0013-numeric-semantics.md)
+                        // [ADR-0013](../../../../docs/decisions/0013-numeric-semantics.md)
                         // traps on overflow, not on arithmetic that fits.
                         Value::Int(a.wrapping_rem(b))
                     }
@@ -897,7 +897,7 @@ impl<'a> Interp<'a> {
             }
             // Arithmetic only. Comparison falls through to the derived order
             // below: `<` needs `Ord`, and `Ord` on `Float` is IEEE totalOrder
-            // ([ADR-0024](../../../docs/decisions/0024-derived-traits.md)) — so
+            // ([ADR-0024](../../../../docs/decisions/0024-derived-traits.md)) — so
             // comparing here with Rust's partial order made this backend
             // disagree with the VM on `NaN` and `-0.0`, and disagree with its
             // own `sort`.
@@ -1370,7 +1370,7 @@ impl<'a> Interp<'a> {
     /// asked to update in place: `xs.push(x)` in a loop cost the length of
     /// `xs` each time. So the root is *taken* — a cell is borrowed where it
     /// lives, a direct slot is emptied for the duration — and the uniqueness
-    /// [ADR-0010](../../../docs/decisions/0010-memory-optimized-rc.md) counts
+    /// [ADR-0010](../../../../docs/decisions/0010-memory-optimized-rc.md) counts
     /// on survives the write.
     fn place_write(&mut self, frame: &mut Frame, place: &Place, new: Value) -> Flow<()> {
         let module = frame.module;
@@ -1401,7 +1401,7 @@ impl<'a> Interp<'a> {
     /// program asked to update in place: `xs.push(x)` in a loop cost the
     /// length of `xs` each time. So a cell is borrowed where it sits and a
     /// direct slot is emptied for the duration, and the uniqueness
-    /// [ADR-0010](../../../docs/decisions/0010-memory-optimized-rc.md) counts
+    /// [ADR-0010](../../../../docs/decisions/0010-memory-optimized-rc.md) counts
     /// on survives.
     fn at_root<T>(
         &mut self,
@@ -1554,7 +1554,7 @@ pub(crate) fn canonical(f: f64) -> f64 {
 /// Every run has a seed; this is what a run gets when the caller did not pick
 /// one. It is reported when a program fails, because a failure you cannot
 /// reproduce is a failure you cannot fix
-/// ([ADR-0030](../../../docs/decisions/0030-deterministic-simulation.md)).
+/// ([ADR-0030](../../../../docs/decisions/0030-deterministic-simulation.md)).
 pub fn fresh_seed() -> u64 {
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -1627,5 +1627,5 @@ pub fn hole_message(world: &crate::check::world::World, expected: Option<&Ty>) -
 ///
 /// A test suite that draws differently on every run is a test suite that
 /// cannot be trusted, so tests fix the seed rather than sample one
-/// ([ADR-0030](../../../docs/decisions/0030-deterministic-simulation.md)).
+/// ([ADR-0030](../../../../docs/decisions/0030-deterministic-simulation.md)).
 pub const TEST_SEED: u64 = 0x5EED_0000_0000_0001;
