@@ -303,7 +303,7 @@ impl Session {
             line_index::WideEncoding::Utf32,
             line_index::WideLineCol { line, col: column },
         )?;
-        lines.offset(narrow).map(u32::from)
+        on_line(source, &lines, line, lines.offset(narrow)?)
     }
 
     /// An editor's column, in the UTF-16 code units LSP counts, turned into
@@ -315,19 +315,21 @@ impl Session {
             line_index::WideEncoding::Utf16,
             line_index::WideLineCol { line, col: column },
         )?;
-        lines.offset(narrow).map(u32::from)
+        on_line(source, &lines, line, lines.offset(narrow)?)
     }
 
     /// The reverse of [Session::offset_of]: a byte offset as a person would
     /// point at it.
     pub fn at(&self, file: &str, offset: u32) -> Option<At> {
         let source = self.source(file)?;
+        inside(source, offset)?;
         Some(at(&LineIndex::new(source), offset))
     }
 
     /// The reverse: a byte offset as an editor would point at it.
     pub fn at_utf16(&self, file: &str, offset: u32) -> Option<At> {
         let source = self.source(file)?;
+        inside(source, offset)?;
         let lines = LineIndex::new(source);
         let wide = lines.to_wide(
             line_index::WideEncoding::Utf16,
@@ -478,10 +480,14 @@ impl Session {
         // Widen rather than give up: a direct call's callee has no type of its
         // own, and answering nothing there would be a hole in the API that
         // `hover` does not have.
+        // Past a marked type, the way `hover` does: `{error}` is the
+        // compiler saying it already complained, and no frontend may answer a
+        // question the others cannot (design/tooling.md rule 2).
         let from_expr = self.widening(index, offset).find_map(|expr| {
             tables
                 .expr_tys
                 .get(&expr)
+                .filter(|ty| !matches!(ty, Ty::Error))
                 .map(|ty| (module.expr(expr).span, ty))
         });
         // The tighter of the two wins: a name in a `let` is a pattern sitting
@@ -792,7 +798,9 @@ impl Session {
         // of the name being typed. Nowhere else is a member position: the
         // nearest dot *anywhere* behind the cursor answered about an
         // expression lines away, and confidently.
-        let head = &source[..offset.min(source.len() as u32) as usize];
+        let Some(head) = source.get(..offset.min(source.len() as u32) as usize) else {
+            return Vec::new();
+        };
         let name = head.trim_end_matches(|c: char| c.is_alphanumeric() || c == '_');
         let Some(dot) = name.strip_suffix('.').map(|before| before.len() as u32) else {
             return Vec::new();
@@ -824,7 +832,7 @@ impl Session {
             }
         }
         for symbol in self.symbols(file, offset) {
-            if let Some(candidate) = self.dot_candidate(&symbol, ty) {
+            if let Some(candidate) = self.dot_candidate(module_id(index), &symbol, ty) {
                 out.push(candidate);
             }
         }
@@ -840,15 +848,42 @@ impl Session {
     /// was declared first: `sound.describe()` was not offered at all when
     /// `describe(Pixel)` came before `describe(Sound)`, and the one that was
     /// offered was shown with the wrong signature.
-    fn dot_candidate(&self, symbol: &Symbol, receiver: &Ty) -> Option<Symbol> {
+    fn dot_candidate(
+        &self,
+        module: crate::check::types::ModuleId,
+        symbol: &Symbol,
+        receiver: &Ty,
+    ) -> Option<Symbol> {
         let world = &self.checked.world;
         match symbol.kind {
             SymbolKind::Function => {
-                let (index, info) = world.fns.iter().enumerate().find(|(_, f)| {
-                    f.name == symbol.name
-                        && f.params.first().is_some_and(|p| matches(&p.ty, receiver))
-                })?;
-                let id = crate::check::types::FnId(index as u32);
+                // The candidates are the ones a call here could reach: this
+                // module's, then the prelude's. Searching `world.fns` by name
+                // offered a function from another module that the checker then
+                // refuses — and printed its signature, which for a private
+                // function is not the reader's to see.
+                let id = world
+                    .module(module)
+                    .values
+                    .get(&symbol.name)
+                    .map(|def| def.fns().to_vec())
+                    .unwrap_or_default()
+                    .into_iter()
+                    .chain(
+                        world
+                            .prelude_fns
+                            .get(&symbol.name)
+                            .cloned()
+                            .unwrap_or_default(),
+                    )
+                    .find(|id| {
+                        world
+                            .fn_info(*id)
+                            .params
+                            .first()
+                            .is_some_and(|p| matches(&p.ty, receiver))
+                    })?;
+                let info = world.fn_info(id);
                 let params: Vec<Ty> = info.params.iter().map(|p| p.ty.clone()).collect();
                 Some(Symbol {
                     ty: Some(self.show_fn(id, &Ty::Fn(params, Box::new(info.ret.clone())))),
@@ -1617,6 +1652,28 @@ fn source_of<'a>(sources: &'a [(String, String)], file: &str) -> &'a str {
 
 fn narrower(a: Span, b: Span) -> bool {
     a.end - a.start <= b.end - b.start
+}
+
+/// An offset a position may be asked about: inside the file, and where a
+/// character starts.
+///
+/// `LineIndex` panics on anything else, and an editor asks about the position
+/// after the last character every time the cursor sits at the end of a line.
+/// One of those took the whole language server down with it.
+fn inside(source: &str, offset: u32) -> Option<()> {
+    let at = offset as usize;
+    (at <= source.len() && source.is_char_boundary(at)).then_some(())
+}
+
+/// An offset that is really on the line it was asked about.
+///
+/// `LineIndex::offset` is the start of the line plus the column, with nothing
+/// checking the line is that long, so a column past the end lands on a later
+/// line and every query answers confidently about the wrong thing.
+fn on_line(source: &str, lines: &LineIndex, line: u32, offset: TextSize) -> Option<u32> {
+    let offset = u32::from(offset);
+    inside(source, offset)?;
+    (lines.line_col(TextSize::new(offset)).line == line).then_some(offset)
 }
 
 fn at(lines: &LineIndex, offset: u32) -> At {

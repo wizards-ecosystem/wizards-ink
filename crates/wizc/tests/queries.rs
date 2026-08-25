@@ -392,3 +392,61 @@ fn a_dot_offers_nothing_when_no_overload_takes_the_receiver() {
         .collect();
     assert!(!names.contains(&"describe".to_string()), "{names:?}");
 }
+
+/// A position that is not in the file is not a position.
+///
+/// `LineIndex` panics on an offset past the end, and an editor asks about the
+/// position after the last character every time a cursor sits at the end of a
+/// line — which took the whole language server down with it. And an offset
+/// that *is* in the file can still be past the end of the line it was asked
+/// about, in which case every query answered confidently about a later one.
+#[test]
+fn a_position_outside_the_file_is_no_position() {
+    let source = "fn main() {\n    let a = 1\n}\n";
+    let session = session(source);
+    // Line 2 is `}`, one character long.
+    assert_eq!(session.offset_of("main.wzi", 2, 9), None);
+    assert_eq!(session.offset_of("main.wzi", 0, 400), None);
+    assert_eq!(session.offset_of_utf16("main.wzi", 2, 9), None);
+    // The last position that *is* in the file still answers.
+    assert_eq!(session.offset_of("main.wzi", 1, 4), Some(16));
+    assert!(session.at("main.wzi", 4_000).is_none());
+    assert!(session.at_utf16("main.wzi", 4_000).is_none());
+}
+
+#[test]
+fn a_column_inside_a_character_is_no_position() {
+    // Two bytes, one character: an offset between them is not a place.
+    let source = "// \u{e9}\nfn main() {\n}\n";
+    let session = session(source);
+    assert!(session.at("main.wzi", 4).is_none());
+    assert!(session.members("main.wzi", 4).is_empty());
+}
+
+/// A dot offers what a call here could reach, and nothing else.
+///
+/// The lookup searched every function in the program by name, so it offered
+/// one from another module — which the checker then refuses — and printed its
+/// signature, which for a private function is not the reader's to see.
+#[test]
+fn a_dot_does_not_offer_another_modules_function() {
+    let other = project::analyze_source(
+        "other",
+        "other.wzi",
+        "pub struct Thing {\n    n: Int\n}\n\nfn tag(t: Thing, secret: String) -> String {\n    secret\n}\n".to_string(),
+    );
+    let main = project::analyze_source(
+        "main",
+        "main.wzi",
+        "import other\n\nfn tag(n: Int) -> Int {\n    n\n}\n\nfn main() uses io {\n    let t = other.Thing(n: 1)\n    print(\"{t.n}\")\n}\n".to_string(),
+    );
+    let session = Session::from_modules(vec![main, other], 0);
+    let source = &session.modules[0].source.clone();
+    let at = source.find("{t.n}").expect("the interpolation") as u32 + 3;
+    let names: Vec<String> = session
+        .members("main.wzi", at)
+        .into_iter()
+        .map(|s| s.name)
+        .collect();
+    assert_eq!(names, vec!["n".to_string()], "only the field is in scope");
+}
