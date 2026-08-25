@@ -318,10 +318,6 @@ fn traps_agree_including_their_stacks() {
             "explicit panic",
             "fn main() {\n    panic(\"unreachable\")\n}\n",
         ),
-        (
-            "inclusive range overflow",
-            "fn main() uses io {\n    for i in 9223372036854775807..=9223372036854775807 {\n        print(\"{i}\")\n    }\n}\n",
-        ),
     ] {
         let (walked, compiled) = both(
             vec![("main".to_string(), source.to_string())],
@@ -716,5 +712,60 @@ fn main() uses io {
         vec!["main.wzi".to_string()],
     );
     assert_eq!(walked.0, "true false\n750013\n", "tree-walker: {walked:?}");
+    assert_eq!(vm, walked, "the backends disagree");
+}
+
+/// `a..=b` is the range from `a` to `b`, and `b` may be `Int.MAX`.
+///
+/// The upper bound used to be materialised eagerly as `end + 1`, so every
+/// inclusive range touching `Int.MAX` trapped — including a one-element one.
+/// A range that is perfectly well defined is not an overflow, and this test
+/// once asserted the trap as if it were.
+#[test]
+fn an_inclusive_range_reaches_its_last_element() {
+    let source = "\
+fn main() uses io {
+    let mx = 9223372036854775807
+    var touching = 0
+    for i in (mx - 2)..=mx {
+        touching += 1
+    }
+    var single = 0
+    for i in mx..=mx {
+        single += 1
+    }
+    var sum = 0
+    for i in 0..=3 {
+        sum += i
+    }
+    var empty = 0
+    for i in 5..=1 {
+        empty += 1
+    }
+    var stopped = 0
+    for i in 0..=mx {
+        if i == 3 {
+            break
+        }
+        stopped += 1
+    }
+    var skipped = 0
+    for i in 0..=5 {
+        if i == 3 {
+            continue
+        }
+        skipped += 1
+    }
+    let xs = [10, 20, 30, 40]
+    print(\"{touching} {single} {sum} {empty} {stopped} {skipped}\")
+    print(\"{xs[1..=2]} {xs[1..2]}\")
+}
+";
+    let (walked, vm) = both(
+        vec![("main".to_string(), source.to_string())],
+        vec!["main.wzi".to_string()],
+    );
+    assert_eq!(walked.0, "3 1 6 0 3 5\n[20, 30] [20]\n", "{walked:?}");
+    assert_eq!(walked.1, "", "it panicked: {}", walked.1);
     assert_eq!(vm, walked, "the backends disagree");
 }

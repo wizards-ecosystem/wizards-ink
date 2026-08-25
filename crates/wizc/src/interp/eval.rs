@@ -965,7 +965,7 @@ impl<'a> Interp<'a> {
                 })
             }
             IndexKind::ListSlice => {
-                let (start, end) = self.eval_range(frame, index)?;
+                let (start, end) = self.eval_slice_range(frame, index)?;
                 let Value::List(items) = &base else {
                     unreachable!()
                 };
@@ -973,7 +973,7 @@ impl<'a> Interp<'a> {
                 Ok(Value::List(Rc::new(items[a..b].to_vec())))
             }
             IndexKind::StrSlice => {
-                let (start, end) = self.eval_range(frame, index)?;
+                let (start, end) = self.eval_slice_range(frame, index)?;
                 let Value::Str(s) = &base else { unreachable!() };
                 let (a, b) = self.slice_bounds(start, end, s.len(), module, span)?;
                 if !s.is_char_boundary(a) || !s.is_char_boundary(b) {
@@ -1014,8 +1014,13 @@ impl<'a> Interp<'a> {
         }
     }
 
-    /// Evaluates a range expression to half-open `(start, end)`.
-    fn eval_range(&mut self, frame: &mut Frame, expr: ExprId) -> Flow<(i64, i64)> {
+    /// Evaluates a range expression to `(start, end, inclusive)`.
+    ///
+    /// Inclusivity is carried rather than folded into `end + 1`, because
+    /// `end` can be `Int.MAX`: every inclusive range touching it — including a
+    /// one-element one — trapped with "Int overflow in `..=`" on a range that
+    /// is perfectly well defined.
+    fn eval_range(&mut self, frame: &mut Frame, expr: ExprId) -> Flow<(i64, i64, bool)> {
         let module = frame.module;
         let span = self.ast(module).expr(expr).span;
         let ast::ExprKind::Range {
@@ -1026,15 +1031,28 @@ impl<'a> Interp<'a> {
         else {
             unreachable!("range position survived checking");
         };
+        let _ = span;
         let s = self.eval_int(frame, start)?;
         let e = self.eval_int(frame, end)?;
-        let e = if inclusive {
-            e.checked_add(1)
-                .ok_or_else(|| self.panic_at(module, span, "Int overflow in `..=`"))?
-        } else {
-            e
-        };
-        Ok((s, e))
+        Ok((s, e, inclusive))
+    }
+
+    /// Half-open `(start, end)` for a range used as a slice.
+    ///
+    /// An index is bounded by the length of what it indexes, so `end + 1` here
+    /// cannot overflow on any range that was going to succeed; one that would
+    /// is out of bounds, and saturating leaves the existing bounds check to say
+    /// so in those terms.
+    fn eval_slice_range(&mut self, frame: &mut Frame, expr: ExprId) -> Flow<(i64, i64)> {
+        let (start, end, inclusive) = self.eval_range(frame, expr)?;
+        Ok((
+            start,
+            if inclusive {
+                end.saturating_add(1)
+            } else {
+                end
+            },
+        ))
     }
 
     // ---- patterns ----
@@ -1183,13 +1201,21 @@ impl<'a> Interp<'a> {
                 // A range iterates lazily: `for i in 0..n` must cost nothing
                 // per element that the loop has not reached yet.
                 if let ast::ExprKind::Range { .. } = self.ast(module).expr(*iterable).kind {
-                    let (start, end) = self.eval_range(frame, *iterable)?;
-                    for index in start..end {
+                    let (start, end, inclusive) = self.eval_range(frame, *iterable)?;
+                    let mut index = start;
+                    while if inclusive { index <= end } else { index < end } {
                         self.bind_irrefutable(frame, *pat, Value::Int(index));
                         match self.run_loop_body(frame, *body)? {
                             LoopFlow::Continue => {}
                             LoopFlow::Break => break,
                         }
+                        // The last step of an inclusive range ending at
+                        // `Int.MAX` is the one that would overflow, and it is
+                        // also the one after which there is nothing left to do.
+                        let Some(next) = index.checked_add(1) else {
+                            break;
+                        };
+                        index = next;
                     }
                     return Ok(());
                 }
@@ -1312,7 +1338,7 @@ impl<'a> Interp<'a> {
                         ));
                     }
                     IndexKind::ListSlice => {
-                        let (start, end) = self.eval_range(frame, index)?;
+                        let (start, end) = self.eval_slice_range(frame, index)?;
                         projs.push(Proj::Slice(start, end));
                     }
                     IndexKind::StrSlice => unreachable!("string slices are not places"),

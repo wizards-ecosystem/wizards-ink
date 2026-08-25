@@ -803,7 +803,7 @@ impl<'a> Compiler<'a> {
                         IndexKind::ListIndex => projs.push(Proj::Index(self.expr_temp(index))),
                         IndexKind::MapKey => projs.push(Proj::Key(self.expr_temp(index))),
                         IndexKind::ListSlice | IndexKind::StrSlice => {
-                            let (start, end) = self.range(index, span);
+                            let (start, end) = self.slice_range(index, span);
                             projs.push(Proj::Slice(start, end));
                         }
                     }
@@ -851,7 +851,7 @@ impl<'a> Compiler<'a> {
                     IndexKind::ListIndex => projs.push(Proj::Index(self.expr_temp(index))),
                     IndexKind::MapKey => projs.push(Proj::Key(self.expr_temp(index))),
                     IndexKind::ListSlice | IndexKind::StrSlice => {
-                        let (start, end) = self.range(index, span);
+                        let (start, end) = self.slice_range(index, span);
                         projs.push(Proj::Slice(start, end));
                     }
                 },
@@ -862,7 +862,12 @@ impl<'a> Compiler<'a> {
     }
 
     /// `a..b` / `a..=b` as two registers holding an exclusive pair.
-    fn range(&mut self, expr: ExprId, _span: Span) -> (Reg, Reg) {
+    /// `(start, end, inclusive)` — the bound as written.
+    ///
+    /// Inclusivity used to be folded away here, as `end + 1`, which made every
+    /// inclusive range touching `Int.MAX` trap on a range that is perfectly
+    /// well defined. The loop reads the flag instead.
+    fn range(&mut self, expr: ExprId, _span: Span) -> (Reg, Reg, bool) {
         let module = self.module();
         match self.ast(module).expr(expr).kind.clone() {
             ExprKind::Range {
@@ -870,18 +875,25 @@ impl<'a> Compiler<'a> {
                 end,
                 inclusive,
             } => {
-                // The trap for `a..=b` overflowing points at the range, not at
-                // whatever statement contains it.
-                let span = self.ast(module).expr(expr).span;
                 let start_reg = self.expr_temp(start);
                 let end_reg = self.expr_temp(end);
-                if inclusive {
-                    self.emit(Op::IncRangeEnd(end_reg, end_reg), span);
-                }
-                (start_reg, end_reg)
+                (start_reg, end_reg, inclusive)
             }
             _ => unreachable!("a slice index is a range"),
         }
+    }
+
+    /// Half-open `(start, end)` for a range used as a slice.
+    ///
+    /// An index is bounded by the length of what it indexes, so `end + 1` here
+    /// cannot overflow on any range that was going to succeed; one that would
+    /// is out of bounds, and the bounds check says so in those terms.
+    fn slice_range(&mut self, expr: ExprId, span: Span) -> (Reg, Reg) {
+        let (start, end, inclusive) = self.range(expr, span);
+        if inclusive {
+            self.emit(Op::IncRangeEnd(end, end), span);
+        }
+        (start, end)
     }
 
     // ---- calls ----
@@ -1365,8 +1377,10 @@ impl<'a> Compiler<'a> {
                 let limit = self.temp();
                 let item = self.temp();
                 let collection = self.temp();
+                let mut inclusive = false;
                 if is_range {
-                    let (start, end) = self.range(*iterable, span);
+                    let (start, end, is_inclusive) = self.range(*iterable, span);
+                    inclusive = is_inclusive;
                     self.emit(Op::Move(index, start), span);
                     self.emit(Op::Move(limit, end), span);
                 } else {
@@ -1377,7 +1391,8 @@ impl<'a> Compiler<'a> {
 
                 let top = self.here();
                 let test = self.temp();
-                self.emit(Op::Lt(test, index, limit), span);
+                let compare = if inclusive { Op::Le } else { Op::Lt };
+                self.emit(compare(test, index, limit), span);
                 let exit = self.emit(Op::JumpIfFalse(test, 0), span);
                 if is_range {
                     self.emit(Op::Move(item, index), span);
@@ -1397,12 +1412,25 @@ impl<'a> Compiler<'a> {
                 let ctx = self.frame().loops.pop().expect("loop");
 
                 let step = self.here();
+                // The step past the last element of an inclusive range ending
+                // at `Int.MAX` is the one that would overflow, and it is also
+                // the one after which there is nothing left to do.
+                let done = if inclusive {
+                    let reached = self.temp();
+                    self.emit(Op::Eq(reached, index, limit), span);
+                    Some(self.emit(Op::JumpIfTrue(reached, 0), span))
+                } else {
+                    None
+                };
                 let one = self.temp();
                 self.emit(Op::Int(one, 1), span);
                 self.emit(Op::AddInt(index, index, one), span);
                 self.emit(Op::Jump(top), span);
                 let end = self.here();
                 self.patch(exit, end);
+                if let Some(jump) = done {
+                    self.patch(jump, end);
+                }
                 for jump in ctx.breaks {
                     self.patch(jump, end);
                 }
