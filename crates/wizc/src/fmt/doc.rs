@@ -16,6 +16,14 @@ enum Node {
     Line,
     /// Nothing when flat, a newline when broken.
     SoftLine,
+    /// Ends the line, in either mode — unless it is already ended, because
+    /// ending an ended line is not a second line break. [Blank] is how a doc
+    /// asks for an empty one.
+    ///
+    /// The test is the output rather than the column: the column is compared
+    /// against *this* node's indent, and a line ended one level in is still an
+    /// ended line. That is how a statement carrying a trailing comment came to
+    /// be followed by a blank one.
     HardLine,
     /// An always-empty line, then a newline.
     Blank,
@@ -23,13 +31,6 @@ enum Node {
     BreakParent,
     /// A space, but only when something is already on this line.
     SoftSpace,
-    /// Ends the line, unless it is already ended.
-    ///
-    /// The test is the output rather than the column, because the column is
-    /// compared against *this* node's indent and a line ended one level in is
-    /// still an ended line — which is how a statement carrying a trailing
-    /// comment came to be followed by a blank one.
-    SoftBreak,
     /// `(broken, flat)` — a trailing comma that appears only in broken layout.
     IfBreak(&'static str, &'static str),
     Concat(Vec<DocId>),
@@ -106,10 +107,6 @@ impl Arena {
         self.push(Node::SoftSpace, false)
     }
 
-    pub fn soft_break(&mut self) -> DocId {
-        self.push(Node::SoftBreak, false)
-    }
-
     pub fn nil(&mut self) -> DocId {
         self.push(Node::Concat(Vec::new()), false)
     }
@@ -169,23 +166,22 @@ impl Arena {
                         newline(&mut out, ind, &mut col);
                     }
                 }
-                Node::HardLine => newline(&mut out, ind, &mut col),
+                Node::HardLine => {
+                    trim_spaces(&mut out);
+                    if out.is_empty() || out.ends_with('\n') {
+                        for _ in 0..ind {
+                            out.push(' ');
+                        }
+                        col = ind;
+                    } else {
+                        newline(&mut out, ind, &mut col);
+                    }
+                }
                 Node::BreakParent => {}
                 Node::SoftSpace => {
                     if col > ind && !out.ends_with(' ') {
                         out.push(' ');
                         col += 1;
-                    }
-                }
-                Node::SoftBreak => {
-                    trim_spaces(&mut out);
-                    if !out.is_empty() && !out.ends_with('\n') {
-                        newline(&mut out, ind, &mut col);
-                    } else {
-                        for _ in 0..ind {
-                            out.push(' ');
-                        }
-                        col = ind;
                     }
                 }
                 Node::Blank => {
@@ -276,7 +272,7 @@ impl Arena {
                 Node::HardLine | Node::Blank => return true,
                 Node::BreakParent => {}
                 Node::SoftSpace => remaining -= 1,
-                Node::SoftBreak => return true,
+
                 Node::IfBreak(broken, flat) => {
                     let text = if mode == Mode::Break { broken } else { flat };
                     remaining -= width_of(text) as i64;

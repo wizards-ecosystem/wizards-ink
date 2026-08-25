@@ -315,13 +315,13 @@ fn expr(rng: &mut Rng, ty: Ty, depth: usize, scope: &Scope) -> String {
 /// to do that.
 type Scope = Vec<(String, Ty)>;
 
-/// One statement per `push_str`, which is how the generator already writes
-/// them — a `for` or an `if` arrives as one multi-line piece, and that piece is
-/// the unit the shrinker may keep or drop.
+/// One statement per `push`, which is how the generator already writes them —
+/// a `for` or an `if` arrives as one multi-line piece, and that piece is the
+/// unit the shrinker may keep or drop.
 struct Statements(Vec<String>);
 
 impl Statements {
-    fn push_str(&mut self, statement: &str) {
+    fn push(&mut self, statement: &str) {
         self.0.push(statement.to_string());
     }
 }
@@ -352,7 +352,7 @@ fn program(rng: &mut Rng) -> Vec<String> {
             0 | 1 => {
                 let ty = ANY[rng.below(ANY.len())];
                 let name = format!("v{}", scope.len());
-                out.push_str(&format!("    let {name} = {}\n", expr(rng, ty, 2, &scope)));
+                out.push(&format!("    let {name} = {}\n", expr(rng, ty, 2, &scope)));
                 scope.push((name, ty));
             }
             // A counted loop accumulating into a `var`, which is the shape
@@ -360,7 +360,7 @@ fn program(rng: &mut Rng) -> Vec<String> {
             2 => {
                 let name = format!("v{}", scope.len());
                 let bound = rng.below(4);
-                out.push_str(&format!(
+                out.push(&format!(
                     "    var {name} = 0\n    for _ in 0..{bound} {{\n        {name} += {}\n    }}\n",
                     expr(rng, Ty::Int, 1, &scope)
                 ));
@@ -373,7 +373,7 @@ fn program(rng: &mut Rng) -> Vec<String> {
             // by construction rather than by filtering afterwards.
             5 => {
                 let name = format!("v{}", scope.len());
-                out.push_str(&format!(
+                out.push(&format!(
                     "    var {name} = {}\n    bump(&{name}, {})\n",
                     expr(rng, Ty::Int, 1, &scope),
                     expr(rng, Ty::Int, 1, &scope)
@@ -388,7 +388,7 @@ fn program(rng: &mut Rng) -> Vec<String> {
             4 => {
                 let original = format!("v{}", scope.len());
                 let copy = format!("v{}", scope.len() + 1);
-                out.push_str(&format!(
+                out.push(&format!(
                     "    let {original} = {}\n    var {copy} = {original}\n    \
                      {copy}.a = {}\n    print(\"{{{original}}}|{{{copy}}}\")\n",
                     expr(rng, Ty::Rec, 2, &scope),
@@ -400,7 +400,7 @@ fn program(rng: &mut Rng) -> Vec<String> {
             // An `if` statement, so a branch that is not taken is compiled
             // and not run.
             3 => {
-                out.push_str(&format!(
+                out.push(&format!(
                     "    if {} {{\n        print({})\n    }} else {{\n        print({})\n    }}\n",
                     expr(rng, Ty::Bool, 2, &scope),
                     expr(rng, Ty::Str, 2, &scope),
@@ -409,7 +409,7 @@ fn program(rng: &mut Rng) -> Vec<String> {
             }
             _ => {
                 let ty = ANY[rng.below(ANY.len())];
-                out.push_str(&format!(
+                out.push(&format!(
                     "    print(\"{{{}}}\")\n",
                     expr(rng, ty, 3, &scope)
                 ));
@@ -418,7 +418,7 @@ fn program(rng: &mut Rng) -> Vec<String> {
     }
     // Always print something, so a program that only binds still says so.
     let ty = ANY[rng.below(ANY.len())];
-    out.push_str(&format!(
+    out.push(&format!(
         "    print(\"{{{}}}\")\n",
         expr(rng, ty, 3, &scope)
     ));

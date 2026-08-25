@@ -304,7 +304,7 @@ impl<'a> Builder<'a> {
     /// Comments that land in the middle of a construct rather than between the
     /// elements of a sequence. Whether a space or a break belongs in front is a
     /// property of the *output* line, not the input, so the layout engine
-    /// decides it (`soft_space` / `soft_break`).
+    /// decides it (`soft_space` / `hardline`).
     fn gap_doc(&mut self, target: usize) -> DocId {
         let gap = self.gap(target);
         self.comment_docs(gap)
@@ -321,7 +321,7 @@ impl<'a> Builder<'a> {
                     let blank = self.arena.blank();
                     parts.push(blank);
                 } else {
-                    let brk = self.arena.soft_break();
+                    let brk = self.arena.hardline();
                     parts.push(brk);
                 }
             } else {
@@ -437,7 +437,7 @@ impl<'a> Builder<'a> {
                 let sep = if piece.blank_before {
                     self.arena.blank()
                 } else {
-                    self.arena.soft_break()
+                    self.arena.hardline()
                 };
                 parts.push(sep);
             }
@@ -1073,7 +1073,7 @@ impl<'a> Builder<'a> {
         let inner = self.arena.indent(inner);
         // Soft, so a last statement that already ended its own line — one
         // carrying a trailing comment — is not followed by a blank one.
-        let nl = self.arena.soft_break();
+        let nl = self.arena.hardline();
         self.arena.concat(vec![open_doc, inner, nl, close_doc])
     }
 
