@@ -580,7 +580,10 @@ fn permitted(analyzed: &Analyzed, allow: &[String], deny_all: bool) -> Result<()
     let allowance = match Allowance::parse(world, allow, deny_all) {
         Ok(allowance) => allowance,
         Err(AllowanceError::Scoped(grant)) => {
-            let whole = grant.split('.').next().unwrap_or(grant.as_str());
+            // A scoped grant is `effect:target`, so the effect is what precedes
+            // the colon. Splitting on `.` would have offered `--allow net:api`
+            // for `net:api.example.com`.
+            let whole = grant.split(':').next().unwrap_or(grant.as_str());
             return Err(format!(
                 "error: `--allow {grant}` narrows an effect to one target, and narrowing is a \
                  capability value rather than a flag — the capability runtime that carries one \
