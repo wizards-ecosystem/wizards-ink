@@ -344,3 +344,70 @@ fn a_long_generic_parameter_list_formats_and_parses() {
     );
     assert!(out.contains(",\n>"), "{out}");
 }
+
+/// A `//` comment runs to the end of its line, so nothing may follow it there.
+///
+/// `trailing_comment` emitted `break_parent`, which breaks enclosing groups but
+/// does not end a line — so the separator comma of a list, the next link of a
+/// chain, and a binary operator were all written *inside* the comment. The
+/// worst of them produced a file that parsed and meant something else; the rest
+/// produced files that did not parse. `fmt`'s own verify caught them all and
+/// refused the file, which is why these showed up as a formatter that would not
+/// format rather than as corrupted source.
+#[test]
+fn nothing_is_written_after_a_line_comment() {
+    // The comma belongs to the element, so it goes before the comment.
+    assert_eq!(
+        idempotent("fn main() uses io {\n    print(fizzbuzz(i)// c\n)\n}\n"),
+        "fn main() uses io {\n    print(\n        fizzbuzz(i), // c\n    )\n}\n"
+    );
+    // A separator comma is mandatory once a comment has eaten the newline, so
+    // losing it made the output unparseable.
+    assert_eq!(
+        idempotent("fn main() uses io {\n    let xs = [a(1)// c\n, b(2)]\n}\n"),
+        "fn main() uses io {\n    let xs = [\n        a(1), // c\n        b(2),\n    ]\n}\n"
+    );
+    // The next link of a chain.
+    assert_eq!(
+        idempotent("fn f(s: String) -> Bool {\n    parse(s)// c\n.is_ok()\n}\n"),
+        "fn f(s: String) -> Bool {\n    parse(s) // c\n    .is_ok()\n}\n"
+    );
+}
+
+/// There is nowhere inside `[:]` for a comment to sit.
+///
+/// The three characters are one token apiece and none may be followed by a
+/// line, so a comment written between them was emitted after the colon and the
+/// result did not parse. It goes after the literal instead.
+#[test]
+fn a_comment_inside_an_empty_map_moves_out_of_it() {
+    assert_eq!(
+        idempotent("fn f() -> Int {\n    let b = [// c\n:]\n    0\n}\n"),
+        "fn f() -> Int {\n    let b = [:] // c\n    0\n}\n"
+    );
+    // Two of them, each on its own line, rather than the second inside the
+    // first.
+    assert_eq!(
+        idempotent("fn f() -> Int {\n    let b = [// a\n// b\n:]\n    0\n}\n"),
+        "fn f() -> Int {\n    let b = [:] // a\n    // b\n    0\n}\n"
+    );
+}
+
+/// spec/01 rule 3 continues a line whose next one starts with `.` — and only
+/// `.`. A break before `?.` ends the statement instead, so the output did not
+/// parse, and `fmt` refused every optional chain long enough to break.
+#[test]
+fn an_optional_chain_is_never_broken() {
+    let source = "\
+struct A {
+    bbbbbbbbbbbbbbbbbbbbbb: Option<A>
+}
+
+fn f(u: A) -> Option<A> {
+    u.bbbbbbbbbbbbbbbbbbbbbb?.bbbbbbbbbbbbbbbbbbbbbb?.bbbbbbbbbbbbbbbbbbbbbb?.bbbbbbbbbbbbbbbbbbbbbb
+}
+";
+    // Over 90 columns, and staying there: an unbreakable construct overflows,
+    // which is what every other one does.
+    assert_eq!(idempotent(source), source);
+}

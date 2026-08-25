@@ -23,7 +23,12 @@ enum Node {
     BreakParent,
     /// A space, but only when something is already on this line.
     SoftSpace,
-    /// A newline, but only when something is already on this line.
+    /// Ends the line, unless it is already ended.
+    ///
+    /// The test is the output rather than the column, because the column is
+    /// compared against *this* node's indent and a line ended one level in is
+    /// still an ended line — which is how a statement carrying a trailing
+    /// comment came to be followed by a blank one.
     SoftBreak,
     /// `(broken, flat)` — a trailing comma that appears only in broken layout.
     IfBreak(&'static str, &'static str),
@@ -146,14 +151,28 @@ impl Arena {
                     }
                 }
                 Node::SoftBreak => {
-                    if col > ind {
+                    trim_spaces(&mut out);
+                    if !out.is_empty() && !out.ends_with('\n') {
                         newline(&mut out, ind, &mut col);
+                    } else {
+                        for _ in 0..ind {
+                            out.push(' ');
+                        }
+                        col = ind;
                     }
                 }
                 Node::Blank => {
+                    // End the line, unless it is already ended, and then leave
+                    // one empty. Ending an ended line left two.
                     trim_spaces(&mut out);
+                    if !out.is_empty() && !out.ends_with('\n') {
+                        out.push('\n');
+                    }
                     out.push('\n');
-                    newline(&mut out, ind, &mut col);
+                    for _ in 0..ind {
+                        out.push(' ');
+                    }
+                    col = ind;
                 }
                 Node::IfBreak(broken, flat) => {
                     let text = if mode == Mode::Break { broken } else { flat };

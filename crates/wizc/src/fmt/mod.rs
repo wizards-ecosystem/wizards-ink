@@ -351,10 +351,31 @@ impl<'a> Builder<'a> {
         gap.newlines
     }
 
-    /// A comment on the same line as what was just emitted. A separator comma
-    /// between the two is skipped: which separator the author used is a layout
-    /// choice, and it must not decide what a comment documents.
-    fn trailing_comment(&mut self) -> DocId {
+    /// A comment on the same line as what was just emitted, and the end of
+    /// that line.
+    ///
+    /// A separator comma between the two is skipped: which separator the author
+    /// used is a layout choice, and it must not decide what a comment
+    /// documents.
+    ///
+    /// The line ending is the whole point. A `//` comment runs to the end of
+    /// its line, so whatever a caller emitted after this went *inside* it —
+    /// `break_parent` breaks the enclosing groups but does not end anything.
+    /// That is how a separator comma, a chain's next link, and a binary
+    /// operator all came to be commented out.
+    ///
+    /// `None` when there is no comment, so a caller can tell "nothing here"
+    /// from "a line was ended" — the difference decides whether it still owes a
+    /// line break of its own.
+    fn trailing_comment(&mut self) -> Option<DocId> {
+        let comment = self.trailing_comment_before_break()?;
+        let nl = self.arena.hardline();
+        Some(self.arena.concat(vec![comment, nl]))
+    }
+
+    /// The same comment, for a caller whose very next act is a line break of
+    /// its own. Ending the line twice leaves a blank one.
+    fn trailing_comment_before_break(&mut self) -> Option<DocId> {
         let mut index = self.cursor;
         let mut passed_comma = false;
         loop {
@@ -370,9 +391,9 @@ impl<'a> Builder<'a> {
                     let space = self.arena.soft_space();
                     let text = self.arena.text(text);
                     let brk = self.arena.break_parent();
-                    return self.arena.concat(vec![space, text, brk]);
+                    return Some(self.arena.concat(vec![space, text, brk]));
                 }
-                _ => return self.arena.nil(),
+                _ => return None,
             }
         }
     }
@@ -381,10 +402,13 @@ impl<'a> Builder<'a> {
         let mut parts = Vec::new();
         for (i, piece) in pieces.into_iter().enumerate() {
             if i > 0 {
+                // A soft break rather than a hard one: a piece that already
+                // ended its own line — one ending in a comment, say — would
+                // otherwise be followed by a blank one.
                 let sep = if piece.blank_before {
                     self.arena.blank()
                 } else {
-                    self.arena.hardline()
+                    self.arena.soft_break()
                 };
                 parts.push(sep);
             }
@@ -420,8 +444,12 @@ impl<'a> Builder<'a> {
                 pieces[before].blank_before = true;
             }
             let doc = emit(self, element, tail_flag && index == last);
-            let trailing = self.trailing_comment();
-            let doc = self.arena.concat(vec![doc, trailing]);
+            // The sequence puts a line between pieces, so the comment's own is
+            // the one that would be doubled.
+            let doc = match self.trailing_comment() {
+                Some(trailing) => self.arena.concat(vec![doc, trailing]),
+                None => doc,
+            };
             let blank = !pieces.is_empty()
                 && (newlines >= 2 || (separate && prev_element.is_some() && !commented));
             pieces.push(Piece {
@@ -672,12 +700,16 @@ impl<'a> Builder<'a> {
                 // signature. It used to be swept into the clause and re-emitted
                 // after the effect row, where the same words are a remark about
                 // the effects instead.
-                let same_line = self.trailing_comment();
+                let same_line = self
+                    .trailing_comment_before_break()
+                    .unwrap_or_else(|| self.arena.nil());
                 let uses_doc = self.uses_clause(clause);
                 // A comment after the clause is part of the header, so that it
                 // lands in the same place whether or not the author's newline
                 // put it inside the clause's own node.
-                let trailing = self.trailing_comment();
+                let trailing = self
+                    .trailing_comment_before_break()
+                    .unwrap_or_else(|| self.arena.nil());
                 let line = self.arena.line();
                 let inner = self.arena.concat(vec![line, uses_doc, trailing]);
                 let inner = self.arena.indent(inner);
@@ -972,7 +1004,9 @@ impl<'a> Builder<'a> {
         let nl = self.arena.hardline();
         let inner = self.arena.concat(vec![nl, body]);
         let inner = self.arena.indent(inner);
-        let nl = self.arena.hardline();
+        // Soft, so a last statement that already ended its own line — one
+        // carrying a trailing comment — is not followed by a blank one.
+        let nl = self.arena.soft_break();
         self.arena.concat(vec![open_doc, inner, nl, close_doc])
     }
 
@@ -1319,11 +1353,29 @@ impl<'a> Builder<'a> {
                 let doc = self.tok(open);
                 parts.push(doc);
             }
+            // There is nowhere inside `[:]` for a comment to sit — the three
+            // characters are one token apiece and none of them may be followed
+            // by a line. Emitting it where it was written put it between the
+            // `[` and the `:`, which does not parse, so `[:] // c` is where it
+            // goes: outside the literal, on the line it was written on.
+            let inside = close
+                .map(|index| self.gap(index))
+                .filter(|gap| !gap.comments.is_empty());
             let colon = self.arena.text(":");
             parts.push(colon);
             if let Some(close) = close {
                 let doc = self.tok(close);
                 parts.push(doc);
+            }
+            if let Some(gap) = inside {
+                for comment in gap.comments {
+                    // Each on its own line: a second one written after the
+                    // first would otherwise land inside it.
+                    let space = self.arena.soft_space();
+                    let text = self.arena.text(comment.text);
+                    let nl = self.arena.hardline();
+                    parts.extend([space, text, nl]);
+                }
             }
             return self.arena.concat(parts);
         }
@@ -1450,8 +1502,15 @@ impl<'a> Builder<'a> {
         let base_doc = self.expr(base, false);
 
         let mut links: Vec<(bool, DocId)> = Vec::new();
-        for link in spine {
+        let last_link = spine.len() - 1;
+        for (link_index, link) in spine.into_iter().enumerate() {
             let mut parts = Vec::new();
+            // Whether a line may be broken before this link. spec/01 rule 3
+            // continues a line whose next one starts with `.` — and only `.`,
+            // so a break before `?.` ends the statement instead, and the
+            // output does not parse. Any optional chain long enough to break
+            // was refused by `fmt`'s own verify; now it stays on one line and
+            // overflows, which is what every other unbreakable construct does.
             let mut is_dot = false;
             for (i, kid) in self.kids(link).into_iter().enumerate() {
                 if i == 0 {
@@ -1459,7 +1518,7 @@ impl<'a> Builder<'a> {
                 }
                 match kid {
                     Kid::Tok(index) => {
-                        if matches!(self.kind(index), T::Dot | T::QuestionDot) {
+                        if self.kind(index) == T::Dot {
                             is_dot = true;
                         }
                         let doc = self.tok(index);
@@ -1474,9 +1533,16 @@ impl<'a> Builder<'a> {
                     }
                 }
             }
-            // A comment after this link belongs to it, not to the next `.`.
-            let trailing = self.trailing_comment();
-            parts.push(trailing);
+            // A comment between two links belongs to the earlier one, not to
+            // the next `.`. A comment after the *last* link is not the chain's
+            // to place: the construct around it still has a comma or a closing
+            // bracket to emit, and both belong before the comment rather than
+            // inside it.
+            if link_index < last_link
+                && let Some(trailing) = self.trailing_comment()
+            {
+                parts.push(trailing);
+            }
             let doc = self.arena.concat(parts);
             links.push((is_dot, doc));
         }
@@ -2121,8 +2187,11 @@ impl<'a> Builder<'a> {
 
         let last = elements.len() - 1;
         let mut parts = Vec::new();
+        // A trailing comment ends its own line, so the separator that would
+        // normally start the next element's would leave a blank one.
+        let mut ended_line = false;
         for (i, &element) in elements.iter().enumerate() {
-            if i > 0 {
+            if i > 0 && !std::mem::take(&mut ended_line) {
                 let line = self.arena.line();
                 parts.push(line);
             }
@@ -2144,8 +2213,19 @@ impl<'a> Builder<'a> {
                 self.arena.if_break(",", "")
             };
             piece.push(sep);
-            let trailing = self.trailing_comment();
-            piece.push(trailing);
+            // After the separator, never before it: the comma belongs to the
+            // element and a `//` comment swallows whatever follows it on the
+            // line. The last element's line is ended by the closer's own
+            // softline, so ending it here as well would leave a blank one.
+            let trailing = if i == last {
+                self.trailing_comment_before_break()
+            } else {
+                self.trailing_comment()
+            };
+            if let Some(trailing) = trailing {
+                piece.push(trailing);
+                ended_line = i < last;
+            }
             let piece = self.arena.concat(piece);
             parts.push(piece);
         }
