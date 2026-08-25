@@ -198,6 +198,30 @@ fn exclusivity_enforced() {
 }
 
 #[test]
+fn a_closure_is_an_access_to_what_it_captures() {
+    // A non-escaping closure captures an enclosing `var` by reference
+    // ([spec/05] §closure capture), so a closure written in a call that also
+    // passes that variable `inout` reads — or writes — storage the call is
+    // holding. An audit found the VM handing such a closure the `()` hole
+    // ownership threading leaves behind, and crashing on it.
+    for source in [
+        // reads it
+        "fn call_it(v: inout Int, f: fn() -> Int) -> Int {\n    f()\n}\nfn g() -> Int {\n    var x = 5\n    call_it(&x, fn() { x + 1 })\n}\n",
+        // writes it
+        "fn set(v: inout Int, f: fn()) {\n    f()\n    v = 99\n}\nfn g() {\n    var xs = [1, 2, 3]\n    set(&xs[2], fn() { xs = [1] })\n}\n",
+        // reaches it through a path
+        "fn call_it(v: inout Int, f: fn() -> Int) -> Int {\n    f()\n}\nfn g() -> Int {\n    var xs = [1, 2, 3]\n    call_it(&xs[0], fn() { xs[0] })\n}\n",
+    ] {
+        assert_code(source, "exclusivity");
+    }
+
+    // A closure that touches something else entirely is still fine.
+    assert_clean(
+        "fn call_it(v: inout Int, f: fn() -> Int) -> Int {\n    f()\n}\nfn g() -> Int {\n    var x = 5\n    var y = 1\n    call_it(&x, fn() { y + 1 })\n}\n",
+    );
+}
+
+#[test]
 fn exclusivity_is_about_storage_not_about_names() {
     // "No other access to *overlapping storage*" (spec 02). A disjoint field
     // is not overlapping storage, so reading one while the other is inout is

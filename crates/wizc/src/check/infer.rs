@@ -1207,6 +1207,13 @@ impl<'a> Checker<'a> {
                     if self.const_mode {
                         return self.const_call_error(span);
                     }
+                    // A local definition shadows the prelude, but only when it
+                    // *fits*: `fn map(p: Pixel)` beside `[1, 2].map(f)` is one
+                    // name over two shapes, and a dot-call resolves it that
+                    // way. A direct call has to agree.
+                    if self.shares_name_with_prelude(&name) {
+                        return self.check_builtin_overload(expr, &name, args, None, span);
+                    }
                     return self.check_fn_call(expr, CallTarget::Fn(id), args, None, span);
                 }
                 Resolved::Value(NameRes::Variant(enm, idx), _) => {
@@ -1698,6 +1705,59 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// Whether the prelude also offers something under this name.
+    ///
+    /// When it does, a call resolves on its first argument rather than taking
+    /// whatever the module happens to define — otherwise a direct call and a
+    /// dot-call answer differently.
+    fn shares_name_with_prelude(&self, name: &str) -> bool {
+        self.world.prelude_fns.contains_key(name)
+            || matches!(
+                self.world.prelude_values.get(name),
+                Some(ValueDef::Builtins(set)) if !set.is_empty()
+            )
+    }
+
+    /// The functions this name could mean, given a first argument.
+    ///
+    /// A module's own definitions **shadow** the prelude's, the way a local
+    /// binding shadows an outer one. Without that rule a direct call and a
+    /// dot-call disagreed on the same arguments: the direct one picked the
+    /// local function silently while the dot-call called it ambiguous, and the
+    /// ambiguity was unqualifiable because there is no name for the prelude.
+    fn candidates_for(&mut self, name: &str, first_ty: &Ty) -> Vec<FnId> {
+        if matches!(first_ty, Ty::Error) {
+            return Vec::new();
+        }
+        let fits = |checker: &mut Self, set: Vec<FnId>| -> Vec<FnId> {
+            let mut out: Vec<FnId> = Vec::new();
+            for id in set {
+                if checker.fn_takes_first(id, first_ty) && !out.contains(&id) {
+                    out.push(id);
+                }
+            }
+            out
+        };
+        let local = self
+            .world
+            .module(self.module_id)
+            .values
+            .get(name)
+            .map(|def| def.fns().to_vec())
+            .unwrap_or_default();
+        let local = fits(self, local);
+        if !local.is_empty() {
+            return local;
+        }
+        let prelude = self
+            .world
+            .prelude_fns
+            .get(name)
+            .cloned()
+            .unwrap_or_default();
+        fits(self, prelude)
+    }
+
     /// Whether a function's first parameter accepts this type.
     fn fn_takes_first(&mut self, id: FnId, first_ty: &Ty) -> bool {
         let info = self.world.fn_info(id);
@@ -1773,38 +1833,11 @@ impl<'a> Checker<'a> {
         // the module's own, then the prelude's. A builtin and a function can
         // share a name (`map` is a builtin on `Option` and a prelude function
         // on `List`), and only the first argument tells them apart.
-        let named: Vec<FnId> = self
-            .world
-            .module(self.module_id)
-            .values
-            .get(name)
-            .map(|def| def.fns().to_vec())
-            .unwrap_or_default()
-            .into_iter()
-            .chain(
-                self.world
-                    .prelude_fns
-                    .get(name)
-                    .cloned()
-                    .unwrap_or_default(),
-            )
-            .collect();
-        let mut fn_matches: Vec<FnId> = Vec::new();
-        if !matches!(first_ty, Ty::Error) {
-            for id in named {
-                if self.fn_takes_first(id, &first_ty) && !fn_matches.contains(&id) {
-                    fn_matches.push(id);
-                }
-            }
-        }
-        if !matches.is_empty() && !fn_matches.is_empty() {
-            self.error(
-                "ambiguous-call",
-                span,
-                format!("`{name}` matches more than one in-scope function — qualify the call"),
-            );
-            return Ty::Error;
-        }
+        // Nearer definitions shadow further ones — a module's own before the
+        // prelude's, and both before a builtin. Ambiguity is only ever among
+        // candidates at the same distance, which is what keeps it reportable:
+        // there is no name for "the prelude" to qualify a call with.
+        let fn_matches = self.candidates_for(name, &first_ty);
         if let [id] = fn_matches.as_slice() {
             return self.check_fn_call(expr, CallTarget::Fn(*id), args, receiver, span);
         }
@@ -1812,7 +1845,10 @@ impl<'a> Checker<'a> {
             self.error(
                 "ambiguous-call",
                 span,
-                format!("`{name}` matches more than one in-scope function — qualify the call"),
+                format!(
+                    "`{name}` is several functions here, and more than one takes {} first",
+                    self.show(&first_ty)
+                ),
             );
             return Ty::Error;
         }
@@ -2063,21 +2099,8 @@ impl<'a> Checker<'a> {
         }
 
         let mut candidates: Vec<CallTarget> = Vec::new();
-        let mut named: Vec<FnId> = Vec::new();
-        if let Some(def) = self.world.module(self.module_id).values.get(&name.text) {
-            named.extend(def.fns());
-        }
-        if let Some(set) = self.world.prelude_fns.get(&name.text) {
-            named.extend(set);
-        }
-        for id in named {
-            let info = self.world.fn_info(id);
-            if let Some(first) = info.params.first() {
-                let generic_args = self.u.fresh_many(info.generics as usize);
-                if self.u.probe(&recv_ty, &first.ty.instantiate(&generic_args)) {
-                    candidates.push(CallTarget::Fn(id));
-                }
-            }
+        for id in self.candidates_for(&name.text, &recv_ty) {
+            candidates.push(CallTarget::Fn(id));
         }
         if let Some(ValueDef::Builtins(set)) = self.world.prelude_values.get(&name.text) {
             for id in set {
@@ -3732,6 +3755,66 @@ fn collect_accesses(ast: &ast::Module, expr: ExprId, f: &mut impl FnMut(&str, &[
             }
         }
         ExprKind::Try(inner) => collect_accesses(ast, *inner, f),
+        // A closure body is an access to everything it captures. A
+        // non-escaping one captures an enclosing `var` by *reference*
+        // ([spec/05](../../../docs/spec/05-functions.md) §closure capture), so
+        // `f(&x, fn() { x })` reads `x` while the call holds it — which the VM
+        // saw as the hole ownership threading leaves behind.
+        ExprKind::Closure { body, .. } => collect_accesses(ast, *body, f),
+        ExprKind::Block(block) => {
+            for stmt in &block.stmts {
+                collect_in_stmt(ast, stmt, f);
+            }
+            if let Some(tail) = block.tail {
+                collect_accesses(ast, tail, f);
+            }
+        }
+        ExprKind::If {
+            cond,
+            then_branch,
+            else_branch,
+        } => {
+            collect_accesses(ast, *cond, f);
+            collect_accesses(ast, *then_branch, f);
+            if let Some(other) = else_branch {
+                collect_accesses(ast, *other, f);
+            }
+        }
+        ExprKind::Match { scrutinee, arms } => {
+            collect_accesses(ast, *scrutinee, f);
+            for arm in arms {
+                collect_accesses(ast, arm.body, f);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn collect_in_stmt(ast: &ast::Module, stmt: &ast::Stmt, f: &mut impl FnMut(&str, &[Seg])) {
+    use ast::StmtKind as S;
+    match &stmt.kind {
+        S::Expr(expr) | S::Return(Some(expr)) | S::Assert { cond: expr, .. } => {
+            collect_accesses(ast, *expr, f)
+        }
+        S::Let { value, .. } => collect_accesses(ast, *value, f),
+        S::Assign { target, value, .. } => {
+            collect_accesses(ast, *target, f);
+            collect_accesses(ast, *value, f);
+        }
+        S::For(loop_) => {
+            use ast::ForLoop as F;
+            match loop_ {
+                F::Iter { iterable, body, .. } => {
+                    collect_accesses(ast, *iterable, f);
+                    collect_accesses(ast, *body, f);
+                }
+                F::While { cond, body } => {
+                    collect_accesses(ast, *cond, f);
+                    collect_accesses(ast, *body, f);
+                }
+                F::Infinite { body } => collect_accesses(ast, *body, f),
+            }
+        }
         _ => {}
     }
 }

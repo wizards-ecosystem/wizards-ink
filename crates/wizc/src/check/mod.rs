@@ -335,17 +335,18 @@ fn check_all(modules: &[(String, &ast::Module)], entry: usize) -> Checked {
     if sound(&tables) {
         linear::check(&world, modules, &mut tables);
     }
-    // A program that does not check gets no effect analysis, but it still gets
-    // a table of the right shape: every reader indexes it by `FnId`, and a
-    // half-written program is the normal state in an editor.
-    let effects = if sound(&tables) {
-        effect_check::check(&world, modules, &mut tables)
-    } else {
-        effect_check::EffectAnalysis {
-            fns: vec![effect_check::FnEffects::default(); world.fns.len()],
-            tests: vec![effects::EffectSet::new(); world.tests.len()],
-        }
-    };
+    // Effects are inferred whatever else went wrong. Skipping the analysis on
+    // a program that does not check made `wzi effects` and `wzi capabilities`
+    // report `pure` and `nothing` for a program that reads files and prints —
+    // an understatement, which is the dangerous direction for a manifest, and
+    // the wall a marked calculus rules out
+    // ([ADR-0029](../../../docs/decisions/0029-marked-core.md)).
+    //
+    // What an unresolved call costs is honest and bounded: its effects are
+    // unknown, so anything past it is missing. `authority::unsoundness` says
+    // so on any program whose errors are not merely about a clause.
+    let report = sound(&tables);
+    let effects = effect_check::check(&world, modules, &mut tables, report);
 
     Checked {
         world,

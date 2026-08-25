@@ -41,6 +41,14 @@ pub struct Manifest {
     /// What a caller of this package's public API can cause, which is the
     /// union of its `pub` functions' ground effects.
     pub package: Vec<Requirement>,
+    /// What `wzi test` can do.
+    ///
+    /// A `test` block may do whatever the program declares — that is the
+    /// point of one — so its body carries no clause of its own. It is still
+    /// code that runs on a machine, and an auditor reading a dependency needs
+    /// to know: a test that reads a file and posts it is a test that reads a
+    /// file and posts it.
+    pub tests: Vec<Requirement>,
     /// True when anything here is full-authority-equivalent.
     pub full_authority: bool,
     /// Why this manifest might understate, when it might.
@@ -119,15 +127,29 @@ pub fn manifest(session: &Session) -> Manifest {
             effects,
         ));
     }
+    let mut in_tests = EffectSet::new();
+    let mut by_test: Vec<(String, EffectSet)> = Vec::new();
+    for (index, info) in world.tests.iter().enumerate() {
+        let effects = session.checked.effects.tests[index].clone();
+        if effects.is_empty() {
+            continue;
+        }
+        in_tests.extend(&effects);
+        by_test.push((format!("test \"{}\"", info.name), effects));
+    }
+
     let program = requirements(world, &world.effects.canonical(&main), &reached);
     let package = requirements(world, &world.effects.canonical(&package), &reached);
+    let tests = requirements(world, &world.effects.canonical(&in_tests), &by_test);
     let full_authority = program
         .iter()
         .chain(&package)
+        .chain(&tests)
         .any(|requirement| requirement.full_authority);
     Manifest {
         program,
         package,
+        tests,
         full_authority,
         unsound,
     }

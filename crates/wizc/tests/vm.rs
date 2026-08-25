@@ -441,10 +441,6 @@ fn function_values_agree() {
 fn audited_divergences_stay_fixed() {
     let cases = [
         (
-            "a callee invalidates the place its inout argument pointed into",
-            "fn set(v: inout Int, f: fn()) {\n    f()\n    v = 99\n}\nfn main() uses io {\n    var xs = [1, 2, 3]\n    set(&xs[2], fn() { xs = [1] })\n    print(\"{xs}\")\n}\n",
-        ),
-        (
             "a passing assert never builds its message",
             "fn tick() -> Int uses io {\n    print(\"tick\")\n    0\n}\nfn main() uses io {\n    let d = 0\n    assert true, \"n={tick()} {1 / d}\"\n    print(\"survived\")\n}\n",
         ),
@@ -633,5 +629,41 @@ fn a_runaway_stack_trace_counts_its_middle() {
         trace.lines().count() < 40,
         "a trace nobody can read is a trace nobody reads: {} lines",
         trace.lines().count()
+    );
+}
+
+#[test]
+fn one_order_for_the_whole_language() {
+    // `<` needs `Ord`, and `Ord` on `Float` is IEEE totalOrder
+    // ([ADR-0024]) — `NaN` at the end, `-0.0` below `+0.0`. The tree-walker
+    // used Rust's partial order for scalar floats, so it disagreed with the VM
+    // on every `NaN` comparison *and* with its own `sort` and its own `<` on
+    // lists. A differential fuzzer hit it on 46 of 200 seeds with no `NaN`
+    // written anywhere: `x / 0.0` is enough.
+    let out = agree(
+        "float order",
+        "fn main() uses io {\n\
+         \x20   let nan = 0.0 / 0.0\n\
+         \x20   let neg = 0.0 * -1.0\n\
+         \x20   print(\"{nan <= nan} {nan >= nan} {nan > 1.0} {1.0 < nan}\")\n\
+         \x20   print(\"{neg < 0.0} {[1.0] < [nan]} {[neg] < [0.0]}\")\n\
+         \x20   var xs = [1.0, nan, neg, 0.0, -1.0]\n\
+         \x20   xs.sort()\n\
+         \x20   print(\"{xs}\")\n\
+         }\n",
+    );
+    // Scalar and aggregate agree, and `sort` agrees with both.
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(
+        lines[0], "true true true true",
+        "NaN sorts above every number: {out}"
+    );
+    assert_eq!(
+        lines[1], "true true true",
+        "a list of floats must order the way the floats do: {out}"
+    );
+    assert_eq!(
+        lines[2], "[-1, -0, 0, 1, NaN]",
+        "NaN last, -0 below +0: {out}"
     );
 }

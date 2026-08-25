@@ -59,11 +59,20 @@ pub struct EffectAnalysis {
     pub tests: Vec<EffectSet>,
 }
 
-/// Infers effects across the whole program, then verifies every `uses` clause.
+/// Infers effects across the whole program, and — when `report` — verifies
+/// every `uses` clause against what it inferred.
+///
+/// The two halves separate because they answer to different callers. Inference
+/// runs on every program, however broken, so `wzi effects` and the derived
+/// manifest always have something to say
+/// ([ADR-0029](../../../docs/decisions/0029-marked-core.md)). Reporting waits
+/// for the rest of the program to check: a clause that disagrees with an
+/// inference drawn through an unresolved call is not news.
 pub fn check(
     world: &World,
     modules: &[(String, &ast::Module)],
     tables: &mut [ModuleTables],
+    report: bool,
 ) -> EffectAnalysis {
     let mut analysis = EffectAnalysis {
         fns: vec![FnEffects::default(); world.fns.len()],
@@ -116,6 +125,10 @@ pub fn check(
                 wake(caller, &mut queue, &mut queued);
             }
         }
+    }
+
+    if !report {
+        return analysis;
     }
 
     // A second, diagnostic-producing pass: the fixpoint above runs many times,
@@ -430,6 +443,13 @@ impl<'a> Walker<'a> {
         };
         match res {
             NameRes::Fn(id) => {
+                // Naming a function is depending on it, whether or not this
+                // body calls it: passing `leak` to `apply(g: fn())` means
+                // whatever `leak` does happens here. Without recording the
+                // dependency the fixpoint never wakes this body when `leak`'s
+                // effects are discovered, and the effects vanish — which an
+                // audit found laundering `fs.read` past `wzi capabilities`.
+                self.calls.insert(id);
                 let found = self.analysis.fns[id.0 as usize].clone();
                 if !found.params.is_empty() {
                     let name = &self.world.fn_info(id).name;

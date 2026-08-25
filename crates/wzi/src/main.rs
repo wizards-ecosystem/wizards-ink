@@ -710,6 +710,10 @@ fn capabilities(file: Option<&Path>, json: bool) -> ExitCode {
     show("running it can:", &manifest.program);
     println!();
     show("calling its public API can:", &manifest.package);
+    if !manifest.tests.is_empty() {
+        println!();
+        show("running its tests can:", &manifest.tests);
+    }
     // A manifest that might understate is not a manifest anyone should act on,
     // so the exit status says so even though the answer was printed.
     if manifest.unsound.is_some() {

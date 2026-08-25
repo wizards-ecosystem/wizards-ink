@@ -875,19 +875,20 @@ impl<'a> Interp<'a> {
                     _ => unreachable!("Int operator survived checking"),
                 }
             }
-            (op, Value::Float(a), Value::Float(b)) => {
+            // Arithmetic only. Comparison falls through to the derived order
+            // below: `<` needs `Ord`, and `Ord` on `Float` is IEEE totalOrder
+            // ([ADR-0024](../../../docs/decisions/0024-derived-traits.md)) — so
+            // comparing here with Rust's partial order made this backend
+            // disagree with the VM on `NaN` and `-0.0`, and disagree with its
+            // own `sort`.
+            (Add | Sub | Mul | Div | Rem, Value::Float(a), Value::Float(b)) => {
                 let (a, b) = (*a, *b);
                 match op {
                     Add => Value::Float(canonical(a + b)),
                     Sub => Value::Float(canonical(a - b)),
                     Mul => Value::Float(canonical(a * b)),
                     Div => Value::Float(canonical(a / b)),
-                    Rem => Value::Float(canonical(a % b)),
-                    Lt => Value::Bool(a < b),
-                    Le => Value::Bool(a <= b),
-                    Gt => Value::Bool(a > b),
-                    Ge => Value::Bool(a >= b),
-                    _ => unreachable!("Float operator survived checking"),
+                    _ => Value::Float(canonical(a % b)),
                 }
             }
             // Every other ordered type — structs, enums, tuples, lists, and
