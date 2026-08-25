@@ -1055,6 +1055,24 @@ impl<'a> Checker<'a> {
 
     fn infer_name(&mut self, expr: ExprId, name: &str, span: Span) -> Ty {
         match self.resolve_name(name) {
+            // A default is evaluated where the *caller* stands, before the
+            // frame it would belong to exists, so no parameter or local is in
+            // scope in one. The names resolve — the parameters are declared
+            // before their defaults are checked, so that a default may be
+            // written in terms of its own type — and every other const rule
+            // let a bare name through, so the checker promised a value the
+            // backends then indexed a frame for and did not find.
+            Resolved::Value(NameRes::Local(_) | NameRes::Capture(_), _) if self.const_mode => {
+                self.error(
+                    "const-expr",
+                    span,
+                    format!(
+                        "`{name}` is not in scope here — a default argument is evaluated \
+                         before the call, so it cannot read a parameter or a local"
+                    ),
+                );
+                Ty::Error
+            }
             Resolved::Value(res, ty) => {
                 if let NameRes::Fn(id) = res {
                     let info = self.world.fn_info(id);

@@ -196,6 +196,32 @@ fn default_must_be_const() {
     );
 }
 
+/// A default is evaluated where the caller stands, so nothing inside the
+/// function is in scope in one.
+///
+/// The parameters are declared before their defaults are checked, so the names
+/// resolved and every other const rule let a bare name through. The checker
+/// promised a value that no frame held: both backends indexed past the end of
+/// one, and `fn f(m: Int = n, n: Int = 1)` printed an empty string on the way.
+#[test]
+fn a_default_cannot_read_a_parameter() {
+    for source in [
+        "fn f(n: Int, m: Int = n) -> Int {\n    m\n}\n",
+        "fn f(m: Int = m) -> Int {\n    m\n}\n",
+        "fn f(m: Int = n, n: Int = 1) -> Int {\n    m\n}\n",
+    ] {
+        assert_code(source, "const-expr");
+    }
+    // What a default may still read: a literal, arithmetic on one, and a
+    // top-level constant.
+    assert!(
+        check_messages(
+            "let k = 7\nfn f(a: Int = 5, b: Int = 2 + 3, c: Int = k) -> Int {\n    a + b + c\n}\n"
+        )
+        .is_empty()
+    );
+}
+
 #[test]
 fn inout_requires_ref_at_call() {
     let program = "fn bump(x: inout Int) {\n    x += 1\n}\n";
