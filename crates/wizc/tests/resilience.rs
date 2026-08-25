@@ -8,7 +8,8 @@
 //! sense partway down.
 
 use wizc::api::Session;
-use wizc::project;
+use wizc::syntax::{lexer, parser};
+use wizc::{check, lower, project};
 
 fn session(source: &str) -> Session {
     let modules = vec![project::analyze_source(
@@ -328,4 +329,80 @@ fn a_chain_a_person_might_write_is_fine() {
         ))
         .is_empty()
     );
+}
+
+/// The nesting bound is a bound on tree depth, and tree depth is one number.
+///
+/// It used to be two: recursive descent counted its own frames, and the Pratt
+/// loop counted chain links separately, each bounded at the same limit. Their
+/// product was legal — 250 chained links inside 200 nested parens is a tree
+/// 50,455 deep — and every pass after the parser walked it off the end of the
+/// stack, with no diagnostic at all. Both now count into the same place.
+#[test]
+fn nesting_is_bounded_by_depth_not_by_one_axis_at_a_time() {
+    let mut expr = String::from("a");
+    for _ in 0..250 {
+        expr.push_str(".b");
+    }
+    for _ in 0..200 {
+        let mut wrapped = format!("({expr})");
+        for _ in 0..250 {
+            wrapped.push_str(".b");
+        }
+        expr = wrapped;
+    }
+    let text = format!("fn f() {{\n    let x = {expr}\n}}\n");
+    assert!(text.len() > 100_000, "{} bytes", text.len());
+
+    // The passes below are what the bound is measured against, so they get the
+    // room the library asks for.
+    wizc::on_big_stack(move || {
+        let lexed = lexer::lex(&text);
+        let parsed = parser::parse(&text, &lexed);
+        let codes: Vec<&str> = parsed.diagnostics.iter().map(|d| d.code).collect();
+        assert!(
+            codes.contains(&"nesting-limit"),
+            "no bound was reported: {codes:?}"
+        );
+        // One breach, one sentence. It used to be followed by 113 more, every
+        // one of them asking for a closing paren.
+        assert_eq!(
+            codes.iter().filter(|c| **c == "nesting-limit").count(),
+            1,
+            "{codes:?}"
+        );
+        assert!(codes.len() < 5, "{} diagnostics: {codes:?}", codes.len());
+
+        // And every later pass survives the tree it produced.
+        let lowered = lower::lower(&text, &lexed, &parsed.tree);
+        let _ = check::check_program(&[("main".to_string(), &lowered.module)], 0);
+        assert_eq!(parsed.tree.reconstruct(&lexed, &text), text);
+    });
+}
+
+/// A statement that nests too deep says so once, and says nothing about the
+/// next one.
+#[test]
+fn a_statement_after_a_deep_one_is_still_read() {
+    let deep = format!("{}1{}", "(".repeat(400), ")".repeat(400));
+    wizc::on_big_stack(move || {
+        let text = format!("fn main() {{\n    let x = {deep}\n    let y = zzz_canary\n}}\n");
+        let lexed = lexer::lex(&text);
+        let parsed = parser::parse(&text, &lexed);
+        let lowered = lower::lower(&text, &lexed, &parsed.tree);
+        let checked = check::check_program(&[("main".to_string(), &lowered.module)], 0);
+        let codes: Vec<&str> = parsed
+            .diagnostics
+            .iter()
+            .map(|d| d.code)
+            .chain(
+                checked
+                    .module_tables
+                    .iter()
+                    .flat_map(|t| t.diagnostics.iter().map(|d| d.code)),
+            )
+            .collect();
+        assert!(codes.contains(&"nesting-limit"), "{codes:?}");
+        assert!(codes.contains(&"unknown-name"), "{codes:?}");
+    });
 }

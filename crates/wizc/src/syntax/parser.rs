@@ -28,6 +28,7 @@ pub fn parse(source: &str, lexed: &Lexed) -> Parsed {
         diagnostics: Vec::new(),
         nl_significant: true,
         depth: 0,
+        reported_too_deep: false,
     };
     parser.module();
     let tree = build_tree(lexed, &parser.events);
@@ -62,6 +63,7 @@ struct Parser<'s> {
     nl_significant: bool,
     /// How deep the tree being built is right now.
     depth: u32,
+    reported_too_deep: bool,
 }
 
 /// How deep a program may nest.
@@ -142,6 +144,14 @@ impl<'s> Parser<'s> {
             let diagnostic = self.reserved_diagnostic();
             self.diagnostics.push(diagnostic);
             self.advance();
+            return;
+        }
+        // Past the nesting bound the parser is no longer reading the program
+        // that was written, so every token it expects after that is about its
+        // own recovery. One breach produced 113 more sentences, every one of
+        // them asking for a closing paren — which is the amplification the
+        // bound exists to prevent, moved from the stack into the output.
+        if self.reported_too_deep {
             return;
         }
         self.err_here("expected", format!("expected {}", token_name(kind)));
@@ -343,6 +353,13 @@ impl<'s> Parser<'s> {
 
     /// Reports one construct as deeper than the compiler will follow.
     fn too_deep(&mut self) {
+        // One breach, one diagnostic. A file that nests too deep breaches the
+        // bound at every level on the way down, and 492 copies of one sentence
+        // is the amplification the bound exists to prevent.
+        if self.reported_too_deep {
+            return;
+        }
+        self.reported_too_deep = true;
         let span = self.cur_span();
         self.diagnostics.push(
             Diagnostic::error(
@@ -796,6 +813,9 @@ impl<'s> Parser<'s> {
     }
 
     fn stmt(&mut self) {
+        // Each statement is judged on its own: one that nests too deep says so
+        // once, and says nothing about the next.
+        self.reported_too_deep = false;
         match self.nth(0) {
             T::Let | T::Var => self.let_stmt(),
             T::For => self.for_stmt(),
@@ -941,17 +961,24 @@ impl<'s> Parser<'s> {
     }
 
     fn expr_inner(&mut self, min_bp: u8) -> MarkClosed {
+        // A chain leans left rather than recursing, so its links have to be
+        // counted rather than accumulated by the call stack — but into the same
+        // counter, because tree depth is what the bound is about and both add
+        // to it. Two counters bounded at 256 each let a legal 256 × 256 through:
+        // 250 chained links inside 200 nested parens is a tree 50,455 deep, and
+        // every pass after the parser walked it off the end of the stack with no
+        // diagnostic at all.
+        let entry = self.depth;
+        let closed = self.expr_chain(min_bp);
+        self.depth = entry;
+        closed
+    }
+
+    fn expr_chain(&mut self, min_bp: u8) -> MarkClosed {
         let mut lhs = self.expr_atom();
         let mut lhs_is_cmp = false;
-        // A chain nests too. `a + b + c` is a tree that leans left, built by
-        // this loop rather than by recursion, so the depth counter never saw
-        // it — and every pass after the parser walks that tree the way the
-        // parser did not. Four hundred thousand terms overflowed the stack
-        // with no diagnostic at all, which is the one outcome the bound
-        // exists to prevent.
-        let mut chained = 0u32;
         loop {
-            if chained >= MAX_NESTING {
+            if self.depth >= MAX_NESTING {
                 self.too_deep();
                 break;
             }
@@ -970,7 +997,7 @@ impl<'s> Parser<'s> {
             let k = self.nth(0);
             match k {
                 T::Dot | T::QuestionDot if POSTFIX_BP >= min_bp => {
-                    chained += 1;
+                    self.depth += 1;
                     let m = self.open_before(lhs);
                     self.advance();
                     self.expect(T::Ident);
@@ -978,14 +1005,14 @@ impl<'s> Parser<'s> {
                     lhs_is_cmp = false;
                 }
                 T::LParen if POSTFIX_BP >= min_bp => {
-                    chained += 1;
+                    self.depth += 1;
                     let m = self.open_before(lhs);
                     self.arg_list();
                     lhs = self.close(m, CallExpr);
                     lhs_is_cmp = false;
                 }
                 T::LBracket if POSTFIX_BP >= min_bp => {
-                    chained += 1;
+                    self.depth += 1;
                     let m = self.open_before(lhs);
                     self.advance();
                     let saved = self.set_nl(false);
@@ -1017,7 +1044,7 @@ impl<'s> Parser<'s> {
                              write `a - b` for subtraction, or start a new line",
                         );
                     }
-                    chained += 1;
+                    self.depth += 1;
                     let m = self.open_before(lhs);
                     self.advance();
                     self.skip_newlines();

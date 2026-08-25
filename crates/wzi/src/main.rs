@@ -234,7 +234,7 @@ enum Command {
 fn main() -> ExitCode {
     // Every command walks user-shaped trees, so all of them run on the
     // interpreter's generous stack rather than the default one.
-    on_big_stack(move || match Cli::parse().command {
+    wizc::on_big_stack(move || match Cli::parse().command {
         Command::Check {
             file,
             json,
@@ -535,16 +535,6 @@ fn load(file: Option<&Path>) -> Result<(Vec<ModuleData>, usize), project::LoadEr
         Some(path) => project::load_program(path).map(|modules| (modules, 0)),
         None => project::load_project(Path::new(".")),
     }
-}
-
-/// Deep Wizzy recursion runs on the interpreter's own generous stack.
-fn on_big_stack(f: impl FnOnce() -> ExitCode + Send + 'static) -> ExitCode {
-    std::thread::Builder::new()
-        .stack_size(256 * 1024 * 1024)
-        .spawn(f)
-        .expect("interpreter thread")
-        .join()
-        .expect("interpreter thread completes")
 }
 
 struct Analyzed {

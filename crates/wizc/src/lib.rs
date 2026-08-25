@@ -19,3 +19,24 @@ pub mod vm;
 mod db;
 
 pub use db::{Db, RootDatabase, SourceFile, lex, parse};
+
+/// How much stack every pass in this crate needs.
+///
+/// Recursive descent mirrors the source into a tree that the lowering, the
+/// checker, the formatter and both backends all walk recursively too, so the
+/// depth a program is allowed to reach is a stack requirement on all of them.
+/// The parser bounds that depth, and this is what the bound is measured
+/// against; a default thread stack is not enough for it, and the failure is a
+/// process abort with no diagnostic rather than an error anyone can act on.
+///
+/// This lives here rather than in each frontend because it is the library's
+/// requirement, not the CLI's: an editor plugin, a test, or an embedder that
+/// calls [check] or [fmt] on its own thread needs the same room.
+pub fn on_big_stack<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
+    std::thread::Builder::new()
+        .stack_size(256 * 1024 * 1024)
+        .spawn(f)
+        .expect("a thread for the compiler")
+        .join()
+        .expect("the compiler thread finishes")
+}
