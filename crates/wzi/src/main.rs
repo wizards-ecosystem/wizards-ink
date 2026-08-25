@@ -956,7 +956,7 @@ fn fix(file: Option<&Path>, check_only: bool, json: bool) -> ExitCode {
             if edits.is_empty() {
                 continue;
             }
-            let Some(patched) = apply_edits(&module.source, &edits) else {
+            let Some(patched) = wizc::diagnostics::apply(&module.source, &edits) else {
                 return fail(
                     Format::of(json),
                     Failure {
@@ -1058,29 +1058,6 @@ fn fix(file: Option<&Path>, check_only: bool, json: bool) -> ExitCode {
 }
 
 /// Applies non-overlapping edits back-to-front. `None` if any two overlap.
-fn apply_edits(source: &str, edits: &[wizc::diagnostics::TextEdit]) -> Option<String> {
-    let mut edits: Vec<_> = edits.to_vec();
-    edits.sort_by_key(|e| (e.span.start, e.span.end));
-    for pair in edits.windows(2) {
-        if pair[1].span.start < pair[0].span.end {
-            return None;
-        }
-    }
-    let mut out = source.to_string();
-    for edit in edits.iter().rev() {
-        let (start, end) = (edit.span.start as usize, edit.span.end as usize);
-        if end > out.len()
-            || start > end
-            || !out.is_char_boundary(start)
-            || !out.is_char_boundary(end)
-        {
-            return None;
-        }
-        out.replace_range(start..end, &edit.replacement);
-    }
-    Some(out)
-}
-
 /// The effect tree: what each function can do, straight from the analysis the
 /// compiler already ran. Tools never re-derive what the compiler knows.
 fn effects(file: Option<&Path>, json: bool) -> ExitCode {

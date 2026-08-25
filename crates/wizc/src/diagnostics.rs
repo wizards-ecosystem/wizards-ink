@@ -22,6 +22,40 @@ pub struct TextEdit {
     pub replacement: String,
 }
 
+/// Applies a set of edits to a source file, or `None` if they cannot be.
+///
+/// `None` for two overlapping edits — which of them wins would be a coin toss —
+/// and for any span that is not a character boundary of this text, since a fix
+/// for one file cannot be applied to another. Rightmost first, so earlier spans
+/// still index the text they were measured against.
+///
+/// It lives here rather than in a frontend because which text a fix-it produces
+/// is the compiler's answer, and every frontend is a thin client of those
+/// ([docs/design/compiler-architecture.md]). `wzi fix` was the only caller, and
+/// the next one would have written it again.
+pub fn apply(source: &str, edits: &[TextEdit]) -> Option<String> {
+    let mut edits: Vec<&TextEdit> = edits.iter().collect();
+    edits.sort_by_key(|e| (e.span.start, e.span.end));
+    for pair in edits.windows(2) {
+        if pair[1].span.start < pair[0].span.end {
+            return None;
+        }
+    }
+    let mut out = source.to_string();
+    for edit in edits.iter().rev() {
+        let (start, end) = (edit.span.start as usize, edit.span.end as usize);
+        if end > out.len()
+            || start > end
+            || !out.is_char_boundary(start)
+            || !out.is_char_boundary(end)
+        {
+            return None;
+        }
+        out.replace_range(start..end, &edit.replacement);
+    }
+    Some(out)
+}
+
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, salsa::Update)]
 pub struct FixIt {
     pub message: String,
