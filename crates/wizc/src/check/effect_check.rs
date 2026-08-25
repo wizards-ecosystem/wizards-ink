@@ -133,6 +133,7 @@ pub fn check(
 
     // A second, diagnostic-producing pass: the fixpoint above runs many times,
     // so it must stay silent.
+    let mut effects_erased = false;
     for (index, settled) in slots.into_iter().enumerate() {
         let info = &world.fns[index];
         let module = module_ast(modules, info.module);
@@ -146,6 +147,7 @@ pub fn check(
         walker.enter_fn(FnId(index as u32));
         walker.expr(info.body, Position::Value);
         let diagnostics = walker.take_diagnostics();
+        effects_erased |= walker.erased;
         tables_mut(tables, info.module)
             .diagnostics
             .extend(diagnostics);
@@ -169,6 +171,7 @@ pub fn check(
             walker.enter_test();
             walker.expr(info.body, Position::Value);
             diagnostics = walker.take_diagnostics();
+            effects_erased |= walker.erased;
             let outcome = walker.finish();
             analysis.tests[index] = outcome.effects.ground.clone();
             carried = outcome.slots;
@@ -181,7 +184,7 @@ pub fn check(
             .extend(diagnostics);
     }
 
-    verify_clauses(world, &analysis, tables);
+    verify_clauses(world, &analysis, tables, effects_erased);
     analysis
 }
 
@@ -192,21 +195,24 @@ pub fn check(
 /// canonical form, so `uses fs.read, fs.write` is corrected to `uses fs` rather
 /// than quietly accepted. One effect set, one spelling — which is what lets
 /// `wzi fmt` and `wzi fix` agree without `wzi fmt` knowing the effect forest.
-fn verify_clauses(world: &World, analysis: &EffectAnalysis, tables: &mut [ModuleTables]) {
+/// `effects_erased` says whether any walk erased a function value's effects to
+/// make its type fit. What the analysis knows is then an under-estimate, and an
+/// under-estimate can only ever make a clause look too generous — which is
+/// exactly what happened: `main` calling a closure that prints was told it
+/// claims `io` and never uses it, and offered a fix that deletes a correct
+/// clause. `missing-effect` stays, because an effect the analysis *did* find is
+/// real; `dead-effect` cannot be trusted at all.
+///
+/// It arrives as an argument because it is a fact the walks produced. It used
+/// to be recovered by searching the finished diagnostics for the code the walk
+/// pushes — one pass reading another's prose to learn what it had computed.
+fn verify_clauses(
+    world: &World,
+    analysis: &EffectAnalysis,
+    tables: &mut [ModuleTables],
+    effects_erased: bool,
+) {
     let carriable = world.carriable_effects();
-    // A function value that may not carry effects has had its effects *erased*
-    // to make its type fit, so what the analysis knows is an under-estimate —
-    // and an under-estimate can only ever make a clause look too generous.
-    //
-    // Which is exactly what happened: `main` calling a closure that prints was
-    // told it claims `io` and never uses it, and offered a fix that deletes a
-    // correct clause. `missing-effect` stays, because an effect the analysis
-    // *did* find is real; `dead-effect` cannot be trusted at all.
-    let effects_erased = tables.iter().any(|t| {
-        t.diagnostics
-            .iter()
-            .any(|d| d.code == "escaping-effectful-fn")
-    });
     for index in 0..world.fns.len() {
         let info = &world.fns[index];
         // A clause is a proof about a body. A body with a `???` in it is not
@@ -417,6 +423,10 @@ struct Walker<'a> {
     slots_grew: bool,
     calls: BTreeSet<FnId>,
     diagnostics: Vec<Diagnostic>,
+    /// Whether this walk erased a function value's effects to make its type
+    /// fit. [verify_clauses] needs to know, and used to find out by searching
+    /// the finished diagnostics for the code this walk pushes.
+    erased: bool,
 }
 
 impl<'a> Walker<'a> {
@@ -438,6 +448,7 @@ impl<'a> Walker<'a> {
             slots_grew: false,
             calls: BTreeSet::new(),
             diagnostics: Vec::new(),
+            erased: false,
         }
     }
 
@@ -741,6 +752,7 @@ impl<'a> Walker<'a> {
                 } else {
                     format!("uses {clause}")
                 };
+                self.erased = true;
                 self.diagnostics.push(Diagnostic::error(
                     "escaping-effectful-fn",
                     self.ast().expr(expr).span,
