@@ -484,3 +484,45 @@ fn a_column_is_a_column() {
         "62 columns was broken up:\n{formatted}"
     );
 }
+
+/// Three ways of writing a body that takes its own lines, laid out three ways.
+///
+/// A block and an `if` stayed on the `=>` line; a nested `match` went through
+/// the general path, where its hard break always fired, so it dropped to the
+/// next line and gained an indent. Nothing a reader could recover from the
+/// code, which is what a canonical style is for.
+#[test]
+fn every_match_arm_body_starts_on_the_arrow_line() {
+    let source = "\
+fn f(x: Int, u: Int) -> Int {
+    match x {
+        0 => match u {
+            1 => 2
+            _ => 3
+        }
+        1 => if u > 0 { 1 } else { 2 }
+        2 => {
+            let z = u
+            z
+        }
+        _ => 0
+    }
+}
+";
+    assert_eq!(idempotent(source), source);
+}
+
+/// Two rewrites that are about bytes rather than layout, both reported by
+/// `--check` like any other change.
+#[test]
+fn a_byte_order_mark_and_crlf_are_canonicalised() {
+    assert_eq!(
+        fmt("\u{feff}fn f() -> Int {\n    1\n}\n"),
+        "fn f() -> Int {\n    1\n}\n",
+        "the mark survived"
+    );
+    assert_eq!(
+        fmt("fn f() -> Int {\r\n    1\r\n}\r\n"),
+        "fn f() -> Int {\n    1\n}\n"
+    );
+}

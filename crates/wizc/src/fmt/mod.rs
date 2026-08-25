@@ -10,6 +10,12 @@
 //! alignment makes an edit to one line rewrite its neighbours, and this
 //! toolchain rewrites `uses` clauses mechanically (docs/design/effects.md), so
 //! comment churn would land in every effect diff.
+//!
+//! Two rewrites are about bytes rather than layout, and are named here because
+//! nothing else would name them. A leading byte-order mark is removed: Wizzy
+//! source is UTF-8 and a mark saying so is noise that breaks other tools. CRLF
+//! line endings become LF. Both show up in `--check` like any other change, so
+//! neither happens without being reported first.
 
 mod doc;
 
@@ -1749,9 +1755,15 @@ impl<'a> Builder<'a> {
         }
         let head = self.arena.concat(head);
         let Some(body) = body else { return head };
-        if self.tree.kind(body) == K::Block {
+        // A body that opens with a brace of its own stays on the `=>` line and
+        // takes its own lines from there. A nested `match` used to go through
+        // the group below instead, where its hard break always fired — so it
+        // dropped to the next line and gained an indent, while an `if` or a
+        // block beside it did not. Three shapes, one meaning, and nothing a
+        // reader could recover from the code.
+        if matches!(self.tree.kind(body), K::Block | K::MatchExpr) {
             let space = self.arena.text(" ");
-            let doc = self.block(body, false, true);
+            let doc = self.expr(body, false);
             return self.arena.concat(vec![head, space, doc]);
         }
         let value = self.expr(body, false);
