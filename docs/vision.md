@@ -59,11 +59,18 @@ workload; provide dependent types; run with zero runtime; support every paradigm
 AI mandatory for anything. An LLM is **never** required to parse, compile, type-check, or
 execute a Wizzy program.
 
+The dependent-types line moved once and is worth stating exactly, because
+[ADR-0036](decisions/0036-verification-dial.md) walked up to it: refinements over
+decidable, quantifier-free predicates are **in** — `where`, `requires`, `ensures`, `spec`
+functions, inferred and checked without a solver in the default build. Dependent types,
+quantifiers, and Dafny-class proof authoring are **out**. A proposal that needs a
+quantifier needs a superseding ADR.
+
 ## What's already decided
 
 Every foundational fork has been decided and recorded — see
 [decisions/](decisions/) for the full set with rationale, and
-[spec-review.md](spec-review.md) for the audit of the original draft brief. Headlines:
+[research/brief-audit.md](research/brief-audit.md) for the audit of the original draft brief. Headlines:
 
 | Area | Decision |
 | --- | --- |

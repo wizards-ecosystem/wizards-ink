@@ -2,7 +2,6 @@
 
 - Status: accepted
 - Date: 2026-08-24
-- Closes: [considerations.md §3](../considerations.md)
 
 ## Problem
 
@@ -67,14 +66,14 @@ internal.**
 - **The minting core is the audit surface named in the authority model.** A change to it
   is a change to the trusted computing base and is reviewed as one; a change to the ring
   is ordinary code review.
-- **First-parameter overloading is required** ([considerations.md §6c](../considerations.md)),
+- **First-parameter overloading is required** ([ADR-0037](0037-surface-forks.md) §2),
   because `std.fs` will declare both a `FileHandle` and a `Dir` and each needs its own
   `close`. A library this size cannot live under one-resource-per-module.
 - **The ring is the corpus's biggest consumer.** Every ring module is a Wizzy program
   held to the same gates as `examples/` — it checks clean, formats canonically, and
   carries clauses `wzi fix` would not rewrite.
 - **Determinism is a spec requirement of the whole library, not a property of the core**
-  ([considerations.md §5](../considerations.md)): seeded hashing, insertion-ordered
+  ([ADR-0030](0030-deterministic-simulation.md)): seeded hashing, insertion-ordered
   iteration, no address leakage. A ring module that broke it would break simulation
   testing for every program that imports it.
 - **Overriding**: a user function whose first parameter fits beats a ring function of the

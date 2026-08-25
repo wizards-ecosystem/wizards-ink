@@ -103,7 +103,10 @@ copy-on-write behind a `Value`/`Heap` abstraction (see
   and buffered sends, `close`, and `receive` reading `None` once drained; Trio failure
   semantics — the first child failure cancels its siblings and propagates outward — with
   **level-triggered** cancellation that reaches a thread which never blocks. Scheduling
-  is single-threaded and deterministic, so concurrent programs have golden output.
+  is single-threaded and *schedule*-deterministic, so concurrent programs have golden
+  output — a property of this scheduler, not a language guarantee, and not the stronger
+  schedule-*independence* a `deterministic` scope buys
+  ([spec/11](docs/spec/11-concurrency.md)).
   The host-stack edge is **closed**: `map` and `filter` are Wizzy source in the prelude,
   on `List` and on `Option` alike, so a callback that blocks parks like anything else and
   their effect rows fall out of ordinary inference. No builtin calls back into Wizzy.
@@ -216,7 +219,10 @@ back is worse than no claim.
 - Tagged strings (`sql"..."`, `html"..."`) — library protocol over `{}` interpolation
 
 **Exit gate:** a sandboxed third-party package can be installed, capability-audited, and
-run with attenuated authority end-to-end.
+run with attenuated authority end-to-end — **and Wizzy Core is written**, covering the
+surface that has shipped ([ADR-0042](docs/decisions/0042-theory-sequencing.md)). It is the
+first gate on this roadmap that is not a program that must run, and it is the one the
+first success criterion rests on.
 
 ## v0.4+ — Self-hosting and native
 
@@ -229,27 +235,43 @@ run with attenuated authority end-to-end.
   refinement/contract checking, metaprogramming (typed derives first), Nim-ORC-style cycle
   collector for `Shared<T>` (only if the debug detector shows real-world leaks)
 
-## Theory track (parallel to all versions — ADR-0023)
+## Theory track (parallel to all versions — ADR-0023, sequenced by ADR-0042)
 
-Runs alongside implementation; each theorem lands before or with its feature
-([docs/design/formal.md](docs/design/formal.md)):
+**The calculus is the gate; no theorem is** ([ADR-0042](docs/decisions/0042-theory-sequencing.md),
+[docs/design/formal.md](docs/design/formal.md)). The track has not started: nothing is
+mechanized, and Wizzy Core is written down nowhere. The old rule — each theorem lands
+before or with its feature — is superseded, because it was unmeetable as written: a
+theorem is about an artifact, and the artifact does not exist.
 
-- **With v0.1-v0.2**: Wizzy Core calculus written alongside the interpreter; mechanized
-  (Lean 4) type soundness; effect soundness with Dial-3 enforcement; exclusivity/COW
-  aliasing theorem
-- **Before structured concurrency ships**: machine-checked **data-race freedom** for
-  inout + COW values + green threads (template: DRF-à-la-Mode, POPL 2025)
-- **v0.2+**: fuel-scheduling latency/starvation bounds — a publishable contribution
-  (currently BEAM folklore with no academic treatment)
+- **Gates v0.3: Wizzy Core, written.** Syntax, typing, operational semantics, the
+  capture-set effect discipline, the mode vocabulary — covering what has *shipped*, not
+  what is planned. No proof assistant required, and the cheapest item on the track
+- **Then, in track order, gating nothing**: type soundness; effect soundness;
+  exclusivity/COW aliasing; **data-race freedom** for inout + COW values + green threads
+  (template: DRF-à-la-Mode, POPL 2025), whose gate did not hold and is not reinstated;
+  scope and cancellation semantics
+- **Every guarantee names its evidence class where it is claimed** — `specified`,
+  `argued`, `mechanized`, `assumed`. This is the check that replaces the release gate: it
+  fires on every sentence rather than once a version, and `mechanized` can be verified
+  against the repository in one command
+- **No academic treatment to lean on**: fuel-scheduling latency/starvation bounds, the
+  clearest contribution on the track and still unwritten
 - **v0.3**: manifest-soundness theorem (derived capability categories are sound
   over-approximations; capture tracking graduates scopes)
 - Imported, not re-proven: Perceus garbage-freedom, drop-guided reuse, TRMC (the Koka
   line's published proofs cover the algorithms we specified)
 
 Six more joined on 2026-08-24, when the last sixteen open forks were decided
-([docs/considerations.md](docs/considerations.md)). Each is a first — the published prior
-art stops one step short, or the absence was verified by search. None gates a release;
-one is deliberately a race.
+([ADRs 0026–0037](docs/decisions/README.md)). Each looks like a first — the
+published prior art stops one step short, or no prior art was found. None gates a
+release; one is deliberately a race.
+
+**Provenance, stated once for the whole table.** The absences below were established by a
+web-research pass on 2026-08-23/24, not by a human search of the venues that would carry
+the work. A keyword pass is good at finding prior art and poor at proving its absence, so
+each row reads *no treatment was found*, not *none exists* — and the claims share a fate,
+since one refutation costs the reader confidence in the other five. Any row promoted to
+an unqualified first carries the search that justifies it.
 
 | Theorem | Why it is open | Decided in |
 | --- | --- | --- |
@@ -263,20 +285,20 @@ one is deliberately a race.
 
 ## What the 2026-08-24 decisions schedule
 
-Sixteen open forks were decided at once ([docs/considerations.md](docs/considerations.md)).
+Sixteen open forks were decided at once ([ADRs 0026–0037](docs/decisions/README.md)).
 Most were about *what Wizzy is*; these are the ones that add work, in the order they
 become expensive to delay.
 
 **Landed already** — first-parameter overloading ([ADR-0037](docs/decisions/0037-surface-forks.md) §2),
 which closed the last host-stack edge and let a module hold more than one resource; `pub`
 clause headroom ([ADR-0034](docs/decisions/0034-effect-versioning.md)); the grammar
-reservations for `query`, `where`, `requires`, `ensures`, `spec`, `fip` and `component`.
+reservations for `query`, `where`, `requires`, `ensures`, `spec`, `fip` and `component`;
+**effect marks**, so a wrong `uses` clause no longer stops `wzi effects` or the manifest
+([ADR-0029](docs/decisions/0029-marked-core.md)); and **`context_for(hole)`**, which
+answers with the expected type, the scope, and the semantically related definitions.
 
 **v0.2 remainder**
 
-- Effect marks: a bad `uses` clause becomes a mark rather than a wall, so `wzi effects`
-  and the manifest still answer ([ADR-0029](docs/decisions/0029-marked-core.md))
-- `context_for(hole)` — expected type, scope, and *semantically* related definitions
 - The lethal-trifecta lint — a capture set holding a secret source, untrusted input and a
   sink ([ADR-0033](docs/decisions/0033-information-flow.md)); days of work, no new theory
 - The cursor-as-hole probe through the Salsa spine rather than a full re-check
@@ -286,17 +308,45 @@ reservations for `query`, `where`, `requires`, `ensures`, `spec`, `fip` and `com
   ([ADR-0030](docs/decisions/0030-deterministic-simulation.md))
 - The standard library's determinism discipline, as spec-level requirements
 
+**What the 2026-08-24 corpus review added** ([docs/review-2026-08-24.md](docs/research/review-2026-08-24.md))
+
+A review of the decision corpus against the code implementing it opened five forks. All
+five were decided the same day; what follows is the work they schedule, not the questions.
+
+- **The generated corpus harness** ([ADR-0041](docs/decisions/0041-evidence-source.md)) —
+  agents write Wizzy against the spec and the compiler's own queries with no examples in
+  context, everything runs on both backends, and what fails is triaged into a compiler
+  bug, a diagnostic that did not teach, or *the language made this hard to say*. Only the
+  third reopens a decision. It is v0.2 work because the exit gate is the first
+  interpretation of [ADR-0016](docs/decisions/0016-corpus-split-and-gates.md) with real
+  weight, and it should not be the first one made with no evidence behind it
+- `wzi fix` stops writing inferred clauses, and hover, `wzi effects` and the doc renderer
+  become the normative place to read them
+  ([ADR-0038](docs/decisions/0038-signature-disclosure.md))
+
 **v0.3**
 
 - Effect-aware semver and `diff_certificate` ([ADR-0034](docs/decisions/0034-effect-versioning.md))
-  — weeks of tooling, and the cheapest first-mover claim in the design
+  — weeks of tooling, and the cheapest first-mover claim in the design. The manifest, the
+  registry listing and the install diff carry **declared beside inferred**, the way
+  `wzi effects` already does: a `pub` clause is a promise, and headroom nobody can see is
+  headroom every author takes. ADR-0034 waits for the ecosystem to show that habit before
+  reacting; showing both sets costs nothing and does not need a registry to exist first
 - The component boundary ([ADR-0026](docs/decisions/0026-interop-components.md)), which
   is also the Wasm backend: a Wizzy program *is* a component
 - `Json` as the fifth derived trait ([ADR-0027](docs/decisions/0027-serialization.md))
 - The standard library's outer ring ([ADR-0028](docs/decisions/0028-stdlib-scope.md)),
   each minting capability shipping with its simulated twin
-- Flow-label inference, and `declassify` as a capability
-- `Shared<T>`, acyclic by type; `fip` inferred and displayed
+- Flow-label inference, and `declassify` as a capability — inferred and displayed, written
+  into source only when asserted ([ADR-0038](docs/decisions/0038-signature-disclosure.md))
+- `Shared<T>`, acyclic by type; `fip` inferred and displayed, checked identically on every
+  backend ([ADR-0040](docs/decisions/0040-fip-compatibility.md)), and
+  `interface_diff` widened from effect-breaking to clause-breaking so every public clause
+  carries the compatibility rule
+- `error[ambient-across-boundary]`: a `pub` item in an imported package may not reach
+  ambient authority ([ADR-0039](docs/decisions/0039-ambient-boundary.md)), with a
+  capability-passing program promoted out of `examples/future/` into the running corpus the
+  day the capability runtime lands
 
 **Post-0.1, decided and scheduled later** — `query fn` and `Source<T>`
 ([ADR-0035](docs/decisions/0035-query-fn.md)); the verification dial's e-graph notch
@@ -305,7 +355,9 @@ a tag is actually written.
 
 ## Explicit non-goals
 
-Unchanged from the vision: not a C replacement for kernels; no dependent types; no
-mandatory AI anywhere in the toolchain; an LLM is never required to parse, compile, or run
-Wizzy. Determinism is a *scoped goal*: builds are reproducible, and runtime nondeterminism
+Unchanged from the vision: not a C replacement for kernels; no dependent types,
+quantifiers, or proof authoring — [ADR-0036](docs/decisions/0036-verification-dial.md)
+draws the line at decidable quantifier-free refinements, and everything past it stays
+out; no mandatory AI anywhere in the toolchain; an LLM is never required to parse,
+compile, or run Wizzy. Determinism is a *scoped goal*: builds are reproducible, and runtime nondeterminism
 enters only through declared effects (`random`, `time`, `net`, concurrency).

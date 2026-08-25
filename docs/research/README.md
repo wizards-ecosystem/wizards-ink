@@ -1,12 +1,18 @@
 # Research Archive
 
-Deep-research pass over every decided pillar (2026-08-23), run *before* implementation
-began. Six parallel investigations, each mandated to **break** the corresponding decision
-against current CS research, production-language experience, and community evidence — not
-to confirm it. Every crack found was resolved; the resolutions are recorded in
-[ADR-0017](../decisions/0017-call-syntax-constructors.md) and
-[ADR-0018](../decisions/0018-research-pass-refinements.md) and folded into the specs and
-design docs.
+The evidence trail. Nothing here is normative — the spec, the ADRs and the design docs
+are. These are the passes that produced them, kept so a conclusion can be traced to what
+justified it.
+
+Three kinds of report, in the order they were run: the **audit** of the original draft
+brief; the **deep-research pass** over every decided pillar (2026-08-23), run *before*
+implementation began — six parallel investigations, each mandated to **break** the
+corresponding decision against current CS research, production-language experience and
+community evidence rather than confirm it; and the **corpus review** (2026-08-24), which
+read the decisions against the code that implements them. Every crack the research pass
+found was resolved in [ADR-0017](../decisions/0017-call-syntax-constructors.md) and
+[ADR-0018](../decisions/0018-research-pass-refinements.md); the review's five forks became
+[ADRs 0038–0042](../decisions/README.md).
 
 | Report | Pillar stress-tested | Biggest findings |
 | --- | --- | --- |
@@ -17,6 +23,8 @@ design docs.
 | [syntax-tooling.md](syntax-tooling.md) | Grammar ambiguities, interpolation, holes, compiler architecture | Struct-literal/if ambiguity (→ call-syntax constructors); leading-dot continuation; Salsa query spine from day one; SARIF as emitter |
 | [runtime.md](runtime.md) | Green threads, structured concurrency, VM, backends | Fuel-based preemption (BEAM); Trio cancellation semantics; register VM; insertion-ordered maps; canonical NaN |
 | [alignment.md](alignment.md) | All 22 ADRs vs 2026 practitioner surveys + 2025-26 academic literature | 5 clusters strongly aligned, 1 ahead of the field, 2 contrarian-but-gated; 3 named rejection risks and 3 revision-forcing research threads |
+| [review-2026-08-24.md](review-2026-08-24.md) | The decision corpus against the code implementing it | Five forks reopened and decided (ADRs 0038–0042); six novelty claims rest on one search pass; effects shipped with no spec chapter |
+| [brief-audit.md](brief-audit.md) | The original ChatGPT-generated draft brief | Contradictions, semantic holes and sequencing errors in the first brief — every defect resolved, each linking the ADR that closed it |
 
 Method note: reports were produced by independent web-research agents with full context
 of Wizzy's decisions and an adversarial brief. Citations link to primary sources (papers,

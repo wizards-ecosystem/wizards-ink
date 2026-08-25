@@ -29,5 +29,6 @@ Beyond the language itself:
 - [../decisions/](../decisions/) — every design fork that has been settled, with rationale.
 - [../design/](../design/) — decided architecture past v0.1: memory, effects, authority,
   concurrency, tooling, the compiler.
-- [../considerations.md](../considerations.md) — forks that are identified and *not*
-  settled, so nobody has to rediscover them.
+- [../decisions/README.md](../decisions/README.md#researched-and-not-taken) — what was
+  researched and refused, with the kill reason and the condition that would reopen it, so
+  nobody rediscovers a good idea that was rejected for a real reason.

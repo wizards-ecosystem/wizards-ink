@@ -3,7 +3,6 @@
 - Status: accepted
 - Date: 2026-08-24
 - Extends: [ADR-0024](0024-derived-traits.md)
-- Closes: [considerations.md §2](../considerations.md)
 
 ## Problem
 

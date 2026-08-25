@@ -3,7 +3,6 @@
 - Status: accepted
 - Date: 2026-08-24
 - Extends: [ADR-0008](0008-effects-dial-3.md), [ADR-0009](0009-layered-authority.md)
-- Closes: [considerations.md §9](../considerations.md)
 
 ## Problem
 
@@ -16,9 +15,11 @@ Manifests are already derived per package ([design/authority.md](../design/autho
 which means Wizzy can answer a question no other ecosystem can: *a patch release that
 gains network access cannot be labelled a patch release.* Nothing decided that it should.
 
-Two absences are verified. Nobody has published effect-aware or capability-aware
-semantic versioning — "a minor bump that silently gains network access is a breaking
-change" appears in no paper and no tool. And no proof-carrying diff line exists.
+A 2026-08 search found neither of two things ([review](../research/review-2026-08-24.md) — a
+search, not a proof of absence): published effect-aware or capability-aware semantic
+versioning — "a minor bump that silently gains network access is a breaking change"
+turned up in no paper and no tool — and any proof-carrying diff line. The rule below is
+worth having either way; only the first-mover claim depends on the search.
 
 ## Decision
 
@@ -83,7 +84,7 @@ why it is decided now rather than with the package manager.
   compatibility means.
 - The registry is now specified enough to build: it needs `public_interface`,
   `interface_diff`, and a publish-time check. It is not yet designed —
-  [considerations.md §1](../considerations.md)'s ecosystem question is where packages
+  [ADR-0026](0026-interop-components.md)'s ecosystem question is where packages
   come from at all.
 - None of this covers pure-behavioural breakage. A patch that computes the wrong answer
   in the same effect set passes every check here, and the certificates say so.

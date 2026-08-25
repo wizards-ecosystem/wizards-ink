@@ -98,8 +98,17 @@ between back-edges is finite, so every Wizzy loop is preemptible and no program 
 another by refusing to cooperate.
 
 The v0.2 scheduler runs one thread at a time with a FIFO ready queue, so a program's
-interleaving is **deterministic**: the same program prints the same lines in the same
-order on every run and every machine.
+interleaving is **schedule-deterministic**: the same program prints the same lines in the
+same order on every run and every machine.
+
+That is a property of *this* scheduler, and it is **not a language guarantee**. A future
+scheduler may run threads in parallel and interleave them differently, and a program that
+depends on today's order is depending on an implementation detail. The guarantee with the
+same name is a different and stronger one: a `deterministic` scope
+([ADR-0031](../decisions/0031-liveness.md) §4) produces the *same result under any
+schedule*, which is Kahn's discipline and is what makes replay and property testing
+meaningful. Schedule-determinism says the runtime picks one order; schedule-independence
+says the order does not matter.
 
 ## `Channel<T>`
 

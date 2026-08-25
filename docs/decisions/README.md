@@ -28,7 +28,7 @@ ADR citing new evidence.
 | [0020](0020-simplicity-triple.md) | No string `+`; UFCS (`a.f(b)` ≡ `f(a, b)`); tuples stay minimal |
 | [0021](0021-calls-and-constants.md) | No operator overloading; optional labels; constant defaults; top-level `let` |
 | [0022](0022-shortcuts.md) | `??` and `?.` Option sugar; tuple assignment; no `++`; `List` confirmed |
-| [0023](0023-theory-first.md) | Theory-first stance: capture-set effect core; mechanized theory track; mode-framed memory |
+| [0023](0023-theory-first.md) | Theory-first stance: capture-set effect core; a theory track to mechanize; mode-framed memory |
 | [0024](0024-derived-traits.md) | Traits derived structurally (`Show`/`Eq`/`Ord`/`Hash`); bounds are the only trait syntax |
 | [0025](0025-resource-cleanup.md) | What "must be consumed" means at a non-local exit |
 | [0026](0026-interop-components.md) | The foreign boundary is a capability boundary (Wasm components) |
@@ -43,3 +43,100 @@ ADR citing new evidence.
 | [0035](0035-query-fn.md) | `query fn` — memoization the compiler guarantees |
 | [0036](0036-verification-dial.md) | The verification dial is solver-free by default |
 | [0037](0037-surface-forks.md) | Channel effects, first-parameter overloading, tag payloads, effect rows |
+| [0038](0038-signature-disclosure.md) | A clause is written when it is a promise; inferred clauses are shown, not written |
+| [0039](0039-ambient-boundary.md) | Ambient authority stops at a package boundary |
+| [0040](0040-fip-compatibility.md) | `fip` is backend-independent; compatibility covers every public clause |
+| [0041](0041-evidence-source.md) | Evidence is generated at volume; ADR-0016's two modes written down |
+| [0042](0042-theory-sequencing.md) | The calculus gates v0.3; no theorem gates a release; every guarantee names its evidence class |
+
+## Researched and not taken
+
+A rejected fork is a decision too. Each names its kill reason and the condition that would
+reopen it; several were rejected *by* an ADR above rather than before it, and cite it.
+
+### Rejected by a decision
+
+- **Linked foreign code — C ABI or Rust crates.** A linked call is the hole: foreign code
+  enters the address space and is trusted with everything in it, and three separate
+  guarantees stop there ([ADR-0026](0026-interop-components.md)). The cost of
+  refusing it is a smaller reachable ecosystem, knowingly accepted. **Revisit if**
+  component-model overhead proves fatal for a case that genuinely matters and cannot be
+  restructured — with the measurement, not the assumption.
+- **Shared channels with runtime leak detection.** Go's answer, because Go has no
+  linearity to work with; its GC-based detector found 252 leaks in one production service
+  *after the fact*. Under [ADR-0031](0031-liveness.md) an endpoint is a
+  resource, so the leak is a compile error instead. **Revisit if** a real topology needs
+  cyclic connectivity — priority-annotated channels (APCP, LMCS 2024; FORTE 2026) are
+  the researched route.
+- **Two channel kinds** — a linear `Pipe<T>` beside a shared `Channel<T>`. Two constructs
+  that are secretly one, which the design's opening rule refuses. Moot after
+  [ADR-0031](0031-liveness.md).
+- **`Weak<T>` and a debug-mode cycle detector.** Weak references exist only to break
+  cycles, and [ADR-0032](0032-shared-acyclic.md) makes cycles unrepresentable.
+  A debug-only detector also means two behaviours for one program, which makes the
+  guarantee untestable. **Never revisited for a runtime cycle collector**, which is
+  refused outright; regions are the growth path if shared graphs become necessary.
+- **Verona-style regions.** Genuinely the right answer for shared graphs (OOPSLA 2023;
+  Pyrona, PLDI 2025), and a second memory model layered on the first. **Revisit if** a
+  real program needs a shared graph that cannot be expressed as indices into a
+  `Shared<Map>`.
+- **Variadic tag calls and variadic generics.** Each is a whole language mechanism for one
+  feature ([ADR-0037](0037-surface-forks.md) §3). The enum is a closed-world
+  existential; **revisit if** a tag needs open user types, at which point existential
+  packaging is the researched route and the enum is its degenerate case.
+- **User-defined information-flow lattices.** An open lattice is a type system users must
+  design ([ADR-0033](0033-information-flow.md)). Out for v0.x; the fixed 2×2 is
+  one they only have to read.
+- **Decoding-side queries** — `realizable(prefix, property)`, checkpoint/rollback,
+  constrained emission ([ADR-0029](0029-marked-core.md)). The research is real
+  (ChopChop POPL 2026; Hydra; CRANE) and the payoff lands inside an inference server's
+  decoding loop, which Wizzy does not own. The verified negative result also matters:
+  naive constraint masking measurably degrades model reasoning. **Revisit if** Wizzy
+  ships or embeds an inference path of its own — the language-side oracle is already
+  built, only the loop is missing.
+- **Content-addressed code as the identity and storage model.** Unison 1.0 (Nov 2025)
+  verified the adoption wall: abandoning git-native tooling is the cost.
+  [ADR-0034](0034-effect-versioning.md) takes the derived `def_hash` *query*
+  instead, which is the useful half without the wall.
+
+### Rejected on the research
+
+- **User-facing session types / MPST.** Twenty years of non-adoption with verified causes:
+  endpoint linearity plus protocol IDLs are exactly the ceremony
+  [ADR-0020](0020-simplicity-triple.md) refuses, flagship implementations are
+  dormant, and the foundational metatheory itself was repaired in a proof assistant in 2025 (flaws
+  in the original subject-reduction proof). [ADR-0031](0031-liveness.md)'s
+  acyclicity route delivers the headline guarantee without any of it. The MPST proof
+  techniques stay useful inside the Lean track.
+- **A typestate feature.** Subsumed: value semantics already solves aliasing — the hard
+  part — so state-per-type plus move plus `Result` *is* typestate
+  (`open(self: ClosedFile) -> Result<OpenFile>`). A dedicated mechanism would violate
+  one-mechanism-per-job. Documented as a design pattern; consider diagnostics for
+  used-moved-state.
+- **Choreographic programming.** Deadlock-freedom-by-construction is real and has now been
+  proved in a proof assistant even with dynamic forking, but the guarantee stops at the
+  choreography boundary and the in-process payoff is thin. **Revisit** as a
+  generation-time stdlib layer if Wizzy grows a distributed story.
+- **Tree-native merge as a headline feature.** Structured merge without semantics produces
+  *silent* mis-merges — verified at scale (30–40k real merges, OOPSLA 2017). Safe only as
+  a compiler query whose output is re-checked by the incremental spine; second wave. The
+  theory endpoint to watch is typed collaborative editing where all edits commute (Grove,
+  POPL 2025), gated on structure-editing adoption.
+- **Runtime IFC hybrids** — faceted values, secure multi-execution. Verified consensus:
+  the runtime and memory overhead is why they never mainstreamed. The static-first stance
+  ([ADR-0033](0033-information-flow.md)) fits an RC runtime; at most a
+  debug-interpreter mode later.
+- **Full polynomial resource analysis (RaML-class AARA).** LP-heavy, subset-restricted,
+  amortized rather than worst-case, and effect-compatible AARA only reached research in
+  2026. The `fip`/`fip(n)` tiers ([ADR-0032](0032-shared-acyclic.md)) deliver
+  the valuable fragment first; a linear `alloc O(n)` tier is declared future scope.
+- **LVars-style deterministic parallelism.** Sound but premature; the near-term
+  determinism story is `deterministic` scopes
+  ([ADR-0031](0031-liveness.md) §4). Keep on the shelf for a future
+  `Shared`/merge-variant design.
+- **SMT as the default verification path.** Verified unstable: ~2.6% of queries flip
+  across seeds, and solver upgrades often make it worse (Mariposa, FMCAD 2023). A build
+  that fails on Tuesday and passes on Wednesday is not a build, so SMT is an opt-in notch
+  with a pinned version and the deterministic e-graph core is the default
+  ([ADR-0036](0036-verification-dial.md)).
+

@@ -185,8 +185,7 @@ at `wzi mcp`. Both speak their protocol over stdio and need no configuration.
 | [docs/spec/](docs/spec/) | The language specification (12 chapters) |
 | [docs/decisions/](docs/decisions/) | Decision records (ADRs) — every design fork, with rationale |
 | [docs/design/](docs/design/) | Decided architecture beyond v0.1: memory, effects, authority, concurrency, tooling |
-| [docs/research/](docs/research/) | Adversarial research reports stress-testing every pillar, with sources |
-| [docs/considerations.md](docs/considerations.md) | Researched and deliberately not taken, with kill reasons |
+| [docs/research/](docs/research/) | Evidence trail — adversarial reports on every pillar, the 2026-08-24 corpus review, the original-brief audit |
 | [examples/v0.1/](examples/v0.1/) | Programs the v0.1 interpreter must run |
 | [examples/v0.2/](examples/v0.2/) | Programs exercising v0.2: effects, traits, concurrency, resources |
 | [examples/future/](examples/future/) | Design sketches of what is not built yet |

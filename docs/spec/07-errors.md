@@ -10,7 +10,7 @@ Wizzy has exactly two failure channels, with a bright line between them:
    division by zero, a failed `assert`, explicit `panic("...")`. Panics abort the
    program with a stack trace. They are **not** catchable in v0.1 and are **not tracked
    as effects** — a `throw`/`panics` annotation system would end up on nearly every
-   function and prove nothing (see [spec-review.md](../spec-review.md), defect 11).
+   function and prove nothing (see [brief-audit.md](../research/brief-audit.md), defect 11).
 
 ## `try`
 

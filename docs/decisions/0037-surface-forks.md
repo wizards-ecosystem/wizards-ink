@@ -2,7 +2,6 @@
 
 - Status: accepted
 - Date: 2026-08-24
-- Closes: [considerations.md §6b, §6c, §6d, §6e](../considerations.md)
 - Supersedes: [ADR-0021](0021-calls-and-constants.md) decision 2's overloading clause (§2 below)
 
 Four small forks, each recorded when an audit or an implementation ran into it. They are
