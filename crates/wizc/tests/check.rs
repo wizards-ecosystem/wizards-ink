@@ -40,11 +40,54 @@ fn let_is_immutable() {
     assert_clean("fn f() {\n    var x = 1\n    x = 2\n    x += 1\n}\n");
 }
 
+/// The text of a diagnostic, for the cases where the text is the point.
+fn check_messages(source: &str) -> Vec<String> {
+    let lexed = lexer::lex(source);
+    let parsed = parser::parse(source, &lexed);
+    let lowered = wizc::lower::lower(source, &lexed, &parsed.tree);
+    let checked = wizc::check::check_program(&[("main".to_string(), &lowered.module)], 0);
+    checked
+        .module_tables
+        .iter()
+        .flat_map(|t| t.diagnostics.iter().map(|d| d.message.clone()))
+        .collect()
+}
+
 #[test]
 fn assigning_unknown_name_suggests() {
     assert_code(
         "fn f() {\n    var counter = 0\n    countr = 10\n}\n",
         "unknown-name",
+    );
+    // Reading a name and assigning to it are the same mistake, and used to get
+    // different help: only the reading side offered a spelling.
+    for source in [
+        "fn f() {\n    var counter = 0\n    countr = 10\n}\n",
+        "fn f() -> Int {\n    let counter = 0\n    countr\n}\n",
+    ] {
+        assert!(
+            check_messages(source)
+                .iter()
+                .any(|m| m.contains("did you mean `counter`")),
+            "{source}"
+        );
+    }
+}
+
+/// A bare variant name is the mistake this language invites: patterns take one,
+/// and `Some`, `None`, `Ok` and `Err` are written bare because the prelude
+/// exports them. Edit distance answered with whatever was spelled nearest — a
+/// bare `Red` was told to try the prelude's `get` — which points away from the
+/// fix rather than at it.
+#[test]
+fn a_bare_variant_is_told_which_enum_it_belongs_to() {
+    let messages =
+        check_messages("enum Color {\n    Red\n    Green\n}\nfn f() -> Color {\n    Red\n}\n");
+    assert!(
+        messages
+            .iter()
+            .any(|m| m.contains("did you mean `Color.Red`")),
+        "{messages:?}"
     );
 }
 

@@ -204,10 +204,20 @@ struct, a list, a return — has to be one.
         fn() { print(\"hi\") }      // error: this closure uses io
     }
 
-Until effect rows in types arrive in v0.3, call it where it is made, or take it
-as a parameter instead of returning it.
+Until effect rows in types arrive in v0.3, call it where it is made, or pass it
+to a parameter the callee only calls:
 
-See docs/design/effects.md.",
+    fn run_it(f: fn() -> Int) -> Int {
+        f()                       // fine: `f` is only called
+    }
+
+A parameter is not an escape hatch by itself. `fn keep(f: fn() -> Int) -> fn()
+-> Int { f }` returns what it was given, so what goes in escapes; and a `fn`
+nested inside a parameter's type — `List<fn() -> Int>` — is data position, so a
+collection of handlers is not expressible either. What matters is whether the
+callee can keep it, not where it sits in the signature.
+
+See docs/design/effects.md and docs/spec/05-functions.md.",
     ),
     (
         "use-after-move",

@@ -729,6 +729,26 @@ impl<'a> Checker<'a> {
         out
     }
 
+    /// `Enum.Variant`, when `name` is a variant of an enum in scope.
+    ///
+    /// Ordered, so two enums with a variant of the same name give the same
+    /// answer every run.
+    fn variant_named(&self, name: &str) -> Option<String> {
+        let mut types: Vec<(&String, &TypeDef)> =
+            self.world.module(self.module_id).types.iter().collect();
+        types.sort_by_key(|(name, _)| *name);
+        types.iter().find_map(|(_, def)| {
+            let TypeDef::Enum(id) = def else {
+                return None;
+            };
+            let info = self.world.enum_info(*id);
+            info.variants
+                .iter()
+                .any(|(variant, _)| variant == name)
+                .then(|| format!("{}.{name}", info.name))
+        })
+    }
+
     fn suggest_among(&self, name: &str, keep: impl Fn(&str) -> bool) -> Option<String> {
         self.nameable()
             .into_iter()
@@ -1055,7 +1075,14 @@ impl<'a> Checker<'a> {
                     return Ty::Error;
                 }
                 let mut message = format!("cannot find `{name}`");
-                if let Some(suggestion) = self.suggest(name) {
+                // A bare variant name is the mistake this language invites:
+                // patterns take one, and `Some`, `None`, `Ok` and `Err` are
+                // written bare because the prelude exports them. Edit distance
+                // answered with whatever was spelled nearest — `Red` suggested
+                // the prelude's `get` — which points away from the fix.
+                if let Some(qualified) = self.variant_named(name) {
+                    message.push_str(&format!(" — did you mean `{qualified}`?"));
+                } else if let Some(suggestion) = self.suggest(name) {
                     message.push_str(&format!(" — did you mean `{suggestion}`?"));
                 }
                 self.error("unknown-name", span, message);
@@ -3518,7 +3545,14 @@ impl<'a> Checker<'a> {
                     ty
                 }
                 _ => {
-                    self.error("unknown-name", span, format!("cannot find `{name}`"));
+                    // The same help the reading side gives. A name misspelled
+                    // on the left of an `=` is the same mistake as one
+                    // misspelled on the right.
+                    let mut message = format!("cannot find `{name}`");
+                    if let Some(suggestion) = self.suggest(&name) {
+                        message.push_str(&format!(" — did you mean `{suggestion}`?"));
+                    }
+                    self.error("unknown-name", span, message);
                     Ty::Error
                 }
             },
