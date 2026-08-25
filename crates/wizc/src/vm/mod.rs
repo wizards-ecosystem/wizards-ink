@@ -46,11 +46,16 @@ pub fn run_main(
     }
 }
 
-/// Runs every `test` block on the VM.
-pub fn run_tests(checked: &Checked, units: &[ModuleUnit], seed: u64) -> TestOutcome {
+/// Runs the selected `test` blocks on the VM.
+pub fn run_tests(
+    checked: &Checked,
+    units: &[ModuleUnit],
+    seed: u64,
+    filter: Option<&str>,
+) -> TestOutcome {
     let program = compile(checked, units);
     let mut tests = Vec::new();
-    for index in 0..checked.world.tests.len() {
+    for index in crate::interp::selected(checked, filter) {
         let name = checked.world.tests[index].name.clone();
         let mut captured = Vec::new();
         let mut vm = Vm::new(&program, checked, Vec::new(), seed, &mut captured);

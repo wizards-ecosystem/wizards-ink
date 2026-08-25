@@ -175,14 +175,14 @@ fn corpus_test_blocks(version: &str) -> usize {
             let modules = analyze(&[(&stem, &source)]);
             let checked = project::check_modules(&modules, 0);
             let units = units(&modules);
-            let walked = interp::run_tests(&checked, &units, wizc::interp::eval::TEST_SEED);
+            let walked = interp::run_tests(&checked, &units, wizc::interp::eval::TEST_SEED, None);
             let vm_only = |run: &interp::TestRun| {
                 run.failure
                     .as_deref()
                     .is_some_and(|report| report.contains(interp::VM_ONLY))
             };
             let outcome = if walked.tests.iter().any(vm_only) {
-                vm::run_tests(&checked, &units, wizc::interp::eval::TEST_SEED)
+                vm::run_tests(&checked, &units, wizc::interp::eval::TEST_SEED, None)
             } else {
                 walked
             };

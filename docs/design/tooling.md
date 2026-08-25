@@ -10,7 +10,7 @@ runner, and doc generator ship with v0.1, not "eventually".
 | `wzi new <name>` | Scaffold `wzi.toml` + `src/main.wzi` + `tests/` |
 | `wzi run [file]` | Type-check and execute (tree-walking interpreter) |
 | `wzi check` | Type-check only; structured diagnostics |
-| `wzi test` | Run every `test "..."` block; structured results |
+| `wzi test` | Run every `test "..."` block; structured results. `--filter <text>` runs the ones whose name contains it, and a filter nothing matches is a failure rather than a clean run of no tests |
 | `wzi fmt` | Canonical formatting, idempotent, zero config |
 
 `wzi fmt` has **no options**: one canonical style (the style of this repo's examples).

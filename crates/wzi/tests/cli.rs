@@ -570,3 +570,48 @@ fn a_failing_test_carries_its_own_output() {
     );
     let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
 }
+
+/// `--filter` selects by name, and a filter nothing matches is a failure
+/// rather than a clean run of no tests — the one answer a test command must
+/// never give.
+#[test]
+fn a_filter_selects_tests_by_name() {
+    let root = project("filter");
+    std::fs::write(
+        root.join("tests/main_test.wzi"),
+        "test \"adding works\" {\n    assert 1 + 1 == 2\n}\n\n\
+         test \"adding zero\" {\n    assert 1 + 0 == 1\n}\n\n\
+         test \"multiplying\" {\n    assert 2 * 2 == 4\n}\n",
+    )
+    .expect("write");
+
+    let all = wzi(&root, &["test"]);
+    assert!(out(&all).contains("3 passed"), "{}", out(&all));
+
+    let some = wzi(&root, &["test", "--filter", "adding"]);
+    assert!(some.status.success(), "{}", out(&some));
+    let text = out(&some);
+    assert!(text.contains("running 2 tests"), "{text}");
+    assert!(
+        text.contains("2 passed; 0 failed; 1 filtered out"),
+        "{text}"
+    );
+    assert!(!text.contains("multiplying"), "{text}");
+
+    let one = wzi(&root, &["test", "--filter", "adding zero"]);
+    assert!(out(&one).contains("running 1 test\n"), "{}", out(&one));
+
+    let none = wzi(&root, &["test", "--filter", "subtracting"]);
+    assert!(!none.status.success(), "{}", out(&none));
+    assert!(
+        out(&none).contains("no test matches `subtracting`"),
+        "{}",
+        out(&none)
+    );
+
+    let json = wzi(&root, &["test", "--filter", "subtracting", "--json"]);
+    let payload: serde_json::Value =
+        serde_json::from_str(&String::from_utf8_lossy(&json.stdout)).expect("JSON on stdout");
+    assert_eq!(payload["error"]["code"], "no-test-matches");
+    let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
+}

@@ -175,8 +175,9 @@ fn every_test_block_agrees() {
                     project::with_prelude(vec![project::analyze_source(&stem, "x.wzi", source)]);
                 let checked = project::check_modules(&modules, 0);
                 let units = units(&modules);
-                let walked = interp::run_tests(&checked, &units, wizc::interp::eval::TEST_SEED);
-                let compiled = vm::run_tests(&checked, &units, wizc::interp::eval::TEST_SEED);
+                let walked =
+                    interp::run_tests(&checked, &units, wizc::interp::eval::TEST_SEED, None);
+                let compiled = vm::run_tests(&checked, &units, wizc::interp::eval::TEST_SEED, None);
                 (walked.tests, compiled.tests)
             });
             // A test the tree-walker refuses because it needs the VM is not a

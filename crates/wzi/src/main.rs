@@ -141,6 +141,9 @@ enum Command {
         file: Option<PathBuf>,
         #[arg(long)]
         tree_walk: bool,
+        /// Run only the tests whose name contains this
+        #[arg(long)]
+        filter: Option<String>,
         /// Show what tests printed even when they pass
         #[arg(long)]
         nocapture: bool,
@@ -268,9 +271,17 @@ fn main() -> ExitCode {
             file,
             seed,
             tree_walk,
+            filter,
             nocapture,
             json,
-        } => test(file.as_deref(), tree_walk, nocapture, json, seed),
+        } => test(
+            file.as_deref(),
+            tree_walk,
+            filter.as_deref(),
+            nocapture,
+            json,
+            seed,
+        ),
         Command::New { name } => new_project(&name),
         Command::Fmt { paths, check, json } => fmt(&paths, check, json),
         Command::Fix { file, check, json } => fix(file.as_deref(), check, json),
@@ -879,6 +890,7 @@ fn uses_random(analyzed: &Analyzed) -> bool {
 fn test(
     file: Option<&Path>,
     tree_walk: bool,
+    filter: Option<&str>,
     nocapture: bool,
     json: bool,
     seed: Option<u64>,
@@ -911,13 +923,34 @@ fn test(
 
     let units = units(&analyzed.modules);
     let total = analyzed.checked.world.tests.len();
+    let running = wizc::interp::selected(&analyzed.checked, filter).len();
+    // A filter nothing matches would otherwise report a clean run of no tests
+    // — a green result that proved nothing, which is the one answer a test
+    // command must never give.
+    if let Some(text) = filter
+        && running == 0
+    {
+        return fail(
+            Format::of(json),
+            Failure {
+                code: "no-test-matches",
+                message: format!(
+                    "no test matches `{text}` — there {} {total} here",
+                    if total == 1 { "is" } else { "are" }
+                ),
+            },
+        );
+    }
     if !json {
-        println!("running {total} test{}", if total == 1 { "" } else { "s" });
+        println!(
+            "running {running} test{}",
+            if running == 1 { "" } else { "s" }
+        );
     }
     let outcome = if tree_walk {
-        interp::run_tests(&analyzed.checked, &units, seed)
+        interp::run_tests(&analyzed.checked, &units, seed, filter)
     } else {
-        wizc::vm::run_tests(&analyzed.checked, &units, seed)
+        wizc::vm::run_tests(&analyzed.checked, &units, seed, filter)
     };
     let failed = outcome.failed();
     if json {
@@ -979,9 +1012,13 @@ fn test(
         }
     }
     println!(
-        "\ntest result: {}. {} passed; {failed} failed",
+        "\ntest result: {}. {} passed; {failed} failed{}",
         if failed == 0 { "ok" } else { "FAILED" },
         outcome.passed(),
+        match filter {
+            Some(_) => format!("; {} filtered out", total - running),
+            None => String::new(),
+        },
     );
     if failed == 0 {
         ExitCode::SUCCESS

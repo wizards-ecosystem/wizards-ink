@@ -96,10 +96,29 @@ pub fn run_main(
     }
 }
 
-/// Runs every `test` block in every loaded module, each on its own output.
-pub fn run_tests(checked: &Checked, units: &[ModuleUnit], seed: u64) -> TestOutcome {
+/// The test blocks a filter selects, in the order they were written. `None`
+/// selects every one, and a filter selects the tests whose name contains it.
+///
+/// One rule in one place, so the two backends cannot disagree about which
+/// tests a run covered.
+pub fn selected(checked: &Checked, filter: Option<&str>) -> Vec<usize> {
+    (0..checked.world.tests.len())
+        .filter(|&index| match filter {
+            Some(text) => checked.world.tests[index].name.contains(text),
+            None => true,
+        })
+        .collect()
+}
+
+/// Runs the selected `test` blocks, each on its own output.
+pub fn run_tests(
+    checked: &Checked,
+    units: &[ModuleUnit],
+    seed: u64,
+    filter: Option<&str>,
+) -> TestOutcome {
     let mut tests = Vec::new();
-    for index in 0..checked.world.tests.len() {
+    for index in selected(checked, filter) {
         let name = checked.world.tests[index].name.clone();
         let mut captured = Vec::new();
         let mut interp = Interp::new(checked, units, Vec::new(), seed, &mut captured);
