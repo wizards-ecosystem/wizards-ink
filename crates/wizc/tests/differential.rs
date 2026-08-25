@@ -545,3 +545,53 @@ fn formatting_does_not_change_what_a_program_does() {
 fn first_line(panic: &str) -> &str {
     panic.lines().next().unwrap_or("")
 }
+
+/// The same gate, over far more programs than a test run should take.
+///
+/// Ignored by default and meant to be asked for:
+/// `cargo test -p wizc --test differential -- --ignored --nocapture`.
+/// A property worth holding is worth soaking occasionally, and a soak worth
+/// running is worth keeping where the next person can find it.
+#[test]
+#[ignore = "a soak, not a gate: run it on purpose"]
+fn a_long_soak_finds_nothing_either() {
+    let mut ran = 0;
+    let mut trapped = 0;
+    for seed in 0..400u64 {
+        let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9));
+        for case in 0..50 {
+            let source = program(&mut rng);
+            let (walked, compiled) = both(&source);
+            assert_eq!(
+                walked.0, compiled.0,
+                "seed {seed}, case {case}: output diverged\n{source}"
+            );
+            assert_eq!(
+                walked.1, compiled.1,
+                "seed {seed}, case {case}: panic diverged\n{source}"
+            );
+            // Formatting is meaning-preserving on the same programs.
+            let formatted = wizc::fmt::format(&source).unwrap_or_else(|found| {
+                panic!(
+                    "seed {seed}, case {case}: {:?}\n{source}",
+                    found.iter().map(|d| d.code).collect::<Vec<_>>()
+                )
+            });
+            let after = both(&formatted).0;
+            assert_eq!(
+                walked.0, after.0,
+                "seed {seed}, case {case}: formatting changed what it printed\n{source}"
+            );
+            assert_eq!(
+                first_line(&walked.1),
+                first_line(&after.1),
+                "seed {seed}, case {case}: formatting changed the panic\n{source}"
+            );
+            ran += 1;
+            if !walked.1.is_empty() {
+                trapped += 1;
+            }
+        }
+    }
+    println!("{ran} programs, {trapped} of them trapped");
+}
