@@ -320,3 +320,75 @@ fn away_from_a_dot_there_are_no_members() {
         "which is what tells completion to offer everything instead"
     );
 }
+
+/// One name, several functions — and a dot offers the one that fits.
+///
+/// The lookup took the first function in the world with the name, so the
+/// answer depended on declaration order: a `Sound` was offered `describe`
+/// with `fn(Pixel) -> String` beside it, or was not offered it at all.
+#[test]
+fn a_dot_offers_the_overload_that_takes_this_receiver() {
+    const SHAPES: &str = "\
+struct Pixel {
+    r: Int
+}
+
+struct Sound {
+    hz: Int
+}
+
+fn describe(p: Pixel) -> String {
+    \"pixel {p.r}\"
+}
+
+fn describe(s: Sound) -> String {
+    \"sound {s.hz}\"
+}
+
+fn main() uses io {
+    let sound = Sound(hz: 440)
+    let pixel = Pixel(r: 4)
+    print(sound.describe())
+    print(pixel.describe())
+}
+";
+    let session = session(SHAPES);
+    let found = |needle: &str| -> Vec<(String, Option<String>)> {
+        session
+            .members("main.wzi", nth(SHAPES, needle, 0) + needle.len() as u32)
+            .into_iter()
+            .filter(|s| s.name == "describe")
+            .map(|s| (s.name, s.ty))
+            .collect()
+    };
+    assert_eq!(
+        found("sound."),
+        vec![(
+            "describe".to_string(),
+            Some("fn(Sound) -> String".to_string())
+        )]
+    );
+    assert_eq!(
+        found("pixel."),
+        vec![(
+            "describe".to_string(),
+            Some("fn(Pixel) -> String".to_string())
+        )]
+    );
+}
+
+/// A position that is not after a dot is not a member position.
+///
+/// It used to take the nearest dot anywhere behind the cursor, so a question
+/// asked halfway down a file was answered about an expression near the top.
+#[test]
+fn a_dot_offers_nothing_when_no_overload_takes_the_receiver() {
+    let source = "struct Pixel {\n    r: Int\n}\n\nfn describe(p: Pixel) -> String {\n    \"pixel {p.r}\"\n}\n\nfn main() uses io {\n    let n = 1\n    print(\"{n}\")\n}\n";
+    let session = session(source);
+    let names: Vec<String> = session
+        .members("main.wzi", nth(source, "{n}", 0) + 2)
+        .into_iter()
+        .map(|s| s.name)
+        .collect();
+    assert!(!names.contains(&"describe".to_string()), "{names:?}");
+}

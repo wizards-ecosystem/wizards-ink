@@ -788,11 +788,13 @@ impl Session {
             return Vec::new();
         };
         let source = self.source(file).unwrap_or_default();
-        // The cursor sits after the dot; the receiver is what ends at it.
-        let dot = source[..offset.min(source.len() as u32) as usize]
-            .rfind('.')
-            .map(|at| at as u32);
-        let Some(dot) = dot else {
+        // The cursor sits just after the dot, or after the first characters
+        // of the name being typed. Nowhere else is a member position: the
+        // nearest dot *anywhere* behind the cursor answered about an
+        // expression lines away, and confidently.
+        let head = &source[..offset.min(source.len() as u32) as usize];
+        let name = head.trim_end_matches(|c: char| c.is_alphanumeric() || c == '_');
+        let Some(dot) = name.strip_suffix('.').map(|before| before.len() as u32) else {
             return Vec::new();
         };
         let module = &self.modules[index].lowered.module;
@@ -822,33 +824,47 @@ impl Session {
             }
         }
         for symbol in self.symbols(file, offset) {
-            let takes_it = match symbol.kind {
-                SymbolKind::Function | SymbolKind::Builtin => self
-                    .first_parameter(&symbol)
-                    .is_some_and(|first| matches(&first, ty)),
-                _ => false,
-            };
-            if takes_it {
-                out.push(symbol);
+            if let Some(candidate) = self.dot_candidate(&symbol, ty) {
+                out.push(candidate);
             }
         }
         out
     }
 
-    /// The type a candidate takes first, which is what a dot-call offers it.
-    fn first_parameter(&self, symbol: &Symbol) -> Option<Ty> {
+    /// The candidate under this name that a dot-call on `receiver` would
+    /// reach, described as itself.
+    ///
+    /// A name carries as many functions as can be told apart by their first
+    /// parameter ([ADR-0037](../../docs/decisions/0037-surface-forks.md) §2),
+    /// so asking for "the" first parameter under a name answered for whichever
+    /// was declared first: `sound.describe()` was not offered at all when
+    /// `describe(Pixel)` came before `describe(Sound)`, and the one that was
+    /// offered was shown with the wrong signature.
+    fn dot_candidate(&self, symbol: &Symbol, receiver: &Ty) -> Option<Symbol> {
         let world = &self.checked.world;
         match symbol.kind {
-            SymbolKind::Function => world
-                .fns
-                .iter()
-                .find(|f| f.name == symbol.name)
-                .and_then(|f| f.params.first().map(|p| p.ty.clone())),
-            SymbolKind::Builtin => world
-                .builtins
-                .iter()
-                .find(|b| b.name == symbol.name)
-                .and_then(|b| b.params.first().cloned()),
+            SymbolKind::Function => {
+                let (index, info) = world.fns.iter().enumerate().find(|(_, f)| {
+                    f.name == symbol.name
+                        && f.params.first().is_some_and(|p| matches(&p.ty, receiver))
+                })?;
+                let id = crate::check::types::FnId(index as u32);
+                let params: Vec<Ty> = info.params.iter().map(|p| p.ty.clone()).collect();
+                Some(Symbol {
+                    ty: Some(self.show_fn(id, &Ty::Fn(params, Box::new(info.ret.clone())))),
+                    effects: self.render_effects(&info.declared_effects),
+                    ..symbol.clone()
+                })
+            }
+            SymbolKind::Builtin => {
+                let sig = world.builtins.iter().find(|b| {
+                    b.name == symbol.name && b.params.first().is_some_and(|t| matches(t, receiver))
+                })?;
+                Some(Symbol {
+                    ty: Some(self.show(&Ty::Fn(sig.params.clone(), Box::new(sig.ret.clone())))),
+                    ..symbol.clone()
+                })
+            }
             _ => None,
         }
     }

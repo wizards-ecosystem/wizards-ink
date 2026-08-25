@@ -998,11 +998,10 @@ impl<'a> Checker<'a> {
             }
             Resolved::AmbiguousBuiltin => {
                 self.error(
-                    "ambiguous-builtin",
+                    "ambiguous-name",
                     span,
                     format!(
-                        "`{name}` names several built-in functions — call it directly, or wrap \
-                         it: fn(x) {{ {name}(x) }}"
+                        "`{name}` is several functions, and a value can only be one of them — call it here, or wrap the one you mean: fn(x) {{ {name}(x) }}"
                     ),
                 );
                 Ty::Error
@@ -1834,6 +1833,40 @@ impl<'a> Checker<'a> {
         fits(self, prelude)
     }
 
+    /// The argument that fills the first parameter, when it was written with
+    /// a label rather than by position.
+    ///
+    /// Which parameter that is depends on the candidate, so this asks every
+    /// function under the name what it calls its first parameter and takes
+    /// the argument labelled with any of those names. Candidates that happen
+    /// to agree on the name are still told apart by the type, as always.
+    fn labelled_first<'args>(
+        &self,
+        name: &str,
+        args: &'args [ast::Arg],
+    ) -> Option<&'args ast::Arg> {
+        let mut ids: Vec<FnId> = self
+            .world
+            .module(self.module_id)
+            .values
+            .get(name)
+            .map(|def| def.fns().to_vec())
+            .unwrap_or_default();
+        if let Some(prelude) = self.world.prelude_fns.get(name) {
+            ids.extend(prelude.iter().copied());
+        }
+        let firsts: Vec<&str> = ids
+            .iter()
+            .filter_map(|id| self.world.fn_info(*id).params.first())
+            .map(|param| param.name.as_str())
+            .collect();
+        args.iter().find(|arg| {
+            arg.label
+                .as_ref()
+                .is_some_and(|label| firsts.contains(&label.text.as_str()))
+        })
+    }
+
     /// Whether a function's first parameter accepts this type.
     fn fn_takes_first(&mut self, id: FnId, first_ty: &Ty) -> bool {
         let info = self.world.fn_info(id);
@@ -1845,7 +1878,8 @@ impl<'a> Checker<'a> {
         self.u.probe(first_ty, &first.instantiate(&args))
     }
 
-    /// Overloaded builtin names resolve on the first argument's type.
+    /// An overloaded name resolves on the type of its first argument, whether
+    /// the candidates are builtins or written in Wizzy.
     fn check_builtin_overload(
         &mut self,
         expr: ExprId,
@@ -1858,21 +1892,29 @@ impl<'a> Checker<'a> {
             Some(ValueDef::Builtins(set)) => set.clone(),
             _ => Vec::new(),
         };
+        let first = match args.first() {
+            Some(arg) if arg.label.is_none() => Some(arg),
+            // A label is the parameter's real name and may be written
+            // anywhere, so a labelled first argument is not a missing one.
+            _ => self.labelled_first(name, args),
+        };
         let first_ty = match &receiver {
             Some((_, ty)) => ty.clone(),
-            None => match args.first() {
-                Some(arg) if arg.label.is_none() => {
+            None => match first {
+                Some(arg) => {
                     if arg.is_ref {
                         self.check_place(arg.value, true)
                     } else {
                         self.infer_arg(arg.value, None)
                     }
                 }
-                _ => {
+                None => {
                     self.error(
-                        "ambiguous-builtin",
+                        "ambiguous-name",
                         span,
-                        format!("`{name}` needs a first argument to pick an overload"),
+                        format!(
+                            "`{name}` is several functions, and which one this is depends on its first argument"
+                        ),
                     );
                     return Ty::Error;
                 }

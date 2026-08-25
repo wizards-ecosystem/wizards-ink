@@ -71,7 +71,7 @@ Every foundational fork has been decided and recorded — see
 | Data model | Value semantics + explicit `inout`; no shared mutable aliasing by accident |
 | Errors | `Result` + `try` prefix; panics for bugs, untracked |
 | Loops | One unified `for` (iterate / condition / infinite) + plain `break`/`continue`; no while/do-while |
-| Calls | UFCS: `a.f(b)` ≡ `f(a, b)` — methods and functions are one mechanism; optional labels + constant defaults; no overloading; no string `+`; tuples minimal |
+| Calls | UFCS: `a.f(b)` ≡ `f(a, b)` — methods and functions are one mechanism; optional labels + constant defaults; one name per first-parameter type; no string `+`; tuples minimal |
 | Operators | Never run user code: arithmetic is built-in numeric; comparison is derived structural Eq/Ord; constants are top-level `let`; no `++` |
 | Option sugar | `a ?? b` or-else and `?.` chaining (flattening); tuple assignment `(a, b) = (b, a)` |
 | Concurrency | Colorless (no async/await); green threads; `spawn` + structured `scope` |

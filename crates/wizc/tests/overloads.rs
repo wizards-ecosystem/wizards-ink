@@ -372,3 +372,59 @@ fn a_type_parameter_is_named_the_way_it_was_written() {
     let message = &key.diagnostics()[0].diagnostic.message;
     assert!(message.contains("Elem"), "{message}");
 }
+
+const LABELLED: &str = "\
+struct Pixel {
+    r: Int
+}
+
+struct Sound {
+    hz: Int
+}
+
+fn describe(p: Pixel, prefix: String) -> String {
+    \"{prefix}pixel {p.r}\"
+}
+
+fn describe(s: Sound, prefix: String) -> String {
+    \"{prefix}sound {s.hz}\"
+}
+
+fn main() uses io {
+    print(describe(p: Pixel(r: 1), prefix: \"a \"))
+    print(describe(prefix: \"b \", s: Sound(hz: 440)))
+    print(describe(Pixel(r: 3), prefix: \"c \"))
+}
+";
+
+/// A label is the parameter's real name, and may be written anywhere.
+///
+/// Resolution keys on the first *parameter*, and the argument filling it is
+/// not always the first one written. It used to refuse the call outright,
+/// which contradicted [spec/05](../../../docs/spec/05-functions.md) — labels
+/// are the caller's choice, never a restriction.
+#[test]
+fn a_labelled_first_argument_still_picks_an_overload() {
+    let session = session(LABELLED);
+    let found = session.diagnostics();
+    assert!(found.is_empty(), "{found:?}");
+    assert_eq!(run(&session), "a pixel 1\nb sound 440\nc pixel 3\n");
+}
+
+#[test]
+fn a_label_that_names_no_first_parameter_is_reported() {
+    let found = codes(
+        "struct Pixel {\n    r: Int\n}\n\nfn describe(p: Pixel) -> String {\n    \"pixel\"\n}\n\nfn describe(n: Int) -> String {\n    \"int\"\n}\n\nfn main() uses io {\n    print(describe(nope: 1))\n}\n",
+    );
+    assert_eq!(found, vec!["ambiguous-name"]);
+}
+
+#[test]
+fn an_overloaded_name_used_as_a_value_says_which_one_is_missing() {
+    // Genuinely ambiguous: a value is one function, and there is no argument
+    // to pick it by. The message used to call user functions built-in.
+    let found = codes(&format!(
+        "{SHAPES}\nfn main() uses io {{\n    let f = describe\n    print(f(1))\n}}\n"
+    ));
+    assert!(found.contains(&"ambiguous-name"), "{found:?}");
+}

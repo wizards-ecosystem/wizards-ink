@@ -599,8 +599,19 @@ See docs/spec/05-functions.md.",
         "\
 Two functions in scope could take this call.
 
-Wizzy has no overloading: one name is one function per scope. When a dot-call
-could resolve to either of two imported functions, name the one you mean.
+A name carries several functions only when their first parameters tell them
+apart. Two that could both take this argument are not distinguishable, and the
+compiler will not guess:
+
+    import std.text
+    import mine.text as mine
+
+    text.render(page)      // say which
+    mine.render(page)
+
+Within one module, two functions whose first parameters overlap are
+`duplicate-name` where they are written, not here. This is the same question
+asked at a call that can see both.
 
 See docs/spec/05-functions.md.",
     ),
@@ -641,12 +652,65 @@ This is a formatter bug. Please report it with the file.
 See docs/design/tooling.md.",
     ),
     (
+        "duplicate-name",
+        "\
+Two functions under one name cannot be told apart.
+
+A name carries as many functions as their *first parameters* distinguish. Two
+whose first parameters could both accept the same value are not distinguishable,
+and Wizzy will not pick by declaration order:
+
+    fn describe(p: Pixel) -> String { \"pixel\" }
+    fn describe(s: Sound) -> String { \"sound\" }     // fine, disjoint
+
+    fn render(p: Pixel) {}
+    fn render(p: Pixel, scale: Int) {}               // duplicate-name
+
+The second pair differs only after the first parameter, which is what defaults
+and labels are for:
+
+    fn render(p: Pixel, scale: Int = 1) {}
+
+A type parameter accepts everything, so `f(n: Int)` and `f<T>(x: T)` overlap;
+so does a second function with no parameters at all, which has nothing to
+resolve on. That is why `main` is always alone under its name.
+
+See docs/spec/05-functions.md.",
+    ),
+    (
+        "ambiguous-name",
+        "\
+A name that carries several functions was used where only one can go.
+
+Overloading is resolved by the first argument, so a name used as a *value* has
+nothing to resolve on: there is no one function to take.
+
+    let f = describe            // ambiguous-name: which one?
+    let f = fn(p: Pixel) -> String { describe(p) }
+
+The same error appears at a call whose first argument cannot be found — every
+argument labelled, and no label naming any candidate's first parameter. A label
+is the parameter's real name, so the fix is to use one that exists, or to pass
+the first argument by position.
+
+See docs/spec/05-functions.md.",
+    ),
+    (
         "no-overload",
         "\
 The arguments do not fit any function with this name.
 
-Only builtins come in several shapes (`abs` on `Int` and on `Float`); everything
-else is one name, one function. The error lists what was expected.
+A name carries as many functions as can be told apart by their first parameter,
+so this is a report about all of them at once: not one of them takes what was
+passed. The error lists what each expected.
+
+    fn describe(p: Pixel) -> String { \"pixel\" }
+    fn describe(s: Sound) -> String { \"sound\" }
+
+    describe(1)        // neither takes an Int
+
+Writing a `describe(n: Int)` is one answer; converting the argument is the
+other.
 
 See docs/spec/05-functions.md.",
     ),

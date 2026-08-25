@@ -15,9 +15,11 @@ fn distance(a: Point, b: Point) -> Float {
 - `-> Type` is omitted for unit-returning functions.
 - Parameters are immutable inside the body unless declared `inout`
   ([chapter 2](02-bindings-and-mutation.md)).
-- One name = one function per scope — there is no overloading
-  ([ADR-0020](../decisions/0020-simplicity-triple.md)); defaults (below) cover what
-  overloads are usually for.
+- One name carries as many functions as can be told apart by what they take *first* —
+  never two whose first parameters could be the same value
+  ([ADR-0037](../decisions/0037-surface-forks.md) §2, spelled out below). Everything
+  after the first parameter is settled by defaults and labels rather than by more
+  functions ([ADR-0020](../decisions/0020-simplicity-triple.md)).
 
 ## Argument labels and defaults
 
