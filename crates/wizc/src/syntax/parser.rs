@@ -1012,7 +1012,7 @@ impl<'s> Parser<'s> {
             }
             if self.nl_significant {
                 if self.at(T::Newline) {
-                    if self.peek_past_newlines() == T::Dot {
+                    if continues_before(self.peek_past_newlines()) {
                         self.skip_newlines();
                     } else {
                         break;
@@ -1720,6 +1720,35 @@ impl<'s> Parser<'s> {
 
 const PREFIX_BP: u8 = 13;
 const POSTFIX_BP: u8 = 15;
+
+/// Whether a line ending in this token continues onto the next
+/// ([spec/01](../../../../docs/spec/01-lexical.md) rule 2: a binary operator,
+/// `=`, `=>` or `,`).
+///
+/// Public because `wzi repl` has to ask the same question the parser does. A
+/// session decides where an entry ends, and deciding it by any rule but this
+/// one makes the REPL a second language.
+pub fn continues_after(kind: TokenKind) -> bool {
+    infix_bp(kind).is_some()
+        || matches!(
+            kind,
+            T::Eq
+                | T::FatArrow
+                | T::Comma
+                | T::Arrow
+                | T::PlusEq
+                | T::MinusEq
+                | T::StarEq
+                | T::SlashEq
+                | T::PercentEq
+        )
+}
+
+/// Whether a line starting with this token continues the one before it
+/// ([spec/01](../../../../docs/spec/01-lexical.md) rule 3).
+pub fn continues_before(kind: TokenKind) -> bool {
+    kind == T::Dot
+}
 
 fn infix_bp(kind: TokenKind) -> Option<(u8, u8)> {
     Some(match kind {

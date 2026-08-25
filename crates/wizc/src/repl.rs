@@ -114,6 +114,21 @@ impl Repl {
         if entry.trim().is_empty() {
             return Answer::Quiet;
         }
+        // An entry that would continue the previous line does not append to
+        // the session, it *edits* it — and what it edits has already run, so
+        // the registers and `:source` would stop agreeing. `let t = s` then
+        // `.to_upper()` printed `hello` while the saved file said
+        // `let t = s.to_upper()`, which is the one promise this REPL makes.
+        if !self.statements.is_empty()
+            && let Some(first) = first_kind(entry)
+            && crate::syntax::parser::continues_before(first)
+        {
+            return Answer::Rejected(Rejection::bare(
+                "error: this line continues the entry before it, and that one has already run\n  \
+                 = help: write the chain on one line — a leading `.` continues a line, and a \
+                 session commits each entry as it is given",
+            ));
+        }
         if is_item(entry) {
             return self.add_item(entry);
         }
@@ -469,19 +484,69 @@ fn rename(entry: &str, from: &str, to: &str) -> String {
     out
 }
 
+/// The first token of an entry, ignoring trivia.
+fn first_kind(entry: &str) -> Option<crate::syntax::token::TokenKind> {
+    use crate::syntax::token::TokenKind as T;
+    crate::syntax::lexer::lex(entry)
+        .tokens
+        .iter()
+        .map(|t| t.kind)
+        .find(|k| {
+            !matches!(
+                k,
+                T::Whitespace | T::Newline | T::Comment | T::DocComment | T::Eof
+            )
+        })
+}
+
 /// Whether an entry is still open — a brace, paren or bracket it has not
 /// closed — so the session should keep reading before it decides anything.
 pub fn incomplete(text: &str) -> bool {
     use crate::syntax::token::TokenKind as T;
+    let kinds: Vec<T> = crate::syntax::lexer::lex(text)
+        .tokens
+        .iter()
+        .map(|t| t.kind)
+        .filter(|k| {
+            !matches!(
+                k,
+                T::Whitespace | T::Newline | T::Comment | T::DocComment | T::Eof
+            )
+        })
+        .collect();
     let mut depth = 0i32;
-    for token in &crate::syntax::lexer::lex(text).tokens {
-        match token.kind {
+    for kind in &kinds {
+        match kind {
             T::LBrace | T::LParen | T::LBracket => depth += 1,
             T::RBrace | T::RParen | T::RBracket => depth -= 1,
             _ => {}
         }
     }
-    depth > 0
+    // Rule 1: inside an open delimiter.
+    if depth > 0 {
+        return true;
+    }
+    // Rule 2: ending on something that continues the line. Bracket depth was
+    // the whole test here, which is one of the four rules
+    // [spec/01](../../../docs/spec/01-lexical.md) states — so `let x = 1 +`
+    // was a finished entry the session then complained about.
+    if kinds
+        .last()
+        .is_some_and(|k| crate::syntax::parser::continues_after(*k))
+    {
+        return true;
+    }
+    // Rule 4, and the block every item body needs: a declaration is finished
+    // when its body is, not when its parentheses balance. `fn f()` on its own
+    // is a header waiting for `-> Int` or `{`.
+    let head = kinds.iter().find(|k| **k != T::Pub).copied();
+    if matches!(
+        head,
+        Some(T::Fn | T::Test | T::Struct | T::Enum | T::Resource)
+    ) {
+        return !kinds.contains(&T::RBrace);
+    }
+    false
 }
 
 /// Whether an entry declares something rather than doing something.
@@ -832,5 +897,55 @@ mod tests {
         let report = rejected(&mut repl, "let x = nowhere()");
         assert!(report.contains("unknown-name"), "{report}");
         assert_eq!(printed(&mut repl, "x"), "1\n");
+    }
+
+    /// The session decides where an entry ends, and the language decides where
+    /// a line does. `incomplete` used to answer with bracket depth alone,
+    /// which is one of the four rules spec/01 states.
+    #[test]
+    fn an_entry_ends_where_the_language_says_a_line_does() {
+        // Rule 1, as before.
+        assert!(incomplete("for i in 1..=3 {"));
+        assert!(!incomplete("let n = 1"));
+        // Rule 2: a line ending on something that continues it.
+        assert!(incomplete("let x = 1 +"));
+        assert!(incomplete("let xs = ["));
+        assert!(incomplete("let x ="));
+        assert!(incomplete("f(a,"));
+        // Rule 4, and the body every declaration needs.
+        assert!(incomplete("fn f()"));
+        assert!(incomplete("fn f()\n    -> Int"));
+        assert!(!incomplete("fn f() -> Int {\n    1\n}"));
+        assert!(incomplete("struct P {"));
+        // A brace inside a string is text, not structure.
+        assert!(!incomplete("print(\"{n}\")"));
+    }
+
+    #[test]
+    fn a_wrapped_line_is_read_to_its_end() {
+        let mut repl = Repl::new();
+        printed(&mut repl, "let x = 1 +\n    2");
+        assert_eq!(printed(&mut repl, "x"), "3\n");
+        printed(&mut repl, "fn f()\n    -> Int\n{\n    2\n}");
+        assert_eq!(printed(&mut repl, "f()"), "2\n");
+    }
+
+    /// A leading `.` continues the line before it — and in a session that line
+    /// has already run, so accepting the entry would silently rewrite a
+    /// statement whose result is already in a register. It printed `hello`
+    /// while `:source` said `let t = s.to_upper()`.
+    #[test]
+    fn an_entry_cannot_rewrite_one_that_already_ran() {
+        let mut repl = Repl::new();
+        printed(&mut repl, "let s = \"hello\"");
+        printed(&mut repl, "let t = s");
+        let report = rejected(&mut repl, "    .to_upper()");
+        assert!(report.contains("continues the entry before it"), "{report}");
+        // The session is exactly as it was, and says so.
+        assert_eq!(printed(&mut repl, "t"), "hello\n");
+        assert!(repl.source().contains("let t = s\n"), "{}", repl.source());
+        // Written as one line, it is an ordinary entry.
+        printed(&mut repl, "let u = s.to_upper()");
+        assert_eq!(printed(&mut repl, "u"), "HELLO\n");
     }
 }
