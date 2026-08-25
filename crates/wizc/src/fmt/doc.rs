@@ -56,6 +56,15 @@ impl Arena {
         DocId(self.nodes.len() as u32 - 1)
     }
 
+    /// Make this document break, whatever it contains.
+    ///
+    /// For a decision no single document can reach: the branches of one `if`
+    /// are separate groups, and each measuring itself alone laid one out broken
+    /// and the other inline.
+    pub fn force_break(&mut self, id: DocId) {
+        self.hard[id.0 as usize] = true;
+    }
+
     /// Whether this document contains a break that is not optional.
     pub fn is_hard(&self, id: DocId) -> bool {
         self.hard[id.0 as usize]
@@ -134,7 +143,19 @@ impl Arena {
                         out.push(' ');
                         col += 1;
                     } else {
-                        newline(&mut out, ind, &mut col);
+                        // Ending a line that is already ended is not a second
+                        // line break — [Blank] is how a doc asks for an empty
+                        // line. A trailing comment ends its own line, so a
+                        // block closing after one left a blank before its `}`.
+                        trim_spaces(&mut out);
+                        if out.is_empty() || out.ends_with('\n') {
+                            for _ in 0..ind {
+                                out.push(' ');
+                            }
+                            col = ind;
+                        } else {
+                            newline(&mut out, ind, &mut col);
+                        }
                     }
                 }
                 Node::SoftLine => {

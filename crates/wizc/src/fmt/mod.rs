@@ -358,7 +358,15 @@ impl<'a> Builder<'a> {
     fn leading_pieces(&mut self, target: usize, pieces: &mut Vec<Piece>) -> usize {
         let gap = self.gap(target);
         for comment in gap.comments {
-            let doc = self.arena.text(comment.text);
+            let text = self.arena.text(comment.text);
+            // A comment runs to the end of its line, so nothing holding one can
+            // be laid out flat. Carried as bare text it said nothing about
+            // that, and a block whose only comment was a leading one still
+            // measured as fitting: the separator broke the line anyway and the
+            // closing brace stayed on it, giving `if c { // note` and then
+            // `x } else { 0 }`.
+            let brk = self.arena.break_parent();
+            let doc = self.arena.concat(vec![text, brk]);
             pieces.push(Piece {
                 doc,
                 blank_before: comment.blank_before,
@@ -1659,6 +1667,7 @@ impl<'a> Builder<'a> {
                 .iter()
                 .any(|kid| matches!(kid, Kid::Tok(index) if self.kind(*index) == T::Else));
         let mut parts = Vec::new();
+        let mut branches = Vec::new();
         for kid in self.kids(node) {
             match kid {
                 Kid::Tok(index) => match self.kind(index) {
@@ -1684,10 +1693,12 @@ impl<'a> Builder<'a> {
                 Kid::Node(n) => match self.tree.kind(n) {
                     K::Block => {
                         let doc = self.block(n, !stmt_pos, !stmt_pos);
+                        branches.push(doc);
                         parts.push(doc);
                     }
                     K::IfExpr => {
                         let doc = self.if_expr(n, stmt_pos);
+                        branches.push(doc);
                         parts.push(doc);
                     }
                     _ => {
@@ -1697,6 +1708,15 @@ impl<'a> Builder<'a> {
                         parts.push(space);
                     }
                 },
+            }
+        }
+        // One `if` is one shape: a branch too long for its line, or holding a
+        // comment, breaks the others with it. Each branch is its own group and
+        // measures itself alone, which laid `if c {\n    // note\n    x\n}` next
+        // to `else { 0 }` on the same statement.
+        if branches.iter().any(|&doc| self.arena.is_hard(doc)) {
+            for doc in branches {
+                self.arena.force_break(doc);
             }
         }
         self.arena.concat(parts)

@@ -211,28 +211,56 @@ fn item(rng: &mut Rng) -> String {
     }
 }
 
+/// A comment on the end of the line just written, sometimes.
+///
+/// The generator used to place comments only as whole statements, so the
+/// positions that carry a comment *into* a construct — after an opening brace,
+/// after a block's tail expression — were never generated, and three formatter
+/// defects lived there: an own-line comment was pulled onto the brace line, a
+/// block holding one still measured as fitting and left its `}` on the last
+/// statement's line, and a comment on a tail expression left a blank line
+/// before the `}`.
+fn trailing(rng: &mut Rng) -> &'static str {
+    match rng.below(4) {
+        0 => " // t",
+        1 => " // a longer note, to push the line",
+        _ => "",
+    }
+}
+
 fn stmt(rng: &mut Rng, depth: usize) -> String {
     let pad = "    ".repeat(depth + 1);
     match rng.below(if depth > 2 { 4 } else { 8 }) {
-        0 => format!("{pad}let x = {}\n", expr(rng, depth)),
-        1 => format!("{pad}var y = {}\n", expr(rng, depth)),
-        2 => format!("{pad}print(\"{{{}}}\")\n", expr(rng, depth)),
-        3 => format!("{pad}let _ = {}\n", expr(rng, depth)),
-        4 => format!(
-            "{pad}if {} {{\n{}{pad}}} else {{\n{}{pad}}}\n",
+        0 => format!("{pad}let x = {}{}\n", expr(rng, depth), trailing(rng)),
+        1 => format!("{pad}var y = {}{}\n", expr(rng, depth), trailing(rng)),
+        2 => format!(
+            "{pad}print(\"{{{}}}\"){}\n",
             expr(rng, depth),
+            trailing(rng)
+        ),
+        3 => format!("{pad}let _ = {}{}\n", expr(rng, depth), trailing(rng)),
+        4 => format!(
+            "{pad}if {} {{{}\n{}{pad}}} else {{{}\n{}{pad}}}{}\n",
+            expr(rng, depth),
+            trailing(rng),
             stmt(rng, depth + 1),
-            stmt(rng, depth + 1)
+            trailing(rng),
+            stmt(rng, depth + 1),
+            trailing(rng)
         ),
         5 => format!(
-            "{pad}for i in 0..{} {{\n{}{pad}}}\n",
+            "{pad}for i in 0..{} {{{}\n{}{pad}}}{}\n",
             rng.below(9),
-            stmt(rng, depth + 1)
+            trailing(rng),
+            stmt(rng, depth + 1),
+            trailing(rng)
         ),
         6 => format!(
-            "{pad}match {} {{\n{pad}    0 => {{\n{}{pad}    }}\n{pad}    _ => {{\n{}{pad}    }}\n{pad}}}\n",
+            "{pad}match {} {{{}\n{pad}    0 => {{\n{}{pad}    }}{}\n{pad}    _ => {{\n{}{pad}    }}\n{pad}}}\n",
             expr(rng, depth),
+            trailing(rng),
             stmt(rng, depth + 1),
+            trailing(rng),
             stmt(rng, depth + 1)
         ),
         _ => format!(
@@ -463,5 +491,111 @@ fn the_checker_survives_a_program_that_did_not_parse() {
         // Reached here without panicking, and the tables exist to be asked.
         // (There is one per module *and* one for the prelude.)
         assert!(!checked.module_tables.is_empty(), "{text:?}");
+    }
+}
+
+/// Every comment in the output is the last thing on its line.
+///
+/// A `//` comment runs to the end of its line, so anything the formatter emits
+/// after one on the same line is *inside* it — code commented out by the tool
+/// that was asked to lay it out. Three of those were found by hand in one
+/// audit: a list's separating comma, a chain's next link, and a binary
+/// operator. This is the property they all break, checked by lexing the output
+/// rather than by looking for the three shapes that happened to be found.
+fn comments_end_their_lines(text: &str) -> bool {
+    let lexed = lexer::lex(text);
+    let mut after_comment = false;
+    for token in &lexed.tokens {
+        use wizc::syntax::token::TokenKind as T;
+        match token.kind {
+            T::Comment | T::DocComment => after_comment = true,
+            T::Newline | T::Eof => after_comment = false,
+            T::Whitespace => {}
+            _ if after_comment => return false,
+            _ => {}
+        }
+    }
+    true
+}
+
+/// A comment written on its own line stays on its own line.
+///
+/// Which line a comment sits on is what it appears to document, so a formatter
+/// that lifts one onto the line above has rewritten what the author said. One
+/// did: a `// note` above a block's first statement came back on the block's
+/// opening brace.
+fn own_line_comments_stay_on_their_own_line(before: &str, after: &str) -> bool {
+    fn own_line(text: &str) -> Vec<String> {
+        let lexed = lexer::lex(text);
+        let mut out = Vec::new();
+        let mut fresh = true;
+        for token in &lexed.tokens {
+            use wizc::syntax::token::TokenKind as T;
+            match token.kind {
+                T::Comment | T::DocComment => {
+                    if fresh {
+                        out.push(
+                            text[token.span.start as usize..token.span.end as usize].to_string(),
+                        );
+                    }
+                    fresh = false;
+                }
+                T::Newline => fresh = true,
+                T::Whitespace => {}
+                _ => fresh = false,
+            }
+        }
+        out
+    }
+    let was = own_line(before);
+    let is = own_line(after);
+    was.iter().all(|comment| is.contains(comment))
+}
+
+#[test]
+fn the_formatter_never_writes_into_a_comment_or_moves_one_up() {
+    for &seed in SEEDS {
+        let mut rng = Rng(seed ^ 0xC0FFEE);
+        for case in 0..40 {
+            let pieces = program(&mut rng);
+            let text = assemble(&pieces);
+            let Ok(formatted) = fmt::format(&text) else {
+                continue;
+            };
+            if comments_end_their_lines(&formatted)
+                && own_line_comments_stay_on_their_own_line(&text, &formatted)
+            {
+                continue;
+            }
+            let smallest = assemble(&shrink::smallest(&pieces, |kept| {
+                let source = assemble(kept);
+                match fmt::format(&source) {
+                    Ok(out) => {
+                        !comments_end_their_lines(&out)
+                            || !own_line_comments_stay_on_their_own_line(&source, &out)
+                    }
+                    Err(_) => false,
+                }
+            }));
+            let out = fmt::format(&smallest).expect("still formats");
+            panic!(
+                "seed {seed}, case {case}: a comment was written into or moved\n--- in\n{smallest}--- out\n{out}"
+            );
+        }
+    }
+
+    // The three shapes an audit found by hand, kept as cases rather than left
+    // to chance.
+    for source in [
+        "fn f(x: Int) -> Int {\n    if x > 0 {\n        // note\n        x\n    } else {\n        0\n    }\n}\n",
+        "fn f(x: Int) -> Int {\n    if x > 0 { // note\n        x\n    } else {\n        0\n    }\n}\n",
+        "fn f(x: Int) -> Int {\n    if x > 0 {\n        x // note\n    } else {\n        0\n    }\n}\n",
+    ] {
+        let out = fmt::format(source).expect("formats");
+        assert!(comments_end_their_lines(&out), "{out}");
+        assert!(
+            own_line_comments_stay_on_their_own_line(source, &out),
+            "{out}"
+        );
     }
 }
