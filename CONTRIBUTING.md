@@ -38,6 +38,14 @@ cargo clippy --all-targets -- -D warnings
 cargo test
 ```
 
+CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs those three, then runs
+the tests again on Linux, macOS, and Windows — the two backends are gated to produce
+byte-identical output and diagnostics are rendered to a fixed width, and neither promise
+survives being checked on one platform. It also checks and formats every example through
+the `wzi` binary rather than through the library, because that is the path a user takes.
+The randomised gates (the generated-program differential, the long soak) run nightly,
+where time on them buys more than a slice of every push would.
+
 Code standards — for humans and AI agents equally — live in [AGENTS.md](AGENTS.md).
 The short version: fix root causes, no workarounds; comments are rare and short; small
 modules, no premature abstraction; unit tests colocated, corpus tests in `tests/`.

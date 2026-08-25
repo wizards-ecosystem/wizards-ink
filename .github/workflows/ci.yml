@@ -1,0 +1,73 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    # The randomised gates get a nightly run rather than a slice of every push.
+    - cron: "0 4 * * *"
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  # Formatting and lints do not depend on the platform, so they run once.
+  tidy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --all-targets -- -D warnings
+
+  # The tests do. Line endings, path separators, filesystem case, and float
+  # formatting all differ by platform, and this compiler promises byte-identical
+  # output from two backends and a stable rendering of every diagnostic —
+  # promises only a matrix can hold to.
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --all-targets
+      # `--all-targets` excludes doctests, which go stale in silence without it.
+      - run: cargo test --doc
+
+  # Every example is an acceptance test. The suite already checks them through
+  # the library; this checks them through `wzi`, which is what a user runs.
+  # `examples/future` is out of scope on purpose — those are sketches of syntax
+  # later versions will have, and only have to lex.
+  corpus:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release
+      - name: every example checks, with warnings fatal
+        run: |
+          for file in examples/v0.1/*.wzi examples/v0.2/*.wzi; do
+            ./target/release/wzi check --deny-warnings "$file"
+          done
+      - name: every example is already in canonical form
+        run: ./target/release/wzi fmt --check examples/v0.1 examples/v0.2
+
+  # Randomised: the generated-program differential gate and the long soak. Time
+  # spent here finds more than a fixed budget on every push would.
+  soak:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --release -- --ignored --nocapture
