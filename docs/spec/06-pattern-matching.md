@@ -18,8 +18,8 @@ statements used for effect).
 
 | Pattern | Example | Matches |
 | --- | --- | --- |
-| Literal | `0`, `"yes"`, `true` | that exact value |
-| Range | `1..=9` | an `Int` in the range |
+| Literal | `0`, `-5`, `"yes"`, `true` | that exact value |
+| Range | `1..=9`, `-9..=-1` | an `Int` in the range |
 | Binding | `n` | anything; binds it (immutably) |
 | Wildcard | `_` | anything; binds nothing |
 | Variant | `Some(x)`, `Shape.Rect(w, h)`, `None` | that variant, destructuring payloads |

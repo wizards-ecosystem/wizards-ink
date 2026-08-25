@@ -594,3 +594,67 @@ fn a_statement_where_an_expression_goes_says_which_and_offers_the_block() {
         );
     }
 }
+
+// ---- signed literals in patterns ----
+
+/// `Int` is signed, so a pattern can name a negative one.
+///
+/// A pattern has nothing to subtract from, so the `-` is the number's sign.
+/// Reading it as an operator made `match t { -5..=5 => .. }` a syntax error
+/// in a language whose integers go both ways.
+#[test]
+fn a_pattern_may_name_a_negative_int() {
+    assert_clean(
+        "fn f(n: Int) -> String {\n    match n {\n        -5..=5 => \"near\"\n        _ => \"far\"\n    }\n}\n",
+    );
+    assert_clean(
+        "fn f(n: Int) -> String {\n    match n {\n        -9..=-1 => \"neg\"\n        0 => \"zero\"\n        _ => \"pos\"\n    }\n}\n",
+    );
+    // The sign belongs to the number, which is the only way to write this one.
+    assert_clean(
+        "fn f(n: Int) -> String {\n    match n {\n        -9223372036854775808 => \"min\"\n        _ => \"other\"\n    }\n}\n",
+    );
+}
+
+#[test]
+fn a_range_pattern_covers_the_whole_signed_span() {
+    // Both halves written out, so the only gap is the interior one — and the
+    // witness is the value in it.
+    let codes = check_codes(
+        "fn f(n: Int) -> String {\n    match n {\n        -9223372036854775808..=9 => \"a\"\n        11..=9223372036854775807 => \"b\"\n    }\n}\n",
+    );
+    assert_eq!(codes, vec!["non-exhaustive"]);
+    assert_clean(
+        "fn f(n: Int) -> String {\n    match n {\n        -9223372036854775808..=9 => \"a\"\n        10..=9223372036854775807 => \"b\"\n    }\n}\n",
+    );
+}
+
+/// A literal too large to be an `Int` is reported, not read as something else.
+///
+/// It used to become 0, so `99999999999999999999..=100` silently meant
+/// `0..=100` and the program ran with a pattern nobody wrote.
+#[test]
+fn an_out_of_range_pattern_literal_is_reported_once() {
+    // A lowering diagnostic, so both halves are collected here.
+    let source = "fn f(n: Int) -> String {\n    match n {\n        99999999999999999999..=100 => \"low\"\n        _ => \"other\"\n    }\n}\n";
+    let lexed = lexer::lex(source);
+    let parsed = parser::parse(source, &lexed);
+    let lowered = wizc::lower::lower(source, &lexed, &parsed.tree);
+    let checked = wizc::check::check_program(&[("main".to_string(), &lowered.module)], 0);
+    let codes: Vec<String> = lowered
+        .diagnostics
+        .iter()
+        .chain(
+            checked
+                .module_tables
+                .iter()
+                .flat_map(|t| t.diagnostics.iter()),
+        )
+        .map(|d| d.code.to_string())
+        .collect();
+    assert_eq!(
+        codes,
+        vec!["int-literal-range"],
+        "and no complaint about arms that a marked pattern makes look wrong"
+    );
+}

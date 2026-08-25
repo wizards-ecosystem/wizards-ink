@@ -42,6 +42,15 @@ pub fn check_match(
         pat_res,
     };
 
+    // A pattern nobody could read is a mark, and both of the answers below
+    // are about patterns: treating it as a wildcard makes every later arm
+    // unreachable, treating it as nothing makes the match non-exhaustive, and
+    // neither is a fact about this program
+    // ([ADR-0029](../../../docs/decisions/0029-marked-core.md)).
+    if arms.iter().any(|arm| marked(ast, arm.pat)) {
+        return;
+    }
+
     let mut matrix: Vec<Vec<DPat>> = Vec::new();
     for arm in arms {
         let pat = cx.normalize(arm.pat);
@@ -430,4 +439,16 @@ fn atoms(ranges: &[(i128, i128)], full: (i128, i128)) -> Vec<(i128, i128)> {
 
 fn render_int(n: i128) -> String {
     n.to_string()
+}
+
+/// Whether a pattern, or any pattern inside it, failed to elaborate.
+fn marked(ast: &ast::Module, pat: PatId) -> bool {
+    match &ast.pat(pat).kind {
+        PatKind::Missing => true,
+        PatKind::Tuple(elems) | PatKind::Or(elems) => elems.iter().any(|inner| marked(ast, *inner)),
+        PatKind::Path { args, .. } => args
+            .as_ref()
+            .is_some_and(|args| args.args.iter().any(|arg| marked(ast, arg.pat))),
+        _ => false,
+    }
 }

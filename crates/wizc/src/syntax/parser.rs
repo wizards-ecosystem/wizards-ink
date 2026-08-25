@@ -1335,6 +1335,24 @@ impl<'s> Parser<'s> {
         self.nested(Self::pattern_inner)
     }
 
+    /// How many tokens the signed integer at `n` takes, or zero.
+    ///
+    /// A pattern has nothing to subtract from, so a `-` here is the number's
+    /// sign. Reading it as anything else is why `match t { -5..=5 => .. }`
+    /// used to be a syntax error in a language whose `Int` is signed.
+    fn signed_int_width(&self, n: usize) -> usize {
+        match (self.nth(n), self.nth(n + 1)) {
+            (T::Int, _) => 1,
+            (T::Minus, T::Int) => 2,
+            _ => 0,
+        }
+    }
+
+    fn signed_int(&mut self) {
+        self.eat(T::Minus);
+        self.expect(T::Int);
+    }
+
     fn pattern_inner(&mut self) -> MarkClosed {
         let lhs = self.pat_atom();
         if self.at(T::Pipe) {
@@ -1350,14 +1368,19 @@ impl<'s> Parser<'s> {
 
     fn pat_atom(&mut self) -> MarkClosed {
         match self.nth(0) {
-            T::Int if matches!(self.nth(1), T::DotDot | T::DotDotEq) => {
+            _ if self.signed_int_width(0) > 0 => {
                 let m = self.open();
-                self.advance();
-                self.advance();
-                self.expect(T::Int);
-                self.close(m, RangePat)
+                let after = self.signed_int_width(0);
+                let ranged = matches!(self.nth(after), T::DotDot | T::DotDotEq);
+                self.signed_int();
+                if ranged {
+                    self.advance();
+                    self.signed_int();
+                    return self.close(m, RangePat);
+                }
+                self.close(m, LiteralPat)
             }
-            T::Int | T::True | T::False => {
+            T::True | T::False => {
                 let m = self.open();
                 self.advance();
                 self.close(m, LiteralPat)

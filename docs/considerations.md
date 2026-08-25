@@ -5,8 +5,126 @@ decided, each in a decision record ([decisions/](decisions/)). What remains here
 other half of the work: the ideas that were researched and **not** taken, each with the
 reason and the condition that would reopen it.
 
-Nothing on this page is an open question. If something belongs on this page again, it
-arrives with an ADR that says so.
+Five forks opened again on 2026-08-24, in a review of the corpus against the code that
+implements it. They are recorded below under **Being decided**, which is what this page
+is for between a fork appearing and its ADR landing. Everything after that section is
+the set-aside record.
+
+## Being decided
+
+Each fork names the milestone it must be decided before. None is a "we'll see": a fork
+sits here only while its ADR is being written.
+
+### A. Signature rendering and disclosure
+
+Four machine-maintained clauses now attach to one signature: `uses`
+([ADR-0008](decisions/0008-effects-dial-3.md)), `fip`
+([ADR-0032](decisions/0032-shared-acyclic.md)), flow labels
+([ADR-0033](decisions/0033-information-flow.md)) and refinements
+([ADR-0036](decisions/0036-verification-dial.md)), plus effect rows inside function types
+([ADR-0037](decisions/0037-surface-forks.md) §4). ADR-0033 and ADR-0036 each say in as
+many words that rendering now needs a deliberate design rather than accretion, and
+neither decides it.
+
+The question is **disclosure, not formatting**: which clauses are written into source,
+which live only on hover and in `wzi effects`, and what rule decides. The precedent
+exists and is one line — [ADR-0018](decisions/0018-research-pass-refinements.md) decided
+`suspend` is tracked internally and never displayed. Generalizing that rule is the work.
+Four generated clauses on a signature is not the simple source
+[ADR-0020](decisions/0020-simplicity-triple.md) promises, however good the generator.
+
+**Decide before** flow-label inference lands in v0.3 — it is the third clause, and the
+one that makes the problem concrete.
+
+### B. Whether `ambient` is denied across a package boundary
+
+[design/authority.md](design/authority.md) makes convenience functions sugar over an
+implicit capability carried by the `ambient` effect, and cap-strict mode "`ambient` is
+denied at this package/program boundary." What is not decided is the *default*.
+
+Every program in `examples/v0.1/` and `examples/v0.2/` is written in the ambient style;
+`fn main(caps: Caps)` appears only in `examples/future/`. If the pleasant way to write
+Wizzy stays the ambient way, `ambient` appears in most manifests, and a flag that appears
+everywhere carries no information — the `--allow-all` failure mode
+[research/alignment.md](research/alignment.md) names as rejection risk #2, reached from
+inside the language rather than through user impatience.
+
+The candidate answer is an asymmetric default: ambient authority is fine in an
+application's own `main` and denied across a package boundary, so a library that wants
+the world has to say so in its manifest. That is a rule about defaults, not a new
+mechanism.
+
+**Decide before** the capability runtime ships in v0.3, because the default is what the
+first packages will be written against.
+
+### C. `fip` compatibility and backend independence
+
+[ADR-0032](decisions/0032-shared-acyclic.md) makes `fip` inferred, rendered and
+assertable, by analogy with `uses`. Two differences the analogy hides:
+
+- An effect is a fact about the program; `fip` is a fact about how well the reuse
+  analysis did. That analysis is unbuilt — RC insertion, elision, drop-guided reuse and
+  deferred frees are all ahead — so improving the compiler silently changes which
+  functions are `fip`.
+- ADR-0032 enforces it "on the bytecode VM and Cranelift — never on the tree-walker."
+  The v0.2 gate is a differential test demanding byte-identical behaviour on both
+  backends, so an asserted `fip` that is checked on one and not the other is a program
+  that passes under `--tree-walk` and fails without it.
+
+Two things to settle: that `fip` checking is a compile-time property reported identically
+whichever backend runs (or that the assertion form goes away and `fip` stays hover-only),
+and whether [ADR-0034](decisions/0034-effect-versioning.md)'s compatibility rule covers
+the other three machine-maintained clauses or only capture sets — today it says only
+capture sets, and does not say that is deliberate.
+
+**Decide before** `fip` ships in v0.3.
+
+### D. What stands in for real programs
+
+[ADR-0016](decisions/0016-corpus-split-and-gates.md) gates every decision on evidence: *a
+program that should work and does not*. It is what defers `query fn`, regions,
+priority-annotated channels, cycle collection and open flow lattices, and nearly every
+"Revisit if" on this page is a variant of it.
+
+There is currently no population of programs that could produce that evidence. The corpus
+is seventeen files written by the language's own designers as design tests, and adoption
+is deliberately not the success metric ([ADR-0023](decisions/0023-theory-first.md) §1) —
+a coherent stance that also removes the only mechanism these conditions could fire from.
+As written, "revisit if a real program needs it" means "never."
+
+Candidates, none free: an adversarial corpus written by someone who did not make the
+decisions; porting a substantial real program as a v0.3 exercise; or generating programs
+at volume, which the AI-first thesis makes uniquely available here. A second, smaller
+piece belongs in the same ADR — ADR-0016's rule is stated universally and applied in two
+modes, evidence-gated for *additions* and cheap-now-expensive-later for *restrictions*
+(ADR-0031's endpoint linearity, ADR-0032's acyclicity, ADR-0033's label model). The
+second mode is right and unwritten.
+
+**Decide before** the v0.2 exit gate is interpreted, since the gate is the rule.
+
+### E. Theory-track sequencing
+
+[design/formal.md](design/formal.md) schedules machine-checked data-race freedom
+**before structured concurrency ships**. Structured concurrency shipped in v0.2 — green
+threads, fuel preemption, `spawn`/`scope`, channels, Trio failure semantics, all under
+test. No mechanization exists, and Wizzy Core is referenced in five documents and written
+down in none.
+
+[ADR-0023](decisions/0023-theory-first.md)'s own revisit condition anticipated this —
+"if mechanization effort measurably starves implementation progress, the theory track's
+*sequencing* (not its existence) gets rebalanced" — and the rebalancing happened in fact
+without being recorded, which is what [CONTRIBUTING.md](../CONTRIBUTING.md) forbids:
+supersede a decision, never contradict it.
+
+Two honest answers. Demote DRF from a gate to a track item, which
+[ADR-0029](decisions/0029-marked-core.md) already did for its own two theorems and gave
+the reason for. Or hold the gate and start the track, accepting what that costs the
+memory engine. What is not available is leaving formal.md asserting a gate a shipped
+feature walked through.
+
+**Decide now.** It is the only fork here that is already late.
+
+## The set-aside record
 
 ## Where each fork went
 

@@ -1012,30 +1012,19 @@ impl<'s> Lowerer<'s> {
                 PatKind::Tuple(elems)
             }
             N::LiteralPat => self.literal_pat(node),
-            N::RangePat => {
-                let ints: Vec<i64> = self
-                    .tree
-                    .tokens(self.lexed, node)
-                    .filter(|t| t.kind == T::Int)
-                    .map(|t| {
-                        let digits: String = t
-                            .span
-                            .text(self.source)
-                            .chars()
-                            .filter(|c| *c != '_')
-                            .collect();
-                        digits.parse::<i64>().unwrap_or(0)
-                    })
-                    .collect();
-                let inclusive = self.has(node, T::DotDotEq);
-                let lo = ints.first().copied().unwrap_or(0);
-                let hi = ints.get(1).copied().unwrap_or(lo);
-                let empty = if inclusive { lo > hi } else { lo >= hi };
-                if empty {
-                    self.error("empty-range-pattern", span, "this range matches nothing");
+            N::RangePat => match self.pattern_ints(node) {
+                None => PatKind::Missing,
+                Some(ints) => {
+                    let inclusive = self.has(node, T::DotDotEq);
+                    let lo = ints.first().copied().unwrap_or(0);
+                    let hi = ints.get(1).copied().unwrap_or(lo);
+                    let empty = if inclusive { lo > hi } else { lo >= hi };
+                    if empty {
+                        self.error("empty-range-pattern", span, "this range matches nothing");
+                    }
+                    PatKind::Range { lo, hi, inclusive }
                 }
-                PatKind::Range { lo, hi, inclusive }
-            }
+            },
             N::OrPat => {
                 let alts = self
                     .tree
@@ -1050,6 +1039,55 @@ impl<'s> Lowerer<'s> {
             _ => PatKind::Missing,
         };
         self.alloc_pat(kind, span)
+    }
+
+    /// The signed integer literals a pattern writes, in order, or `None` if
+    /// one of them is not an `Int`.
+    ///
+    /// The sign belongs to the number: `-9223372036854775808` is an `Int` and
+    /// `9223372036854775808` is not, so parsing the digits and negating
+    /// afterwards would reject the one value only this spelling can reach. A
+    /// literal that really does not fit is reported where it is written —
+    /// reading it as 0 instead, which is what this used to do, made
+    /// `99999999999999999999..=100` silently mean `0..=100`.
+    fn pattern_ints(&mut self, node: NodeId) -> Option<Vec<i64>> {
+        let tokens: Vec<crate::syntax::token::Token> =
+            self.tree.tokens(self.lexed, node).copied().collect();
+        let mut out = Vec::new();
+        let mut negative = false;
+        let mut whole = true;
+        for token in tokens {
+            match token.kind {
+                T::Minus => negative = true,
+                T::Int => {
+                    let digits: String = token
+                        .span
+                        .text(self.source)
+                        .chars()
+                        .filter(|c| *c != '_')
+                        .collect();
+                    let text = if negative {
+                        format!("-{digits}")
+                    } else {
+                        digits
+                    };
+                    match text.parse::<i64>() {
+                        Ok(n) => out.push(n),
+                        Err(_) => {
+                            self.error(
+                                "int-literal-range",
+                                token.span,
+                                "integer literal does not fit in Int (64-bit signed)",
+                            );
+                            whole = false;
+                        }
+                    }
+                    negative = false;
+                }
+                _ => {}
+            }
+        }
+        whole.then_some(out)
     }
 
     fn literal_pat(&mut self, node: NodeId) -> PatKind {
@@ -1074,25 +1112,10 @@ impl<'s> Lowerer<'s> {
             return PatKind::Missing;
         };
         match token.kind {
-            T::Int => {
-                let digits: String = token
-                    .span
-                    .text(self.source)
-                    .chars()
-                    .filter(|c| *c != '_')
-                    .collect();
-                match digits.parse::<i64>() {
-                    Ok(n) => PatKind::LitInt(n),
-                    Err(_) => {
-                        self.error(
-                            "int-literal-range",
-                            token.span,
-                            "integer literal does not fit in Int (64-bit signed)",
-                        );
-                        PatKind::Missing
-                    }
-                }
-            }
+            T::Int | T::Minus => match self.pattern_ints(node).as_deref() {
+                Some([n]) => PatKind::LitInt(*n),
+                _ => PatKind::Missing,
+            },
             T::True => PatKind::LitBool(true),
             T::False => PatKind::LitBool(false),
             _ => PatKind::Missing,
