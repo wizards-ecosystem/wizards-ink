@@ -104,9 +104,47 @@ pub enum MapKey {
     List(Vec<MapKey>),
     Struct(u32, Vec<MapKey>),
     Enum(u32, u32, Vec<MapKey>),
-    /// Sorted, because map equality ignores insertion order and a key's hash
-    /// must agree with its equality.
-    Map(Vec<(MapKey, MapKey)>),
+    Map(MapAsKey),
+}
+
+/// A map used as a key.
+///
+/// Two maps are the same key when they hold the same entries, whatever order
+/// they were built in — so equality, hashing and ordering all go through the
+/// sorted form. The order they were built in is kept beside it, because reading
+/// the key back gives a map and spec/03 guarantees a map remembers the order
+/// its entries were inserted in. Rebuilding from the sorted form made the sort
+/// observable: `[["b": 1, "a": 2]: 7]` came back as `[["a": 2, "b": 1]: 7]`.
+#[derive(Clone, Debug)]
+pub struct MapAsKey {
+    sorted: Vec<(MapKey, MapKey)>,
+    inserted: Vec<(MapKey, MapKey)>,
+}
+
+impl PartialEq for MapAsKey {
+    fn eq(&self, other: &MapAsKey) -> bool {
+        self.sorted == other.sorted
+    }
+}
+
+impl Eq for MapAsKey {}
+
+impl std::hash::Hash for MapAsKey {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.sorted.hash(state);
+    }
+}
+
+impl PartialOrd for MapAsKey {
+    fn partial_cmp(&self, other: &MapAsKey) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for MapAsKey {
+    fn cmp(&self, other: &MapAsKey) -> Ordering {
+        self.sorted.cmp(&other.sorted)
+    }
 }
 
 impl MapKey {
@@ -124,12 +162,13 @@ impl MapKey {
                 payload,
             } => MapKey::Enum(id.0, *variant, Self::all(payload)?),
             Value::Map(map) => {
-                let mut entries: Vec<(MapKey, MapKey)> = map
+                let inserted: Vec<(MapKey, MapKey)> = map
                     .iter()
                     .map(|(k, v)| MapKey::of(&v.clone()).map(|v| (k.clone(), v)))
                     .collect::<Option<_>>()?;
-                entries.sort();
-                MapKey::Map(entries)
+                let mut sorted = inserted.clone();
+                sorted.sort();
+                MapKey::Map(MapAsKey { sorted, inserted })
             }
             Value::Float(_)
             | Value::Fn(_)
@@ -164,7 +203,7 @@ impl MapKey {
             },
             MapKey::Map(entries) => {
                 let mut map = WzMap::default();
-                for (k, v) in entries {
+                for (k, v) in &entries.inserted {
                     map.insert(k.clone(), v.to_value());
                 }
                 Value::Map(Rc::new(map))

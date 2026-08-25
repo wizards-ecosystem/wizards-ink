@@ -802,3 +802,30 @@ fn main() uses io {
          -0 -0.0 0.0 -1.5\n"
     );
 }
+
+/// spec/03 guarantees a map remembers the order its entries were inserted in,
+/// and a map used as a *key* is still a map when it is read back.
+///
+/// Keys are sorted so that hashing agrees with equality — two maps holding the
+/// same entries are the same key however they were built — and rebuilding the
+/// value from that sorted form made the sort observable.
+#[test]
+fn a_map_used_as_a_key_keeps_its_order() {
+    let source = "\
+fn main() uses io {
+    var m: Map<Map<String, Int>, Int> = [:]
+    m[[\"b\": 1, \"a\": 2]] = 7
+    print(\"{m}\")
+    var n: Map<Map<String, Int>, Int> = [:]
+    n[[\"a\": 2, \"b\": 1]] = 9
+    print(\"{n}\")
+    print(\"{m[[\"a\": 2, \"b\": 1]] ?? 0} {m[[\"b\": 1, \"a\": 2]] ?? 0}\")
+}
+";
+    // The order each was written in survives, and both spellings still find
+    // the same entry.
+    assert_eq!(
+        agree("a map as a key", source),
+        "[[\"b\": 1, \"a\": 2]: 7]\n[[\"a\": 2, \"b\": 1]: 9]\n7 7\n"
+    );
+}
