@@ -206,7 +206,7 @@ fn main() uses io {
     // extended precision, no reassociation, no FMA contraction.
     assert_eq!(
         run(source),
-        "0.30000000000000004\nfalse\n0 1\n0.3333333333333333\nNaN inf -inf\n"
+        "0.30000000000000004\nfalse\n0.0 1.0\n0.3333333333333333\nNaN inf -inf\n"
     );
 }
 

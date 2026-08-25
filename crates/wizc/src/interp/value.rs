@@ -537,11 +537,21 @@ pub fn render_debug(value: &Value, world: &World) -> String {
     out
 }
 
+/// A `Float`, shown so that it cannot be mistaken for an `Int`.
+///
+/// `Int` and `Float` never mix implicitly ([spec/03](../../../../docs/spec/03-types.md)),
+/// so a language that prints `2.0` as `2` prints two different types the same
+/// way — and the reader of the output has no way to tell which they are looking
+/// at. A finite `Float` always carries a point or an exponent.
+///
+/// Rust's `Debug` for `f64` is that shape and its `Display` is not: it keeps
+/// the point on an integral value, and switches to an exponent rather than
+/// writing the three hundred digits `1e300` used to print.
 fn render_float(f: f64) -> String {
     if f.is_nan() {
         "NaN".to_string()
     } else {
-        format!("{f}")
+        format!("{f:?}")
     }
 }
 
@@ -778,9 +788,16 @@ mod tests {
 
     #[test]
     fn float_render() {
-        assert_eq!(render_float(99.0), "99");
+        // A `Float` never prints as an `Int` would. The two never mix
+        // implicitly, so a reader of the output has nothing else to go on.
+        assert_eq!(render_float(99.0), "99.0");
+        assert_eq!(render_float(-0.0), "-0.0");
         assert_eq!(render_float(2.5), "2.5");
         assert_eq!(render_float(f64::NAN), "NaN");
         assert_eq!(render_float(f64::INFINITY), "inf");
+        assert_eq!(render_float(f64::NEG_INFINITY), "-inf");
+        // And an exponent rather than three hundred digits.
+        assert_eq!(render_float(1e300), "1e300");
+        assert_eq!(render_float(5e-324), "5e-324");
     }
 }

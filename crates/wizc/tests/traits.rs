@@ -167,7 +167,7 @@ fn floats_sort_by_total_order() {
         run(
             "fn main() uses io {\n    var xs = [1.0, 0.0 / 0.0, -1.0, 0.0]\n    xs.sort()\n    print(\"{xs}\")\n}\n"
         ),
-        "[-1, 0, 1, NaN]\n"
+        "[-1.0, 0.0, 1.0, NaN]\n"
     );
 }
 

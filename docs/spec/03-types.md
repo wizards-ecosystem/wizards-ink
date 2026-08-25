@@ -18,6 +18,17 @@ There is no implicit numeric conversion: `Int` and `Float` never mix silently
 unsigned integer types (`Int32`, `UInt`, …) are deferred to the FFI milestone and do not
 exist in v0.1.
 
+Because they never mix, they never *print* alike either: a `Float` always shows a decimal
+point or an exponent, so `"{2.0}"` is `2.0` and never `2`. The non-finite values are
+`inf`, `-inf` and `NaN`, and a magnitude too large or small to write plainly takes an
+exponent (`1e300`) rather than three hundred digits. A format spec overrides all of this —
+`"{2.0:.0}"` is `2`, because that is what it asked for.
+
+```wzi
+print("{2.0} {-0.0} {1.0 / 3.0} {1e300}")    // 2.0 -0.0 0.3333333333333333 1e300
+print("{2.0:.0} {2.0:.2}")                   // 2 2.00
+```
+
 ## No null
 
 No reference is implicitly nullable. Absence is `Option<T>`, failure is `Result<T, E>` —

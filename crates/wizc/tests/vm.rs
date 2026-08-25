@@ -337,7 +337,7 @@ fn generics_and_traits_agree() {
     );
     assert_eq!(
         out,
-        "[Cell(row: 1, col: 9), Cell(row: 2, col: 1)]\n2\n[-2, 1.5, NaN]\n"
+        "[Cell(row: 1, col: 9), Cell(row: 2, col: 1)]\n2\n[-2.0, 1.5, NaN]\n"
     );
 }
 
@@ -365,7 +365,10 @@ fn patterns_agree() {
         "every pattern form",
         "struct User {\n    id: Int\n    name: String\n}\nenum Shape {\n    Circle(Float)\n    Rect(Float, Float)\n    Empty\n}\nfn describe(s: Shape) -> String {\n    match s {\n        Circle(r) => \"circle {r}\"\n        Shape.Rect(w, h) => \"{w}x{h}\"\n        Empty => \"nothing\"\n    }\n}\nfn band(n: Int) -> String {\n    match n {\n        0..=4 => \"low\"\n        5 | 6 | 7 => \"mid\"\n        x if x > 100 => \"huge\"\n        _ => \"high\"\n    }\n}\nfn main() uses io {\n    print(describe(Shape.Circle(2.0)))\n    print(describe(Shape.Rect(1.0, 2.0)))\n    print(describe(Shape.Empty))\n    print(\"{band(2)} {band(6)} {band(50)} {band(500)}\")\n    let u = User(id: 7, name: \"Ada\")\n    match u {\n        User(id, ..) => print(\"{id}\")\n    }\n    match (1, \"x\") {\n        (n, s) => print(\"{n}{s}\")\n    }\n}\n",
     );
-    assert_eq!(out, "circle 2\n1x2\nnothing\nlow mid high huge\n7\n1x\n");
+    assert_eq!(
+        out,
+        "circle 2.0\n1.0x2.0\nnothing\nlow mid high huge\n7\n1x\n"
+    );
 }
 
 #[test]
@@ -675,7 +678,7 @@ fn one_order_for_the_whole_language() {
         "a list of floats must order the way the floats do: {out}"
     );
     assert_eq!(
-        lines[2], "[-1, -0, 0, 1, NaN]",
+        lines[2], "[-1.0, -0.0, 0.0, 1.0, NaN]",
         "NaN last, -0 below +0: {out}"
     );
 }
@@ -796,10 +799,10 @@ fn main() uses io {
     let out = agree("float order", source);
     assert_eq!(
         out,
-        "true NaN 1\n\
-         true -0 0\n\
-         [-inf, -1, -0, 0, 1, inf, NaN]\n\
-         -0 -0.0 0.0 -1.5\n"
+        "true NaN 1.0\n\
+         true -0.0 0.0\n\
+         [-inf, -1.0, -0.0, 0.0, 1.0, inf, NaN]\n\
+         -0.0 -0.0 0.0 -1.5\n"
     );
 }
 

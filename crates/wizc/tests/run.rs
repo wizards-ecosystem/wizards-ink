@@ -292,7 +292,7 @@ fn project_modules_run_qualified() {
         vec!["main".to_string()],
     );
     result.expect("runs clean");
-    assert_eq!(out, "5 0\n");
+    assert_eq!(out, "5.0 0.0\n");
 }
 
 // ---- panics: traps are real and carry positions ----
