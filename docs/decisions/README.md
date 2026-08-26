@@ -48,6 +48,28 @@ ADR citing new evidence.
 | [0040](0040-fip-compatibility.md) | `fip` is backend-independent; compatibility covers every public clause |
 | [0041](0041-evidence-source.md) | Evidence is generated at volume; ADR-0016's two modes written down |
 | [0042](0042-theory-sequencing.md) | The calculus gates v0.3; no theorem gates a release; every guarantee names its evidence class |
+| [0043](0043-try-precedence.md) | `try` binds at the unary level; no distribution, no parse-level refusal |
+| [0044](0044-multi-line-strings.md) | Triple-quoted multi-line strings, interpolating, indent-stripped; no raw form |
+| [0045](0045-never-expressions.md) | `return`/`break`/`continue` are `Never`-typed expressions |
+| [0046](0046-binders-are-patterns.md) | Every binder is an irrefutable pattern; parameters included; no tuple field access |
+| [0047](0047-diagnostics-are-answerable.md) | No suppression, ever — a warning must be answerable in the language |
+| [0048](0048-sort-by-key.md) | `sort_by_key` plus a compiler-known `Desc`; sorting is stable |
+| [0049](0049-callable-fields.md) | A dot-call prefers a callable field; a collision is `ambiguous-call` |
+| [0050](0050-construction-and-patterns.md) | Bare variants and struct shorthand in both construction and patterns |
+| [0051](0051-ranges-are-values.md) | `Range` is a value — one type, Int-only, lazy |
+| [0052](0052-imports-name-their-binding.md) | Every import names its binding: `as` is mandatory; no glob |
+| [0053](0053-line-continuation.md) | Both dot directions continue a line; `?.` joins; fmt writes leading |
+| [0054](0054-boolean-operators.md) | `&&`, `\|\|` and `!` stay punctuation — the one stated exception |
+| [0055](0055-naming-is-checked.md) | Naming is a `wzi check` error; case is grammar; interop names are mapped |
+| [0056](0056-reserved-ledger.md) | The reserved ledger: `where`/`defer` shut, punctuation set closed |
+| [0057](0057-strings-count-characters.md) | `len` counts characters; `byte_count`; named slicing; no `Char` |
+| [0058](0058-float-is-total.md) | `Float` is total — no NaN, no Infinity; shortest round-trip `Show` |
+| [0059](0059-docs-are-prose.md) | Doc comments are prose; examples are tests |
+| [0060](0060-formatter-frozen.md) | The formatter is frozen: 90 columns, no options, ever |
+| [0061](0061-loops-and-matching-stand.md) | The loop set and the matching set stand; no `if let`, no fourth form |
+| [0062](0062-bootstrap-subset.md) | The bootstrap subset, and the three stdlib gaps v0.4 needs |
+| [0063](0063-migration-mechanics.md) | A breaking change ships a fix or an error; never a silent shift |
+| [0064](0064-tag-protocol-deferred.md) | ADR-0037 §3's tag protocol is struck, not replaced |
 
 ## Researched and not taken
 

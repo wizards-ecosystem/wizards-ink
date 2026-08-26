@@ -1,8 +1,26 @@
 # Phase 3.5 — Syntax and Style, Before the Freeze
 
-- Status: **temporary working agenda — not normative, not a chapter**
+- Status: **every entry is decided — awaiting chapter rewrites, then deletion**
 - Opened: 2026-08-24 · Evidence verified against `d66b995`, re-verified at `b2ecadd`
-- Deleted when: every entry below is an accepted ADR and the chapters here say so
+- Decided: 2026-08-25, in [ADR-0043](../decisions/0043-try-precedence.md) through
+  [ADR-0064](../decisions/0064-tag-protocol-deferred.md)
+- Deleted when: the chapters here say what those records decided
+
+> **This file is no longer a live agenda.** All thirty-one entries below were decided in one
+> session on 2026-08-25 and are recorded in `docs/decisions/`. Where an entry's text below
+> disagrees with a record, **the record governs** — the text is preserved as the statement
+> of the problem each record answers, not as an open question. The affected chapters in this
+> folder still describe the pre-decision language; rewriting them and deleting this file are
+> the remaining work.
+>
+> An audit pass over the decided set found eleven interactions no single entry had
+> considered — an interop escape that [ADR-0055](../decisions/0055-naming-is-checked.md)
+> needed, a scope leak between
+> [ADR-0050](../decisions/0050-construction-and-patterns.md) and
+> [ADR-0052](../decisions/0052-imports-name-their-binding.md), and a byte-versus-character
+> disagreement in `s[a..b]` that
+> [ADR-0057](../decisions/0057-strings-count-characters.md) had left open. Each is resolved
+> in the record that owns it.
 
 Every evidence-bearing entry was reproduced again before the phase opened, sixty-five
 commits after the first pass. Five had moved — **N2**, **N5** and half of **E5** were
