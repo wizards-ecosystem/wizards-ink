@@ -25,39 +25,28 @@ fn load_config(path: String) -> Result<Config, ConfigError> {
 }
 ```
 
-- One `try` covers its **entire operand expression** (Swift scoping), and what it
-  unwraps is that whole operand — which must therefore be a `Result` itself. This is
-  what makes a chain read well: `try conn.open().read().parse()` marks the chain once,
-  so "try try try" within one line never occurs.
+- `try` is a **prefix operator at the unary level**
+  ([ADR-0043](../decisions/0043-try-precedence.md)): it binds tighter than every binary
+  operator and looser than every postfix one (`.`, `?.`, `()`, `[]`). Its operand is the
+  expression immediately to its right, and that operand must be a `Result`.
 
-  It also means a `try` takes more than it looks like it takes. The operand runs to the
-  end of the expression, past operators that bind more tightly than the one the `try` is
-  an operand of:
-
-  ```wzi
-  try parse(a) + parse(b)      // is try (parse(a) + parse(b))
-  x + try parse(b) + c         // is x + try (parse(b) + c)
-  ```
-
-  No operator in Wizzy produces a `Result` — `+` is numeric, comparisons are `Bool` —
-  so an operator handed one is always this rule, and the compiler says so:
-  `error[try-scope]`. The parentheses say which part was meant:
+  A chain is postfix, so one `try` still covers a whole chain, which is what makes it
+  read well:
 
   ```wzi
-  let n = (try parse(read_line())) + (try parse(peek()))
-  let m = add(try parse(read_line()), try parse(peek()))
+  try conn.open().read().parse()      // one mark for the chain
   ```
 
-  A `try` with nothing after it needs no parentheses, so an argument and a whole
-  right-hand side are ordinary. **The rule worth remembering is that a `try` which is
-  not the leftmost thing in its expression is parenthesised.**
+  And an operator never swallows the mark, so two fallible operations on one line say so:
 
-  > **Open.** Whether one `try` should instead *distribute* over every fallible
-  > subexpression — making `try parse(a) + parse(b)` legal — is undecided. It turns
-  > `try` from an operator into a scope, and a scope has to say what happens to a
-  > `Result` that was *meant* as a value inside it. Found by the generated corpus
-  > ([ADR-0041](../decisions/0041-evidence-source.md)); recorded here rather than decided
-  > in passing.
+  ```wzi
+  let n = try parse(read_line()) + try parse(peek())
+  let m = x + try parse(peek()) + c
+  ```
+
+  Parentheses are legal everywhere and required nowhere. `try` appearing more than once
+  on a line means the line has more than one failure point, which is the information the
+  prefix form exists to show.
 - The operand must begin on the **same line** as `try` (restricted production — a bare
   `try` at end of line is a parse error, closing the JS-`return` newline hazard).
 - `try expr` where `expr: Result<T, E>` has type `T`.

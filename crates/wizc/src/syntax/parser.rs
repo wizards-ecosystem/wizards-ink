@@ -1436,7 +1436,11 @@ impl<'s> Parser<'s> {
         if self.at(T::Newline) || self.at_eof() {
             self.err_here("try-newline", "`try` needs its operand on the same line");
         } else {
-            self.expr(0);
+            // Unary level ([ADR-0043](../../../../docs/decisions/0043-try-precedence.md)):
+            // tighter than every binary operator, looser than every postfix
+            // one, so a chain is still marked once and `a + try f()` reads as
+            // written.
+            self.expr(PREFIX_BP);
         }
         self.close(m, TryExpr)
     }

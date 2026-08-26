@@ -415,31 +415,6 @@ there.
 See docs/spec/11-concurrency.md.",
     ),
     (
-        "try-scope",
-        "\
-`try` takes everything to its right.
-
-That is what makes a chain read well — `try conn.open().read().parse()` marks the
-whole chain once — and it is why a `try` in the middle of an expression takes
-more than it looks like it takes:
-
-    try parse(a) + parse(b)      // try (parse(a) + parse(b)), so `+` gets Results
-    x + try parse(b) + c         // x + try (parse(b) + c), for the same reason
-
-No operator in Wizzy produces a Result, so an operator handed one is always this
-rule rather than a conversion you forgot. Write the parentheses that say which
-part you meant:
-
-    (try parse(a)) + (try parse(b))
-    x + (try parse(b)) + c
-
-A `try` needs no parentheses when nothing follows it — `f(try a, try b)` and
-`let n = try parse(line)` are ordinary. The rule to remember is that a `try`
-which is not the leftmost thing in its expression is parenthesised.
-
-See docs/spec/07-errors.md.",
-    ),
-    (
         "no-string-plus",
         "\
 `+` does not join strings.

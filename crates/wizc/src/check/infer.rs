@@ -245,9 +245,6 @@ struct Checker<'a> {
     /// Resource-nesting shapes already reported in this body.
     nested_resources: HashSet<String>,
     const_mode: bool,
-    /// The span of the expression currently being inferred as a `try`'s
-    /// operand, so a diagnostic can tell "this is what the `try` took".
-    try_operand: Option<Span>,
     allow_fn_param: bool,
     /// How many `scope` blocks enclose what is being checked — a `spawn`
     /// outside one would outlive everything.
@@ -290,7 +287,6 @@ impl<'a> Checker<'a> {
             nested_resources: HashSet::new(),
             scope_depth: 0,
             const_mode: false,
-            try_operand: None,
             allow_fn_param: false,
         }
     }
@@ -1024,13 +1020,7 @@ impl<'a> Checker<'a> {
             }
             ExprKind::Try(operand) => {
                 let operand_span = self.ast.expr(operand).span;
-                // `try` takes everything to its right, so the operand of a
-                // `try` is exactly the place where that scope surprises
-                // someone. Held as a span rather than a flag: an inner
-                // expression is the operand only if it *is* the operand.
-                let outer_try = self.try_operand.replace(operand_span);
                 let operand_ty = self.infer_expr(operand, None);
-                self.try_operand = outer_try;
                 let ok = self.u.fresh();
                 let err = self.u.fresh();
                 let result_ty = self.world.result_of(ok.clone(), err.clone());
@@ -2791,22 +2781,6 @@ impl<'a> Checker<'a> {
         match op {
             Add | Sub | Mul | Div | Rem => {
                 let lhs_ty = self.infer_expr(lhs, None);
-                // Asked before the right side is checked against the left:
-                // once a `Result` is the expected type, `c` in `try f() + c`
-                // draws a mismatch of its own, and that one is about the scope
-                // rule rather than about `c`.
-                if self.try_operand == Some(span)
-                    && matches!(self.u.shallow(&lhs_ty), Ty::Enum(id, _) if id == self.world.result)
-                {
-                    self.error(
-                        "try-scope",
-                        span,
-                        "`try` covers everything to its right, so this whole expression is its \
-                         operand — and an operator is given a Result",
-                    );
-                    self.infer_expr(rhs, None);
-                    return Ty::Error;
-                }
                 self.infer_expr(rhs, Some(&lhs_ty));
                 match self.u.shallow(&lhs_ty) {
                     Ty::Int => Ty::Int,

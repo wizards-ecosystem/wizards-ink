@@ -495,24 +495,33 @@ fn try_operand_must_be_result() {
     );
 }
 
-/// `try` takes everything to its right, which is what makes a chain read well
-/// and what surprises everyone in the middle of an expression. No operator in
-/// Wizzy produces a Result, so one handed a Result is always this rule — and
-/// saying "arithmetic works on Int or Float" sent the reader looking for a
-/// numeric conversion they never needed.
+/// `try` binds at the unary level ([ADR-0043]), so its operand is the
+/// expression immediately to its right and never reaches past an operator.
+/// Each of these used to be one `try` swallowing the whole line.
+///
+/// [ADR-0043]: ../../../docs/decisions/0043-try-precedence.md
 #[test]
-fn a_try_that_swallowed_an_operator_says_so() {
+fn try_takes_one_operand_not_the_line() {
     const PARSE: &str = "fn parse(s: String) -> Result<Int, ParseError> {\n    s.parse_int()\n}\n";
     for body in [
-        "    Ok(try parse(a) + parse(b))\n",
+        "    Ok(try parse(a) + try parse(b))\n",
         "    Ok(1 + try parse(a) + 2)\n",
         "    Ok(try parse(a) * 2)\n",
+        "    Ok(try parse(a) + 1)\n",
     ] {
         let source =
             format!("{PARSE}fn f(a: String, b: String) -> Result<Int, ParseError> {{\n{body}}}\n");
-        let codes = check_codes(&source);
-        assert_eq!(codes, vec!["try-scope"], "{source}");
+        assert_clean(&source);
     }
+}
+
+/// A chain is postfix, so it still binds tighter than `try` and is marked
+/// once — the property the prefix form was chosen for.
+#[test]
+fn try_still_covers_a_whole_chain() {
+    assert_clean(
+        "fn parse(s: String) -> Result<Int, ParseError> {\n    s.parse_int()\n}\nfn f(s: String) -> Result<Int, ParseError> {\n    Ok(try s.trim().parse_int())\n}\n",
+    );
 }
 
 /// And the forms that do work are untouched — a `try` with nothing after it
