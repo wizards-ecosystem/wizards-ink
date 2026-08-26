@@ -767,33 +767,35 @@ fn enum_needs_variant_construction() {
 }
 
 #[test]
-fn a_statement_where_an_expression_goes_says_which_and_offers_the_block() {
+fn a_jump_is_an_expression_and_needs_no_block() {
     // `Some(n) => return Ok(n)` is what the project's own sketches write, and
-    // `return` is a statement, so the arm needs a block. "expected an
-    // expression" is not an answer; naming the keyword and offering the
-    // braces is.
+    // it is now what the language accepts: a jump has type `Never`
+    // ([ADR-0045]), so it fits wherever a value is wanted.
+    //
+    // [ADR-0045]: ../../../docs/decisions/0045-never-expressions.md
     for word in ["return Ok(n)", "break", "continue"] {
         let source = format!(
             "fn take(o: Option<Int>) -> Result<Int, String> {{\n    for i in 0..1 {{\n        match o {{\n            Some(n) => {word}\n            None => {{ }}\n        }}\n    }}\n    Err(\"none\")\n}}\n"
         );
         let parsed = parser::parse(&source, &lexer::lex(&source));
-        let first = parsed
-            .diagnostics
-            .first()
-            .unwrap_or_else(|| panic!("{word}: parsed clean"));
-        assert_eq!(first.code, "not-an-expression", "{word}");
         assert!(
-            first
-                .message
-                .contains(word.split(' ').next().unwrap_or(word))
-        );
-        let fixit = first.fixits.first().expect("a way out");
-        assert_eq!(fixit.edits.len(), 2, "{word}: braces come in pairs");
-        assert_eq!(
-            fixit.applicability,
-            wizc::diagnostics::Applicability::MachineApplicable
+            parsed.diagnostics.is_empty(),
+            "{word}: {:?}",
+            parsed.diagnostics
         );
     }
+}
+
+/// A jump reaches the positions the old rule made unwritable, and each one
+/// takes the type the position wants.
+#[test]
+fn a_jump_fits_where_a_value_is_wanted() {
+    assert_clean(
+        "fn f(o: Option<Int>) -> Result<Int, String> {\n    let n = o ?? return Err(\"none\")\n    Ok(n)\n}\n",
+    );
+    assert_clean(
+        "fn f(xs: List<Int>) -> Int {\n    var total = 0\n    for x in xs {\n        let step = if x > 0 { x } else { continue }\n        total += step\n    }\n    total\n}\n",
+    );
 }
 
 // ---- signed literals in patterns ----

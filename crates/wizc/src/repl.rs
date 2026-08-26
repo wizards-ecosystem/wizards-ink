@@ -636,7 +636,6 @@ fn returns_from_main(module: &crate::ast::Module) -> bool {
     fn in_stmt(module: &crate::ast::Module, stmt: &crate::ast::Stmt) -> bool {
         use crate::ast::StmtKind as S;
         match &stmt.kind {
-            S::Return(_) => true,
             S::Expr(expr) | S::Assign { value: expr, .. } | S::Let { value: expr, .. } => {
                 in_expr(module, *expr)
             }
@@ -653,6 +652,7 @@ fn returns_from_main(module: &crate::ast::Module) -> bool {
     fn in_expr(module: &crate::ast::Module, expr: crate::ast::ExprId) -> bool {
         use crate::ast::ExprKind as E;
         match &module.expr(expr).kind {
+            E::Return(_) => true,
             E::Block(block) => in_block(module, block),
             E::If {
                 then_branch,

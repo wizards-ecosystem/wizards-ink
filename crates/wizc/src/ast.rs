@@ -199,6 +199,12 @@ pub enum ExprKind {
     /// `???` — a typed hole: the compiler knows what belongs here, and says
     /// so ([docs/design/compiler-architecture.md]).
     Hole,
+    /// `return`, `break` and `continue` are expressions of type `Never`
+    /// ([ADR-0045](../../../docs/decisions/0045-never-expressions.md)). They
+    /// produce no value, so they unify with whatever the position wants.
+    Break,
+    Continue,
+    Return(Option<ExprId>),
     Int(i64),
     Float(f64),
     Bool(bool),
@@ -375,9 +381,6 @@ pub enum StmtKind {
     },
     Expr(ExprId),
     For(ForLoop),
-    Break,
-    Continue,
-    Return(Option<ExprId>),
     Assert {
         cond: ExprId,
         message: Option<ExprId>,

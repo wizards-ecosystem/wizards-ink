@@ -889,6 +889,34 @@ impl<'a> Checker<'a> {
         }
         match kind {
             ExprKind::Missing => Ty::Error,
+            // A jump produces no value, so it is `Never` and fits wherever a
+            // value is wanted
+            // ([ADR-0045](../../../../docs/decisions/0045-never-expressions.md)).
+            ExprKind::Break | ExprKind::Continue => {
+                if self.body().loop_depth == 0 {
+                    let what = if matches!(kind, ExprKind::Break) {
+                        "break"
+                    } else {
+                        "continue"
+                    };
+                    self.error(
+                        "outside-loop",
+                        span,
+                        format!("`{what}` only makes sense inside a loop"),
+                    );
+                }
+                Ty::Never
+            }
+            ExprKind::Return(value) => {
+                let ret = self.bodies.last().expect("body").ret.clone();
+                match value {
+                    Some(value) => {
+                        self.infer_expr(value, Some(&ret));
+                    }
+                    None => self.unify_at(&Ty::unit(), &ret, span, "a bare `return`"),
+                }
+                Ty::Never
+            }
             ExprKind::Hole => {
                 // A hole is whatever belongs here: it takes the expected type
                 // rather than producing one, so one hole never cascades.
@@ -3490,33 +3518,6 @@ impl<'a> Checker<'a> {
                 self.check_for(for_loop);
                 false
             }
-            ast::StmtKind::Break | ast::StmtKind::Continue => {
-                if self.body().loop_depth == 0 {
-                    let what = if matches!(stmt.kind, ast::StmtKind::Break) {
-                        "break"
-                    } else {
-                        "continue"
-                    };
-                    self.error(
-                        "outside-loop",
-                        stmt.span,
-                        format!("`{what}` only makes sense inside a loop"),
-                    );
-                }
-                true
-            }
-            ast::StmtKind::Return(value) => {
-                let ret = self.bodies.last().expect("body").ret.clone();
-                match value {
-                    Some(v) => {
-                        self.infer_expr(*v, Some(&ret));
-                    }
-                    None => {
-                        self.unify_at(&Ty::unit(), &ret, stmt.span, "a bare `return`");
-                    }
-                }
-                true
-            }
             ast::StmtKind::Assert { cond, message } => {
                 let cond_span = self.ast.expr(*cond).span;
                 let c = self.infer_expr(*cond, None);
@@ -4511,8 +4512,12 @@ fn collect_accesses(ast: &ast::Module, expr: ExprId, f: &mut impl FnMut(&str, &[
             }
         }
         ExprKind::Spawn(inner) | ExprKind::Scope(inner) => collect_accesses(ast, *inner, f),
+        ExprKind::Return(Some(value)) => collect_accesses(ast, *value, f),
         ExprKind::Missing
         | ExprKind::Hole
+        | ExprKind::Break
+        | ExprKind::Continue
+        | ExprKind::Return(None)
         | ExprKind::Int(_)
         | ExprKind::Float(_)
         | ExprKind::Bool(_) => {}
@@ -4522,7 +4527,7 @@ fn collect_accesses(ast: &ast::Module, expr: ExprId, f: &mut impl FnMut(&str, &[
 fn collect_in_stmt(ast: &ast::Module, stmt: &ast::Stmt, f: &mut impl FnMut(&str, &[Seg])) {
     use ast::StmtKind as S;
     match &stmt.kind {
-        S::Expr(expr) | S::Return(Some(expr)) => collect_accesses(ast, *expr, f),
+        S::Expr(expr) => collect_accesses(ast, *expr, f),
         S::Assert { cond, message } => {
             collect_accesses(ast, *cond, f);
             // The message is built when the assert fails, which is while the
@@ -4550,7 +4555,6 @@ fn collect_in_stmt(ast: &ast::Module, stmt: &ast::Stmt, f: &mut impl FnMut(&str,
                 F::Infinite { body } => collect_accesses(ast, *body, f),
             }
         }
-        S::Break | S::Continue | S::Return(None) => {}
     }
 }
 

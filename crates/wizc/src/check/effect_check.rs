@@ -688,6 +688,13 @@ impl<'a> Walker<'a> {
             }
             // A hole does nothing yet, so it claims nothing yet.
             ExprKind::Hole => {}
+            ExprKind::Break | ExprKind::Continue => self.abandon(self.ast().expr(expr).span),
+            ExprKind::Return(value) => {
+                if let Some(value) = value {
+                    self.expr(*value, Position::Value);
+                }
+                self.abandon(self.ast().expr(expr).span);
+            }
             ExprKind::Try(inner) => {
                 self.expr(*inner, Position::Value);
                 // A failing `try` closes whatever it leaves behind, and a
@@ -804,13 +811,6 @@ impl<'a> Walker<'a> {
                 }
                 ast::ForLoop::Infinite { body } => self.expr(*body, Position::Value),
             },
-            StmtKind::Break | StmtKind::Continue => self.abandon(stmt.span),
-            StmtKind::Return(value) => {
-                if let Some(value) = value {
-                    self.expr(*value, Position::Value);
-                }
-                self.abandon(stmt.span);
-            }
             StmtKind::Assert { cond, message } => {
                 self.expr(*cond, Position::Value);
                 if let Some(message) = message {

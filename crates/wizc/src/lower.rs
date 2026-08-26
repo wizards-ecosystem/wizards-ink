@@ -550,14 +550,11 @@ impl<'s> Lowerer<'s> {
                     Some(StmtKind::Expr(expr))
                 }
                 N::ForStmt => self.for_stmt(child),
-                N::BreakStmt => Some(StmtKind::Break),
-                N::ContinueStmt => Some(StmtKind::Continue),
-                N::ReturnStmt => {
-                    let value = self
-                        .expr_children(child)
-                        .first()
-                        .map(|&e| self.lower_expr(e));
-                    Some(StmtKind::Return(value))
+                // A jump in statement position is an expression statement,
+                // because a jump is an expression
+                // ([ADR-0045](../../../docs/decisions/0045-never-expressions.md)).
+                N::BreakStmt | N::ContinueStmt | N::ReturnStmt => {
+                    Some(StmtKind::Expr(self.lower_expr(child)))
                 }
                 N::AssertStmt => {
                     let exprs = self.expr_children(child);
@@ -926,6 +923,13 @@ impl<'s> Lowerer<'s> {
                 let inner = self.lower_expr_opt(self.expr_children(node).first().copied(), span);
                 ExprKind::Try(inner)
             }
+            N::BreakStmt => ExprKind::Break,
+            N::ContinueStmt => ExprKind::Continue,
+            N::ReturnStmt => ExprKind::Return(
+                self.expr_children(node)
+                    .first()
+                    .map(|&value| self.lower_expr(value)),
+            ),
             N::Block => ExprKind::Block(self.lower_block(node)),
             _ => ExprKind::Missing,
         };

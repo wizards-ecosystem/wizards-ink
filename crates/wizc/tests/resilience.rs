@@ -649,10 +649,10 @@ fn a_name_nested_in_a_refused_wildcard_binds_too() {
 fn a_body_that_did_not_parse_reports_no_unused_bindings() {
     let found = codes(
         "fn f(r: Result<Int, String>) -> Result<Int, String> {\n    match r {\n\
-         \x20       Ok(n) => Ok(n)\n        Err(e) => return Err(e)\n    }\n}\n",
+         \x20       Ok(n) => Ok(n @)\n        Err(e) => Err(e)\n    }\n}\n",
     );
     assert!(!found.contains(&"unused-binding"), "{found:?}");
-    assert!(found.contains(&"not-an-expression"), "{found:?}");
+    assert!(!found.is_empty(), "the body has to have failed to parse");
 }
 
 /// And a name bound with nothing known about it was put in scope by the

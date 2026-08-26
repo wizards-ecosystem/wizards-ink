@@ -116,7 +116,24 @@ a non-match to go. `for (a, b) in pairs` and `for x in xs` are the same rule.
 - `break` exits the nearest enclosing loop.
 - `continue` skips to the next pass (in a condition loop, the condition is re-checked;
   in iteration, the next element is bound).
-- Both are plain statements — no values, **no labels**. Exiting an *outer* loop from a
+- `break`, `continue` and `return` are **expressions of type `Never`**
+  ([ADR-0045](../decisions/0045-never-expressions.md)). They produce no value, so they
+  unify with whatever type the position wants — which is why a match arm needs no block
+  around one, and why a guard can sit in a binding:
+
+  ```wzi
+  let cfg = maybe_config ?? return Err(NoConfig)
+  let step = if x > 0 { x } else { continue }
+
+  match found {
+      Some(n) => return Ok(n)
+      None => Err("nothing")
+  }
+  ```
+
+  A `Never` expression in statement position is not a discarded value, so
+  `unused-result` does not apply to one.
+- They carry no value of their own and take **no labels**. Exiting an *outer* loop from a
   nested one means extracting a function and using `return`, which is nearly always the
   more readable program anyway:
 

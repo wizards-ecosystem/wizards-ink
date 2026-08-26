@@ -737,6 +737,20 @@ impl<'a> Walk<'a> {
                 self.closing = closing;
                 Flow::Normal
             }
+            ExprKind::Break | ExprKind::Continue => {
+                // A jump out of a loop leaves the loop, not the function: what
+                // is live above it is still live afterwards.
+                let floor = self.loop_floors.last().copied().unwrap_or(0);
+                self.record_drops(span, floor);
+                Flow::Diverged
+            }
+            ExprKind::Return(value) => {
+                if let Some(value) = value {
+                    self.expr(value);
+                }
+                self.record_drops(span, 0);
+                Flow::Diverged
+            }
             ExprKind::Try(inner) => {
                 self.expr(inner);
                 // `try` leaves the function on its `Err`, so it owes the same
@@ -839,20 +853,6 @@ impl<'a> Walk<'a> {
             StmtKind::For(loop_) => {
                 self.for_loop(loop_);
                 Flow::Normal
-            }
-            StmtKind::Break | StmtKind::Continue => {
-                // A jump out of a loop leaves the loop, not the function: what
-                // is live above it is still live afterwards.
-                let floor = self.loop_floors.last().copied().unwrap_or(0);
-                self.record_drops(stmt.span, floor);
-                Flow::Diverged
-            }
-            StmtKind::Return(value) => {
-                if let Some(value) = value {
-                    self.expr(*value);
-                }
-                self.record_drops(stmt.span, 0);
-                Flow::Diverged
             }
             StmtKind::Assert { cond, message } => {
                 self.expr(*cond);

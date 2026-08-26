@@ -589,6 +589,31 @@ impl<'a> Compiler<'a> {
                 self.frame().scopes -= 1;
                 self.emit(Op::ScopeExit, span);
             }
+            ExprKind::Break | ExprKind::Continue => {
+                self.abandon(span);
+                let depth = self.frame().loops.last().expect("a loop").scopes;
+                self.exit_scopes(depth, span);
+                let at = self.emit(Op::Jump(0), span);
+                let loop_ = self.frame().loops.last_mut().expect("a loop");
+                if matches!(kind, ExprKind::Break) {
+                    loop_.breaks.push(at);
+                } else {
+                    loop_.continues.push(at);
+                }
+            }
+            ExprKind::Return(value) => {
+                let reg = match value {
+                    Some(value) => self.expr_temp(value),
+                    Option::None => {
+                        let reg = self.temp();
+                        self.emit(Op::Unit(reg), span);
+                        reg
+                    }
+                };
+                self.abandon(span);
+                self.exit_scopes(0, span);
+                self.emit(Op::Return(reg), span);
+            }
             ExprKind::Try(inner) => {
                 let mark = self.mark();
                 let value = self.expr_temp(inner);
@@ -1224,43 +1249,6 @@ impl<'a> Compiler<'a> {
                 self.expr(*expr, reg);
             }
             ast::StmtKind::For(for_loop) => self.for_loop(for_loop, span),
-            ast::StmtKind::Break => {
-                self.abandon(span);
-                let depth = self.frame().loops.last().expect("a loop").scopes;
-                self.exit_scopes(depth, span);
-                let at = self.emit(Op::Jump(0), span);
-                self.frame()
-                    .loops
-                    .last_mut()
-                    .expect("a loop")
-                    .breaks
-                    .push(at);
-            }
-            ast::StmtKind::Continue => {
-                self.abandon(span);
-                let depth = self.frame().loops.last().expect("a loop").scopes;
-                self.exit_scopes(depth, span);
-                let at = self.emit(Op::Jump(0), span);
-                self.frame()
-                    .loops
-                    .last_mut()
-                    .expect("a loop")
-                    .continues
-                    .push(at);
-            }
-            ast::StmtKind::Return(value) => {
-                let reg = match value {
-                    Some(value) => self.expr_temp(*value),
-                    Option::None => {
-                        let reg = self.temp();
-                        self.emit(Op::Unit(reg), span);
-                        reg
-                    }
-                };
-                self.abandon(span);
-                self.exit_scopes(0, span);
-                self.emit(Op::Return(reg), span);
-            }
             ast::StmtKind::Assert { cond, message } => {
                 // A comparison with no message of its own keeps its two sides,
                 // so a failure can say what they were — the reference

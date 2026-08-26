@@ -380,6 +380,22 @@ impl<'a> Interp<'a> {
             ast::ExprKind::Spawn(_) | ast::ExprKind::Scope(_) => {
                 Err(self.panic_at(module, span, crate::interp::VM_ONLY))
             }
+            ast::ExprKind::Break => {
+                self.abandon(frame, span)?;
+                Err(Box::new(Signal::Break))
+            }
+            ast::ExprKind::Continue => {
+                self.abandon(frame, span)?;
+                Err(Box::new(Signal::Continue))
+            }
+            ast::ExprKind::Return(value) => {
+                let value = match value {
+                    Some(value) => self.eval_expr(frame, value)?,
+                    None => Value::unit(),
+                };
+                self.abandon(frame, span)?;
+                Err(Box::new(Signal::Return(value)))
+            }
             ast::ExprKind::Try(operand) => {
                 let value = self.eval_expr(frame, operand)?;
                 match value {
@@ -1159,22 +1175,6 @@ impl<'a> Interp<'a> {
                 Ok(())
             }
             ast::StmtKind::For(for_loop) => self.exec_for(frame, for_loop),
-            ast::StmtKind::Break => {
-                self.abandon(frame, stmt.span)?;
-                Err(Box::new(Signal::Break))
-            }
-            ast::StmtKind::Continue => {
-                self.abandon(frame, stmt.span)?;
-                Err(Box::new(Signal::Continue))
-            }
-            ast::StmtKind::Return(value) => {
-                let v = match value {
-                    Some(e) => self.eval_expr(frame, *e)?,
-                    None => Value::unit(),
-                };
-                self.abandon(frame, stmt.span)?;
-                Err(Box::new(Signal::Return(v)))
-            }
             ast::StmtKind::Assert { cond, message } => {
                 // A comparison with no message of its own keeps its two sides,
                 // so a failure can say what they were. "assertion failed" is

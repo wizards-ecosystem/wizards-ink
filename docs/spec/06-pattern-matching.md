@@ -9,10 +9,20 @@ match response {
 }
 ```
 
-Arms are `pattern => expression` (or `pattern => { block }`, which is what a `return`,
-a `break` or a `continue` needs, since those are statements), separated by newlines or
-commas. `match` is an expression; all arm results must share one type (or all be
-statements used for effect).
+Arms are `pattern => expression`, or `pattern => { block }` where an arm needs several
+steps, separated by newlines or commas. `match` is an expression; all arm results must
+share one type (or all be used for effect).
+
+A `return`, `break` or `continue` is an expression of type `Never`
+([ADR-0045](../decisions/0045-never-expressions.md)), so an arm holding one needs no
+block and unifies with whatever the other arms produce:
+
+```wzi
+match found {
+    Some(n) => return Ok(n)
+    None => Err("nothing")
+}
+```
 
 ## Patterns
 

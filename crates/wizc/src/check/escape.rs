@@ -121,12 +121,6 @@ impl Walk<'_> {
                     }
                     ast::ForLoop::Infinite { body } => self.expr(*body),
                 },
-                StmtKind::Break | StmtKind::Continue => {}
-                StmtKind::Return(value) => {
-                    if let Some(value) = value {
-                        self.expr(*value);
-                    }
-                }
                 StmtKind::Assert { cond, message } => {
                     self.expr(*cond);
                     if let Some(message) = message {
@@ -169,9 +163,16 @@ impl Walk<'_> {
             }
             ExprKind::Missing
             | ExprKind::Hole
+            | ExprKind::Break
+            | ExprKind::Continue
             | ExprKind::Int(_)
             | ExprKind::Float(_)
             | ExprKind::Bool(_) => {}
+            ExprKind::Return(value) => {
+                if let Some(value) = value {
+                    self.expr(value);
+                }
+            }
             ExprKind::Str(parts) => {
                 for part in &parts {
                     if let ast::StrPart::Hole { expr, .. } = part {

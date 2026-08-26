@@ -29,13 +29,6 @@ pub fn parse(source: &str, lexed: &Lexed) -> Parsed {
         nl_significant: true,
         depth: 0,
         reported_too_deep: false,
-        newlines: lexed
-            .tokens
-            .iter()
-            .enumerate()
-            .filter(|(_, token)| token.kind == TokenKind::Newline)
-            .map(|(index, _)| index as u32)
-            .collect(),
     };
     parser.module();
     let tree = build_tree(lexed, &parser.events);
@@ -72,8 +65,6 @@ struct Parser<'s> {
     depth: u32,
     /// Whether this statement has already been refused for nesting too deep.
     reported_too_deep: bool,
-    /// Where every newline token is, so [Parser::line_end] can search.
-    newlines: Vec<u32>,
 }
 
 /// How deep a program may nest.
@@ -246,52 +237,22 @@ impl<'s> Parser<'s> {
         self.close(m, ErrorTree)
     }
 
-    /// `return`, `break` and `continue` are statements, and a match arm takes
-    /// an expression — so the arm needs a block around it. That is a whole
-    /// answer, where "expected an expression" is not one.
-    fn jump_in_expression(&mut self) -> MarkClosed {
-        let word = self.cur_text().to_string();
-        let span = self.cur_span();
-        let end = self.line_end();
-        self.diagnostics.push(
-            Diagnostic::error(
-                "not-an-expression",
-                span,
-                format!("`{word}` is a statement, and this is where an expression goes"),
-            )
-            .with_fixit(
-                "put it in a block",
-                vec![
-                    TextEdit {
-                        span: Span::new(span.start, span.start),
-                        replacement: "{ ".into(),
-                    },
-                    TextEdit {
-                        span: Span::new(end, end),
-                        replacement: " }".into(),
-                    },
-                ],
-                Applicability::MachineApplicable,
-            ),
-        );
+    /// `return`, `break` and `continue`, which are expressions of type `Never`
+    /// ([ADR-0045](../../../../docs/decisions/0045-never-expressions.md)) and
+    /// so parse the same way in statement and in expression position.
+    fn jump(&mut self) -> MarkClosed {
         let m = self.open();
-        while !self.at_eof() && !is_closer(self.nth(0)) {
-            self.advance();
+        let kind = match self.nth(0) {
+            T::Break => BreakStmt,
+            T::Continue => ContinueStmt,
+            _ => ReturnStmt,
+        };
+        let is_return = kind == ReturnStmt;
+        self.advance();
+        if is_return && !self.at(T::Newline) && !self.at(T::RBrace) && !self.at_eof() {
+            self.expr(0);
         }
-        self.close(m, ErrorTree)
-    }
-
-    /// Where the line the parser is on ends, in bytes. Newlines are not
-    /// significant tokens, so this reads the raw stream — but through an index
-    /// rather than a scan. It is asked once per `return` in expression
-    /// position, and the scan was the length of the line, so a line full of
-    /// them cost their number squared: 8,000 took eleven seconds.
-    fn line_end(&self) -> u32 {
-        let from = self.sig.get(self.pos).copied().unwrap_or(0) as u32;
-        let at = self.newlines.partition_point(|index| *index < from);
-        self.newlines.get(at).map_or(self.cur_span().end, |index| {
-            self.lexed.tokens[*index as usize].span.start
-        })
+        self.close(m, kind)
     }
 
     /// What a reserved word is reserved *for*, when that is decided.
@@ -847,23 +808,8 @@ impl<'s> Parser<'s> {
         match self.nth(0) {
             T::Let | T::Var => self.let_stmt(),
             T::For => self.for_stmt(),
-            T::Break => {
-                let m = self.open();
-                self.advance();
-                self.close(m, BreakStmt);
-            }
-            T::Continue => {
-                let m = self.open();
-                self.advance();
-                self.close(m, ContinueStmt);
-            }
-            T::Return => {
-                let m = self.open();
-                self.advance();
-                if !self.at(T::Newline) && !self.at(T::RBrace) && !self.at_eof() {
-                    self.expr(0);
-                }
-                self.close(m, ReturnStmt);
+            T::Break | T::Continue | T::Return => {
+                self.jump();
             }
             T::Assert => {
                 let m = self.open();
@@ -1146,7 +1092,7 @@ impl<'s> Parser<'s> {
                 self.advance();
                 self.close(m, if is_loop { ErrorTree } else { NameExpr })
             }
-            T::Return | T::Break | T::Continue => self.jump_in_expression(),
+            T::Return | T::Break | T::Continue => self.jump(),
             _ => self.advance_with_error("expected-expression", "expected an expression"),
         }
     }
