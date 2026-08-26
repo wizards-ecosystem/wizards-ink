@@ -182,6 +182,8 @@ at `wzi mcp`. Both speak their protocol over stdio and need no configuration.
 | Where | What |
 | --- | --- |
 | [docs/vision.md](docs/vision.md) | Thesis, goals, evaluation criteria, research inspirations |
+| [CONSIDERATIONS.md](CONSIDERATIONS.md) | Open items, conflicts and the work queue between the syntax records and the freeze — temporary |
+| [docs/os-userland.md](docs/os-userland.md) | Considerations for Wizzy as an operating system's userland — decides nothing, names the forks |
 | [docs/spec/](docs/spec/) | The language specification (13 chapters) |
 | [docs/decisions/](docs/decisions/) | Decision records (ADRs) — every design fork, with rationale |
 | [docs/design/](docs/design/) | Decided architecture beyond v0.1: memory, effects, authority, concurrency, tooling |
