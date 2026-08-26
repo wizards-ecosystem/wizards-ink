@@ -1,0 +1,10 @@
+fn main() uses io {
+    var total = 0
+    for _ in 0..1000000000 {
+        total += 1
+        if total == 5 {
+            break
+        }
+    }
+    print("{total}")
+}

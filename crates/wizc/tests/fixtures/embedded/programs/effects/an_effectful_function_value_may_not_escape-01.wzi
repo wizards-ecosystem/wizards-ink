@@ -1,0 +1,6 @@
+fn make() -> fn() -> Int {
+    fn() {
+        print("x")
+        1
+    }
+}

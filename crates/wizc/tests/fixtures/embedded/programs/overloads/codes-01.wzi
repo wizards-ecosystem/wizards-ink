@@ -1,0 +1,19 @@
+struct Pixel {
+    r: Int
+}
+
+struct Sound {
+    hz: Int
+}
+
+fn describe(p: Pixel) -> String {
+    "pixel {p.r}"
+}
+
+fn describe(s: Sound) -> String {
+    "sound {s.hz}"
+}
+
+fn describe(n: Int) -> String {
+    "int {n}"
+}

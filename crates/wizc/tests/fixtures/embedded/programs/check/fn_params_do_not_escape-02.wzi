@@ -1,0 +1,11 @@
+fn apply_twice(f: fn(Int) -> Int, x: Int) -> Int {
+    f(f(x))
+}
+
+fn double(n: Int) -> Int {
+    n * 2
+}
+
+fn g() -> Int {
+    apply_twice(double, 5)
+}

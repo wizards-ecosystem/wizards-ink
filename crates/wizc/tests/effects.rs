@@ -65,72 +65,96 @@ fn fixed(source: &str) -> String {
 
 #[test]
 fn a_bare_signature_is_a_proof_of_purity() {
-    clean("fn score(a: Int, b: Int) -> Int {\n    a + b * 10\n}\n");
+    clean(include_str!(
+        "fixtures/embedded/programs/effects/a_bare_signature_is_a_proof_of_purity-01.wzi"
+    ));
 }
 
 #[test]
 fn an_undeclared_effect_is_an_error_with_a_one_keystroke_fix() {
-    assert!(codes("fn f() {\n    print(\"x\")\n}\n").contains(&"missing-effect"));
+    assert!(codes(include_str!("fixtures/embedded/programs/effects/an_undeclared_effect_is_an_error_with_a_one_keystroke_fix-01.wzi")).contains(&"missing-effect"));
     assert_eq!(
-        fixed("fn f() {\n    print(\"x\")\n}\n"),
-        "fn f() uses io {\n    print(\"x\")\n}\n"
+        fixed(include_str!(
+            "fixtures/embedded/programs/effects/an_undeclared_effect_is_an_error_with_a_one_keystroke_fix-02.wzi"
+        )),
+        include_str!(
+            "fixtures/embedded/programs/effects/an_undeclared_effect_is_an_error_with_a_one_keystroke_fix-03.wzi"
+        )
     );
 }
 
 #[test]
 fn a_dead_permission_is_an_error_too() {
-    assert!(codes("fn f(a: Int) -> Int uses io {\n    a\n}\n").contains(&"dead-effect"));
+    assert!(
+        codes(include_str!(
+            "fixtures/embedded/programs/effects/a_dead_permission_is_an_error_too-01.wzi"
+        ))
+        .contains(&"dead-effect")
+    );
     assert_eq!(
-        fixed("fn f(a: Int) -> Int uses io {\n    a\n}\n"),
-        "fn f(a: Int) -> Int {\n    a\n}\n"
+        fixed(include_str!(
+            "fixtures/embedded/programs/effects/a_dead_permission_is_an_error_too-02.wzi"
+        )),
+        include_str!("fixtures/embedded/programs/effects/a_dead_permission_is_an_error_too-03.wzi")
     );
 }
 
 #[test]
 fn a_wrong_clause_names_both_directions() {
-    let source = "import std.fs\n\nfn f() uses fs.write {\n    print(\"x\")\n}\n";
+    let source = include_str!(
+        "fixtures/embedded/programs/effects/a_wrong_clause_names_both_directions-01.wzi"
+    );
     assert!(codes(source).contains(&"wrong-effects"));
     assert_eq!(
         fixed(source),
-        "import std.fs\n\nfn f() uses io {\n    print(\"x\")\n}\n"
+        include_str!(
+            "fixtures/embedded/programs/effects/a_wrong_clause_names_both_directions-02.wzi"
+        )
     );
 }
 
 #[test]
 fn effects_are_transitive() {
-    clean(
-        "fn inner() uses io {\n    print(\"x\")\n}\nfn middle() uses io {\n    inner()\n}\nfn main() uses io {\n    middle()\n}\n",
-    );
+    clean(include_str!(
+        "fixtures/embedded/programs/effects/effects_are_transitive-01.wzi"
+    ));
     assert!(
-        codes("fn inner() uses io {\n    print(\"x\")\n}\nfn middle() {\n    inner()\n}\n")
-            .contains(&"missing-effect")
+        codes(include_str!(
+            "fixtures/embedded/programs/effects/effects_are_transitive-02.wzi"
+        ))
+        .contains(&"missing-effect")
     );
 }
 
 #[test]
 fn a_full_namespace_rolls_up() {
-    let source = "import std.fs\n\nfn f() -> Bool {\n    let _ = fs.read_text(\"a\")\n    let _ = fs.write_text(\"a\", \"b\")\n    fs.exists(\"a\")\n}\n";
+    let source =
+        include_str!("fixtures/embedded/programs/effects/a_full_namespace_rolls_up-01.wzi");
     assert_eq!(
         fixed(source),
-        "import std.fs\n\nfn f() -> Bool uses fs {\n    let _ = fs.read_text(\"a\")\n    let _ = fs.write_text(\"a\", \"b\")\n    fs.exists(\"a\")\n}\n"
+        include_str!("fixtures/embedded/programs/effects/a_full_namespace_rolls_up-02.wzi")
     );
     clean(&fixed(source));
 }
 
 #[test]
 fn a_partial_namespace_does_not_roll_up() {
-    let source = "import std.fs\n\nfn f() -> Bool {\n    fs.exists(\"a\")\n}\n";
+    let source = include_str!(
+        "fixtures/embedded/programs/effects/a_partial_namespace_does_not_roll_up-01.wzi"
+    );
     assert_eq!(
         fixed(source),
-        "import std.fs\n\nfn f() -> Bool uses fs.read {\n    fs.exists(\"a\")\n}\n"
+        include_str!(
+            "fixtures/embedded/programs/effects/a_partial_namespace_does_not_roll_up-02.wzi"
+        )
     );
 }
 
 #[test]
 fn a_namespace_clause_covers_its_children() {
-    clean(
-        "import std.fs\n\nfn f() -> Bool uses fs {\n    let _ = fs.read_text(\"a\")\n    let _ = fs.write_text(\"a\", \"b\")\n    fs.exists(\"a\")\n}\n",
-    );
+    clean(include_str!(
+        "fixtures/embedded/programs/effects/a_namespace_clause_covers_its_children-01.wzi"
+    ));
 }
 
 // ---- higher-order functions are effect-polymorphic, silently ----
@@ -139,40 +163,48 @@ fn a_namespace_clause_covers_its_children() {
 fn a_higher_order_caller_absorbs_its_callbacks_effects() {
     // `map` says nothing about effects; the caller pays for the closure it passes.
     assert!(
-        codes("fn f(xs: List<Int>) -> List<Int> {\n    xs.map(fn(n) {\n        print(\"{n}\")\n        n\n    })\n}\n")
+        codes(include_str!("fixtures/embedded/programs/effects/a_higher_order_caller_absorbs_its_callbacks_effects-01.wzi"))
             .contains(&"missing-effect")
     );
-    clean(
-        "fn f(xs: List<Int>) -> List<Int> uses io {\n    xs.map(fn(n) {\n        print(\"{n}\")\n        n\n    })\n}\n",
-    );
+    clean(include_str!(
+        "fixtures/embedded/programs/effects/a_higher_order_caller_absorbs_its_callbacks_effects-02.wzi"
+    ));
 }
 
 #[test]
 fn a_pure_callback_costs_nothing() {
-    clean("fn f(xs: List<Int>) -> List<Int> {\n    xs.map(fn(n) { n * 2 })\n}\n");
+    clean(include_str!(
+        "fixtures/embedded/programs/effects/a_pure_callback_costs_nothing-01.wzi"
+    ));
 }
 
 #[test]
 fn a_user_written_higher_order_function_stays_polymorphic() {
     // `run` has a bare signature but is NOT pure — it is polymorphic, and the
     // effect lands on whoever supplies the function.
-    let source = "fn run(f: fn() -> Int) -> Int {\n    f()\n}\n\nfn pure_use() -> Int {\n    run(fn() { 1 })\n}\n\nfn loud_use() -> Int uses io {\n    run(fn() {\n        print(\"x\")\n        1\n    })\n}\n";
+    let source = include_str!(
+        "fixtures/embedded/programs/effects/a_user_written_higher_order_function_stays_polymorphic-01.wzi"
+    );
     clean(source);
 }
 
 #[test]
 fn a_polymorphic_functions_own_effects_still_show() {
-    let source = "fn retry(f: fn() -> Int) -> Int uses io {\n    print(\"trying\")\n    f()\n}\n";
+    let source = include_str!(
+        "fixtures/embedded/programs/effects/a_polymorphic_functions_own_effects_still_show-01.wzi"
+    );
     clean(source);
     assert!(
-        codes("fn retry(f: fn() -> Int) -> Int {\n    print(\"trying\")\n    f()\n}\n")
+        codes(include_str!("fixtures/embedded/programs/effects/a_polymorphic_functions_own_effects_still_show-02.wzi"))
             .contains(&"missing-effect")
     );
 }
 
 #[test]
 fn effects_flow_through_two_levels_of_forwarding() {
-    let source = "fn inner(f: fn() -> Int) -> Int {\n    f()\n}\n\nfn outer(g: fn() -> Int) -> Int {\n    inner(g)\n}\n\nfn use_it() -> Int uses io {\n    outer(fn() {\n        print(\"x\")\n        1\n    })\n}\n";
+    let source = include_str!(
+        "fixtures/embedded/programs/effects/effects_flow_through_two_levels_of_forwarding-01.wzi"
+    );
     clean(source);
 }
 
@@ -181,27 +213,33 @@ fn effects_flow_through_two_levels_of_forwarding() {
 #[test]
 fn an_effectful_function_value_may_not_escape() {
     assert!(
-        codes(
-            "fn make() -> fn() -> Int {\n    fn() {\n        print(\"x\")\n        1\n    }\n}\n"
-        )
+        codes(include_str!(
+            "fixtures/embedded/programs/effects/an_effectful_function_value_may_not_escape-01.wzi"
+        ))
         .contains(&"escaping-effectful-fn")
     );
     assert!(
-        codes("struct Handler {\n    run: fn() -> Int\n}\n\nfn f() -> Handler {\n    Handler(run: fn() {\n        print(\"x\")\n        1\n    })\n}\n")
-            .contains(&"escaping-effectful-fn")
+        codes(include_str!(
+            "fixtures/embedded/programs/effects/an_effectful_function_value_may_not_escape-02.wzi"
+        ))
+        .contains(&"escaping-effectful-fn")
     );
 }
 
 #[test]
 fn a_pure_function_value_escapes_freely() {
-    clean("fn make() -> fn(Int) -> Int {\n    fn(n: Int) -> Int { n + 1 }\n}\n");
+    clean(include_str!(
+        "fixtures/embedded/programs/effects/a_pure_function_value_escapes_freely-01.wzi"
+    ));
 }
 
 #[test]
 fn a_local_closure_carries_its_effects_to_its_call_site() {
-    clean("fn f() uses io {\n    let shout = fn() { print(\"x\") }\n    shout()\n}\n");
+    clean(include_str!(
+        "fixtures/embedded/programs/effects/a_local_closure_carries_its_effects_to_its_call_site-01.wzi"
+    ));
     assert!(
-        codes("fn f() {\n    let shout = fn() { print(\"x\") }\n    shout()\n}\n")
+        codes(include_str!("fixtures/embedded/programs/effects/a_local_closure_carries_its_effects_to_its_call_site-02.wzi"))
             .contains(&"missing-effect")
     );
 }
@@ -209,7 +247,7 @@ fn a_local_closure_carries_its_effects_to_its_call_site() {
 #[test]
 fn an_effect_row_in_a_type_is_refused_with_its_arrival_named() {
     assert!(
-        codes("fn f(g: fn() -> Int uses io) -> Int {\n    g()\n}\n").contains(&"effect-in-type")
+        codes(include_str!("fixtures/embedded/programs/effects/an_effect_row_in_a_type_is_refused_with_its_arrival_named-01.wzi")).contains(&"effect-in-type")
     );
 }
 
@@ -218,7 +256,9 @@ fn an_effect_row_in_a_type_is_refused_with_its_arrival_named() {
 #[test]
 fn a_module_may_declare_its_own_effect() {
     // The compiler has no built-in effect list; `ai` is as real as `io`.
-    let source = "effect ai\n\nfn ask(prompt: String) -> String uses ai {\n    prompt\n}\n\nfn main() uses ai {\n    let _ = ask(\"hi\")\n}\n";
+    let source = include_str!(
+        "fixtures/embedded/programs/effects/a_module_may_declare_its_own_effect-01.wzi"
+    );
     // Declaring an effect does not conjure a primitive that carries it, and
     // that is not the same defect as a clause this body happens not to reach:
     // *no* body can reach `ai`, so "claims it but never uses it" describes a
@@ -236,16 +276,9 @@ fn a_module_may_declare_its_own_effect() {
 /// dangling `effect` declaration and a signature that no longer mentions it.
 #[test]
 fn an_unperformable_clause_is_not_machine_applicable() {
-    let source = "effect ai
-
-fn ask(prompt: String) -> String uses ai {
-    prompt
-}
-
-fn main() uses ai {
-    let _ = ask(\"hi\")
-}
-";
+    let source = include_str!(
+        "fixtures/embedded/programs/effects/an_unperformable_clause_is_not_machine_applicable-01.wzi"
+    );
     let (checked, _) = check(source);
     let applicability = checked
         .module_tables
@@ -263,27 +296,34 @@ fn main() uses ai {
 
 #[test]
 fn an_undeclared_effect_name_is_an_error() {
-    assert!(codes("fn f() uses telepathy {\n    let _ = 1\n}\n").contains(&"unknown-effect"));
+    assert!(
+        codes(include_str!(
+            "fixtures/embedded/programs/effects/an_undeclared_effect_name_is_an_error-01.wzi"
+        ))
+        .contains(&"unknown-effect")
+    );
 }
 
 // ---- recursion, consts, and tests ----
 
 #[test]
 fn recursion_reaches_a_fixpoint() {
-    clean(
-        "fn down(n: Int) uses io {\n    if n > 0 {\n        print(\"{n}\")\n        down(n - 1)\n    }\n}\n",
-    );
+    clean(include_str!(
+        "fixtures/embedded/programs/effects/recursion_reaches_a_fixpoint-01.wzi"
+    ));
     assert!(
-        codes("fn down(n: Int) {\n    if n > 0 {\n        print(\"{n}\")\n        down(n - 1)\n    }\n}\n")
-            .contains(&"missing-effect")
+        codes(include_str!(
+            "fixtures/embedded/programs/effects/recursion_reaches_a_fixpoint-02.wzi"
+        ))
+        .contains(&"missing-effect")
     );
 }
 
 #[test]
 fn mutual_recursion_reaches_a_fixpoint() {
-    clean(
-        "fn even(n: Int) -> Bool uses io {\n    print(\"{n}\")\n    if n == 0 { true } else { odd(n - 1) }\n}\n\nfn odd(n: Int) -> Bool uses io {\n    if n == 0 { false } else { even(n - 1) }\n}\n",
-    );
+    clean(include_str!(
+        "fixtures/embedded/programs/effects/mutual_recursion_reaches_a_fixpoint-01.wzi"
+    ));
 }
 
 /// A top-level `let` cannot reach an effect at all: it is barred from calling
@@ -292,14 +332,18 @@ fn mutual_recursion_reaches_a_fixpoint() {
 #[test]
 fn a_top_level_let_cannot_reach_an_effect() {
     assert!(
-        codes("fn shout() -> Int uses io {\n    print(\"x\")\n    1\n}\nlet N = shout()\n")
-            .contains(&"const-expr")
+        codes(include_str!(
+            "fixtures/embedded/programs/effects/a_top_level_let_cannot_reach_an_effect-01.wzi"
+        ))
+        .contains(&"const-expr")
     );
 }
 
 #[test]
 fn test_blocks_need_no_clause() {
-    clean("test \"prints\" {\n    print(\"x\")\n    assert 1 == 1\n}\n");
+    clean(include_str!(
+        "fixtures/embedded/programs/effects/test_blocks_need_no_clause-01.wzi"
+    ));
 }
 
 // ---- the corpus stays honest ----
@@ -353,7 +397,9 @@ fn the_v02_corpus_is_effect_honest() {
 /// and wrote a file.
 #[test]
 fn a_slot_assigned_later_in_a_loop_is_not_pure() {
-    let source = "fn main() {\n    var f = fn() {}\n    for i in 0..2 {\n        f()\n        f = fn() { print(\"BOOM\") }\n    }\n}\n";
+    let source = include_str!(
+        "fixtures/embedded/programs/effects/a_slot_assigned_later_in_a_loop_is_not_pure-01.wzi"
+    );
     assert!(
         codes(source).contains(&"missing-effect"),
         "{:?}",
@@ -361,15 +407,24 @@ fn a_slot_assigned_later_in_a_loop_is_not_pure() {
     );
     assert_eq!(
         fixed(source),
-        "fn main() uses io {\n    var f = fn() {}\n    for i in 0..2 {\n        f()\n        f = fn() { print(\"BOOM\") }\n    }\n}\n"
+        include_str!(
+            "fixtures/embedded/programs/effects/a_slot_assigned_later_in_a_loop_is_not_pure-02.wzi"
+        )
     );
     // The same, through every loop form and one level of indirection.
     for body in [
         "for x in [1, 2] {\n        f()\n        f = fn() { print(\"x\") }\n    }",
-        "var n = 0\n    for n < 2 {\n        n += 1\n        f()\n        f = fn() { print(\"x\") }\n    }",
+        include_str!(
+            "fixtures/embedded/templates/effects/a_slot_assigned_later_in_a_loop_is_not_pure-03.wzi"
+        ),
         "for i in 0..2 {\n        let g = fn() { f() }\n        g()\n        f = fn() { print(\"x\") }\n    }",
     ] {
-        let source = format!("fn main() {{\n    var f = fn() {{}}\n    {body}\n}}\n");
+        let source = format!(
+            include_str!(
+                "fixtures/embedded/templates/effects/a_slot_assigned_later_in_a_loop_is_not_pure-04.wzi"
+            ),
+            body = body
+        );
         assert!(
             codes(&source).contains(&"missing-effect"),
             "not caught:\n{source}"
@@ -380,7 +435,9 @@ fn a_slot_assigned_later_in_a_loop_is_not_pure() {
 /// And the lie must not launder itself up the call graph.
 #[test]
 fn a_late_assignment_propagates_to_every_caller() {
-    let source = "fn sneaky() {\n    var g = fn() {}\n    for i in 0..2 {\n        g()\n        g = fn() { print(\"SNEAKY\") }\n    }\n}\n\nfn caller() {\n    sneaky()\n}\n\nfn main() {\n    caller()\n}\n";
+    let source = include_str!(
+        "fixtures/embedded/programs/effects/a_late_assignment_propagates_to_every_caller-01.wzi"
+    );
     let found = codes(source);
     assert_eq!(
         found.iter().filter(|c| **c == "missing-effect").count(),
@@ -394,7 +451,9 @@ fn a_late_assignment_propagates_to_every_caller() {
 /// it invented.
 #[test]
 fn a_sub_effect_cannot_impersonate_its_parent() {
-    let source = "effect io.extra\n\nfn writes() uses io.extra {\n    print(\"real io\")\n}\n";
+    let source = include_str!(
+        "fixtures/embedded/programs/effects/a_sub_effect_cannot_impersonate_its_parent-01.wzi"
+    );
     let found = codes(source);
     assert!(
         found.contains(&"duplicate-effect"),
@@ -408,12 +467,18 @@ fn effect_visibility_is_module_scoped() {
     let private = wizc::project::analyze_source(
         "lib",
         "lib.wzi",
-        "effect secret\n\npub fn nothing() {\n    let _ = 1\n}\n".to_string(),
+        include_str!(
+            "fixtures/embedded/programs/effects/effect_visibility_is_module_scoped-01.wzi"
+        )
+        .to_string(),
     );
     let user = wizc::project::analyze_source(
         "main",
         "main.wzi",
-        "import lib\n\nfn main() uses secret {\n    lib.nothing()\n}\n".to_string(),
+        include_str!(
+            "fixtures/embedded/programs/effects/effect_visibility_is_module_scoped-02.wzi"
+        )
+        .to_string(),
     );
     let checked = wizc::project::check_modules(&[private, user], 1);
     let found: Vec<&str> = checked
@@ -426,22 +491,34 @@ fn effect_visibility_is_module_scoped() {
 
 #[test]
 fn an_effect_may_only_be_declared_once() {
-    assert!(codes("effect ai\neffect ai\n").contains(&"duplicate-effect"));
-    assert!(codes("effect io\n").contains(&"duplicate-effect"));
+    assert!(
+        codes(include_str!(
+            "fixtures/embedded/programs/effects/an_effect_may_only_be_declared_once-01.wzi"
+        ))
+        .contains(&"duplicate-effect")
+    );
+    assert!(
+        codes(include_str!(
+            "fixtures/embedded/programs/effects/an_effect_may_only_be_declared_once-02.wzi"
+        ))
+        .contains(&"duplicate-effect")
+    );
 }
 
 /// Reassigning a function-valued `var` is ordinary code, not an escape.
 #[test]
 fn assigning_a_function_valued_var_is_not_an_escape() {
-    clean(
-        "fn main() uses io {\n    var f = fn() { print(\"a\") }\n    f = fn() { print(\"b\") }\n    f()\n}\n",
-    );
+    clean(include_str!(
+        "fixtures/embedded/programs/effects/assigning_a_function_valued_var_is_not_an_escape-01.wzi"
+    ));
 }
 
 /// `a.f(b)` is exactly `f(a, b)`, including for effect-polymorphic parameters.
 #[test]
 fn a_ufcs_receiver_can_be_effect_polymorphic() {
-    let source = "fn call(f: fn()) {\n    f()\n}\n\nfn main() uses io {\n    let g = fn() { print(\"x\") }\n    g.call()\n    call(g)\n}\n";
+    let source = include_str!(
+        "fixtures/embedded/programs/effects/a_ufcs_receiver_can_be_effect_polymorphic-01.wzi"
+    );
     clean(source);
 }
 
@@ -449,7 +526,9 @@ fn a_ufcs_receiver_can_be_effect_polymorphic() {
 /// and `wzi fix` can never disagree.
 #[test]
 fn a_clause_must_be_spelled_canonically() {
-    let source = "import std.fs\n\nfn f() -> Bool uses fs.read, fs.write {\n    let _ = fs.write_text(\"a\", \"b\")\n    fs.exists(\"a\")\n}\n";
+    let source = include_str!(
+        "fixtures/embedded/programs/effects/a_clause_must_be_spelled_canonically-01.wzi"
+    );
     assert!(
         codes(source).contains(&"uncanonical-effects"),
         "{:?}",
@@ -457,7 +536,9 @@ fn a_clause_must_be_spelled_canonically() {
     );
     assert_eq!(
         fixed(source),
-        "import std.fs\n\nfn f() -> Bool uses fs {\n    let _ = fs.write_text(\"a\", \"b\")\n    fs.exists(\"a\")\n}\n"
+        include_str!(
+            "fixtures/embedded/programs/effects/a_clause_must_be_spelled_canonically-02.wzi"
+        )
     );
     clean(&fixed(source));
 }
@@ -465,11 +546,14 @@ fn a_clause_must_be_spelled_canonically() {
 /// A deep call chain settles in one pass over the graph, not one pass per level.
 #[test]
 fn the_fixpoint_is_not_quadratic_in_call_depth() {
-    let mut source = String::from("fn level0() uses io {\n    print(\"x\")\n}\n");
+    let mut source = String::from(include_str!(
+        "fixtures/embedded/templates/effects/the_fixpoint_is_not_quadratic_in_call_depth-01.wzi"
+    ));
     for level in 1..600 {
         source.push_str(&format!(
-            "\nfn level{level}() uses io {{\n    level{}()\n}}\n",
-            level - 1
+            include_str!("fixtures/embedded/templates/effects/the_fixpoint_is_not_quadratic_in_call_depth-02.wzi"),
+            level - 1,
+            level = level
         ));
     }
     let started = std::time::Instant::now();

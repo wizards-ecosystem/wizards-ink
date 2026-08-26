@@ -1,0 +1,18 @@
+fn boom() -> Int {
+    panic("stop")
+}
+
+fn main() {
+    scope {
+        let a = spawn forever()
+        let _ = spawn boom()
+        let _ = a.join()
+    }
+}
+
+fn forever() -> Int {
+    for {
+        let _ = 1
+    }
+    0
+}

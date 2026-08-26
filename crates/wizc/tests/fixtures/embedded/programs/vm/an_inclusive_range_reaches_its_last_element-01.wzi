@@ -1,0 +1,36 @@
+fn main() uses io {
+    let mx = 9223372036854775807
+    var touching = 0
+    for _ in (mx - 2)..=mx {
+        touching += 1
+    }
+    var single = 0
+    for _ in mx..=mx {
+        single += 1
+    }
+    var sum = 0
+    for i in 0..=3 {
+        sum += i
+    }
+    var empty = 0
+    for _ in 5..=1 {
+        empty += 1
+    }
+    var stopped = 0
+    for i in 0..=mx {
+        if i == 3 {
+            break
+        }
+        stopped += 1
+    }
+    var skipped = 0
+    for i in 0..=5 {
+        if i == 3 {
+            continue
+        }
+        skipped += 1
+    }
+    let xs = [10, 20, 30, 40]
+    print("{touching} {single} {sum} {empty} {stopped} {skipped}")
+    print("{xs[1..=2]} {xs[1..2]}")
+}

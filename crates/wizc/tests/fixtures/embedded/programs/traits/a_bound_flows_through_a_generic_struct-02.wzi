@@ -1,0 +1,8 @@
+struct Keyed<K: Hash, V> {
+    key: K
+    value: V
+}
+
+fn f() -> Keyed<Float, Int> {
+    Keyed(key: 1.0, value: 1)
+}

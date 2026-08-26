@@ -1,0 +1,5 @@
+fn main() uses io {
+    let l = Ledger(name: "a")
+    close(l)
+    close(l)
+}

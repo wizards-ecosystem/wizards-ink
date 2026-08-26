@@ -1,0 +1,4 @@
+    var {name} = 0
+    for _ in 0..{bound} {{
+        {name} += {}
+    }}

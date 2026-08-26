@@ -214,80 +214,81 @@ fn v02_example_test_blocks_all_pass() {
 
 #[test]
 fn value_semantics_are_deep() {
-    let out = run_ok(
-        "struct Inner {\n    items: List<Int>\n}\nstruct Outer {\n    inner: Inner\n}\nfn main() uses io {\n    var a = Outer(inner: Inner(items: [1, 2]))\n    let b = a\n    a.inner.items[0] = 99\n    print(\"{a.inner.items}\")\n    print(\"{b.inner.items}\")\n}\n",
-    );
+    let out = run_ok(include_str!(
+        "fixtures/embedded/programs/run/value_semantics_are_deep-01.wzi"
+    ));
     assert_eq!(out, "[99, 2]\n[1, 2]\n");
 }
 
 #[test]
 fn inout_paths_reach_fields_indexes_and_slices() {
-    let out = run_ok(
-        "struct P {\n    x: Int\n    y: Int\n}\nfn bump(n: inout Int) {\n    n += 1\n}\nfn rev(seg: inout List<Int>) {\n    var out: List<Int> = []\n    var i = seg.len()\n    for i > 0 {\n        i -= 1\n        out.push(seg[i])\n    }\n    seg = out\n}\nfn main() uses io {\n    var p = P(x: 1, y: 10)\n    bump(&p.x)\n    var xs = [1, 2, 3, 4, 5]\n    bump(&xs[2])\n    var m = [\"a\": 5]\n    bump(&m[\"a\"])\n    rev(&xs[1..4])\n    print(\"{p.x} {xs} {m[\"a\"] ?? 0}\")\n}\n",
-    );
+    let out = run_ok(include_str!(
+        "fixtures/embedded/programs/run/inout_paths_reach_fields_indexes_and_slices-01.wzi"
+    ));
     assert_eq!(out, "2 [1, 4, 4, 2, 5] 6\n");
 }
 
 #[test]
 fn slice_reads_and_writes() {
-    let out = run_ok(
-        "fn main() uses io {\n    var xs = [1, 2, 3, 4, 5]\n    let mid = xs[1..4]\n    xs[0..2] = [9]\n    print(\"{mid} {xs}\")\n    let s = \"wizards\"\n    print(s[0..3])\n}\n",
-    );
+    let out = run_ok(include_str!(
+        "fixtures/embedded/programs/run/slice_reads_and_writes-01.wzi"
+    ));
     assert_eq!(out, "[2, 3, 4] [9, 3, 4, 5]\nwiz\n");
 }
 
 #[test]
 fn nonescaping_closures_share_mutations() {
-    let out = run_ok(
-        "fn main() uses io {\n    var total = 0\n    let doubled = [1, 2, 3].map(fn(n) {\n        total += n\n        n * 2\n    })\n    print(\"{doubled} {total}\")\n}\n",
-    );
+    let out = run_ok(include_str!(
+        "fixtures/embedded/programs/run/nonescaping_closures_share_mutations-01.wzi"
+    ));
     assert_eq!(out, "[2, 4, 6] 6\n");
 }
 
 #[test]
 fn escaping_closures_snapshot_captures() {
-    let out = run_ok(
-        "fn main() uses io {\n    var count = 10\n    let report = fn() -> Int { count }\n    count = 99\n    print(\"{report()}\")\n}\n",
-    );
+    let out = run_ok(include_str!(
+        "fixtures/embedded/programs/run/escaping_closures_snapshot_captures-01.wzi"
+    ));
     assert_eq!(out, "10\n");
 }
 
 #[test]
 fn optional_chain_short_circuits_argument_evaluation() {
-    let out = run_ok(
-        "fn describe(s: String, extra: String) -> String {\n    \"{s}{extra}\"\n}\nfn noisy() -> String uses io {\n    print(\"evaluated\")\n    \"!\"\n}\nfn main() uses io {\n    let absent: Option<String> = None\n    let r = absent?.describe(noisy())\n    print(\"{r.is_none()}\")\n}\n",
-    );
+    let out = run_ok(include_str!(
+        "fixtures/embedded/programs/run/optional_chain_short_circuits_argument_evaluation-01.wzi"
+    ));
     assert_eq!(out, "true\n");
 }
 
 #[test]
 fn tuple_assignment_swaps() {
-    let out = run_ok(
-        "fn main() uses io {\n    var a = 1\n    var b = 2\n    (a, b) = (b, a)\n    print(\"{a} {b}\")\n}\n",
-    );
+    let out = run_ok(include_str!(
+        "fixtures/embedded/programs/run/tuple_assignment_swaps-01.wzi"
+    ));
     assert_eq!(out, "2 1\n");
 }
 
 #[test]
 fn constants_evaluate_in_dependency_order() {
-    let out = run_ok(
-        "let AREA = WIDTH * HEIGHT\nlet WIDTH = 6\nlet HEIGHT = 7\nfn main() uses io {\n    print(\"{AREA}\")\n}\n",
-    );
+    let out = run_ok(include_str!(
+        "fixtures/embedded/programs/run/constants_evaluate_in_dependency_order-01.wzi"
+    ));
     assert_eq!(out, "42\n");
 }
 
 #[test]
 fn generic_functions_run_type_erased() {
-    let out = run_ok(
-        "struct Pair<A, B> {\n    first: A\n    second: B\n}\nfn swap_pair<A, B>(p: Pair<A, B>) -> Pair<B, A> {\n    Pair(first: p.second, second: p.first)\n}\nfn main() uses io {\n    let q = swap_pair(Pair(first: 1, second: \"a\"))\n    print(\"{q.first} {q.second}\")\n}\n",
-    );
+    let out = run_ok(include_str!(
+        "fixtures/embedded/programs/run/generic_functions_run_type_erased-01.wzi"
+    ));
     assert_eq!(out, "a 1\n");
 }
 
 #[test]
 fn project_modules_run_qualified() {
-    let geometry = "pub struct Point {\n    x: Float\n    y: Float\n}\n\npub let ORIGIN = Point(x: 0.0, y: 0.0)\n\npub fn norm(p: Point) -> Float {\n    sqrt(p.x * p.x + p.y * p.y)\n}\n";
-    let main = "import geometry\n\nfn main() uses io {\n    let p = geometry.Point(x: 3.0, y: 4.0)\n    print(\"{geometry.norm(p)} {geometry.ORIGIN.x}\")\n}\n";
+    let geometry =
+        include_str!("fixtures/embedded/programs/run/project_modules_run_qualified-01.wzi");
+    let main = include_str!("fixtures/embedded/programs/run/project_modules_run_qualified-02.wzi");
     let (result, out) = run_modules(
         vec![
             ("main".to_string(), main.to_string()),
@@ -303,28 +304,34 @@ fn project_modules_run_qualified() {
 
 #[test]
 fn int_overflow_traps() {
-    let panic = run_panics("fn main() {\n    var n = 9_223_372_036_854_775_807\n    n += 1\n}\n");
+    let panic = run_panics(include_str!(
+        "fixtures/embedded/programs/run/int_overflow_traps-01.wzi"
+    ));
     assert!(panic.contains("Int overflow"), "{panic}");
     assert!(panic.contains("main.wzi:3"), "{panic}");
 }
 
 #[test]
 fn division_by_zero_traps() {
-    let panic = run_panics("fn main() {\n    let z = 0\n    let _ = 1 / z\n}\n");
+    let panic = run_panics(include_str!(
+        "fixtures/embedded/programs/run/division_by_zero_traps-01.wzi"
+    ));
     assert!(panic.contains("division by zero"), "{panic}");
 }
 
 #[test]
 fn out_of_bounds_traps() {
-    let panic = run_panics("fn main() {\n    let xs = [1]\n    let _ = xs[5]\n}\n");
+    let panic = run_panics(include_str!(
+        "fixtures/embedded/programs/run/out_of_bounds_traps-01.wzi"
+    ));
     assert!(panic.contains("out of bounds"), "{panic}");
 }
 
 #[test]
 fn unwrap_none_traps_with_stack() {
-    let panic = run_panics(
-        "fn deep() -> Int {\n    let n: Option<Int> = None\n    n.unwrap()\n}\nfn mid() -> Int {\n    deep()\n}\nfn main() {\n    let _ = mid()\n}\n",
-    );
+    let panic = run_panics(include_str!(
+        "fixtures/embedded/programs/run/unwrap_none_traps_with_stack-01.wzi"
+    ));
     assert!(panic.contains("unwrap on None"), "{panic}");
     assert!(panic.contains("in deep"), "{panic}");
     assert!(panic.contains("in mid"), "{panic}");
@@ -332,31 +339,33 @@ fn unwrap_none_traps_with_stack() {
 
 #[test]
 fn assert_messages_interpolate() {
-    let panic = run_panics(
-        "fn main() {\n    let total = 90\n    assert total == 100, \"percentages must sum to 100, got {total}\"\n}\n",
-    );
+    let panic = run_panics(include_str!(
+        "fixtures/embedded/programs/run/assert_messages_interpolate-01.wzi"
+    ));
     assert!(panic.contains("got 90"), "{panic}");
 }
 
 #[test]
-fn float_semantics_are_ieee() {
-    let out = run_ok(
-        "fn main() uses io {\n    let inf = 1.0 / 0.0\n    let nan = 0.0 / 0.0\n    print(\"{inf} {nan} {nan == nan} {-0.0 == 0.0}\")\n}\n",
-    );
-    assert_eq!(out, "inf NaN false true\n");
+fn finite_float_semantics_are_ieee() {
+    let out = run_ok(include_str!(
+        "fixtures/embedded/programs/run/float_semantics_are_ieee-01.wzi"
+    ));
+    assert_eq!(out, "0.30000000000000004 true true\n");
 }
 
 #[test]
 fn integer_division_truncates_toward_zero() {
-    let out = run_ok("fn main() uses io {\n    print(\"{-7 / 2} {-7 % 2}\")\n}\n");
+    let out = run_ok(include_str!(
+        "fixtures/embedded/programs/run/integer_division_truncates_toward_zero-01.wzi"
+    ));
     assert_eq!(out, "-3 -1\n");
 }
 
 #[test]
 fn map_iteration_is_insertion_ordered() {
-    let out = run_ok(
-        "fn main() uses io {\n    var m = [\"b\": 1, \"a\": 2]\n    m[\"c\"] = 3\n    m[\"b\"] = 9\n    let _ = m.remove(\"a\")\n    m[\"a\"] = 4\n    var keys: List<String> = []\n    for (k, _) in m {\n        keys.push(k)\n    }\n    print(keys.join(\"\"))\n}\n",
-    );
+    let out = run_ok(include_str!(
+        "fixtures/embedded/programs/run/map_iteration_is_insertion_ordered-01.wzi"
+    ));
     assert_eq!(out, "bca\n");
 }
 
@@ -369,17 +378,9 @@ fn map_iteration_is_insertion_ordered() {
 /// something else in the hard one.
 #[test]
 fn inout_writes_back_on_every_way_out() {
-    let out = run_ok(
-        "fn fails() -> Result<Int, String> {\n    Err(\"no\")\n}\n\
-         fn errs(x: inout Int) -> Result<Int, String> {\n    x = 1\n    let n = try fails()\n    Ok(n)\n}\n\
-         fn early(x: inout Int) -> Int {\n    x = 2\n    if true {\n        return 7\n    }\n    x = 99\n    8\n}\n\
-         fn broke(x: inout Int) {\n    for i in 0..5 {\n        x += 1\n        if i == 2 {\n            break\n        }\n    }\n}\n\
-         fn main() uses io {\n\
-         \x20   var a = 0\n    let r = errs(&a)\n\
-         \x20   var b = 0\n    let s = early(&b)\n\
-         \x20   var c = 0\n    broke(&c)\n\
-         \x20   print(\"{a} {r} {b} {s} {c}\")\n}\n",
-    );
+    let out = run_ok(include_str!(
+        "fixtures/embedded/programs/run/inout_writes_back_on_every_way_out-01.wzi"
+    ));
     assert_eq!(out, "1 Err(\"no\") 2 7 3\n");
 }
 
@@ -391,17 +392,9 @@ fn inout_writes_back_on_every_way_out() {
 /// one 64-bit type and a two's-complement rendering states a width nobody wrote.
 #[test]
 fn every_format_spec_renders_what_the_table_says() {
-    let out = run_ok(
-        "fn main() uses io {\n\
-         \x20   let n = 1234567\n\
-         \x20   let f = 3.14159\n\
-         \x20   let s = \"hi\"\n\
-         \x20   print(\"{n:,}|{n:+}|{n:08}|{n:x}|{n:X}|{n:b}|{n:+,}|{n:>10}|{n:^11}\")\n\
-         \x20   print(\"{-42:,}|{-42:08}|{-42:+}|{-255:x}|{-255:b}|{0:x}\")\n\
-         \x20   print(\"{f:.2}|{f:.0}|{f:8.2}|{f:<8.2}|{f:^8.2}|{f:+.2}|{f:e}|{f:.1%}|{f:08.2}\")\n\
-         \x20   print(\"{s:<5}|{s:>5}|{s:^5}|{s:2}|{true:>6}\")\n\
-         \x20   print(\"{1234567.5:,}|{1234567.5:,.2}\")\n}\n",
-    );
+    let out = run_ok(include_str!(
+        "fixtures/embedded/programs/run/every_format_spec_renders_what_the_table_says-01.wzi"
+    ));
     assert_eq!(
         out,
         "1,234,567|+1234567|01234567|12d687|12D687|100101101011010000111|+1,234,567|   1234567|  1234567  \n\

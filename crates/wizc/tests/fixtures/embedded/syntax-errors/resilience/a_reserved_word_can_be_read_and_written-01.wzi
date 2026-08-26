@@ -1,0 +1,7 @@
+fn spec(where: Int) -> Int {
+    where + 1
+}
+
+fn main() uses io {
+    print("{spec(where: 1)}")
+}

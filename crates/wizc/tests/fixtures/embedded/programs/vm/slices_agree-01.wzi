@@ -1,0 +1,8 @@
+fn main() uses io {
+    var xs = [1, 2, 3, 4, 5]
+    let mid = xs[1..4]
+    xs[0..2] = [9]
+    print("{mid} {xs}")
+    let s = "wizards"
+    print(s[0..3])
+}

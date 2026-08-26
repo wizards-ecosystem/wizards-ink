@@ -33,8 +33,8 @@ program using `spawn`/`scope`/`Channel` is refused there in as many words. The g
 that refusal and checks the VM ran the program — the two backends are held identical over
 everything both implement, and nothing is quietly skipped.
 Two guarantees that make that pledge real (from the research
-pass): Map iteration is insertion-ordered and NaNs are canonical on every backend
-([spec/03](../spec/03-types.md)).
+pass): Map iteration is insertion-ordered, and every backend traps before Float arithmetic
+can produce a non-finite value ([spec/03](../spec/03-types.md)).
 
 Backend specifics decided by the research pass ([research/runtime.md](../research/runtime.md)):
 

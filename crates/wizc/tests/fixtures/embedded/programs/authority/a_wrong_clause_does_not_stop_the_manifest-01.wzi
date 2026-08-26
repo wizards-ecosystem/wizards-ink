@@ -1,0 +1,9 @@
+import std.io
+
+fn shout(msg: String) {
+    print("{msg}")
+}
+
+fn main() uses io {
+    shout("hi")
+}

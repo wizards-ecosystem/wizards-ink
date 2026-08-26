@@ -1,0 +1,13 @@
+fn eat(l: Ledger, r: Bool) -> Bool uses io {
+    close(l)
+    r
+}
+
+fn main() uses io {
+    let l = Ledger(name: "a")
+    let n = 2
+    match n {
+        _ if eat(l, false) => print("guard arm")
+        _ => close(l)
+    }
+}

@@ -1,0 +1,39 @@
+import std.io
+
+resource Handle {
+    id: Int
+    log: List<Int>
+}
+
+fn close(h: Handle) uses io {
+    match h {
+        Handle(id: id, log: log) => print("closed {id} with {log.len()}")
+    }
+}
+
+fn note(h: inout Handle, n: Int) -> Result<Int, String> {
+    if n < 0 {
+        return Err("negative")
+    }
+    h.log.push(n)
+    Ok(n)
+}
+
+fn work(n: Int) -> Result<Int, String> uses io {
+    var h = Handle(id: 7, log: [])
+    let got = try note(&h, n)
+    print("{h.log}")
+    h.close()
+    Ok(got)
+}
+
+fn main() uses io {
+    match work(3) {
+        Ok(v) => print("ok {v}")
+        Err(e) => print("err {e}")
+    }
+    match work(-1) {
+        Ok(v) => print("ok {v}")
+        Err(e) => print("err {e}")
+    }
+}

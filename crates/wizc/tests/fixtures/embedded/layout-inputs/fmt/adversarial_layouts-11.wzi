@@ -1,0 +1,3 @@
+fn f() {
+    print("words: {text.split(", ").len()}")
+}

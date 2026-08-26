@@ -29,6 +29,7 @@ pub struct World {
     /// The prelude's own module, which is part of every program and part of
     /// nobody's program: tools report on what was written, not on this.
     pub prelude_module: Option<ModuleId>,
+    pub range: StructId,
     pub option: EnumId,
     pub result: EnumId,
     pub parse_error: EnumId,
@@ -225,6 +226,20 @@ pub enum Builtin {
     MapRemove,
     MapKeys,
     MapValues,
+    SetAdd,
+    SetRemove,
+    SetLen,
+    SetContains,
+    SetUnion,
+    SetIntersect,
+    SetDifference,
+    DequePushFront,
+    DequePushBack,
+    DequePopFront,
+    DequePopBack,
+    DequeFront,
+    DequeBack,
+    DequeLen,
     StrLen,
     StrChars,
     StrLines,
@@ -308,6 +323,13 @@ pub fn builtin_bounds(kind: Builtin) -> &'static [(u32, Trait)] {
         B::MapLen | B::MapContainsKey | B::MapRemove | B::MapKeys | B::MapValues => {
             &[(0, Trait::Hash)]
         }
+        B::SetAdd
+        | B::SetRemove
+        | B::SetLen
+        | B::SetContains
+        | B::SetUnion
+        | B::SetIntersect
+        | B::SetDifference => &[(0, Trait::Hash)],
         _ => &[],
     }
 }
@@ -326,11 +348,14 @@ pub const RESERVED_TYPE_NAMES: &[&str] = &[
     "String",
     "List",
     "Map",
+    "Set",
+    "Deque",
     "Option",
     "Result",
     "ParseError",
     "Task",
     "Channel",
+    "Range",
     "Never",
 ];
 
@@ -400,7 +425,9 @@ impl World {
 
     fn buried(&self, ty: &Ty, seen: &mut Vec<(bool, u32)>) -> bool {
         let parts: Vec<Ty> = match ty {
-            Ty::List(t) | Ty::Task(t) | Ty::Chan(t) => vec![(**t).clone()],
+            Ty::List(t) | Ty::Set(t) | Ty::Deque(t) | Ty::Task(t) | Ty::Chan(t) => {
+                vec![(**t).clone()]
+            }
             Ty::Map(k, v) => vec![(**k).clone(), (**v).clone()],
             Ty::Tuple(elems) => elems.clone(),
             Ty::Fn(params, ret) => {
@@ -483,16 +510,37 @@ impl World {
 
         let list = |t: Ty| Ty::List(Box::new(t));
         let map = |k: Ty, v: Ty| Ty::Map(Box::new(k), Box::new(v));
+        let set = |t: Ty| Ty::Set(Box::new(t));
+        let deque = |t: Ty| Ty::Deque(Box::new(t));
         let unit = Ty::unit();
 
         let option = EnumId(0);
         let result = EnumId(1);
         let parse_error = EnumId(2);
         let fs_error = EnumId(3);
+        let range = StructId(0);
         let opt = |t: Ty| Ty::Enum(option, vec![t]);
         let task = |t: Ty| Ty::Task(Box::new(t));
         let chan = |t: Ty| Ty::Chan(Box::new(t));
         let res = |t: Ty, e: Ty| Ty::Enum(result, vec![t, e]);
+
+        let structs = vec![StructInfo {
+            module: ModuleId(0),
+            name: "Range".into(),
+            name_span: Span::new(0, 0),
+            docs: "An Int range produced by `a..b` or `a..=b`.".into(),
+            generics: 0,
+            bounds: Vec::new(),
+            fields: vec![
+                ("start".into(), Int),
+                ("end".into(), Int),
+                ("inclusive".into(), Bool),
+            ],
+            is_pub: true,
+            is_resource: false,
+            close: None,
+            span: Span::new(0, 0),
+        }];
 
         let enums = vec![
             EnumInfo {
@@ -640,6 +688,92 @@ impl World {
                 list(Param(1)),
                 B::MapValues,
             ),
+            sig_inout(
+                "add",
+                1,
+                vec![set(Param(0)), Param(0)],
+                unit.clone(),
+                B::SetAdd,
+            ),
+            sig_inout(
+                "remove",
+                1,
+                vec![set(Param(0)), Param(0)],
+                Bool,
+                B::SetRemove,
+            ),
+            sig("len", 1, vec![set(Param(0))], Int, B::SetLen),
+            sig(
+                "contains",
+                1,
+                vec![set(Param(0)), Param(0)],
+                Bool,
+                B::SetContains,
+            ),
+            sig(
+                "union",
+                1,
+                vec![set(Param(0)), set(Param(0))],
+                set(Param(0)),
+                B::SetUnion,
+            ),
+            sig(
+                "intersect",
+                1,
+                vec![set(Param(0)), set(Param(0))],
+                set(Param(0)),
+                B::SetIntersect,
+            ),
+            sig(
+                "difference",
+                1,
+                vec![set(Param(0)), set(Param(0))],
+                set(Param(0)),
+                B::SetDifference,
+            ),
+            sig_inout(
+                "push_front",
+                1,
+                vec![deque(Param(0)), Param(0)],
+                unit.clone(),
+                B::DequePushFront,
+            ),
+            sig_inout(
+                "push_back",
+                1,
+                vec![deque(Param(0)), Param(0)],
+                unit.clone(),
+                B::DequePushBack,
+            ),
+            sig_inout(
+                "pop_front",
+                1,
+                vec![deque(Param(0))],
+                opt(Param(0)),
+                B::DequePopFront,
+            ),
+            sig_inout(
+                "pop_back",
+                1,
+                vec![deque(Param(0))],
+                opt(Param(0)),
+                B::DequePopBack,
+            ),
+            sig(
+                "front",
+                1,
+                vec![deque(Param(0))],
+                opt(Param(0)),
+                B::DequeFront,
+            ),
+            sig(
+                "back",
+                1,
+                vec![deque(Param(0))],
+                opt(Param(0)),
+                B::DequeBack,
+            ),
+            sig("len", 1, vec![deque(Param(0))], Int, B::DequeLen),
             sig("len", 0, vec![Str], Int, B::StrLen),
             sig("chars", 0, vec![Str], list(Str), B::StrChars),
             sig("lines", 0, vec![Str], list(Str), B::StrLines),
@@ -779,6 +913,16 @@ impl World {
             "remove",
             "keys",
             "values",
+            "add",
+            "union",
+            "intersect",
+            "difference",
+            "push_front",
+            "push_back",
+            "pop_front",
+            "pop_back",
+            "front",
+            "back",
             "chars",
             "lines",
             "split",
@@ -856,7 +1000,7 @@ impl World {
         World {
             effects,
             modules,
-            structs: Vec::new(),
+            structs,
             enums,
             fns: Vec::new(),
             consts: Vec::new(),
@@ -865,6 +1009,7 @@ impl World {
             prelude_values,
             prelude_fns: HashMap::new(),
             prelude_module: None,
+            range,
             option,
             result,
             parse_error,
@@ -1312,7 +1457,9 @@ impl World {
                     self.private_types_in(module_id, arg, out);
                 }
             }
-            Ty::List(inner) => self.private_types_in(module_id, inner, out),
+            Ty::List(inner) | Ty::Set(inner) | Ty::Deque(inner) => {
+                self.private_types_in(module_id, inner, out)
+            }
             Ty::Map(key, value) => {
                 self.private_types_in(module_id, key, out);
                 self.private_types_in(module_id, value, out);
@@ -1593,8 +1740,7 @@ impl World {
         }
     }
 
-    /// A map key must hash, and a hash must agree with `==` — which rules out
-    /// `Float` and anything holding one.
+    /// A map key must hash; ADR-0024 excludes `Float` and anything holding one.
     pub fn require_hashable_key(
         &self,
         key: &Ty,
@@ -1618,7 +1764,7 @@ impl World {
         let detail = if matches!(culprit, Ty::Param(_)) {
             format!("`{blamed}` needs a `Hash` bound")
         } else if matches!(culprit, Ty::Float) {
-            "`Float` equality is IEEE, so `NaN` is equal to nothing — including itself".to_string()
+            "`Float` is deliberately not hashable; choose an Int or String key".to_string()
         } else {
             format!("`{blamed}` has no hash")
         };
@@ -1626,6 +1772,39 @@ impl World {
             "map-key-type",
             span,
             format!("`{shown}` cannot be a map key — {detail}"),
+        ));
+    }
+
+    fn require_hashable_set_element(
+        &self,
+        element: &Ty,
+        bounds: &[BTreeSet<Trait>],
+        names: &[String],
+        span: Span,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) {
+        if traits::holds(self, element, Trait::Hash, bounds) {
+            return;
+        }
+        let culprit =
+            traits::blame(self, element, Trait::Hash, bounds).unwrap_or_else(|| element.clone());
+        let named = crate::check::types::WithParams {
+            names: self,
+            params: names,
+        };
+        let shown = display(element, &named);
+        let blamed = display(&culprit, &named);
+        let detail = if matches!(culprit, Ty::Param(_)) {
+            format!("`{blamed}` needs a `Hash` bound")
+        } else if matches!(culprit, Ty::Float) {
+            "`Float` is deliberately not hashable; choose an Int or String element".to_string()
+        } else {
+            format!("`{blamed}` has no hash")
+        };
+        diagnostics.push(Diagnostic::error(
+            "set-element-type",
+            span,
+            format!("`{shown}` cannot be a set element; {detail}"),
         ));
     }
 
@@ -1691,6 +1870,14 @@ impl World {
                     .map(|&t| self.lower_type(module_id, module, generics, bounds, t, diagnostics))
                     .collect(),
             ),
+            ast::TypeRefKind::Optional(inner) => self.option_of(self.lower_type(
+                module_id,
+                module,
+                generics,
+                bounds,
+                *inner,
+                diagnostics,
+            )),
             ast::TypeRefKind::Fn { params, ret, uses } => {
                 if let Some(clause) = uses {
                     diagnostics.push(Diagnostic::error(
@@ -1776,6 +1963,12 @@ impl World {
                     "Float" => return Ty::Float,
                     "Bool" => return Ty::Bool,
                     "String" => return Ty::Str,
+                    "Range" => {
+                        if !arity(0, "Range", diagnostics) {
+                            return Ty::Error;
+                        }
+                        return Ty::Struct(self.range, Vec::new());
+                    }
                     "List" => {
                         if !arity(1, "List", diagnostics) {
                             return Ty::Error;
@@ -1790,6 +1983,26 @@ impl World {
                         let key = it.next().unwrap();
                         self.require_hashable_key(&key, bounds, generics, span, diagnostics);
                         return Ty::Map(Box::new(key), Box::new(it.next().unwrap()));
+                    }
+                    "Set" => {
+                        if !arity(1, "Set", diagnostics) {
+                            return Ty::Error;
+                        }
+                        let elem = args.into_iter().next().unwrap();
+                        self.require_hashable_set_element(
+                            &elem,
+                            bounds,
+                            generics,
+                            span,
+                            diagnostics,
+                        );
+                        return Ty::Set(Box::new(elem));
+                    }
+                    "Deque" => {
+                        if !arity(1, "Deque", diagnostics) {
+                            return Ty::Error;
+                        }
+                        return Ty::Deque(Box::new(args.into_iter().next().unwrap()));
                     }
                     "Option" => {
                         if !arity(1, "Option", diagnostics) {
@@ -2008,6 +2221,9 @@ fn unifiable(
         // A type that already produced a diagnostic must not produce a second.
         (Ty::Error, _) | (_, Ty::Error) => true,
         (Ty::List(x), Ty::List(y)) => unifiable(x, sa, y, sb, bound, next),
+        (Ty::Set(x), Ty::Set(y)) | (Ty::Deque(x), Ty::Deque(y)) => {
+            unifiable(x, sa, y, sb, bound, next)
+        }
         (Ty::Task(x), Ty::Task(y)) => unifiable(x, sa, y, sb, bound, next),
         (Ty::Chan(x), Ty::Chan(y)) => unifiable(x, sa, y, sb, bound, next),
         (Ty::Map(k1, v1), Ty::Map(k2, v2)) => {

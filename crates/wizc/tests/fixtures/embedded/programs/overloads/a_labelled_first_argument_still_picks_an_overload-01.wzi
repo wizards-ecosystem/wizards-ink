@@ -1,0 +1,21 @@
+struct Pixel {
+    r: Int
+}
+
+struct Sound {
+    hz: Int
+}
+
+fn describe(p: Pixel, prefix: String) -> String {
+    "{prefix}pixel {p.r}"
+}
+
+fn describe(s: Sound, prefix: String) -> String {
+    "{prefix}sound {s.hz}"
+}
+
+fn main() uses io {
+    print(describe(p: Pixel(r: 1), prefix: "a "))
+    print(describe(prefix: "b ", s: Sound(hz: 440)))
+    print(describe(Pixel(r: 3), prefix: "c "))
+}

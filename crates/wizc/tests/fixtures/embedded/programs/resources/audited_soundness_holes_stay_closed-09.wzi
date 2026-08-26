@@ -1,0 +1,10 @@
+fn eat(l: Ledger) -> Int uses io {
+    close(l)
+    1
+}
+
+fn main() uses io {
+    let c = Ledger(name: "c")
+    let o: Int? = Some(5)
+    print("{o ?? eat(c)}")
+}

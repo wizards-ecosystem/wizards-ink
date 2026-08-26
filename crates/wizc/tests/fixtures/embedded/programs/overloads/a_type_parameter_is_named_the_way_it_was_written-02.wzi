@@ -1,0 +1,3 @@
+fn pick<Elem>(m: Map<Elem, Int>) -> Int {
+    1
+}

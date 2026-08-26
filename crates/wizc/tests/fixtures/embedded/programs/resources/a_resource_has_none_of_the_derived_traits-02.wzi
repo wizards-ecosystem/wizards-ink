@@ -1,0 +1,5 @@
+fn main() uses io {
+    let l = Ledger(name: "a")
+    let m = Ledger(name: "b")
+    print("{l == m}")
+}

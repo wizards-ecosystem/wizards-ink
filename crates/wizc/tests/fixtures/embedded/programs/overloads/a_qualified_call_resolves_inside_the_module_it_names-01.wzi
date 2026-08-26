@@ -1,0 +1,10 @@
+import lib
+
+fn describe(p: lib.Pixel) -> String {
+    "MAIN"
+}
+
+fn main() uses io {
+    print("{lib.describe(lib.Pixel(r: 1))}")
+    print("{lib.describe(lib.Sound(hz: 9))}")
+}

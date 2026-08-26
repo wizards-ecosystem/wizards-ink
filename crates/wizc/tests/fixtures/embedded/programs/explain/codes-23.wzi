@@ -1,0 +1,7 @@
+struct P {
+    a: Int
+}
+
+fn f(o: P?) {
+    o?.a = 1
+}

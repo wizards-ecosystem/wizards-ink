@@ -1,0 +1,4 @@
+fn f() uses io, // c
+    fs.read {
+    let a = 1
+}

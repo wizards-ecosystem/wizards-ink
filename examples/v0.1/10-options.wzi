@@ -2,7 +2,7 @@
 
 struct User {
     name: String
-    nickname: Option<String>
+    nickname: String?
 }
 
 fn display_name(u: User) -> String {
@@ -12,7 +12,7 @@ fn display_name(u: User) -> String {
     }
 }
 
-fn find_user(users: List<User>, name: String) -> Option<User> {
+fn find_user(users: List<User>, name: String) -> User? {
     for u in users {
         if u.name == name {
             return Some(u)

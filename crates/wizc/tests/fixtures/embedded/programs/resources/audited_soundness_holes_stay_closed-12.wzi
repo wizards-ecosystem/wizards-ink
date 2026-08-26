@@ -1,0 +1,6 @@
+fn main() uses io {
+    scope {
+        let a = Ledger(name: "a")
+        let t = spawn close(a)
+    }
+}

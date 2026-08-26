@@ -1,6 +1,8 @@
 # Wizzy Spec — 10. Traits (v0.2)
 
-Decision: [ADR-0024](../decisions/0024-derived-traits.md).
+Decisions: [ADR-0024](../decisions/0024-derived-traits.md),
+[ADR-0058](../decisions/0058-float-is-total.md), and
+[ADR-0067](../decisions/0067-set-and-deque.md).
 
 Wizzy has four traits. Nobody writes them, nobody implements them, and there is no
 `trait` or `impl` keyword: they are **derived structurally** by the compiler, and their
@@ -11,7 +13,7 @@ only surface syntax is a **bound** on a type parameter.
 | `Show` | a text form, so `{x}` can interpolate it | `<T: Show>` |
 | `Eq` | structural `==` and `!=` | `<T: Eq>` |
 | `Ord` | `< <= > >=`, and `sort` | `<T: Ord>` |
-| `Hash` | being a map key | `<K: Hash>` |
+| `Hash` | being a map key or set element | `<K: Hash>` |
 
 ## Derivation is structural
 
@@ -23,18 +25,20 @@ A type has a trait exactly when everything it is built from has it.
 | `Float` | ✓ | ✓ | ✓ | **✗** |
 | `fn(...) -> T` | ✗ | ✗ | ✗ | ✗ |
 | `Map<K, V>` | as `K`, `V` | as `K`, `V` | **✗** | as `K`, `V` |
-| tuple, `List<T>`, struct, enum | as its parts | as its parts | as its parts | as its parts |
+| `Set<T>` | as `T` | as `T` | **✗** | as `T` |
+| tuple, `List<T>`, `Deque<T>`, struct, enum | as its parts | as its parts | as its parts | as its parts |
 
-`Float` is ordered but never hashable, and the asymmetry is the point: sorting needs a
-total order, and IEEE **totalOrder** is one (so `sort` is total and deterministic, with
-`NaN` at the end and `-0.0` below `+0.0`); hashing needs an *equivalence*, and IEEE
-equality is not one — `NaN` equals nothing, including itself. A `Float` anywhere inside
-a type rules that type out as a map key.
+`Float` is ordered but never hashable. Every Float is finite, so IEEE **totalOrder** gives
+sorting one total, deterministic answer, including `-0.0` below `+0.0`. The no-`Hash`
+boundary from ADR-0024 remains deliberately conservative: numerical equality is not an
+application's key identity, so code must choose and normalize an `Int` or `String` key
+explicitly. A `Float` anywhere inside a type rules that type out as a map key.
 
 Enums order by **variant declaration order**, then by payload: in
 `enum Option<T> { Some(T) None }`, every `Some` sorts before `None`. Structs order field
-by field, in declaration order. Maps have no order at all — their equality ignores
-insertion order, so any order would be a lie.
+by field, in declaration order. Maps and sets have no `Ord`: their equality ignores
+insertion order, so presenting that observable iteration order as value order would be a
+lie. Deques compare lexicographically from front to back, like lists.
 
 ## Bounds
 
@@ -50,7 +54,7 @@ fn largest<T: Ord>(xs: List<T>, fallback: T) -> T {
 }
 
 fn tally<K: Hash>(keys: List<K>) -> Map<K, Int> {
-    var out: Map<K, Int> = [:]
+    var out = Map<K, Int>()
     for k in keys {
         out[k] = (out[k] ?? 0) + 1
     }
@@ -70,6 +74,8 @@ struct Keyed<K: Hash, V> {
   else.
 - `Map<K, V>` carries a built-in `K: Hash`, so the error lands on the type
   (`Map<Float, Int>`), not on a lookup deep inside a body.
+- `Set<T>` likewise carries `T: Hash`, so `Set<Float>` and `Set<T>` in an unbounded
+  generic signature are rejected at the type.
 
 Bounds are checked wherever a generic is used, against the resolved type arguments:
 

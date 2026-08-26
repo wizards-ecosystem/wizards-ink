@@ -20,7 +20,7 @@ which need the v0.3 capability runtime.
 ## The model
 
 An **effect** is a static label describing what running a function may do to the world:
-`io`, `fs.read`, `fs.write`, `net`, `process`, `time`, `random`, `state` (touches a
+`io`, `fs.read`, `fs.write`, `net`, `proc`, `time`, `random`, `state` (touches a
 `Shared<T>`), `ambient` (uses convenience-mode default authority —
 [authority.md](authority.md)). Effects are **transitive**: a function has the union of
 its own primitive effects and those of everything it calls.

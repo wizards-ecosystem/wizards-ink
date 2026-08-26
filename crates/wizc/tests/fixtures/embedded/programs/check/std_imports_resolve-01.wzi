@@ -1,0 +1,8 @@
+import std.fs
+import std.env
+
+fn f() -> Result<String, fs.Error> uses env, fs.read {
+    let args = env.args()
+    let _ = args.len()
+    fs.read_text("x.txt")
+}

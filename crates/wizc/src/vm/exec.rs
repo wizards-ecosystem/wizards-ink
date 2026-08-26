@@ -10,12 +10,13 @@ use std::collections::{HashSet, VecDeque};
 use std::io::Write;
 use std::rc::Rc;
 
+use crate::ast::BinOp;
 use crate::check::types::{ConstId, FnId, ModuleId};
 use crate::check::{Checked, world};
 use crate::interp::builtins::Host;
 use crate::interp::value::{
-    Capture, ChanState, ClosureValue, MapKey, TaskResult, Value, WzMap, compare_values,
-    format_value, render_display, values_equal,
+    Capture, ChanState, ClosureValue, MapKey, TaskResult, Value, WzMap, WzSet, checked_float,
+    compare_values, float_binary, format_value, render_display, values_equal,
 };
 use crate::interp::{Panic, StackEntry};
 use crate::span::Span;
@@ -513,7 +514,11 @@ impl<'a> Vm<'a> {
 
         match op {
             Op::Int(dst, n) => self.set_reg(base, dst, Value::Int(n)),
-            Op::Float(dst, f) => self.set_reg(base, dst, Value::Float(f)),
+            Op::Float(dst, f) => self.set_reg(
+                base,
+                dst,
+                Value::Float(checked_float(f).expect("lowering admits only finite Float literals")),
+            ),
             Op::Bool(dst, b) => self.set_reg(base, dst, Value::Bool(b)),
             Op::Str(dst, index) => {
                 let text = Value::str(&self.program.strings[index as usize]);
@@ -602,16 +607,30 @@ impl<'a> Vm<'a> {
                     }
                 }
             }
-            Op::AddFloat(dst, a, b) => self.float_op(base, dst, a, b, |x, y| x + y),
-            Op::SubFloat(dst, a, b) => self.float_op(base, dst, a, b, |x, y| x - y),
-            Op::MulFloat(dst, a, b) => self.float_op(base, dst, a, b, |x, y| x * y),
-            Op::DivFloat(dst, a, b) => self.float_op(base, dst, a, b, |x, y| x / y),
-            Op::RemFloat(dst, a, b) => self.float_op(base, dst, a, b, |x, y| x % y),
+            Op::AddFloat(dst, a, b) => {
+                self.float_op(base, dst, a, b, BinOp::Add, Site { module, span })?
+            }
+            Op::SubFloat(dst, a, b) => {
+                self.float_op(base, dst, a, b, BinOp::Sub, Site { module, span })?
+            }
+            Op::MulFloat(dst, a, b) => {
+                self.float_op(base, dst, a, b, BinOp::Mul, Site { module, span })?
+            }
+            Op::DivFloat(dst, a, b) => {
+                self.float_op(base, dst, a, b, BinOp::Div, Site { module, span })?
+            }
+            Op::RemFloat(dst, a, b) => {
+                self.float_op(base, dst, a, b, BinOp::Rem, Site { module, span })?
+            }
             Op::NegFloat(dst, src) => {
                 let Value::Float(f) = self.read_reg(base, src) else {
                     unreachable!()
                 };
-                self.set_reg(base, dst, Value::Float(crate::interp::eval::canonical(-f)));
+                self.set_reg(
+                    base,
+                    dst,
+                    Value::Float(checked_float(-f).expect("negation stays finite")),
+                );
             }
             Op::Not(dst, src) => {
                 let Value::Bool(b) = self.read_reg(base, src) else {
@@ -660,6 +679,12 @@ impl<'a> Vm<'a> {
             Op::Tuple(dst, start, count) => {
                 let items = self.collect(base, start, count, false);
                 self.set_reg(base, dst, Value::Tuple(Rc::new(items)));
+            }
+            Op::Set(dst) => {
+                self.set_reg(base, dst, Value::Set(Rc::new(WzSet::default())));
+            }
+            Op::Deque(dst) => {
+                self.set_reg(base, dst, Value::Deque(Rc::new(VecDeque::new())));
             }
             Op::MapLit(dst, start, pairs) => {
                 let mut map = WzMap::default();
@@ -799,6 +824,8 @@ impl<'a> Vm<'a> {
                 let len = match self.read_reg(base, src) {
                     Value::List(items) => items.len(),
                     Value::Map(map) => map.len(),
+                    Value::Set(set) => set.len(),
+                    Value::Deque(deque) => deque.len(),
                     other => unreachable!("iterating {other:?} survived checking"),
                 };
                 self.set_reg(base, dst, Value::Int(len as i64));
@@ -813,6 +840,8 @@ impl<'a> Vm<'a> {
                         let (key, value) = map.iter().nth(at as usize).expect("in range");
                         Value::Tuple(Rc::new(vec![key.to_value(), value.clone()]))
                     }
+                    Value::Set(set) => set.iter().nth(at as usize).expect("in range").to_value(),
+                    Value::Deque(deque) => deque[at as usize].clone(),
                     other => unreachable!("iterating {other:?} survived checking"),
                 };
                 self.set_reg(base, dst, value);
@@ -971,13 +1000,23 @@ impl<'a> Vm<'a> {
         }
     }
 
-    fn float_op(&mut self, base: usize, dst: Reg, a: Reg, b: Reg, op: fn(f64, f64) -> f64) {
+    fn float_op(
+        &mut self,
+        base: usize,
+        dst: Reg,
+        a: Reg,
+        b: Reg,
+        op: BinOp,
+        site: Site,
+    ) -> Trap<()> {
         let (Value::Float(x), Value::Float(y)) = (self.read_reg(base, a), self.read_reg(base, b))
         else {
             unreachable!("Float operands survived checking")
         };
-        let value = crate::interp::eval::canonical(op(x, y));
+        let value = float_binary(op, x, y)
+            .map_err(|message| self.raise_boxed(site.module, site.span, message.into()))?;
         self.set_reg(base, dst, Value::Float(value));
+        Ok(())
     }
 
     fn make_closure(&mut self, frame: usize, body: BodyId, captures: u32) -> Value {

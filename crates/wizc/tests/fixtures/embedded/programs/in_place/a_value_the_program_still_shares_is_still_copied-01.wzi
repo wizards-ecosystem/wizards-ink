@@ -1,0 +1,6 @@
+fn main() uses io {
+    var xs = [1, 2, 3]
+    let copy = xs
+    xs.push(4)
+    print("{xs} {copy}")
+}

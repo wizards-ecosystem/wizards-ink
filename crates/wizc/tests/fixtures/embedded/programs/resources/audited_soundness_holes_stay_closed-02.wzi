@@ -1,0 +1,10 @@
+fn steal(l: inout Ledger) -> Ledger {
+    l
+}
+
+fn main() uses io {
+    var a = Ledger(name: "a")
+    let b = steal(&a)
+    close(b)
+    close(a)
+}

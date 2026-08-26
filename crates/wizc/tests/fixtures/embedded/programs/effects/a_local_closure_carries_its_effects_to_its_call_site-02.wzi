@@ -1,0 +1,4 @@
+fn f() {
+    let shout = fn() { print("x") }
+    shout()
+}

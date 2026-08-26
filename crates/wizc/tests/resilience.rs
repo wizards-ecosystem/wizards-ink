@@ -30,17 +30,19 @@ fn codes(source: &str) -> Vec<&'static str> {
 
 #[test]
 fn a_syntax_error_does_not_hide_the_type_errors() {
-    let found = codes(
-        "fn f() -> Int {\n    \"not an int\"\n}\n\nfn main() uses io {\n    print(\"hi\"\n}\n",
-    );
+    let found = codes(include_str!(
+        "fixtures/embedded/syntax-errors/resilience/a_syntax_error_does_not_hide_the_type_errors-01.wzi"
+    ));
     assert!(found.contains(&"type-mismatch"), "{found:?}");
     assert!(found.contains(&"expected"), "{found:?}");
 }
 
 #[test]
 fn the_two_halves_arrive_in_source_order() {
-    let found =
-        session("fn main() uses io {\n    let n: Int = \"s\"\n    print(\"hi\"\n}\n").diagnostics();
+    let found = session(include_str!(
+        "fixtures/embedded/syntax-errors/resilience/the_two_halves_arrive_in_source_order-01.wzi"
+    ))
+    .diagnostics();
     let spans: Vec<u32> = found.iter().map(|e| e.diagnostic.span.start).collect();
     let mut sorted = spans.clone();
     sorted.sort();
@@ -49,8 +51,9 @@ fn the_two_halves_arrive_in_source_order() {
 
 #[test]
 fn an_item_after_a_broken_one_is_still_checked() {
-    let found =
-        codes("enum A {\n    P Q\n}\n\nfn later() -> Int {\n    \"s\"\n}\n\nfn main() {\n}\n");
+    let found = codes(include_str!(
+        "fixtures/embedded/syntax-errors/resilience/an_item_after_a_broken_one_is_still_checked-01.wzi"
+    ));
     assert!(found.contains(&"type-mismatch"), "{found:?}");
 }
 
@@ -58,34 +61,38 @@ fn an_item_after_a_broken_one_is_still_checked() {
 fn while_is_one_diagnostic_and_the_loop_still_checks() {
     // The word is wrong and the loop is not: `while` parses as the `for` it
     // means, so what follows is checked instead of resynchronised past.
-    let found = codes(
-        "fn main() uses io {\n    var i = 0\n    while i < 3 {\n        i = i + 1\n    }\n    print(\"{i}\")\n}\n",
-    );
+    let found = codes(include_str!(
+        "fixtures/embedded/syntax-errors/resilience/while_is_one_diagnostic_and_the_loop_still_checks-01.wzi"
+    ));
     assert_eq!(found, vec!["one-loop"]);
 }
 
 #[test]
 fn a_type_error_inside_a_while_body_is_reported() {
-    let found = codes(
-        "fn main() uses io {\n    var i = 0\n    while i < 3 {\n        let n: Int = \"s\"\n    }\n}\n",
-    );
+    let found = codes(include_str!(
+        "fixtures/embedded/syntax-errors/resilience/a_type_error_inside_a_while_body_is_reported-01.wzi"
+    ));
     assert!(found.contains(&"one-loop"), "{found:?}");
     assert!(found.contains(&"type-mismatch"), "{found:?}");
 }
 
 #[test]
 fn loop_is_the_for_with_no_condition() {
-    let found = codes(
-        "fn main() {\n    var i = 0\n    loop {\n        i = i + 1\n        if i > 2 {\n            break\n        }\n    }\n}\n",
-    );
+    let found = codes(include_str!(
+        "fixtures/embedded/syntax-errors/resilience/loop_is_the_for_with_no_condition-01.wzi"
+    ));
     assert_eq!(found, vec!["one-loop"]);
 }
 
 #[test]
 fn both_misspelled_loops_carry_a_machine_applicable_edit() {
     for source in [
-        "fn main() {\n    while true {\n    }\n}\n",
-        "fn main() {\n    loop {\n        break\n    }\n}\n",
+        include_str!(
+            "fixtures/embedded/syntax-errors/resilience/both_misspelled_loops_carry_a_machine_applicable_edit-01.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/syntax-errors/resilience/both_misspelled_loops_carry_a_machine_applicable_edit-02.wzi"
+        ),
     ] {
         let found = session(source).diagnostics();
         let fixit = found
@@ -105,13 +112,15 @@ fn both_misspelled_loops_carry_a_machine_applicable_edit() {
 fn do_has_no_loop_to_recover_into() {
     // `do { } while` is a different shape, not a misspelt `for`, so it stays
     // an error tree rather than being bent into one.
-    let found = codes("fn main() {\n    do {\n    }\n}\n");
+    let found = codes(include_str!(
+        "fixtures/embedded/syntax-errors/resilience/do_has_no_loop_to_recover_into-01.wzi"
+    ));
     assert!(found.contains(&"one-loop"), "{found:?}");
 }
 
 fn deep(n: usize) -> String {
     format!(
-        "fn main() uses io {{\n    let _ = {}1{}\n    print(\"done\")\n}}\n",
+        include_str!("fixtures/embedded/templates/resilience/deep-01.wzi"),
         "[".repeat(n),
         "]".repeat(n)
     )
@@ -152,17 +161,19 @@ fn an_unreadable_character_does_not_invent_a_missing_argument() {
     // The lexer used to drop what it could not read, so `f(1, @)` reached the
     // checker as `f(1)` and the reader was told they had forgotten an
     // argument they had written.
-    let found = codes(
-        "fn f(a: Int, b: Int) -> Int {\n    a + b\n}\n\nfn main() uses io {\n    print(\"{f(1, @)}\")\n}\n",
-    );
-    assert_eq!(found, vec!["invalid-character"]);
+    let found = codes(include_str!(
+        "fixtures/embedded/syntax-errors/resilience/an_unreadable_character_does_not_invent_a_missing_argument-01.wzi"
+    ));
+    assert_eq!(found, vec!["closed-punctuation"]);
 }
 
 #[test]
 fn an_unreadable_character_in_a_list_is_one_diagnostic() {
     assert_eq!(
-        codes("fn main() uses io {\n    let xs = [1, @, 3]\n    print(\"{xs}\")\n}\n"),
-        vec!["invalid-character"]
+        codes(include_str!(
+            "fixtures/embedded/syntax-errors/resilience/an_unreadable_character_in_a_list_is_one_diagnostic-01.wzi"
+        )),
+        vec!["closed-punctuation"]
     );
 }
 
@@ -171,7 +182,9 @@ fn a_file_with_an_unreadable_character_is_not_formatted() {
     // The formatter re-emits a program from its tree, so it declines a file
     // it cannot read rather than printing one with a hole where the token
     // was. (That the tree itself keeps the token is checked in the parser.)
-    let source = "fn main() uses io {\n    let xs = [1, @, 3]\n    print(\"hi\")\n}\n";
+    let source = include_str!(
+        "fixtures/embedded/syntax-errors/resilience/a_file_with_an_unreadable_character_is_not_formatted-01.wzi"
+    );
     assert!(wizc::fmt::format(source).is_err());
 }
 
@@ -185,12 +198,12 @@ fn a_file_with_an_unreadable_character_is_not_formatted() {
 /// was meant to be, and the rest of the program elaborates.
 #[test]
 fn a_reserved_word_where_a_name_goes_is_reported_once() {
-    let found = codes(
-        "struct Query {\n    where: String\n}\n\nfn main() uses io {\n    let q = Query(where: \"x\")\n    print(q.where)\n}\n",
-    );
+    let found = codes(include_str!(
+        "fixtures/embedded/syntax-errors/resilience/a_reserved_word_where_a_name_goes_is_reported_once-01.wzi"
+    ));
     assert_eq!(
         found,
-        vec!["reserved-word", "reserved-word", "reserved-word"],
+        vec!["no-where-clause", "no-where-clause", "no-where-clause"],
         "one per occurrence: the field, the label, the access"
     );
 }
@@ -199,16 +212,19 @@ fn a_reserved_word_where_a_name_goes_is_reported_once() {
 fn a_reserved_word_can_be_read_and_written() {
     // Five occurrences, five diagnostics. The body used to split in two at
     // `where + 1`, which added a type error about a function that is fine.
-    let found = codes(
-        "fn spec(where: Int) -> Int {\n    where + 1\n}\n\nfn main() uses io {\n    print(\"{spec(where: 1)}\")\n}\n",
-    );
-    assert_eq!(found.iter().filter(|c| **c == "reserved-word").count(), 5);
+    let found = codes(include_str!(
+        "fixtures/embedded/syntax-errors/resilience/a_reserved_word_can_be_read_and_written-01.wzi"
+    ));
+    assert_eq!(found.iter().filter(|c| **c == "reserved-word").count(), 2);
+    assert_eq!(found.iter().filter(|c| **c == "no-where-clause").count(), 3);
     assert_eq!(found.len(), 5, "{found:?}");
 }
 
 #[test]
 fn an_import_of_a_reserved_word_says_which_word() {
-    let found = codes("import spec\n\nfn main() uses io {\n    print(\"hi\")\n}\n");
+    let found = codes(include_str!(
+        "fixtures/embedded/syntax-errors/resilience/an_import_of_a_reserved_word_says_which_word-01.wzi"
+    ));
     assert!(found.contains(&"reserved-word"), "{found:?}");
 }
 
@@ -217,12 +233,16 @@ fn a_loop_keyword_is_still_not_a_name() {
     // `while` and `loop` are the loop they mean; `do` is a shape Wizzy does
     // not have, so there is nothing to read it as.
     assert_eq!(
-        codes("fn main() {\n    var i = 0\n    while i < 2 {\n        i = i + 1\n    }\n}\n"),
+        codes(include_str!(
+            "fixtures/embedded/syntax-errors/resilience/a_loop_keyword_is_still_not_a_name-01.wzi"
+        )),
         vec!["one-loop"]
     );
     assert!(
-        codes("fn main() uses io {\n    do {\n        print(\"x\")\n    }\n}\n")
-            .contains(&"one-loop")
+        codes(include_str!(
+            "fixtures/embedded/syntax-errors/resilience/a_loop_keyword_is_still_not_a_name-02.wzi"
+        ))
+        .contains(&"one-loop")
     );
 }
 
@@ -235,20 +255,12 @@ fn a_loop_keyword_is_still_not_a_name() {
 #[test]
 fn a_reserved_word_is_a_name_in_every_position() {
     for source in [
-        "fn main() uses io {
-    let xs = [1, 2]
-    for spec in xs {
-        print(\"{spec}\")
-    }
-}
-",
-        "fn main() uses io {
-    let pairs = [(1, 2)]
-    for (spec, b) in pairs {
-        print(\"{spec} {b}\")
-    }
-}
-",
+        include_str!(
+            "fixtures/embedded/syntax-errors/resilience/a_reserved_word_is_a_name_in_every_position-01.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/syntax-errors/resilience/a_reserved_word_is_a_name_in_every_position-02.wzi"
+        ),
     ] {
         let found = codes(source);
         assert!(
@@ -266,14 +278,10 @@ fn a_reserved_word_is_a_name_in_every_position() {
 /// one.
 #[test]
 fn a_reserved_word_does_not_become_an_unknown_name() {
-    let found = codes(
-        "fn main() {
-    let a = where + 1
-    print(\"{a}\")
-}
-",
-    );
-    assert!(found.contains(&"reserved-word"), "{found:?}");
+    let found = codes(include_str!(
+        "fixtures/embedded/syntax-errors/resilience/a_reserved_word_does_not_become_an_unknown_name-01.wzi"
+    ));
+    assert!(found.contains(&"no-where-clause"), "{found:?}");
     assert!(found.contains(&"missing-effect"), "{found:?}");
     assert!(!found.contains(&"unknown-name"), "{found:?}");
 }
@@ -292,17 +300,22 @@ fn a_chain_is_nesting_too() {
         .collect::<Vec<_>>()
         .join(" + ");
     let found = codes(&format!(
-        "fn f() -> Int {{
-    {long}
-}}
-"
+        include_str!("fixtures/embedded/templates/resilience/a_chain_is_nesting_too-01.wzi"),
+        long = long
     ));
     assert!(found.contains(&"nesting-limit"), "{found:?}");
-
-    let mut chain = String::from(
-        "fn f(n: Int) -> Int {
-    if n == 0 { 0 }",
+    assert_eq!(
+        found
+            .iter()
+            .filter(|&&code| code == "nesting-limit")
+            .count(),
+        1,
+        "{found:?}"
     );
+
+    let mut chain = String::from(include_str!(
+        "fixtures/embedded/templates/resilience/a_chain_is_nesting_too-02.wzi"
+    ));
     for i in 1..2_000 {
         chain.push_str(&format!(" else if n == {i} {{ {i} }}"));
     }
@@ -313,6 +326,14 @@ fn a_chain_is_nesting_too() {
     );
     let found = codes(&chain);
     assert!(found.contains(&"nesting-limit"), "{found:?}");
+    assert_eq!(
+        found
+            .iter()
+            .filter(|&&code| code == "nesting-limit")
+            .count(),
+        1,
+        "{found:?}"
+    );
 }
 
 #[test]
@@ -322,10 +343,10 @@ fn a_chain_a_person_might_write_is_fine() {
         .join(" + ");
     assert!(
         codes(&format!(
-            "fn f() -> Int {{
-    {ordinary}
-}}
-"
+            include_str!(
+                "fixtures/embedded/templates/resilience/a_chain_a_person_might_write_is_fine-01.wzi"
+            ),
+            ordinary = ordinary
         ))
         .is_empty()
     );
@@ -351,7 +372,12 @@ fn nesting_is_bounded_by_depth_not_by_one_axis_at_a_time() {
         }
         expr = wrapped;
     }
-    let text = format!("fn f() {{\n    let x = {expr}\n}}\n");
+    let text = format!(
+        include_str!(
+            "fixtures/embedded/templates/resilience/nesting_is_bounded_by_depth_not_by_one_axis_at_a_time-01.wzi"
+        ),
+        expr = expr
+    );
     assert!(text.len() > 100_000, "{} bytes", text.len());
 
     // The passes below are what the bound is measured against, so they get the
@@ -386,7 +412,12 @@ fn nesting_is_bounded_by_depth_not_by_one_axis_at_a_time() {
 fn a_statement_after_a_deep_one_is_still_read() {
     let deep = format!("{}1{}", "(".repeat(400), ")".repeat(400));
     wizc::on_big_stack(move || {
-        let text = format!("fn main() {{\n    let x = {deep}\n    let y = zzz_canary\n}}\n");
+        let text = format!(
+            include_str!(
+                "fixtures/embedded/templates/resilience/a_statement_after_a_deep_one_is_still_read-01.wzi"
+            ),
+            deep = deep
+        );
         let lexed = lexer::lex(&text);
         let parsed = parser::parse(&text, &lexed);
         let lowered = lower::lower(&text, &lexed, &parsed.tree);
@@ -416,14 +447,26 @@ fn one_mistake_is_reported_once() {
     for (source, code) in [
         // `trait Foo { .. }` used to give `reserved-word`, then a missing
         // newline for `Foo {`, then a bad item for the closing brace.
-        ("trait Foo {\n}\n\nfn g() {\n}\n", "reserved-word"),
         (
-            "impl Foo for Bar {\n    fn a() {\n    }\n}\n",
-            "reserved-word",
+            include_str!(
+                "fixtures/embedded/syntax-errors/resilience/one_mistake_is_reported_once-01.wzi"
+            ),
+            "no-user-traits",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/syntax-errors/resilience/one_mistake_is_reported_once-02.wzi"
+            ),
+            "no-user-traits",
         ),
         // `List<>` used to give `expected-type` and then `expected >`,
         // because reading `>` as a type consumed the closer.
-        ("fn f(x: List<>) {\n}\n", "type-arity"),
+        (
+            include_str!(
+                "fixtures/embedded/programs/resilience/one_mistake_is_reported_once-03.wzi"
+            ),
+            "type-arity",
+        ),
     ] {
         let lexed = lexer::lex(source);
         let parsed = parser::parse(source, &lexed);
@@ -452,7 +495,9 @@ fn one_mistake_is_reported_once() {
 /// ADR-0029: the tree elaborates.
 #[test]
 fn the_arguments_of_an_unknown_call_are_still_checked() {
-    let source = "fn f() {\n    g(1, zzz_canary)\n}\n";
+    let source = include_str!(
+        "fixtures/embedded/programs/resilience/the_arguments_of_an_unknown_call_are_still_checked-01.wzi"
+    );
     let lexed = lexer::lex(source);
     let parsed = parser::parse(source, &lexed);
     let lowered = lower::lower(source, &lexed, &parsed.tree);
@@ -478,7 +523,9 @@ fn the_arguments_of_an_unknown_call_are_still_checked() {
 /// so it is an error — but refusing to read it is what turned one into four.
 #[test]
 fn an_else_on_its_own_line_is_read_anyway() {
-    let source = "fn f(a: Bool) -> Int {\n    if a { 1 }\n    else { zzz_canary }\n}\n";
+    let source = include_str!(
+        "fixtures/embedded/syntax-errors/resilience/an_else_on_its_own_line_is_read_anyway-01.wzi"
+    );
     let lexed = lexer::lex(source);
     let parsed = parser::parse(source, &lexed);
     let lowered = lower::lower(source, &lexed, &parsed.tree);
@@ -512,7 +559,9 @@ fn an_else_on_its_own_line_is_read_anyway() {
     );
     assert_eq!(
         fixed,
-        "fn f(a: Bool) -> Int {\n    if a { 1 } else { zzz_canary }\n}\n"
+        include_str!(
+            "fixtures/embedded/programs/resilience/an_else_on_its_own_line_is_read_anyway-02.wzi"
+        )
     );
 }
 
@@ -526,10 +575,18 @@ fn an_else_on_its_own_line_is_read_anyway() {
 #[test]
 fn an_item_with_no_name_still_has_its_body_checked() {
     for source in [
-        "fn (a: Int) {\n    let b = zzz_canary\n}\n",
-        "struct {\n    x: zzz_canary\n}\n",
-        "enum {\n    P(zzz_canary)\n}\n",
-        "let = zzz_canary\nfn main() {\n}\n",
+        include_str!(
+            "fixtures/embedded/syntax-errors/resilience/an_item_with_no_name_still_has_its_body_checked-01.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/syntax-errors/resilience/an_item_with_no_name_still_has_its_body_checked-02.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/syntax-errors/resilience/an_item_with_no_name_still_has_its_body_checked-03.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/syntax-errors/resilience/an_item_with_no_name_still_has_its_body_checked-04.wzi"
+        ),
     ] {
         let lexed = lexer::lex(source);
         let parsed = parser::parse(source, &lexed);
@@ -548,7 +605,9 @@ fn an_item_with_no_name_still_has_its_body_checked() {
 
     // Two of them are not duplicates of each other: the name each is registered
     // under is where its missing name would have been.
-    let source = "fn (a: Int) {\n    let b = zzz_one\n}\nfn (c: Int) {\n    let d = zzz_two\n}\n";
+    let source = include_str!(
+        "fixtures/embedded/syntax-errors/resilience/an_item_with_no_name_still_has_its_body_checked-05.wzi"
+    );
     let lexed = lexer::lex(source);
     let parsed = parser::parse(source, &lexed);
     let lowered = lower::lower(source, &lexed, &parsed.tree);
@@ -565,7 +624,9 @@ fn an_item_with_no_name_still_has_its_body_checked() {
 /// And nothing can refer to it, or be told to.
 #[test]
 fn an_unnamed_item_is_not_offered_as_a_name() {
-    let source = "fn (a: Int) {\n    let b = 1\n}\nfn main() {\n    let c = ???\n}\n";
+    let source = include_str!(
+        "fixtures/embedded/syntax-errors/resilience/an_unnamed_item_is_not_offered_as_a_name-01.wzi"
+    );
     let session = Session::from_modules(
         vec![project::analyze_source(
             "main",
@@ -591,15 +652,29 @@ fn an_unnamed_item_is_not_offered_as_a_name() {
 #[test]
 fn junk_that_ends_a_statement_is_the_whole_complaint() {
     for (source, cause) in [
-        ("fn main() {\n    var n = 1\n    n++\n}\n", "no-increment"),
-        ("fn main() {\n    var n = 1\n    n--\n}\n", "no-decrement"),
         (
-            "fn main() {\n    var n = 1\n    n;\n    n = 2\n}\n",
+            include_str!(
+                "fixtures/embedded/syntax-errors/resilience/junk_that_ends_a_statement_is_the_whole_complaint-01.wzi"
+            ),
+            "no-increment",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/syntax-errors/resilience/junk_that_ends_a_statement_is_the_whole_complaint-02.wzi"
+            ),
+            "no-decrement",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/syntax-errors/resilience/junk_that_ends_a_statement_is_the_whole_complaint-03.wzi"
+            ),
             "no-semicolons",
         ),
         (
-            "fn f(xs: List<Int>) {\n    xs.len() @\n}\n",
-            "invalid-character",
+            include_str!(
+                "fixtures/embedded/syntax-errors/resilience/junk_that_ends_a_statement_is_the_whole_complaint-04.wzi"
+            ),
+            "closed-punctuation",
         ),
     ] {
         let found = codes(source);
@@ -611,9 +686,11 @@ fn junk_that_ends_a_statement_is_the_whole_complaint() {
 /// its value was thrown away.
 #[test]
 fn a_cut_short_statement_still_reports_what_is_wrong_inside_it() {
-    let found = codes("fn main() {\n    nowhere() @\n}\n");
+    let found = codes(include_str!(
+        "fixtures/embedded/syntax-errors/resilience/a_cut_short_statement_still_reports_what_is_wrong_inside_it-01.wzi"
+    ));
     assert!(found.contains(&"unknown-name"), "{found:?}");
-    assert!(found.contains(&"invalid-character"), "{found:?}");
+    assert!(found.contains(&"closed-punctuation"), "{found:?}");
     assert!(!found.contains(&"unused-result"), "{found:?}");
 }
 
@@ -622,11 +699,9 @@ fn a_cut_short_statement_still_reports_what_is_wrong_inside_it() {
 /// about `x` is a cascade about a mistake nobody made.
 #[test]
 fn a_wildcard_written_with_arguments_still_binds_them() {
-    let found = codes(
-        "enum Shape {\n    Circle(Int)\n    Square(Int)\n}\n\n\
-         fn area(s: Shape) -> Int {\n    match s {\n        Shape.Circle(r) => r\n\
-         \x20       _(x) => x\n    }\n}\n",
-    );
+    let found = codes(include_str!(
+        "fixtures/embedded/programs/resilience/a_wildcard_written_with_arguments_still_binds_them-01.wzi"
+    ));
     assert_eq!(found, vec!["wildcard-args"], "{found:?}");
 }
 
@@ -634,11 +709,9 @@ fn a_wildcard_written_with_arguments_still_binds_them() {
 /// otherwise land furthest from the diagnostic that caused it.
 #[test]
 fn a_name_nested_in_a_refused_wildcard_binds_too() {
-    let found = codes(
-        "enum Shape {\n    Circle(Int)\n    Square(Int)\n}\n\n\
-         fn area(s: Shape) -> Int {\n    match s {\n        Shape.Circle(r) => r\n\
-         \x20       _(Shape.Square(w)) => w\n    }\n}\n",
-    );
+    let found = codes(include_str!(
+        "fixtures/embedded/programs/resilience/a_name_nested_in_a_refused_wildcard_binds_too-01.wzi"
+    ));
     assert_eq!(found, vec!["wildcard-args"], "{found:?}");
 }
 
@@ -647,10 +720,9 @@ fn a_name_nested_in_a_refused_wildcard_binds_too() {
 /// the mention may be exactly what did not parse.
 #[test]
 fn a_body_that_did_not_parse_reports_no_unused_bindings() {
-    let found = codes(
-        "fn f(r: Result<Int, String>) -> Result<Int, String> {\n    match r {\n\
-         \x20       Ok(n) => Ok(n @)\n        Err(e) => Err(e)\n    }\n}\n",
-    );
+    let found = codes(include_str!(
+        "fixtures/embedded/syntax-errors/resilience/a_body_that_did_not_parse_reports_no_unused_bindings-01.wzi"
+    ));
     assert!(!found.contains(&"unused-binding"), "{found:?}");
     assert!(!found.is_empty(), "the body has to have failed to parse");
 }
@@ -660,16 +732,17 @@ fn a_body_that_did_not_parse_reports_no_unused_bindings() {
 /// it is a binding at all is what was not known.
 #[test]
 fn a_marked_binding_is_not_reported_unused() {
-    let found = codes(
-        "enum Color {\n    Red\n    Blue\n}\n\nfn main() uses io {\n    let c = Red\n\
-         \x20   match c {\n        Red => print(\"r\")\n        Blue => print(\"b\")\n    }\n}\n",
-    );
+    let found = codes(include_str!(
+        "fixtures/embedded/programs/resilience/a_marked_binding_is_not_reported_unused-01.wzi"
+    ));
     assert_eq!(found, vec!["unknown-name"], "{found:?}");
 }
 
 /// The warning itself is untouched where the body reads clean.
 #[test]
 fn a_name_nothing_mentions_is_still_reported() {
-    let found = codes("fn main() {\n    let unused = 42\n}\n");
+    let found = codes(include_str!(
+        "fixtures/embedded/programs/resilience/a_name_nothing_mentions_is_still_reported-01.wzi"
+    ));
     assert_eq!(found, vec!["unused-binding"], "{found:?}");
 }

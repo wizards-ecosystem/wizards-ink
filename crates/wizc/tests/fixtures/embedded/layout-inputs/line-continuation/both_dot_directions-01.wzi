@@ -1,0 +1,19 @@
+fn dot_links(value: String) -> Int {
+    let trailing = value.
+        len()
+    let leading = value
+        .len()
+    let commented = value. // continue through this comment
+        len()
+    trailing + leading + commented
+}
+
+fn optional_dot_links(value: Option<String>) -> Option<Int> {
+    let trailing = value?.
+        len()
+    let leading = value
+        ?.len()
+    let commented = value?. // continue through this comment
+        len()
+    trailing ?? leading ?? commented
+}

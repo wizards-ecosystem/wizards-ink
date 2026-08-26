@@ -575,6 +575,7 @@ impl<'a> Walk<'a> {
         let span = self.ast.expr(expr).span;
         match self.ast.expr(expr).kind.clone() {
             ExprKind::Missing
+            | ExprKind::EmptyCollection { .. }
             | ExprKind::Hole
             | ExprKind::Int(_)
             | ExprKind::Float(_)
@@ -805,6 +806,7 @@ impl<'a> Walk<'a> {
                 .first()
                 .is_some_and(|p| p.inout),
             CallTarget::Builtin(id) => self.world.builtin(id).first_inout,
+            CallTarget::Value => true,
             _ => false,
         }
     }
@@ -979,7 +981,9 @@ fn merge(a: HashMap<u32, Status>, b: HashMap<u32, Status>) -> HashMap<u32, Statu
 fn mentions_param(ty: &Ty) -> bool {
     match ty {
         Ty::Param(_) => true,
-        Ty::List(inner) | Ty::Task(inner) | Ty::Chan(inner) => mentions_param(inner),
+        Ty::List(inner) | Ty::Set(inner) | Ty::Deque(inner) | Ty::Task(inner) | Ty::Chan(inner) => {
+            mentions_param(inner)
+        }
         Ty::Map(key, value) => mentions_param(key) || mentions_param(value),
         Ty::Tuple(elems) => elems.iter().any(mentions_param),
         Ty::Fn(params, ret) => params.iter().any(mentions_param) || mentions_param(ret),

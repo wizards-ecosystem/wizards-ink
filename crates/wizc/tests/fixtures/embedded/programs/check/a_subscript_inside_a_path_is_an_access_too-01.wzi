@@ -1,0 +1,7 @@
+struct S {
+    a: Int
+}
+
+fn take(xs: inout List<Int>, v: Int) {
+    xs.push(v)
+}

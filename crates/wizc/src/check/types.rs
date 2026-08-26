@@ -29,6 +29,8 @@ pub enum Ty {
     Tuple(Vec<Ty>),
     List(Box<Ty>),
     Map(Box<Ty>, Box<Ty>),
+    Set(Box<Ty>),
+    Deque(Box<Ty>),
     Fn(Vec<Ty>, Box<Ty>),
     /// A running or finished green thread, joined for its value.
     Task(Box<Ty>),
@@ -56,6 +58,8 @@ impl Ty {
             Ty::Tuple(elems) => Ty::Tuple(elems.iter().map(|t| t.instantiate(args)).collect()),
             Ty::List(t) => Ty::List(Box::new(t.instantiate(args))),
             Ty::Map(k, v) => Ty::Map(Box::new(k.instantiate(args)), Box::new(v.instantiate(args))),
+            Ty::Set(t) => Ty::Set(Box::new(t.instantiate(args))),
+            Ty::Deque(t) => Ty::Deque(Box::new(t.instantiate(args))),
             Ty::Fn(params, ret) => Ty::Fn(
                 params.iter().map(|t| t.instantiate(args)).collect(),
                 Box::new(ret.instantiate(args)),
@@ -114,6 +118,8 @@ impl Unifier {
             Ty::Tuple(elems) => Ty::Tuple(elems.iter().map(|t| self.resolve(t)).collect()),
             Ty::List(t) => Ty::List(Box::new(self.resolve(&t))),
             Ty::Map(k, v) => Ty::Map(Box::new(self.resolve(&k)), Box::new(self.resolve(&v))),
+            Ty::Set(t) => Ty::Set(Box::new(self.resolve(&t))),
+            Ty::Deque(t) => Ty::Deque(Box::new(self.resolve(&t))),
             Ty::Fn(params, ret) => Ty::Fn(
                 params.iter().map(|t| self.resolve(t)).collect(),
                 Box::new(self.resolve(&ret)),
@@ -135,7 +141,7 @@ impl Unifier {
     pub fn mark(&mut self, ty: &Ty) {
         match self.shallow(ty) {
             Ty::Var(v) => self.bindings[v as usize] = Some(Ty::Error),
-            Ty::List(t) | Ty::Task(t) | Ty::Chan(t) => self.mark(&t),
+            Ty::List(t) | Ty::Set(t) | Ty::Deque(t) | Ty::Task(t) | Ty::Chan(t) => self.mark(&t),
             Ty::Map(k, v) => {
                 self.mark(&k);
                 self.mark(&v);
@@ -164,6 +170,8 @@ impl Unifier {
             Ty::Tuple(elems) => Ty::Tuple(elems.iter().map(|t| self.known(t)).collect()),
             Ty::List(t) => Ty::List(Box::new(self.known(&t))),
             Ty::Map(k, v) => Ty::Map(Box::new(self.known(&k)), Box::new(self.known(&v))),
+            Ty::Set(t) => Ty::Set(Box::new(self.known(&t))),
+            Ty::Deque(t) => Ty::Deque(Box::new(self.known(&t))),
             Ty::Fn(params, ret) => Ty::Fn(
                 params.iter().map(|t| self.known(t)).collect(),
                 Box::new(self.known(&ret)),
@@ -180,7 +188,7 @@ impl Unifier {
         match self.shallow(ty) {
             Ty::Var(_) => false,
             Ty::Tuple(elems) => elems.iter().all(|t| self.is_resolved(t)),
-            Ty::List(t) => self.is_resolved(&t),
+            Ty::List(t) | Ty::Set(t) | Ty::Deque(t) => self.is_resolved(&t),
             Ty::Map(k, v) => self.is_resolved(&k) && self.is_resolved(&v),
             Ty::Fn(params, ret) => {
                 params.iter().all(|t| self.is_resolved(t)) && self.is_resolved(&ret)
@@ -209,6 +217,9 @@ impl Unifier {
                 self.unify_all(xs, ys).map_err(|_| (a.clone(), b.clone()))
             }
             (Ty::List(x), Ty::List(y)) => self.unify(x, y).map_err(|_| (a.clone(), b.clone())),
+            (Ty::Set(x), Ty::Set(y)) | (Ty::Deque(x), Ty::Deque(y)) => {
+                self.unify(x, y).map_err(|_| (a.clone(), b.clone()))
+            }
             (Ty::Map(xk, xv), Ty::Map(yk, yv)) => self
                 .unify(xk, yk)
                 .and_then(|()| self.unify(xv, yv))
@@ -249,7 +260,7 @@ impl Unifier {
         match self.shallow(ty) {
             Ty::Var(v) => v == var,
             Ty::Tuple(elems) => elems.iter().any(|t| self.occurs(var, t)),
-            Ty::List(t) => self.occurs(var, &t),
+            Ty::List(t) | Ty::Set(t) | Ty::Deque(t) => self.occurs(var, &t),
             Ty::Map(k, v) => self.occurs(var, &k) || self.occurs(var, &v),
             Ty::Fn(params, ret) => {
                 params.iter().any(|t| self.occurs(var, t)) || self.occurs(var, &ret)
@@ -363,6 +374,16 @@ fn write_ty(out: &mut String, ty: &Ty, names: &dyn TypeNames) {
             write_ty(out, k, names);
             out.push_str(", ");
             write_ty(out, v, names);
+            out.push('>');
+        }
+        Ty::Set(t) => {
+            out.push_str("Set<");
+            write_ty(out, t, names);
+            out.push('>');
+        }
+        Ty::Deque(t) => {
+            out.push_str("Deque<");
+            write_ty(out, t, names);
             out.push('>');
         }
         Ty::Fn(params, ret) => {

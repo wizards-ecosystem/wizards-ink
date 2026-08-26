@@ -1,0 +1,48 @@
+fn maybe(b: Bool) -> Result<Int, String> {
+    if b { Ok(1) } else { Err("nope") }
+}
+
+fn add(xs: inout List<Int>, n: Int) {
+    xs.push(n)
+}
+
+fn bump(n: inout Int, by: Int) {
+    n += by
+}
+
+struct Box {
+    items: List<Int>
+}
+
+fn main() uses io {
+    var m = ["a": [1]]
+    var s = Box(items: [7])
+    var n = 5
+    var rows = [[1], [2]]
+    let r1 = [false].map(
+        fn(b) -> Result<Int, String> {
+            add(&m["a"], try maybe(b))
+            Ok(0)
+        },
+    )
+    let r2 = [false].map(
+        fn(b) -> Result<Int, String> {
+            add(&s.items, try maybe(b))
+            Ok(0)
+        },
+    )
+    let r3 = [false].map(
+        fn(b) -> Result<Int, String> {
+            bump(&n, try maybe(b))
+            Ok(0)
+        },
+    )
+    let r4 = [false].map(
+        fn(b) -> Result<Int, String> {
+            add(&rows[1], try maybe(b))
+            Ok(0)
+        },
+    )
+    print("{m} {s} {n} {rows}")
+    print("{r1}{r2}{r3}{r4}")
+}

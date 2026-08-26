@@ -1,0 +1,16 @@
+struct P {
+    x: Int
+}
+
+let BASE = 10
+
+let DOUBLE = BASE * 2
+
+let ORIGIN = P(x: DOUBLE)
+
+let GREETING = "base {BASE}, doubled {DOUBLE}"
+
+fn main() uses io {
+    print(GREETING)
+    print("{ORIGIN.x}")
+}

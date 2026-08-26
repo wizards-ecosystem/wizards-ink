@@ -289,8 +289,8 @@ used to do, silently — is further still.
     let big = 1e400        // error
     let big = 1e308        // fine
 
-Infinity is reachable by arithmetic (`1.0 / 0.0`), where it is IEEE's answer to a
-question actually asked. It is not something a literal can spell.
+Arithmetic cannot create infinity either: an operation whose binary64 result is
+non-finite panics before a Float value exists.
 
 See docs/spec/01-lexical.md.",
     ),
@@ -467,6 +467,72 @@ rules to learn: an expression that has not finished simply continues, because
 the parser knows it is not finished.
 
 See docs/spec/01-lexical.md.",
+    ),
+    (
+        "closed-punctuation",
+        "\
+This punctuation is deliberately not part of Wizzy.
+
+The diagnostic at the character gives the language's one spelling for that
+job: `//` comments, `{expression}` interpolation, one-character Strings,
+ordinary escaped or triple-quoted Strings, and no attributes. A backslash is
+an escape only inside a String.
+
+See docs/decisions/0056-reserved-ledger.md.",
+    ),
+    (
+        "no-bitwise-operators",
+        "\
+Bitwise operations are functions, never punctuation.
+
+Write `bit_and`, `bit_or`, `bit_xor`, `bit_not`, `shl`, or `shr`, using dot
+call syntax when it reads naturally. `&` already marks an `inout` argument,
+`|` separates or-patterns, and `>>` must remain two generic closers.
+
+See docs/decisions/0056-reserved-ledger.md.",
+    ),
+    (
+        "no-where-clause",
+        "\
+Wizzy has no `where` clauses.
+
+Trait bounds are written inline, as `T: Ord`. A condition on a `match` arm is
+an `if` guard. Those two existing forms cover the jobs `where` does elsewhere.
+
+See docs/decisions/0056-reserved-ledger.md.",
+    ),
+    (
+        "no-defer",
+        "\
+Wizzy has no `defer` statement.
+
+Cleanup belongs to the value that requires it: bind a `resource`, and every
+path out of its scope closes it automatically. This includes early return,
+`break`, `continue`, and error propagation.
+
+See docs/spec/12-resources.md.",
+    ),
+    (
+        "no-user-traits",
+        "\
+Wizzy has no user-written `trait` or `impl` declarations.
+
+Eq, Ord, Hash, and Show are structural properties the compiler derives. A type
+cannot replace their meaning with code, so a reader never has to hunt for a
+hidden equality, ordering, hash, or display implementation.
+
+See docs/spec/10-traits.md.",
+    ),
+    (
+        "no-unsafe",
+        "\
+Wizzy has no `unsafe` escape hatch.
+
+Operations with foreign authority live behind an explicit `component`
+boundary. The boundary records what the program trusts; ordinary Wizzy code
+does not locally suspend the language's guarantees.
+
+See docs/decisions/0026-interop-components.md.",
     ),
     (
         "comparison-chain",
@@ -659,8 +725,8 @@ This type cannot be a map key.
 
 A key needs `Hash`, which is derived structurally: a type has it exactly when
 everything it is built from has it. That rules out `Float` and anything
-containing one, because IEEE equality is not an equivalence — `NaN` equals
-nothing, including itself — and a hash has to agree with equality.
+containing one. Float's no-`Hash` boundary is deliberate: choose and normalize
+an `Int` or `String` key that represents identity in this program.
 
 Function types, tasks and channels have none of the four traits at all.
 
@@ -679,6 +745,18 @@ more:
 `Ord` and `Hash` each imply `Eq`, so `T: Ord` never needs `+ Eq` beside it.
 
 See docs/spec/10-traits.md.",
+    ),
+    (
+        "set-element-type",
+        "\
+This type cannot be stored in a Set.
+
+A set element needs `Hash`, which includes `Eq` and is derived structurally.
+That rules out `Float`, functions, tasks, channels, and anything containing
+one of them. Add a `Hash` bound to a type parameter, or store a stable Int or
+String identity instead.
+
+See docs/spec/03-types.md and docs/spec/10-traits.md.",
     ),
     (
         "not-displayable",
@@ -720,15 +798,107 @@ that depends on when it happens: no effects, no closures, no `spawn`, no
 See docs/decisions/0021-calls-and-constants.md.",
     ),
     (
+        "multiline-string-opener",
+        "\
+A triple-quoted string begins its content on the line after its opening
+delimiter. That boundary newline is syntax rather than part of the value, so
+putting content beside the opener would make indentation and the first byte
+special cases.
+
+Move the content to the next line. Escapes and interpolation remain active.
+
+See docs/spec/08-strings.md.",
+    ),
+    (
+        "multiline-string-closer",
+        "\
+The closing delimiter of a triple-quoted string must be the first
+non-whitespace text on its line. Its indentation defines how much leading
+whitespace is removed from every content line.
+
+Move the delimiter to its own indented position. Surrounding punctuation may
+still follow it.
+
+See docs/spec/08-strings.md.",
+    ),
+    (
+        "multiline-string-indent",
+        "\
+A nonblank line in a triple-quoted string begins to the left of, or with
+different whitespace from, the closing delimiter.
+
+The closer's exact spaces-and-tabs prefix is removed from every nonblank line.
+Indent this line by at least that same prefix, or move the closer left. Blank
+lines need no prefix.
+
+See docs/spec/08-strings.md.",
+    ),
+    (
+        "bare-question",
+        "\
+`?` has one type-level job and two expression-level compound forms.
+
+After a type, it means `Option`: `User?` is `Option<User>`. In an expression,
+use `a ?? fallback` to unwrap an option with a default, `a?.field` to
+short-circuit a member access, or prefix `try` to propagate a `Result` error.
+
+See docs/spec/01-lexical.md and docs/spec/03-types.md.",
+    ),
+    (
+        "optional-type-nesting",
+        "\
+`??` is one token: the or-else expression operator. It cannot also be two
+optional-type suffixes.
+
+Keep the outer layer explicit when an optional is itself optional:
+
+    Option<Int?>
+
+`wzi fmt` uses the same rule, so it never writes text the lexer would read as
+an operator.
+
+See docs/spec/03-types.md.",
+    ),
+    (
+        "empty-map-literal",
+        "\
+The old `[:]` spelling for an empty map was removed because it neither names
+the collection nor carries the key and value types.
+
+Construct the typed empty value directly:
+
+    var counts = Map<String, Int>()
+
+Non-empty maps still use literals such as `[1: 1]`.
+
+See docs/spec/03-types.md.",
+    ),
+    (
+        "collection-constructor-values",
+        "\
+`List<T>()` and `Map<K, V>()` are the typed spellings for empty collections.
+They are compiler-known constructors, not general generic calls and not
+builders that take initial values.
+
+Use a literal when values are already present:
+
+    [1, 2, 3]
+    [1: 10, 2: 20]
+
+See docs/spec/03-types.md.",
+    ),
+    (
         "cannot-infer",
         "\
 There is not enough information to know this type.
 
 Inference is local and complete inside a function, but it never crosses a
-signature: parameters and returns are always written. An empty collection needs
-either an annotation or a use that pins it down:
+signature: parameters and returns are always written. An empty list literal
+needs either an annotation or a use that pins it down:
 
-    var seen: Map<String, Int> = [:]
+    var names: List<String> = []
+
+An empty map states its types in its constructor: `Map<String, Int>()`.
 
 See docs/spec/03-types.md.",
     ),
@@ -756,17 +926,24 @@ See docs/spec/05-functions.md.",
     (
         "ambiguous-call",
         "\
-Two functions in scope could take this call.
+More than one callable target could take this call.
 
-A name carries several functions only when their first parameters tell them
-apart. Two that could both take this argument are not distinguishable, and the
-compiler will not guess:
+A name may carry several functions when their first parameters tell them apart.
+Two that could both take this argument are not distinguishable. A callable
+struct field can also have the same dot spelling as an in-scope UFCS function.
+The compiler will not guess in either case:
 
     import std.text
     import mine.text as mine
 
     text.render(page)      // say which
     mine.render(page)
+
+    (handler.run)(page)    // call the field
+    run(handler, page)     // call the UFCS function
+
+For `value?.run(page)`, choose inside a `match`: neither non-optional spelling
+preserves `None` short-circuiting by itself.
 
 Within one module, two functions whose first parameters overlap are
 `duplicate-name` where they are written, not here. This is the same question
@@ -1085,11 +1262,11 @@ See docs/spec/01-lexical.md.",
         "\
 A name was bound and never mentioned again.
 
-`_` is how you say you do not want something, so a name that is never used has
-an obvious spelling: `let _ = f()`, `for _ in 0..n`. It is a warning rather
-than an error because an unfinished body is in progress rather than broken —
-the same reason `???` is one — and `wzi check --deny-warnings` is what makes it
-fatal in CI.
+`_` discards a value without binding it. Prefix a real name with `_` when it
+must remain referable but is intentionally unused: `let _reason = reason()` or
+`for _index in 0..n`. It is a warning rather than an error because an
+unfinished body is in progress rather than broken — the same reason `???` is
+one — and `wzi check --deny-warnings` is what makes it fatal in CI.
 
 Two exemptions, both because `_` would mean something else there: a parameter
 is the caller's contract rather than the body's choice, and a `resource`
@@ -1122,18 +1299,6 @@ operators produce are about anything but the mistake.
 The text is taken as a comment regardless, so one mistake stays one diagnostic.
 
 See docs/spec/01-lexical.md.",
-    ),
-    (
-        "range-position",
-        "\
-A range where one cannot stand.
-
-`a..b` and `a..=b` appear in a `for` header and in an index position, and are
-not first-class values in v0.1 — there is no `Range` type to give this one. The
-parser reads it wherever it is written so that this is what you hear, rather
-than whatever the grammar would have said next.
-
-See docs/spec/04-expressions-and-control-flow.md.",
     ),
     (
         "invalid-assign-target",

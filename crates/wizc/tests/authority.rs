@@ -22,29 +22,7 @@ fn any_session(source: &str) -> Session {
     Session::from_modules(modules, 0)
 }
 
-const PROGRAM: &str = "\
-import std.fs
-import std.io
-
-/// Reads a file, which is the only reason this package needs fs.read.
-pub fn load(path: String) -> String uses fs.read {
-    fs.read_text(path).unwrap_or(\"\")
-}
-
-pub fn shout(text: String) uses io {
-    print(text)
-}
-
-/// A middleware: it forwards whatever its caller passes and absorbs nothing,
-/// so it contributes nothing to the manifest.
-pub fn twice(step: fn() -> Int) -> Int {
-    step() + step()
-}
-
-fn main() uses io {
-    shout(\"hi\")
-}
-";
+const PROGRAM: &str = include_str!("fixtures/embedded/programs/authority/any_session-01.wzi");
 
 fn ground(session: &Session, name: &str) -> EffectSet {
     let index = session
@@ -145,9 +123,9 @@ fn a_wrong_clause_does_not_stop_the_manifest() {
     // declaration disagreeing with that inference — the inference is complete
     // either way. Refusing to answer was the wall a marked calculus rules out
     // ([ADR-0029]).
-    let session = any_session(
-        "import std.io\n\nfn shout(msg: String) {\n    print(\"{msg}\")\n}\n\nfn main() uses io {\n    shout(\"hi\")\n}\n",
-    );
+    let session = any_session(include_str!(
+        "fixtures/embedded/programs/authority/a_wrong_clause_does_not_stop_the_manifest-01.wzi"
+    ));
     assert!(session.checked.has_errors(), "the clause really is wrong");
     let manifest = wizc::authority::manifest(&session);
     assert!(manifest.unsound.is_none(), "{:?}", manifest.unsound);
@@ -160,9 +138,9 @@ fn an_unresolved_call_says_the_manifest_may_understate() {
     // An unknown name is different in kind: its effects are unknown, so
     // anything downstream of it is missing from the answer. The manifest still
     // comes out, and it says why it cannot be trusted.
-    let session = any_session(
-        "fn helper(n: Int) -> Int {\n    nonexistent(n)\n}\n\nfn main() uses io {\n    print(\"{helper(1)}\")\n}\n",
-    );
+    let session = any_session(include_str!(
+        "fixtures/embedded/programs/authority/an_unresolved_call_says_the_manifest_may_understate-01.wzi"
+    ));
     let manifest = wizc::authority::manifest(&session);
     let why = manifest.unsound.expect("a reason");
     assert!(why.contains("unknown-name"), "{why}");
@@ -177,9 +155,13 @@ fn an_unresolved_call_says_the_manifest_may_understate() {
 fn only_a_clause_being_wrong_is_not_unsoundness() {
     for source in [
         // missing-effect
-        "import std.io\n\nfn f() {\n    print(\"x\")\n}\n\nfn main() uses io {\n    f()\n}\n",
+        include_str!(
+            "fixtures/embedded/programs/authority/only_a_clause_being_wrong_is_not_unsoundness-01.wzi"
+        ),
         // dead-effect on a private function
-        "import std.io\n\nfn f() -> Int uses io {\n    1\n}\n\nfn main() uses io {\n    print(\"{f()}\")\n}\n",
+        include_str!(
+            "fixtures/embedded/programs/authority/only_a_clause_being_wrong_is_not_unsoundness-02.wzi"
+        ),
     ] {
         let session = any_session(source);
         assert!(session.checked.has_errors(), "{source}");

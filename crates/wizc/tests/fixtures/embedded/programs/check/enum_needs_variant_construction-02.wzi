@@ -1,0 +1,11 @@
+enum Shape {
+    Circle(Float)
+    Empty
+}
+
+fn f() {
+    let a = Shape.Circle(1.0)
+    let b = Shape.Empty
+    let _ = a
+    let _ = b
+}

@@ -1,0 +1,8 @@
+struct P {
+    x: Float
+}
+
+fn f() {
+    let p = P(x: 1.0)
+    p.x = 2.0
+}

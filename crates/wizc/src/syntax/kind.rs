@@ -42,6 +42,7 @@ pub enum NodeKind {
     TupleExpr,
     ListExpr,
     MapExpr,
+    EmptyCollectionExpr,
     MapEntry,
     UnaryExpr,
     BinaryExpr,
@@ -74,4 +75,5 @@ pub enum NodeKind {
     TypeArgList,
     TupleType,
     FnType,
+    OptionalType,
 }

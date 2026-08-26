@@ -1,0 +1,5 @@
+effect secret
+
+pub fn nothing() {
+    let _ = 1
+}

@@ -1,0 +1,7 @@
+pub struct Thing {
+    n: Int
+}
+
+fn tag(t: Thing, secret: String) -> String {
+    secret
+}

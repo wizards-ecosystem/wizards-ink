@@ -1,0 +1,5 @@
+struct {name} {{
+    a: Int
+    b: String
+}}
+

@@ -1,0 +1,13 @@
+struct Point {
+    x: Float
+    y: Float
+}
+
+fn scaled(p: Point, k: Float) -> Point {
+    Point(x: p.x * k, y: p.y * k)
+}
+
+fn f(p: Point) -> Point {
+    let a = p.scaled(2.0)
+    scaled(a, 3.0)
+}

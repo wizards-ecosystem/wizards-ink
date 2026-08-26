@@ -1,0 +1,6 @@
+import geometry
+
+fn main() uses io {
+    let p = geometry.Point(x: 3, y: 4)
+    print("{geometry.area(p.x, p.y)}")
+}

@@ -1,0 +1,11 @@
+enum Shape {
+    Circle(Int)
+    Square(Int)
+}
+
+fn area(s: Shape) -> Int {
+    match s {
+        Shape.Circle(r) => r
+        _(Shape.Square(w)) => w
+    }
+}

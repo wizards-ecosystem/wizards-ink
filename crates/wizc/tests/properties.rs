@@ -185,7 +185,9 @@ fn assemble(pieces: &[Piece]) -> String {
             out.push_str(text);
         }
     }
-    out.push_str("fn main() uses io {\n");
+    out.push_str(include_str!(
+        "fixtures/embedded/templates/properties/assemble-01.wzi"
+    ));
     for piece in pieces {
         if let Piece::Stmt(text) = piece {
             out.push_str(text);
@@ -198,14 +200,21 @@ fn assemble(pieces: &[Piece]) -> String {
 fn item(rng: &mut Rng) -> String {
     let name = rng.pick(&["Point", "Row", "Pair"]);
     match rng.below(3) {
-        0 => format!("struct {name} {{\n    a: Int\n    b: String\n}}\n\n"),
-        1 => format!("enum {name} {{\n    One\n    Two(Int)\n}}\n\n"),
+        0 => format!(
+            include_str!("fixtures/embedded/templates/properties/item-01.wzi"),
+            name = name
+        ),
+        1 => format!(
+            include_str!("fixtures/embedded/templates/properties/item-02.wzi"),
+            name = name
+        ),
         _ => {
             let clause = rng.pick(&["", " uses io", " uses fs.read, io"]);
             format!(
-                "fn {}(a: Int, b: String) -> Int{clause} {{\n{}}}\n\n",
+                include_str!("fixtures/embedded/templates/properties/item-03.wzi"),
                 rng.pick(&["helper", "run", "step"]),
-                stmt(rng, 1)
+                stmt(rng, 1),
+                clause = clause
             )
         }
     }
@@ -431,7 +440,9 @@ fn a_file_of_one_repeated_token_does_not_explode() {
     for (open, close) in [("(", ")"), ("[", "]"), ("{", "}"), ("[:", "]")] {
         for depth in [1, 2, 300] {
             let text = format!(
-                "fn main() {{\n    let x = {}{}\n}}\n",
+                include_str!(
+                    "fixtures/embedded/templates/properties/a_file_of_one_repeated_token_does_not_explode-01.wzi"
+                ),
                 open.repeat(depth),
                 close.repeat(depth)
             );
@@ -474,13 +485,23 @@ fn the_checker_survives_a_program_that_did_not_parse() {
     // ADR-0029: every parse tree elaborates. The point is not that the answers
     // are good, it is that there are answers.
     for text in [
-        "fn main( {\n",
-        "fn ) main() {}\n",
-        "struct {\n",
+        include_str!(
+            "fixtures/embedded/syntax-errors/properties/the_checker_survives_a_program_that_did_not_parse-01.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/syntax-errors/properties/the_checker_survives_a_program_that_did_not_parse-02.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/syntax-errors/properties/the_checker_survives_a_program_that_did_not_parse-03.wzi"
+        ),
         "match {\n",
-        "fn main() { let = }\n",
+        include_str!(
+            "fixtures/embedded/syntax-errors/properties/the_checker_survives_a_program_that_did_not_parse-04.wzi"
+        ),
         "}}}}\n",
-        "fn main() uses {\n",
+        include_str!(
+            "fixtures/embedded/syntax-errors/properties/the_checker_survives_a_program_that_did_not_parse-05.wzi"
+        ),
     ] {
         let modules = vec![project::analyze_source(
             "main",
@@ -587,9 +608,15 @@ fn the_formatter_never_writes_into_a_comment_or_moves_one_up() {
     // The three shapes an audit found by hand, kept as cases rather than left
     // to chance.
     for source in [
-        "fn f(x: Int) -> Int {\n    if x > 0 {\n        // note\n        x\n    } else {\n        0\n    }\n}\n",
-        "fn f(x: Int) -> Int {\n    if x > 0 { // note\n        x\n    } else {\n        0\n    }\n}\n",
-        "fn f(x: Int) -> Int {\n    if x > 0 {\n        x // note\n    } else {\n        0\n    }\n}\n",
+        include_str!(
+            "fixtures/embedded/programs/properties/the_formatter_never_writes_into_a_comment_or_moves_one_up-01.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/properties/the_formatter_never_writes_into_a_comment_or_moves_one_up-02.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/properties/the_formatter_never_writes_into_a_comment_or_moves_one_up-03.wzi"
+        ),
     ] {
         let out = fmt::format(source).expect("formats");
         assert!(comments_end_their_lines(&out), "{out}");

@@ -1,0 +1,10 @@
+pub struct Point {
+    x: Float
+    y: Float
+}
+
+pub let ORIGIN = Point(x: 0.0, y: 0.0)
+
+pub fn norm(p: Point) -> Float {
+    sqrt(p.x * p.x + p.y * p.y)
+}

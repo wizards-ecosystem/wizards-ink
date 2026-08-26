@@ -1,0 +1,41 @@
+struct User {
+    id: Int
+    name: String
+}
+
+enum Shape {
+    Circle(Float)
+    Rect(Float, Float)
+    Empty
+}
+
+fn describe(s: Shape) -> String {
+    match s {
+        Circle(r) => "circle {r}"
+        Shape.Rect(w, h) => "{w}x{h}"
+        Empty => "nothing"
+    }
+}
+
+fn band(n: Int) -> String {
+    match n {
+        0..=4 => "low"
+        5 | 6 | 7 => "mid"
+        x if x > 100 => "huge"
+        _ => "high"
+    }
+}
+
+fn main() uses io {
+    print(describe(Shape.Circle(2.0)))
+    print(describe(Shape.Rect(1.0, 2.0)))
+    print(describe(Shape.Empty))
+    print("{band(2)} {band(6)} {band(50)} {band(500)}")
+    let u = User(id: 7, name: "Ada")
+    match u {
+        User(id, ..) => print("{id}")
+    }
+    match (1, "x") {
+        (n, s) => print("{n}{s}")
+    }
+}

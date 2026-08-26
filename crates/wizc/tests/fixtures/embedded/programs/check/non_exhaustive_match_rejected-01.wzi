@@ -1,0 +1,12 @@
+enum Shape {
+    Circle(Float)
+    Rect(Float, Float)
+    Empty
+}
+
+fn f(s: Shape) -> Float {
+    match s {
+        Circle(r) => r
+        Rect(w, h) => w * h
+    }
+}

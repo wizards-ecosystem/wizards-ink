@@ -193,6 +193,14 @@ pub struct Expr {
     pub span: Span,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum CollectionKind {
+    List,
+    Map,
+    Set,
+    Deque,
+}
+
 #[derive(Clone, Debug)]
 pub enum ExprKind {
     Missing,
@@ -264,6 +272,10 @@ pub enum ExprKind {
     Spawn(ExprId),
     /// `scope { .. }` — every task spawned inside finishes before it leaves.
     Scope(ExprId),
+    EmptyCollection {
+        kind: CollectionKind,
+        types: Vec<TypeId>,
+    },
     List(Vec<ExprId>),
     MapLit(Vec<(ExprId, ExprId)>),
     Tuple(Vec<ExprId>),
@@ -459,6 +471,7 @@ pub enum TypeRefKind {
         args: Vec<TypeId>,
     },
     Tuple(Vec<TypeId>),
+    Optional(TypeId),
     Fn {
         params: Vec<TypeId>,
         ret: Option<TypeId>,

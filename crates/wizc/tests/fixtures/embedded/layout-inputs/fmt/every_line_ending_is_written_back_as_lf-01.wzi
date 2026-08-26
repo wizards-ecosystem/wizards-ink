@@ -1,0 +1,4 @@
+fn f() -> Int {
+    let x = 1 // note
+    x
+}

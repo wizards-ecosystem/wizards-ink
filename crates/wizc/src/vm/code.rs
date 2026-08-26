@@ -112,6 +112,8 @@ pub enum Op {
     /// `dst`, first register of the run, how many.
     List(Reg, Reg, u32),
     Tuple(Reg, Reg, u32),
+    Set(Reg),
+    Deque(Reg),
     /// Keys and values interleaved; the count is the number of pairs.
     MapLit(Reg, Reg, u32),
     /// `dst`, body, index into the capture table.

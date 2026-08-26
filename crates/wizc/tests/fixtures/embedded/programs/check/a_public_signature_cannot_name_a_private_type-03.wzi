@@ -1,0 +1,3 @@
+pub fn takes(c: Closed) -> Int {
+    c.a
+}

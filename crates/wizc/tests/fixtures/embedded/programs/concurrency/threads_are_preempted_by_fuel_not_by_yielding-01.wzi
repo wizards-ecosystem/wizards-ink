@@ -1,0 +1,18 @@
+fn spin(name: String) uses io {
+    for round in 1..=2 {
+        var total = 0
+        for i in 0..20000 {
+            total += i
+        }
+        print("{name} {round}")
+    }
+}
+
+fn main() uses io {
+    scope {
+        let a = spawn spin("a")
+        let b = spawn spin("b")
+        a.join()
+        b.join()
+    }
+}

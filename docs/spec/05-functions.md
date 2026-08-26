@@ -50,9 +50,11 @@ try connect("db.local", timeout: 5)   // skip the middle one by label
 
 ## Uniform function call syntax — there are no methods
 
-`a.f(b)` is exactly `f(a, b)` ([ADR-0020](../decisions/0020-simplicity-triple.md)). The
-dot resolves among **in-scope functions whose first parameter type matches the
-receiver** — there is no separate method concept, no `impl` blocks; what look like
+`a.f(b)` is uniform call syntax ([ADR-0020](../decisions/0020-simplicity-triple.md)), with
+one additional value case from [ADR-0049](../decisions/0049-callable-fields.md). If `f`
+is a field of `a` whose value has function type, the spelling calls that field. Otherwise
+the dot resolves as `f(a, b)` among **in-scope functions whose first parameter type
+matches the receiver**. There is no method declaration or `impl` block; what look like
 methods on built-in types (`xs.len()`, `s.trim()`) are ordinary prelude functions, and
 your own functions chain the same way:
 
@@ -80,8 +82,16 @@ Rules:
 - A function whose first parameter is `inout` is dot-callable on a `var` lvalue —
   `xs.push(7)` means `push(&xs, 7)`; the receiver position is the explicitness, so no
   `&` is written in dot form.
-- Field access and calls don't collide: `u.name` is a field; `u.name()` is a call of a
-  function `name`.
+- A non-callable field never hides a UFCS function of the same name. A callable field and
+  a matching UFCS function make the short spelling ambiguous; choose explicitly:
+
+  ```wzi
+  (handler.run)(job)     // field value
+  run(handler, job)      // UFCS function
+  ```
+
+  On `maybe_handler?.run(job)`, choose inside a `match`; neither non-optional spelling
+  preserves the `None` short circuit by itself.
 
 ## `inout` parameters
 

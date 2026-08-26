@@ -1,0 +1,5 @@
+struct P {
+    x: Int,
+    /// the y coordinate
+    y: Int,
+}

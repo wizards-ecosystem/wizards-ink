@@ -1,0 +1,9 @@
+struct Factory<T> {
+    make: fn() -> T
+}
+
+fn main() uses io {
+    let number = Factory(make: fn() -> Int { 1 })
+    let maybe: Factory<String>? = Some(Factory(make: fn() -> String { "x" }))
+    print("{number.make()} {maybe?.make()}")
+}

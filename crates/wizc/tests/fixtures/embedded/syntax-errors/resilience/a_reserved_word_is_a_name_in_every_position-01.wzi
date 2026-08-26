@@ -1,0 +1,6 @@
+fn main() uses io {
+    let xs = [1, 2]
+    for spec in xs {
+        print("{spec}")
+    }
+}

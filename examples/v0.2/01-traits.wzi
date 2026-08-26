@@ -24,7 +24,7 @@ fn largest<T: Ord>(xs: List<T>, fallback: T) -> T {
 
 // `Hash` is what a map key needs. Nothing else about K is known.
 fn tally<K: Hash>(keys: List<K>) -> Map<K, Int> {
-    var out: Map<K, Int> = [:]
+    var out = Map<K, Int>()
     for k in keys {
         out[k] = (out[k] ?? 0) + 1
     }
@@ -51,8 +51,8 @@ fn main() uses io {
     jobs.sort()
     print(describe("sorted jobs", jobs))
 
-    // Float sorts by IEEE totalOrder, so NaN has a place instead of poisoning it.
-    var readings = [1.5, 0.0 / 0.0, -2.0, 0.0]
+    // Float is finite-only; IEEE totalOrder still distinguishes the signed zeros.
+    var readings = [1.5, -0.0, -2.0, 0.0]
     readings.sort()
     print(describe("sorted readings", readings))
 

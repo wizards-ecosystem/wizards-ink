@@ -1,0 +1,28 @@
+import std.io
+
+resource Handle {
+    id: Int
+}
+
+resource Dir {
+    path: String
+}
+
+fn close(h: Handle) uses io {
+    match h {
+        Handle(id: id) => print("closed handle {id}")
+    }
+}
+
+fn close(d: Dir) uses io {
+    match d {
+        Dir(path: path) => print("closed dir {path}")
+    }
+}
+
+fn main() uses io {
+    let h = Handle(id: 1)
+    let d = Dir(path: "/tmp")
+    h.close()
+    d.close()
+}

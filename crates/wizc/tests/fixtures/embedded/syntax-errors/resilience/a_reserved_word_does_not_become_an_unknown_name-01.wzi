@@ -1,0 +1,4 @@
+fn main() {
+    let a = where + 1
+    print("{a}")
+}

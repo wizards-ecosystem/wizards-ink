@@ -1,0 +1,3 @@
+fn bump(x: inout Int) {
+    x += 1
+}

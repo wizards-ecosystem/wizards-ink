@@ -1,0 +1,12 @@
+struct Pixel {
+    r: Int
+}
+
+fn describe(p: Pixel) -> String {
+    "pixel {p.r}"
+}
+
+fn main() uses io {
+    let n = 1
+    print("{n}")
+}

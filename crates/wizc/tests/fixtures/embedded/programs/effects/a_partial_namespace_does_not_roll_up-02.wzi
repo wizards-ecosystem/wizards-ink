@@ -1,0 +1,5 @@
+import std.fs
+
+fn f() -> Bool uses fs.read {
+    fs.exists("a")
+}

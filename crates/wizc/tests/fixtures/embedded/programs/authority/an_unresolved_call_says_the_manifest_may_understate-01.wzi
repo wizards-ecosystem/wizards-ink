@@ -1,0 +1,7 @@
+fn helper(n: Int) -> Int {
+    nonexistent(n)
+}
+
+fn main() uses io {
+    print("{helper(1)}")
+}

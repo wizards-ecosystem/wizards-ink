@@ -1,6 +1,7 @@
 # Wizzy v0.1 Spec — 8. Strings and Interpolation
 
-Decision: [ADR-0006 (always-on `{}` + tags)](../decisions/0006-string-interpolation.md).
+Decisions: [ADR-0006 (always-on `{}` + tags)](../decisions/0006-string-interpolation.md)
+and [ADR-0044 (triple-quoted strings)](../decisions/0044-multi-line-strings.md).
 
 All of Wizzy's string power flows through one mechanism: `{}` holes.
 
@@ -34,6 +35,43 @@ let lit = "a literal {{brace}}"          // → a literal {brace}
   everywhere else — `"{f("a\"b")}"` is `a"b`.
 - Interpolation is compiled to direct concatenation/formatting calls at compile time —
   there is no runtime template parser.
+
+## Multi-line strings
+
+Three quotes delimit a string that may span lines. It is the same interpolating,
+escaped string as the one-line form; there is no raw-string mode.
+
+```wzi
+fn usage(version: String) -> String {
+    """
+    wzi {version} — the Wizzy compiler
+
+    USAGE:
+        wzi <command> [args]
+    """
+}
+```
+
+The layout is part of the delimiter contract:
+
+- The opening `"""` is followed immediately by a line ending. That first line ending
+  separates syntax from content and is not in the value.
+- The closing `"""` is the first non-whitespace text on its line. A comma, closing
+  parenthesis, or other surrounding punctuation may follow it.
+- The exact spaces-and-tabs prefix before the closer is removed from every nonblank
+  content line. A nonblank line with less or different leading whitespace is an error;
+  tabs and spaces are not silently treated as interchangeable. Blank lines are exempt,
+  and their leading whitespace is not content.
+- The line ending immediately before the closer remains content. Thus the example above
+  ends in `\n`; place the final text and closer on the same line only by using a one-line
+  string instead.
+- LF, CRLF, and lone CR in the source all become `\n` in the value.
+
+Escapes, `{{`/`}}`, interpolation holes, and format specifications behave exactly as in
+a one-line string. `wzi fmt` treats the opening delimiter, body, and closing delimiter as
+one forced-break unit. It may place that unit in formatted surrounding code, but it does
+not reflow or reindent the text inside it; line-ending normalization is the sole
+content-preserving byte rewrite.
 
 ## Format specifications
 
@@ -86,41 +124,18 @@ let q = sql"SELECT * FROM users WHERE id = {id} AND org = {org}"
 let page = html"<li>{comment}</li>"      // comment is auto-escaped by the html tag
 ```
 
-A tag is an ordinary library function taking the template protocol type — plain Wizzy,
-no generics needed ([ADR-0037](../decisions/0037-surface-forks.md) §3 decided the
-value's shape):
+A tag will be an ordinary library function, but the value it receives is deliberately
+**not specified yet**. [ADR-0064](../decisions/0064-tag-protocol-deferred.md) struck the
+closed scalar protocol because it flattened a non-scalar hole to rendered text and could
+not carry the typed value a SQL, HTML, logging, or AI library may need. The protocol is
+designed when Wizzy gains user-written trait implementations or a typed dynamic value;
+shipping a compromised wire type first would make the later correction an ecosystem-wide
+break.
 
-```wzi
-struct StringTemplate {
-    parts: List<String>            // N+1 static parts, {{ }} already unescaped
-    values: List<TemplateValue>    // N interpolated holes
-}
-
-struct TemplateValue {
-    value: TemplateScalar          // the evaluated expression
-    expr: String                   // the SOURCE TEXT of the expression, e.g. "user.id"
-    format: Option<String>         // the format spec, if any
-}
-
-enum TemplateScalar {
-    Int(Int)
-    Float(Float)
-    Bool(Bool)
-    Text(String)
-    Other(String, String)          // anything else: its Show rendering, its type's name
-}
-```
-
-The scalar enum is a closed world on purpose: a tag escapes and quotes, which is a
-question about scalars, and `Other` names the type so a tag can refuse what it does not
-understand. `parts.len() == values.len() + 1` is guaranteed, so tags can zip safely.
-Carrying the
-expression **source text** is what makes debug tags (`dbg"{user.id}"` → `user.id = 7`),
-named SQL parameters, and structured logging possible — the decisive lesson of Python's
-PEP 750 ([research](../research/syntax-tooling.md)). No new language machinery per use
-case; Wizzy's AI prompt APIs receive typed values the same way. Untagged strings never
-build a template object — they compile straight to appends. Tags are **not implemented
-in v0.1**; `sql"..."` in v0.1 is a parse error.
+The eventual protocol must retain static parts, evaluated hole values, each hole's source
+text, and its format spec; `parts.len() == values.len() + 1` remains the structural
+guarantee. Untagged strings compile straight to appends and never build a template object.
+Tags are **not implemented**; `sql"..."` is a parse error.
 
 ## String operations (v0.1 prelude surface)
 
@@ -128,7 +143,9 @@ in v0.1**; `sql"..."` in v0.1 is a parse error.
 [chapter 5](05-functions.md)): `len` (bytes), `chars()` (→ `List<String>` of single
 characters), `lines()`, `split(sep)`, `trim()`, `contains(s)`, `starts_with(s)`,
 `ends_with(s)`, `replace(from, to)`, `to_upper()`, `to_lower()`, `parse_int()`
-(→ `Result<Int, ParseError>`), `parse_float()`.
+(→ `Result<Int, ParseError>`), `parse_float()` (→ `Result<Float, ParseError>`).
+Float parsing returns `Err(ParseError)` for NaN, either infinity, and a finite spelling
+whose magnitude overflows binary64; those are not Float values.
 
 **There is no string `+`** ([ADR-0020](../decisions/0020-simplicity-triple.md)) — `+` is
 purely numeric. Strings are built exactly two ways, and both are the right way:

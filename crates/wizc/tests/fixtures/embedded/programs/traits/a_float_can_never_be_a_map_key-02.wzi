@@ -1,0 +1,7 @@
+struct P {
+    x: Float
+}
+
+fn f(m: Map<P, Int>) -> Int {
+    m.len()
+}

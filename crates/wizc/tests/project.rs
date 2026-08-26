@@ -21,12 +21,12 @@ fn scaffold(name: &str) -> PathBuf {
     .expect("manifest");
     std::fs::write(
         root.join("src/main.wzi"),
-        "fn main() uses io {\n    let xs = [1, 2, 3]\n    print(\"{xs.map(fn(n) { n * 2 })}\")\n}\n",
+        include_str!("fixtures/embedded/programs/project/scaffold-01.wzi"),
     )
     .expect("main");
     std::fs::write(
         root.join("tests/main_test.wzi"),
-        "test \"it works\" {\n    assert [1, 2].map(fn(n) { n + 1 }) == [2, 3]\n}\n",
+        include_str!("fixtures/embedded/programs/project/scaffold-02.wzi"),
     )
     .expect("test");
     root
@@ -100,12 +100,16 @@ fn an_import_matches_the_file_name_exactly() {
     std::fs::create_dir_all(root.join("src")).expect("temp");
     std::fs::write(
         root.join("src/main.wzi"),
-        "import A\n\nfn main() uses io {\n    print(A.hi())\n}\n",
+        include_str!(
+            "fixtures/embedded/programs/project/an_import_matches_the_file_name_exactly-01.wzi"
+        ),
     )
     .expect("write");
     std::fs::write(
         root.join("src/a.wzi"),
-        "pub fn hi() -> String {\n    \"hi\"\n}\n",
+        include_str!(
+            "fixtures/embedded/programs/project/an_import_matches_the_file_name_exactly-02.wzi"
+        ),
     )
     .expect("write");
 
@@ -122,7 +126,9 @@ fn an_import_matches_the_file_name_exactly() {
     // Spelled the way the file is, both find it.
     std::fs::write(
         root.join("src/main.wzi"),
-        "import a\n\nfn main() uses io {\n    print(a.hi())\n}\n",
+        include_str!(
+            "fixtures/embedded/programs/project/an_import_matches_the_file_name_exactly-03.wzi"
+        ),
     )
     .expect("write");
     let program = project::load_program(&root.join("src/main.wzi")).expect("loads");
@@ -145,7 +151,12 @@ fn two_files_cannot_be_the_same_module() {
     for dir in ["src", "tests"] {
         std::fs::write(
             root.join(dir).join("foo.wzi"),
-            format!("pub fn hi() -> String {{\n    \"from {dir}\"\n}}\n"),
+            format!(
+                include_str!(
+                    "fixtures/embedded/templates/project/two_files_cannot_be_the_same_module-01.wzi"
+                ),
+                dir = dir
+            ),
         )
         .expect("write");
     }

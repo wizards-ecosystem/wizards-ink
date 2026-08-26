@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
 use std::io::Write;
 use std::rc::Rc;
 
@@ -10,8 +10,8 @@ use crate::check::{
     PatRes,
 };
 use crate::interp::value::{
-    Capture, ClosureValue, MapKey, Value, WzMap, compare_values, format_value, render_display,
-    values_equal,
+    Capture, ClosureValue, MapKey, Value, WzMap, WzSet, checked_float, compare_values,
+    float_binary, format_value, render_display, values_equal,
 };
 use crate::interp::{ModuleUnit, Panic, StackEntry};
 use crate::span::Span;
@@ -249,7 +249,9 @@ impl<'a> Interp<'a> {
                 unreachable!("missing expressions never survive checking")
             }
             ast::ExprKind::Int(n) => Ok(Value::Int(n)),
-            ast::ExprKind::Float(f) => Ok(Value::Float(f)),
+            ast::ExprKind::Float(f) => Ok(Value::Float(
+                checked_float(f).expect("lowering admits only finite Float literals"),
+            )),
             ast::ExprKind::Bool(b) => Ok(Value::Bool(b)),
             ast::ExprKind::Str(parts) => {
                 let mut text = String::new();
@@ -303,7 +305,41 @@ impl<'a> Interp<'a> {
                 args,
                 optional,
                 ..
-            } => self.eval_call(frame, expr, Some(base), &args, optional, span),
+            } => {
+                let module = frame.module;
+                let field_call = self
+                    .tables(module)
+                    .call_res
+                    .get(&expr)
+                    .is_some_and(|res| matches!(res.target, CallTarget::Value));
+                if !field_call {
+                    return self.eval_call(frame, expr, Some(base), &args, optional, span);
+                }
+                let index = self.tables(module).field_res[&expr];
+                let base = self.eval_expr(frame, base)?;
+                let target = if optional {
+                    match self.expect_option(base) {
+                        Some(inner) => inner,
+                        None => return Ok(self.none_value()),
+                    }
+                } else {
+                    base
+                };
+                let callee = match target {
+                    Value::Struct { fields, .. } => fields[index as usize].clone(),
+                    _ => unreachable!("callable field on non-struct survived checking"),
+                };
+                let mut values = Vec::with_capacity(args.len());
+                for arg in args {
+                    values.push(self.eval_expr(frame, arg.value)?);
+                }
+                let value = self.call_value(callee, values, module, span)?;
+                if optional {
+                    Ok(self.rewrap_optional(module, expr, value))
+                } else {
+                    Ok(value)
+                }
+            }
             ast::ExprKind::Call { callee, args } => {
                 if self
                     .tables(module)
@@ -326,7 +362,15 @@ impl<'a> Interp<'a> {
                 self.eval_index(frame, expr, base_value, index, span)
             }
             ast::ExprKind::Range { .. } => {
-                unreachable!("bare ranges are rejected by the checker")
+                let (start, end, inclusive) = self.eval_range(frame, expr)?;
+                Ok(Value::Struct {
+                    id: self.world().range,
+                    fields: Rc::new(vec![
+                        Value::Int(start),
+                        Value::Int(end),
+                        Value::Bool(inclusive),
+                    ]),
+                })
             }
             ast::ExprKind::Unary { op, operand } => {
                 let value = self.eval_expr(frame, operand)?;
@@ -336,7 +380,9 @@ impl<'a> Interp<'a> {
                         .checked_neg()
                         .map(Value::Int)
                         .ok_or_else(|| self.panic_at(module, span, "Int overflow in negation")),
-                    (UnOp::Neg, Value::Float(f)) => Ok(Value::Float(canonical(-f))),
+                    (UnOp::Neg, Value::Float(f)) => Ok(Value::Float(
+                        checked_float(-f).expect("negation stays finite"),
+                    )),
                     _ => unreachable!("unary operand type survived checking"),
                 }
             }
@@ -425,6 +471,12 @@ impl<'a> Interp<'a> {
                 }
                 Ok(Value::List(Rc::new(values)))
             }
+            ast::ExprKind::EmptyCollection { kind, .. } => match kind {
+                ast::CollectionKind::List => Ok(Value::List(Rc::new(Vec::new()))),
+                ast::CollectionKind::Map => Ok(Value::Map(Rc::new(WzMap::default()))),
+                ast::CollectionKind::Set => Ok(Value::Set(Rc::new(WzSet::default()))),
+                ast::CollectionKind::Deque => Ok(Value::Deque(Rc::new(VecDeque::new()))),
+            },
             ast::ExprKind::MapLit(entries) => {
                 let mut map = WzMap::default();
                 for (k, v) in entries {
@@ -935,24 +987,14 @@ impl<'a> Interp<'a> {
                     _ => unreachable!("Int operator survived checking"),
                 }
             }
-            // Arithmetic only. Comparison falls through to the derived order
-            // below: `<` needs `Ord`, and `Ord` on `Float` is IEEE totalOrder
-            // ([ADR-0024](../../../../docs/decisions/0024-derived-traits.md)) — so
-            // comparing here with Rust's partial order made this backend
-            // disagree with the VM on `NaN` and `-0.0`, and disagree with its
-            // own `sort`.
+            // Arithmetic only. Comparison falls through to the derived IEEE
+            // totalOrder below, including its distinction between signed zeros.
             (Add | Sub | Mul | Div | Rem, Value::Float(a), Value::Float(b)) => {
-                let (a, b) = (*a, *b);
-                match op {
-                    Add => Value::Float(canonical(a + b)),
-                    Sub => Value::Float(canonical(a - b)),
-                    Mul => Value::Float(canonical(a * b)),
-                    Div => Value::Float(canonical(a / b)),
-                    _ => Value::Float(canonical(a % b)),
-                }
+                let value = float_binary(op, *a, *b)
+                    .map_err(|message| self.panic_at(module, span, message))?;
+                Value::Float(value)
             }
-            // Every other ordered type — structs, enums, tuples, lists, and
-            // `Float` under IEEE totalOrder — uses the one derived order.
+            // Every other ordered type uses the one derived order.
             (Lt | Le | Gt | Ge, a, b) => {
                 let ordering = compare_values(a, b);
                 Value::Bool(match op {
@@ -1249,34 +1291,32 @@ impl<'a> Interp<'a> {
                 iterable,
                 body,
             } => {
-                let module = frame.module;
-                // A range iterates lazily: `for i in 0..n` must cost nothing
-                // per element that the loop has not reached yet.
-                if let ast::ExprKind::Range { .. } = self.ast(module).expr(*iterable).kind {
+                if matches!(
+                    self.ast(frame.module).expr(*iterable).kind,
+                    ast::ExprKind::Range { .. }
+                ) {
                     let (start, end, inclusive) = self.eval_range(frame, *iterable)?;
-                    let mut index = start;
-                    while if inclusive { index <= end } else { index < end } {
-                        self.bind_irrefutable(frame, *pat, Value::Int(index));
-                        match self.run_loop_body(frame, *body)? {
-                            LoopFlow::Continue => {}
-                            LoopFlow::Break => break,
-                        }
-                        // The last step of an inclusive range ending at
-                        // `Int.MAX` is the one that would overflow, and it is
-                        // also the one after which there is nothing left to do.
-                        let Some(next) = index.checked_add(1) else {
-                            break;
-                        };
-                        index = next;
-                    }
-                    return Ok(());
+                    return self.exec_range_loop(frame, *pat, *body, start, end, inclusive);
                 }
-                let items: Vec<Value> = match self.eval_expr(frame, *iterable)? {
+                let value = self.eval_expr(frame, *iterable)?;
+                if let Value::Struct { id, fields } = &value
+                    && *id == self.world().range
+                {
+                    let (Value::Int(start), Value::Int(end), Value::Bool(inclusive)) =
+                        (&fields[0], &fields[1], &fields[2])
+                    else {
+                        unreachable!("Range fields survived checking")
+                    };
+                    return self.exec_range_loop(frame, *pat, *body, *start, *end, *inclusive);
+                }
+                let items: Vec<Value> = match value {
                     Value::List(items) => items.to_vec(),
                     Value::Map(map) => map
                         .iter()
                         .map(|(k, v)| Value::Tuple(Rc::new(vec![k.to_value(), v.clone()])))
                         .collect(),
+                    Value::Set(set) => set.iter().map(MapKey::to_value).collect(),
+                    Value::Deque(deque) => deque.iter().cloned().collect(),
                     _ => unreachable!("iterable type survived checking"),
                 };
                 for item in items {
@@ -1306,6 +1346,29 @@ impl<'a> Interp<'a> {
                 Ok(())
             }
         }
+    }
+
+    fn exec_range_loop(
+        &mut self,
+        frame: &mut Frame,
+        pat: PatId,
+        body: ExprId,
+        mut index: i64,
+        end: i64,
+        inclusive: bool,
+    ) -> Flow<()> {
+        while if inclusive { index <= end } else { index < end } {
+            self.bind_irrefutable(frame, pat, Value::Int(index));
+            match self.run_loop_body(frame, body)? {
+                LoopFlow::Continue => {}
+                LoopFlow::Break => break,
+            }
+            let Some(next) = index.checked_add(1) else {
+                break;
+            };
+            index = next;
+        }
+        Ok(())
     }
 
     fn run_loop_body(&mut self, frame: &mut Frame, body: ExprId) -> Flow<LoopFlow> {
@@ -1619,10 +1682,6 @@ impl<'a> Interp<'a> {
 enum LoopFlow {
     Continue,
     Break,
-}
-
-pub(crate) fn canonical(f: f64) -> f64 {
-    if f.is_nan() { f64::NAN } else { f }
 }
 
 /// The `random` effect's state. Seeded from the clock; `wzi test` will pin it

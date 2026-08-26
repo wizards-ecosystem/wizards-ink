@@ -1,0 +1,6 @@
+let G = Ledger(name: "g")
+
+fn main() uses io {
+    close(G)
+    close(G)
+}

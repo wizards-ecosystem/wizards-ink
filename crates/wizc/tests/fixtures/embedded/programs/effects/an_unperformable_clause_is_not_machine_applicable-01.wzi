@@ -1,0 +1,9 @@
+effect ai
+
+fn ask(prompt: String) -> String uses ai {
+    prompt
+}
+
+fn main() uses ai {
+    let _ = ask("hi")
+}

@@ -1,0 +1,4 @@
+fn run(xs: inout List<Int>, f: fn()) {
+    f()
+    xs.push(9)
+}

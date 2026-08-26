@@ -1,0 +1,8 @@
+fn percent(part: Int, whole: Int) -> Int {
+    assert whole != 0, "zero whole (part was {part})"
+    part * 100 / whole
+}
+
+fn main() uses io {
+    print("{percent(1, 0)}")
+}

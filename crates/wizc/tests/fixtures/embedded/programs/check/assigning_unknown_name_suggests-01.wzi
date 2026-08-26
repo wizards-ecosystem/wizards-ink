@@ -1,0 +1,4 @@
+fn f() {
+    var counter = 0
+    countr = 10
+}

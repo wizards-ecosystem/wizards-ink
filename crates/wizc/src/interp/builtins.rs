@@ -10,8 +10,7 @@ use std::rc::Rc;
 use crate::check::types::ModuleId;
 use crate::check::world::{Builtin, World};
 use crate::interp::Panic;
-use crate::interp::eval::canonical;
-use crate::interp::value::{MapKey, Value, compare_values, render_debug};
+use crate::interp::value::{MapKey, Value, checked_float, compare_values, render_debug};
 use crate::span::Span;
 
 /// What a builtin needs from whichever machine is running it.
@@ -69,7 +68,10 @@ impl dyn Host + '_ {
                 let Value::Float(f) = args[0] else {
                     unreachable!()
                 };
-                plain(Value::Float(canonical(f.sqrt())))
+                let value = checked_float(f.sqrt()).map_err(|()| {
+                    self.panic_at(module, span, format!("sqrt has no real result for {f:?}"))
+                })?;
+                plain(Value::Float(value))
             }
             B::AbsInt => {
                 let Value::Int(n) = args[0] else {
@@ -84,7 +86,9 @@ impl dyn Host + '_ {
                 let Value::Float(f) = args[0] else {
                     unreachable!()
                 };
-                plain(Value::Float(f.abs()))
+                plain(Value::Float(
+                    checked_float(f.abs()).expect("the absolute value of a finite Float is finite"),
+                ))
             }
             B::MinInt | B::MaxInt => {
                 let (Value::Int(a), Value::Int(b)) = (&args[0], &args[1]) else {
@@ -98,12 +102,8 @@ impl dyn Host + '_ {
                 plain(Value::Int(v))
             }
             B::MinFloat | B::MaxFloat => {
-                // The same order `<` and `sort` use — IEEE totalOrder, per
-                // ADR-0024 §28. Rust's `f64::min`/`max` are IEEE
-                // `minimumNumber`, which disagrees with it in both directions:
-                // `nan > 1.0` was `true` while `max(nan, 1.0)` was `1`, and
-                // `-0.0 < 0.0` was `true` while `min(-0.0, 0.0)` was `0`. Three
-                // orderings for one type is two too many.
+                // The same IEEE totalOrder `<` and `sort` use. Rust's
+                // `f64::min`/`max` disagree with it for signed zero.
                 let (Value::Float(a), Value::Float(b)) = (&args[0], &args[1]) else {
                     unreachable!()
                 };
@@ -112,13 +112,17 @@ impl dyn Host + '_ {
                     | (B::MaxFloat, std::cmp::Ordering::Less) => *b,
                     _ => *a,
                 };
-                plain(Value::Float(canonical(v)))
+                plain(Value::Float(
+                    checked_float(v).expect("min and max return one finite operand"),
+                ))
             }
             B::FloatOf => {
                 let Value::Int(n) = args[0] else {
                     unreachable!()
                 };
-                plain(Value::Float(n as f64))
+                plain(Value::Float(
+                    checked_float(n as f64).expect("every Int converts to a finite Float"),
+                ))
             }
             B::IntOf => {
                 let Value::Float(f) = args[0] else {
@@ -273,6 +277,107 @@ impl dyn Host + '_ {
                 )))
             }
 
+            B::SetAdd => {
+                let element = MapKey::of(&args[1]).expect("set element type survived checking");
+                let Value::Set(mut set) = args.swap_remove(0) else {
+                    unreachable!()
+                };
+                Rc::make_mut(&mut set).insert(element);
+                Ok((Value::unit(), Some(Value::Set(set))))
+            }
+            B::SetRemove => {
+                let element = MapKey::of(&args[1]).expect("set element type survived checking");
+                let Value::Set(mut set) = args.swap_remove(0) else {
+                    unreachable!()
+                };
+                let removed = Rc::make_mut(&mut set).remove(&element);
+                Ok((Value::Bool(removed), Some(Value::Set(set))))
+            }
+            B::SetLen => {
+                let Value::Set(set) = &args[0] else {
+                    unreachable!()
+                };
+                plain(Value::Int(set.len() as i64))
+            }
+            B::SetContains => {
+                let Value::Set(set) = &args[0] else {
+                    unreachable!()
+                };
+                let element = MapKey::of(&args[1]).expect("set element type survived checking");
+                plain(Value::Bool(set.contains(&element)))
+            }
+            B::SetUnion | B::SetIntersect | B::SetDifference => {
+                let (Value::Set(left), Value::Set(right)) = (&args[0], &args[1]) else {
+                    unreachable!()
+                };
+                let mut result = crate::interp::value::WzSet::default();
+                match kind {
+                    B::SetUnion => {
+                        for element in left.iter().chain(right.iter()) {
+                            result.insert(element.clone());
+                        }
+                    }
+                    B::SetIntersect => {
+                        for element in left.iter().filter(|element| right.contains(element)) {
+                            result.insert(element.clone());
+                        }
+                    }
+                    B::SetDifference => {
+                        for element in left.iter().filter(|element| !right.contains(element)) {
+                            result.insert(element.clone());
+                        }
+                    }
+                    _ => unreachable!(),
+                }
+                plain(Value::Set(Rc::new(result)))
+            }
+
+            B::DequePushFront | B::DequePushBack => {
+                let element = args.pop().expect("arg");
+                let Value::Deque(mut deque) = args.pop().expect("arg") else {
+                    unreachable!()
+                };
+                if kind == B::DequePushFront {
+                    Rc::make_mut(&mut deque).push_front(element);
+                } else {
+                    Rc::make_mut(&mut deque).push_back(element);
+                }
+                Ok((Value::unit(), Some(Value::Deque(deque))))
+            }
+            B::DequePopFront | B::DequePopBack => {
+                let Value::Deque(mut deque) = args.pop().expect("arg") else {
+                    unreachable!()
+                };
+                let popped = if kind == B::DequePopFront {
+                    Rc::make_mut(&mut deque).pop_front()
+                } else {
+                    Rc::make_mut(&mut deque).pop_back()
+                };
+                let result = popped.map_or_else(|| self.builtin_none(), |v| self.some_value(v));
+                Ok((result, Some(Value::Deque(deque))))
+            }
+            B::DequeFront | B::DequeBack => {
+                let Value::Deque(deque) = &args[0] else {
+                    unreachable!()
+                };
+                let found = if kind == B::DequeFront {
+                    deque.front()
+                } else {
+                    deque.back()
+                };
+                plain(
+                    found
+                        .cloned()
+                        .map_or_else(|| self.builtin_none(), |value| self.some_value(value)),
+                )
+            }
+            B::DequeLen => {
+                let Value::Deque(deque) = &args[0] else {
+                    unreachable!()
+                };
+                plain(Value::Int(deque.len() as i64))
+            }
+
             B::StrLen => {
                 let Value::Str(s) = &args[0] else {
                     unreachable!()
@@ -361,10 +466,12 @@ impl dyn Host + '_ {
                 let Value::Str(s) = &args[0] else {
                     unreachable!()
                 };
-                plain(match s.parse::<f64>() {
-                    Ok(f) => self.ok_value(Value::Float(canonical(f))),
-                    Err(_) => self.err_value(self.parse_error(s)),
-                })
+                plain(
+                    match s.parse::<f64>().ok().and_then(|f| checked_float(f).ok()) {
+                        Some(f) => self.ok_value(Value::Float(f)),
+                        None => self.err_value(self.parse_error(s)),
+                    },
+                )
             }
 
             B::OptUnwrap => {
@@ -515,7 +622,10 @@ impl dyn Host + '_ {
             B::RandomFloat => {
                 // 53 bits of mantissa, the widest draw that stays exact in f64.
                 let bits = self.next_random() >> 11;
-                plain(Value::Float(bits as f64 / (1u64 << 53) as f64))
+                plain(Value::Float(
+                    checked_float(bits as f64 / (1u64 << 53) as f64)
+                        .expect("random.float constructs a value in [0, 1)"),
+                ))
             }
             B::IoReadLine => {
                 let mut line = String::new();

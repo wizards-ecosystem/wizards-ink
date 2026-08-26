@@ -102,7 +102,7 @@ pub fn blame(
 
 fn components(world: &World, ty: &Ty) -> Vec<Ty> {
     match ty {
-        Ty::List(t) => vec![(**t).clone()],
+        Ty::List(t) | Ty::Set(t) | Ty::Deque(t) => vec![(**t).clone()],
         Ty::Map(k, v) => vec![(**k).clone(), (**v).clone()],
         Ty::Tuple(elems) => elems.clone(),
         Ty::Struct(id, args) => world
@@ -132,9 +132,8 @@ fn holds_inner(
         // A prior error, and divergence, unify with anything and prove nothing.
         Ty::Error | Ty::Never => true,
         Ty::Int | Ty::Bool | Ty::Str => true,
-        // `Float` orders by IEEE totalOrder, so sorting is total — but its `==`
-        // is IEEE too (`NaN != NaN`), which is not an equivalence, so it can
-        // never be a map key.
+        // ADR-0024 keeps Float out of map keys even after ADR-0058 made every
+        // Float finite.
         Ty::Float => wanted != Trait::Hash,
         // A task handle and a channel are identities, not data: showing, comparing
         // or hashing one would be comparing two names for the same running thing.
@@ -146,7 +145,10 @@ fn holds_inner(
                 && holds_inner(world, k, wanted, param_bounds, seen)
                 && holds_inner(world, v, wanted, param_bounds, seen)
         }
-        Ty::List(t) => holds_inner(world, t, wanted, param_bounds, seen),
+        // Set equality and hashing ignore insertion order, as Map's do. A
+        // collection without a meaningful sequence has no language order.
+        Ty::Set(t) => wanted != Trait::Ord && holds_inner(world, t, wanted, param_bounds, seen),
+        Ty::List(t) | Ty::Deque(t) => holds_inner(world, t, wanted, param_bounds, seen),
         Ty::Tuple(elems) => elems
             .iter()
             .all(|t| holds_inner(world, t, wanted, param_bounds, seen)),
@@ -260,5 +262,17 @@ mod tests {
         let map = Ty::Map(Box::new(Ty::Str), Box::new(Ty::Int));
         assert!(holds(&world, &map, Trait::Hash, &[]));
         assert!(!holds(&world, &map, Trait::Ord, &[]));
+    }
+
+    #[test]
+    fn sets_are_unordered_and_deques_follow_their_elements() {
+        let world = world();
+        let set = Ty::Set(Box::new(Ty::Int));
+        assert!(holds(&world, &set, Trait::Hash, &[]));
+        assert!(!holds(&world, &set, Trait::Ord, &[]));
+
+        let deque = Ty::Deque(Box::new(Ty::Int));
+        assert!(holds(&world, &deque, Trait::Ord, &[]));
+        assert!(holds(&world, &deque, Trait::Hash, &[]));
     }
 }

@@ -1,0 +1,10 @@
+struct P {
+    x: Int
+    y: Int
+}
+
+fn main() uses io {
+    var ps = [P(x: 2, y: 1), P(x: 1, y: 9), P(x: 1, y: 2)]
+    ps.sort()
+    print("{ps}")
+}

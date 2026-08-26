@@ -1,0 +1,18 @@
+fn add(xs: inout List<Int>, n: Int) {
+    xs.push(n)
+}
+
+fn main() uses io {
+    var g = [1, 2]
+    let h = g
+    add(&g, 3)
+    print("{g} {h}")
+    var m: Map<String, List<Int>> = ["a": [1]]
+    let seen = m
+    add(&m["a"], 2)
+    print("{m} {seen}")
+    var rows = [[1], [2]]
+    let before = rows
+    add(&rows[1], 7)
+    print("{rows} {before}")
+}

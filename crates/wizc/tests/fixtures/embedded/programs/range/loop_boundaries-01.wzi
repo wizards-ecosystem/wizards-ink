@@ -1,0 +1,27 @@
+fn count(window: Range) -> Int {
+    var total = 0
+    for _ in window {
+        total += 1
+    }
+    total
+}
+
+fn main() uses io {
+    var literal_exclusive = 0
+    for _ in 2..5 {
+        literal_exclusive += 1
+    }
+
+    let inclusive = 2..=5
+    let reversed_exclusive = 5..2
+    let reversed_inclusive = 5..=2
+    let equal_exclusive = 5..5
+    let equal_inclusive = 5..=5
+    let maximum = 9223372036854775807
+    let maximum_equal = maximum..=maximum
+    let maximum_tail = (maximum - 2)..=maximum
+
+    print(
+        "{literal_exclusive} {count(inclusive)} {count(reversed_exclusive)} {count(reversed_inclusive)} {count(equal_exclusive)} {count(equal_inclusive)} {count(maximum_equal)} {count(maximum_tail)}",
+    )
+}

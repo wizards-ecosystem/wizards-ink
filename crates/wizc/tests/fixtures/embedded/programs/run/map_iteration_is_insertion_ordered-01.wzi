@@ -1,0 +1,12 @@
+fn main() uses io {
+    var m = ["b": 1, "a": 2]
+    m["c"] = 3
+    m["b"] = 9
+    let _ = m.remove("a")
+    m["a"] = 4
+    var keys: List<String> = []
+    for (k, _) in m {
+        keys.push(k)
+    }
+    print(keys.join(""))
+}

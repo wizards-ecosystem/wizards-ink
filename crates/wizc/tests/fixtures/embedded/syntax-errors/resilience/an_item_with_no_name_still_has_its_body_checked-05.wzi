@@ -1,0 +1,6 @@
+fn (a: Int) {
+    let b = zzz_one
+}
+fn (c: Int) {
+    let d = zzz_two
+}

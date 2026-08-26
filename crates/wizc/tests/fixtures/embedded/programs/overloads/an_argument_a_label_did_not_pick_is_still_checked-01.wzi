@@ -1,0 +1,15 @@
+struct Pixel {
+    r: Int
+}
+
+fn describe(p: Pixel, tag: String) -> String {
+    tag
+}
+
+fn describe(n: Int, tag: String) -> String {
+    tag
+}
+
+fn main() uses io {
+    print(describe(tag: nosuchA(), p: "not a pixel"))
+}

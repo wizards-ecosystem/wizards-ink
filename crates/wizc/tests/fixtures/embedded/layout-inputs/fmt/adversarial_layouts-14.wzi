@@ -1,0 +1,9 @@
+/// A struct.
+struct S {
+    a: Int
+}
+
+/// A function.
+fn f() {
+    let a = 1
+}

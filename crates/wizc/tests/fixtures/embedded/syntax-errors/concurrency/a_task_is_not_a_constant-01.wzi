@@ -1,0 +1,4 @@
+const T = scope { 1 }
+fn main() {
+    let _ = T
+}

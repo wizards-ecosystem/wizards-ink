@@ -1,0 +1,16 @@
+struct Point {
+    x: Int
+}
+
+struct Line {
+    from: Point
+    to: Point
+}
+
+fn draw() -> Line {
+    ???
+}
+
+fn main() uses io {
+    print("{draw().from.x}")
+}

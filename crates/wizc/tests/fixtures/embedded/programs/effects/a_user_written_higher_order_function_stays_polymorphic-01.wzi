@@ -1,0 +1,16 @@
+fn run(f: fn() -> Int) -> Int {
+    f()
+}
+
+fn pure_use() -> Int {
+    run(fn() { 1 })
+}
+
+fn loud_use() -> Int uses io {
+    run(
+        fn() {
+            print("x")
+            1
+        },
+    )
+}

@@ -1,0 +1,9 @@
+fn call_it(v: inout Int, f: fn() -> Int) -> Int {
+    f()
+}
+
+fn g() -> Int {
+    var x = 5
+    var y = 1
+    call_it(&x, fn() { y + 1 })
+}

@@ -1,0 +1,7 @@
+fn f(n: Int) -> Int {
+    if n < 1 < 2 {
+        1
+    } else {
+        0
+    }
+}

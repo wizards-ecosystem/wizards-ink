@@ -1,0 +1,12 @@
+fn empty_counts<K: Hash>() -> Map<K, Int> {
+    Map<K, Int>()
+}
+
+fn main() {
+    var values = List<Int?>()
+    values.push(Some(3))
+    var counts: Map<String, Int> = empty_counts()
+    counts["three"] = 3
+    assert values == [Some(3)]
+    assert counts["three"] == Some(3)
+}

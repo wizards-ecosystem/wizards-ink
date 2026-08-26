@@ -1,0 +1,9 @@
+fn main() uses io {
+    let outer = Ledger(name: "outer")
+    for i in 0..3 {
+        if i < 2 {
+            continue
+        }
+    }
+    close(outer)
+}

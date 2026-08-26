@@ -1,0 +1,4 @@
+fn main() uses io {
+    let l = Ledger(name: "a")
+    if l.name.len() > 0 { close(l) } else { close(l) }
+}

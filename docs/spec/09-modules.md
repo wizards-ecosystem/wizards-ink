@@ -88,8 +88,8 @@ dot-callable like any other function whose first parameter fits.
 | Module | Contents | Declares |
 | --- | --- | --- |
 | `std.fs` | `read_text(path) -> Result<String, fs.Error>`, `write_text(path, text) -> Result<(), fs.Error>`, `exists(path) -> Bool` | `fs.read`, `fs.write` |
-| `std.env` | `args() -> List<String>`, `var(name) -> Option<String>` | `env` |
-| `std.io` | `read_line() -> Option<String>` (stdin) | `io` |
+| `std.env` | `args() -> List<String>`, `var(name) -> String?` | `env` |
+| `std.io` | `read_line() -> String?` (stdin) | `io` |
 | `std.time` | `now_ms() -> Int`, `sleep_ms(ms)` | `time` |
 | `std.random` | `int(low, high) -> Int`, `float() -> Float` | `random` |
 

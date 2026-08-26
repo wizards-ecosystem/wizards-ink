@@ -1,0 +1,8 @@
+fn parse(s: String) -> Result<Int, ParseError> {
+    s.parse_int()
+}
+
+fn f(s: String) -> Result<Int, ParseError> {
+    let n = try parse(s)
+    Ok(n + 1)
+}

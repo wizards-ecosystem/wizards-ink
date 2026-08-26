@@ -1,0 +1,7 @@
+fn f(x: fn(Int) -> String) -> Int {
+    1
+}
+
+fn f<T>(x: fn(T) -> T) -> Int {
+    2
+}

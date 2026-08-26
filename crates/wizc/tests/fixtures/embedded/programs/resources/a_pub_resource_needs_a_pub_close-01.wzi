@@ -1,0 +1,11 @@
+pub resource Token {
+    id: Int
+}
+
+fn close(t: Token) -> Int {
+    match t {
+        Token(id: n) => n
+    }
+}
+
+fn main() {}

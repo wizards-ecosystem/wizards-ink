@@ -1,0 +1,4 @@
+fn f() {
+    let x = Float(1) + 2.0
+    let _ = x
+}

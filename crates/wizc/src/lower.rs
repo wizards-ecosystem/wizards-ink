@@ -49,6 +49,7 @@ fn is_expr_kind(kind: NodeKind) -> bool {
             | N::TupleExpr
             | N::ListExpr
             | N::MapExpr
+            | N::EmptyCollectionExpr
             | N::UnaryExpr
             | N::BinaryExpr
             | N::CallExpr
@@ -75,7 +76,10 @@ fn is_type_kind(kind: NodeKind) -> bool {
     // A type the parser could not read is still a type argument. Dropping it
     // left `List<...>` looking like it was written with none, so one refusal
     // came back as an arity error about a type nobody wrote.
-    matches!(kind, N::PathType | N::TupleType | N::FnType | N::ErrorTree)
+    matches!(
+        kind,
+        N::PathType | N::TupleType | N::FnType | N::OptionalType | N::ErrorTree
+    )
 }
 
 fn is_pat_kind(kind: NodeKind) -> bool {
@@ -736,6 +740,30 @@ impl<'s> Lowerer<'s> {
                     .map(|e| self.lower_expr(e))
                     .collect(),
             ),
+            N::EmptyCollectionExpr => {
+                let kind = match self
+                    .first_ident(node)
+                    .as_ref()
+                    .map(|name| name.text.as_str())
+                {
+                    Some("List") => CollectionKind::List,
+                    Some("Map") => CollectionKind::Map,
+                    Some("Set") => CollectionKind::Set,
+                    Some("Deque") => CollectionKind::Deque,
+                    _ => return self.missing_expr(span),
+                };
+                let types = self
+                    .tree
+                    .node_of(node, N::TypeArgList)
+                    .into_iter()
+                    .flat_map(|args| self.tree.child_nodes(args))
+                    .filter(|child| is_type_kind(self.tree.kind(*child)))
+                    .collect::<Vec<_>>()
+                    .into_iter()
+                    .map(|ty| self.lower_type(ty))
+                    .collect();
+                ExprKind::EmptyCollection { kind, types }
+            }
             N::MapExpr => {
                 let mut entries = Vec::new();
                 for entry in self.tree.nodes_of(node, N::MapEntry).collect::<Vec<_>>() {
@@ -1057,15 +1085,39 @@ impl<'s> Lowerer<'s> {
 
     fn string_parts(&mut self, node: NodeId) -> Vec<StrPart> {
         let mut parts = Vec::new();
+        let multiline = self
+            .tree
+            .token_of(self.lexed, node, T::StringOpen)
+            .is_some_and(|token| token.span.text(self.source) == "\"\"\"");
+        let indent = multiline
+            .then(|| self.multiline_string_indent(node))
+            .flatten()
+            .unwrap_or_default();
+        let mut first_text = true;
+        let mut at_line_start = multiline;
         for child in self.tree.node(node).children.clone() {
             match child {
                 Child::Token(t) => {
                     let token = self.lexed.tokens[t as usize];
                     if token.kind == T::StringText {
-                        parts.push(StrPart::Text(unescape(token.span.text(self.source))));
+                        let raw = token.span.text(self.source);
+                        let text = if multiline {
+                            let raw = if first_text {
+                                strip_first_line_ending(raw)
+                            } else {
+                                raw
+                            };
+                            let stripped = strip_multiline_indent(raw, &indent, &mut at_line_start);
+                            unescape(&stripped)
+                        } else {
+                            unescape(raw)
+                        };
+                        first_text = false;
+                        parts.push(StrPart::Text(text));
                     }
                 }
                 Child::Node(hole) if self.tree.kind(hole) == N::StringHole => {
+                    at_line_start = false;
                     let expr_node = self.expr_children(hole).first().copied();
                     let source_text = expr_node
                         .map(|n| self.span(n).text(self.source).to_string())
@@ -1094,6 +1146,13 @@ impl<'s> Lowerer<'s> {
             }
         }
         parts
+    }
+
+    fn multiline_string_indent(&self, node: NodeId) -> Option<String> {
+        let close = self.tree.token_of(self.lexed, node, T::StringClose)?;
+        let before = &self.source[..close.span.start as usize];
+        let line_start = before.rfind(['\n', '\r']).map_or(0, |index| index + 1);
+        Some(self.source[line_start..close.span.start as usize].to_string())
     }
 
     // ---- patterns ----
@@ -1295,6 +1354,13 @@ impl<'s> Lowerer<'s> {
                     .collect();
                 TypeRefKind::Tuple(elems)
             }
+            N::OptionalType => {
+                let inner = self
+                    .tree
+                    .child_nodes(node)
+                    .find(|n| is_type_kind(self.tree.kind(*n)));
+                TypeRefKind::Optional(self.lower_type_opt(inner, span))
+            }
             N::FnType => {
                 let mut types: Vec<TypeId> = self
                     .tree
@@ -1343,6 +1409,56 @@ fn binop(kind: TokenKind) -> Option<BinOp> {
         T::QuestionQuestion => BinOp::OrElse,
         _ => return None,
     })
+}
+
+fn strip_first_line_ending(text: &str) -> &str {
+    text.strip_prefix("\r\n")
+        .or_else(|| text.strip_prefix(['\r', '\n']))
+        .unwrap_or(text)
+}
+
+fn strip_multiline_indent(text: &str, indent: &str, at_line_start: &mut bool) -> String {
+    let mut output = String::with_capacity(text.len());
+    let mut offset = 0;
+    while offset < text.len() {
+        let rest = &text[offset..];
+        if *at_line_start {
+            let leading = rest
+                .char_indices()
+                .take_while(|(_, c)| matches!(c, ' ' | '\t'))
+                .map(|(index, c)| index + c.len_utf8())
+                .last()
+                .unwrap_or(0);
+            let after = &rest[leading..];
+            if leading > 0 && after.starts_with(['\r', '\n']) {
+                offset += leading;
+                continue;
+            }
+            if rest.starts_with(indent) {
+                offset += indent.len();
+            }
+            *at_line_start = false;
+            if offset == text.len() {
+                break;
+            }
+        }
+
+        let rest = &text[offset..];
+        if rest.starts_with("\r\n") {
+            output.push('\n');
+            offset += 2;
+            *at_line_start = true;
+        } else if rest.starts_with(['\r', '\n']) {
+            output.push('\n');
+            offset += 1;
+            *at_line_start = true;
+        } else {
+            let c = rest.chars().next().expect("text remains");
+            output.push(c);
+            offset += c.len_utf8();
+        }
+    }
+    output
 }
 
 fn unescape(text: &str) -> String {

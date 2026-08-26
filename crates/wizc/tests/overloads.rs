@@ -49,27 +49,7 @@ fn codes(source: &str) -> Vec<&'static str> {
         .collect()
 }
 
-const SHAPES: &str = "\
-struct Pixel {
-    r: Int
-}
-
-struct Sound {
-    hz: Int
-}
-
-fn describe(p: Pixel) -> String {
-    \"pixel {p.r}\"
-}
-
-fn describe(s: Sound) -> String {
-    \"sound {s.hz}\"
-}
-
-fn describe(n: Int) -> String {
-    \"int {n}\"
-}
-";
+const SHAPES: &str = include_str!("fixtures/embedded/programs/overloads/codes-01.wzi");
 
 #[test]
 fn a_name_carries_several_functions() {
@@ -83,29 +63,39 @@ fn a_name_carries_several_functions() {
 fn two_that_one_argument_could_match_are_still_an_error() {
     // Identical first parameters.
     assert_eq!(
-        codes("fn f(n: Int) -> Int {\n    n\n}\nfn f(m: Int) -> Int {\n    m\n}\n"),
+        codes(include_str!(
+            "fixtures/embedded/programs/overloads/two_that_one_argument_could_match_are_still_an_error-01.wzi"
+        )),
         vec!["duplicate-name"]
     );
     // A type parameter matches anything, so it overlaps everything.
     assert_eq!(
-        codes("fn f(n: Int) -> Int {\n    n\n}\nfn f<T>(x: T) -> Int {\n    1\n}\n"),
+        codes(include_str!(
+            "fixtures/embedded/programs/overloads/two_that_one_argument_could_match_are_still_an_error-02.wzi"
+        )),
         vec!["duplicate-name"]
     );
     // Nothing to tell them apart by.
     assert_eq!(
-        codes("fn f() -> Int {\n    1\n}\nfn f() -> Int {\n    2\n}\n"),
+        codes(include_str!(
+            "fixtures/embedded/programs/overloads/two_that_one_argument_could_match_are_still_an_error-03.wzi"
+        )),
         vec!["duplicate-name"]
     );
     // A name that is a function and something else is still just taken.
     assert_eq!(
-        codes("let n: Int = 1\nfn n(x: Int) -> Int {\n    x\n}\n"),
+        codes(include_str!(
+            "fixtures/embedded/programs/overloads/two_that_one_argument_could_match_are_still_an_error-04.wzi"
+        )),
         vec!["duplicate-name"]
     );
 }
 
 #[test]
 fn the_error_names_the_other_one_and_why() {
-    let session = session("fn f(n: Int) -> Int {\n    n\n}\nfn f<T>(x: T) -> Int {\n    1\n}\n");
+    let session = session(include_str!(
+        "fixtures/embedded/programs/overloads/the_error_names_the_other_one_and_why-01.wzi"
+    ));
     let found = &session.diagnostics()[0].diagnostic;
     assert_eq!(found.code, "duplicate-name");
     assert!(
@@ -125,36 +115,9 @@ fn the_error_names_the_other_one_and_why() {
 fn a_resource_per_module_is_no_longer_one_resource_per_module() {
     // `close` is the name of a resource's cleanup, so one name per module was
     // one *resource* per module ([ADR-0028] needs `std.fs` to have both).
-    let source = "\
-import std.io
-
-resource Handle {
-    id: Int
-}
-
-resource Dir {
-    path: String
-}
-
-fn close(h: Handle) uses io {
-    match h {
-        Handle(id: id) => print(\"closed handle {id}\")
-    }
-}
-
-fn close(d: Dir) uses io {
-    match d {
-        Dir(path: path) => print(\"closed dir {path}\")
-    }
-}
-
-fn main() uses io {
-    let h = Handle(id: 1)
-    let d = Dir(path: \"/tmp\")
-    h.close()
-    d.close()
-}
-";
+    let source = include_str!(
+        "fixtures/embedded/programs/overloads/a_resource_per_module_is_no_longer_one_resource_per_module-01.wzi"
+    );
     assert!(codes(source).is_empty(), "{:?}", codes(source));
 }
 
@@ -164,15 +127,9 @@ fn map_is_one_name_on_two_containers() {
     // two shelves because a prelude function could not overload. It can now,
     // so `Option.map` moved into the prelude and the last builtin that called
     // back into Wizzy is gone.
-    let source = "\
-fn main() uses io {
-    let a: Option<Int> = Some(3)
-    let n: Option<Int> = None
-    print(\"{a.map(fn(x) { x * 2 })} {n.map(fn(x) { x * 2 })}\")
-    print(\"{[1, 2].map(fn(x) { x + 1 })}\")
-    print(\"{map(a, fn(x) { x })} {map([1], fn(x) { x })}\")
-}
-";
+    let source = include_str!(
+        "fixtures/embedded/programs/overloads/map_is_one_name_on_two_containers-01.wzi"
+    );
     assert!(codes(source).is_empty(), "{:?}", codes(source));
 }
 
@@ -184,9 +141,9 @@ fn a_pub_clause_may_reserve_headroom() {
     // audit found the alternative (a warning) fought two other mechanisms:
     // `wzi fix` narrowed the clause back, and `--deny-warnings` failed CI.
     use wizc::diagnostics::Severity;
-    let public = session(
-        "import std.io\n\npub fn sync(url: String) -> String uses io {\n    \"got {url}\"\n}\n",
-    );
+    let public = session(include_str!(
+        "fixtures/embedded/programs/overloads/a_pub_clause_may_reserve_headroom-01.wzi"
+    ));
     assert!(
         public.diagnostics().is_empty(),
         "{:?}",
@@ -203,7 +160,9 @@ fn a_pub_clause_may_reserve_headroom() {
     assert_eq!(row.reserved, vec!["io".to_string()], "and reserves io");
 
     // A private clause has no compatibility to protect, so it is still wrong.
-    let private = session("import std.io\n\nfn helper() -> Int uses io {\n    1\n}\n");
+    let private = session(include_str!(
+        "fixtures/embedded/programs/overloads/a_pub_clause_may_reserve_headroom-02.wzi"
+    ));
     let found = &private.diagnostics()[0].diagnostic;
     assert_eq!(found.code, "dead-effect");
     assert_eq!(found.severity, Severity::Error);
@@ -215,11 +174,15 @@ fn a_reserved_word_says_what_it_is_reserved_for() {
     // feature names the feature and the ADR that decided it.
     for (word, expected) in [
         ("query", "ADR-0035"),
-        ("where", "ADR-0036"),
         ("fip", "ADR-0032"),
         ("component", "ADR-0026"),
     ] {
-        let source = format!("fn main() uses io {{\n    let {word} = 1\n    print(\"hi\")\n}}\n");
+        let source = format!(
+            include_str!(
+                "fixtures/embedded/templates/overloads/a_reserved_word_says_what_it_is_reserved_for-01.wzi"
+            ),
+            word = word
+        );
         let module = project::analyze_source("main", "main.wzi", source);
         let found = module.syntax_diagnostics();
         let first = found.first().unwrap_or_else(|| panic!("{word}: clean"));
@@ -251,16 +214,15 @@ fn a_qualified_call_resolves_inside_the_module_it_names() {
     let session = program(&[
         (
             "main",
-            "import lib\n\n\
-             fn describe(p: lib.Pixel) -> String {\n    \"MAIN\"\n}\n\n\
-             fn main() uses io {\n    print(\"{lib.describe(lib.Pixel(r: 1))}\")\n    print(\"{lib.describe(lib.Sound(hz: 9))}\")\n}\n",
+            include_str!(
+                "fixtures/embedded/programs/overloads/a_qualified_call_resolves_inside_the_module_it_names-01.wzi"
+            ),
         ),
         (
             "lib",
-            "pub struct Pixel {\n    r: Int\n}\n\n\
-             pub struct Sound {\n    hz: Int\n}\n\n\
-             pub fn describe(p: Pixel) -> String {\n    \"LIB pixel {p.r}\"\n}\n\n\
-             pub fn describe(s: Sound) -> String {\n    \"LIB sound {s.hz}\"\n}\n",
+            include_str!(
+                "fixtures/embedded/programs/overloads/a_qualified_call_resolves_inside_the_module_it_names-02.wzi"
+            ),
         ),
     ]);
     let found = session.diagnostics();
@@ -273,14 +235,15 @@ fn a_qualified_call_that_fits_nothing_says_which_module() {
     let session = program(&[
         (
             "main",
-            "import lib\n\nfn main() uses io {\n    print(\"{lib.describe(1)}\")\n}\n",
+            include_str!(
+                "fixtures/embedded/programs/overloads/a_qualified_call_that_fits_nothing_says_which_module-01.wzi"
+            ),
         ),
         (
             "lib",
-            "pub struct Pixel {\n    r: Int\n}\n\n\
-             pub struct Sound {\n    hz: Int\n}\n\n\
-             pub fn describe(p: Pixel) -> String {\n    \"p\"\n}\n\n\
-             pub fn describe(s: Sound) -> String {\n    \"s\"\n}\n",
+            include_str!(
+                "fixtures/embedded/programs/overloads/a_qualified_call_that_fits_nothing_says_which_module-02.wzi"
+            ),
         ),
     ]);
     let found = session.diagnostics();
@@ -300,17 +263,15 @@ fn a_module_with_two_resources_can_have_both_consumed_from_outside() {
     let session = program(&[
         (
             "main",
-            "import fs2\n\nfn main() uses io {\n    fs2.close(fs2.open(\"a.txt\"))\n    fs2.close(fs2.open_dir(\"/tmp\"))\n}\n",
+            include_str!(
+                "fixtures/embedded/programs/overloads/a_module_with_two_resources_can_have_both_consumed_from_outside-01.wzi"
+            ),
         ),
         (
             "fs2",
-            "import std.io\n\n\
-             pub resource FileHandle {\n    path: String\n}\n\n\
-             pub resource Dir {\n    path: String\n}\n\n\
-             pub fn close(f: FileHandle) uses io {\n    match f {\n        FileHandle(path: p) => print(\"closed file {p}\")\n    }\n}\n\n\
-             pub fn close(d: Dir) uses io {\n    match d {\n        Dir(path: p) => print(\"closed dir {p}\")\n    }\n}\n\n\
-             pub fn open(path: String) -> FileHandle {\n    FileHandle(path: path)\n}\n\n\
-             pub fn open_dir(path: String) -> Dir {\n    Dir(path: path)\n}\n",
+            include_str!(
+                "fixtures/embedded/programs/overloads/a_module_with_two_resources_can_have_both_consumed_from_outside-02.wzi"
+            ),
         ),
     ]);
     let found = session.diagnostics();
@@ -324,9 +285,9 @@ fn main_is_the_entry_point_so_there_is_one() {
     // every consumer of `main` went through `sole_fn()` — so entry-point
     // validation silently never ran and `wzi capabilities` reported nothing.
     assert_eq!(
-        codes(
-            "fn main(n: Int) uses io {\n    print(\"a\")\n}\n\nfn main(s: String) uses io {\n    print(\"b\")\n}\n"
-        ),
+        codes(include_str!(
+            "fixtures/embedded/programs/overloads/main_is_the_entry_point_so_there_is_one-01.wzi"
+        )),
         vec!["main-signature"]
     );
 }
@@ -337,22 +298,24 @@ fn a_type_parameter_is_one_variable_and_not_a_wildcard() {
     // No argument is both, so they are distinguishable and must be legal.
     assert!(
         codes(
-            "fn f(x: (Int, String)) -> Int {\n    1\n}\n\nfn f<T>(x: (T, T)) -> Int {\n    2\n}\n"
+            include_str!("fixtures/embedded/programs/overloads/a_type_parameter_is_one_variable_and_not_a_wildcard-01.wzi")
         )
         .is_empty(),
         "disjoint: {:?}",
         codes(
-            "fn f(x: (Int, String)) -> Int {\n    1\n}\n\nfn f<T>(x: (T, T)) -> Int {\n    2\n}\n"
+            include_str!("fixtures/embedded/programs/overloads/a_type_parameter_is_one_variable_and_not_a_wildcard-02.wzi")
         )
     );
     assert!(
-        codes("fn f(x: fn(Int) -> String) -> Int {\n    1\n}\n\nfn f<T>(x: fn(T) -> T) -> Int {\n    2\n}\n")
+        codes(include_str!("fixtures/embedded/programs/overloads/a_type_parameter_is_one_variable_and_not_a_wildcard-03.wzi"))
             .is_empty(),
         "a function type is disjoint the same way"
     );
     // And a parameter that really does match still clashes.
     assert_eq!(
-        codes("fn f(x: List<Int>) -> Int {\n    1\n}\n\nfn f<T>(x: List<T>) -> Int {\n    2\n}\n"),
+        codes(include_str!(
+            "fixtures/embedded/programs/overloads/a_type_parameter_is_one_variable_and_not_a_wildcard-04.wzi"
+        )),
         vec!["duplicate-name"]
     );
 }
@@ -361,41 +324,23 @@ fn a_type_parameter_is_one_variable_and_not_a_wildcard() {
 fn a_type_parameter_is_named_the_way_it_was_written() {
     // Design rule 3: a tool that says `T0` where the author wrote `Elem` is
     // reading something the IR lost. That applies to every message.
-    let clash = session(
-        "fn g(x: List<Int>) -> Int {\n    1\n}\n\nfn g<Elem>(x: List<Elem>) -> Int {\n    2\n}\n",
-    );
+    let clash = session(include_str!(
+        "fixtures/embedded/programs/overloads/a_type_parameter_is_named_the_way_it_was_written-01.wzi"
+    ));
     let label = &clash.diagnostics()[0].diagnostic.labels[0].message;
     assert!(label.contains("Elem"), "{label}");
     assert!(!label.contains("T0") && !label.contains("T,"), "{label}");
 
-    let key = session("fn pick<Elem>(m: Map<Elem, Int>) -> Int {\n    1\n}\n");
+    let key = session(include_str!(
+        "fixtures/embedded/programs/overloads/a_type_parameter_is_named_the_way_it_was_written-02.wzi"
+    ));
     let message = &key.diagnostics()[0].diagnostic.message;
     assert!(message.contains("Elem"), "{message}");
 }
 
-const LABELLED: &str = "\
-struct Pixel {
-    r: Int
-}
-
-struct Sound {
-    hz: Int
-}
-
-fn describe(p: Pixel, prefix: String) -> String {
-    \"{prefix}pixel {p.r}\"
-}
-
-fn describe(s: Sound, prefix: String) -> String {
-    \"{prefix}sound {s.hz}\"
-}
-
-fn main() uses io {
-    print(describe(p: Pixel(r: 1), prefix: \"a \"))
-    print(describe(prefix: \"b \", s: Sound(hz: 440)))
-    print(describe(Pixel(r: 3), prefix: \"c \"))
-}
-";
+const LABELLED: &str = include_str!(
+    "fixtures/embedded/programs/overloads/a_labelled_first_argument_still_picks_an_overload-01.wzi"
+);
 
 /// A label is the parameter's real name, and may be written anywhere.
 ///
@@ -413,9 +358,9 @@ fn a_labelled_first_argument_still_picks_an_overload() {
 
 #[test]
 fn a_label_that_names_no_first_parameter_is_reported() {
-    let found = codes(
-        "struct Pixel {\n    r: Int\n}\n\nfn describe(p: Pixel) -> String {\n    \"pixel\"\n}\n\nfn describe(n: Int) -> String {\n    \"int\"\n}\n\nfn main() uses io {\n    print(describe(nope: 1))\n}\n",
-    );
+    let found = codes(include_str!(
+        "fixtures/embedded/programs/overloads/a_label_that_names_no_first_parameter_is_reported-01.wzi"
+    ));
     assert_eq!(found, vec!["ambiguous-name"]);
 }
 
@@ -454,9 +399,9 @@ fn main() uses io {{
 /// with no diagnostic, on a program that checked clean.
 #[test]
 fn labels_that_name_two_candidates_first_are_ambiguous() {
-    let found = codes(
-        "fn f(a: Int, b: Bool) -> String {\n    \"first\"\n}\n\nfn f(b: Bool, a: Int) -> String {\n    \"second\"\n}\n\nfn main() uses io {\n    print(f(a: 1, b: true))\n    print(f(b: true, a: 1))\n}\n",
-    );
+    let found = codes(include_str!(
+        "fixtures/embedded/programs/overloads/labels_that_name_two_candidates_first_are_ambiguous-01.wzi"
+    ));
     assert_eq!(found, vec!["ambiguous-call", "ambiguous-call"]);
 }
 
@@ -468,9 +413,9 @@ fn labels_that_name_two_candidates_first_are_ambiguous() {
 /// the order the labels were written in.
 #[test]
 fn an_argument_a_label_did_not_pick_is_still_checked() {
-    let found = codes(
-        "struct Pixel {\n    r: Int\n}\n\nfn describe(p: Pixel, tag: String) -> String {\n    tag\n}\n\nfn describe(n: Int, tag: String) -> String {\n    tag\n}\n\nfn main() uses io {\n    print(describe(tag: nosuchA(), p: \"not a pixel\"))\n}\n",
-    );
+    let found = codes(include_str!(
+        "fixtures/embedded/programs/overloads/an_argument_a_label_did_not_pick_is_still_checked-01.wzi"
+    ));
     assert!(found.contains(&"unknown-name"), "{found:?}");
 }
 
@@ -487,9 +432,9 @@ fn a_probe_leaves_nothing_behind() {
     ));
     assert_eq!(hole.iter().filter(|c| **c == "hole").count(), 1, "{hole:?}");
 
-    let shown = codes(
-        "fn describe(s: String) -> String {\n    s\n}\n\nfn describe(n: Int) -> String {\n    \"n\"\n}\n\nfn main() uses io {\n    let g = fn(x: Int) -> Int {\n        x\n    }\n    print(describe(\"{g}\"))\n}\n",
-    );
+    let shown = codes(include_str!(
+        "fixtures/embedded/programs/overloads/a_probe_leaves_nothing_behind-01.wzi"
+    ));
     assert_eq!(
         shown.iter().filter(|c| **c == "not-displayable").count(),
         1,
@@ -505,66 +450,75 @@ fn a_marked_first_argument_is_not_a_second_complaint() {
     assert_eq!(found, vec!["unknown-name"]);
 }
 
-/// A field holding a function is the one shape where a reader has every right
-/// to expect a dot-call to work, and there is no method concept to fall back
-/// on: `a.f(b)` *is* `f(a, b)`. So the diagnostic names the field and writes
-/// out the parentheses that say which of the two was meant.
 #[test]
-fn a_field_holding_a_function_says_how_to_call_it() {
-    const SOURCE: &str = "\
-struct Handler {
-    f: fn(Int) -> Int
+fn a_field_holding_a_function_is_dot_callable() {
+    const SOURCE: &str = include_str!(
+        "fixtures/embedded/programs/overloads/a_field_holding_a_function_is_dot_callable-01.wzi"
+    );
+    let opened = session(SOURCE);
+    assert!(
+        opened.diagnostics().is_empty(),
+        "{:?}",
+        opened.diagnostics()
+    );
+    assert_eq!(run(&opened), "4\n");
 }
 
-fn main() uses io {
-    let h = Handler(f: fn(x: Int) -> Int { x + 1 })
-    print(\"{h.f(3)}\")
+#[test]
+fn a_generic_callable_field_is_instantiated_at_the_call() {
+    let opened = session(include_str!(
+        "fixtures/embedded/programs/overloads/a_generic_callable_field_is_instantiated_at_the_call-01.wzi"
+    ));
+    assert!(
+        opened.diagnostics().is_empty(),
+        "{:?}",
+        opened.diagnostics()
+    );
+    assert_eq!(run(&opened), "1\n");
 }
-";
+
+#[test]
+fn a_callable_field_and_ufcs_candidate_are_ambiguous() {
+    const SOURCE: &str = include_str!(
+        "fixtures/embedded/programs/overloads/a_callable_field_and_ufcs_candidate_are_ambiguous-01.wzi"
+    );
     let opened = session(SOURCE);
     let found = opened.diagnostics();
     assert_eq!(found.len(), 1, "{found:?}");
     let diagnostic = &found[0].diagnostic;
-    assert_eq!(diagnostic.code, "unknown-method");
-    assert!(
-        diagnostic.message.contains("is a field of Handler holding"),
-        "{}",
-        diagnostic.message
-    );
-
-    // And the fix-it is the whole answer: applying it compiles and runs.
-    let fixit = diagnostic.fixits.first().expect("a fix-it");
-    assert_eq!(
-        fixit.applicability,
-        wizc::diagnostics::Applicability::MachineApplicable
-    );
-    let mut patched = SOURCE.to_string();
-    let mut edits = fixit.edits.clone();
-    edits.sort_by_key(|e| std::cmp::Reverse(e.span.start));
-    for edit in edits {
-        patched.replace_range(
-            edit.span.start as usize..edit.span.end as usize,
-            &edit.replacement,
-        );
-    }
-    assert!(patched.contains("(h.f)(3)"), "{patched}");
-    let fixed = session(&patched);
-    assert!(fixed.diagnostics().is_empty(), "{:?}", fixed.diagnostics());
-    assert_eq!(run(&fixed), "4\n");
+    assert_eq!(diagnostic.code, "ambiguous-call");
+    assert!(diagnostic.message.contains("both a field of Handler"));
+    assert_eq!(diagnostic.fixits.len(), 2);
+    let field = wizc::diagnostics::apply(SOURCE, &diagnostic.fixits[0].edits).unwrap();
+    let function = wizc::diagnostics::apply(SOURCE, &diagnostic.fixits[1].edits).unwrap();
+    assert!(field.contains("(h.f)(3)"), "{field}");
+    assert!(function.contains("f(h, 3)"), "{function}");
+    assert!(session(&field).diagnostics().is_empty());
+    assert!(session(&function).diagnostics().is_empty());
 }
 
-/// The generic case shows the type at the call rather than the declaration's
-/// parameter, because that is what the reader is holding.
 #[test]
-fn the_field_type_is_the_one_at_this_call() {
-    let found = session(
-        "struct Box<T> {\n    make: fn() -> T\n}\n\n\
-         fn main() {\n    let b = Box(make: fn() -> Int { 1 })\n    let _ = b.make()\n}\n",
-    );
-    let diagnostic = &found.diagnostics()[0].diagnostic;
+fn an_optional_callable_field_ambiguity_does_not_offer_a_false_fix() {
+    let opened = session(include_str!(
+        "fixtures/embedded/programs/overloads/an_optional_callable_field_ambiguity_does_not_offer_a_false_fix-01.wzi"
+    ));
+    let found = opened.diagnostics();
+    assert_eq!(found.len(), 1, "{found:?}");
+    let diagnostic = &found[0].diagnostic;
+    assert_eq!(diagnostic.code, "ambiguous-call");
+    assert!(diagnostic.message.contains("inside a `match`"));
+    assert!(diagnostic.fixits.is_empty(), "{diagnostic:?}");
+}
+
+#[test]
+fn a_noncallable_field_does_not_shadow_ufcs() {
+    let opened = session(include_str!(
+        "fixtures/embedded/programs/overloads/a_noncallable_field_does_not_shadow_ufcs-01.wzi"
+    ));
     assert!(
-        diagnostic.message.contains("fn() -> Int"),
-        "{}",
-        diagnostic.message
+        opened.diagnostics().is_empty(),
+        "{:?}",
+        opened.diagnostics()
     );
+    assert_eq!(run(&opened), "5\n");
 }

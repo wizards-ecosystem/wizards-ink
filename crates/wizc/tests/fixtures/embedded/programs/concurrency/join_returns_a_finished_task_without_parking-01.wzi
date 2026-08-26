@@ -1,0 +1,6 @@
+fn main() uses io {
+    scope {
+        let t = spawn 6 * 7
+        print("{t.join()} {t.join()}")
+    }
+}

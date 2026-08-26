@@ -1,9 +1,9 @@
 use std::cell::RefCell;
 use std::cmp::Ordering;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 
-use crate::ast::{Align, ExprId, FmtKind, FormatSpec};
+use crate::ast::{Align, BinOp, ExprId, FmtKind, FormatSpec};
 use crate::check::types::{BuiltinId, EnumId, FnId, ModuleId, StructId};
 use crate::check::world::World;
 
@@ -16,6 +16,8 @@ pub enum Value {
     Tuple(Rc<Vec<Value>>),
     List(Rc<Vec<Value>>),
     Map(Rc<WzMap>),
+    Set(Rc<WzSet>),
+    Deque(Rc<VecDeque<Value>>),
     Struct {
         id: StructId,
         fields: Rc<Vec<Value>>,
@@ -37,6 +39,37 @@ pub enum Value {
     /// A channel is the one reference-semantic value in the language: it is
     /// how two green threads share anything at all.
     Chan(Rc<RefCell<ChanState>>),
+}
+
+pub(crate) fn checked_float(value: f64) -> Result<f64, ()> {
+    value.is_finite().then_some(value).ok_or(())
+}
+
+pub(crate) fn float_binary(op: BinOp, a: f64, b: f64) -> Result<f64, &'static str> {
+    use BinOp::*;
+
+    if b == 0.0 {
+        match op {
+            Div => return Err("division by zero"),
+            Rem => return Err("modulo by zero"),
+            _ => {}
+        }
+    }
+    let (value, symbol) = match op {
+        Add => (a + b, "+"),
+        Sub => (a - b, "-"),
+        Mul => (a * b, "*"),
+        Div => (a / b, "/"),
+        Rem => (a % b, "%"),
+        _ => unreachable!("only Float arithmetic reaches float_binary"),
+    };
+    checked_float(value).map_err(|()| match symbol {
+        "+" => "Float overflow in `+`",
+        "-" => "Float overflow in `-`",
+        "*" => "Float overflow in `*`",
+        "/" => "Float overflow in `/`",
+        _ => "Float overflow in `%`",
+    })
 }
 
 impl Value {
@@ -102,9 +135,11 @@ pub enum MapKey {
     Bool(bool),
     Tuple(Vec<MapKey>),
     List(Vec<MapKey>),
+    Deque(Vec<MapKey>),
     Struct(u32, Vec<MapKey>),
     Enum(u32, u32, Vec<MapKey>),
     Map(MapAsKey),
+    Set(SetAsKey),
 }
 
 /// A map used as a key.
@@ -147,6 +182,38 @@ impl Ord for MapAsKey {
     }
 }
 
+#[derive(Clone, Debug)]
+pub struct SetAsKey {
+    sorted: Vec<MapKey>,
+    inserted: Vec<MapKey>,
+}
+
+impl PartialEq for SetAsKey {
+    fn eq(&self, other: &SetAsKey) -> bool {
+        self.sorted == other.sorted
+    }
+}
+
+impl Eq for SetAsKey {}
+
+impl std::hash::Hash for SetAsKey {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.sorted.hash(state);
+    }
+}
+
+impl PartialOrd for SetAsKey {
+    fn partial_cmp(&self, other: &SetAsKey) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for SetAsKey {
+    fn cmp(&self, other: &SetAsKey) -> Ordering {
+        self.sorted.cmp(&other.sorted)
+    }
+}
+
 impl MapKey {
     pub fn of(value: &Value) -> Option<MapKey> {
         Some(match value {
@@ -155,6 +222,9 @@ impl MapKey {
             Value::Bool(b) => MapKey::Bool(*b),
             Value::Tuple(elems) => MapKey::Tuple(Self::all(elems)?),
             Value::List(elems) => MapKey::List(Self::all(elems)?),
+            Value::Deque(elems) => {
+                MapKey::Deque(elems.iter().map(MapKey::of).collect::<Option<_>>()?)
+            }
             Value::Struct { id, fields } => MapKey::Struct(id.0, Self::all(fields)?),
             Value::Enum {
                 id,
@@ -169,6 +239,12 @@ impl MapKey {
                 let mut sorted = inserted.clone();
                 sorted.sort();
                 MapKey::Map(MapAsKey { sorted, inserted })
+            }
+            Value::Set(set) => {
+                let inserted: Vec<MapKey> = set.iter().cloned().collect();
+                let mut sorted = inserted.clone();
+                sorted.sort();
+                MapKey::Set(SetAsKey { sorted, inserted })
             }
             Value::Float(_)
             | Value::Fn(_)
@@ -192,6 +268,7 @@ impl MapKey {
             MapKey::Bool(b) => Value::Bool(*b),
             MapKey::Tuple(elems) => Value::Tuple(Rc::new(Self::values(elems))),
             MapKey::List(elems) => Value::List(Rc::new(Self::values(elems))),
+            MapKey::Deque(elems) => Value::Deque(Rc::new(Self::values(elems).into())),
             MapKey::Struct(id, fields) => Value::Struct {
                 id: StructId(*id),
                 fields: Rc::new(Self::values(fields)),
@@ -208,6 +285,13 @@ impl MapKey {
                 }
                 Value::Map(Rc::new(map))
             }
+            MapKey::Set(elements) => {
+                let mut set = WzSet::default();
+                for element in &elements.inserted {
+                    set.insert(element.clone());
+                }
+                Value::Set(Rc::new(set))
+            }
         }
     }
 
@@ -217,7 +301,7 @@ impl MapKey {
 }
 
 /// The total order `Ord` supplies: numeric for `Int`, IEEE totalOrder for
-/// `Float` (so sorting is total and deterministic even with NaN), byte order
+/// finite `Float`, byte order
 /// for `String`, lexicographic for products, and declaration order for enum
 /// variants. Maps have no order — the checker rejects them.
 pub fn compare_values(a: &Value, b: &Value) -> Ordering {
@@ -252,6 +336,13 @@ pub fn compare_values(a: &Value, b: &Value) -> Ordering {
                 | (Value::List(x), Value::List(y))
                 | (Value::Struct { fields: x, .. }, Value::Struct { fields: y, .. }) => {
                     push_sequence(&mut work, x, y);
+                    Ordering::Equal
+                }
+                (Value::Deque(x), Value::Deque(y)) => {
+                    work.push(Step::Lengths(x.len(), y.len()));
+                    for (x, y) in x.iter().zip(y.iter()).rev() {
+                        work.push(Step::Pair(x, y));
+                    }
                     Ordering::Equal
                 }
                 (
@@ -347,7 +438,54 @@ impl WzMap {
     }
 }
 
-/// Structural equality; Float follows IEEE (`NaN != NaN`, `-0.0 == 0.0`).
+/// Insertion-ordered hash set. Removing and reinserting an element moves it
+/// to the end, the same observable rule as Map.
+#[derive(Clone, Debug, Default)]
+pub struct WzSet {
+    entries: Vec<MapKey>,
+    index: HashSet<MapKey>,
+}
+
+impl WzSet {
+    pub fn insert(&mut self, value: MapKey) -> bool {
+        if !self.index.insert(value.clone()) {
+            return false;
+        }
+        self.entries.push(value);
+        true
+    }
+
+    pub fn remove(&mut self, value: &MapKey) -> bool {
+        if !self.index.remove(value) {
+            return false;
+        }
+        let at = self
+            .entries
+            .iter()
+            .position(|entry| entry == value)
+            .expect("set index and entries agree");
+        self.entries.remove(at);
+        true
+    }
+
+    pub fn contains(&self, value: &MapKey) -> bool {
+        self.index.contains(value)
+    }
+
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    pub fn iter(&self) -> impl DoubleEndedIterator<Item = &MapKey> {
+        self.entries.iter()
+    }
+}
+
+/// Structural equality; Float follows IEEE (`-0.0 == 0.0`).
 ///
 /// Iterative, like [compare_values] and [render_debug]. A value nests as deep
 /// as the program that built it, and nothing bounds that: a hundred thousand
@@ -368,6 +506,12 @@ pub fn values_equal(a: &Value, b: &Value) -> bool {
                     true
                 }
             }
+            (Value::Deque(x), Value::Deque(y)) => {
+                x.len() == y.len() && {
+                    work.extend(x.iter().zip(y.iter()));
+                    true
+                }
+            }
             (Value::Map(x), Value::Map(y)) => {
                 x.len() == y.len()
                     && x.iter().all(|(k, v)| match y.get(k) {
@@ -377,6 +521,9 @@ pub fn values_equal(a: &Value, b: &Value) -> bool {
                         }
                         None => false,
                     })
+            }
+            (Value::Set(x), Value::Set(y)) => {
+                x.len() == y.len() && x.iter().all(|element| y.contains(element))
             }
             (Value::Struct { id: xi, fields: xf }, Value::Struct { id: yi, fields: yf }) => {
                 xi == yi && xf.len() == yf.len() && {
@@ -498,6 +645,24 @@ pub fn render_debug(value: &Value, world: &World) -> String {
                 });
                 work.push(Piece::Text("["));
             }
+            Value::Set(set) => {
+                work.push(Piece::Text("])"));
+                let elements: Vec<&MapKey> = set.iter().collect();
+                push_commas(&mut work, elements.len(), |work, index| {
+                    work.push(Piece::Owned(render_debug(
+                        &elements[index].to_value(),
+                        world,
+                    )))
+                });
+                work.push(Piece::Text("Set(["));
+            }
+            Value::Deque(deque) => {
+                work.push(Piece::Text("])"));
+                push_commas(&mut work, deque.len(), |work, index| {
+                    work.push(Piece::Value(&deque[index]))
+                });
+                work.push(Piece::Text("Deque(["));
+            }
             Value::Struct { id, fields } => {
                 let info = world.struct_info(*id);
                 work.push(Piece::Text(")"));
@@ -548,11 +713,8 @@ pub fn render_debug(value: &Value, world: &World) -> String {
 /// the point on an integral value, and switches to an exponent rather than
 /// writing the three hundred digits `1e300` used to print.
 fn render_float(f: f64) -> String {
-    if f.is_nan() {
-        "NaN".to_string()
-    } else {
-        format!("{f:?}")
-    }
+    debug_assert!(f.is_finite(), "non-finite Float reached Show");
+    format!("{f:?}")
 }
 
 /// Applies a `{expr:spec}` format spec — `[align][sign][0][width][,][.prec][type]`.
@@ -573,27 +735,20 @@ pub fn format_value(value: &Value, spec: &FormatSpec, world: &World) -> String {
                 Some(FmtKind::Percent) => (f * 100.0, "%"),
                 _ => (*f, ""),
             };
-            let body = if shown.is_nan() {
-                "NaN".to_string()
-            } else {
-                let magnitude = shown.abs();
-                match (spec.kind, spec.precision) {
-                    (Some(FmtKind::Scientific), Some(p)) => {
-                        format!("{magnitude:.*e}", p as usize)
-                    }
-                    (Some(FmtKind::Scientific), None) => format!("{magnitude:e}"),
-                    (_, Some(p)) => format!("{magnitude:.*}", p as usize),
-                    (_, None) => render_float(magnitude),
+            let magnitude = shown.abs();
+            let body = match (spec.kind, spec.precision) {
+                (Some(FmtKind::Scientific), Some(p)) => {
+                    format!("{magnitude:.*e}", p as usize)
                 }
+                (Some(FmtKind::Scientific), None) => format!("{magnitude:e}"),
+                (_, Some(p)) => format!("{magnitude:.*}", p as usize),
+                (_, None) if magnitude.is_finite() => render_float(magnitude),
+                (_, None) => magnitude.to_string(),
             };
             // `-0.0 < 0.0` is false, so the sign was dropped under a precision
             // spec and kept without one: `{nz:.1}` printed `0.0` where `{nz}`
             // printed `-0`. The sign bit is what says which it is.
-            (
-                format!("{body}{suffix}"),
-                shown.is_sign_negative() && !shown.is_nan(),
-                true,
-            )
+            (format!("{body}{suffix}"), shown.is_sign_negative(), true)
         }
         other => (render_display(other, world), false, false),
     };
@@ -787,15 +942,32 @@ mod tests {
     }
 
     #[test]
+    fn set_insertion_order_and_equality_are_distinct() {
+        let mut left = WzSet::default();
+        left.insert(MapKey::Int(2));
+        left.insert(MapKey::Int(1));
+        left.insert(MapKey::Int(2));
+        assert_eq!(
+            left.iter().cloned().collect::<Vec<_>>(),
+            vec![MapKey::Int(2), MapKey::Int(1)]
+        );
+
+        let mut right = WzSet::default();
+        right.insert(MapKey::Int(1));
+        right.insert(MapKey::Int(2));
+        assert!(values_equal(
+            &Value::Set(Rc::new(left)),
+            &Value::Set(Rc::new(right))
+        ));
+    }
+
+    #[test]
     fn float_render() {
         // A `Float` never prints as an `Int` would. The two never mix
         // implicitly, so a reader of the output has nothing else to go on.
         assert_eq!(render_float(99.0), "99.0");
         assert_eq!(render_float(-0.0), "-0.0");
         assert_eq!(render_float(2.5), "2.5");
-        assert_eq!(render_float(f64::NAN), "NaN");
-        assert_eq!(render_float(f64::INFINITY), "inf");
-        assert_eq!(render_float(f64::NEG_INFINITY), "-inf");
         // And an exponent rather than three hundred digits.
         assert_eq!(render_float(1e300), "1e300");
         assert_eq!(render_float(5e-324), "5e-324");

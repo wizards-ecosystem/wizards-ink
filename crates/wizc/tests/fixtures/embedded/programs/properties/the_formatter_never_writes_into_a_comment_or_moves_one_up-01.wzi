@@ -1,0 +1,8 @@
+fn f(x: Int) -> Int {
+    if x > 0 {
+        // note
+        x
+    } else {
+        0
+    }
+}

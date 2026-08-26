@@ -1,0 +1,25 @@
+fn make(a: Int, b: Int) -> Range {
+    a..=b
+}
+
+fn width(r: Range) -> Int {
+    match r {
+        Range(start, end, inclusive) =>
+            if inclusive { end - start + 1 } else { end - start }
+    }
+}
+
+fn f(a: Int, b: Int) {
+    let r = make(a, b)
+    let _ = r.start
+    let _ = width(r)
+    let xs = [1, 2, 3, 4, 5, 6]
+    let _ = xs[a + 1..b * 2]
+    for i in r {
+        let _ = i
+    }
+    match a {
+        1..=5 => {}
+        _ => {}
+    }
+}

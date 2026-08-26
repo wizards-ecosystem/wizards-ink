@@ -65,17 +65,8 @@ fn run(source: &str) -> String {
 fn a_seed_is_the_whole_of_a_run() {
     // The claim ADR-0030 buys: fix the seed and the run is the run. Scheduling
     // is deterministic already, so randomness was the only other input.
-    let source = "\
-import std.random
-
-fn main() uses io, random {
-    var xs: List<Int> = []
-    for _ in 0..20 {
-        xs.push(random.int(1, 1000000))
-    }
-    print(\"{xs}\")
-}
-";
+    let source =
+        include_str!("fixtures/embedded/programs/determinism/a_seed_is_the_whole_of_a_run-01.wzi");
     let first = run_with(source, 42);
     for _ in 0..5 {
         assert_eq!(run_with(source, 42), first, "same seed, same run");
@@ -91,29 +82,9 @@ fn main() uses io, random {
 fn concurrency_is_reproducible_without_a_seed_at_all() {
     // Scheduling is deterministic by construction, so a concurrent program
     // with no `random` is reproducible whatever the seed.
-    let source = "\
-fn work(id: Int, ch: Channel<Int>) {
-    var total = 0
-    for i in 0..50 {
-        total += i * id
-    }
-    ch.send(total)
-}
-
-fn main() uses io {
-    let ch: Channel<Int> = channel(8)
-    var seen: List<Int> = []
-    scope {
-        for id in 0..8 {
-            let _ = spawn work(id, ch)
-        }
-        for _ in 0..8 {
-            seen.push(ch.receive() ?? 0)
-        }
-    }
-    print(\"{seen}\")
-}
-";
+    let source = include_str!(
+        "fixtures/embedded/programs/determinism/concurrency_is_reproducible_without_a_seed_at_all-01.wzi"
+    );
     let first = run_with(source, 1);
     for seed in [1u64, 2, 999, 0xFFFF_FFFF_FFFF_FFFF] {
         assert_eq!(
@@ -130,24 +101,9 @@ fn iteration_order_never_depends_on_a_hash() {
     // is stronger and is what makes them safe: the order a program observes
     // must not depend on any hash value, so a differently-seeded process
     // cannot iterate differently.
-    let source = "\
-fn main() uses io {
-    var m: Map<String, Int> = [:]
-    for i in 0..40 {
-        m[\"key-{i}\"] = i
-    }
-    var seen: List<String> = []
-    for k in m.keys() {
-        seen.push(k)
-    }
-    print(\"{seen}\")
-    var n: Map<Int, Int> = [:]
-    n[97] = 1
-    n[3] = 2
-    n[55] = 3
-    print(\"{n.keys()}\")
-}
-";
+    let source = include_str!(
+        "fixtures/embedded/programs/determinism/iteration_order_never_depends_on_a_hash-01.wzi"
+    );
     let out = run(source);
     assert!(out.starts_with("[\"key-0\", \"key-1\", \"key-2\""), "{out}");
     assert!(out.ends_with("[97, 3, 55]\n"), "insertion order: {out}");
@@ -162,26 +118,9 @@ fn nothing_observable_comes_from_an_address() {
     // Two values built separately must be indistinguishable. A program that
     // could tell them apart would be reading an allocation identity, which is
     // the leak that made ASLR reach Pony's actor ordering.
-    let source = "\
-struct Point {
-    x: Int
-    y: Int
-}
-
-fn main() uses io {
-    let a = Point(x: 1, y: 2)
-    let b = Point(x: 1, y: 2)
-    print(\"{a == b} {a} {b}\")
-    let xs = [1, 2, 3]
-    let ys = [1, 2, 3]
-    print(\"{xs == ys} {xs} {ys}\")
-    var m: Map<String, Int> = [:]
-    m[\"a\"] = 1
-    var n: Map<String, Int> = [:]
-    n[\"a\"] = 1
-    print(\"{m == n}\")
-}
-";
+    let source = include_str!(
+        "fixtures/embedded/programs/determinism/nothing_observable_comes_from_an_address-01.wzi"
+    );
     assert_eq!(
         run(source),
         "true Point(x: 1, y: 2) Point(x: 1, y: 2)\ntrue [1, 2, 3] [1, 2, 3]\ntrue\n"
@@ -189,24 +128,17 @@ fn main() uses io {
 }
 
 #[test]
-fn float_arithmetic_is_exactly_ieee() {
+fn finite_float_arithmetic_is_exactly_ieee() {
     // No fast-math, no FMA contraction, no reassociation: the same expression
     // gives the same bits, and the bits are the ones IEEE-754 specifies.
-    let source = "\
-fn main() uses io {
-    print(\"{0.1 + 0.2}\")
-    print(\"{(0.1 + 0.2) == 0.3}\")
-    let a = 9007199254740992.0
-    print(\"{(a + 1.0) - a} {a + (1.0 - a)}\")
-    print(\"{1.0 / 3.0}\")
-    print(\"{0.0 / 0.0} {1.0 / 0.0} {-1.0 / 0.0}\")
-}
-";
+    let source = include_str!(
+        "fixtures/embedded/programs/determinism/float_arithmetic_is_exactly_ieee-01.wzi"
+    );
     // `a` is 2^53: adding one rounds away, which is the whole point — no
     // extended precision, no reassociation, no FMA contraction.
     assert_eq!(
         run(source),
-        "0.30000000000000004\nfalse\n0.0 1.0\n0.3333333333333333\nNaN inf -inf\n"
+        "0.30000000000000004\nfalse\n0.0 1.0\n0.3333333333333333\n"
     );
 }
 

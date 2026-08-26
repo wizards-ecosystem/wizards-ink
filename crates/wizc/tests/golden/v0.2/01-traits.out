@@ -1,6 +1,6 @@
 sorted cells: [Cell(row: 1, col: 2), Cell(row: 1, col: 9), Cell(row: 2, col: 1)]
 sorted jobs: [High, Normal, Low("dishes"), Low("laundry")]
-sorted readings: [-2.0, 0.0, 1.5, NaN]
+sorted readings: [-2.0, -0.0, 0.0, 1.5]
 origin visited 2 times
 (1, 2) seen 2 times
 largest word: pear

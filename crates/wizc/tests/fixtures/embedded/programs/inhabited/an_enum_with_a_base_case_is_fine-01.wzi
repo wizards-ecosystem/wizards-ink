@@ -1,0 +1,4 @@
+enum Chain {
+    End
+    Link(Int, Chain)
+}

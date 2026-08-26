@@ -1,0 +1,8 @@
+fn g(a: inout Int, b: Int) {
+    a += b
+}
+
+fn f() {
+    var x = 1
+    g(&x, x)
+}

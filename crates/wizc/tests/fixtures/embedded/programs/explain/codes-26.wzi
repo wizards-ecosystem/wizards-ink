@@ -1,0 +1,4 @@
+fn f() {
+    let n = null
+    let _ = n
+}

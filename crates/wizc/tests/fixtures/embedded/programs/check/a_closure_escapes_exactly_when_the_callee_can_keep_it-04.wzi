@@ -1,0 +1,13 @@
+fn id<T>(x: T) -> T {
+    x
+}
+
+fn g() {
+    var n = 0
+    let k = id(
+        fn() {
+            n += 1
+            n
+        },
+    )
+}

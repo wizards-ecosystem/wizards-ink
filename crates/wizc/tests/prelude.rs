@@ -25,10 +25,22 @@ fn a_module_named_prelude_is_an_ordinary_module() {
     let session = program(&[
         (
             "main",
-            "import prelude\n\nfn main() uses io {\n    let xs = [1, 2, 3]\n    print(\"{xs.map(fn(x) { x * 2 })} {prelude.secret()}\")\n}\n",
+            include_str!(
+                "fixtures/embedded/programs/prelude/a_module_named_prelude_is_an_ordinary_module-01.wzi"
+            ),
         ),
-        ("prelude", "pub fn secret() -> Int {\n    42\n}\n"),
-        ("other", "pub fn peek() -> Int {\n    7\n}\n"),
+        (
+            "prelude",
+            include_str!(
+                "fixtures/embedded/programs/prelude/a_module_named_prelude_is_an_ordinary_module-02.wzi"
+            ),
+        ),
+        (
+            "other",
+            include_str!(
+                "fixtures/embedded/programs/prelude/a_module_named_prelude_is_an_ordinary_module-03.wzi"
+            ),
+        ),
     ]);
     let found = session.diagnostics();
     assert!(found.is_empty(), "{found:?}");
@@ -46,9 +58,24 @@ fn nothing_a_module_named_prelude_defines_is_published() {
     // `other` imports nothing, so it sees nothing — the prelude publish is
     // the compiler's, and a filename cannot claim it.
     let session = program(&[
-        ("main", "fn main() uses io {\n    print(\"hi\")\n}\n"),
-        ("prelude", "pub fn secret() -> Int {\n    42\n}\n"),
-        ("other", "pub fn peek() -> Int {\n    secret()\n}\n"),
+        (
+            "main",
+            include_str!(
+                "fixtures/embedded/programs/prelude/nothing_a_module_named_prelude_defines_is_published-01.wzi"
+            ),
+        ),
+        (
+            "prelude",
+            include_str!(
+                "fixtures/embedded/programs/prelude/nothing_a_module_named_prelude_defines_is_published-02.wzi"
+            ),
+        ),
+        (
+            "other",
+            include_str!(
+                "fixtures/embedded/programs/prelude/nothing_a_module_named_prelude_defines_is_published-03.wzi"
+            ),
+        ),
     ]);
     let codes: Vec<&str> = session
         .diagnostics()
@@ -60,7 +87,12 @@ fn nothing_a_module_named_prelude_defines_is_published() {
 
 #[test]
 fn the_compilers_prelude_is_not_a_file_anyone_can_ask_about() {
-    let session = program(&[("main", "fn main() uses io {\n    print(\"hi\")\n}\n")]);
+    let session = program(&[(
+        "main",
+        include_str!(
+            "fixtures/embedded/programs/prelude/the_compilers_prelude_is_not_a_file_anyone_can_ask_about-01.wzi"
+        ),
+    )]);
     assert!(!session.files().iter().any(|f| f.contains("prelude")));
     assert!(session.format("<prelude>").is_none());
     assert!(session.expected_type("<prelude>", 0).is_none());
@@ -72,7 +104,9 @@ fn the_compilers_prelude_is_not_a_file_anyone_can_ask_about() {
 fn a_definition_in_the_prelude_is_not_a_place_to_jump_to() {
     // The location is real and the file is not: an editor cannot open
     // `<prelude>`, and a location that cannot be opened is worse than none.
-    let source = "fn main() uses io {\n    let xs = [1, 2, 3]\n    print(\"{xs.map(fn(x) { x * 2 })}\")\n}\n";
+    let source = include_str!(
+        "fixtures/embedded/programs/prelude/a_definition_in_the_prelude_is_not_a_place_to_jump_to-01.wzi"
+    );
     let session = program(&[("main", source)]);
     let at = source.find("xs.map").expect("map") as u32 + 3;
     assert!(session.definition("main.wzi", at).is_none());
@@ -88,7 +122,9 @@ fn a_first_argument_that_fits_nothing_says_so() {
     // turned a good `no-overload` into a type mismatch against `List<{error}>`.
     let session = program(&[(
         "main",
-        "fn main() uses io {\n    print(\"{map(5, fn(x) { x + 1 })}\")\n}\n",
+        include_str!(
+            "fixtures/embedded/programs/prelude/a_first_argument_that_fits_nothing_says_so-01.wzi"
+        ),
     )]);
     let codes: Vec<&str> = session
         .diagnostics()
@@ -112,7 +148,9 @@ fn a_name_with_no_builtins_left_is_not_an_overload_set() {
     // prelude, and an empty set read as "several built-in functions".
     let session = program(&[(
         "main",
-        "fn main() uses io {\n    let f = filter\n    print(\"{f}\")\n}\n",
+        include_str!(
+            "fixtures/embedded/programs/prelude/a_name_with_no_builtins_left_is_not_an_overload_set-01.wzi"
+        ),
     )]);
     let codes: Vec<&str> = session
         .diagnostics()
@@ -130,7 +168,9 @@ fn expected_type_never_answers_with_a_sentinel() {
     // A probe whose hole nothing pins down is not an answer about a position.
     // It used to be returned anyway, as the string `{error}`, at 45 of the
     // 128 cursor positions in a file this size.
-    let source = "fn add(a: Int, b: Int) -> Int {\n    a + b\n}\n\nfn main() uses io {\n    let x: Int = 1\n    let y = add(x, 2)\n    print(\"v={y}\")\n}\n";
+    let source = include_str!(
+        "fixtures/embedded/programs/prelude/expected_type_never_answers_with_a_sentinel-01.wzi"
+    );
     let session = program(&[("main", source)]);
     for offset in 0..source.len() as u32 {
         if let Some(ty) = session.expected_type("main.wzi", offset) {

@@ -76,14 +76,16 @@ fn run(source: &str) -> String {
 
 #[test]
 fn interpolation_needs_a_text_form() {
-    clean("struct P {\n    x: Int\n}\n\nfn f(p: P) -> String {\n    \"{p}\"\n}\n");
+    clean(include_str!(
+        "fixtures/embedded/programs/traits/interpolation_needs_a_text_form-01.wzi"
+    ));
     rejects(
-        "fn f(g: fn(Int) -> Int) -> String {\n    \"{g}\"\n}\n",
+        include_str!("fixtures/embedded/programs/traits/interpolation_needs_a_text_form-02.wzi"),
         "not-displayable",
     );
     // A struct is only showable if every field is.
     rejects(
-        "struct P {\n    go: fn(Int) -> Int\n}\n\nfn f(p: P) -> String {\n    \"{p}\"\n}\n",
+        include_str!("fixtures/embedded/programs/traits/interpolation_needs_a_text_form-03.wzi"),
         "not-displayable",
     );
 }
@@ -91,83 +93,102 @@ fn interpolation_needs_a_text_form() {
 #[test]
 fn a_generic_needs_a_show_bound_to_interpolate() {
     rejects(
-        "fn label<T>(x: T) -> String {\n    \"{x}\"\n}\n",
+        include_str!(
+            "fixtures/embedded/programs/traits/a_generic_needs_a_show_bound_to_interpolate-01.wzi"
+        ),
         "not-displayable",
     );
-    clean("fn label<T: Show>(x: T) -> String {\n    \"{x}\"\n}\n");
+    clean(include_str!(
+        "fixtures/embedded/programs/traits/a_generic_needs_a_show_bound_to_interpolate-02.wzi"
+    ));
 }
 
 // ---- Eq ----
 
 #[test]
 fn equality_is_structural_and_derived() {
-    clean("struct P {\n    x: Int\n    y: Int\n}\n\nfn f(a: P, b: P) -> Bool {\n    a == b\n}\n");
+    clean(include_str!(
+        "fixtures/embedded/programs/traits/equality_is_structural_and_derived-01.wzi"
+    ));
     rejects(
-        "fn f(a: fn(Int) -> Int, b: fn(Int) -> Int) -> Bool {\n    a == b\n}\n",
+        include_str!("fixtures/embedded/programs/traits/equality_is_structural_and_derived-02.wzi"),
         "missing-bound",
     );
     rejects(
-        "fn f<T>(a: T, b: T) -> Bool {\n    a == b\n}\n",
+        include_str!("fixtures/embedded/programs/traits/equality_is_structural_and_derived-03.wzi"),
         "missing-bound",
     );
-    clean("fn f<T: Eq>(a: T, b: T) -> Bool {\n    a == b\n}\n");
+    clean(include_str!(
+        "fixtures/embedded/programs/traits/equality_is_structural_and_derived-04.wzi"
+    ));
 }
 
 #[test]
 fn an_ord_bound_induces_eq() {
-    clean("fn f<T: Ord>(a: T, b: T) -> Bool {\n    a == b\n}\n");
+    clean(include_str!(
+        "fixtures/embedded/programs/traits/an_ord_bound_induces_eq-01.wzi"
+    ));
 }
 
 // ---- Ord ----
 
 #[test]
 fn ordering_covers_every_structural_type() {
-    clean("struct P {\n    x: Int\n}\n\nfn f(a: P, b: P) -> Bool {\n    a < b\n}\n");
+    clean(include_str!(
+        "fixtures/embedded/programs/traits/ordering_covers_every_structural_type-01.wzi"
+    ));
     rejects(
-        "fn f(a: Map<String, Int>, b: Map<String, Int>) -> Bool {\n    a < b\n}\n",
+        include_str!(
+            "fixtures/embedded/programs/traits/ordering_covers_every_structural_type-02.wzi"
+        ),
         "missing-bound",
     );
     rejects(
-        "fn f<T>(a: T, b: T) -> Bool {\n    a < b\n}\n",
+        include_str!(
+            "fixtures/embedded/programs/traits/ordering_covers_every_structural_type-03.wzi"
+        ),
         "missing-bound",
     );
-    clean("fn f<T: Ord>(a: T, b: T) -> Bool {\n    a < b\n}\n");
+    clean(include_str!(
+        "fixtures/embedded/programs/traits/ordering_covers_every_structural_type-04.wzi"
+    ));
 }
 
 #[test]
 fn sort_needs_an_order_and_gets_one() {
     assert_eq!(
-        run("fn main() uses io {\n    var xs = [3, 1, 2]\n    xs.sort()\n    print(\"{xs}\")\n}\n"),
+        run(include_str!(
+            "fixtures/embedded/programs/traits/sort_needs_an_order_and_gets_one-01.wzi"
+        )),
         "[1, 2, 3]\n"
     );
     // Structs sort field by field, enums by variant then payload.
     assert_eq!(
-        run(
-            "struct P {\n    x: Int\n    y: Int\n}\n\nfn main() uses io {\n    var ps = [P(x: 2, y: 1), P(x: 1, y: 9), P(x: 1, y: 2)]\n    ps.sort()\n    print(\"{ps}\")\n}\n"
-        ),
+        run(include_str!(
+            "fixtures/embedded/programs/traits/sort_needs_an_order_and_gets_one-02.wzi"
+        )),
         "[P(x: 1, y: 2), P(x: 1, y: 9), P(x: 2, y: 1)]\n"
     );
     assert_eq!(
-        run(
-            "fn main() uses io {\n    var xs = [Some(2), None, Some(1)]\n    xs.sort()\n    print(\"{xs}\")\n}\n"
-        ),
+        run(include_str!(
+            "fixtures/embedded/programs/traits/sort_needs_an_order_and_gets_one-03.wzi"
+        )),
         "[Some(1), Some(2), None]\n"
     );
     rejects(
-        "fn f(ms: List<Map<String, Int>>) {\n    var copy = ms\n    copy.sort()\n}\n",
+        include_str!("fixtures/embedded/programs/traits/sort_needs_an_order_and_gets_one-04.wzi"),
         "missing-bound",
     );
 }
 
-/// IEEE totalOrder: sorting `Float` is total and deterministic, and `NaN` has a
-/// place in it rather than poisoning the comparison.
+/// IEEE totalOrder distinguishes the signed zeros while every Float stays finite.
 #[test]
 fn floats_sort_by_total_order() {
     assert_eq!(
-        run(
-            "fn main() uses io {\n    var xs = [1.0, 0.0 / 0.0, -1.0, 0.0]\n    xs.sort()\n    print(\"{xs}\")\n}\n"
-        ),
-        "[-1.0, 0.0, 1.0, NaN]\n"
+        run(include_str!(
+            "fixtures/embedded/programs/traits/floats_sort_by_total_order-01.wzi"
+        )),
+        "[-1.0, -0.0, 0.0, 1.0]\n"
     );
 }
 
@@ -176,21 +197,21 @@ fn floats_sort_by_total_order() {
 #[test]
 fn any_hashable_type_is_a_map_key() {
     assert_eq!(
-        run(
-            "fn main() uses io {\n    var counts: Map<(Int, Int), Int> = [:]\n    counts[(1, 2)] = 5\n    counts[(1, 2)] = (counts[(1, 2)] ?? 0) + 1\n    print(\"{counts[(1, 2)] ?? 0}\")\n}\n"
-        ),
+        run(include_str!(
+            "fixtures/embedded/programs/traits/any_hashable_type_is_a_map_key-01.wzi"
+        )),
         "6\n"
     );
     assert_eq!(
-        run(
-            "struct Cell {\n    row: Int\n    col: Int\n}\n\nfn main() uses io {\n    var seen: Map<Cell, String> = [:]\n    seen[Cell(row: 1, col: 2)] = \"here\"\n    print(seen[Cell(row: 1, col: 2)] ?? \"missing\")\n}\n"
-        ),
+        run(include_str!(
+            "fixtures/embedded/programs/traits/any_hashable_type_is_a_map_key-02.wzi"
+        )),
         "here\n"
     );
     assert_eq!(
-        run(
-            "fn main() uses io {\n    var m: Map<List<Int>, Int> = [:]\n    m[[1, 2]] = 7\n    print(\"{m[[1, 2]] ?? 0}\")\n}\n"
-        ),
+        run(include_str!(
+            "fixtures/embedded/programs/traits/any_hashable_type_is_a_map_key-03.wzi"
+        )),
         "7\n"
     );
 }
@@ -198,15 +219,15 @@ fn any_hashable_type_is_a_map_key() {
 #[test]
 fn a_float_can_never_be_a_map_key() {
     rejects(
-        "fn f(m: Map<Float, Int>) -> Int {\n    m.len()\n}\n",
+        include_str!("fixtures/embedded/programs/traits/a_float_can_never_be_a_map_key-01.wzi"),
         "map-key-type",
     );
     rejects(
-        "struct P {\n    x: Float\n}\n\nfn f(m: Map<P, Int>) -> Int {\n    m.len()\n}\n",
+        include_str!("fixtures/embedded/programs/traits/a_float_can_never_be_a_map_key-02.wzi"),
         "map-key-type",
     );
     rejects(
-        "fn f() {\n    var m: Map<(Int, Float), Int> = [:]\n    m[(1, 2.0)] = 3\n}\n",
+        include_str!("fixtures/embedded/programs/traits/a_float_can_never_be_a_map_key-03.wzi"),
         "map-key-type",
     );
 }
@@ -214,12 +235,12 @@ fn a_float_can_never_be_a_map_key() {
 #[test]
 fn a_generic_key_needs_a_hash_bound() {
     rejects(
-        "fn tally<K>(keys: List<K>) -> Map<K, Int> {\n    var out: Map<K, Int> = [:]\n    for k in keys {\n        out[k] = (out[k] ?? 0) + 1\n    }\n    out\n}\n",
+        include_str!("fixtures/embedded/programs/traits/a_generic_key_needs_a_hash_bound-01.wzi"),
         "map-key-type",
     );
-    clean(
-        "fn tally<K: Hash>(keys: List<K>) -> Map<K, Int> {\n    var out: Map<K, Int> = [:]\n    for k in keys {\n        out[k] = (out[k] ?? 0) + 1\n    }\n    out\n}\n",
-    );
+    clean(include_str!(
+        "fixtures/embedded/programs/traits/a_generic_key_needs_a_hash_bound-02.wzi"
+    ));
 }
 
 /// A map used as a key hashes by content, not by insertion order — the same
@@ -227,9 +248,9 @@ fn a_generic_key_needs_a_hash_bound() {
 #[test]
 fn map_keys_ignore_insertion_order() {
     assert_eq!(
-        run(
-            "fn main() uses io {\n    var a: Map<String, Int> = [:]\n    a[\"x\"] = 1\n    a[\"y\"] = 2\n    var b: Map<String, Int> = [:]\n    b[\"y\"] = 2\n    b[\"x\"] = 1\n    var outer: Map<Map<String, Int>, String> = [:]\n    outer[a] = \"same\"\n    print(outer[b] ?? \"different\")\n}\n"
-        ),
+        run(include_str!(
+            "fixtures/embedded/programs/traits/map_keys_ignore_insertion_order-01.wzi"
+        )),
         "same\n"
     );
 }
@@ -238,7 +259,9 @@ fn map_keys_ignore_insertion_order() {
 
 #[test]
 fn a_bound_is_checked_where_the_generic_is_used() {
-    let ordered = "fn largest<T: Ord>(xs: List<T>, fallback: T) -> T {\n    var best = fallback\n    for x in xs {\n        if x > best {\n            best = x\n        }\n    }\n    best\n}\n";
+    let ordered = include_str!(
+        "fixtures/embedded/programs/traits/a_bound_is_checked_where_the_generic_is_used-01.wzi"
+    );
     clean(&format!(
         "{ordered}\nfn f(xs: List<Int>) -> Int {{\n    largest(xs, 0)\n}}\n"
     ));
@@ -252,11 +275,13 @@ fn a_bound_is_checked_where_the_generic_is_used() {
 
 #[test]
 fn a_bound_flows_through_a_generic_struct() {
-    clean(
-        "struct Keyed<K: Hash, V> {\n    key: K\n    value: V\n}\n\nfn f() -> Keyed<String, Int> {\n    Keyed(key: \"a\", value: 1)\n}\n",
-    );
+    clean(include_str!(
+        "fixtures/embedded/programs/traits/a_bound_flows_through_a_generic_struct-01.wzi"
+    ));
     rejects(
-        "struct Keyed<K: Hash, V> {\n    key: K\n    value: V\n}\n\nfn f() -> Keyed<Float, Int> {\n    Keyed(key: 1.0, value: 1)\n}\n",
+        include_str!(
+            "fixtures/embedded/programs/traits/a_bound_flows_through_a_generic_struct-02.wzi"
+        ),
         "missing-bound",
     );
 }
@@ -264,7 +289,7 @@ fn a_bound_flows_through_a_generic_struct() {
 #[test]
 fn an_unknown_trait_name_is_an_error() {
     rejects(
-        "fn f<T: Sortable>(x: T) -> T {\n    x\n}\n",
+        include_str!("fixtures/embedded/programs/traits/an_unknown_trait_name_is_an_error-01.wzi"),
         "unknown-trait",
     );
 }

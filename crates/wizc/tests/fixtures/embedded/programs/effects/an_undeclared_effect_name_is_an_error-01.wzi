@@ -1,0 +1,3 @@
+fn f() uses telepathy {
+    let _ = 1
+}

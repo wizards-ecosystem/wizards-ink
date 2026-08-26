@@ -1,0 +1,18 @@
+fn pick() -> Int uses io {
+    scope {
+        let _ = spawn slow()
+        return 1
+    }
+}
+
+fn slow() -> Int uses io {
+    for i in 0..20000 {
+        let _ = i
+    }
+    print("slow finished")
+    0
+}
+
+fn main() uses io {
+    print("{pick()}")
+}

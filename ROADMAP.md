@@ -231,8 +231,9 @@ rests on.
 ## v0.4+ — Self-hosting and native
 
 - Self-hosted lexer → parser → full compiler (`wzi build compiler.wzi`; A builds B builds
-  C, B ≡ C). **Gated on the memory model being closed and stable through one full version**,
-  not on a calendar — a compiler written on shifting aliasing rules gets rewritten.
+  C, B ≡ C). **Gated on both the memory model and syntax being closed and stable through
+  one full version**, not on a calendar — a compiler written on shifting aliasing or syntax
+  rules gets rewritten.
 - Cranelift native backend (after Wasm; LLVM explicitly not planned initially)
 - Reproducible builds
 - Deferred until here or later: sized/unsigned integer types (FFI milestone), C FFI,
@@ -358,8 +359,9 @@ five were decided the same day; what follows is the work they schedule, not the 
 
 **Post-0.1, decided and scheduled later** — `query fn` and `Source<T>`
 ([ADR-0035](docs/decisions/0035-query-fn.md)); the verification dial's e-graph notch
-([ADR-0036](docs/decisions/0036-verification-dial.md)); `TemplateValue` as an enum, when
-a tag is actually written.
+([ADR-0036](docs/decisions/0036-verification-dial.md)); the tagged-string protocol, only
+after user-written trait implementations or a typed dynamic value can carry non-scalar
+holes without flattening them ([ADR-0064](docs/decisions/0064-tag-protocol-deferred.md)).
 
 ## Explicit non-goals
 

@@ -114,19 +114,15 @@ impl Repl {
         if entry.trim().is_empty() {
             return Answer::Quiet;
         }
-        // An entry that would continue the previous line does not append to
-        // the session, it *edits* it — and what it edits has already run, so
-        // the registers and `:source` would stop agreeing. `let t = s` then
-        // `.to_upper()` printed `hello` while the saved file said
-        // `let t = s.to_upper()`, which is the one promise this REPL makes.
+        // A leading continuation cannot be attached after the previous entry
+        // has run. Use the accepted trailing form to keep the entry open.
         if !self.statements.is_empty()
             && let Some(first) = first_kind(entry)
             && crate::syntax::parser::continues_before(first)
         {
             return Answer::Rejected(Rejection::bare(
                 "error: this line continues the entry before it, and that one has already run\n  \
-                 = help: write the chain on one line — a leading `.` continues a line, and a \
-                 session commits each entry as it is given",
+                 = help: end the previous line with `.` or `?.` so the session buffers the chain",
             ));
         }
         if is_item(entry) {
@@ -484,7 +480,6 @@ fn rename(entry: &str, from: &str, to: &str) -> String {
     out
 }
 
-/// The first token of an entry, ignoring trivia.
 fn first_kind(entry: &str) -> Option<crate::syntax::token::TokenKind> {
     use crate::syntax::token::TokenKind as T;
     crate::syntax::lexer::lex(entry)
@@ -503,7 +498,21 @@ fn first_kind(entry: &str) -> Option<crate::syntax::token::TokenKind> {
 /// closed — so the session should keep reading before it decides anything.
 pub fn incomplete(text: &str) -> bool {
     use crate::syntax::token::TokenKind as T;
-    let kinds: Vec<T> = crate::syntax::lexer::lex(text)
+    let lexed = crate::syntax::lexer::lex(text);
+    let multiline_opens = lexed
+        .tokens
+        .iter()
+        .filter(|token| token.kind == T::StringOpen && token.span.text(text) == "\"\"\"")
+        .count();
+    let multiline_closes = lexed
+        .tokens
+        .iter()
+        .filter(|token| token.kind == T::StringClose && token.span.text(text) == "\"\"\"")
+        .count();
+    if multiline_opens > multiline_closes {
+        return true;
+    }
+    let kinds: Vec<T> = lexed
         .tokens
         .iter()
         .map(|t| t.kind)
@@ -816,6 +825,9 @@ mod tests {
         assert!(!incomplete("let n = 1"));
         // A brace inside a string is text, not structure.
         assert!(!incomplete("print(\"{n}\")"));
+        assert!(incomplete("let text = \"\"\""));
+        assert!(incomplete("let text = \"\"\"\nbody"));
+        assert!(!incomplete("let text = \"\"\"\nbody\n\"\"\""));
     }
 
     #[test]
@@ -912,6 +924,8 @@ mod tests {
         assert!(incomplete("let xs = ["));
         assert!(incomplete("let x ="));
         assert!(incomplete("f(a,"));
+        assert!(incomplete("let x = value."));
+        assert!(incomplete("let x = value?."));
         // Rule 4, and the body every declaration needs.
         assert!(incomplete("fn f()"));
         assert!(incomplete("fn f()\n    -> Int"));
@@ -926,26 +940,26 @@ mod tests {
         let mut repl = Repl::new();
         printed(&mut repl, "let x = 1 +\n    2");
         assert_eq!(printed(&mut repl, "x"), "3\n");
+        printed(
+            &mut repl,
+            "let text = \" hello \".\n    trim().\n    to_upper()",
+        );
+        assert_eq!(printed(&mut repl, "text"), "HELLO\n");
         printed(&mut repl, "fn f()\n    -> Int\n{\n    2\n}");
         assert_eq!(printed(&mut repl, "f()"), "2\n");
     }
 
-    /// A leading `.` continues the line before it — and in a session that line
-    /// has already run, so accepting the entry would silently rewrite a
-    /// statement whose result is already in a register. It printed `hello`
-    /// while `:source` said `let t = s.to_upper()`.
     #[test]
-    fn an_entry_cannot_rewrite_one_that_already_ran() {
+    fn a_leading_chain_cannot_rewrite_an_entry_that_ran() {
         let mut repl = Repl::new();
         printed(&mut repl, "let s = \"hello\"");
         printed(&mut repl, "let t = s");
         let report = rejected(&mut repl, "    .to_upper()");
-        assert!(report.contains("continues the entry before it"), "{report}");
-        // The session is exactly as it was, and says so.
+        assert!(
+            report.contains("end the previous line with `.`"),
+            "{report}"
+        );
         assert_eq!(printed(&mut repl, "t"), "hello\n");
         assert!(repl.source().contains("let t = s\n"), "{}", repl.source());
-        // Written as one line, it is an ordinary entry.
-        printed(&mut repl, "let u = s.to_upper()");
-        assert_eq!(printed(&mut repl, "u"), "HELLO\n");
     }
 }

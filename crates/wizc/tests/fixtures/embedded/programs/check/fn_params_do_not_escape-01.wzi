@@ -1,0 +1,3 @@
+fn keep(cb: fn(Int) -> Int) -> fn(Int) -> Int {
+    cb
+}

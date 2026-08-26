@@ -1,0 +1,4 @@
+fn text() -> String {
+    """
+    first"""
+}

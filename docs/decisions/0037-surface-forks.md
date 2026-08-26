@@ -75,6 +75,12 @@ Three things need it:
 
 ## 3. A tag receives an enum, not a variadic (§6d)
 
+> **Correction — [ADR-0064](0064-tag-protocol-deferred.md): this entire section's
+> protocol decision is struck.** Tags remain unimplemented, and no replacement wire type
+> is recorded. The protocol is designed only when user-written trait implementations or a
+> typed dynamic value can carry non-scalar holes without flattening them to text. The text
+> below is retained as the historical decision that ADR-0064 amends; it is not current law.
+
 [spec/08](../spec/08-strings.md) originally specified the tagged-string protocol as
 `List<TemplateValue<T>>`, which cannot be written: a `List` is homogeneous, so a literal
 with an `Int` hole and a `String` hole has no type.
@@ -147,7 +153,8 @@ field of type `fn(String) uses io` would be rejected.
 - `duplicate-name` gains an overlap test; `unknown-method` gains an ambiguity case with
   both candidates named.
 - `TemplateValue` becomes writable Wizzy, so [spec/08](../spec/08-strings.md)'s protocol
-  can be declared in the language it is for.
+  can be declared in the language it is for. **Struck by
+  [ADR-0064](0064-tag-protocol-deferred.md); no tag protocol is currently specified.**
 - Effect rows are the first subtyping relation, and the ADR states its boundary so that
   "Wizzy has no subtyping" remains true of types.
 

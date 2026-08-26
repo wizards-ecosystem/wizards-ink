@@ -1,0 +1,7 @@
+fn main() uses io {
+    let name = "Wizzy"
+    let price = 19.994
+    let qty = 3
+    print("{name:<10}|{qty:5}|{qty:03}|{price:.2}|{price:,}|{qty:x}|{price:.1%}")
+    print("set: {{1, 2}}")
+}

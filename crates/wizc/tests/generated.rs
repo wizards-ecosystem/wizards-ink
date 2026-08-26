@@ -306,26 +306,34 @@ fn the_generated_population_is_triaged() {
 #[test]
 fn the_harness_sorts_what_it_is_given() {
     assert_eq!(
-        judge("fn main() uses io {\n    print(\"hi\")\n}\n"),
+        judge(include_str!(
+            "fixtures/embedded/programs/generated/the_harness_sorts_what_it_is_given-01.wzi"
+        )),
         Verdict::Passes
     );
 
     // Rejected, with the code that says why.
     assert_eq!(
-        judge("fn main() uses io {\n    let n: Int = \"s\"\n    print(\"{n}\")\n}\n"),
+        judge(include_str!(
+            "fixtures/embedded/programs/generated/the_harness_sorts_what_it_is_given-02.wzi"
+        )),
         Verdict::Rejected(vec!["type-mismatch".to_string()])
     );
 
     // A program that runs and panics is the program's business, not the
     // toolchain's.
     assert!(matches!(
-        judge("fn main() uses io {\n    let d = 0\n    print(\"{1 / d}\")\n}\n"),
+        judge(include_str!(
+            "fixtures/embedded/programs/generated/the_harness_sorts_what_it_is_given-03.wzi"
+        )),
         Verdict::Passes | Verdict::Panicked(_)
     ));
 
     // And a syntax error is a rejection, not a formatter bug.
     assert!(matches!(
-        judge("fn main() uses io {\n    print(\"hi\"\n}\n"),
+        judge(include_str!(
+            "fixtures/embedded/syntax-errors/generated/the_harness_sorts_what_it_is_given-04.wzi"
+        )),
         Verdict::Rejected(_)
     ));
 }

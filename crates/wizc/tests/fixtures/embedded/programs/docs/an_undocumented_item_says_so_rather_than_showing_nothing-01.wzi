@@ -1,0 +1,5 @@
+pub fn bare(n: Int) -> Int {
+    n
+}
+
+fn main() {}

@@ -1,0 +1,12 @@
+fn f(xs: List<Int>) -> Int {
+    var total = 0
+    for x in xs {
+        let step = if x > 0 {
+            x
+        } else {
+            continue
+        }
+        total += step
+    }
+    total
+}

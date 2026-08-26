@@ -1,0 +1,3 @@
+fn f(g: fn() -> Int uses io) -> Int {
+    g()
+}

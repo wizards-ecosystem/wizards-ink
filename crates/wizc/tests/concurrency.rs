@@ -83,65 +83,65 @@ fn diagnostics(source: &str) -> Vec<String> {
 
 #[test]
 fn a_scope_joins_every_task_it_started() {
-    let out = output(
-        "fn main() uses io {\n    scope {\n        let _ = spawn print(\"child ran\")\n    }\n    print(\"scope closed\")\n}\n",
-    );
+    let out = output(include_str!(
+        "fixtures/embedded/programs/concurrency/a_scope_joins_every_task_it_started-01.wzi"
+    ));
     assert_eq!(out, "child ran\nscope closed\n");
 }
 
 #[test]
 fn tasks_start_parked_and_run_in_spawn_order() {
-    let out = output(
-        "fn note(tag: String) -> Int uses io {\n    print(tag)\n    0\n}\nfn main() uses io {\n    scope {\n        let a = spawn note(\"a\")\n        let b = spawn note(\"b\")\n        print(\"parent first\")\n        let _ = a.join()\n        let _ = b.join()\n    }\n}\n",
-    );
+    let out = output(include_str!(
+        "fixtures/embedded/programs/concurrency/tasks_start_parked_and_run_in_spawn_order-01.wzi"
+    ));
     assert_eq!(out, "parent first\na\nb\n");
 }
 
 #[test]
 fn join_returns_a_finished_task_without_parking() {
-    let out = output(
-        "fn main() uses io {\n    scope {\n        let t = spawn 6 * 7\n        print(\"{t.join()} {t.join()}\")\n    }\n}\n",
-    );
+    let out = output(include_str!(
+        "fixtures/embedded/programs/concurrency/join_returns_a_finished_task_without_parking-01.wzi"
+    ));
     assert_eq!(out, "42 42\n");
 }
 
 #[test]
 fn a_scope_returns_the_value_of_its_block() {
-    let out = output(
-        "fn main() uses io {\n    let total = scope {\n        let a = spawn 20\n        let b = spawn 22\n        a.join() + b.join()\n    }\n    print(\"{total}\")\n}\n",
-    );
+    let out = output(include_str!(
+        "fixtures/embedded/programs/concurrency/a_scope_returns_the_value_of_its_block-01.wzi"
+    ));
     assert_eq!(out, "42\n");
 }
 
 #[test]
 fn a_return_out_of_a_scope_still_waits() {
-    let out = output(
-        "fn pick() -> Int uses io {\n    scope {\n        let _ = spawn slow()\n        return 1\n    }\n}\nfn slow() -> Int uses io {\n    for i in 0..20000 {\n        let _ = i\n    }\n    print(\"slow finished\")\n    0\n}\nfn main() uses io {\n    print(\"{pick()}\")\n}\n",
-    );
+    let out = output(include_str!(
+        "fixtures/embedded/programs/concurrency/a_return_out_of_a_scope_still_waits-01.wzi"
+    ));
     assert_eq!(out, "slow finished\n1\n");
 }
 
 #[test]
 fn a_break_out_of_a_scope_still_waits() {
-    let out = output(
-        "fn main() uses io {\n    for round in 1..=3 {\n        scope {\n            let _ = spawn print(\"round {round}\")\n            if round == 2 {\n                break\n            }\n        }\n    }\n    print(\"done\")\n}\n",
-    );
+    let out = output(include_str!(
+        "fixtures/embedded/programs/concurrency/a_break_out_of_a_scope_still_waits-01.wzi"
+    ));
     assert_eq!(out, "round 1\nround 2\ndone\n");
 }
 
 #[test]
 fn threads_are_preempted_by_fuel_not_by_yielding() {
-    let out = output(
-        "fn spin(name: String) uses io {\n    for round in 1..=2 {\n        var total = 0\n        for i in 0..20000 {\n            total += i\n        }\n        print(\"{name} {round}\")\n    }\n}\nfn main() uses io {\n    scope {\n        let a = spawn spin(\"a\")\n        let b = spawn spin(\"b\")\n        a.join()\n        b.join()\n    }\n}\n",
-    );
+    let out = output(include_str!(
+        "fixtures/embedded/programs/concurrency/threads_are_preempted_by_fuel_not_by_yielding-01.wzi"
+    ));
     assert_eq!(out, "a 1\nb 1\na 2\nb 2\n");
 }
 
 #[test]
 fn a_failing_child_cancels_its_siblings_and_re_raises() {
-    let (out, panic) = run(
-        "fn boom() -> Int {\n    panic(\"child failed\")\n}\nfn spin() -> Int uses io {\n    for i in 0..2000000 {\n        let _ = i\n    }\n    print(\"never printed\")\n    0\n}\nfn main() uses io {\n    scope {\n        let a = spawn spin()\n        let _ = spawn boom()\n        print(\"{a.join()}\")\n    }\n}\n",
-    );
+    let (out, panic) = run(include_str!(
+        "fixtures/embedded/programs/concurrency/a_failing_child_cancels_its_siblings_and_re_raises-01.wzi"
+    ));
     assert_eq!(out, "");
     assert!(panic.starts_with("panic: child failed"), "{panic}");
     // The child's trace runs through the spawn site, so the report reads as
@@ -152,43 +152,43 @@ fn a_failing_child_cancels_its_siblings_and_re_raises() {
 
 #[test]
 fn cancellation_reaches_a_thread_that_never_blocks() {
-    let (out, panic) = run(
-        "fn boom() -> Int {\n    panic(\"stop\")\n}\nfn main() {\n    scope {\n        let a = spawn forever()\n        let _ = spawn boom()\n        let _ = a.join()\n    }\n}\nfn forever() -> Int {\n    for {\n        let _ = 1\n    }\n    0\n}\n",
-    );
+    let (out, panic) = run(include_str!(
+        "fixtures/embedded/programs/concurrency/cancellation_reaches_a_thread_that_never_blocks-01.wzi"
+    ));
     assert_eq!(out, "");
     assert!(panic.starts_with("panic: stop"), "{panic}");
 }
 
 #[test]
 fn a_failure_reaches_a_parent_that_is_only_computing() {
-    let (_, panic) = run(
-        "fn boom() -> Int {\n    panic(\"stop\")\n}\nfn main() uses io {\n    scope {\n        let _ = spawn boom()\n        var total = 0\n        for i in 0..2000000 {\n            total += i\n        }\n        print(\"{total}\")\n    }\n}\n",
-    );
+    let (_, panic) = run(include_str!(
+        "fixtures/embedded/programs/concurrency/a_failure_reaches_a_parent_that_is_only_computing-01.wzi"
+    ));
     assert!(panic.starts_with("panic: stop"), "{panic}");
 }
 
 #[test]
 fn a_nested_scope_fails_outward() {
-    let (out, panic) = run(
-        "fn inner() -> Int {\n    scope {\n        let t = spawn boom()\n        t.join()\n    }\n}\nfn boom() -> Int {\n    panic(\"deep\")\n}\nfn main() uses io {\n    scope {\n        let t = spawn inner()\n        print(\"{t.join()}\")\n    }\n}\n",
-    );
+    let (out, panic) = run(include_str!(
+        "fixtures/embedded/programs/concurrency/a_nested_scope_fails_outward-01.wzi"
+    ));
     assert_eq!(out, "");
     assert!(panic.starts_with("panic: deep"), "{panic}");
 }
 
 #[test]
 fn a_rendezvous_send_waits_for_a_receiver() {
-    let out = output(
-        "fn produce(ch: Channel<Int>) uses io {\n    for n in 1..=3 {\n        ch.send(n)\n        print(\"sent {n}\")\n    }\n    ch.close()\n}\nfn main() uses io {\n    let ch: Channel<Int> = channel(0)\n    scope {\n        let p = spawn produce(ch)\n        for {\n            match ch.receive() {\n                Some(n) => {\n                    print(\"got {n}\")\n                }\n                None => {\n                    break\n                }\n            }\n        }\n        p.join()\n    }\n}\n",
-    );
+    let out = output(include_str!(
+        "fixtures/embedded/programs/concurrency/a_rendezvous_send_waits_for_a_receiver-01.wzi"
+    ));
     assert_eq!(out, "sent 1\ngot 1\nsent 2\ngot 2\nsent 3\ngot 3\n");
 }
 
 #[test]
 fn a_buffered_channel_takes_its_capacity_before_parking() {
-    let out = output(
-        "fn main() uses io {\n    let ch: Channel<Int> = channel(2)\n    scope {\n        let p = spawn fill(ch)\n        print(\"parent runs first\")\n        print(\"{ch.receive() ?? 0} {ch.receive() ?? 0} {ch.receive() ?? 0}\")\n        p.join()\n    }\n}\nfn fill(ch: Channel<Int>) uses io {\n    for n in 1..=3 {\n        ch.send(n)\n        print(\"buffered {n}\")\n    }\n}\n",
-    );
+    let out = output(include_str!(
+        "fixtures/embedded/programs/concurrency/a_buffered_channel_takes_its_capacity_before_parking-01.wzi"
+    ));
     assert_eq!(
         out,
         "parent runs first
@@ -202,20 +202,17 @@ buffered 3
 
 #[test]
 fn a_closed_channel_drains_then_reads_none() {
-    let out = output(
-        "fn main() uses io {\n    let ch: Channel<Int> = channel(4)\n    ch.send(1)\n    ch.send(2)\n    ch.close()\n    print(\"{ch.receive()} {ch.receive()} {ch.receive()}\")\n}\n",
-    );
+    let out = output(include_str!(
+        "fixtures/embedded/programs/concurrency/a_closed_channel_drains_then_reads_none-01.wzi"
+    ));
     assert_eq!(out, "Some(1) Some(2) None\n");
 }
 
 #[test]
 fn sending_on_a_closed_channel_traps() {
-    let (_, panic) = run("fn main() {
-    let ch: Channel<Int> = channel(1)
-    ch.close()
-    ch.send(1)
-}
-");
+    let (_, panic) = run(include_str!(
+        "fixtures/embedded/programs/concurrency/sending_on_a_closed_channel_traps-01.wzi"
+    ));
     assert!(
         panic.starts_with("panic: sent on a closed channel"),
         "{panic}"
@@ -224,11 +221,9 @@ fn sending_on_a_closed_channel_traps() {
 
 #[test]
 fn a_negative_capacity_traps() {
-    let (_, panic) = run("fn main() {
-    let ch: Channel<Int> = channel(-1)
-    ch.close()
-}
-");
+    let (_, panic) = run(include_str!(
+        "fixtures/embedded/programs/concurrency/a_negative_capacity_traps-01.wzi"
+    ));
     assert!(
         panic.starts_with("panic: channel capacity -1 is negative"),
         "{panic}"
@@ -237,9 +232,9 @@ fn a_negative_capacity_traps() {
 
 #[test]
 fn a_program_that_cannot_progress_says_so() {
-    let (_, panic) = run(
-        "fn main() uses io {\n    let ch: Channel<Int> = channel(0)\n    scope {\n        print(\"{ch.receive() ?? 0}\")\n    }\n}\n",
-    );
+    let (_, panic) = run(include_str!(
+        "fixtures/embedded/programs/concurrency/a_program_that_cannot_progress_says_so-01.wzi"
+    ));
     assert!(panic.starts_with("panic: every task is blocked"), "{panic}");
 }
 
@@ -248,9 +243,9 @@ fn a_callback_may_block_because_it_runs_on_the_wizzy_stack() {
     // `map` is a prelude function, not a builtin, so its callback runs on the
     // Wizzy stack and parks like anything else. This is the host-stack edge
     // that closed ([docs/design/concurrency.md]).
-    let (out, panic) = run(
-        "fn main() uses io {\n    let ch: Channel<Int> = channel(1)\n    scope {\n        let _ = spawn ch.send(5)\n        let got = [1].map(fn(x) { x + (ch.receive() ?? 0) })\n        print(\"{got}\")\n    }\n}\n",
-    );
+    let (out, panic) = run(include_str!(
+        "fixtures/embedded/programs/concurrency/a_callback_may_block_because_it_runs_on_the_wizzy_stack-01.wzi"
+    ));
     assert!(panic.is_empty(), "{panic}");
     assert_eq!(
         out,
@@ -264,16 +259,9 @@ fn no_builtin_calls_back_into_wizzy_any_more() {
     // `Option.map` was the last one. It is a prelude function now, so its
     // callback runs on the Wizzy stack and parks like anything else — the
     // host-stack edge is closed rather than narrowed.
-    let (out, panic) = run("fn main() uses io {
-    let ch: Channel<Int> = channel(1)
-    scope {
-        let _ = spawn ch.send(5)
-        let some: Option<Int> = Some(1)
-        let got = some.map(fn(x) { x + (ch.receive() ?? 0) })
-        print(\"{got}\")
-    }
-}
-");
+    let (out, panic) = run(include_str!(
+        "fixtures/embedded/programs/concurrency/no_builtin_calls_back_into_wizzy_any_more-01.wzi"
+    ));
     assert!(panic.is_empty(), "{panic}");
     assert_eq!(
         out,
@@ -284,7 +272,9 @@ fn no_builtin_calls_back_into_wizzy_any_more() {
 
 #[test]
 fn spawn_needs_a_scope() {
-    let found = diagnostics("fn main() uses io {\n    let _ = spawn print(\"hi\")\n}\n");
+    let found = diagnostics(include_str!(
+        "fixtures/embedded/programs/concurrency/spawn_needs_a_scope-01.wzi"
+    ));
     assert_eq!(
         found,
         vec!["spawn-outside-scope: `spawn` needs an enclosing `scope`".to_string()]
@@ -293,9 +283,9 @@ fn spawn_needs_a_scope() {
 
 #[test]
 fn a_closure_body_is_its_own_place_to_run() {
-    let found = diagnostics(
-        "fn main() uses io {\n    scope {\n        let f = fn() { spawn print(\"hi\") }\n    }\n}\n",
-    );
+    let found = diagnostics(include_str!(
+        "fixtures/embedded/programs/concurrency/a_closure_body_is_its_own_place_to_run-01.wzi"
+    ));
     assert!(
         found.iter().any(|d| d.starts_with("spawn-outside-scope")),
         "{found:?}"
@@ -304,9 +294,9 @@ fn a_closure_body_is_its_own_place_to_run() {
 
 #[test]
 fn spawn_absorbs_what_the_spawned_body_does() {
-    let found = diagnostics(
-        "fn quiet() {\n    scope {\n        let _ = spawn print(\"loud\")\n    }\n}\nfn main() uses io {\n    quiet()\n}\n",
-    );
+    let found = diagnostics(include_str!(
+        "fixtures/embedded/programs/concurrency/spawn_absorbs_what_the_spawned_body_does-01.wzi"
+    ));
     assert!(
         found.iter().any(|d| d.starts_with("missing-effect")),
         "{found:?}"
@@ -315,23 +305,25 @@ fn spawn_absorbs_what_the_spawned_body_does() {
 
 #[test]
 fn a_task_handle_has_no_derived_traits() {
-    let found = diagnostics(
-        "fn main() uses io {\n    scope {\n        let t = spawn 1\n        print(\"{t}\")\n    }\n}\n",
-    );
+    let found = diagnostics(include_str!(
+        "fixtures/embedded/programs/concurrency/a_task_handle_has_no_derived_traits-01.wzi"
+    ));
     assert!(!found.is_empty(), "a task is not showable");
 }
 
 #[test]
 fn a_task_is_not_a_constant() {
-    let found = diagnostics("const T = scope { 1 }\nfn main() {\n    let _ = T\n}\n");
+    let found = diagnostics(include_str!(
+        "fixtures/embedded/syntax-errors/concurrency/a_task_is_not_a_constant-01.wzi"
+    ));
     assert!(!found.is_empty(), "a scope is not a constant expression");
 }
 
 #[test]
 fn a_failing_task_cancels_what_it_started_itself() {
-    let (out, panic) = run(
-        "fn a() -> Int uses io {\n    scope {\n        let _ = spawn print(\"grandchild ran\")\n        panic(\"boom\")\n    }\n}\nfn main() uses io {\n    scope {\n        let ta = spawn a()\n        let _ = ta.join()\n    }\n}\n",
-    );
+    let (out, panic) = run(include_str!(
+        "fixtures/embedded/programs/concurrency/a_failing_task_cancels_what_it_started_itself-01.wzi"
+    ));
     // Nothing a dying task started may outlive the frame that started it.
     assert_eq!(out, "");
     assert!(panic.starts_with("panic: boom"), "{panic}");

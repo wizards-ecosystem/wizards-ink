@@ -1,0 +1,7 @@
+fn resize(img: Int, width: Int = 1) -> Int {
+    img + width
+}
+
+fn f() {
+    let _ = resize(1, wdith: 3)
+}

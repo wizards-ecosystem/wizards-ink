@@ -1,0 +1,14 @@
+struct User {
+    id: Int
+    name: String
+}
+
+fn greet(u: User) -> String {
+    "hi {u.name}"
+}
+
+fn main() uses io {
+    let n: Int = 1
+    let who = greet(User(id: n, name: "a"))
+    print("{who}")
+}

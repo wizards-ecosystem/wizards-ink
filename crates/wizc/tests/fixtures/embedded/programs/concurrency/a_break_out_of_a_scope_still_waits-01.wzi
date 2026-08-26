@@ -1,0 +1,11 @@
+fn main() uses io {
+    for round in 1..=3 {
+        scope {
+            let _ = spawn print("round {round}")
+            if round == 2 {
+                break
+            }
+        }
+    }
+    print("done")
+}

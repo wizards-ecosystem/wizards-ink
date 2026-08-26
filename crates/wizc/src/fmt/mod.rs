@@ -117,6 +117,11 @@ fn shape_of(
     out: &mut Vec<(K, String)>,
 ) {
     let kind = tree.kind(node);
+    if let Some(inner) = semantic_optional_inner(tree, lexed, source, node) {
+        out.push((K::OptionalType, String::new()));
+        shape_of(tree, lexed, source, inner, out);
+        return;
+    }
     out.push((kind, String::new()));
     if kind == K::UsesClause {
         // An effect row is a set: the formatter sorts and de-duplicates it, so
@@ -150,11 +155,63 @@ fn shape_of(
                 if is_trivia(token.kind) || matches!(token.kind, T::Newline | T::Eof | T::Comma) {
                     continue;
                 }
-                out.push((kind, token.span.text(source).to_string()));
+                let text = token.span.text(source);
+                out.push((
+                    kind,
+                    if token.kind == T::StringText {
+                        normalize_line_endings(text)
+                    } else {
+                        text.to_string()
+                    },
+                ));
             }
             Child::Node(inner) => shape_of(tree, lexed, source, *inner, out),
         }
     }
+}
+
+fn semantic_optional_inner(
+    tree: &SyntaxTree,
+    lexed: &Lexed,
+    source: &str,
+    node: NodeId,
+) -> Option<NodeId> {
+    match tree.kind(node) {
+        K::OptionalType => tree
+            .child_nodes(node)
+            .find(|child| is_type(tree.kind(*child))),
+        K::PathType => option_path_inner(tree, lexed, source, node),
+        _ => None,
+    }
+}
+
+fn option_path_inner(
+    tree: &SyntaxTree,
+    lexed: &Lexed,
+    source: &str,
+    node: NodeId,
+) -> Option<NodeId> {
+    if tree.kind(node) != K::PathType {
+        return None;
+    }
+    let mut direct_tokens = tree.node(node).children.iter().filter_map(|child| {
+        let Child::Token(index) = child else {
+            return None;
+        };
+        let token = lexed.tokens[*index as usize];
+        (!is_trivia(token.kind) && !matches!(token.kind, T::Newline | T::Eof)).then_some(token)
+    });
+    let head = direct_tokens.next()?;
+    if head.kind != T::Ident || head.span.text(source) != "Option" || direct_tokens.next().is_some()
+    {
+        return None;
+    }
+    let args = tree.node_of(node, K::TypeArgList)?;
+    let mut types = tree
+        .child_nodes(args)
+        .filter(|child| is_type(tree.kind(*child)));
+    let inner = types.next()?;
+    types.next().is_none().then_some(inner)
 }
 
 fn comments(source: &str) -> Vec<String> {
@@ -164,6 +221,10 @@ fn comments(source: &str) -> Vec<String> {
         .filter(|t| matches!(t.kind, T::Comment | T::DocComment))
         .map(|t| t.span.text(source).trim_end().to_string())
         .collect()
+}
+
+fn normalize_line_endings(text: &str) -> String {
+    text.replace("\r\n", "\n").replace('\r', "\n")
 }
 
 enum Kid {
@@ -1175,6 +1236,7 @@ impl<'a> Builder<'a> {
             | K::IfExpr
             | K::ListExpr
             | K::MapExpr
+            | K::EmptyCollectionExpr
             | K::TupleExpr
             | K::ParenExpr
             | K::CallExpr
@@ -1323,11 +1385,13 @@ impl<'a> Builder<'a> {
             K::TupleExpr => self.tuple_expr(node),
             K::ListExpr => self.list_expr(node),
             K::MapExpr => self.map_expr(node),
+            K::EmptyCollectionExpr => self.empty_collection_expr(node),
             K::UnaryExpr => self.unary_expr(node),
             K::RefExpr => self.unary_expr(node),
             K::BinaryExpr => self.binary_expr(node),
             K::RangeExpr => self.range_expr(node),
             K::TryExpr | K::SpawnExpr | K::ScopeExpr => self.keyword_expr(node),
+            K::ReturnStmt | K::BreakStmt | K::ContinueStmt => self.keyword_stmt(node),
             K::FieldExpr | K::CallExpr | K::IndexExpr => self.postfix_chain(node),
             K::IfExpr => self.if_expr(node, stmt_pos),
             K::MatchExpr => self.match_expr(node),
@@ -1411,41 +1475,23 @@ impl<'a> Builder<'a> {
         self.comma_list(Delims::brackets(open, close), &elements, Self::expr_value)
     }
 
-    fn map_expr(&mut self, node: NodeId) -> DocId {
-        let (open, close, elements) = self.split_delimited(node);
-        if elements.is_empty() {
-            // The empty map literal is `[:]`; its colon is a plain token child.
-            let mut parts = Vec::new();
-            if let Some(open) = open {
-                let doc = self.tok(open);
-                parts.push(doc);
-            }
-            // There is nowhere inside `[:]` for a comment to sit — the three
-            // characters are one token apiece and none of them may be followed
-            // by a line. Emitting it where it was written put it between the
-            // `[` and the `:`, which does not parse, so `[:] // c` is where it
-            // goes: outside the literal, on the line it was written on.
-            let inside = close
-                .map(|index| self.gap(index))
-                .filter(|gap| !gap.comments.is_empty());
-            let colon = self.arena.text(":");
-            parts.push(colon);
-            if let Some(close) = close {
-                let doc = self.tok(close);
-                parts.push(doc);
-            }
-            if let Some(gap) = inside {
-                for comment in gap.comments {
-                    // Each on its own line: a second one written after the
-                    // first would otherwise land inside it.
-                    let space = self.arena.soft_space();
-                    let text = self.arena.text(comment.text);
-                    let nl = self.arena.hardline();
-                    parts.extend([space, text, nl]);
+    fn empty_collection_expr(&mut self, node: NodeId) -> DocId {
+        let mut parts = Vec::new();
+        for kid in self.kids(node) {
+            match kid {
+                Kid::Tok(index) => parts.push(self.tok(index)),
+                Kid::Node(args) => {
+                    let (open, close, types) = self.split_delimited(args);
+                    let list = self.comma_list(Delims::angles(open, close), &types, Self::type_ref);
+                    parts.push(list);
                 }
             }
-            return self.arena.concat(parts);
         }
+        self.arena.concat(parts)
+    }
+
+    fn map_expr(&mut self, node: NodeId) -> DocId {
+        let (open, close, elements) = self.split_delimited(node);
         self.comma_list(Delims::brackets(open, close), &elements, Self::map_entry)
     }
 
@@ -1546,7 +1592,7 @@ impl<'a> Builder<'a> {
         self.arena.concat(parts)
     }
 
-    /// `a.b(c).d[0]` — a chain of two or more `.` links breaks leading-dot style.
+    /// `a.b(c)?.d[0]` — a chain of two or more links breaks leading-dot style.
     fn postfix_chain(&mut self, node: NodeId) -> DocId {
         let mut spine = Vec::new();
         let mut base = node;
@@ -1572,12 +1618,8 @@ impl<'a> Builder<'a> {
         let last_link = spine.len() - 1;
         for (link_index, link) in spine.into_iter().enumerate() {
             let mut parts = Vec::new();
-            // Whether a line may be broken before this link. spec/01 rule 3
-            // continues a line whose next one starts with `.` — and only `.`,
-            // so a break before `?.` ends the statement instead, and the
-            // output does not parse. Any optional chain long enough to break
-            // was refused by `fmt`'s own verify; now it stays on one line and
-            // overflows, which is what every other unbreakable construct does.
+            let mut pending_dot = None;
+            // Whether a line may be broken before this link.
             let mut is_dot = false;
             for (i, kid) in self.kids(link).into_iter().enumerate() {
                 if i == 0 {
@@ -1585,13 +1627,28 @@ impl<'a> Builder<'a> {
                 }
                 match kid {
                     Kid::Tok(index) => {
-                        if self.kind(index) == T::Dot {
+                        if matches!(self.kind(index), T::Dot | T::QuestionDot) {
                             is_dot = true;
+                            let leading = self.gap_doc(index);
+                            let token = self.tok(index);
+                            pending_dot = Some((leading, token));
+                            continue;
+                        }
+                        if let Some((leading, dot)) = pending_dot.take() {
+                            let between = self.gap_doc(index);
+                            parts.extend([leading, between, dot]);
                         }
                         let doc = self.tok(index);
                         parts.push(doc);
                     }
                     Kid::Node(n) => {
+                        if let Some((leading, dot)) = pending_dot.take() {
+                            let between = self
+                                .first_tok(n)
+                                .map(|index| self.gap_doc(index))
+                                .unwrap_or_else(|| self.arena.nil());
+                            parts.extend([leading, between, dot]);
+                        }
                         let doc = match self.tree.kind(n) {
                             K::ArgList => self.arg_list(n),
                             _ => self.expr(n, false),
@@ -1599,6 +1656,9 @@ impl<'a> Builder<'a> {
                         parts.push(doc);
                     }
                 }
+            }
+            if let Some((leading, dot)) = pending_dot {
+                parts.extend([leading, dot]);
             }
             // A comment between two links belongs to the earlier one, not to
             // the next `.`. A comment after the *last* link is not the chain's
@@ -1968,6 +2028,21 @@ impl<'a> Builder<'a> {
     }
 
     fn string_expr(&mut self, node: NodeId) -> DocId {
+        if let (Some(first), Some(last)) = (self.first_tok(node), self.last_tok(node))
+            && self.kind(first) == T::StringOpen
+            && self.token_text(first) == "\"\"\""
+        {
+            let leading = self.gap_doc(first);
+            let span = crate::span::Span::new(
+                self.lexed.tokens[first].span.start,
+                self.lexed.tokens[last].span.end,
+            );
+            self.cursor = self.cursor.max(last + 1);
+            self.emitted_any = true;
+            let text = normalize_line_endings(span.text(self.source));
+            let block = self.arena.verbatim_block(text);
+            return self.arena.concat(vec![leading, block]);
+        }
         // A comment inside a hole cannot be re-laid-out without putting a line
         // break inside the literal, so such a literal is copied verbatim.
         if let (Some(first), Some(last)) = (self.first_tok(node), self.last_tok(node))
@@ -2154,11 +2229,67 @@ impl<'a> Builder<'a> {
                 self.comma_list(Delims::parens(open, close), &elements, Self::type_ref)
             }
             K::FnType => self.fn_type(node),
+            K::OptionalType => self.optional_type(node),
             _ => self.verbatim(node),
         }
     }
 
+    fn optional_type(&mut self, node: NodeId) -> DocId {
+        let kids = self.kids(node);
+        let inner = kids.iter().find_map(|kid| match kid {
+            Kid::Node(inner) if is_type(self.tree.kind(*inner)) => Some(*inner),
+            _ => None,
+        });
+        let question = kids.iter().find_map(|kid| match kid {
+            Kid::Tok(index) if self.kind(*index) == T::Question => Some(*index),
+            _ => None,
+        });
+        let (Some(inner), Some(question)) = (inner, question) else {
+            return self.verbatim(node);
+        };
+        if self.optional_needs_explicit_form(inner) {
+            let open = self.arena.text("Option<");
+            let inner = self.type_ref(inner);
+            let before_close = self.skip(question);
+            let close = self.arena.text(">");
+            return self.arena.concat(vec![open, inner, before_close, close]);
+        }
+        let inner = self.type_ref(inner);
+        let question = self.tok(question);
+        self.arena.concat(vec![inner, question])
+    }
+
     fn path_type(&mut self, node: NodeId) -> DocId {
+        if let Some(inner) = option_path_inner(self.tree, self.lexed, self.source, node)
+            && !self.optional_needs_explicit_form(inner)
+            && !self.type_path_has_comments(node)
+        {
+            let head = self
+                .kids(node)
+                .into_iter()
+                .find_map(|kid| match kid {
+                    Kid::Tok(index) => Some(index),
+                    Kid::Node(_) => None,
+                })
+                .expect("Option path has a name");
+            let args = self
+                .tree
+                .node_of(node, K::TypeArgList)
+                .expect("Option path has type arguments");
+            let (open, close, _) = self.split_delimited(args);
+            let leading = self.skip(head);
+            let before_inner = self.skip(open.expect("type arguments have `<`"));
+            let inner = self.type_ref(inner);
+            let before_question = self.skip(close.expect("type arguments have `>`"));
+            let question = self.arena.text("?");
+            return self.arena.concat(vec![
+                leading,
+                before_inner,
+                inner,
+                before_question,
+                question,
+            ]);
+        }
         let mut parts = Vec::new();
         let mut args = None;
         for kid in self.kids(node) {
@@ -2175,6 +2306,21 @@ impl<'a> Builder<'a> {
         let (open, close, items) = self.split_delimited(args);
         let list = self.comma_list(Delims::angles(open, close), &items, Self::type_ref);
         self.arena.concat(vec![head, list])
+    }
+
+    fn optional_needs_explicit_form(&self, inner: NodeId) -> bool {
+        self.tree.kind(inner) == K::FnType
+            || semantic_optional_inner(self.tree, self.lexed, self.source, inner).is_some()
+    }
+
+    fn type_path_has_comments(&self, node: NodeId) -> bool {
+        let Some(first) = self.first_tok(node) else {
+            return false;
+        };
+        let Some(last) = self.last_tok(node) else {
+            return false;
+        };
+        (first..=last).any(|index| matches!(self.kind(index), T::Comment | T::DocComment))
     }
 
     fn fn_type(&mut self, node: NodeId) -> DocId {
@@ -2451,7 +2597,10 @@ impl Delims {
 }
 
 fn is_type(kind: K) -> bool {
-    matches!(kind, K::PathType | K::TupleType | K::FnType)
+    matches!(
+        kind,
+        K::PathType | K::TupleType | K::FnType | K::OptionalType
+    )
 }
 
 fn is_pattern(kind: K) -> bool {

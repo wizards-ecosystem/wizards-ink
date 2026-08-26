@@ -1,0 +1,29 @@
+struct P {
+    x: Int
+    y: Int
+}
+
+fn bump(n: inout Int) {
+    n += 1
+}
+
+fn rev(seg: inout List<Int>) {
+    var out: List<Int> = []
+    var i = seg.len()
+    for i > 0 {
+        i -= 1
+        out.push(seg[i])
+    }
+    seg = out
+}
+
+fn main() uses io {
+    var p = P(x: 1, y: 10)
+    bump(&p.x)
+    var xs = [1, 2, 3, 4, 5]
+    bump(&xs[2])
+    var m = ["a": 5]
+    bump(&m["a"])
+    rev(&xs[1..4])
+    print("{p.x} {xs} {m["a"] ?? 0}")
+}

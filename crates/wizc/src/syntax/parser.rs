@@ -28,6 +28,7 @@ pub fn parse(source: &str, lexed: &Lexed) -> Parsed {
         diagnostics: Vec::new(),
         nl_significant: true,
         depth: 0,
+        depth_refusals: 0,
         reported_too_deep: false,
     };
     parser.module();
@@ -63,6 +64,9 @@ struct Parser<'s> {
     nl_significant: bool,
     /// How deep the tree being built is right now.
     depth: u32,
+    /// Monotonic, so an enclosing construct can tell that one of its children
+    /// was refused even when a nested statement starts its own diagnostic.
+    depth_refusals: u32,
     /// Whether this statement has already been refused for nesting too deep.
     reported_too_deep: bool,
 }
@@ -113,6 +117,12 @@ impl<'s> Parser<'s> {
         self.sig
             .get(self.pos + n)
             .map_or(T::Eof, |&i| self.lexed.tokens[i].kind)
+    }
+
+    fn nth_span(&self, n: usize) -> Span {
+        self.sig
+            .get(self.pos + n)
+            .map_or_else(|| self.cur_span(), |&i| self.lexed.tokens[i].span)
     }
 
     fn at(&self, kind: TokenKind) -> bool {
@@ -259,7 +269,6 @@ impl<'s> Parser<'s> {
     fn decided(text: &str) -> Option<&'static str> {
         Some(match text {
             "query" => "`query fn` is memoization the compiler guarantees, decided in ADR-0035",
-            "where" => "`where` refinements are the verification dial's first notch, ADR-0036",
             "requires" | "ensures" | "spec" => {
                 "contracts and ghost code are the verification dial, ADR-0036"
             }
@@ -311,6 +320,28 @@ impl<'s> Parser<'s> {
                 span,
                 "Wizzy has one loop keyword — `do` does not exist, every loop is `for`",
             ),
+            "where" => Diagnostic::error(
+                "no-where-clause",
+                span,
+                "Wizzy has no `where` clauses — write bounds inline as `T: Ord`; match guards use `if`",
+            ),
+            "defer" => Diagnostic::error(
+                "no-defer",
+                span,
+                "Wizzy has no `defer` — a resource binding is closed automatically when its scope exits",
+            ),
+            "trait" | "impl" => Diagnostic::error(
+                "no-user-traits",
+                span,
+                format!(
+                    "Wizzy has no `{text}` declarations — Eq, Ord, Hash, and Show are derived structurally"
+                ),
+            ),
+            "unsafe" => Diagnostic::error(
+                "no-unsafe",
+                span,
+                "Wizzy has no `unsafe` escape hatch — foreign authority belongs behind a component boundary",
+            ),
             // A word reserved for a decided feature says which one, and where
             // the decision is written. "Reserved" alone is a dead end; this is
             // a pointer at the ADR that will deliver it.
@@ -327,6 +358,7 @@ impl<'s> Parser<'s> {
 
     /// Reports one construct as deeper than the compiler will follow.
     fn too_deep(&mut self) {
+        self.depth_refusals = self.depth_refusals.saturating_add(1);
         // One breach, one diagnostic. A file that nests too deep breaches the
         // bound at every level on the way down, and 492 copies of one sentence
         // is the amplification the bound exists to prevent.
@@ -951,10 +983,13 @@ impl<'s> Parser<'s> {
     fn expr_chain(&mut self, min_bp: u8) -> MarkClosed {
         let mut lhs = self.expr_atom();
         let mut lhs_is_cmp = false;
+        let chain_depth = self.depth;
+        let mut refused = None;
         loop {
-            if self.depth >= MAX_NESTING {
+            if refused.is_none() && self.depth >= MAX_NESTING {
                 self.too_deep();
-                break;
+                refused = Some(self.open_before(lhs));
+                self.depth = chain_depth;
             }
             if self.nl_significant {
                 if self.at(T::Newline) {
@@ -971,23 +1006,38 @@ impl<'s> Parser<'s> {
             let k = self.nth(0);
             match k {
                 T::Dot | T::QuestionDot if POSTFIX_BP >= min_bp => {
-                    self.depth += 1;
-                    let m = self.open_before(lhs);
-                    self.advance();
-                    self.expect(T::Ident);
-                    lhs = self.close(m, FieldExpr);
+                    if refused.is_some() {
+                        self.advance();
+                        self.skip_newlines();
+                        self.expect(T::Ident);
+                    } else {
+                        self.depth += 1;
+                        let m = self.open_before(lhs);
+                        self.advance();
+                        self.skip_newlines();
+                        self.expect(T::Ident);
+                        lhs = self.close(m, FieldExpr);
+                    }
                     lhs_is_cmp = false;
                 }
                 T::LParen if POSTFIX_BP >= min_bp => {
-                    self.depth += 1;
-                    let m = self.open_before(lhs);
-                    self.arg_list();
-                    lhs = self.close(m, CallExpr);
+                    if refused.is_some() {
+                        self.arg_list();
+                    } else {
+                        self.depth += 1;
+                        let m = self.open_before(lhs);
+                        self.arg_list();
+                        lhs = self.close(m, CallExpr);
+                    }
                     lhs_is_cmp = false;
                 }
                 T::LBracket if POSTFIX_BP >= min_bp => {
-                    self.depth += 1;
-                    let m = self.open_before(lhs);
+                    let m = if refused.is_none() {
+                        self.depth += 1;
+                        Some(self.open_before(lhs))
+                    } else {
+                        None
+                    };
                     self.advance();
                     let saved = self.set_nl(false);
                     self.skip_newlines();
@@ -995,10 +1045,45 @@ impl<'s> Parser<'s> {
                     self.skip_newlines();
                     self.expect(T::RBracket);
                     self.restore_nl(saved);
-                    lhs = self.close(m, IndexExpr);
+                    if let Some(m) = m {
+                        lhs = self.close(m, IndexExpr);
+                    }
+                    lhs_is_cmp = false;
+                }
+                T::Question => {
+                    self.err_here(
+                        "bare-question",
+                        "`?` marks an optional type; in an expression use `??`, `?.`, or prefix `try`",
+                    );
+                    let m = refused.is_none().then(|| self.open_before(lhs));
+                    self.advance();
+                    if !self.at_eof() && !is_closer(self.nth(0)) {
+                        self.expr(0);
+                    }
+                    if let Some(m) = m {
+                        lhs = self.close(m, ErrorTree);
+                    }
                     lhs_is_cmp = false;
                 }
                 _ => {
+                    if k == T::Gt && self.nth(1) == T::Gt && self.flush_right() {
+                        let span = Span::new(self.cur_span().start, self.nth_span(1).end);
+                        self.diagnostics.push(Diagnostic::error(
+                            "no-bitwise-operators",
+                            span,
+                            "bit shifts are functions — write `value.shr(count)`, not `value >> count`",
+                        ));
+                        let m = refused.is_none().then(|| self.open_before(lhs));
+                        self.advance();
+                        self.advance();
+                        self.skip_newlines();
+                        self.expr(8);
+                        if let Some(m) = m {
+                            lhs = self.close(m, ErrorTree);
+                        }
+                        lhs_is_cmp = false;
+                        continue;
+                    }
                     let Some((l_bp, r_bp)) = infix_bp(k) else {
                         break;
                     };
@@ -1018,24 +1103,33 @@ impl<'s> Parser<'s> {
                              write `a - b` for subtraction, or start a new line",
                         );
                     }
-                    self.depth += 1;
-                    let m = self.open_before(lhs);
+                    let m = if refused.is_none() {
+                        self.depth += 1;
+                        Some(self.open_before(lhs))
+                    } else {
+                        None
+                    };
                     self.advance();
                     self.skip_newlines();
                     self.expr(r_bp);
-                    lhs = self.close(
-                        m,
-                        if matches!(k, T::DotDot | T::DotDotEq) {
-                            RangeExpr
-                        } else {
-                            BinaryExpr
-                        },
-                    );
+                    if let Some(m) = m {
+                        lhs = self.close(
+                            m,
+                            if matches!(k, T::DotDot | T::DotDotEq) {
+                                RangeExpr
+                            } else {
+                                BinaryExpr
+                            },
+                        );
+                    }
                     lhs_is_cmp = is_cmp(k);
                 }
             }
         }
-        lhs
+        match refused {
+            Some(m) => self.close(m, ErrorTree),
+            None => lhs,
+        }
     }
 
     fn expr_atom(&mut self) -> MarkClosed {
@@ -1044,6 +1138,12 @@ impl<'s> Parser<'s> {
                 let m = self.open();
                 self.advance();
                 self.close(m, LiteralExpr)
+            }
+            T::Ident
+                if matches!(self.cur_text(), "List" | "Map" | "Set" | "Deque")
+                    && self.nth(1) == T::Lt =>
+            {
+                self.empty_collection()
             }
             T::Ident => {
                 let m = self.open();
@@ -1055,6 +1155,10 @@ impl<'s> Parser<'s> {
                 self.advance();
                 self.close(m, HoleExpr)
             }
+            T::Question => self.advance_with_error(
+                "bare-question",
+                "`?` marks an optional type; in an expression use `??`, `?.`, or prefix `try`",
+            ),
             T::StringOpen => self.string_expr(),
             T::LParen => self.paren_or_tuple(),
             T::LBracket => self.list_or_map(),
@@ -1085,12 +1189,22 @@ impl<'s> Parser<'s> {
             // three more diagnostics. A loop keyword is nobody's variable, so
             // it stays an error tree.
             T::Reserved => {
-                let is_loop = matches!(self.cur_text(), "while" | "loop" | "do");
+                let text = self.cur_text().to_string();
+                let is_loop = matches!(text.as_str(), "while" | "loop" | "do");
                 let diagnostic = self.reserved_diagnostic();
                 self.diagnostics.push(diagnostic);
                 let m = self.open();
                 self.advance();
-                self.close(m, if is_loop { ErrorTree } else { NameExpr })
+                if matches!(text.as_str(), "defer" | "unsafe")
+                    && !self.at(T::Newline)
+                    && !self.at(T::RBrace)
+                    && !self.at_eof()
+                {
+                    self.expr(PREFIX_BP);
+                    self.close(m, ErrorTree)
+                } else {
+                    self.close(m, if is_loop { ErrorTree } else { NameExpr })
+                }
             }
             T::Return | T::Break | T::Continue => self.jump(),
             _ => self.advance_with_error("expected-expression", "expected an expression"),
@@ -1130,6 +1244,10 @@ impl<'s> Parser<'s> {
         let saved = self.set_nl(false);
         self.skip_newlines();
         if self.at(T::Colon) {
+            self.err_here(
+                "empty-map-literal",
+                "the empty-map literal `[:]` was removed — write `Map<K, V>()` with the key and value types",
+            );
             self.advance();
             self.expect(T::RBracket);
             self.restore_nl(saved);
@@ -1177,6 +1295,38 @@ impl<'s> Parser<'s> {
         self.expect(T::RBracket);
         self.restore_nl(saved);
         self.close(m, ListExpr)
+    }
+
+    fn empty_collection(&mut self) -> MarkClosed {
+        let m = self.open();
+        let collection = self.cur_text().to_string();
+        self.advance();
+        self.type_arg_list();
+        self.expect(T::LParen);
+        let saved = self.set_nl(false);
+        self.skip_newlines();
+        if !self.at(T::RParen) {
+            self.err_here(
+                "collection-constructor-values",
+                format!(
+                    "`{collection}<...>()` constructs an empty collection — use a literal for values"
+                ),
+            );
+            loop {
+                self.expr(0);
+                self.skip_newlines();
+                if !self.eat(T::Comma) {
+                    break;
+                }
+                self.skip_newlines();
+                if self.at(T::RParen) {
+                    break;
+                }
+            }
+        }
+        self.expect(T::RParen);
+        self.restore_nl(saved);
+        self.close(m, EmptyCollectionExpr)
     }
 
     fn arg_list(&mut self) {
@@ -1227,6 +1377,7 @@ impl<'s> Parser<'s> {
     }
 
     fn if_expr(&mut self) -> MarkClosed {
+        let refusals = self.depth_refusals;
         let m = self.open();
         self.expect(T::If);
         self.expr(0);
@@ -1265,12 +1416,48 @@ impl<'s> Parser<'s> {
                 // recursing straight back in walked past the bound, and a
                 // long chain of them overflowed a stack the CLI happens to
                 // make large and a library caller does not.
-                self.nested(Self::if_expr);
+                if self.depth_refusals != refusals {
+                    self.refuse_if_chain();
+                } else if self.depth >= MAX_NESTING - 1 {
+                    self.too_deep();
+                    self.refuse_if_chain();
+                } else {
+                    self.nested(Self::if_expr);
+                }
             } else {
                 self.block();
             }
         }
-        self.close(m, IfExpr)
+        self.close(
+            m,
+            if self.depth_refusals == refusals {
+                IfExpr
+            } else {
+                ErrorTree
+            },
+        )
+    }
+
+    fn refuse_if_chain(&mut self) -> MarkClosed {
+        let m = self.open();
+        let outer_depth = std::mem::replace(&mut self.depth, 0);
+        loop {
+            self.expect(T::If);
+            self.expr(0);
+            self.block();
+            if !self.at(T::Else) && self.at_past_newlines(T::Else) {
+                self.skip_newlines();
+            }
+            if !self.eat(T::Else) {
+                break;
+            }
+            if !self.at(T::If) {
+                self.block();
+                break;
+            }
+        }
+        self.depth = outer_depth;
+        self.close(m, ErrorTree)
     }
 
     fn match_expr(&mut self) -> MarkClosed {
@@ -1571,7 +1758,7 @@ impl<'s> Parser<'s> {
     }
 
     fn type_ref_inner(&mut self) -> MarkClosed {
-        match self.nth(0) {
+        let mut ty = match self.nth(0) {
             T::Fn => {
                 let m = self.open();
                 self.advance();
@@ -1626,45 +1813,61 @@ impl<'s> Parser<'s> {
                     self.expect(T::Ident);
                 }
                 if self.at(T::Lt) {
-                    let a = self.open();
-                    self.advance();
-                    loop {
-                        self.skip_newlines();
-                        if self.at_eof() {
-                            break;
-                        }
-                        // `Foo<>` is one refusal. Reading the `>` as a type
-                        // consumed it, and then the list had no closer either —
-                        // two sentences for one mistake. `>` is a closing
-                        // bracket only here, so the guard is here rather than
-                        // in `is_closer`, where a comparison would meet it.
-                        if self.at(T::Gt) {
-                            break;
-                        }
-                        self.type_ref();
-                        self.skip_newlines();
-                        if !self.eat(T::Comma) {
-                            break;
-                        }
-                        // A trailing comma is allowed in every other
-                        // comma-separated list Wizzy has, so it is allowed
-                        // here too — after a comma, which is what makes it
-                        // trailing. `Foo<>` is not a list with a trailing
-                        // comma, and is not Wizzy
-                        // ([spec/01](../../../../docs/spec/01-lexical.md)).
-                        self.skip_newlines();
-                        if self.at(T::Gt) {
-                            break;
-                        }
-                    }
-                    self.expect(T::Gt);
-                    self.close(a, TypeArgList);
+                    self.type_arg_list();
                 }
                 self.close(m, PathType)
             }
             T::Reserved => self.reserved_error(),
             _ => self.advance_with_error("expected-type", "expected a type"),
+        };
+        while self.eat(T::Question) {
+            let optional = self.open_before(ty);
+            ty = self.close(optional, OptionalType);
         }
+        if self.at(T::QuestionQuestion) {
+            self.err_here(
+                "optional-type-nesting",
+                "`??` is the or-else operator, not two optional-type suffixes — write the outer layer as `Option<T?>`",
+            );
+            self.advance();
+        }
+        ty
+    }
+
+    fn type_arg_list(&mut self) -> MarkClosed {
+        let m = self.open();
+        self.expect(T::Lt);
+        let saved = self.set_nl(false);
+        loop {
+            self.skip_newlines();
+            if self.at_eof() {
+                break;
+            }
+            // `Foo<>` is one refusal. Reading the `>` as a type consumed it,
+            // and then the list had no closer either — two sentences for one
+            // mistake. `>` is a closing bracket only here, so the guard is
+            // here rather than in `is_closer`, where a comparison would meet
+            // it.
+            if self.at(T::Gt) {
+                break;
+            }
+            self.type_ref();
+            self.skip_newlines();
+            if !self.eat(T::Comma) {
+                break;
+            }
+            // A trailing comma is allowed in every other comma-separated list
+            // Wizzy has, so it is allowed here too — after a comma, which is
+            // what makes it trailing. `Foo<>` is not a list with a trailing
+            // comma, and is not Wizzy.
+            self.skip_newlines();
+            if self.at(T::Gt) {
+                break;
+            }
+        }
+        self.expect(T::Gt);
+        self.restore_nl(saved);
+        self.close(m, TypeArgList)
     }
 }
 
@@ -1691,13 +1894,15 @@ pub fn continues_after(kind: TokenKind) -> bool {
                 | T::StarEq
                 | T::SlashEq
                 | T::PercentEq
+                | T::Dot
+                | T::QuestionDot
         )
 }
 
 /// Whether a line starting with this token continues the one before it
 /// ([spec/01](../../../../docs/spec/01-lexical.md) rule 3).
 pub fn continues_before(kind: TokenKind) -> bool {
-    kind == T::Dot
+    matches!(kind, T::Dot | T::QuestionDot)
 }
 
 fn infix_bp(kind: TokenKind) -> Option<(u8, u8)> {
@@ -1892,6 +2097,31 @@ mod tests {
     }
 
     #[test]
+    fn a_right_shift_teaches_the_function_without_breaking_nested_types() {
+        assert_eq!(
+            parse_codes("fn f(n: Int) -> Int {\n    n >> 2\n}\n"),
+            vec!["no-bitwise-operators"]
+        );
+        parse_ok("fn f(xs: List<List<Int>>) -> List<List<Int>> {\n    xs\n}\n");
+    }
+
+    #[test]
+    fn shut_words_teach_the_language_mechanism() {
+        assert_eq!(
+            parse_codes("fn f<T>(x: T) {\n    defer x\n}\n"),
+            vec!["no-defer"]
+        );
+        assert_eq!(
+            parse_codes("struct Query {\n    where: Int\n}\n"),
+            vec!["no-where-clause"]
+        );
+        assert_eq!(
+            parse_codes("trait Visible {\n}\nimpl Visible {\n}\nunsafe"),
+            vec!["no-user-traits", "no-user-traits", "no-unsafe"]
+        );
+    }
+
+    #[test]
     fn nesting_is_bounded_and_the_file_survives_it() {
         let deep = format!(
             "fn main() {{\n    let xs = {}1{}\n}}\n\nfn later() {{\n}}\n",
@@ -1924,6 +2154,7 @@ mod tests {
     #[test]
     fn fn_signature_forms() {
         parse_ok("fn f(a: Int, b: inout List<Int>, c: Int = 3) -> Int {\n    a\n}\n");
+        parse_ok("fn optional(a: Int?, b: List<String?>?) -> Int? {\n    a\n}\n");
         parse_ok(
             "fn load(path: String) -> Result<List<String>, fs.Error>\n    uses fs.read\n{\n    try fs.read_text(path)\n}\n",
         );
@@ -1931,9 +2162,24 @@ mod tests {
     }
 
     #[test]
+    fn question_is_specific_to_optional_types() {
+        assert_eq!(
+            parse_codes("fn f() {\n    let x = a ? b\n}\n"),
+            vec!["bare-question"]
+        );
+        assert_eq!(
+            parse_codes("fn f(x: Int??) {\n}\n"),
+            vec!["optional-type-nesting"]
+        );
+    }
+
+    #[test]
     fn statement_termination_and_continuation() {
         parse_ok(
             "fn f() {\n    let total = price +\n        tax\n    let x = raw\n        .trim()\n        .to_lower()\n}\n",
+        );
+        parse_ok(
+            "fn f() {\n    let x = raw.\n        trim().\n        to_lower()\n    let y = user?.\n        address?.\n        city\n    let z = user\n        ?.address\n        ?.city\n}\n",
         );
         parse_ok("fn f() {\n    let p = Point(\n        x: 1.0,\n        y: 2.0,\n    )\n}\n");
     }
@@ -1956,7 +2202,7 @@ mod tests {
             "fn f() {\n    let evens = numbers.filter(fn(n) { n % 2 == 0 })\n    let inc = fn(n: Int) -> Int { n + 1 }\n}\n",
         );
         parse_ok(
-            "fn f() {\n    let m = [\"a\": 1, \"b\": 2]\n    var e: Map<String, Int> = [:]\n    let xs = [1, 2, 3]\n    let empty: List<Int> = []\n}\n",
+            "fn f() {\n    let m = [\"a\": 1, \"b\": 2]\n    var e = Map<String, Int>()\n    let xs = [1, 2, 3]\n    let empty: List<Int> = []\n}\n",
         );
     }
 

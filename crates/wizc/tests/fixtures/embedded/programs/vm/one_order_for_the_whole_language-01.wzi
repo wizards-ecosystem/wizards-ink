@@ -1,0 +1,8 @@
+fn main() uses io {
+    let neg = 0.0 * -1.0
+    print("{neg < 0.0} {neg <= neg} {0.0 > neg}")
+    print("{[neg] < [0.0]} {[1.0] > [neg]}")
+    var xs = [1.0, neg, 0.0, -1.0]
+    xs.sort()
+    print("{xs}")
+}

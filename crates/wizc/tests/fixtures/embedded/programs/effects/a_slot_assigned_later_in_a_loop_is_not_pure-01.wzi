@@ -1,0 +1,7 @@
+fn main() {
+    var f = fn() {}
+    for i in 0..2 {
+        f()
+        f = fn() { print("BOOM") }
+    }
+}

@@ -1,0 +1,17 @@
+resource Ledger {
+    name: String
+}
+
+fn close(l: Ledger) uses io {
+    match l {
+        Ledger(name: n) => print("closed {n}")
+    }
+}
+
+fn open(name: String) -> Result<Ledger, String> {
+    if name.len() == 0 { Err("empty") } else { Ok(Ledger(name: name)) }
+}
+
+fn label(l: inout Ledger) -> String {
+    l.name
+}

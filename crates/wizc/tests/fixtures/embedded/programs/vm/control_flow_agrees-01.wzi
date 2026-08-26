@@ -1,0 +1,37 @@
+fn main() uses io {
+    var seen: List<Int> = []
+    for i in 0..5 {
+        if i == 1 {
+            continue
+        }
+        if i == 4 {
+            break
+        }
+        seen.push(i)
+    }
+    let window = 4..=6
+    for i in window {
+        seen.push(i)
+    }
+    var n = 0
+    for n < 3 {
+        n += 1
+        if n == 2 {
+            continue
+        }
+        seen.push(n * 10)
+    }
+    var k = 0
+    for {
+        k += 1
+        if k > 2 {
+            break
+        }
+        seen.push(k * 100)
+    }
+    for (key, value) in ["a": 1, "b": 2] {
+        seen.push(value)
+        print(key)
+    }
+    print("{seen}")
+}

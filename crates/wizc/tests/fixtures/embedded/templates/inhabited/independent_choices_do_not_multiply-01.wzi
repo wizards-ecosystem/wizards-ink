@@ -1,0 +1,6 @@
+enum Sel<A, B> {
+    L(A)
+    R(B)
+}
+
+struct Blow<

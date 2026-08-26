@@ -1,0 +1,14 @@
+struct Handler {
+    f: fn(Int) -> Int
+}
+
+fn make() -> Handler {
+    Handler(f: fn(x: Int) -> Int { x + 1 })
+}
+
+fn main() uses io {
+    let h = make()
+    let some: Handler? = Some(h)
+    let none: Handler? = None
+    print("{h.f(3)} {some?.f(4)} {none?.f(5)}")
+}

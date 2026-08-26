@@ -1,0 +1,12 @@
+fn main() uses io {
+    let outer = Ledger(name: "outer")
+    for i in 0..3 {
+        let inner = Ledger(name: "inner")
+        if i == 0 {
+            break
+        }
+        close(inner)
+    }
+    print("after loop")
+    close(outer)
+}

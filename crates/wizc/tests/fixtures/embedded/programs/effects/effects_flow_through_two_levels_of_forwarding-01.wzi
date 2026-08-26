@@ -1,0 +1,16 @@
+fn inner(f: fn() -> Int) -> Int {
+    f()
+}
+
+fn outer(g: fn() -> Int) -> Int {
+    inner(g)
+}
+
+fn use_it() -> Int uses io {
+    outer(
+        fn() {
+            print("x")
+            1
+        },
+    )
+}

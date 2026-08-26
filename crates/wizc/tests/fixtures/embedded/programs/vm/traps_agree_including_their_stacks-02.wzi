@@ -1,0 +1,7 @@
+fn half(n: Int, d: Int) -> Int {
+    n / d
+}
+
+fn main() uses io {
+    print("{half(1, 0)}")
+}

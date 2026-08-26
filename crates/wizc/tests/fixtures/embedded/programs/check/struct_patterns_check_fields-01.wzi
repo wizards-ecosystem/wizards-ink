@@ -1,0 +1,5 @@
+struct User {
+    id: Int
+    name: String
+    age: Int
+}

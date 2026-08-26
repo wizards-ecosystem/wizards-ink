@@ -6,8 +6,9 @@ Wizzy has exactly two failure channels, with a bright line between them:
 
 1. **Recoverable failure** is a *value*: the function returns `Result<T, E>`. Visible in
    the signature, checked by the compiler, handled with `match` or propagated with `try`.
-2. **Bugs and impossible states** *panic*: out-of-bounds indexing, `Int` overflow,
-   division by zero, a failed `assert`, explicit `panic("...")`. Panics abort the
+2. **Bugs and impossible states** *panic*: out-of-bounds indexing, numeric overflow,
+   division by zero, a Float operation with no real result, a failed `assert`, explicit
+   `panic("...")`. Panics abort the
    program with a stack trace. They are **not** catchable in v0.1 and are **not tracked
    as effects** — a `throw`/`panics` annotation system would end up on nearly every
    function and prove nothing (see [brief-audit.md](../research/brief-audit.md), defect 11).

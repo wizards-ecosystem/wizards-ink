@@ -1,0 +1,7 @@
+fn main() uses io {
+    let ch: Channel<Int> = channel(4)
+    ch.send(1)
+    ch.send(2)
+    ch.close()
+    print("{ch.receive()} {ch.receive()} {ch.receive()}")
+}

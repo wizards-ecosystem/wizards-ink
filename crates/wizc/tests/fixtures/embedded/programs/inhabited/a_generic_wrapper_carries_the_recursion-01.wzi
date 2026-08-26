@@ -1,0 +1,7 @@
+struct Box<T> {
+    t: T
+}
+
+struct A {
+    b: Box<A>
+}

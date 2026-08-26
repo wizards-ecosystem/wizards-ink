@@ -1,0 +1,14 @@
+fn describe(s: String, extra: String) -> String {
+    "{s}{extra}"
+}
+
+fn noisy() -> String uses io {
+    print("evaluated")
+    "!"
+}
+
+fn main() uses io {
+    let absent: String? = None
+    let r = absent?.describe(noisy())
+    print("{r.is_none()}")
+}

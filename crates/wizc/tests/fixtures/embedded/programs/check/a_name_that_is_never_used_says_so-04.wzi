@@ -1,0 +1,6 @@
+fn f(o: Int?) -> Int {
+    match o {
+        Some(n) => 1
+        None => 0
+    }
+}

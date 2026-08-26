@@ -1,0 +1,10 @@
+fn go() -> Result<Int, String> uses io {
+    let first = open("a")
+    let second = try open("b")
+    close(second)
+    Ok(0)
+}
+
+fn main() uses io {
+    print("{go()}")
+}

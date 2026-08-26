@@ -1,0 +1,15 @@
+fn even(n: Int) -> Bool {
+    if n == 0 { true } else { odd(n - 1) }
+}
+
+fn odd(n: Int) -> Bool {
+    if n == 0 { false } else { even(n - 1) }
+}
+
+fn fib(n: Int) -> Int {
+    if n < 2 { n } else { fib(n - 1) + fib(n - 2) }
+}
+
+fn main() uses io {
+    print("{even(10)} {odd(7)} {fib(20)}")
+}

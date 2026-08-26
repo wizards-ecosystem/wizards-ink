@@ -1,0 +1,4 @@
+enum Chain {
+    More(Chain)
+    Also(Chain)
+}

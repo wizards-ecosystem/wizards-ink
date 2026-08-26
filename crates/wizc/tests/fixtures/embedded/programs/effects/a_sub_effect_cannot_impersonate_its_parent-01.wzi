@@ -1,0 +1,5 @@
+effect io.extra
+
+fn writes() uses io.extra {
+    print("real io")
+}

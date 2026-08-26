@@ -1,0 +1,15 @@
+pub struct Pixel {
+    r: Int
+}
+
+pub struct Sound {
+    hz: Int
+}
+
+pub fn describe(p: Pixel) -> String {
+    "p"
+}
+
+pub fn describe(s: Sound) -> String {
+    "s"
+}

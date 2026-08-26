@@ -18,6 +18,10 @@ enum Frame {
     /// and changes nothing about one that is not.
     Str {
         from_escape: bool,
+        multiline: bool,
+        opener_valid: bool,
+        content_start: u32,
+        line_starts: Vec<u32>,
     },
     Hole {
         nesting: u32,
@@ -93,6 +97,16 @@ impl<'s> Lexer<'s> {
         self.rest().chars().nth(2)
     }
 
+    fn line_ending_len(&self) -> Option<u32> {
+        if self.rest().starts_with("\r\n") {
+            Some(2)
+        } else if self.rest().starts_with(['\r', '\n']) {
+            Some(1)
+        } else {
+            None
+        }
+    }
+
     fn bump(&mut self) -> Option<char> {
         let c = self.peek()?;
         self.pos += c.len_utf8() as u32;
@@ -149,8 +163,34 @@ impl<'s> Lexer<'s> {
             '/' if self.peek() == Some('/') => self.comment(start),
             '/' if self.peek() == Some('*') => self.block_comment(start),
             '"' => {
+                let multiline = self.rest().starts_with("\"\"");
+                if multiline {
+                    self.bump();
+                    self.bump();
+                }
                 self.emit(TokenKind::StringOpen, start);
-                self.stack.push(Frame::Str { from_escape: false });
+                let (content_start, opener_valid) = if multiline {
+                    match self.line_ending_len() {
+                        Some(len) => (self.pos + len, true),
+                        None => {
+                            self.error_span(
+                                "multiline-string-opener",
+                                Span::new(start, self.pos),
+                                "a triple-quoted string starts its content on the next line — put a newline after `\"\"\"`",
+                            );
+                            (self.pos, false)
+                        }
+                    }
+                } else {
+                    (self.pos, true)
+                };
+                self.stack.push(Frame::Str {
+                    from_escape: false,
+                    multiline,
+                    opener_valid,
+                    content_start,
+                    line_starts: multiline.then_some(content_start).into_iter().collect(),
+                });
             }
             'a'..='z' | 'A'..='Z' | '_' => self.ident(start),
             '0'..='9' => self.number(start),
@@ -278,6 +318,15 @@ impl<'s> Lexer<'s> {
                 }
                 _ => self.emit(TokenKind::Minus, start),
             },
+            '*' if self.peek() == Some('/') => {
+                self.bump();
+                self.error_span(
+                    "no-block-comments",
+                    Span::new(start, self.pos),
+                    "Wizzy has no block comments — remove this `*/`; comments use `//`",
+                );
+                self.emit(TokenKind::Error, start);
+            }
             '*' => self.maybe_eq(start, TokenKind::Star, TokenKind::StarEq),
             '/' => self.maybe_eq(start, TokenKind::Slash, TokenKind::SlashEq),
             '%' => self.maybe_eq(start, TokenKind::Percent, TokenKind::PercentEq),
@@ -293,6 +342,15 @@ impl<'s> Lexer<'s> {
                 _ => self.emit(TokenKind::Eq, start),
             },
             '!' => self.maybe_eq(start, TokenKind::Bang, TokenKind::BangEq),
+            '<' if self.peek() == Some('<') => {
+                self.bump();
+                self.error_span(
+                    "no-bitwise-operators",
+                    Span::new(start, self.pos),
+                    "bit shifts are functions — write `value.shl(count)`, not `value << count`",
+                );
+                self.emit(TokenKind::Error, start);
+            }
             '<' => self.maybe_eq(start, TokenKind::Lt, TokenKind::LtEq),
             '>' => self.maybe_eq(start, TokenKind::Gt, TokenKind::GtEq),
             '&' => {
@@ -327,14 +385,7 @@ impl<'s> Lexer<'s> {
                     self.bump();
                     self.emit(TokenKind::QuestionDot, start);
                 }
-                _ => {
-                    self.error_span(
-                        "bare-question",
-                        Span::new(start, self.pos),
-                        "`?` only appears in `??` and `?.` — error propagation is the `try` prefix",
-                    );
-                    self.emit(TokenKind::Error, start);
-                }
+                _ => self.emit(TokenKind::Question, start),
             },
             '.' => {
                 if self.peek() == Some('.') {
@@ -376,7 +427,42 @@ impl<'s> Lexer<'s> {
                 self.escaped_quote(start);
                 self.bump();
                 self.emit(TokenKind::StringOpen, start);
-                self.stack.push(Frame::Str { from_escape: true });
+                self.stack.push(Frame::Str {
+                    from_escape: true,
+                    multiline: false,
+                    opener_valid: true,
+                    content_start: self.pos,
+                    line_starts: Vec::new(),
+                });
+            }
+            '@' | '#' | '$' | '\'' | '`' | '~' | '^' | '\\' => {
+                let message = match c {
+                    '@' => {
+                        "Wizzy has no attributes — diagnostics are answered in code, not suppressed with `@`"
+                    }
+                    '#' => "comments start with `//`; `#` has no syntax in Wizzy",
+                    '$' => "string interpolation is `{expression}`, without `$`",
+                    '\'' => "Wizzy has no Char literals — use a one-character String like `\"x\"`",
+                    '`' => {
+                        "Wizzy has no raw strings or escaped identifiers — use quoted strings and canonical names"
+                    }
+                    '~' => "bitwise operations are functions — write `value.bit_not()`",
+                    '^' => "bitwise operations are functions — write `value.bit_xor(other)`",
+                    '\\' => {
+                        "a backslash never continues a line; it is an escape only inside a String"
+                    }
+                    _ => unreachable!(),
+                };
+                self.error_span(
+                    if matches!(c, '~' | '^') {
+                        "no-bitwise-operators"
+                    } else {
+                        "closed-punctuation"
+                    },
+                    Span::new(start, self.pos),
+                    message,
+                );
+                self.emit(TokenKind::Error, start);
             }
             _ => {
                 self.error_span(
@@ -539,16 +625,63 @@ impl<'s> Lexer<'s> {
     }
 
     fn string_piece(&mut self) {
+        let (multiline, from_escape) = match self.stack.last() {
+            Some(Frame::Str {
+                multiline,
+                from_escape,
+                ..
+            }) => (*multiline, *from_escape),
+            _ => unreachable!("string_piece called outside a string"),
+        };
         let start = self.pos;
         loop {
             match self.peek() {
-                None | Some('\n' | '\r') => {
+                None => {
                     self.flush_text(start);
                     self.error_here("unterminated-string", "string literal is never closed");
                     self.stack.pop();
                     return;
                 }
-                Some('"') => {
+                Some('\r' | '\n') if !multiline => {
+                    self.flush_text(start);
+                    self.error_here("unterminated-string", "string literal is never closed");
+                    self.stack.pop();
+                    return;
+                }
+                Some('\r') => {
+                    self.bump();
+                    if self.peek() == Some('\n') {
+                        self.bump();
+                    }
+                    self.record_string_line_start();
+                }
+                Some('\n') => {
+                    self.bump();
+                    self.record_string_line_start();
+                }
+                Some('"') if multiline && self.rest().starts_with("\"\"\"") => {
+                    self.flush_text(start);
+                    let quote = self.pos;
+                    self.bump();
+                    self.bump();
+                    self.bump();
+                    self.emit(TokenKind::StringClose, quote);
+                    let frame = self.stack.pop().expect("multiline string frame");
+                    let Frame::Str {
+                        opener_valid,
+                        content_start,
+                        line_starts,
+                        ..
+                    } = frame
+                    else {
+                        unreachable!("multiline close belongs to a string")
+                    };
+                    if opener_valid {
+                        self.validate_multiline_string(content_start, &line_starts, quote);
+                    }
+                    return;
+                }
+                Some('"') if !multiline => {
                     self.flush_text(start);
                     let quote = self.pos;
                     self.bump();
@@ -584,10 +717,7 @@ impl<'s> Lexer<'s> {
                 // A string whose opening quote was escaped closes on an
                 // escaped quote too: the author escaped both, and reading the
                 // second as text leaves the rest of the file inside a string.
-                Some('\\')
-                    if self.peek2() == Some('"')
-                        && matches!(self.stack.last(), Some(Frame::Str { from_escape: true })) =>
-                {
+                Some('\\') if self.peek2() == Some('"') && from_escape => {
                     self.flush_text(start);
                     let quote = self.pos;
                     self.escaped_quote(quote);
@@ -603,6 +733,71 @@ impl<'s> Lexer<'s> {
                 }
             }
         }
+    }
+
+    fn record_string_line_start(&mut self) {
+        let at = self.pos;
+        let Some(Frame::Str {
+            multiline: true,
+            line_starts,
+            ..
+        }) = self.stack.last_mut()
+        else {
+            return;
+        };
+        line_starts.push(at);
+    }
+
+    fn validate_multiline_string(&mut self, content_start: u32, line_starts: &[u32], close: u32) {
+        let close_line = self.line_start(close);
+        let indent = &self.source[close_line as usize..close as usize];
+        if !indent.chars().all(|c| matches!(c, ' ' | '\t')) {
+            self.error_span(
+                "multiline-string-closer",
+                Span::new(close, close + 3),
+                "the closing `\"\"\"` starts its line — put only indentation before it",
+            );
+            return;
+        }
+
+        let mut starts = Vec::with_capacity(line_starts.len() + 1);
+        starts.push(content_start);
+        starts.extend_from_slice(line_starts);
+        starts.sort_unstable();
+        starts.dedup();
+        for start in starts {
+            if start >= close_line {
+                continue;
+            }
+            let end = self.line_end(start).min(close_line);
+            let line = &self.source[start as usize..end as usize];
+            if line.chars().all(|c| matches!(c, ' ' | '\t')) || line.starts_with(indent) {
+                continue;
+            }
+            let leading = line
+                .char_indices()
+                .take_while(|(_, c)| matches!(c, ' ' | '\t'))
+                .map(|(offset, c)| offset + c.len_utf8())
+                .last()
+                .unwrap_or(0) as u32;
+            self.error_span(
+                "multiline-string-indent",
+                Span::new(start, start + leading.max(1)),
+                "every nonblank line in a triple-quoted string must begin with the closing delimiter's indentation",
+            );
+        }
+    }
+
+    fn line_start(&self, at: u32) -> u32 {
+        self.source[..at as usize]
+            .rfind(['\n', '\r'])
+            .map_or(0, |index| index as u32 + 1)
+    }
+
+    fn line_end(&self, at: u32) -> u32 {
+        self.source[at as usize..]
+            .find(['\n', '\r'])
+            .map_or(self.source.len() as u32, |offset| at + offset as u32)
     }
 
     fn flush_text(&mut self, start: u32) {
@@ -769,8 +964,16 @@ mod tests {
     #[test]
     fn operators() {
         assert_eq!(
-            kinds("a ?? b?.c"),
-            vec![Ident, QuestionQuestion, Ident, QuestionDot, Ident]
+            kinds("a ?? b?.c T?"),
+            vec![
+                Ident,
+                QuestionQuestion,
+                Ident,
+                QuestionDot,
+                Ident,
+                Ident,
+                Question,
+            ]
         );
         assert_eq!(kinds("x += 1"), vec![Ident, PlusEq, Int]);
         assert_eq!(
@@ -878,7 +1081,7 @@ mod tests {
         assert_eq!(codes("x++"), vec!["no-increment"]);
         assert_eq!(codes("x--"), vec!["no-decrement"]);
         assert_eq!(codes("let x = 1;"), vec!["no-semicolons"]);
-        assert_eq!(codes("a ? b"), vec!["bare-question"]);
+        assert!(codes("a ? b").is_empty());
         // `::` is held shut rather than merely unused, so it says so and
         // carries the `.` that was meant.
         assert_eq!(codes("import std::io"), vec!["no-path-colons"]);
@@ -886,6 +1089,14 @@ mod tests {
         let fixit = held.diagnostics[0].fixits.first().expect("a fix-it");
         assert_eq!(fixit.edits[0].replacement, ".");
         assert_eq!(fixit.applicability, Applicability::MachineApplicable);
+
+        for source in ["@", "#", "$", "'", "`", "\\"] {
+            assert_eq!(codes(source), vec!["closed-punctuation"], "{source:?}");
+        }
+        for source in ["~", "^", "1 << 2"] {
+            assert_eq!(codes(source), vec!["no-bitwise-operators"], "{source:?}");
+        }
+        assert_eq!(codes("*/"), vec!["no-block-comments"]);
     }
 
     #[test]

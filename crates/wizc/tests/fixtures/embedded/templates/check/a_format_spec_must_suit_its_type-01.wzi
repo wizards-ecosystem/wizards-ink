@@ -1,0 +1,3 @@
+fn f(n: Int, f: Float, s: String, b: Bool) -> String {{
+    "{spec}"
+}}

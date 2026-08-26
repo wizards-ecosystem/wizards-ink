@@ -1,0 +1,3 @@
+struct Node {
+    kids: Map<String, Node>
+}

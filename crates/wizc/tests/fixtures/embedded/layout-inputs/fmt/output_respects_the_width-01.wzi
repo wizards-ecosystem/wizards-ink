@@ -1,0 +1,3 @@
+fn f() {
+    let value = compute(alpha_argument, beta_argument, gamma_argument, delta_argument, epsilon_argument)
+}

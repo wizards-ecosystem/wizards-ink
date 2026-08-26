@@ -1,0 +1,8 @@
+fn f() {
+    for count < limit {
+        count += 1
+    }
+    for {
+        break
+    }
+}

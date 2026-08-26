@@ -1,0 +1,13 @@
+struct P {
+    x: Int
+    y: Int
+}
+
+fn take(n: inout Int, p: P) {
+    n += p.y
+}
+
+fn f() {
+    var p = P(x: 1, y: 2)
+    take(&p.x, p)
+}

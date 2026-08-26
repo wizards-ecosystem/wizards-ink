@@ -1,0 +1,12 @@
+fn identity(value: Int?) -> Int? {
+    value
+}
+
+fn nested(value: Option<Int?>) -> Option<Int?> {
+    value
+}
+
+fn main() {
+    assert identity(Some(4)) == Some(4)
+    assert nested(Some(None)) == Some(None)
+}

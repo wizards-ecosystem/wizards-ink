@@ -1,0 +1,8 @@
+fn f(xs: List<Int>) -> List<Int> {
+    xs.map(
+        fn(n) {
+            print("{n}")
+            n
+        },
+    )
+}

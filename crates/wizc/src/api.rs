@@ -14,7 +14,7 @@ use line_index::{LineIndex, TextSize};
 use serde::Serialize;
 
 use crate::ast::{self, ExprId};
-use crate::check::types::{FnId, Ty, display};
+use crate::check::types::{FnId, StructId, Ty, display};
 use crate::check::world::ValueDef;
 use crate::check::{CallTarget, Checked, NameRes};
 use crate::diagnostics::Diagnostic;
@@ -135,7 +135,7 @@ fn referenced_types(ty: &Ty) -> Vec<crate::check::types::StructId> {
                     walk(arg, out);
                 }
             }
-            Ty::List(t) | Ty::Task(t) | Ty::Chan(t) => walk(t, out),
+            Ty::List(t) | Ty::Set(t) | Ty::Deque(t) | Ty::Task(t) | Ty::Chan(t) => walk(t, out),
             Ty::Map(k, v) => {
                 walk(k, out);
                 walk(v, out);
@@ -415,6 +415,60 @@ impl Session {
         Some(tables.call_res.get(&call)?.target)
     }
 
+    fn callable_field_at(&self, index: usize, offset: u32) -> Option<(StructId, u32, Ty)> {
+        let module = &self.modules[index].lowered.module;
+        let tables = &self.checked.module_tables[index];
+        let mut best: Option<(ExprId, ExprId, u32)> = None;
+        for (i, expr) in module.exprs.iter().enumerate() {
+            let ast::ExprKind::MethodCall { base, name, .. } = &expr.kind else {
+                continue;
+            };
+            if name.span.start > offset || name.span.end < offset {
+                continue;
+            }
+            let call = ExprId(i as u32);
+            if !tables
+                .call_res
+                .get(&call)
+                .is_some_and(|res| matches!(res.target, CallTarget::Value))
+            {
+                continue;
+            }
+            let width = name.span.end - name.span.start;
+            if best.is_none_or(|(_, _, best_width)| width <= best_width) {
+                best = Some((call, *base, width));
+            }
+        }
+        let (call, base, _) = best?;
+        let receiver = tables.expr_tys.get(&base)?;
+        let (id, args) = match receiver {
+            Ty::Struct(id, args) => (*id, args.as_slice()),
+            Ty::Enum(id, option_args) if *id == self.checked.world.option => {
+                match option_args.first()? {
+                    Ty::Struct(id, args) => (*id, args.as_slice()),
+                    _ => return None,
+                }
+            }
+            _ => return None,
+        };
+        let field = tables.field_res.get(&call).copied()?;
+        let ty = self.checked.world.struct_info(id).fields[field as usize]
+            .1
+            .instantiate(args);
+        Some((id, field, ty))
+    }
+
+    fn field_location(&self, id: StructId, field: u32) -> Option<Location> {
+        let info = self.checked.world.struct_info(id);
+        let index = self.module_index(info.module)?;
+        let module = &self.modules[index].lowered.module;
+        let def = module.items.iter().find_map(|item| match item {
+            ast::Item::Struct(def) if def.name.text == info.name => Some(def),
+            _ => None,
+        })?;
+        Some(self.locate(index, def.fields.get(field as usize)?.name.span))
+    }
+
     /// Every expression covering an offset, narrowest first. A direct call's
     /// callee has no type of its own, so the answer for a position is the
     /// nearest enclosing expression that does — not silence.
@@ -461,6 +515,9 @@ impl Session {
     /// an agent asks before writing the next token.
     pub fn type_at(&self, file: &str, offset: u32) -> Option<String> {
         let index = self.index_of(file)?;
+        if let Some((_, _, ty)) = self.callable_field_at(index, offset) {
+            return Some(self.show(&ty));
+        }
         // A direct call's callee is resolved on the call, not as a name, so
         // ask the call — otherwise the answer widens past it to the call's own
         // result type, which is about a different thing.
@@ -922,6 +979,9 @@ impl Session {
     /// Where the name under a position was written.
     pub fn definition(&self, file: &str, offset: u32) -> Option<Location> {
         let index = self.index_of(file)?;
+        if let Some((id, field, _)) = self.callable_field_at(index, offset) {
+            return self.field_location(id, field);
+        }
         if let Some(target) = self.callee_at(index, offset)
             && let Some(location) = self.target_location(target)
         {
@@ -970,6 +1030,17 @@ impl Session {
 
     pub fn hover(&self, file: &str, offset: u32) -> Option<Hover> {
         let index = self.index_of(file)?;
+        if let Some((id, field, ty)) = self.callable_field_at(index, offset) {
+            let info = self.checked.world.struct_info(id);
+            let name = &info.fields[field as usize].0;
+            return Some(Hover {
+                what: format!("field {}.{name}", info.name),
+                ty: Some(self.show(&ty)),
+                effects: Vec::new(),
+                docs: String::new(),
+                span: self.field_location(id, field),
+            });
+        }
         match self.callee_at(index, offset) {
             Some(CallTarget::Fn(id)) => {
                 let info = self.checked.world.fn_info(id);
@@ -1663,9 +1734,11 @@ fn sarif_results(found: &[FileDiagnostic], sources: &[(String, String)]) -> Vec<
 fn matches(candidate: &Ty, expected: &Ty) -> bool {
     match (candidate, expected) {
         (Ty::Param(_), _) | (_, Ty::Param(_)) | (Ty::Error, _) | (_, Ty::Error) => true,
-        (Ty::List(a), Ty::List(b)) | (Ty::Task(a), Ty::Task(b)) | (Ty::Chan(a), Ty::Chan(b)) => {
-            matches(a, b)
-        }
+        (Ty::List(a), Ty::List(b))
+        | (Ty::Set(a), Ty::Set(b))
+        | (Ty::Deque(a), Ty::Deque(b))
+        | (Ty::Task(a), Ty::Task(b))
+        | (Ty::Chan(a), Ty::Chan(b)) => matches(a, b),
         (Ty::Map(ak, av), Ty::Map(bk, bv)) => matches(ak, bk) && matches(av, bv),
         (Ty::Tuple(a), Ty::Tuple(b)) => {
             a.len() == b.len() && a.iter().zip(b).all(|(a, b)| matches(a, b))

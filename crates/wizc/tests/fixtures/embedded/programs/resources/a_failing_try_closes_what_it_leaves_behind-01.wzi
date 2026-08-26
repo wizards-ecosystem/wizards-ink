@@ -1,0 +1,13 @@
+fn go(second: String) -> Result<String, String> uses io {
+    var a = try open("a")
+    var b = try open(second)
+    let both = "{label(&a)}{label(&b)}"
+    close(b)
+    close(a)
+    Ok(both)
+}
+
+fn main() uses io {
+    print("{go("b")}")
+    print("{go("")}")
+}

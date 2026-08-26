@@ -165,6 +165,35 @@ fn the_whole_corpus_agrees() {
 }
 
 #[test]
+fn typed_empty_collection_constructors_agree() {
+    let source = include_str!(
+        "fixtures/embedded/programs/vm/typed_empty_collection_constructors_agree-01.wzi"
+    );
+    assert_eq!(agree("typed empty collection constructors", source), "");
+}
+
+#[test]
+fn set_and_deque_agree() {
+    let source = include_str!("fixtures/embedded/programs/vm/set_and_deque_agree-01.wzi");
+    assert_eq!(agree("Set and Deque", source), "");
+}
+
+#[test]
+fn triple_quoted_strings_agree() {
+    let source = include_str!("fixtures/embedded/programs/vm/triple_quoted_strings_agree-01.wzi");
+    for (name, source) in [
+        ("LF", source.to_string()),
+        ("CRLF", source.replace('\n', "\r\n")),
+        ("CR", source.replace('\n', "\r")),
+    ] {
+        assert_eq!(
+            agree(&format!("triple-quoted strings with {name}"), &source),
+            ""
+        );
+    }
+}
+
+#[test]
 fn every_test_block_agrees() {
     for version in ["v0.1", "v0.2"] {
         for path in corpus(version) {
@@ -208,10 +237,18 @@ fn every_test_block_agrees() {
 // ---- semantics probes, run through both backends ----
 
 #[test]
+fn callable_fields_and_optional_short_circuit_agree() {
+    let source = include_str!(
+        "fixtures/embedded/programs/vm/callable_fields_and_optional_short_circuit_agree-01.wzi"
+    );
+    assert_eq!(agree("callable fields", source), "4 Some(5) None\n");
+}
+
+#[test]
 fn value_semantics_agree() {
     let out = agree(
         "deep value semantics",
-        "struct Inner {\n    items: List<Int>\n}\nstruct Outer {\n    inner: Inner\n}\nfn main() uses io {\n    var a = Outer(inner: Inner(items: [1, 2]))\n    let b = a\n    a.inner.items[0] = 99\n    print(\"{a.inner.items}\")\n    print(\"{b.inner.items}\")\n}\n",
+        include_str!("fixtures/embedded/programs/vm/value_semantics_agree-01.wzi"),
     );
     assert_eq!(out, "[99, 2]\n[1, 2]\n");
 }
@@ -220,7 +257,7 @@ fn value_semantics_agree() {
 fn inout_paths_agree() {
     let out = agree(
         "inout paths",
-        "struct P {\n    x: Int\n    y: Int\n}\nfn bump(n: inout Int) {\n    n += 1\n}\nfn rev(seg: inout List<Int>) {\n    var out: List<Int> = []\n    var i = seg.len()\n    for i > 0 {\n        i -= 1\n        out.push(seg[i])\n    }\n    seg = out\n}\nfn main() uses io {\n    var p = P(x: 1, y: 10)\n    bump(&p.x)\n    var xs = [1, 2, 3, 4, 5]\n    bump(&xs[2])\n    var m = [\"a\": 5]\n    bump(&m[\"a\"])\n    rev(&xs[1..4])\n    print(\"{p.x} {xs} {m[\"a\"] ?? 0}\")\n}\n",
+        include_str!("fixtures/embedded/programs/vm/inout_paths_agree-01.wzi"),
     );
     assert_eq!(out, "2 [1, 4, 4, 2, 5] 6\n");
 }
@@ -229,7 +266,7 @@ fn inout_paths_agree() {
 fn slices_agree() {
     let out = agree(
         "slices",
-        "fn main() uses io {\n    var xs = [1, 2, 3, 4, 5]\n    let mid = xs[1..4]\n    xs[0..2] = [9]\n    print(\"{mid} {xs}\")\n    let s = \"wizards\"\n    print(s[0..3])\n}\n",
+        include_str!("fixtures/embedded/programs/vm/slices_agree-01.wzi"),
     );
     assert_eq!(out, "[2, 3, 4] [9, 3, 4, 5]\nwiz\n");
 }
@@ -239,21 +276,21 @@ fn closures_agree() {
     assert_eq!(
         agree(
             "non-escaping closures share",
-            "fn main() uses io {\n    var total = 0\n    let doubled = [1, 2, 3].map(fn(n) {\n        total += n\n        n * 2\n    })\n    print(\"{doubled} {total}\")\n}\n",
+            include_str!("fixtures/embedded/programs/vm/closures_agree-01.wzi"),
         ),
         "[2, 4, 6] 6\n"
     );
     assert_eq!(
         agree(
             "escaping closures snapshot",
-            "fn main() uses io {\n    var count = 10\n    let report = fn() -> Int { count }\n    count = 99\n    print(\"{report()}\")\n}\n",
+            include_str!("fixtures/embedded/programs/vm/closures_agree-02.wzi"),
         ),
         "10\n"
     );
     assert_eq!(
         agree(
             "nested closures",
-            "fn main() uses io {\n    var total = 0\n    let outer = [1, 2].map(fn(a) {\n        [10, 20].map(fn(b) {\n            total += a * b\n            a + b\n        })\n    })\n    print(\"{outer} {total}\")\n}\n",
+            include_str!("fixtures/embedded/programs/vm/closures_agree-03.wzi"),
         ),
         "[[11, 21], [12, 22]] 90\n"
     );
@@ -263,7 +300,7 @@ fn closures_agree() {
 fn optional_chains_agree() {
     let out = agree(
         "optional chains short-circuit",
-        "fn describe(s: String, extra: String) -> String {\n    \"{s}{extra}\"\n}\nfn noisy() -> String uses io {\n    print(\"evaluated\")\n    \"!\"\n}\nfn main() uses io {\n    let absent: Option<String> = None\n    let r = absent?.describe(noisy())\n    print(\"{r.is_none()}\")\n}\n",
+        include_str!("fixtures/embedded/programs/vm/optional_chains_agree-01.wzi"),
     );
     assert_eq!(out, "true\n");
 }
@@ -272,7 +309,7 @@ fn optional_chains_agree() {
 fn optional_field_chains_agree() {
     let out = agree(
         "optional field chains",
-        "struct User {\n    name: String\n    nickname: Option<String>\n}\nfn main() uses io {\n    let a = Some(User(name: \"Ada\", nickname: Some(\"A\")))\n    let b: Option<User> = None\n    print(\"{a?.nickname ?? \"none\"}\")\n    print(\"{b?.name ?? \"none\"}\")\n    print(\"{a?.name?.len() ?? 0}\")\n}\n",
+        include_str!("fixtures/embedded/programs/vm/optional_field_chains_agree-01.wzi"),
     );
     assert_eq!(out, "A\nnone\n3\n");
 }
@@ -281,7 +318,7 @@ fn optional_field_chains_agree() {
 fn tuple_assignment_agrees() {
     let out = agree(
         "tuple assignment",
-        "fn main() uses io {\n    var a = 1\n    var b = 2\n    (a, b) = (b, a)\n    print(\"{a} {b}\")\n}\n",
+        include_str!("fixtures/embedded/programs/vm/tuple_assignment_agrees-01.wzi"),
     );
     assert_eq!(out, "2 1\n");
 }
@@ -291,27 +328,27 @@ fn traps_agree_including_their_stacks() {
     for (label, source) in [
         (
             "overflow",
-            "fn main() uses io {\n    var n = 9223372036854775807\n    n += 1\n    print(\"{n}\")\n}\n",
+            include_str!("fixtures/embedded/programs/vm/traps_agree_including_their_stacks-01.wzi"),
         ),
         (
             "division by zero",
-            "fn half(n: Int, d: Int) -> Int {\n    n / d\n}\nfn main() uses io {\n    print(\"{half(1, 0)}\")\n}\n",
+            include_str!("fixtures/embedded/programs/vm/traps_agree_including_their_stacks-02.wzi"),
         ),
         (
             "index out of bounds",
-            "fn at(xs: List<Int>, i: Int) -> Int {\n    xs[i]\n}\nfn main() uses io {\n    print(\"{at([1], 4)}\")\n}\n",
+            include_str!("fixtures/embedded/programs/vm/traps_agree_including_their_stacks-03.wzi"),
         ),
         (
             "unwrap on None",
-            "fn main() uses io {\n    let absent: Option<Int> = None\n    print(\"{absent.unwrap()}\")\n}\n",
+            include_str!("fixtures/embedded/programs/vm/traps_agree_including_their_stacks-04.wzi"),
         ),
         (
             "assert with an interpolated message",
-            "fn percent(part: Int, whole: Int) -> Int {\n    assert whole != 0, \"zero whole (part was {part})\"\n    part * 100 / whole\n}\nfn main() uses io {\n    print(\"{percent(1, 0)}\")\n}\n",
+            include_str!("fixtures/embedded/programs/vm/traps_agree_including_their_stacks-05.wzi"),
         ),
         (
             "explicit panic",
-            "fn main() {\n    panic(\"unreachable\")\n}\n",
+            include_str!("fixtures/embedded/programs/vm/traps_agree_including_their_stacks-06.wzi"),
         ),
     ] {
         let (walked, compiled) = both(
@@ -328,11 +365,11 @@ fn traps_agree_including_their_stacks() {
 fn generics_and_traits_agree() {
     let out = agree(
         "generics, sorting, hashable keys",
-        "struct Cell {\n    row: Int\n    col: Int\n}\n\nfn tally<K: Hash>(keys: List<K>) -> Map<K, Int> {\n    var out: Map<K, Int> = [:]\n    for k in keys {\n        out[k] = (out[k] ?? 0) + 1\n    }\n    out\n}\n\nfn main() uses io {\n    var cells = [Cell(row: 2, col: 1), Cell(row: 1, col: 9)]\n    cells.sort()\n    print(\"{cells}\")\n    let counts = tally([(1, 2), (1, 2), (3, 4)])\n    print(\"{counts[(1, 2)] ?? 0}\")\n    var readings = [1.5, 0.0 / 0.0, -2.0]\n    readings.sort()\n    print(\"{readings}\")\n}\n",
+        include_str!("fixtures/embedded/programs/vm/generics_and_traits_agree-01.wzi"),
     );
     assert_eq!(
         out,
-        "[Cell(row: 1, col: 9), Cell(row: 2, col: 1)]\n2\n[-2.0, 1.5, NaN]\n"
+        "[Cell(row: 1, col: 9), Cell(row: 2, col: 1)]\n2\n[-2.0, -0.0, 1.5]\n"
     );
 }
 
@@ -340,7 +377,7 @@ fn generics_and_traits_agree() {
 fn defaults_labels_and_writebacks_agree() {
     let out = agree(
         "defaults, labels, inout writeback",
-        "fn clamp(x: Int, low: Int = 0, high: Int = 100) -> Int {\n    if x < low { low } else if x > high { high } else { x }\n}\nfn grow(xs: inout List<Int>, by: Int = 1) {\n    xs.push(by)\n}\nfn main() uses io {\n    print(\"{clamp(-5)} {clamp(50, high: 10)} {clamp(5, 0, 10)}\")\n    var xs = [1]\n    grow(&xs)\n    grow(&xs, 7)\n    xs.grow(9)\n    print(\"{xs}\")\n}\n",
+        include_str!("fixtures/embedded/programs/vm/defaults_labels_and_writebacks_agree-01.wzi"),
     );
     assert_eq!(out, "0 10 5\n[1, 1, 7, 9]\n");
 }
@@ -349,16 +386,16 @@ fn defaults_labels_and_writebacks_agree() {
 fn control_flow_agrees() {
     let out = agree(
         "every loop form, break, continue",
-        "fn main() uses io {\n    var seen: List<Int> = []\n    for i in 0..5 {\n        if i == 1 {\n            continue\n        }\n        if i == 4 {\n            break\n        }\n        seen.push(i)\n    }\n    var n = 0\n    for n < 3 {\n        n += 1\n        if n == 2 {\n            continue\n        }\n        seen.push(n * 10)\n    }\n    var k = 0\n    for {\n        k += 1\n        if k > 2 {\n            break\n        }\n        seen.push(k * 100)\n    }\n    for (key, value) in [\"a\": 1, \"b\": 2] {\n        seen.push(value)\n        print(key)\n    }\n    print(\"{seen}\")\n}\n",
+        include_str!("fixtures/embedded/programs/vm/control_flow_agrees-01.wzi"),
     );
-    assert_eq!(out, "a\nb\n[0, 2, 3, 10, 30, 100, 200, 1, 2]\n");
+    assert_eq!(out, "a\nb\n[0, 2, 3, 4, 5, 6, 10, 30, 100, 200, 1, 2]\n");
 }
 
 #[test]
 fn patterns_agree() {
     let out = agree(
         "every pattern form",
-        "struct User {\n    id: Int\n    name: String\n}\nenum Shape {\n    Circle(Float)\n    Rect(Float, Float)\n    Empty\n}\nfn describe(s: Shape) -> String {\n    match s {\n        Circle(r) => \"circle {r}\"\n        Shape.Rect(w, h) => \"{w}x{h}\"\n        Empty => \"nothing\"\n    }\n}\nfn band(n: Int) -> String {\n    match n {\n        0..=4 => \"low\"\n        5 | 6 | 7 => \"mid\"\n        x if x > 100 => \"huge\"\n        _ => \"high\"\n    }\n}\nfn main() uses io {\n    print(describe(Shape.Circle(2.0)))\n    print(describe(Shape.Rect(1.0, 2.0)))\n    print(describe(Shape.Empty))\n    print(\"{band(2)} {band(6)} {band(50)} {band(500)}\")\n    let u = User(id: 7, name: \"Ada\")\n    match u {\n        User(id, ..) => print(\"{id}\")\n    }\n    match (1, \"x\") {\n        (n, s) => print(\"{n}{s}\")\n    }\n}\n",
+        include_str!("fixtures/embedded/programs/vm/patterns_agree-01.wzi"),
     );
     assert_eq!(
         out,
@@ -370,7 +407,7 @@ fn patterns_agree() {
 fn try_propagation_agrees() {
     let out = agree(
         "try",
-        "enum E {\n    Bad(String)\n}\nfn parse(text: String) -> Result<Int, E> {\n    match text.parse_int() {\n        Ok(n) => Ok(n)\n        Err(_) => Err(E.Bad(text))\n    }\n}\nfn total(a: String, b: String) -> Result<Int, E> {\n    let x = try parse(a)\n    let y = try parse(b)\n    Ok(x + y)\n}\nfn main() uses io {\n    print(\"{total(\"1\", \"2\")}\")\n    print(\"{total(\"1\", \"z\")}\")\n}\n",
+        include_str!("fixtures/embedded/programs/vm/try_propagation_agrees-01.wzi"),
     );
     assert_eq!(out, "Ok(3)\nErr(Bad(\"z\"))\n");
 }
@@ -379,7 +416,7 @@ fn try_propagation_agrees() {
 fn string_formatting_agrees() {
     let out = agree(
         "format specs",
-        "fn main() uses io {\n    let name = \"Wizzy\"\n    let price = 19.994\n    let qty = 3\n    print(\"{name:<10}|{qty:5}|{qty:03}|{price:.2}|{price:,}|{qty:x}|{price:.1%}\")\n    print(\"set: {{1, 2}}\")\n}\n",
+        include_str!("fixtures/embedded/programs/vm/string_formatting_agrees-01.wzi"),
     );
     assert!(out.contains("Wizzy     |"), "{out}");
 }
@@ -388,7 +425,7 @@ fn string_formatting_agrees() {
 fn recursion_agrees() {
     let out = agree(
         "recursion and mutual recursion",
-        "fn even(n: Int) -> Bool {\n    if n == 0 { true } else { odd(n - 1) }\n}\nfn odd(n: Int) -> Bool {\n    if n == 0 { false } else { even(n - 1) }\n}\nfn fib(n: Int) -> Int {\n    if n < 2 { n } else { fib(n - 1) + fib(n - 2) }\n}\nfn main() uses io {\n    print(\"{even(10)} {odd(7)} {fib(20)}\")\n}\n",
+        include_str!("fixtures/embedded/programs/vm/recursion_agrees-01.wzi"),
     );
     assert_eq!(out, "true true 6765\n");
 }
@@ -397,15 +434,15 @@ fn recursion_agrees() {
 fn constants_agree() {
     let out = agree(
         "constants in dependency order",
-        "struct P {\n    x: Int\n}\nlet BASE = 10\nlet DOUBLE = BASE * 2\nlet ORIGIN = P(x: DOUBLE)\nlet GREETING = \"base {BASE}, doubled {DOUBLE}\"\nfn main() uses io {\n    print(GREETING)\n    print(\"{ORIGIN.x}\")\n}\n",
+        include_str!("fixtures/embedded/programs/vm/constants_agree-01.wzi"),
     );
     assert_eq!(out, "base 10, doubled 20\n20\n");
 }
 
 #[test]
 fn modules_agree() {
-    let geometry = "pub struct Point {\n    x: Int\n    y: Int\n}\n\npub fn area(w: Int, h: Int) -> Int {\n    w * h\n}\n";
-    let main = "import geometry\n\nfn main() uses io {\n    let p = geometry.Point(x: 3, y: 4)\n    print(\"{geometry.area(p.x, p.y)}\")\n}\n";
+    let geometry = include_str!("fixtures/embedded/programs/vm/modules_agree-01.wzi");
+    let main = include_str!("fixtures/embedded/programs/vm/modules_agree-02.wzi");
     let (walked, compiled) = both(
         vec![
             ("main".to_string(), main.to_string()),
@@ -421,7 +458,7 @@ fn modules_agree() {
 fn function_values_agree() {
     let out = agree(
         "first-class functions",
-        "fn double(n: Int) -> Int {\n    n * 2\n}\nfn apply(f: fn(Int) -> Int, x: Int) -> Int {\n    f(f(x))\n}\nstruct Wrap {\n    value: Int\n}\nfn main() uses io {\n    print(\"{apply(double, 5)}\")\n    let g = double\n    print(\"{g(7)}\")\n    print(\"{[1, 2].map(Wrap)}\")\n    print(\"{[1, 2].map(Some)}\")\n}\n",
+        include_str!("fixtures/embedded/programs/vm/function_values_agree-01.wzi"),
     );
     assert_eq!(
         out,
@@ -436,55 +473,47 @@ fn audited_divergences_stay_fixed() {
     let cases = [
         (
             "a passing assert never builds its message",
-            "fn tick() -> Int uses io {\n    print(\"tick\")\n    0\n}\nfn main() uses io {\n    let d = 0\n    assert true, \"n={tick()} {1 / d}\"\n    print(\"survived\")\n}\n",
+            include_str!("fixtures/embedded/programs/vm/audited_divergences_stay_fixed-01.wzi"),
         ),
         (
             "index expressions in a place run in source order",
-            "fn n(v: Int, tag: String) -> Int uses io {\n    print(tag)\n    v\n}\nfn main() uses io {\n    var g = [[0]]\n    g[n(0, \"outer\")][n(0, \"inner\")] = 1\n    var m = [\"a\": [\"b\": 0]]\n    m[key(\"first\")][key(\"second\")] = 7\n    print(\"{g} {m}\")\n}\nfn key(tag: String) -> String uses io {\n    print(tag)\n    if tag == \"first\" { \"a\" } else { \"b\" }\n}\n",
+            include_str!("fixtures/embedded/programs/vm/audited_divergences_stay_fixed-02.wzi"),
         ),
         (
             "the least Int modulo -1 is 0, which is an Int",
-            "fn main() uses io {
-    let lo = -9223372036854775807 - 1
-    print(\"{lo % -1}\")
-}
-",
+            include_str!("fixtures/embedded/programs/vm/audited_divergences_stay_fixed-03.wzi"),
         ),
         (
             "the least Int divided by -1 is not an Int, and traps",
-            "fn main() uses io {
-    let lo = -9223372036854775807 - 1
-    print(\"{lo / -1}\")
-}
-",
+            include_str!("fixtures/embedded/programs/vm/audited_divergences_stay_fixed-04.wzi"),
         ),
         (
             "modulo by zero says modulo",
-            "fn main() uses io {\n    let d = 0\n    print(\"{7 % d}\")\n}\n",
+            include_str!("fixtures/embedded/programs/vm/audited_divergences_stay_fixed-05.wzi"),
         ),
         (
             "negation overflow says negation",
-            "fn main() uses io {\n    var n = -9223372036854775807\n    n -= 1\n    print(\"{-n}\")\n}\n",
+            include_str!("fixtures/embedded/programs/vm/audited_divergences_stay_fixed-06.wzi"),
         ),
         (
             "a trap reading an inout place points at the place",
-            "fn bump(n: inout Int) {\n    n += 1\n}\nfn main() uses io {\n    var xs = [1]\n    bump(&xs[5])\n    print(\"{xs}\")\n}\n",
+            include_str!("fixtures/embedded/programs/vm/audited_divergences_stay_fixed-07.wzi"),
         ),
         (
             "a trap reading an inout slice points at the slice",
-            "fn rev(xs: inout List<Int>) {\n    xs.push(0)\n}\nfn main() uses io {\n    var xs = [1]\n    rev(&xs[1..9])\n    print(\"{xs}\")\n}\n",
+            include_str!("fixtures/embedded/programs/vm/audited_divergences_stay_fixed-08.wzi"),
         ),
         (
             "a missing map key as an inout place points at the key",
-            "fn bump(n: inout Int) {\n    n += 1\n}\nfn main() uses io {\n    var m = [\"a\": 1]\n    bump(&m[\"z\"])\n    print(\"{m}\")\n}\n",
+            include_str!("fixtures/embedded/programs/vm/audited_divergences_stay_fixed-09.wzi"),
         ),
         (
             "call depth is one limit with one message",
-            "fn down(n: Int) -> Int {\n    if n == 0 { 0 } else { down(n - 1) + 1 }\n}\nfn main() uses io {\n    print(\"{down(4000)}\")\n}\n",
+            include_str!("fixtures/embedded/programs/vm/audited_divergences_stay_fixed-10.wzi"),
         ),
         (
             "a lazily-taken range costs nothing past the break",
-            "fn main() uses io {\n    var total = 0\n    for _ in 0..1000000000 {\n        total += 1\n        if total == 5 {\n            break\n        }\n    }\n    print(\"{total}\")\n}\n",
+            include_str!("fixtures/embedded/programs/vm/audited_divergences_stay_fixed-11.wzi"),
         ),
     ];
     for (label, source) in cases {
@@ -513,12 +542,7 @@ fn ownership_threading_leaves_no_hole() {
     // the cleanup a failing `try` runs on the way past.
     let out = agree(
         "ownership threading",
-        "import std.io\n\
-         resource Handle {\n    id: Int\n    log: List<Int>\n}\n\
-         fn close(h: Handle) uses io {\n    match h {\n        Handle(id: id, log: log) => print(\"closed {id} with {log.len()}\")\n    }\n}\n\
-         fn note(h: inout Handle, n: Int) -> Result<Int, String> {\n    if n < 0 {\n        return Err(\"negative\")\n    }\n    h.log.push(n)\n    Ok(n)\n}\n\
-         fn work(n: Int) -> Result<Int, String> uses io {\n    var h = Handle(id: 7, log: [])\n    let got = try note(&h, n)\n    print(\"{h.log}\")\n    h.close()\n    Ok(got)\n}\n\
-         fn main() uses io {\n    match work(3) {\n        Ok(v) => print(\"ok {v}\")\n        Err(e) => print(\"err {e}\")\n    }\n    match work(-1) {\n        Ok(v) => print(\"ok {v}\")\n        Err(e) => print(\"err {e}\")\n    }\n}\n",
+        include_str!("fixtures/embedded/programs/vm/ownership_threading_leaves_no_hole-01.wzi"),
     );
     assert_eq!(
         out,
@@ -532,11 +556,9 @@ fn a_place_taken_from_is_still_a_copy_of_what_shares_it() {
     // value semantics is what the uniqueness is *for*.
     let out = agree(
         "threading keeps value semantics",
-        "fn add(xs: inout List<Int>, n: Int) {\n    xs.push(n)\n}\n\
-         fn main() uses io {\n\
-         \x20   var g = [1, 2]\n    let h = g\n    add(&g, 3)\n    print(\"{g} {h}\")\n\
-         \x20   var m: Map<String, List<Int>> = [\"a\": [1]]\n    let seen = m\n    add(&m[\"a\"], 2)\n    print(\"{m} {seen}\")\n\
-         \x20   var rows = [[1], [2]]\n    let before = rows\n    add(&rows[1], 7)\n    print(\"{rows} {before}\")\n}\n",
+        include_str!(
+            "fixtures/embedded/programs/vm/a_place_taken_from_is_still_a_copy_of_what_shares_it-01.wzi"
+        ),
     );
     assert_eq!(
         out,
@@ -555,10 +577,7 @@ fn accumulation_is_linear() {
     // tree-walker is deliberately without one ([docs/design/memory.md]).
     let out = on_vm(
         "accumulation",
-        "fn main() uses io {\n\
-         \x20   var xs: List<Int> = []\n    for i in 0..6000 {\n        xs.push(i)\n    }\n\
-         \x20   for i in 0..6000 {\n        xs[i] = xs.len() - i\n    }\n\
-         \x20   print(\"{xs.len()} {xs[0]}\")\n}\n",
+        include_str!("fixtures/embedded/programs/vm/accumulation_is_linear-01.wzi"),
     );
     assert_eq!(out, "6000 6000\n");
 }
@@ -577,8 +596,9 @@ fn a_place_is_taken_only_when_nothing_else_can_run() {
     assert_eq!(
         agree(
             "a sibling place expression",
-            "fn two(a: inout List<Int>, b: inout List<Int>) {\n    a.push(1)\n    b.push(2)\n}\n\
-             fn main() uses io {\n    var xs = [1, 2, 3]\n    var ys = [[9], [8], [7]]\n    two(&xs, &ys[ys.len() - 3])\n    print(\"{xs} {ys}\")\n}\n",
+            include_str!(
+                "fixtures/embedded/programs/vm/a_place_is_taken_only_when_nothing_else_can_run-01.wzi"
+            ),
         ),
         "[1, 2, 3, 1] [[9, 2], [8], [7]]\n"
     );
@@ -587,17 +607,9 @@ fn a_place_is_taken_only_when_nothing_else_can_run() {
     assert_eq!(
         agree(
             "a try in a sibling argument",
-            "fn maybe(b: Bool) -> Result<Int, String> {\n    if b { Ok(1) } else { Err(\"nope\") }\n}\n\
-             fn add(xs: inout List<Int>, n: Int) {\n    xs.push(n)\n}\n\
-             fn bump(n: inout Int, by: Int) {\n    n += by\n}\n\
-             struct Box {\n    items: List<Int>\n}\n\
-             fn main() uses io {\n\
-             \x20   var m = [\"a\": [1]]\n    var s = Box(items: [7])\n    var n = 5\n    var rows = [[1], [2]]\n\
-             \x20   let r1 = [false].map(fn(b) -> Result<Int, String> {\n        add(&m[\"a\"], try maybe(b))\n        Ok(0)\n    })\n\
-             \x20   let r2 = [false].map(fn(b) -> Result<Int, String> {\n        add(&s.items, try maybe(b))\n        Ok(0)\n    })\n\
-             \x20   let r3 = [false].map(fn(b) -> Result<Int, String> {\n        bump(&n, try maybe(b))\n        Ok(0)\n    })\n\
-             \x20   let r4 = [false].map(fn(b) -> Result<Int, String> {\n        add(&rows[1], try maybe(b))\n        Ok(0)\n    })\n\
-             \x20   print(\"{m} {s} {n} {rows}\")\n    print(\"{r1}{r2}{r3}{r4}\")\n}\n",
+            include_str!(
+                "fixtures/embedded/programs/vm/a_place_is_taken_only_when_nothing_else_can_run-02.wzi"
+            ),
         ),
         "[\"a\": [1]] Box(items: [7]) 5 [[1], [2]]\n\
          [Err(\"nope\")][Err(\"nope\")][Err(\"nope\")][Err(\"nope\")]\n"
@@ -607,12 +619,9 @@ fn a_place_is_taken_only_when_nothing_else_can_run() {
     assert_eq!(
         agree(
             "a resource across a failing sibling",
-            "import std.io\n\
-             resource Handle {\n    id: Int\n    log: List<Int>\n}\n\
-             fn close(h: Handle) uses io {\n    match h {\n        Handle(id: id, log: log) => print(\"closed {id} with {log}\")\n    }\n}\n\
-             fn maybe(b: Bool) -> Result<Int, String> {\n    if b { Ok(1) } else { Err(\"nope\") }\n}\n\
-             fn note(h: inout Handle, n: Int) {\n    h.log.push(n)\n}\n\
-             fn main() uses io {\n    var h = Handle(id: 7, log: [])\n    let r = [false].map(fn(b) -> Result<Int, String> {\n        note(&h, try maybe(b))\n        Ok(0)\n    })\n    print(\"r = {r}\")\n    close(h)\n}\n",
+            include_str!(
+                "fixtures/embedded/programs/vm/a_place_is_taken_only_when_nothing_else_can_run-03.wzi"
+            ),
         ),
         "r = [Err(\"nope\")]\nclosed 7 with []\n"
     );
@@ -626,7 +635,10 @@ fn a_runaway_stack_trace_counts_its_middle() {
     let (walked, compiled) = both(
         vec![(
             "main".to_string(),
-            "fn down(n: Int) -> Int {\n    if n == 0 { 0 } else { 1 + down(n - 1) }\n}\n\nfn main() uses io {\n    print(\"{down(10000)}\")\n}\n".to_string(),
+            include_str!(
+                "fixtures/embedded/programs/vm/a_runaway_stack_trace_counts_its_middle-01.wzi"
+            )
+            .to_string(),
         )],
         vec!["main".to_string()],
     );
@@ -644,37 +656,24 @@ fn a_runaway_stack_trace_counts_its_middle() {
 
 #[test]
 fn one_order_for_the_whole_language() {
-    // `<` needs `Ord`, and `Ord` on `Float` is IEEE totalOrder
-    // ([ADR-0024]) — `NaN` at the end, `-0.0` below `+0.0`. The tree-walker
-    // used Rust's partial order for scalar floats, so it disagreed with the VM
-    // on every `NaN` comparison *and* with its own `sort` and its own `<` on
-    // lists. A differential fuzzer hit it on 46 of 200 seeds with no `NaN`
-    // written anywhere: `x / 0.0` is enough.
+    // Scalar comparison, aggregate comparison and sort all use IEEE totalOrder,
+    // including its distinction between the signed zeros.
     let out = agree(
         "float order",
-        "fn main() uses io {\n\
-         \x20   let nan = 0.0 / 0.0\n\
-         \x20   let neg = 0.0 * -1.0\n\
-         \x20   print(\"{nan <= nan} {nan >= nan} {nan > 1.0} {1.0 < nan}\")\n\
-         \x20   print(\"{neg < 0.0} {[1.0] < [nan]} {[neg] < [0.0]}\")\n\
-         \x20   var xs = [1.0, nan, neg, 0.0, -1.0]\n\
-         \x20   xs.sort()\n\
-         \x20   print(\"{xs}\")\n\
-         }\n",
+        include_str!("fixtures/embedded/programs/vm/one_order_for_the_whole_language-01.wzi"),
     );
-    // Scalar and aggregate agree, and `sort` agrees with both.
     let lines: Vec<&str> = out.lines().collect();
     assert_eq!(
-        lines[0], "true true true true",
-        "NaN sorts above every number: {out}"
+        lines[0], "true true true",
+        "scalar Float order disagrees: {out}"
     );
     assert_eq!(
-        lines[1], "true true true",
+        lines[1], "true true",
         "a list of floats must order the way the floats do: {out}"
     );
     assert_eq!(
-        lines[2], "[-1.0, -0.0, 0.0, 1.0, NaN]",
-        "NaN last, -0 below +0: {out}"
+        lines[2], "[-1.0, -0.0, 0.0, 1.0]",
+        "-0 must sort below +0: {out}"
     );
 }
 
@@ -685,26 +684,9 @@ fn one_order_for_the_whole_language() {
 /// language, so all three traversals are iterative.
 #[test]
 fn a_deeply_nested_value_can_be_compared_and_printed() {
-    let source = "\
-struct N {
-    next: Option<N>
-}
-
-fn build(k: Int) -> N {
-    var cur = N(next: None)
-    for _ in 1..=k {
-        cur = N(next: Some(cur))
-    }
-    cur
-}
-
-fn main() uses io {
-    let n = build(50000)
-    let m = build(50000)
-    print(\"{n == m} {n < m}\")
-    print(\"{\"{n}\".len()}\")
-}
-";
+    let source = include_str!(
+        "fixtures/embedded/programs/vm/a_deeply_nested_value_can_be_compared_and_printed-01.wzi"
+    );
     let (walked, vm) = both(
         vec![("main".to_string(), source.to_string())],
         vec!["main.wzi".to_string()],
@@ -721,44 +703,9 @@ fn main() uses io {
 /// once asserted the trap as if it were.
 #[test]
 fn an_inclusive_range_reaches_its_last_element() {
-    let source = "\
-fn main() uses io {
-    let mx = 9223372036854775807
-    var touching = 0
-    for _ in (mx - 2)..=mx {
-        touching += 1
-    }
-    var single = 0
-    for _ in mx..=mx {
-        single += 1
-    }
-    var sum = 0
-    for i in 0..=3 {
-        sum += i
-    }
-    var empty = 0
-    for _ in 5..=1 {
-        empty += 1
-    }
-    var stopped = 0
-    for i in 0..=mx {
-        if i == 3 {
-            break
-        }
-        stopped += 1
-    }
-    var skipped = 0
-    for i in 0..=5 {
-        if i == 3 {
-            continue
-        }
-        skipped += 1
-    }
-    let xs = [10, 20, 30, 40]
-    print(\"{touching} {single} {sum} {empty} {stopped} {skipped}\")
-    print(\"{xs[1..=2]} {xs[1..2]}\")
-}
-";
+    let source = include_str!(
+        "fixtures/embedded/programs/vm/an_inclusive_range_reaches_its_last_element-01.wzi"
+    );
     let (walked, vm) = both(
         vec![("main".to_string(), source.to_string())],
         vec!["main.wzi".to_string()],
@@ -770,33 +717,21 @@ fn main() uses io {
 
 /// One type, one order.
 ///
-/// ADR-0024 §28 makes `Ord` on `Float` IEEE totalOrder, and `<` and `sort`
-/// implement it. `min` and `max` used Rust's `f64::min`/`max`, which are IEEE
-/// `minimumNumber` — a different order, disagreeing in both directions:
-/// `nan > 1.0` was `true` while `max(nan, 1.0)` was `1`, and `-0.0 < 0.0` was
-/// `true` while `min(-0.0, 0.0)` was `0`.
+/// ADR-0024 makes `Ord` on `Float` IEEE totalOrder, and `<`, `sort`, `min` and
+/// `max` all implement that same order. Rust's `f64::min`/`max` disagree for
+/// signed zero.
 ///
 /// `-0.0` also lost its sign under a precision spec, because `-0.0 < 0.0` is
 /// false and that is what decided whether to write one.
 #[test]
 fn min_and_max_agree_with_less_than() {
-    let source = "\
-fn main() uses io {
-    let nan = 0.0 / 0.0
-    print(\"{nan > 1.0} {max(nan, 1.0)} {min(nan, 1.0)}\")
-    print(\"{-0.0 < 0.0} {min(-0.0, 0.0)} {max(-0.0, 0.0)}\")
-    var xs = [-1.0 / 0.0, -1.0, -0.0, 0.0, 1.0, 1.0 / 0.0, nan]
-    xs.sort()
-    print(\"{xs}\")
-    print(\"{-0.0} {-0.0:.1} {0.0:.1} {-1.5:.1}\")
-}
-";
+    let source =
+        include_str!("fixtures/embedded/programs/vm/min_and_max_agree_with_less_than-01.wzi");
     let out = agree("float order", source);
     assert_eq!(
         out,
-        "true NaN 1.0\n\
-         true -0.0 0.0\n\
-         [-inf, -1.0, -0.0, 0.0, 1.0, inf, NaN]\n\
+        "true -0.0 0.0\n\
+         [-1.0, -0.0, 0.0, 1.0]\n\
          -0.0 -0.0 0.0 -1.5\n"
     );
 }
@@ -809,17 +744,8 @@ fn main() uses io {
 /// value from that sorted form made the sort observable.
 #[test]
 fn a_map_used_as_a_key_keeps_its_order() {
-    let source = "\
-fn main() uses io {
-    var m: Map<Map<String, Int>, Int> = [:]
-    m[[\"b\": 1, \"a\": 2]] = 7
-    print(\"{m}\")
-    var n: Map<Map<String, Int>, Int> = [:]
-    n[[\"a\": 2, \"b\": 1]] = 9
-    print(\"{n}\")
-    print(\"{m[[\"a\": 2, \"b\": 1]] ?? 0} {m[[\"b\": 1, \"a\": 2]] ?? 0}\")
-}
-";
+    let source =
+        include_str!("fixtures/embedded/programs/vm/a_map_used_as_a_key_keeps_its_order-01.wzi");
     // The order each was written in survives, and both spellings still find
     // the same entry.
     assert_eq!(
@@ -837,25 +763,9 @@ fn main() uses io {
 /// the end there is a wrong answer rather than a small one.
 #[test]
 fn an_empty_range_is_empty_and_a_backwards_slice_is_not() {
-    let source = "\
-fn main() uses io {
-    var n = 0
-    for _ in 1..0 {
-        n += 1
-    }
-    for _ in 5..5 {
-        n += 1
-    }
-    for _ in 1..=0 {
-        n += 1
-    }
-    for _ in 5..=5 {
-        n += 1
-    }
-    let xs = [10, 20, 30, 40]
-    print(\"{n} {xs[2..2]} {xs[4..4]}\")
-}
-";
+    let source = include_str!(
+        "fixtures/embedded/programs/vm/an_empty_range_is_empty_and_a_backwards_slice_is_not-01.wzi"
+    );
     let (walked, vm) = both(
         vec![("main".to_string(), source.to_string())],
         vec!["main.wzi".to_string()],
@@ -863,12 +773,9 @@ fn main() uses io {
     assert_eq!(walked.0, "1 [] []\n", "{walked:?}");
     assert_eq!(vm, walked, "the backends disagree");
 
-    let backwards = "\
-fn main() uses io {
-    let xs = [10, 20, 30, 40]
-    print(\"{xs[3..1]}\")
-}
-";
+    let backwards = include_str!(
+        "fixtures/embedded/programs/vm/an_empty_range_is_empty_and_a_backwards_slice_is_not-02.wzi"
+    );
     let (walked, vm) = both(
         vec![("main".to_string(), backwards.to_string())],
         vec!["main.wzi".to_string()],
@@ -907,7 +814,12 @@ fn a_failed_comparison_shows_both_sides() {
         ("assert false", "assertion failed"),
         ("assert 1 == 2, \"one is not two\"", "one is not two"),
     ] {
-        let program = format!("fn main() {{\n    {source}\n}}\n");
+        let program = format!(
+            include_str!(
+                "fixtures/embedded/templates/vm/a_failed_comparison_shows_both_sides-01.wzi"
+            ),
+            source = source
+        );
         let (walked, vm) = both(
             vec![("main".to_string(), program.clone())],
             vec!["main.wzi".to_string()],
@@ -928,17 +840,9 @@ fn a_failed_comparison_shows_both_sides() {
 /// would see it.
 #[test]
 fn showing_both_sides_evaluates_neither_twice() {
-    let source = "\
-fn bump(n: inout Int) -> Int {
-    n += 1
-    n
-}
-fn main() {
-    var left = 0
-    var right = 10
-    assert bump(&left) == bump(&right)
-}
-";
+    let source = include_str!(
+        "fixtures/embedded/programs/vm/showing_both_sides_evaluates_neither_twice-01.wzi"
+    );
     let (walked, vm) = both(
         vec![("main".to_string(), source.to_string())],
         vec!["main.wzi".to_string()],

@@ -1,0 +1,4 @@
+fn f(o: Int?) -> Result<Int, String> {
+    let n = o ?? return Err("none")
+    Ok(n)
+}

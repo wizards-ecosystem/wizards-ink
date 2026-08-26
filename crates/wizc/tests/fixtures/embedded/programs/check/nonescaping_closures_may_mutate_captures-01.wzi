@@ -1,0 +1,10 @@
+fn f(xs: List<Int>) -> Int {
+    var total = 0
+    let _ = xs.map(
+        fn(n) {
+            total += n
+            n
+        },
+    )
+    total
+}

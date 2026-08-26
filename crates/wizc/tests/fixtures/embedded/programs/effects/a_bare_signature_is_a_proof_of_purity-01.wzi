@@ -1,0 +1,3 @@
+fn score(a: Int, b: Int) -> Int {
+    a + b * 10
+}

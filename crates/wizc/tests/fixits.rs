@@ -51,14 +51,14 @@ fn readable(source: &str) -> bool {
 
 /// Programs that draw at least one certain fix, one mistake at a time.
 const BROKEN: &[&str] = &[
-    "fn f() {\n    let x = 1;\n}\n",
-    "fn f() {\n    let x = 1;\n    let y = 2;\n}\n",
-    "fn f(n: Int) {\n    while n < 3 {\n        let _ = n\n    }\n}\n",
-    "fn f(n: Int) {\n    loop {\n        let _ = n\n    }\n}\n",
-    "fn f(n: Int) -> Int {\n    if n > 0 {\n        1\n    }\n    else {\n        0\n    }\n}\n",
-    "fn f(s: String) -> String {\n    \"{g(\\\"a\\\")}{s}\"\n}\nfn g(x: String) -> String {\n    x\n}\n",
-    "fn main() uses io {\n    print(\"a\");\n    print(\"b\");\n}\n",
-    "fn f(n: Int) -> Int {\n    while n > 0 {\n        let _ = n;\n    }\n    n\n}\n",
+    include_str!("fixtures/embedded/syntax-errors/fixits/readable-01.wzi"),
+    include_str!("fixtures/embedded/syntax-errors/fixits/readable-02.wzi"),
+    include_str!("fixtures/embedded/syntax-errors/fixits/readable-03.wzi"),
+    include_str!("fixtures/embedded/syntax-errors/fixits/readable-04.wzi"),
+    include_str!("fixtures/embedded/syntax-errors/fixits/readable-05.wzi"),
+    include_str!("fixtures/embedded/syntax-errors/fixits/readable-06.wzi"),
+    include_str!("fixtures/embedded/syntax-errors/fixits/readable-07.wzi"),
+    include_str!("fixtures/embedded/syntax-errors/fixits/readable-08.wzi"),
 ];
 
 #[test]

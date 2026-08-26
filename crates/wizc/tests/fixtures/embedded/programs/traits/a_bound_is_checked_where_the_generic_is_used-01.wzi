@@ -1,0 +1,9 @@
+fn largest<T: Ord>(xs: List<T>, fallback: T) -> T {
+    var best = fallback
+    for x in xs {
+        if x > best {
+            best = x
+        }
+    }
+    best
+}

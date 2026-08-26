@@ -1,0 +1,3 @@
+fn f(n: Int, m: Int = n) -> Int {
+    m
+}

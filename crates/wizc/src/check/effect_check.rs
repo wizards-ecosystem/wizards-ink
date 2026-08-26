@@ -730,6 +730,7 @@ impl<'a> Walker<'a> {
                 }
             }
             ExprKind::Missing
+            | ExprKind::EmptyCollection { .. }
             | ExprKind::Int(_)
             | ExprKind::Float(_)
             | ExprKind::Bool(_)

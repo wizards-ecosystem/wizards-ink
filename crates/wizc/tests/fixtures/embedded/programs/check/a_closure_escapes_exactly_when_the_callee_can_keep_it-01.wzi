@@ -1,0 +1,15 @@
+fn each(xs: List<Int>, f: fn(Int)) {
+    for x in xs {
+        f(x)
+    }
+}
+
+fn g() {
+    var total = 0
+    each(
+        [1, 2],
+        fn(s) {
+            total += s
+        },
+    )
+}

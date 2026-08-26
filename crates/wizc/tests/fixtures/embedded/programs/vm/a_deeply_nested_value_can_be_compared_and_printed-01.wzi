@@ -1,0 +1,18 @@
+struct N {
+    next: N?
+}
+
+fn build(k: Int) -> N {
+    var cur = N(next: None)
+    for _ in 1..=k {
+        cur = N(next: Some(cur))
+    }
+    cur
+}
+
+fn main() uses io {
+    let n = build(50000)
+    let m = build(50000)
+    print("{n == m} {n < m}")
+    print("{"{n}".len()}")
+}

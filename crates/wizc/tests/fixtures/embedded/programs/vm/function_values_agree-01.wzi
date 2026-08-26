@@ -1,0 +1,19 @@
+fn double(n: Int) -> Int {
+    n * 2
+}
+
+fn apply(f: fn(Int) -> Int, x: Int) -> Int {
+    f(f(x))
+}
+
+struct Wrap {
+    value: Int
+}
+
+fn main() uses io {
+    print("{apply(double, 5)}")
+    let g = double
+    print("{g(7)}")
+    print("{[1, 2].map(Wrap)}")
+    print("{[1, 2].map(Some)}")
+}

@@ -8,8 +8,8 @@
 
 use wizc::{RootDatabase, Setter, SourceFile, lex, parse};
 
-const V1: &str = "fn main() uses io {\n    print(\"one\")\n}\n";
-const V2: &str = "fn main() uses io {\n    print(\"two\")\n    let x = 1 +\n}\n";
+const V1: &str = include_str!("fixtures/embedded/programs/incremental/module-01.wzi");
+const V2: &str = include_str!("fixtures/embedded/syntax-errors/incremental/module-02.wzi");
 
 fn fresh(text: &str) -> (String, String) {
     let db = RootDatabase::default();

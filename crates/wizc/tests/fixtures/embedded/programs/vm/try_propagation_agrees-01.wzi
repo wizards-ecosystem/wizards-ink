@@ -1,0 +1,21 @@
+enum E {
+    Bad(String)
+}
+
+fn parse(text: String) -> Result<Int, E> {
+    match text.parse_int() {
+        Ok(n) => Ok(n)
+        Err(_) => Err(E.Bad(text))
+    }
+}
+
+fn total(a: String, b: String) -> Result<Int, E> {
+    let x = try parse(a)
+    let y = try parse(b)
+    Ok(x + y)
+}
+
+fn main() uses io {
+    print("{total("1", "2")}")
+    print("{total("1", "z")}")
+}

@@ -1,0 +1,14 @@
+fn set(v: inout Int, f: fn()) {
+    f()
+    v = 99
+}
+
+fn g() {
+    var xs = [1, 2, 3]
+    set(
+        &xs[2],
+        fn() {
+            xs = [1]
+        },
+    )
+}

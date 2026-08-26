@@ -159,7 +159,9 @@ impl Table {
         match ty {
             // Anything that can be empty is inhabited whatever it holds,
             // which is why `List<Node>` is how a tree gets written.
-            Ty::List(_) | Ty::Map(_, _) | Ty::Chan(_) => Formula::always(),
+            Ty::List(_) | Ty::Map(_, _) | Ty::Set(_) | Ty::Deque(_) | Ty::Chan(_) => {
+                Formula::always()
+            }
             // A function value need not be called, and a task handle need not
             // be joined.
             Ty::Fn(_, _) | Ty::Task(_) => Formula::always(),

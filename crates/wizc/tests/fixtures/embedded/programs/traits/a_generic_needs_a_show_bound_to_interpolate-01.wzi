@@ -1,0 +1,3 @@
+fn label<T>(x: T) -> String {
+    "{x}"
+}

@@ -1,0 +1,35 @@
+let DEFAULT_WINDOW = 4..=6
+
+struct Plan {
+    window: Range
+}
+
+fn identity(window: Range) -> Range {
+    window
+}
+
+fn describe(window: Range) -> String {
+    match window {
+        Range(start, end, inclusive) => "{start}:{end}:{inclusive}"
+    }
+}
+
+fn main() uses io {
+    let bound = 1..4
+    let returned = identity(bound)
+    let stored = Plan(window: returned)
+    let windows = [stored.window]
+
+    print("{stored.window.start} {stored.window.end} {stored.window.inclusive}")
+    print(describe(stored.window))
+    print("{stored.window}")
+    print("{stored.window == (1..4)} {stored.window < (2..4)}")
+
+    var labels = Map<Range, String>()
+    labels[bound] = "first"
+    labels[DEFAULT_WINDOW] = "default"
+    print("{labels[stored.window] ?? "missing"} {labels[DEFAULT_WINDOW] ?? "missing"}")
+    print(
+        "{DEFAULT_WINDOW.start} {DEFAULT_WINDOW.end} {DEFAULT_WINDOW.inclusive} {windows[0]}",
+    )
+}

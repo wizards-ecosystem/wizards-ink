@@ -1,0 +1,9 @@
+fn take(o: Option<Int>) -> Result<Int, String> {{
+    for i in 0..1 {{
+        match o {{
+            Some(n) => {word}
+            None => {{ }}
+        }}
+    }}
+    Err("none")
+}}

@@ -1,0 +1,3 @@
+fn level0() uses io {
+    print("x")
+}

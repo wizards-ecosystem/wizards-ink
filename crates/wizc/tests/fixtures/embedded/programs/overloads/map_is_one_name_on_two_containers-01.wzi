@@ -1,0 +1,7 @@
+fn main() uses io {
+    let a: Int? = Some(3)
+    let n: Int? = None
+    print("{a.map(fn(x) { x * 2 })} {n.map(fn(x) { x * 2 })}")
+    print("{[1, 2].map(fn(x) { x + 1 })}")
+    print("{map(a, fn(x) { x })} {map([1], fn(x) { x })}")
+}

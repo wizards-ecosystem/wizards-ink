@@ -1,0 +1,6 @@
+fn f(s: String) -> String {
+    "{g(\"a\")}{s}"
+}
+fn g(x: String) -> String {
+    x
+}

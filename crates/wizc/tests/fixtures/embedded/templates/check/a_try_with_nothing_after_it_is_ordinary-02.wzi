@@ -1,0 +1,2 @@
+    let n = try parse(a)
+    Ok(n)

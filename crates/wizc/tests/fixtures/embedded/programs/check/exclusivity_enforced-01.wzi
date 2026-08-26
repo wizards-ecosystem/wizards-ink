@@ -1,0 +1,5 @@
+fn swap2(a: inout Int, b: inout Int) {
+    let t = a
+    a = b
+    b = t
+}

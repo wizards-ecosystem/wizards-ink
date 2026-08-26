@@ -1,0 +1,5 @@
+fn hold(xs: inout List<Int>, f: fn() -> Int) -> Int {
+    let n = f()
+    xs.push(9)
+    n
+}

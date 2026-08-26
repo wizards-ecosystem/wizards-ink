@@ -1,0 +1,6 @@
+fn main() uses io {
+    var counts = Map<(Int, Int), Int>()
+    counts[(1, 2)] = 5
+    counts[(1, 2)] = (counts[(1, 2)] ?? 0) + 1
+    print("{counts[(1, 2)] ?? 0}")
+}

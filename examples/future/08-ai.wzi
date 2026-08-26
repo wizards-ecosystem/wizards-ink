@@ -20,10 +20,10 @@ struct Ticket {
 fn classify(client: ai.Client, ticket: Ticket) -> Result<Category, ai.Error>
     uses ai
 {
-    // The prompt is a tagged string: `ticket` reaches the library as a typed value
-    // (schema derived at compile time), not pre-flattened text. The return type
-    // constrains the model's answer to one of the four variants — or ai.Error.
-    client.ask<Category>(prompt"Classify this support ticket: {ticket}")
+    // The tag protocol is deliberately deferred; this sketch interpolates text fields
+    // and makes no claim about the future wire representation of non-scalar values.
+    // The return type constrains the answer to one of four variants — or ai.Error.
+    client.ask<Category>(prompt"Classify this support ticket: {ticket.subject}\n{ticket.body}")
 }
 
 fn main(caps: Caps) uses io, ai {

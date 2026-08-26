@@ -1,0 +1,8 @@
+fn f() {
+    let x = 1
+    if true {
+        let x = 2
+        let _ = x
+    }
+    let _ = x
+}

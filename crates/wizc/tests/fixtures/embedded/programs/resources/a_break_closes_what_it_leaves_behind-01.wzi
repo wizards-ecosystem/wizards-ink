@@ -1,0 +1,10 @@
+fn main() uses io {
+    for i in 0..3 {
+        let l = Ledger(name: "{i}")
+        if i == 1 {
+            break
+        }
+        close(l)
+    }
+    print("done")
+}

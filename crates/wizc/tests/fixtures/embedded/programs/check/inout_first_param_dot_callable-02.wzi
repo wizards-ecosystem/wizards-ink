@@ -1,0 +1,4 @@
+fn f() {
+    let xs = [1, 2]
+    xs.push(3)
+}

@@ -11,6 +11,10 @@ use std::path::Path;
 
 use wizc::syntax::token::{TokenKind, keyword};
 
+const KEYWORDS: &str = "Reserved in v0.1:";
+const CLAIMED: &str = "Claimed by recorded future designs";
+const SHUT: &str = "Shut permanently and reserved only to power a direct diagnostic";
+
 /// The words in one fenced block under a heading's paragraph.
 fn fenced_words(chapter: &str, after: &str) -> Vec<String> {
     let at = chapter
@@ -31,6 +35,13 @@ fn chapter() -> String {
     std::fs::read_to_string(path).expect("spec/01 is readable")
 }
 
+fn reserved_words(chapter: &str) -> Vec<String> {
+    fenced_words(chapter, CLAIMED)
+        .into_iter()
+        .chain(fenced_words(chapter, SHUT))
+        .collect()
+}
+
 /// Every word the lexer treats as a keyword or reserves, split the way the
 /// spec splits them.
 fn lexer_words() -> (Vec<String>, Vec<String>) {
@@ -42,9 +53,9 @@ fn lexer_words() -> (Vec<String>, Vec<String>) {
     let mut keywords = Vec::new();
     let mut reserved = Vec::new();
     let chapter = chapter();
-    for word in fenced_words(&chapter, "Reserved in v0.1:")
+    for word in fenced_words(&chapter, KEYWORDS)
         .into_iter()
-        .chain(fenced_words(&chapter, "Reserved for future versions"))
+        .chain(reserved_words(&chapter))
     {
         match keyword(&word) {
             Some(TokenKind::Reserved) => reserved.push(word),
@@ -60,8 +71,8 @@ fn the_spec_lists_exactly_the_words_the_lexer_knows() {
     let chapter = chapter();
     let (keywords, reserved) = lexer_words();
 
-    let mut spec_keywords = fenced_words(&chapter, "Reserved in v0.1:");
-    let mut spec_reserved = fenced_words(&chapter, "Reserved for future versions");
+    let mut spec_keywords = fenced_words(&chapter, KEYWORDS);
+    let mut spec_reserved = reserved_words(&chapter);
     spec_keywords.sort();
     spec_reserved.sort();
     let (mut keywords, mut reserved) = (keywords, reserved);
@@ -78,9 +89,9 @@ fn the_spec_lists_exactly_the_words_the_lexer_knows() {
 #[test]
 fn identifiers_the_lexer_refuses_are_all_spelled_out() {
     let chapter = chapter();
-    let listed: Vec<String> = fenced_words(&chapter, "Reserved in v0.1:")
+    let listed: Vec<String> = fenced_words(&chapter, KEYWORDS)
         .into_iter()
-        .chain(fenced_words(&chapter, "Reserved for future versions"))
+        .chain(reserved_words(&chapter))
         .collect();
     // Every word the lexer's table holds, recovered by asking it about each
     // candidate an identifier could be. The table is private, so the check is

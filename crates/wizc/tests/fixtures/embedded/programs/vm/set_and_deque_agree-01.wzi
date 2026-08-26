@@ -1,0 +1,54 @@
+fn main() {
+    var left = Set<Int>()
+    left.add(3)
+    left.add(1)
+    left.add(3)
+    assert left.len() == 2
+    assert left.contains(3)
+
+    var right = Set<Int>()
+    right.add(1)
+    right.add(2)
+    let union = left.union(right)
+    let overlap = left.intersect(right)
+    let only_left = left.difference(right)
+    assert "{union}" == "Set([3, 1, 2])"
+    assert "{overlap}" == "Set([1])"
+    assert "{only_left}" == "Set([3])"
+
+    var reordered = Set<Int>()
+    reordered.add(1)
+    reordered.add(3)
+    assert reordered == left
+    assert [reordered: true][left] == Some(true)
+    let removed = left.remove(3)
+    assert removed && !left.contains(3)
+
+    var set_order = List<Int>()
+    for value in union {
+        set_order.push(value)
+    }
+    assert set_order == [3, 1, 2]
+
+    var queue = Deque<Int>()
+    queue.push_back(1)
+    queue.push_front(0)
+    queue.push_back(2)
+    assert queue.front() == Some(0)
+    assert queue.back() == Some(2)
+    assert queue.len() == 3
+    let saved = queue
+    assert queue.pop_front() == Some(0)
+    assert queue.pop_back() == Some(2)
+    assert queue.pop_back() == Some(1)
+    assert queue.pop_back() == None
+    assert saved.front() == Some(0)
+    assert "{saved}" == "Deque([0, 1, 2])"
+
+    var queue_order = List<Int>()
+    for value in saved {
+        queue_order.push(value)
+    }
+    assert queue_order == [0, 1, 2]
+    assert [saved: "queue"][saved] == Some("queue")
+}

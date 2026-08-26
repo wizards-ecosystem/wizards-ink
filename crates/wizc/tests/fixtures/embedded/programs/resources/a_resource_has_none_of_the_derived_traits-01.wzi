@@ -1,0 +1,4 @@
+fn main() uses io {
+    let l = Ledger(name: "a")
+    print("{l}")
+}

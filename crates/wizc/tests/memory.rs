@@ -15,27 +15,7 @@ fn session(source: &str) -> Session {
     session
 }
 
-const PROGRAM: &str = "\
-struct Counter {
-    hits: Int
-}
-
-fn bump(c: inout Counter) {
-    c.hits = c.hits + 1
-}
-
-fn main() uses io {
-    var xs: List<Int> = []
-    xs.push(1)
-    var rows = [[1], [2]]
-    rows[0].push(9)
-    var c = Counter(hits: 0)
-    bump(&c)
-    var m: Map<String, Int> = [:]
-    m[\"a\"] = 1
-    print(\"{xs}{rows}{c.hits}{m}\")
-}
-";
+const PROGRAM: &str = include_str!("fixtures/embedded/programs/memory/session-01.wzi");
 
 #[test]
 fn every_inout_argument_is_threaded_rather_than_copied() {
@@ -78,9 +58,9 @@ fn a_path_reports_the_hops_it_uniquifies() {
 
 #[test]
 fn the_prelude_is_not_a_decision_anyone_asked_about() {
-    let report = wizc::memory::explain(&session(
-        "fn main() uses io {\n    print(\"{[1, 2].map(fn(n) { n * 2 })}\")\n}\n",
-    ));
+    let report = wizc::memory::explain(&session(include_str!(
+        "fixtures/embedded/programs/memory/the_prelude_is_not_a_decision_anyone_asked_about-01.wzi"
+    )));
     assert!(
         report
             .iter()
@@ -107,8 +87,8 @@ fn the_report_says_what_is_not_decided_yet() {
 
 #[test]
 fn a_program_that_decides_nothing_says_so() {
-    let text = wizc::memory::render(&wizc::memory::explain(&session(
-        "fn main() uses io {\n    print(\"hi\")\n}\n",
-    )));
+    let text = wizc::memory::render(&wizc::memory::explain(&session(include_str!(
+        "fixtures/embedded/programs/memory/a_program_that_decides_nothing_says_so-01.wzi"
+    ))));
     assert!(text.starts_with("nothing here owns anything"), "{text}");
 }

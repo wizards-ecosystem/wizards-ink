@@ -1,0 +1,3 @@
+fn f() uses io {
+    print("x")
+}

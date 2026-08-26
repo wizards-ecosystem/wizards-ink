@@ -162,6 +162,7 @@ impl Walk<'_> {
                 }
             }
             ExprKind::Missing
+            | ExprKind::EmptyCollection { .. }
             | ExprKind::Hole
             | ExprKind::Break
             | ExprKind::Continue

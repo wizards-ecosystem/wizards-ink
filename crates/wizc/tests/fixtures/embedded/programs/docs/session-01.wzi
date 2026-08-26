@@ -1,0 +1,21 @@
+/// The straight-line distance between two points.
+///
+/// Second paragraph.
+pub fn distance(a: Int, b: Int) -> Int {
+    b - a
+}
+
+/// A thing kept to itself.
+fn hidden(n: Int) -> Int {
+    n
+}
+
+/// Greets everyone, loudly.
+pub fn greet(name: String) uses io {
+    print("Hello, {name}!")
+}
+
+fn main() uses io {
+    greet("a")
+    print("{distance(1, 4)} {hidden(1)}")
+}

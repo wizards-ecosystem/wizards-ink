@@ -38,6 +38,12 @@ fn walk(
     node: NodeId,
     out: &mut Vec<String>,
 ) {
+    if let Some(inner) = semantic_optional_inner(tree, lexed, source, node) {
+        out.push("OptionalType".to_string());
+        walk(tree, lexed, source, inner, out);
+        out.push("/OptionalType".to_string());
+        return;
+    }
     out.push(format!("{:?}", tree.kind(node)));
     if tree.kind(node) == wizc::syntax::kind::NodeKind::UsesClause {
         // An effect row is a set; the formatter sorts and de-duplicates it.
@@ -80,12 +86,71 @@ fn walk(
                 ) {
                     continue;
                 }
-                out.push(format!("{:?}:{}", token.kind, token.span.text(source)));
+                let text = token.span.text(source);
+                let text = if token.kind == wizc::syntax::token::TokenKind::StringText {
+                    text.replace("\r\n", "\n").replace('\r', "\n")
+                } else {
+                    text.to_string()
+                };
+                out.push(format!("{:?}:{text}", token.kind));
             }
             Child::Node(inner) => walk(tree, lexed, source, *inner, out),
         }
     }
     out.push(format!("/{:?}", tree.kind(node)));
+}
+
+fn semantic_optional_inner(
+    tree: &wizc::syntax::tree::SyntaxTree,
+    lexed: &lexer::Lexed,
+    source: &str,
+    node: NodeId,
+) -> Option<NodeId> {
+    use wizc::syntax::kind::NodeKind;
+
+    match tree.kind(node) {
+        NodeKind::OptionalType => tree
+            .child_nodes(node)
+            .find(|child| is_type(tree.kind(*child))),
+        NodeKind::PathType => {
+            let mut direct = tree.node(node).children.iter().filter_map(|child| {
+                let Child::Token(index) = child else {
+                    return None;
+                };
+                let token = lexed.tokens[*index as usize];
+                (!wizc::syntax::tree::is_trivia(token.kind)
+                    && !matches!(
+                        token.kind,
+                        wizc::syntax::token::TokenKind::Newline
+                            | wizc::syntax::token::TokenKind::Eof
+                    ))
+                .then_some(token)
+            });
+            let head = direct.next()?;
+            if head.kind != wizc::syntax::token::TokenKind::Ident
+                || head.span.text(source) != "Option"
+                || direct.next().is_some()
+            {
+                return None;
+            }
+            let args = tree.node_of(node, NodeKind::TypeArgList)?;
+            let mut types = tree
+                .child_nodes(args)
+                .filter(|child| is_type(tree.kind(*child)));
+            let inner = types.next()?;
+            types.next().is_none().then_some(inner)
+        }
+        _ => None,
+    }
+}
+
+fn is_type(kind: wizc::syntax::kind::NodeKind) -> bool {
+    use wizc::syntax::kind::NodeKind;
+
+    matches!(
+        kind,
+        NodeKind::PathType | NodeKind::TupleType | NodeKind::FnType | NodeKind::OptionalType
+    )
 }
 
 fn comments(source: &str) -> Vec<String> {
@@ -182,61 +247,67 @@ fn adversarial_layouts() {
         ("only a comment", "// nothing here\n"),
         (
             "comment before EOF",
-            "fn f() {\n    let a = 1\n}\n\n// last word\n",
+            include_str!("fixtures/embedded/layout-inputs/fmt/adversarial_layouts-01.wzi"),
         ),
         (
             "comment as the only block content",
-            "fn f() {\n    // just a note\n}\n",
+            include_str!("fixtures/embedded/layout-inputs/fmt/adversarial_layouts-02.wzi"),
         ),
         (
             "comment inside an argument list",
-            "fn f() {\n    g(\n        a, // first\n        b,\n    )\n}\n",
+            include_str!("fixtures/embedded/layout-inputs/fmt/adversarial_layouts-03.wzi"),
         ),
         (
             "nested closures",
-            "fn f() {\n    let x = xs.map(fn(a) { a.map(fn(b) { b + 1 }) })\n}\n",
+            include_str!("fixtures/embedded/layout-inputs/fmt/adversarial_layouts-04.wzi"),
         ),
         (
             "deeply nested match",
-            "fn f(a: Int) -> Int {\n    match a {\n        0 => match a {\n            _ => 1\n        }\n        _ => 2\n    }\n}\n",
+            include_str!("fixtures/embedded/layout-inputs/fmt/adversarial_layouts-05.wzi"),
         ),
         (
             "inout paths and slices",
-            "fn f() {\n    heal(&party.members[i])\n    reverse(&xs[2..8])\n}\n",
+            include_str!("fixtures/embedded/layout-inputs/fmt/adversarial_layouts-06.wzi"),
         ),
-        ("tuple assignment", "fn f() {\n    (a, b) = (b, a)\n}\n"),
+        (
+            "tuple assignment",
+            include_str!("fixtures/embedded/layout-inputs/fmt/adversarial_layouts-07.wzi"),
+        ),
         (
             "or patterns with guards",
-            "fn f(n: Int) -> Int {\n    match n {\n        6 | 7 => 1\n        x if x >= 65 => 6\n        _ => 12\n    }\n}\n",
+            include_str!("fixtures/embedded/layout-inputs/fmt/adversarial_layouts-08.wzi"),
         ),
         (
             "generic signatures",
-            "fn swap_pair<A, B>(p: Pair<A, B>) -> Pair<B, A> {\n    Pair(first: p.second, second: p.first)\n}\n",
+            include_str!("fixtures/embedded/layout-inputs/fmt/adversarial_layouts-09.wzi"),
         ),
         (
             "fn-typed parameters",
-            "fn apply(f: fn(Int) -> Int, x: Int) -> Int {\n    f(f(x))\n}\n",
+            include_str!("fixtures/embedded/layout-inputs/fmt/adversarial_layouts-10.wzi"),
         ),
         (
             "string holes with nested strings",
-            "fn f() {\n    print(\"words: {text.split(\", \").len()}\")\n}\n",
+            include_str!("fixtures/embedded/layout-inputs/fmt/adversarial_layouts-11.wzi"),
         ),
         (
             "trailing commas everywhere",
-            "fn f() {\n    let p = Point(\n        x: 1.0,\n        y: 2.0,\n    )\n    let xs = [\n        1,\n        2,\n    ]\n}\n",
+            include_str!("fixtures/embedded/layout-inputs/fmt/adversarial_layouts-12.wzi"),
         ),
         (
             "line continuations",
-            "fn f() {\n    let total = price +\n        tax\n    let name = raw\n        .trim()\n        .to_lower()\n}\n",
+            include_str!("fixtures/embedded/layout-inputs/fmt/adversarial_layouts-13.wzi"),
         ),
         (
             "doc comments on every item",
-            "/// A struct.\nstruct S {\n    a: Int\n}\n\n/// A function.\nfn f() {\n    let a = 1\n}\n",
+            include_str!("fixtures/embedded/layout-inputs/fmt/adversarial_layouts-14.wzi"),
         ),
-        ("empty declarations", "struct Empty {}\n\nfn nothing() {}\n"),
+        (
+            "empty declarations",
+            include_str!("fixtures/embedded/layout-inputs/fmt/adversarial_layouts-15.wzi"),
+        ),
         (
             "condition and infinite loops",
-            "fn f() {\n    for count < limit {\n        count += 1\n    }\n    for {\n        break\n    }\n}\n",
+            include_str!("fixtures/embedded/layout-inputs/fmt/adversarial_layouts-16.wzi"),
         ),
     ];
     for (label, source) in cases {
@@ -248,7 +319,8 @@ fn adversarial_layouts() {
 /// the width unless a single token already does.
 #[test]
 fn output_respects_the_width() {
-    let source = "fn f() {\n    let value = compute(alpha_argument, beta_argument, gamma_argument, delta_argument, epsilon_argument)\n}\n";
+    let source =
+        include_str!("fixtures/embedded/layout-inputs/fmt/output_respects_the_width-01.wzi");
     let formatted = assert_safe("wide call", source);
     for line in formatted.lines() {
         assert!(
@@ -270,55 +342,55 @@ fn audit_regressions() {
         // header and emitted twice.
         (
             "struct field comment before a comma",
-            "struct P {\n    // the coordinates\n    x: Int,\n    y: Int\n}\n",
+            include_str!("fixtures/embedded/layout-inputs/fmt/audit_regressions-01.wzi"),
         ),
         (
             "struct doc comment between comma-separated fields",
-            "struct P {\n    x: Int,\n    /// the y coordinate\n    y: Int,\n}\n",
+            include_str!("fixtures/embedded/layout-inputs/fmt/audit_regressions-02.wzi"),
         ),
         (
             "enum variant trailing comment",
-            "enum E {\n    A, // first\n    B,\n}\n",
+            include_str!("fixtures/embedded/layout-inputs/fmt/audit_regressions-03.wzi"),
         ),
         (
             "match arm trailing comment",
-            "fn f(n: Int) -> Int {\n    match n {\n        0 => 1, // zero\n        _ => 2,\n    }\n}\n",
+            include_str!("fixtures/embedded/layout-inputs/fmt/audit_regressions-04.wzi"),
         ),
         (
             "comment inside an enum payload",
-            "enum E {\n    A(Int, // c\n        String)\n    B\n}\n",
+            include_str!("fixtures/embedded/layout-inputs/fmt/audit_regressions-05.wzi"),
         ),
         // A comment just before a closing delimiter used to be glued to the
         // previous line and followed by a blank one.
         (
             "comment before a closing paren",
-            "fn f() {\n    g(\n        a,\n        // done\n    )\n}\n",
+            include_str!("fixtures/embedded/layout-inputs/fmt/audit_regressions-06.wzi"),
         ),
         (
             "comment before a closing bracket",
-            "fn f() {\n    let xs = [\n        1,\n        // done\n    ]\n}\n",
+            include_str!("fixtures/embedded/layout-inputs/fmt/audit_regressions-07.wzi"),
         ),
         (
             "comment after an opening bracket",
-            "fn f() {\n    let xs = [ // note\n        1,\n    ]\n}\n",
+            include_str!("fixtures/embedded/layout-inputs/fmt/audit_regressions-08.wzi"),
         ),
         // A comment inside a broken method chain used to gain a stray space.
         (
             "comment inside a method chain",
-            "fn f() {\n    let x = receiver\n        .first() // one\n        .second()\n        .third()\n}\n",
+            include_str!("fixtures/embedded/layout-inputs/fmt/audit_regressions-09.wzi"),
         ),
         // A comment inside a string hole must never grow a line break.
         (
             "comment inside a string hole",
-            "fn f() {\n    print(\"{a // c\n}\")\n}\n",
+            include_str!("fixtures/embedded/layout-inputs/fmt/audit_regressions-10.wzi"),
         ),
         (
             "comment inside a uses clause",
-            "fn f() uses io, // c\n    fs.read {\n    let a = 1\n}\n",
+            include_str!("fixtures/embedded/layout-inputs/fmt/audit_regressions-11.wzi"),
         ),
         (
             "comment on a signature line",
-            "fn f() { // sig note\n    let a = 1\n}\n",
+            include_str!("fixtures/embedded/layout-inputs/fmt/audit_regressions-12.wzi"),
         ),
     ];
     for (label, source) in cases {
@@ -330,10 +402,14 @@ fn audit_regressions() {
 /// so a comment must document the same member either way.
 #[test]
 fn a_separator_choice_never_moves_a_comment() {
-    let with_commas =
-        fmt::format("struct P {\n    x: Int, // c\n    y: Int\n}\n").expect("formats");
-    let with_newlines =
-        fmt::format("struct P {\n    x: Int // c\n    y: Int\n}\n").expect("formats");
+    let with_commas = fmt::format(include_str!(
+        "fixtures/embedded/layout-inputs/fmt/a_separator_choice_never_moves_a_comment-01.wzi"
+    ))
+    .expect("formats");
+    let with_newlines = fmt::format(include_str!(
+        "fixtures/embedded/layout-inputs/fmt/a_separator_choice_never_moves_a_comment-02.wzi"
+    ))
+    .expect("formats");
     assert_eq!(with_commas, with_newlines);
     assert!(with_commas.contains("x: Int // c"), "{with_commas}");
 }
@@ -342,12 +418,23 @@ fn a_separator_choice_never_moves_a_comment() {
 #[test]
 fn spacing_in_the_input_never_survives() {
     assert_eq!(
-        fmt::format("import std . fs\n").expect("formats"),
-        fmt::format("import std.fs\n").expect("formats")
+        fmt::format(include_str!(
+            "fixtures/embedded/layout-inputs/fmt/spacing_in_the_input_never_survives-01.wzi"
+        ))
+        .expect("formats"),
+        fmt::format(include_str!(
+            "fixtures/embedded/layout-inputs/fmt/spacing_in_the_input_never_survives-02.wzi"
+        ))
+        .expect("formats")
     );
     assert_eq!(
-        fmt::format("pub  effect  fs . read\n").expect("formats"),
-        "pub effect fs.read\n"
+        fmt::format(include_str!(
+            "fixtures/embedded/layout-inputs/fmt/spacing_in_the_input_never_survives-03.wzi"
+        ))
+        .expect("formats"),
+        include_str!(
+            "fixtures/embedded/layout-inputs/fmt/spacing_in_the_input_never_survives-04.wzi"
+        )
     );
 }
 
@@ -366,7 +453,10 @@ fn deep_expressions_do_not_overflow() {
     let long = std::iter::repeat_n("1", 4000)
         .collect::<Vec<_>>()
         .join(" + ");
-    let refused = fmt::format(&format!("fn f() -> Int {{\n    {long}\n}}\n"));
+    let refused = fmt::format(&format!(
+        include_str!("fixtures/embedded/templates/fmt/deep_expressions_do_not_overflow-01.wzi"),
+        long = long
+    ));
     let codes: Vec<&str> = refused
         .expect_err("a chain past the bound is refused")
         .iter()
@@ -378,7 +468,13 @@ fn deep_expressions_do_not_overflow() {
     let ordinary = std::iter::repeat_n("1", 200)
         .collect::<Vec<_>>()
         .join(" + ");
-    assert!(fmt::format(&format!("fn f() -> Int {{\n    {ordinary}\n}}\n")).is_ok());
+    assert!(
+        fmt::format(&format!(
+            include_str!("fixtures/embedded/templates/fmt/deep_expressions_do_not_overflow-02.wzi"),
+            ordinary = ordinary
+        ))
+        .is_ok()
+    );
 }
 
 #[test]
@@ -396,7 +492,9 @@ fn v02_examples_are_canonical_and_stable() {
 /// canonical output.
 #[test]
 fn every_line_ending_is_written_back_as_lf() {
-    let canonical = "fn f() -> Int {\n    let x = 1 // note\n    x\n}\n";
+    let canonical = include_str!(
+        "fixtures/embedded/layout-inputs/fmt/every_line_ending_is_written_back_as_lf-01.wzi"
+    );
     for ending in ["\n", "\r\n", "\r"] {
         let source = canonical.replace('\n', ending);
         assert_eq!(

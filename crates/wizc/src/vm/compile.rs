@@ -13,7 +13,7 @@
 use std::collections::HashMap;
 
 use crate::ast::{self, BinOp, ExprId, ExprKind, PatId, StrPart, UnOp};
-use crate::check::types::{ConstId, FnId, ModuleId};
+use crate::check::types::{ConstId, FnId, ModuleId, Ty};
 use crate::check::{ArgSource, CallTarget, Checked, IndexKind, ModuleTables, NameRes, PatRes};
 use crate::interp::ModuleUnit;
 use crate::span::Span;
@@ -427,7 +427,14 @@ impl<'a> Compiler<'a> {
                 args,
                 optional,
                 ..
-            } => self.call(expr, Some(base), &args, optional, dst, span),
+            } => {
+                let target = self.tables(module).call_res.get(&expr).map(|r| r.target);
+                if matches!(target, Some(CallTarget::Value)) {
+                    self.call_field_value(expr, base, &args, optional, dst, span);
+                } else {
+                    self.call(expr, Some(base), &args, optional, dst, span);
+                }
+            }
             ExprKind::Call { callee, args } => {
                 let target = self.tables(module).call_res.get(&expr).map(|r| r.target);
                 if let Some(CallTarget::Value) = target {
@@ -452,7 +459,22 @@ impl<'a> Compiler<'a> {
                 self.emit(Op::ReadPath(dst, base, path), span);
                 self.release(mark);
             }
-            ExprKind::Range { .. } => unreachable!("ranges only appear in `for` and slices"),
+            ExprKind::Range {
+                start,
+                end,
+                inclusive,
+            } => {
+                let mark = self.mark();
+                let fields = self.temps(3);
+                self.expr(start, fields);
+                self.expr(end, fields + 1);
+                self.emit(Op::Bool(fields + 2, inclusive), span);
+                self.emit(
+                    Op::Call(dst, Callee::Struct(self.checked.world.range), fields, 3, 0),
+                    span,
+                );
+                self.release(mark);
+            }
             ExprKind::Unary { op, operand } => {
                 let mark = self.mark();
                 let src = self.expr_temp(operand);
@@ -637,6 +659,14 @@ impl<'a> Compiler<'a> {
                 }
                 self.emit(Op::List(dst, start, elems.len() as u32), span);
                 self.release(mark);
+            }
+            ExprKind::EmptyCollection { kind, .. } => {
+                match kind {
+                    ast::CollectionKind::List => self.emit(Op::List(dst, 0, 0), span),
+                    ast::CollectionKind::Map => self.emit(Op::MapLit(dst, 0, 0), span),
+                    ast::CollectionKind::Set => self.emit(Op::Set(dst), span),
+                    ast::CollectionKind::Deque => self.emit(Op::Deque(dst), span),
+                };
             }
             ExprKind::Tuple(elems) => {
                 let mark = self.mark();
@@ -934,6 +964,50 @@ impl<'a> Compiler<'a> {
             Op::Call(dst, Callee::Value(callee_reg), start, args.len() as u32, 0),
             span,
         );
+        self.release(mark);
+    }
+
+    fn call_field_value(
+        &mut self,
+        expr: ExprId,
+        base: ExprId,
+        args: &[ast::Arg],
+        optional: bool,
+        dst: Reg,
+        span: Span,
+    ) {
+        let module = self.module();
+        let mark = self.mark();
+        let callee = self.expr_temp(base);
+        let mut none_jump = None;
+        if optional {
+            let is_some = self.temp();
+            self.emit(
+                Op::IsVariant(is_some, callee, self.checked.world.option, 0),
+                span,
+            );
+            none_jump = Some(self.emit(Op::JumpIfFalse(is_some, 0), span));
+            self.emit(Op::Project(callee, callee, 0), span);
+        }
+        let field = self.tables(module).field_res[&expr];
+        self.emit(Op::Project(callee, callee, field), span);
+        let start = self.temps(args.len() as u32);
+        for (index, arg) in args.iter().enumerate() {
+            self.expr(arg.value, start + index as u32);
+        }
+        self.emit(
+            Op::Call(dst, Callee::Value(callee), start, args.len() as u32, 0),
+            span,
+        );
+        if optional {
+            self.rewrap_optional(expr, dst, span);
+            let to_end = self.emit(Op::Jump(0), span);
+            let none_at = self.here();
+            self.patch(none_jump.expect("optional call has a jump"), none_at);
+            self.emit(Op::None(dst), span);
+            let end = self.here();
+            self.patch(to_end, end);
+        }
         self.release(mark);
     }
 
@@ -1392,31 +1466,54 @@ impl<'a> Compiler<'a> {
                 body,
             } => {
                 let module = self.module();
-                let is_range = matches!(
+                let literal_range = matches!(
                     self.ast(module).expr(*iterable).kind,
                     ExprKind::Range { .. }
+                );
+                let is_range = matches!(
+                    self.tables(module).expr_tys.get(iterable),
+                    Some(Ty::Struct(id, _)) if *id == self.checked.world.range
                 );
                 let index = self.temp();
                 let limit = self.temp();
                 let item = self.temp();
                 let collection = self.temp();
-                let mut inclusive = false;
-                if is_range {
-                    let (start, end, is_inclusive) = self.range(*iterable, span);
-                    inclusive = is_inclusive;
-                    self.emit(Op::Move(index, start), span);
-                    self.emit(Op::Move(limit, end), span);
+                let inclusive = if is_range {
+                    let inclusive = self.temp();
+                    if literal_range {
+                        let (start, end, is_inclusive) = self.range(*iterable, span);
+                        self.emit(Op::Move(index, start), span);
+                        self.emit(Op::Move(limit, end), span);
+                        self.emit(Op::Bool(inclusive, is_inclusive), span);
+                    } else {
+                        self.expr(*iterable, collection);
+                        self.emit(Op::Project(index, collection, 0), span);
+                        self.emit(Op::Project(limit, collection, 1), span);
+                        self.emit(Op::Project(inclusive, collection, 2), span);
+                    }
+                    Some(inclusive)
                 } else {
                     self.expr(*iterable, collection);
                     self.emit(Op::Int(index, 0), span);
                     self.emit(Op::IterLen(limit, collection), span);
-                }
+                    None
+                };
 
                 let top = self.here();
                 let test = self.temp();
-                let compare = if inclusive { Op::Le } else { Op::Lt };
-                self.emit(compare(test, index, limit), span);
-                let exit = self.emit(Op::JumpIfFalse(test, 0), span);
+                let mut exits = Vec::new();
+                if let Some(inclusive) = inclusive {
+                    self.emit(Op::Lt(test, index, limit), span);
+                    let before_limit = self.emit(Op::JumpIfTrue(test, 0), span);
+                    self.emit(Op::Eq(test, index, limit), span);
+                    exits.push(self.emit(Op::JumpIfFalse(test, 0), span));
+                    exits.push(self.emit(Op::JumpIfFalse(inclusive, 0), span));
+                    let enter = self.here();
+                    self.patch(before_limit, enter);
+                } else {
+                    self.emit(Op::Lt(test, index, limit), span);
+                    exits.push(self.emit(Op::JumpIfFalse(test, 0), span));
+                }
                 if is_range {
                     self.emit(Op::Move(item, index), span);
                 } else {
@@ -1438,10 +1535,14 @@ impl<'a> Compiler<'a> {
                 // The step past the last element of an inclusive range ending
                 // at `Int.MAX` is the one that would overflow, and it is also
                 // the one after which there is nothing left to do.
-                let done = if inclusive {
+                let done = if let Some(inclusive) = inclusive {
+                    let exclusive = self.emit(Op::JumpIfFalse(inclusive, 0), span);
                     let reached = self.temp();
                     self.emit(Op::Eq(reached, index, limit), span);
-                    Some(self.emit(Op::JumpIfTrue(reached, 0), span))
+                    let done = self.emit(Op::JumpIfTrue(reached, 0), span);
+                    let increment = self.here();
+                    self.patch(exclusive, increment);
+                    Some(done)
                 } else {
                     None
                 };
@@ -1450,7 +1551,9 @@ impl<'a> Compiler<'a> {
                 self.emit(Op::AddInt(index, index, one), span);
                 self.emit(Op::Jump(top), span);
                 let end = self.here();
-                self.patch(exit, end);
+                for exit in exits {
+                    self.patch(exit, end);
+                }
                 if let Some(jump) = done {
                     self.patch(jump, end);
                 }

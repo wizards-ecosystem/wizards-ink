@@ -1,0 +1,12 @@
+struct Handler {
+    run: fn() -> Int
+}
+
+fn f() -> Handler {
+    Handler(
+        run: fn() {
+            print("x")
+            1
+        },
+    )
+}

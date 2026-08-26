@@ -1,0 +1,11 @@
+fn eat(l: Ledger, r: Bool) -> Bool uses io {
+    close(l)
+    r
+}
+
+fn main() uses io {
+    let a = Ledger(name: "a")
+    if false && eat(a, true) {
+        print("x")
+    }
+}

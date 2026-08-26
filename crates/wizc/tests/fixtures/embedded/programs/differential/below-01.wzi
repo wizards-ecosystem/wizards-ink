@@ -1,0 +1,26 @@
+struct P {
+    a: Int
+    b: String
+}
+
+enum E {
+    Zero
+    One(Int)
+    Two(Int, String)
+}
+
+fn twice(n: Int) -> Int {
+    n * 2
+}
+
+fn label(p: P) -> String {
+    "{p.a}:{p.b}"
+}
+
+fn apply(n: Int, f: fn(Int) -> Int) -> Int {
+    f(n)
+}
+
+fn bump(x: inout Int, by: Int) {
+    x += by
+}

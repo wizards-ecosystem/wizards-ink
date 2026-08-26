@@ -1,0 +1,8 @@
+fn sink<T>(x: T) -> Int {
+    0
+}
+
+fn main() uses io {
+    let l = Ledger(name: "a")
+    print("{sink(l)}")
+}

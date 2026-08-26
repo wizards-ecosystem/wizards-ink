@@ -12,35 +12,7 @@ fn session(source: &str) -> Session {
     Session::from_modules(modules, 0)
 }
 
-const PROGRAM: &str = "\
-import std.io
-
-struct User {
-    id: Int
-    name: String
-}
-
-fn ask(id: Int) -> User uses io {
-    print(\"asking\")
-    User(id: id, name: \"u\")
-}
-
-fn quiet(id: Int) -> User {
-    User(id: id, name: \"q\")
-}
-
-fn pure_lookup(id: Int, fallback: User) -> User {
-    ???
-}
-
-fn loud_lookup(id: Int) -> User uses io {
-    ???
-}
-
-fn main() uses io {
-    print(\"{pure_lookup(1, quiet(0)).name}{loud_lookup(2).name}\")
-}
-";
+const PROGRAM: &str = include_str!("fixtures/embedded/programs/holes/session-01.wzi");
 
 #[test]
 fn a_hole_is_a_warning_not_an_error() {
@@ -148,8 +120,10 @@ fn fits_answers_for_the_hole_under_a_cursor() {
 fn one_hole_does_not_cascade() {
     // A hole takes the expected type rather than producing one, so the code
     // around it still checks.
-    let found = session("fn main() uses io {\n    let n: Int = ???\n    print(\"{n + 1}\")\n}\n")
-        .diagnostics();
+    let found = session(include_str!(
+        "fixtures/embedded/programs/holes/one_hole_does_not_cascade-01.wzi"
+    ))
+    .diagnostics();
     assert_eq!(found.len(), 1, "{found:?}");
     assert_eq!(found[0].diagnostic.message, "`???` here is Int");
 }
@@ -159,20 +133,7 @@ fn a_hole_never_cascades() {
     // Every one of these leaves something unknown that is not the hole itself:
     // an operand type, a whole expression, a type argument. The unknown is the
     // hole's, so it is the hole that gets reported — once, as a warning.
-    let source = "\
-fn add() -> Int {
-    ??? + ???
-}
-
-fn pick(xs: List<Int>) -> List<Int> uses io {
-    print(\"{xs.map(???)}\")
-    xs
-}
-
-fn main() uses io {
-    print(\"{add()}{pick([1]).len()}\")
-}
-";
+    let source = include_str!("fixtures/embedded/programs/holes/a_hole_never_cascades-01.wzi");
     let session = session(source);
     let found = session.diagnostics();
     assert!(
@@ -185,9 +146,9 @@ fn main() uses io {
 
 #[test]
 fn a_hole_nothing_pins_down_says_so() {
-    let unpinned = session(
-        "fn add() -> Int {\n    ??? + ???\n}\n\nfn main() uses io {\n    print(\"{add()}\")\n}\n",
-    );
+    let unpinned = session(include_str!(
+        "fixtures/embedded/programs/holes/a_hole_nothing_pins_down_says_so-01.wzi"
+    ));
     let found = unpinned.diagnostics();
     assert!(
         found[0].diagnostic.message.starts_with("nothing here says"),
@@ -195,9 +156,9 @@ fn a_hole_nothing_pins_down_says_so() {
         found[0].diagnostic.message
     );
     // What *is* known about a hole is still worth saying.
-    let partial = session(
-        "fn pick(xs: List<Int>) -> Int {\n    xs.map(???).len()\n}\n\nfn main() uses io {\n    print(\"{pick([1])}\")\n}\n",
-    );
+    let partial = session(include_str!(
+        "fixtures/embedded/programs/holes/a_hole_nothing_pins_down_says_so-02.wzi"
+    ));
     assert_eq!(
         partial.diagnostics()[0].diagnostic.message,
         "`???` here is fn(Int) -> _"
@@ -210,22 +171,9 @@ fn the_cursor_is_a_hole_even_where_none_is_written() {
     // where a type lives. Between tokens the question is what a `???` written
     // here would be — which the compiler already answers, so nothing new had
     // to be invented.
-    let source = "\
-struct User {
-    id: Int
-    name: String
-}
-
-fn greet(u: User) -> String {
-    \"hi {u.name}\"
-}
-
-fn main() uses io {
-    let n: Int = 1
-    let who = greet(User(id: n, name: \"a\"))
-    print(\"{who}\")
-}
-";
+    let source = include_str!(
+        "fixtures/embedded/programs/holes/the_cursor_is_a_hole_even_where_none_is_written-01.wzi"
+    );
     let session = session(source);
     let after =
         |needle: &str| -> u32 { (source.find(needle).expect(needle) + needle.len()) as u32 };
@@ -256,31 +204,17 @@ fn main() uses io {
 fn a_position_with_no_answer_says_so() {
     let session = session(PROGRAM);
     // Between two items: a `???` there is not an expression at all.
-    let nowhere = PROGRAM.find("\n\nstruct User").expect("between") as u32;
+    let nowhere = PROGRAM
+        .find(include_str!(
+            "fixtures/embedded/templates/holes/a_position_with_no_answer_says_so-01.wzi"
+        ))
+        .expect("between") as u32;
     assert!(session.expected_type("main.wzi", nowhere).is_none());
     assert!(session.expected_type("nowhere.wzi", 0).is_none());
 }
 
-const DOCUMENTED: &str = "\
-/// A person the system knows about.
-struct User {
-    id: Int
-    name: String
-}
-
-/// The default, when nothing is known.
-fn anonymous() -> User {
-    User(id: 0, name: \"anon\")
-}
-
-fn lookup(id: Int) -> User {
-    ???
-}
-
-fn main() uses io {
-    print(\"{lookup(1).name}{anonymous().name}\")
-}
-";
+const DOCUMENTED: &str =
+    include_str!("fixtures/embedded/programs/holes/a_position_with_no_answer_says_so-01.wzi");
 
 #[test]
 fn context_for_a_hole_is_assembled_by_the_compiler() {
@@ -314,24 +248,9 @@ fn context_for_a_hole_is_assembled_by_the_compiler() {
 
 #[test]
 fn context_reaches_the_types_a_type_is_built_from() {
-    let source = "\
-struct Point {
-    x: Int
-}
-
-struct Line {
-    from: Point
-    to: Point
-}
-
-fn draw() -> Line {
-    ???
-}
-
-fn main() uses io {
-    print(\"{draw().from.x}\")
-}
-";
+    let source = include_str!(
+        "fixtures/embedded/programs/holes/context_reaches_the_types_a_type_is_built_from-01.wzi"
+    );
     let session = session(source);
     let at = source.find("???").expect("a hole") as u32;
     let context = session.context_for("main.wzi", at).expect("a context");
@@ -346,7 +265,9 @@ fn main() uses io {
 #[test]
 fn context_answers_where_no_hole_is_written() {
     // A cursor is a hole, so this works between tokens too.
-    let source = "struct User {\n    id: Int\n}\n\nfn f() -> User {\n    \n}\n";
+    let source = include_str!(
+        "fixtures/embedded/layout-inputs/holes/context_answers_where_no_hole_is_written-01.wzi"
+    );
     let session = session(source);
     let at = source.find("-> User {\n    ").expect("a body") as u32 + 15;
     let context = session.context_for("main.wzi", at).expect("a context");
@@ -370,8 +291,10 @@ fn context_answers_where_no_hole_is_written() {
 /// fix. What the hole leaves open is marked as soon as it has been described.
 #[test]
 fn an_unpinned_hole_is_the_only_thing_reported() {
-    let found =
-        session("fn main() uses io {\n    let n = ???\n    print(\"{n}\")\n}\n").diagnostics();
+    let found = session(include_str!(
+        "fixtures/embedded/programs/holes/an_unpinned_hole_is_the_only_thing_reported-01.wzi"
+    ))
+    .diagnostics();
     assert_eq!(
         found.iter().map(|e| e.diagnostic.code).collect::<Vec<_>>(),
         vec!["hole"]
@@ -382,9 +305,9 @@ fn an_unpinned_hole_is_the_only_thing_reported() {
 fn a_partly_known_hole_still_shows_what_is_known() {
     // Marking has to happen after the answer, or `fn(Int) -> _` — which says
     // exactly what is and is not settled — becomes `fn(Int) -> {error}`.
-    let found = session(
-        "fn apply(f: fn(Int) -> Int, n: Int) -> Int {\n    f(n)\n}\n\nfn main() uses io {\n    let g = ???\n    print(\"{apply(g, 1)}\")\n}\n",
-    )
+    let found = session(include_str!(
+        "fixtures/embedded/programs/holes/a_partly_known_hole_still_shows_what_is_known-01.wzi"
+    ))
     .diagnostics();
     assert_eq!(
         found.iter().map(|e| e.diagnostic.code).collect::<Vec<_>>(),
@@ -397,9 +320,11 @@ fn a_partly_known_hole_still_shows_what_is_known() {
 fn a_hole_the_run_reaches_says_what_belonged_there() {
     // And when nothing pinned it down, it does not say `{error}`: a sentinel
     // is the compiler's word for "already complained", not an answer.
-    let world = &session("fn main() uses io {\n    let n = ???\n    print(\"{n}\")\n}\n")
-        .checked
-        .world;
+    let world = &session(include_str!(
+        "fixtures/embedded/programs/holes/a_hole_the_run_reaches_says_what_belonged_there-01.wzi"
+    ))
+    .checked
+    .world;
     assert_eq!(
         wizc::interp::eval::hole_message(world, Some(&wizc::check::types::Ty::Error)),
         "reached a hole"

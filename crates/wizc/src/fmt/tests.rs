@@ -12,6 +12,12 @@ fn idempotent(source: &str) -> String {
     once
 }
 
+const LEGACY_OPTION_FORMS: &str = include_str!(
+    "../../tests/fixtures/embedded/layout-inputs/type-syntax/legacy_option_forms-01.wzi"
+);
+const CANONICAL_OPTION_FORMS: &str =
+    include_str!("../../tests/fixtures/embedded/programs/fmt/canonical_optional_forms-01.wzi");
+
 #[test]
 fn canonical_spacing() {
     assert_eq!(
@@ -23,6 +29,11 @@ fn canonical_spacing() {
         idempotent("fn f(a:Int,b:inout List<Int>,c:Int=3)->Int {\na\n}\n"),
         "fn f(a: Int, b: inout List<Int>, c: Int = 3) -> Int {\n    a\n}\n"
     );
+}
+
+#[test]
+fn option_types_use_the_canonical_suffix_without_changing_meaning() {
+    assert_eq!(idempotent(LEGACY_OPTION_FORMS), CANONICAL_OPTION_FORMS);
 }
 
 #[test]
@@ -107,6 +118,12 @@ fn statement_ifs_break_but_expression_ifs_may_not() {
 }
 
 #[test]
+fn jumps_format_as_expressions() {
+    let source = "fn f(o: Int?) -> Result<Int, String> {\n    let n = o ?? return Err(\"none\")\n    Ok(n)\n}\n";
+    assert_eq!(idempotent(source), source);
+}
+
+#[test]
 fn uses_clause_breaks_only_when_the_header_is_too_wide() {
     assert_eq!(
         idempotent("fn main()uses io{\nlet a = 1\n}\n"),
@@ -124,8 +141,8 @@ fn strings_keep_their_holes_and_escapes() {
 }
 
 #[test]
-fn empty_map_and_list_literals() {
-    let source = "fn f() {\n    var a: Map<String, Int> = [:]\n    var b: List<Int> = []\n}\n";
+fn empty_collection_constructors_and_contextual_lists() {
+    let source = "fn f() {\n    var a = Map<String, Int>()\n    var b: List<Int> = []\n    var c = List<Int>()\n}\n";
     assert_eq!(idempotent(source), source);
 }
 
@@ -216,7 +233,7 @@ fn a_return_type_breaks_only_when_nothing_else_can() {
     // line — and the trailing comma there has to be legal, or the formatter
     // writes a file the parser rejects.
     let out = idempotent(
-        "fn nothing_to_break() -> Map<String, List<Map<String, List<Result<Map<String, Int>, Int>>>>> {\n    [:]\n}\n",
+        "fn nothing_to_break() -> Map<String, List<Map<String, List<Result<Map<String, Int>, Int>>>>> {\n    Map<String, List<Map<String, List<Result<Map<String, Int>, Int>>>>>()\n}\n",
     );
     assert!(out.starts_with("fn nothing_to_break() -> Map<\n"), "{out}");
     assert!(out.contains(",\n> {"), "{out}");
@@ -300,7 +317,7 @@ fn empty_brackets_with_nothing_in_them_stay_together() {
         "fn f() -> Int {\n    1\n}\n"
     );
     let out = idempotent(
-        "fn nothing_to_break() -> Map<String, List<Map<String, List<Result<Map<String, Int>, Int>>>>> {\n    [:]\n}\n",
+        "fn nothing_to_break() -> Map<String, List<Map<String, List<Result<Map<String, Int>, Int>>>>> {\n    Map<String, List<Map<String, List<Result<Map<String, Int>, Int>>>>>()\n}\n",
     );
     assert!(out.starts_with("fn nothing_to_break() -> Map<\n"), "{out}");
 }
@@ -374,30 +391,8 @@ fn nothing_is_written_after_a_line_comment() {
     );
 }
 
-/// There is nowhere inside `[:]` for a comment to sit.
-///
-/// The three characters are one token apiece and none may be followed by a
-/// line, so a comment written between them was emitted after the colon and the
-/// result did not parse. It goes after the literal instead.
 #[test]
-fn a_comment_inside_an_empty_map_moves_out_of_it() {
-    assert_eq!(
-        idempotent("fn f() -> Int {\n    let b = [// c\n:]\n    0\n}\n"),
-        "fn f() -> Int {\n    let b = [:] // c\n    0\n}\n"
-    );
-    // Two of them, each on its own line, rather than the second inside the
-    // first.
-    assert_eq!(
-        idempotent("fn f() -> Int {\n    let b = [// a\n// b\n:]\n    0\n}\n"),
-        "fn f() -> Int {\n    let b = [:] // a\n    // b\n    0\n}\n"
-    );
-}
-
-/// spec/01 rule 3 continues a line whose next one starts with `.` — and only
-/// `.`. A break before `?.` ends the statement instead, so the output did not
-/// parse, and `fmt` refused every optional chain long enough to break.
-#[test]
-fn an_optional_chain_is_never_broken() {
+fn an_optional_chain_breaks_with_leading_question_dots() {
     let source = "\
 struct A {
     bbbbbbbbbbbbbbbbbbbbbb: Option<A>
@@ -407,9 +402,20 @@ fn f(u: A) -> Option<A> {
     u.bbbbbbbbbbbbbbbbbbbbbb?.bbbbbbbbbbbbbbbbbbbbbb?.bbbbbbbbbbbbbbbbbbbbbb?.bbbbbbbbbbbbbbbbbbbbbb
 }
 ";
-    // Over 90 columns, and staying there: an unbreakable construct overflows,
-    // which is what every other one does.
-    assert_eq!(idempotent(source), source);
+    let out = idempotent(source);
+    assert!(out.contains("\n        ?.bbbbbbbbbbbbbbbbbbbbbb"), "{out}");
+}
+
+#[test]
+fn trailing_chain_operators_are_canonicalised_to_leading() {
+    let source = "fn f(user: A) -> A {\n    some_long_receiver_name?.\n        first_long_optional_field_name?.\n        second_long_optional_field_name.\n        final_long_field_name\n}\n";
+    let out = idempotent(source);
+    assert!(
+        out.contains("\n        ?.first_long_optional_field_name"),
+        "{out}"
+    );
+    assert!(out.contains("\n        .final_long_field_name"), "{out}");
+    assert!(!out.contains("?.\n"), "{out}");
 }
 
 /// An effect row breaks like every other comma list.

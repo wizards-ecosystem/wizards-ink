@@ -1,0 +1,6 @@
+fn f(n: Int) -> String {
+    match n {
+        -9223372036854775808 => "min"
+        _ => "other"
+    }
+}

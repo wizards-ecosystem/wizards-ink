@@ -12,6 +12,8 @@ pub struct DocId(u32);
 #[derive(Debug)]
 enum Node {
     Text(String),
+    /// Source text whose internal line breaks and indentation are semantic.
+    VerbatimBlock(String),
     /// A space when flat, a newline when broken.
     Line,
     /// Nothing when flat, a newline when broken.
@@ -79,6 +81,10 @@ impl Arena {
         self.push(Node::Text(text.into()), false)
     }
 
+    pub fn verbatim_block(&mut self, text: impl Into<String>) -> DocId {
+        self.push(Node::VerbatimBlock(text.into()), true)
+    }
+
     pub fn line(&mut self) -> DocId {
         self.push(Node::Line, false)
     }
@@ -138,6 +144,10 @@ impl Arena {
                 Node::Text(text) => {
                     out.push_str(text);
                     col += width_of(text);
+                }
+                Node::VerbatimBlock(text) => {
+                    out.push_str(text);
+                    col = text.rsplit('\n').next().map_or(0, width_of);
                 }
                 Node::Line => {
                     if mode == Mode::Flat {
@@ -258,6 +268,7 @@ impl Arena {
             };
             match &self.nodes[id.0 as usize] {
                 Node::Text(text) => remaining -= width_of(text) as i64,
+                Node::VerbatimBlock(_) => return true,
                 Node::Line => {
                     if mode == Mode::Break {
                         return true;

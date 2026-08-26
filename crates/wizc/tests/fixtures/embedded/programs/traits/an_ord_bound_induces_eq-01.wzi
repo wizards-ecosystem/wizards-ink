@@ -1,0 +1,3 @@
+fn f<T: Ord>(a: T, b: T) -> Bool {
+    a == b
+}

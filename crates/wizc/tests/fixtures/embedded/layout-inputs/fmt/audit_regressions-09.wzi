@@ -1,0 +1,6 @@
+fn f() {
+    let x = receiver
+        .first() // one
+        .second()
+        .third()
+}

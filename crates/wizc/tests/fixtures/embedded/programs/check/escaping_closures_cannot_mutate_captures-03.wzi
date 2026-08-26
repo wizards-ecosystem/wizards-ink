@@ -1,0 +1,13 @@
+enum C {
+    Get(fn() -> Int)
+}
+
+fn f() -> C {
+    var count = 0
+    C.Get(
+        fn() {
+            count += 1
+            count
+        },
+    )
+}

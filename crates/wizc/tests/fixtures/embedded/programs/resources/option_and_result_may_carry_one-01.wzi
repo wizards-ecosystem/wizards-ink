@@ -1,0 +1,6 @@
+fn main() uses io {
+    match open("a") {
+        Ok(l) => close(l)
+        Err(e) => print(e)
+    }
+}

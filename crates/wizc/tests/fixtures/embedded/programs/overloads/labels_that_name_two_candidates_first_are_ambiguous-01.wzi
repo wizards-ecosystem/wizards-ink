@@ -1,0 +1,12 @@
+fn f(a: Int, b: Bool) -> String {
+    "first"
+}
+
+fn f(b: Bool, a: Int) -> String {
+    "second"
+}
+
+fn main() uses io {
+    print(f(a: 1, b: true))
+    print(f(b: true, a: 1))
+}

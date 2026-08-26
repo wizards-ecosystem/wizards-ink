@@ -1,0 +1,4 @@
+fn main() {
+    var value = 1e308
+    value *= 10.0
+}

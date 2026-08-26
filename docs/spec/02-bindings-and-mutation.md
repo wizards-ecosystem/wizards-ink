@@ -39,7 +39,8 @@ the outer for its scope). Redeclaring a name in the **same** scope is a compile 
 
 ## Value semantics
 
-Structs, enums, `String`, `List`, `Map` — every v0.1 type — has **value semantics**:
+Structs, enums, `String`, `List`, `Map`, `Set`, `Deque` — every ordinary data type — has
+**value semantics**:
 assignment, argument passing, and returning are semantically **copies**. Mutation is never
 observable through another variable.
 

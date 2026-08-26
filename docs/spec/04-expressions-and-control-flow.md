@@ -95,8 +95,9 @@ for {
 Form 3 with a `break` in the middle also covers everything do-while ever did
 (run-body-first loops), more readably.
 
-`for x in e` iterates a `List<T>` (binding each element by value), a range, or a
-`Map<K, V>` (binding `(key, value)` in insertion order — see tuple note below). Loops
+`for x in e` iterates a `List<T>`, `Set<T>`, or `Deque<T>` (binding each element by
+value), a range, or a `Map<K, V>` (binding `(key, value)` in insertion order — see tuple
+note below). Set iteration is insertion order; deque iteration is front to back. Loops
 are statements and evaluate to `()`.
 
 The binder is a **pattern**, not a name, and it destructures whatever it is given —
@@ -138,7 +139,7 @@ a non-match to go. `for (a, b) in pairs` and `for x in xs` are the same rule.
   more readable program anyway:
 
 ```wzi
-fn find_marked(grid: Grid) -> Option<Cell> {
+fn find_marked(grid: Grid) -> Cell? {
     for row in grid.rows {
         for cell in row {
             if cell.marked { return Some(cell) }
@@ -184,9 +185,24 @@ a fit at all, however well it types.
 ## Ranges
 
 
-`a..b` (exclusive) and `a..=b` (inclusive) over `Int`, usable in `for` and in `match`
-range patterns. Ranges are not first-class values in v0.1 — they appear only in those two
-positions.
+`a..b` (exclusive) and `a..=b` (inclusive) produce an ordinary `Range` value over `Int`
+([ADR-0051](../decisions/0051-ranges-are-values.md)). A range can be bound, passed,
+returned, stored, compared, interpolated, matched structurally, used as a map key, and
+iterated. `Range` has one representation for both spellings and carries the start, end,
+and whether the end is included.
+
+```wzi
+fn window(first: Int, last: Int) -> Range { first..=last }
+
+let selected = window(2, 5)
+for i in selected { ... }
+```
+
+Iteration stays lazy. A literal loop such as `for i in 0..1_000_000` does not allocate a
+Range value merely to take it apart again.
+
+In pattern position, `1..=5` is always an `Int` range pattern, never a literal Range to
+compare. Match a Range value with a binding or structural pattern.
 
 A range whose start is past its end is **empty**, and iterating it is not an error: `1..0`,
 `5..5`, and `1..=0` all run their body zero times, and `5..=5` runs it once. `for i in

@@ -103,7 +103,10 @@ fn stays_linear(program: impl Fn(usize) -> String) {
 fn pushing_to_a_local_list_is_linear() {
     stays_linear(|n| {
         format!(
-            "fn main() uses io {{\n    var xs: List<Int> = []\n    for i in 0..{n} {{\n        xs.push(i)\n    }}\n    print(\"{{xs.len()}}\")\n}}\n"
+            include_str!(
+                "fixtures/embedded/templates/in_place/pushing_to_a_local_list_is_linear-01.wzi"
+            ),
+            n = n
         )
     });
 }
@@ -112,7 +115,10 @@ fn pushing_to_a_local_list_is_linear() {
 fn pushing_through_a_field_is_linear() {
     stays_linear(|n| {
         format!(
-            "struct Bag {{\n    items: List<Int>\n}}\n\nfn main() uses io {{\n    var b = Bag(items: [])\n    for i in 0..{n} {{\n        b.items.push(i)\n    }}\n    print(\"{{b.items.len()}}\")\n}}\n"
+            include_str!(
+                "fixtures/embedded/templates/in_place/pushing_through_a_field_is_linear-01.wzi"
+            ),
+            n = n
         )
     });
 }
@@ -121,7 +127,10 @@ fn pushing_through_a_field_is_linear() {
 fn pushing_through_a_user_function_is_linear() {
     stays_linear(|n| {
         format!(
-            "fn add(xs: inout List<Int>, v: Int) {{\n    xs.push(v)\n}}\n\nfn main() uses io {{\n    var xs: List<Int> = []\n    for i in 0..{n} {{\n        add(&xs, i)\n    }}\n    print(\"{{xs.len()}}\")\n}}\n"
+            include_str!(
+                "fixtures/embedded/templates/in_place/pushing_through_a_user_function_is_linear-01.wzi"
+            ),
+            n = n
         )
     });
 }
@@ -130,7 +139,8 @@ fn pushing_through_a_user_function_is_linear() {
 fn writing_a_map_key_is_linear() {
     stays_linear(|n| {
         format!(
-            "fn main() uses io {{\n    var m: Map<Int, Int> = [:]\n    for i in 0..{n} {{\n        m[i] = i\n    }}\n    print(\"{{m.len()}}\")\n}}\n"
+            include_str!("fixtures/embedded/templates/in_place/writing_a_map_key_is_linear-01.wzi"),
+            n = n
         )
     });
 }
@@ -139,9 +149,9 @@ fn writing_a_map_key_is_linear() {
 fn a_value_the_program_still_shares_is_still_copied() {
     // The speed comes from uniqueness, not from mutating through a shared
     // reference: `copy` has to keep what it was given.
-    let (out, _, _) = both(
-        "fn main() uses io {\n    var xs = [1, 2, 3]\n    let copy = xs\n    xs.push(4)\n    print(\"{xs} {copy}\")\n}\n",
-    );
+    let (out, _, _) = both(include_str!(
+        "fixtures/embedded/programs/in_place/a_value_the_program_still_shares_is_still_copied-01.wzi"
+    ));
     assert_eq!(out, "[1, 2, 3, 4] [1, 2, 3]\n");
 }
 
@@ -149,17 +159,17 @@ fn a_value_the_program_still_shares_is_still_copied() {
 fn a_map_entry_keeps_its_position_when_written_through() {
     // Insertion order is guaranteed on every backend, so taking an entry out
     // and putting it back must not move it to the end.
-    let (out, _, _) = both(
-        "fn main() uses io {\n    var m: Map<String, Int> = [:]\n    m[\"a\"] = 1\n    m[\"b\"] = 2\n    m[\"a\"] = 3\n    print(\"{m.keys()}\")\n}\n",
-    );
+    let (out, _, _) = both(include_str!(
+        "fixtures/embedded/programs/in_place/a_map_entry_keeps_its_position_when_written_through-01.wzi"
+    ));
     assert_eq!(out, "[\"a\", \"b\"]\n");
 }
 
 #[test]
 fn two_disjoint_paths_of_one_value_are_both_written_back() {
-    let (out, _, _) = both(
-        "struct Pair {\n    a: List<Int>\n    b: List<Int>\n}\n\nfn both(x: inout List<Int>, y: inout List<Int>) {\n    x.push(1)\n    y.push(2)\n}\n\nfn main() uses io {\n    var p = Pair(a: [0], b: [9])\n    both(&p.a, &p.b)\n    print(\"{p.a} {p.b}\")\n}\n",
-    );
+    let (out, _, _) = both(include_str!(
+        "fixtures/embedded/programs/in_place/two_disjoint_paths_of_one_value_are_both_written_back-01.wzi"
+    ));
     assert_eq!(out, "[0, 1] [9, 2]\n");
 }
 
@@ -188,12 +198,16 @@ fn codes(source: &str) -> Vec<&'static str> {
 /// four that were missing, plus the one case that was covered.
 #[test]
 fn nothing_else_in_the_call_may_read_the_place() {
-    const HOLD: &str = "fn hold(xs: inout List<Int>, f: fn() -> Int) -> Int {\n    let n = f()\n    xs.push(9)\n    n\n}\n\n";
-    const RUN: &str = "fn run(xs: inout List<Int>, f: fn()) {\n    f()\n    xs.push(9)\n}\n\n";
+    const HOLD: &str = include_str!(
+        "fixtures/embedded/programs/in_place/nothing_else_in_the_call_may_read_the_place-01.wzi"
+    );
+    const RUN: &str = include_str!(
+        "fixtures/embedded/programs/in_place/nothing_else_in_the_call_may_read_the_place-02.wzi"
+    );
     for (what, source) in [
         (
             "a plain argument",
-            "fn take(xs: inout List<Int>, n: Int) {\n    xs.push(n)\n}\n\nfn main() uses io {\n    var xs = [1, 2, 3]\n    take(&xs, xs.len())\n}\n".to_string(),
+            include_str!("fixtures/embedded/programs/in_place/nothing_else_in_the_call_may_read_the_place-03.wzi").to_string(),
         ),
         (
             "a match guard",
@@ -232,21 +246,9 @@ fn nothing_else_in_the_call_may_read_the_place() {
 /// code are three copies of untested code.
 #[test]
 fn a_slice_with_a_path_after_it_reaches_the_original() {
-    let (out, _, _) = both(
-        "fn touch(xs: inout List<Int>) {
-    xs.push(0)
-}
-
-fn main() uses io {
-    var g = [[1, 2], [3, 4], [5, 6]]
-    g[1..3][0] = [9, 9]
-    var xs = [1, 2, 3, 4, 5]
-    xs[1..4][0] = 99
-    touch(&g[0..2][0])
-    print(\"{g} {xs}\")
-}
-",
-    );
+    let (out, _, _) = both(include_str!(
+        "fixtures/embedded/programs/in_place/a_slice_with_a_path_after_it_reaches_the_original-01.wzi"
+    ));
     assert_eq!(
         out,
         "[[1, 2, 0], [9, 9], [5, 6]] [1, 99, 3, 4, 5]

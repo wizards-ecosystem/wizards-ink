@@ -1,0 +1,7 @@
+struct Closed {
+    a: Int
+}
+
+enum Hidden {
+    A
+}

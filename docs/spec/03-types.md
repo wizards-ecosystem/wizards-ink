@@ -2,14 +2,17 @@
 
 Decisions: [ADR-0012 (generics in v0.1)](../decisions/0012-generics-in-v01.md),
 [ADR-0013 (numerics)](../decisions/0013-numeric-semantics.md),
-[ADR-0015 (object model)](../decisions/0015-object-model.md).
+[ADR-0015 (object model)](../decisions/0015-object-model.md),
+[ADR-0058 (Float is total)](../decisions/0058-float-is-total.md), and
+[ADR-0065 (type syntax)](../decisions/0065-type-syntax.md), and
+[ADR-0067 (`Set` and `Deque`)](../decisions/0067-set-and-deque.md).
 
 ## Built-in scalar types
 
 | Type | Definition |
 | --- | --- |
 | `Int` | 64-bit signed integer. **Overflow traps (panics) in every build mode.** Division or modulo by zero traps. Division truncates toward zero; `%` takes the dividend's sign (`-7 / 2 == -3`, `-7 % 2 == -1`). |
-| `Float` | IEEE 754 binary64. Follows IEEE semantics (`1.0 / 0.0` is `inf`, `0.0 / 0.0` is NaN). Every NaN-producing operation yields the **canonical NaN** (Wasm deterministic profile) on every backend, so float behavior is bit-identical everywhere. `==` is IEEE (`NaN != NaN`, `-0.0 == 0.0`); ordering for `sort` uses IEEE totalOrder so sorting is always total and deterministic. Float is excluded from map keys. |
+| `Float` | A finite IEEE 754 binary64 value. An operation that would produce NaN or an infinity panics; division or modulo by zero has the same panic as `Int`. `==` is IEEE on finite values (`-0.0 == 0.0`); ordering uses IEEE totalOrder, including `-0.0 < 0.0`. Float remains excluded from map keys. |
 | `Bool` | `true` / `false`. Conditions must be `Bool` — no truthiness. |
 | `String` | Immutable UTF-8 text with value semantics. Always interpolating ([chapter 8](08-strings.md)). |
 
@@ -18,21 +21,25 @@ There is no implicit numeric conversion: `Int` and `Float` never mix silently
 unsigned integer types (`Int32`, `UInt`, …) are deferred to the FFI milestone and do not
 exist in v0.1.
 
-Because they never mix, they never *print* alike either: a `Float` always shows a decimal
-point or an exponent, so `"{2.0}"` is `2.0` and never `2`. The non-finite values are
-`inf`, `-inf` and `NaN`, and a magnitude too large or small to write plainly takes an
-exponent (`1e300`) rather than three hundred digits. A format spec overrides all of this —
-`"{2.0:.0}"` is `2`, because that is what it asked for.
+Because they never mix, they never *print* alike either: `Show` for `Float` is the shortest
+decimal text that parses back to the same value, and always contains a decimal point or an
+exponent. Thus `"{2.0}"` is `2.0`, never `2`, while a large magnitude is `1e300` rather
+than three hundred digits. A format spec overrides this rendering — `"{2.0:.0}"` is `2`,
+because that is what it asked for.
 
 ```wzi
 print("{2.0} {-0.0} {1.0 / 3.0} {1e300}")    // 2.0 -0.0 0.3333333333333333 1e300
 print("{2.0:.0} {2.0:.2}")                   // 2 2.00
 ```
 
+`1.0 / 0.0` and `0.0 / 0.0` panic with `division by zero`; arithmetic overflow
+panics with `Float overflow`; `sqrt` panics when its argument is negative. None of
+these operations constructs a non-finite Float first.
+
 ## No null
 
-No reference is implicitly nullable. Absence is `Option<T>`, failure is `Result<T, E>` —
-both ordinary enums (below).
+No reference is implicitly nullable. Absence is `T?` (the canonical spelling of
+`Option<T>`), and failure is `Result<T, E>` — both ordinary enums (below).
 
 ## Structs
 
@@ -83,7 +90,7 @@ enum Chain {
 }
 ```
 
-`List`, `Map`, `Option` and a variant with no recursive payload all give the
+`List`, `Map`, `Set`, `Deque`, `Option` and a variant with no recursive payload all give the
 recursion somewhere to bottom out. A type that leads back to itself with no way
 out holds no values at all, and is rejected where it is declared
 (`unconstructible-type`):
@@ -124,10 +131,13 @@ fn swap_pair<A, B>(p: Pair<A, B>) -> Pair<B, A> {
 }
 ```
 
-Type arguments are inferred at use sites; explicit annotation is via the type position
-(`let p: Pair<Int, String> = ...`).
+Type arguments are inferred at ordinary call sites; explicit annotation is via the type
+position (`let p: Pair<Int, String> = ...`). The compiler-known empty collection
+constructors are the one value syntax that carries type arguments: `List<T>()`,
+`Map<K, V>()`, `Set<T>()`, and `Deque<T>()`. This is not general explicit type
+application; `f<Int>()` does not exist.
 
-## `Option` and `Result`
+## `T?`, `Option`, and `Result`
 
 Defined in the prelude as ordinary generic enums — not compiler magic:
 
@@ -146,13 +156,25 @@ enum Result<T, E> {
 The prelude re-exports `Some`, `None`, `Ok`, `Err` unqualified. See
 [chapter 7](07-errors.md) for `try`.
 
+`T?` and `Option<T>` name exactly the same type. `Option<T>` remains legal input, but
+`wzi fmt` writes the suffix when it is unambiguous:
+
+```wzi
+fn find(id: Int) -> User?
+let rows: List<Row?> = []
+```
+
+`T??` cannot mean a nested optional because it is already the or-else token. Write the
+outer layer explicitly as `Option<T?>`. An optional function value likewise stays
+`Option<fn(A) -> B>`: `fn(A) -> B?` means a function returning an optional `B`.
+
 Two operators make `Option` pleasant everywhere
 ([ADR-0022](../decisions/0022-shortcuts.md)):
 
 ```wzi
 let n = counts[word] ?? 0                 // ?? : unwrap Some, or evaluate the default
 let name = user?.nickname ?? "anonymous"  // ?. : None short-circuits the chain
-let len = maybe_line?.trim()?.len()       // Option<Int>; UFCS works through ?.
+let len = maybe_line?.trim()?.len()       // Int?; UFCS works through ?.
 ```
 
 `a ?? b` requires `a: Option<T>` and `b: T`, yields `T`, and evaluates `b` only when
@@ -164,32 +186,47 @@ operator works on `Result` — failure handling belongs to `try`
 
 ## Collections
 
-- `List<T>` — growable array (a "vector" in C++/Rust terms), value semantics — and
-  Wizzy's **only** sequence type: fixed-size arrays are deferred to the native/FFI
-  milestone as an optimization concern ([ADR-0022](../decisions/0022-shortcuts.md)).
+- `List<T>` — growable random-access array (a "vector" in C++/Rust terms), with value
+  semantics. Fixed-size arrays are deferred to the native/FFI milestone as an
+  optimization concern ([ADR-0022](../decisions/0022-shortcuts.md)).
   Literal: `[1, 2, 3]`; empty `[]` (needs
   an inferable or annotated element type). Indexing `xs[i]` traps on out-of-bounds, and
   `xs[i] = v` assigns in place (list must be `var`; traps on out-of-bounds);
-  `xs.get(i)` returns `Option<T>`. Core functions (dot-callable via UFCS): `push`, `pop`
-  (→ `Option<T>`), `len`, `contains`, `map`, `filter`, `swap(i, j)`, `sort()` (on
+  `xs.get(i)` returns `T?`. `List<T>()` constructs an empty list without needing an
+  expected type; `[]` remains legal when context supplies `T`. Core functions
+  (dot-callable via UFCS): `push`, `pop` (→ `T?`), `len`, `contains`, `map`, `filter`,
+  `swap(i, j)`, `sort()` (on
   `List<T: Ord>`), and on `List<String>`: `join(sep)`.
 - **Slices**: `xs[a..b]` (and `s[a..b]` on `String`) is a **value** that shares the
   underlying buffer — taking a slice is O(1) (a reference-count bump), and mutating a
   shared slice copies-on-write like any value. Write-back is `xs[a..b] = seg` or an
   inout path (`reverse(&xs[2..8])`). A slice that outlives its source simply keeps the
   buffer alive; there are no dangling views and no lifetime annotations.
-- `Map<K, V>` — hash map, value semantics. Literal: `["a": 1, "b": 2]`; empty `[:]`.
-  `m[k]` returns `Option<V>`; `m[k] = v` inserts/updates (map must be `var`). Core
+- `Map<K, V>` — hash map, value semantics. Non-empty literal: `["a": 1, "b": 2]`;
+  `Map<K, V>()` constructs an empty map. The former `[:]` spelling is a migration error.
+  `m[k]` returns `V?`; `m[k] = v` inserts/updates (map must be `var`). Core
   methods: `len`, `contains_key`, `remove`, `keys`, `values`.
   **Iteration order is insertion order, guaranteed on every backend**: updating an
   existing key keeps its position; removing and reinserting moves it to the end. (The
   only order that is identical across interpreter/VM/Wasm/native by construction and
   reproducible in tests — [research](../research/runtime.md).)
+- `Set<T>` — insertion-ordered hash set whose element type must have `Hash`, constructed
+  empty as `Set<T>()`.
+  `add(value)` mutates and returns `()`; `remove(value)` returns whether an element was
+  removed; `contains`, `len`, `union`, `intersect`, and `difference` are pure queries.
+  Iteration follows insertion order. `union` keeps the left set's order and appends unseen
+  right elements; `intersect` and `difference` retain the left set's order. Adding an
+  existing element does not move it; removing and reinserting moves it to the end.
+- `Deque<T>` — double-ended queue with O(1) `push_front`, `push_back`, `pop_front`, and
+  `pop_back`, constructed empty as `Deque<T>()`. The pushes mutate and return `()`; the
+  pops return `T?`. `front()` and `back()` inspect without mutation and return `T?`;
+  `len()` reports the number of elements. Iteration is front to back. A deque has value
+  semantics, not channel-like shared identity.
 
 Map keys are any type with a derived `Hash` ([chapter 10](10-traits.md)) — scalars,
-tuples, lists, structs, enums, and maps of them. That mechanically excludes `Float` and
-anything containing one: hashing needs an equivalence relation, and IEEE equality is not
-one.
+tuples, lists, deques, sets, structs, enums, and maps of them. Set elements follow the
+same rule. That mechanically excludes `Float` and anything containing one: hashing needs
+an equivalence relation, and IEEE equality is not one.
 
 ## Concurrency handles
 

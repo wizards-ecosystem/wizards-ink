@@ -57,34 +57,7 @@ enum Ty {
 }
 
 /// The declarations every program starts with.
-const PRELUDE: &str = "struct P {
-    a: Int
-    b: String
-}
-
-enum E {
-    Zero
-    One(Int)
-    Two(Int, String)
-}
-
-fn twice(n: Int) -> Int {
-    n * 2
-}
-
-fn label(p: P) -> String {
-    \"{p.a}:{p.b}\"
-}
-
-fn apply(n: Int, f: fn(Int) -> Int) -> Int {
-    f(n)
-}
-
-fn bump(x: inout Int, by: Int) {
-    x += by
-}
-
-";
+const PRELUDE: &str = include_str!("fixtures/embedded/programs/differential/below-01.wzi");
 
 /// An expression of exactly this type. Type-first, so the program compiles by
 /// construction rather than by luck.
@@ -330,7 +303,9 @@ impl Statements {
 /// `main` holding these.
 fn assemble(statements: &[String]) -> String {
     let mut out = String::from(PRELUDE);
-    out.push_str("fn main() uses io {\n");
+    out.push_str(include_str!(
+        "fixtures/embedded/templates/differential/assemble-01.wzi"
+    ));
     for statement in statements {
         out.push_str(statement);
     }
@@ -352,7 +327,11 @@ fn program(rng: &mut Rng) -> Vec<String> {
             0 | 1 => {
                 let ty = ANY[rng.below(ANY.len())];
                 let name = format!("v{}", scope.len());
-                out.push(&format!("    let {name} = {}\n", expr(rng, ty, 2, &scope)));
+                out.push(&format!(
+                    include_str!("fixtures/embedded/templates/differential/program-01.wzi"),
+                    expr(rng, ty, 2, &scope),
+                    name = name
+                ));
                 scope.push((name, ty));
             }
             // A counted loop accumulating into a `var`, which is the shape
@@ -361,8 +340,10 @@ fn program(rng: &mut Rng) -> Vec<String> {
                 let name = format!("v{}", scope.len());
                 let bound = rng.below(4);
                 out.push(&format!(
-                    "    var {name} = 0\n    for _ in 0..{bound} {{\n        {name} += {}\n    }}\n",
-                    expr(rng, Ty::Int, 1, &scope)
+                    include_str!("fixtures/embedded/templates/differential/program-02.wzi"),
+                    expr(rng, Ty::Int, 1, &scope),
+                    name = name,
+                    bound = bound
                 ));
                 scope.push((name, Ty::Int));
             }
@@ -374,9 +355,10 @@ fn program(rng: &mut Rng) -> Vec<String> {
             5 => {
                 let name = format!("v{}", scope.len());
                 out.push(&format!(
-                    "    var {name} = {}\n    bump(&{name}, {})\n",
+                    include_str!("fixtures/embedded/templates/differential/program-03.wzi"),
                     expr(rng, Ty::Int, 1, &scope),
-                    expr(rng, Ty::Int, 1, &scope)
+                    expr(rng, Ty::Int, 1, &scope),
+                    name = name
                 ));
                 scope.push((name, Ty::Int));
             }
@@ -389,10 +371,11 @@ fn program(rng: &mut Rng) -> Vec<String> {
                 let original = format!("v{}", scope.len());
                 let copy = format!("v{}", scope.len() + 1);
                 out.push(&format!(
-                    "    let {original} = {}\n    var {copy} = {original}\n    \
-                     {copy}.a = {}\n    print(\"{{{original}}}|{{{copy}}}\")\n",
+                    include_str!("fixtures/embedded/templates/differential/program-04.wzi"),
                     expr(rng, Ty::Rec, 2, &scope),
-                    expr(rng, Ty::Int, 1, &scope)
+                    expr(rng, Ty::Int, 1, &scope),
+                    original = original,
+                    copy = copy
                 ));
                 scope.push((original, Ty::Rec));
                 scope.push((copy, Ty::Rec));
@@ -697,7 +680,7 @@ fn a_failure_shrinks_to_the_statement_that_caused_it() {
 /// than panicking.
 #[test]
 fn shrinking_will_not_break_the_program_it_is_shrinking() {
-    let mut statements = vec!["    let v0 = 6 * 7\n".to_string()];
+    let mut statements = vec![include_str!("fixtures/embedded/templates/differential/shrinking_will_not_break_the_program_it_is_shrinking-01.wzi").to_string()];
     for n in 0..8 {
         statements.push(format!("    print(\"{n}\")\n"));
     }

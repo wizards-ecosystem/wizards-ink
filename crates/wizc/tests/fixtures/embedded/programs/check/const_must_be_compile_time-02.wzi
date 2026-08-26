@@ -1,0 +1,16 @@
+struct Point {
+    x: Float
+    y: Float
+}
+
+let ORIGIN = Point(x: 0.0, y: 0.0)
+
+let MAX_RETRIES = 3
+
+let GREETING = "hello {MAX_RETRIES}"
+
+fn f() uses io {
+    let _ = ORIGIN.x
+    let _ = MAX_RETRIES
+    print(GREETING)
+}

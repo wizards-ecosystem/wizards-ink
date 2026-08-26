@@ -1,0 +1,14 @@
+fn boom() -> Int {
+    panic("stop")
+}
+
+fn main() uses io {
+    scope {
+        let _ = spawn boom()
+        var total = 0
+        for i in 0..2000000 {
+            total += i
+        }
+        print("{total}")
+    }
+}

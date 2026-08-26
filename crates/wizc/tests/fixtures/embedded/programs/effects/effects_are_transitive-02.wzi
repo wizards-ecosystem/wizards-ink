@@ -1,0 +1,7 @@
+fn inner() uses io {
+    print("x")
+}
+
+fn middle() {
+    inner()
+}

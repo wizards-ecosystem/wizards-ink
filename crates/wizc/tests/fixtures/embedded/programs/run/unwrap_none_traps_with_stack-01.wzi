@@ -1,0 +1,12 @@
+fn deep() -> Int {
+    let n: Int? = None
+    n.unwrap()
+}
+
+fn mid() -> Int {
+    deep()
+}
+
+fn main() {
+    let _ = mid()
+}

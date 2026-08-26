@@ -1,0 +1,9 @@
+fn wrap(name: String) -> Result<String, String> uses io {
+    let inner = try open(name)
+    close(inner)
+    Ok("done")
+}
+
+fn main() uses io {
+    print("{wrap("a")}")
+}

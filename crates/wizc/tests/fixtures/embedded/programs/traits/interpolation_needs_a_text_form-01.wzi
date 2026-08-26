@@ -1,0 +1,7 @@
+struct P {
+    x: Int
+}
+
+fn f(p: P) -> String {
+    "{p}"
+}

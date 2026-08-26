@@ -1,0 +1,15 @@
+struct Pair<A, B> {
+    first: A
+    second: B
+}
+
+fn swap_pair<A, B>(p: Pair<A, B>) -> Pair<B, A> {
+    Pair(first: p.second, second: p.first)
+}
+
+fn f() {
+    let p = Pair(first: 1, second: "a")
+    let q = swap_pair(p)
+    let _ = q.first.len()
+    let _ = q.second + 1
+}

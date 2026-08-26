@@ -293,23 +293,20 @@ impl<'a> Checker<'a> {
 
     // ---- diagnostics ----
 
-    /// The rendered type of a field holding a function, when this receiver has
-    /// one under that name. Substituted, so a generic struct shows the type at
-    /// this call rather than the declaration's parameters.
-    fn fn_field(&mut self, recv: &Ty, name: &str) -> Option<String> {
+    fn fn_field(&mut self, recv: &Ty, name: &str) -> Option<(u32, Ty)> {
         let Ty::Struct(id, args) = self.u.shallow(recv) else {
             return None;
         };
-        let field = self
+        let (index, field) = self
             .world
             .struct_info(id)
             .fields
             .iter()
-            .find(|(field, _)| field == name)?
-            .1
-            .clone();
+            .enumerate()
+            .find(|(_, (field, _))| field == name)?;
+        let field = field.1.clone();
         let field = field.instantiate(&args);
-        matches!(field, Ty::Fn(..)).then(|| self.show(&field))
+        matches!(&field, Ty::Fn(..)).then_some((index as u32, field))
     }
 
     fn error(&mut self, code: &'static str, span: Span, message: impl Into<String>) {
@@ -526,7 +523,7 @@ impl<'a> Checker<'a> {
             // And a name bound with nothing known about it is one `mark_pattern`
             // put in scope so the body would not report a name the author did
             // write — whether it is a binding at all is what was not known.
-            used: is_param || name == "_" || nothing_known,
+            used: is_param || name.starts_with('_') || nothing_known,
         });
         body.scopes
             .last_mut()
@@ -960,12 +957,8 @@ impl<'a> Checker<'a> {
             ExprKind::Call { callee, args } => self.infer_call(expr, callee, &args, span),
             ExprKind::Index { base, index } => self.infer_index(expr, base, index, false, span).0,
             ExprKind::Range { .. } => {
-                self.error(
-                    "range-position",
-                    span,
-                    "ranges appear only in `for` headers and index positions in v0.1",
-                );
-                Ty::Error
+                self.check_range_bounds(expr);
+                Ty::Struct(self.world.range, Vec::new())
             }
             ExprKind::Unary { op, operand } => {
                 let ty = self.infer_expr(operand, None);
@@ -1073,6 +1066,52 @@ impl<'a> Checker<'a> {
                     );
                 }
                 ok
+            }
+            ExprKind::EmptyCollection { kind, types } => {
+                let expected_arity = match kind {
+                    ast::CollectionKind::List => 1,
+                    ast::CollectionKind::Map => 2,
+                    ast::CollectionKind::Set | ast::CollectionKind::Deque => 1,
+                };
+                let name = match kind {
+                    ast::CollectionKind::List => "List",
+                    ast::CollectionKind::Map => "Map",
+                    ast::CollectionKind::Set => "Set",
+                    ast::CollectionKind::Deque => "Deque",
+                };
+                let lowered: Vec<_> = types.into_iter().map(|ty| self.lower_type(ty)).collect();
+                if lowered.len() != expected_arity {
+                    self.error(
+                        "type-arity",
+                        span,
+                        format!(
+                            "`{name}` takes {expected_arity} type argument{}, found {}",
+                            if expected_arity == 1 { "" } else { "s" },
+                            lowered.len()
+                        ),
+                    );
+                    Ty::Error
+                } else {
+                    match kind {
+                        ast::CollectionKind::List => {
+                            Ty::List(Box::new(lowered.into_iter().next().unwrap()))
+                        }
+                        ast::CollectionKind::Map => {
+                            let mut lowered = lowered.into_iter();
+                            let key = lowered.next().unwrap();
+                            let value = lowered.next().unwrap();
+                            self.map_keys.push((span, key.clone()));
+                            Ty::Map(Box::new(key), Box::new(value))
+                        }
+                        ast::CollectionKind::Set => {
+                            let elem = lowered.into_iter().next().unwrap();
+                            Ty::Set(Box::new(elem))
+                        }
+                        ast::CollectionKind::Deque => {
+                            Ty::Deque(Box::new(lowered.into_iter().next().unwrap()))
+                        }
+                    }
+                }
             }
             ExprKind::List(elems) => {
                 let elem = self.u.fresh();
@@ -1505,6 +1544,13 @@ impl<'a> Checker<'a> {
                 Resolved::Value(NameRes::Fn(id), _) => {
                     if self.const_mode {
                         return self.const_call_error(span);
+                    }
+                    // Overloads are distinguished by their first argument. A
+                    // zero-parameter local has no such argument and therefore
+                    // cannot overlap a prelude function that does: the local
+                    // name is the only callable meaning of `f()`.
+                    if self.world.fn_info(id).params.is_empty() {
+                        return self.check_fn_call(expr, CallTarget::Fn(id), args, None, span);
                     }
                     // A local definition shadows the prelude, but only when it
                     // *fits*: `fn map(p: Pixel)` beside `[1, 2].map(f)` is one
@@ -2622,56 +2668,86 @@ impl<'a> Checker<'a> {
             }
         }
 
+        let field = self.fn_field(&recv_ty, &name.text);
+        if let Some((_, field_ty)) = &field
+            && !candidates.is_empty()
+        {
+            let shown = self.show(&recv_ty);
+            let field = self.show(field_ty);
+            let base_span = self.ast.expr(base).span;
+            let function_tail_start = args
+                .first()
+                .map(|arg| self.ast.expr(arg.value).span.start)
+                .unwrap_or(span.end - 1);
+            let mut diagnostic = Diagnostic::error(
+                "ambiguous-call",
+                name.span,
+                format!(
+                    "`{}` is both a field of {shown} holding `{field}` and an in-scope \
+                     function taking {shown} first",
+                    name.text
+                ),
+            );
+            if optional {
+                diagnostic
+                    .message
+                    .push_str(" â€” choose one inside a `match` so `None` still short-circuits");
+            } else {
+                diagnostic = diagnostic
+                    .with_fixit(
+                        "call the field",
+                        vec![
+                            TextEdit {
+                                span: Span::new(base_span.start, base_span.start),
+                                replacement: "(".into(),
+                            },
+                            TextEdit {
+                                span: Span::new(name.span.end, name.span.end),
+                                replacement: ")".into(),
+                            },
+                        ],
+                        Applicability::MachineApplicable,
+                    )
+                    .with_fixit(
+                        "call the function",
+                        vec![
+                            TextEdit {
+                                span: Span::new(base_span.start, base_span.start),
+                                replacement: format!("{}(", name.text),
+                            },
+                            TextEdit {
+                                span: Span::new(base_span.end, function_tail_start),
+                                replacement: if args.is_empty() { "" } else { ", " }.into(),
+                            },
+                        ],
+                        Applicability::MachineApplicable,
+                    );
+            }
+            self.tables.diagnostics.push(diagnostic);
+            for arg in args {
+                self.infer_arg(arg.value, None, false);
+            }
+            return Ty::Error;
+        }
+
         let result_ty = match candidates.as_slice() {
             [] => {
-                let shown = self.show(&recv_ty);
-                // A field holding a function is the one shape where the reader
-                // has every right to expect a dot-call to work. `a.f(b)` *is*
-                // `f(a, b)` ([ADR-0020]), and there is no method concept to
-                // fall back to — so the answer is the parentheses that say
-                // which of the two is meant, written out.
-                if let Some(field) = self.fn_field(&recv_ty, &name.text) {
-                    let base_span = self.ast.expr(base).span;
-                    self.tables.diagnostics.push(
-                        Diagnostic::error(
-                            "unknown-method",
-                            name.span,
-                            format!(
-                                "`{}` is a field of {shown} holding `{field}`, and a dot-call is \
-                                 a call to a function taking {shown} first",
-                                name.text
-                            ),
-                        )
-                        .with_fixit(
-                            "call what the field holds",
-                            vec![
-                                TextEdit {
-                                    span: Span::new(base_span.start, base_span.start),
-                                    replacement: "(".into(),
-                                },
-                                TextEdit {
-                                    span: Span::new(name.span.end, name.span.end),
-                                    replacement: ")".into(),
-                                },
-                            ],
-                            Applicability::MachineApplicable,
-                        ),
-                    );
+                if let Some((index, field_ty)) = field {
+                    self.tables.field_res.insert(expr, index);
+                    self.check_value_call(expr, field_ty, args, span)
+                } else {
+                    let shown = self.show(&recv_ty);
+                    let mut message =
+                        format!("no in-scope function `{}` takes {shown} first", name.text);
+                    if let Some(suggestion) = self.suggest_for(&name.text, &recv_ty) {
+                        message.push_str(&format!(" — did you mean `{suggestion}`?"));
+                    }
+                    self.error("unknown-method", name.span, message);
                     for arg in args {
                         self.infer_arg(arg.value, None, false);
                     }
                     return Ty::Error;
                 }
-                let mut message =
-                    format!("no in-scope function `{}` takes {shown} first", name.text);
-                if let Some(suggestion) = self.suggest_for(&name.text, &recv_ty) {
-                    message.push_str(&format!(" — did you mean `{suggestion}`?"));
-                }
-                self.error("unknown-method", name.span, message);
-                for arg in args {
-                    self.infer_arg(arg.value, None, false);
-                }
-                return Ty::Error;
             }
             [target] => {
                 let target = *target;
@@ -3565,25 +3641,24 @@ impl<'a> Checker<'a> {
                 iterable,
                 body,
             } => {
-                let elem_ty = if let ExprKind::Range { .. } = self.ast.expr(*iterable).kind {
-                    self.check_range_bounds(*iterable);
-                    Ty::Int
-                } else {
-                    let span = self.ast.expr(*iterable).span;
-                    let ty = self.infer_expr(*iterable, None);
-                    match self.u.shallow(&ty) {
-                        Ty::List(elem) => (*elem).clone(),
-                        Ty::Map(k, v) => Ty::Tuple(vec![(*k).clone(), (*v).clone()]),
-                        Ty::Error | Ty::Never => Ty::Error,
-                        other => {
-                            let shown = display(&self.u.resolve(&other), self.world);
-                            self.error(
-                                "not-iterable",
-                                span,
-                                format!("`for` iterates a List, Map, or range, not {shown}"),
-                            );
-                            Ty::Error
-                        }
+                let span = self.ast.expr(*iterable).span;
+                let ty = self.infer_expr(*iterable, None);
+                let elem_ty = match self.u.shallow(&ty) {
+                    Ty::List(elem) => (*elem).clone(),
+                    Ty::Map(k, v) => Ty::Tuple(vec![(*k).clone(), (*v).clone()]),
+                    Ty::Set(elem) | Ty::Deque(elem) => (*elem).clone(),
+                    Ty::Struct(id, _) if id == self.world.range => Ty::Int,
+                    Ty::Error | Ty::Never => Ty::Error,
+                    other => {
+                        let shown = display(&self.u.resolve(&other), self.world);
+                        self.error(
+                            "not-iterable",
+                            span,
+                            format!(
+                                "`for` iterates a List, Map, Set, Deque, or Range, not {shown}"
+                            ),
+                        );
+                        Ty::Error
                     }
                 };
                 self.push_scope(self.ast.expr(*body).span);
@@ -4038,7 +4113,7 @@ impl<'a> Checker<'a> {
                     format!("`{blamed}` is a type parameter without {article} `{wanted}` bound")
                 }
                 Ty::Float if check.wanted == Trait::Hash => {
-                    "`Float` equality is IEEE, so a `Float` can never be a map key".to_string()
+                    "`Float` is deliberately not hashable".to_string()
                 }
                 Ty::Fn(..) => format!("`{blamed}` is a function"),
                 _ => format!("`{blamed}` does not"),
@@ -4514,6 +4589,7 @@ fn collect_accesses(ast: &ast::Module, expr: ExprId, f: &mut impl FnMut(&str, &[
         ExprKind::Spawn(inner) | ExprKind::Scope(inner) => collect_accesses(ast, *inner, f),
         ExprKind::Return(Some(value)) => collect_accesses(ast, *value, f),
         ExprKind::Missing
+        | ExprKind::EmptyCollection { .. }
         | ExprKind::Hole
         | ExprKind::Break
         | ExprKind::Continue
@@ -4591,9 +4667,11 @@ fn const_allowed(kind: &ExprKind) -> bool {
             | ExprKind::Name(_)
             | ExprKind::Unary { .. }
             | ExprKind::Binary { .. }
+            | ExprKind::Range { .. }
             | ExprKind::Tuple(_)
             | ExprKind::List(_)
             | ExprKind::MapLit(_)
+            | ExprKind::EmptyCollection { .. }
             | ExprKind::Call { .. }
             | ExprKind::MethodCall { .. }
             | ExprKind::Field { .. }

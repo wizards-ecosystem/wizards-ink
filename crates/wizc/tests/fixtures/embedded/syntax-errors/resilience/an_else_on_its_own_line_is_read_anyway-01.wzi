@@ -1,0 +1,4 @@
+fn f(a: Bool) -> Int {
+    if a { 1 }
+    else { zzz_canary }
+}

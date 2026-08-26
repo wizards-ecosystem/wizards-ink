@@ -1,0 +1,4 @@
+fn f(o: Int?) -> Result<Int, ParseError> {
+    let n = try o
+    Ok(n)
+}

@@ -1,0 +1,4 @@
+fn main() uses io {
+    let d = 0
+    print("{1 / d}")
+}

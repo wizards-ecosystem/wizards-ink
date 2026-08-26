@@ -19,29 +19,7 @@ fn session(source: &str) -> Session {
     session
 }
 
-const PROGRAM: &str = "\
-/// The straight-line distance between two points.
-///
-/// Second paragraph.
-pub fn distance(a: Int, b: Int) -> Int {
-    b - a
-}
-
-/// A thing kept to itself.
-fn hidden(n: Int) -> Int {
-    n
-}
-
-/// Greets everyone, loudly.
-pub fn greet(name: String) uses io {
-    print(\"Hello, {name}!\")
-}
-
-fn main() uses io {
-    greet(\"a\")
-    print(\"{distance(1, 4)} {hidden(1)}\")
-}
-";
+const PROGRAM: &str = include_str!("fixtures/embedded/programs/docs/session-01.wzi");
 
 #[test]
 fn a_doc_comment_belongs_to_the_item_below_it() {
@@ -61,9 +39,9 @@ fn a_doc_comment_belongs_to_the_item_below_it() {
 
 #[test]
 fn a_blank_line_ends_the_run() {
-    let session = session(
-        "/// Not about this one.\n\n/// About this one.\nfn main() uses io {\n    print(\"hi\")\n}\n",
-    );
+    let session = session(include_str!(
+        "fixtures/embedded/programs/docs/a_blank_line_ends_the_run-01.wzi"
+    ));
     let main = session
         .checked
         .world
@@ -108,7 +86,9 @@ fn private_is_for_writing_not_publishing() {
 #[test]
 fn an_undocumented_item_says_so_rather_than_showing_nothing() {
     let page = wizc::docgen::render(
-        &session("pub fn bare(n: Int) -> Int {\n    n\n}\nfn main() {\n}\n"),
+        &session(include_str!(
+            "fixtures/embedded/programs/docs/an_undocumented_item_says_so_rather_than_showing_nothing-01.wzi"
+        )),
         false,
     );
     assert!(page.contains("undocumented"));
@@ -141,9 +121,9 @@ fn the_page_is_a_rendering_of_the_items() {
 fn a_signature_cannot_break_out_of_the_page() {
     // `List<String>` renders angle brackets, and a name reaches attribute
     // position as well as text.
-    let session = session(
-        "/// Quotes: \"like this\".\npub fn wrap(xs: List<String>) -> List<String> {\n    xs\n}\n",
-    );
+    let session = session(include_str!(
+        "fixtures/embedded/programs/docs/a_signature_cannot_break_out_of_the_page-01.wzi"
+    ));
     let page = wizc::docgen::render(&session, false);
     assert!(page.contains("List&lt;String&gt;"), "{page}");
     assert!(page.contains("&quot;like this&quot;"), "{page}");

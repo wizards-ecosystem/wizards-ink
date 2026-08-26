@@ -1,0 +1,3 @@
+fn f() {
+    let x = xs.map(fn(a) { a.map(fn(b) { b + 1 }) })
+}

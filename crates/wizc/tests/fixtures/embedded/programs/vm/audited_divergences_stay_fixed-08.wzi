@@ -1,0 +1,9 @@
+fn rev(xs: inout List<Int>) {
+    xs.push(0)
+}
+
+fn main() uses io {
+    var xs = [1]
+    rev(&xs[1..9])
+    print("{xs}")
+}

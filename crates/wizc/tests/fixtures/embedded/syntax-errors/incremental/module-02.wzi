@@ -1,0 +1,4 @@
+fn main() uses io {
+    print("two")
+    let x = 1 +
+}

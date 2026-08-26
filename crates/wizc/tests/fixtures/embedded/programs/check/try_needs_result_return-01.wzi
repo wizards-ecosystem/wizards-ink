@@ -1,0 +1,7 @@
+fn parse(s: String) -> Result<Int, ParseError> {
+    s.parse_int()
+}
+
+fn f(s: String) -> Int {
+    try parse(s)
+}

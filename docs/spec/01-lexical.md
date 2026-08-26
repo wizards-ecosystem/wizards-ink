@@ -44,7 +44,8 @@ A line **continues** onto the next (the newline is not a terminator) if and only
 
 1. it ends inside an open delimiter — `(`, `[`, `{` of an expression context — or
 2. it ends with a binary operator, `=`, `=>`, or `,` — or
-3. the **next** line's first token is `.` (method/field chains continue leading-dot style) — or
+3. it ends with `.`, or `?.`, or the **next** line's first token is `.` or `?.`
+   (field/call chains) — or
 4. it is part of a `fn` or `test` header and the **next** line's first token is `->`, `uses`,
    or `{`
 
@@ -68,6 +69,11 @@ let name = raw
     .trim()
     .to_lower()            // continues: next lines start with `.`
 
+let city = order?.
+    customer?.
+    address?.
+    city                   // accepted; `wzi fmt` writes leading `?.`
+
 fn summarise(rows: List<Row>, cutoff: Int) -> Summary
     uses fs, io
 {                          // continues: a header, and `{` opens its body
@@ -85,14 +91,13 @@ Two companion rules close the classic newline-inference bug holes
 - **An unused non-unit expression result is a compile error.** Only the final expression
   of a block may produce a value without consuming it; a discarded value must be written
   `let _ = expr`. A stray `-c` statement is therefore an error, never silently dead code.
-- **A name bound and never mentioned is a warning.** `_` is how you say you do not want
-  something, so a name that is never used has an obvious spelling: `let _ = f()`,
-  `for _ in 0..n`. It is a *warning* and not an error because an unfinished body is in
-  progress rather than broken — the same reason `???` is one — and `wzi check
-  --deny-warnings` is what makes it fatal in CI. Two exemptions, both because `_` would
-  mean something else there: a **parameter** is the caller's contract rather than the
-  body's choice, and a **`resource`** binding *is* the resource's lifetime, so a name
-  never mentioned again is doing its whole job.
+- **A name bound and never mentioned is a warning.** `_` discards a value; a leading
+  underscore on a real name records intentional non-use while keeping it referable:
+  `let _reason = reason`. An ordinary unused name is a *warning*, not an error, because
+  an unfinished body is in progress rather than broken — the same reason `???` is one —
+  and `wzi check --deny-warnings` makes it fatal in CI. Parameters and `resource`
+  bindings are also exempt: a parameter is the caller's contract, and a resource name
+  records its lifetime even when it is only consumed by cleanup.
 
 Struct fields, enum variants, function parameters and arguments, list/map elements, type
 arguments, and match arms are separated by **newlines or commas** — a trailing comma is
@@ -109,16 +114,21 @@ return try import pub inout true false test assert uses effect
 spawn scope resource
 ```
 
-Reserved for future versions (cannot be used as identifiers now):
+Claimed by recorded future designs (cannot be used as identifiers now):
 
 ```
-trait impl actor shared unsafe
-extern where defer while do loop
-query requires ensures spec fip component
+actor shared query fip component requires ensures spec
 ```
 
-`???` is a typed hole ([chapter 4](04-expressions-and-control-flow.md)), which is why a
-bare `?` is an error rather than something to guess at.
+Shut permanently and reserved only to power a direct diagnostic:
+
+```
+while do loop trait impl unsafe extern where defer
+```
+
+`???` is a typed hole ([chapter 4](04-expressions-and-control-flow.md)). A single `?`
+is the optional-type suffix in a type position; in an expression it is an error that
+points to `??`, `?.`, or prefix `try` as appropriate.
 
 `while`, `do`, and `loop` are reserved **solely to power the diagnostic** — Wizzy has
 exactly one loop ([spec/04](04-expressions-and-control-flow.md)), and writing
@@ -157,6 +167,7 @@ functions/variables/modules, `UpperCamelCase` for types and enum variants.
 && || !                boolean (short-circuiting)
 ??                     or-else: a ?? b unwraps Some(a) or evaluates b (Option sugar)
 ?.                     optional chaining: expr?.field / expr?.f(args), None short-circuits
+?                      optional type suffix: T? is Option<T> (type positions only)
 =                      assignment (to an existing var / inout target only)
 += -= *= /= %=         compound assignment
 -> => . , : :: & ( ) [ ] { }
@@ -171,9 +182,16 @@ error: Wizzy has no ++ operator
 ```
 
 `&` is legal only as the first token of a call argument, flush against its operand
-(`f(&x)`, `sort(&scores)`) — see [chapter 5](05-functions.md); a future bitwise-and would
-arrive with the standard whitespace discipline and cannot collide (argument lists sit
-inside parens, where newline termination is suspended anyway). `?` appears only inside
-the two-character tokens `??` and `?.` ([ADR-0022](../decisions/0022-shortcuts.md)) —
-bare `?` is a parse error (error propagation is the `try` prefix,
-[chapter 7](07-errors.md)). `::` is reserved (unused in v0.1).
+(`f(&x)`, `sort(&scores)`) — see [chapter 5](05-functions.md). Bitwise operations are
+named prelude functions; Wizzy has no bitwise operators. `?` after a type spells
+`Option` ([ADR-0065](../decisions/0065-type-syntax.md)); in expressions, the only
+question-mark forms are `??` and `?.` ([ADR-0022](../decisions/0022-shortcuts.md)), and
+error propagation is the `try` prefix ([chapter 7](07-errors.md)). `::` is reserved
+(unused in v0.1).
+
+The rest of the punctuation surface is closed
+([ADR-0056](../decisions/0056-reserved-ledger.md)). `;`, `@`, `#`, `$`, `'`, backtick,
+`~`, `^`, `<<`, `>>`, and a backslash outside a string each produce a teaching error
+that names the supported spelling or says that the construct does not exist. `where`,
+`defer`, `trait`, `impl`, `unsafe`, and `extern` are likewise reserved for direct
+diagnostics, not future syntax commitments.

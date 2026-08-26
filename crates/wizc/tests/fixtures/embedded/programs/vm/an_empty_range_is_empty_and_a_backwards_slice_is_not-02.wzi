@@ -1,0 +1,4 @@
+fn main() uses io {
+    let xs = [10, 20, 30, 40]
+    print("{xs[3..1]}")
+}

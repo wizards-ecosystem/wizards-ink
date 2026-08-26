@@ -24,33 +24,7 @@ fn nth(source: &str, needle: &str, n: usize) -> u32 {
         .0 as u32
 }
 
-const PROGRAM: &str = "\
-struct User {
-    id: Int
-    name: String
-}
-
-fn shade(on: Bool) -> Int {
-    if on { 1 } else { 0 }
-}
-
-fn main() uses io {
-    let x = 1
-    if x > 0 {
-        let x = \"shadow\"
-        print(x)
-    }
-    let (low, high) = (1, 7)
-    let u = User(id: 7, name: \"a\")
-    let n = shade(true)
-    print(\"{low}{high}{u.name}{x}{n}\")
-}
-
-test \"a test may do what the program declares\" {
-    print(\"inside a test\")
-    assert 1 == 1
-}
-";
+const PROGRAM: &str = include_str!("fixtures/embedded/programs/queries/nth-01.wzi");
 
 #[test]
 fn hovering_a_binding_declaration_answers_about_the_binding() {
@@ -105,7 +79,9 @@ fn a_shadow_wins_where_it_shadows() {
 
 #[test]
 fn a_binding_is_not_in_scope_inside_its_own_initializer() {
-    let source = "fn main() uses io {\n    let y = y\n    print(\"{y}\")\n}\n";
+    let source = include_str!(
+        "fixtures/embedded/programs/queries/a_binding_is_not_in_scope_inside_its_own_initializer-01.wzi"
+    );
     let session = session(source);
     let at = nth(source, "= y", 0) + 2;
     assert!(
@@ -139,6 +115,35 @@ fn a_direct_calls_callee_has_an_answer() {
     );
     let hover = session.hover("main.wzi", at).expect("a hover");
     assert_eq!(hover.what, "fn shade");
+}
+
+#[test]
+fn callable_field_queries_use_the_instantiated_type() {
+    let source = include_str!(
+        "fixtures/embedded/programs/queries/callable_field_queries_use_the_instantiated_type-01.wzi"
+    );
+    let session = session(source);
+    assert!(
+        session.diagnostics().is_empty(),
+        "{:?}",
+        session.diagnostics()
+    );
+
+    for (needle, ty) in [
+        ("number.make()", "fn() -> Int"),
+        ("maybe?.make()", "fn() -> String"),
+    ] {
+        let at = nth(source, needle, 0) + needle.find("make").unwrap() as u32;
+        assert_eq!(session.type_at("main.wzi", at).as_deref(), Some(ty));
+        let hover = session.hover("main.wzi", at).expect("a field hover");
+        assert_eq!(hover.what, "field Factory.make");
+        assert_eq!(hover.ty.as_deref(), Some(ty));
+        let definition = session
+            .definition("main.wzi", at)
+            .expect("the field declaration");
+        assert_eq!((definition.start.line, definition.start.column), (1, 4));
+        assert_eq!((definition.end.line, definition.end.column), (1, 8));
+    }
 }
 
 #[test]
@@ -177,7 +182,13 @@ fn inside_a_test_block_effects_are_allowed() {
 fn nowhere_is_not_the_same_answer_as_nothing() {
     let session = session(PROGRAM);
     // Between two items: not inside any function at all.
-    let nowhere = nth(PROGRAM, "\n\nfn shade", 0);
+    let nowhere = nth(
+        PROGRAM,
+        include_str!(
+            "fixtures/embedded/templates/queries/nowhere_is_not_the_same_answer_as_nothing-01.wzi"
+        ),
+        0,
+    );
     assert!(session.allowed_effects("main.wzi", nowhere).is_none());
     // Inside a pure function: here, and nothing.
     let pure = nth(PROGRAM, "if on {", 0);
@@ -201,7 +212,9 @@ fn formatting_a_file_that_is_not_open_is_not_a_diagnostic() {
 fn effects_answer_even_when_the_program_does_not_check() {
     // A half-written program is the normal state in an editor, and the query
     // used to abort the process on one.
-    let session = session("fn f() -> Int {\n    \"x\"\n}\n");
+    let session = session(include_str!(
+        "fixtures/embedded/programs/queries/effects_answer_even_when_the_program_does_not_check-01.wzi"
+    ));
     assert!(session.checked.has_errors());
     let rows = session.effects();
     assert_eq!(rows.len(), 1);
@@ -210,7 +223,9 @@ fn effects_answer_even_when_the_program_does_not_check() {
 
 #[test]
 fn sarif_carries_the_change_a_fix_would_make() {
-    let session = session("fn main() {\n    print(\"hi\")\n}\n");
+    let session = session(include_str!(
+        "fixtures/embedded/programs/queries/sarif_carries_the_change_a_fix_would_make-01.wzi"
+    ));
     let found = session.diagnostics();
     let sources: Vec<(String, String)> = session
         .modules
@@ -244,7 +259,8 @@ fn sarif_turns_a_path_into_a_uri() {
     let modules = vec![project::analyze_source(
         "abs",
         r"C:\scratch\a b\main.wzi",
-        "fn main() {\n    print(\"hi\")\n}\n".to_string(),
+        include_str!("fixtures/embedded/programs/queries/sarif_turns_a_path_into_a_uri-01.wzi")
+            .to_string(),
     )];
     let session = Session::from_modules(modules, 0);
     let sources: Vec<(String, String)> = session
@@ -261,7 +277,9 @@ fn sarif_turns_a_path_into_a_uri() {
 
 #[test]
 fn a_position_in_utf16_is_not_a_position_in_bytes() {
-    let source = "fn main() uses io {\n    let tag = 1\n    let xs = [\"🎉🎉🎉\", \"{tag}\"]\n    print(\"{xs}\")\n}\n";
+    let source = include_str!(
+        "fixtures/embedded/programs/queries/a_position_in_utf16_is_not_a_position_in_bytes-01.wzi"
+    );
     let session = session(source);
     let wide = session
         .offset_of_utf16("main.wzi", 2, 26)
@@ -276,7 +294,8 @@ fn a_position_in_utf16_is_not_a_position_in_bytes() {
 
 #[test]
 fn a_dot_offers_what_can_follow_it() {
-    let source = "struct Point {\n    x: Float\n    y: Float\n}\n\nfn shift(p: Point, by: Float) -> Point {\n    Point(x: p.x + by, y: p.y + by)\n}\n\nfn main() uses io {\n    let p = Point(x: 1.0, y: 2.0)\n    print(\"{p.shift(1.0).x}\")\n    let xs = [1, 2, 3]\n    print(\"{xs.len()}\")\n}\n";
+    let source =
+        include_str!("fixtures/embedded/programs/queries/a_dot_offers_what_can_follow_it-01.wzi");
     let session = session(source);
 
     // A struct offers its fields, then every function whose first parameter it
@@ -328,30 +347,9 @@ fn away_from_a_dot_there_are_no_members() {
 /// with `fn(Pixel) -> String` beside it, or was not offered it at all.
 #[test]
 fn a_dot_offers_the_overload_that_takes_this_receiver() {
-    const SHAPES: &str = "\
-struct Pixel {
-    r: Int
-}
-
-struct Sound {
-    hz: Int
-}
-
-fn describe(p: Pixel) -> String {
-    \"pixel {p.r}\"
-}
-
-fn describe(s: Sound) -> String {
-    \"sound {s.hz}\"
-}
-
-fn main() uses io {
-    let sound = Sound(hz: 440)
-    let pixel = Pixel(r: 4)
-    print(sound.describe())
-    print(pixel.describe())
-}
-";
+    const SHAPES: &str = include_str!(
+        "fixtures/embedded/programs/queries/a_dot_offers_the_overload_that_takes_this_receiver-01.wzi"
+    );
     let session = session(SHAPES);
     let found = |needle: &str| -> Vec<(String, Option<String>)> {
         session
@@ -383,7 +381,9 @@ fn main() uses io {
 /// asked halfway down a file was answered about an expression near the top.
 #[test]
 fn a_dot_offers_nothing_when_no_overload_takes_the_receiver() {
-    let source = "struct Pixel {\n    r: Int\n}\n\nfn describe(p: Pixel) -> String {\n    \"pixel {p.r}\"\n}\n\nfn main() uses io {\n    let n = 1\n    print(\"{n}\")\n}\n";
+    let source = include_str!(
+        "fixtures/embedded/programs/queries/a_dot_offers_nothing_when_no_overload_takes_the_receiver-01.wzi"
+    );
     let session = session(source);
     let names: Vec<String> = session
         .members("main.wzi", nth(source, "{n}", 0) + 2)
@@ -402,7 +402,9 @@ fn a_dot_offers_nothing_when_no_overload_takes_the_receiver() {
 /// about, in which case every query answered confidently about a later one.
 #[test]
 fn a_position_outside_the_file_is_no_position() {
-    let source = "fn main() {\n    let a = 1\n}\n";
+    let source = include_str!(
+        "fixtures/embedded/programs/queries/a_position_outside_the_file_is_no_position-01.wzi"
+    );
     let session = session(source);
     // Line 2 is `}`, one character long.
     assert_eq!(session.offset_of("main.wzi", 2, 9), None);
@@ -417,7 +419,9 @@ fn a_position_outside_the_file_is_no_position() {
 #[test]
 fn a_column_inside_a_character_is_no_position() {
     // Two bytes, one character: an offset between them is not a place.
-    let source = "// \u{e9}\nfn main() {\n}\n";
+    let source = include_str!(
+        "fixtures/embedded/programs/queries/a_column_inside_a_character_is_no_position-01.wzi"
+    );
     let session = session(source);
     assert!(session.at("main.wzi", 4).is_none());
     assert!(session.members("main.wzi", 4).is_empty());
@@ -433,12 +437,12 @@ fn a_dot_does_not_offer_another_modules_function() {
     let other = project::analyze_source(
         "other",
         "other.wzi",
-        "pub struct Thing {\n    n: Int\n}\n\nfn tag(t: Thing, secret: String) -> String {\n    secret\n}\n".to_string(),
+        include_str!("fixtures/embedded/programs/queries/a_dot_does_not_offer_another_modules_function-01.wzi").to_string(),
     );
     let main = project::analyze_source(
         "main",
         "main.wzi",
-        "import other\n\nfn tag(n: Int) -> Int {\n    n\n}\n\nfn main() uses io {\n    let t = other.Thing(n: 1)\n    print(\"{t.n}\")\n}\n".to_string(),
+        include_str!("fixtures/embedded/programs/queries/a_dot_does_not_offer_another_modules_function-02.wzi").to_string(),
     );
     let session = Session::from_modules(vec![main, other], 0);
     let source = &session.modules[0].source.clone();
@@ -459,17 +463,9 @@ fn a_dot_does_not_offer_another_modules_function() {
 /// `m[k].push(1)` did not — the one identity [spec/05] leads with.
 #[test]
 fn a_map_entry_is_both_a_lookup_and_a_place() {
-    let session = session(
-        "fn main() uses io {
-    var m: Map<String, List<Int>> = [:]
-    m[\"k\"] = []
-    push(&m[\"k\"], 1)
-    m[\"k\"].push(2)
-    let n: Map<String, Int> = [\"a\": 1]
-    print(\"{m} {n[\"a\"].unwrap_or(0)}\")
-}
-",
-    );
+    let session = session(include_str!(
+        "fixtures/embedded/programs/queries/a_map_entry_is_both_a_lookup_and_a_place-01.wzi"
+    ));
     let found = session.diagnostics();
     assert!(found.is_empty(), "{found:?}");
 }

@@ -1,0 +1,12 @@
+fn add() -> Int {
+    ??? + ???
+}
+
+fn pick(xs: List<Int>) -> List<Int> uses io {
+    print("{xs.map(???)}")
+    xs
+}
+
+fn main() uses io {
+    print("{add()}{pick([1]).len()}")
+}

@@ -1,0 +1,3 @@
+pub fn make() -> Closed {
+    Closed(a: 1)
+}

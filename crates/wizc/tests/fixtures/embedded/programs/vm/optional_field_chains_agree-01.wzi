@@ -1,0 +1,12 @@
+struct User {
+    name: String
+    nickname: String?
+}
+
+fn main() uses io {
+    let a = Some(User(name: "Ada", nickname: Some("A")))
+    let b: User? = None
+    print("{a?.nickname ?? "none"}")
+    print("{b?.name ?? "none"}")
+    print("{a?.name?.len() ?? 0}")
+}

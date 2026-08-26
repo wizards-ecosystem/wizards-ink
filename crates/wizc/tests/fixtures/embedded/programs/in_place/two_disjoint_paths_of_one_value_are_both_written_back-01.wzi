@@ -1,0 +1,15 @@
+struct Pair {
+    a: List<Int>
+    b: List<Int>
+}
+
+fn both(x: inout List<Int>, y: inout List<Int>) {
+    x.push(1)
+    y.push(2)
+}
+
+fn main() uses io {
+    var p = Pair(a: [0], b: [9])
+    both(&p.a, &p.b)
+    print("{p.a} {p.b}")
+}

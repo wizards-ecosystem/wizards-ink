@@ -6,7 +6,7 @@ import std.env
 import std.fs
 
 fn count_words(text: String) -> Map<String, Int> {
-    var counts: Map<String, Int> = [:]
+    var counts = Map<String, Int>()
 
     for line in text.lines() {
         for word in line.split(" ") {

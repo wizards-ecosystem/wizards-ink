@@ -298,7 +298,6 @@ fn check_all(modules: &[(String, &ast::Module)], entry: usize) -> Checked {
             );
         }
     }
-
     for i in 0..world.fns.len() {
         let module_id = world.fns[i].module;
         let ast = module_of(module_id);

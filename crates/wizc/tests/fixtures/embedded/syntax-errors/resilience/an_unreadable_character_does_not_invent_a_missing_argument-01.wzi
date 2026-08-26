@@ -1,0 +1,7 @@
+fn f(a: Int, b: Int) -> Int {
+    a + b
+}
+
+fn main() uses io {
+    print("{f(1, @)}")
+}

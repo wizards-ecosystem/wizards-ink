@@ -1,0 +1,6 @@
+fn (a: Int) {
+    let b = 1
+}
+fn main() {
+    let c = ???
+}

@@ -1,0 +1,9 @@
+fn bump(n: inout Int) {
+    n += 1
+}
+
+fn main() uses io {
+    var xs = [1]
+    bump(&xs[5])
+    print("{xs}")
+}

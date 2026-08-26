@@ -1,0 +1,3 @@
+fn rejected(_values: Set<Float>) {}
+
+fn generic<T>(_values: Set<T>) {}

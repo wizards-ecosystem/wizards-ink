@@ -1,0 +1,8 @@
+fn tally(xs: List<Int>, n: Int) -> Int {
+    xs.len() + n
+}
+
+fn f() -> Int {
+    let xs = [1, 2, 3]
+    xs.tally(xs.len())
+}
