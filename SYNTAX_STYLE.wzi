@@ -1,0 +1,401 @@
+// LeetCode problems in Wizzy, written in the language ADR-0043..0064 decided.
+// Does not compile yet — the compiler still implements the language before them.
+//
+// `test` is a real Wizzy keyword, not mockup syntax. `wzi test` runs these.
+
+
+// ---- 1. Two Sum ----
+// Given numbers and a target, return the indices of the two that add to it.
+
+fn two_sum(numbers: List<Int>, target: Int) -> (Int, Int)? {
+    var seen = Map<Int, Int>()
+
+    for i in 0..numbers.len() {
+        let needed = target - numbers[i]
+        match seen[needed] {
+            Some(j) => return Some((j, i))
+            None => { seen[numbers[i]] = i }
+        }
+    }
+
+    None
+}
+
+test "two sum finds the pair" {
+    assert two_sum([2, 7, 11, 15], 9) == Some((0, 1))
+    assert two_sum([3, 2, 4], 6) == Some((1, 2))
+    assert two_sum([1, 2, 3], 100) == None
+}
+
+
+// ---- 20. Valid Parentheses ----
+
+fn is_balanced(text: String) -> Bool {
+    var expected = List<String>()
+
+    for character in text.chars() {
+        match character {
+            "(" => expected.push(")")
+            "[" => expected.push("]")
+            "{" => expected.push("}")
+            _ => {
+                let wanted = expected.pop() ?? return false
+                if character != wanted { return false }
+            }
+        }
+    }
+
+    expected.len() == 0
+}
+
+test "balanced brackets" {
+    assert is_balanced("()")
+    assert is_balanced("()[]{}")
+    assert is_balanced("{[()]}")
+    assert !is_balanced("(]")
+    assert !is_balanced("([)]")
+    assert !is_balanced("(")
+}
+
+
+// ---- 3. Longest Substring Without Repeating Characters ----
+
+fn longest_unique(text: String) -> Int {
+    let characters = text.chars()
+    var last_seen = Map<String, Int>()
+    var start = 0
+    var best = 0
+
+    for i in 0..characters.len() {
+        let character = characters[i]
+        let previous = last_seen[character] ?? -1
+        if previous >= start { start = previous + 1 }
+
+        last_seen[character] = i
+
+        let length = i - start + 1
+        if length > best { best = length }
+    }
+
+    best
+}
+
+test "longest substring without repeats" {
+    assert longest_unique("abcabcbb") == 3
+    assert longest_unique("bbbbb") == 1
+    assert longest_unique("pwwkew") == 3
+    assert longest_unique("") == 0
+}
+
+
+// ---- 49. Group Anagrams ----
+
+fn anagram_key(word: String) -> String {
+    var letters = word.chars()
+    letters.sort()
+    letters.join("")
+}
+
+fn group_anagrams(words: List<String>) -> List<List<String>> {
+    var groups = Map<String, List<String>>()
+
+    for word in words {
+        let key = anagram_key(word)
+        var group = groups[key] ?? []
+        group.push(word)
+        groups[key] = group
+    }
+
+    groups.values()
+}
+
+test "anagrams group together" {
+    let grouped = group_anagrams(["eat", "tea", "tan", "ate", "nat", "bat"])
+    assert grouped.len() == 3
+    assert grouped.contains(["eat", "tea", "ate"])
+    assert grouped.contains(["tan", "nat"])
+    assert grouped.contains(["bat"])
+}
+
+
+// ---- 692. Top K Frequent Words ----
+// Most frequent first; ties broken by the word, alphabetically.
+
+fn top_k_frequent(words: List<String>, k: Int) -> List<String> {
+    var counts = Map<String, Int>()
+    for word in words {
+        counts[word] = (counts[word] ?? 0) + 1
+    }
+
+    var unique = counts.keys()
+    unique.sort_by_key(fn(word) { (Desc(counts[word] ?? 0), word) })
+
+    unique[0..min(k, unique.len())]
+}
+
+test "top k frequent words" {
+    let words = ["i", "love", "leetcode", "i", "love", "coding"]
+    assert top_k_frequent(words, 2) == ["i", "love"]
+
+    let more = ["the", "day", "is", "sunny", "the", "the", "the", "sunny", "is", "is"]
+    assert top_k_frequent(more, 4) == ["the", "is", "sunny", "day"]
+}
+
+
+// ---- 56. Merge Intervals ----
+
+fn merge_intervals(intervals: List<(Int, Int)>) -> List<(Int, Int)> {
+    if intervals.len() == 0 { return [] }
+
+    var sorted = intervals
+    sorted.sort_by_key(fn((start, _end)) { start })
+
+    var merged = List<(Int, Int)>()
+    var (open, close) = sorted[0]
+
+    for (start, end) in sorted[1..sorted.len()] {
+        if start <= close {
+            if end > close { close = end }
+        } else {
+            merged.push((open, close))
+            (open, close) = (start, end)
+        }
+    }
+
+    merged.push((open, close))
+    merged
+}
+
+test "overlapping intervals merge" {
+    assert merge_intervals([(1, 3), (2, 6), (8, 10), (15, 18)])
+        == [(1, 6), (8, 10), (15, 18)]
+    assert merge_intervals([(1, 4), (4, 5)]) == [(1, 5)]
+    assert merge_intervals([]) == []
+}
+
+
+// ---- 704. Binary Search ----
+
+fn binary_search(sorted: List<Int>, target: Int) -> Int? {
+    var low = 0
+    var high = sorted.len()
+
+    for low < high {
+        let middle = low + (high - low) / 2
+        if sorted[middle] == target { return Some(middle) }
+        if sorted[middle] < target { low = middle + 1 } else { high = middle }
+    }
+
+    None
+}
+
+test "binary search" {
+    assert binary_search([-1, 0, 3, 5, 9, 12], 9) == Some(4)
+    assert binary_search([-1, 0, 3, 5, 9, 12], 2) == None
+    assert binary_search([], 1) == None
+}
+
+
+// ---- 53. Maximum Subarray ----
+
+fn max_subarray(numbers: List<Int>) -> Int? {
+    let first = numbers.get(0) ?? return None
+
+    var best = first
+    var running = first
+
+    for number in numbers[1..numbers.len()] {
+        running = if running > 0 { running + number } else { number }
+        if running > best { best = running }
+    }
+
+    Some(best)
+}
+
+test "maximum subarray sum" {
+    assert max_subarray([-2, 1, -3, 4, -1, 2, 1, -5, 4]) == Some(6)
+    assert max_subarray([1]) == Some(1)
+    assert max_subarray([-3, -1, -2]) == Some(-1)
+    assert max_subarray([]) == None
+}
+
+
+// ---- 70. Climbing Stairs ----
+
+fn climb_stairs(steps: Int) -> Int {
+    if steps <= 2 { return steps }
+
+    var (previous, current) = (1, 2)
+    for _step in 3..=steps {
+        (previous, current) = (current, previous + current)
+    }
+
+    current
+}
+
+test "climbing stairs" {
+    assert climb_stairs(2) == 2
+    assert climb_stairs(3) == 3
+    assert climb_stairs(45) == 1836311903
+}
+
+
+// ---- 125. Valid Palindrome ----
+
+fn is_alphanumeric(character: String) -> Bool {
+    let lowered = character.to_lower()
+    (lowered >= "a" && lowered <= "z") || (lowered >= "0" && lowered <= "9")
+}
+
+fn is_palindrome(text: String) -> Bool {
+    var cleaned = List<String>()
+    for character in text.chars() {
+        if is_alphanumeric(character) { cleaned.push(character.to_lower()) }
+    }
+
+    var low = 0
+    var high = cleaned.len() - 1
+
+    for low < high {
+        if cleaned[low] != cleaned[high] { return false }
+        low += 1
+        high -= 1
+    }
+
+    true
+}
+
+test "valid palindrome" {
+    assert is_palindrome("A man, a plan, a canal: Panama")
+    assert !is_palindrome("race a car")
+    assert is_palindrome(" ")
+}
+
+
+// ---- 271. Encode and Decode Strings ----
+// Length-prefixed, so any character may appear inside a word.
+
+fn encode(words: List<String>) -> String {
+    var parts = List<String>()
+    for word in words {
+        parts.push("{word.len()}#{word}")
+    }
+    parts.join("")
+}
+
+fn decode(text: String) -> Result<List<String>, String> {
+    var words = List<String>()
+    var at = 0
+
+    for at < text.len() {
+        let marker = text.index_of("#", at) ?? return Err("no length marker at {at}")
+        let length = text.slice(at..marker).to_int() ?? return Err("bad length at {at}")
+
+        let start = marker + 1
+        words.push(text.slice(start..start + length))
+        at = start + length
+    }
+
+    Ok(words)
+}
+
+test "encode and decode round-trip" {
+    let words = ["hello", "wo#rld", "", "café"]
+    assert decode(encode(words)) == Ok(words)
+}
+
+
+// ---- 128. Longest Consecutive Sequence ----
+// O(n): only start counting at a number with no predecessor.
+
+fn longest_consecutive(numbers: List<Int>) -> Int {
+    var present = Set<Int>()
+    for number in numbers {
+        present.add(number)
+    }
+
+    var best = 0
+    for number in present {
+        if present.contains(number - 1) { continue }
+
+        var length = 1
+        for present.contains(number + length) {
+            length += 1
+        }
+        if length > best { best = length }
+    }
+
+    best
+}
+
+test "longest consecutive run" {
+    assert longest_consecutive([100, 4, 200, 1, 3, 2]) == 4
+    assert longest_consecutive([0, 3, 7, 2, 5, 8, 4, 6, 0, 1]) == 9
+    assert longest_consecutive([]) == 0
+}
+
+
+// ---- 102. Binary Tree Level Order Traversal ----
+// A recursive type needs no boxing: `TreeNode?` is where the recursion stops.
+
+struct TreeNode {
+    value: Int
+    left: TreeNode?
+    right: TreeNode?
+}
+
+fn level_order(root: TreeNode?) -> List<List<Int>> {
+    var levels = List<List<Int>>()
+    var queue = Deque<TreeNode>()
+    queue.push_back(root ?? return levels)
+
+    for queue.len() > 0 {
+        var level = List<Int>()
+
+        for _seat in 0..queue.len() {
+            let node = queue.pop_front() ?? break
+            level.push(node.value)
+
+            match node.left {
+                Some(child) => queue.push_back(child)
+                None => {}
+            }
+            match node.right {
+                Some(child) => queue.push_back(child)
+                None => {}
+            }
+        }
+
+        levels.push(level)
+    }
+
+    levels
+}
+
+test "level order traversal" {
+    let leaf_15 = TreeNode(value: 15, left: None, right: None)
+    let leaf_7 = TreeNode(value: 7, left: None, right: None)
+    let right = TreeNode(value: 20, left: Some(leaf_15), right: Some(leaf_7))
+    let left = TreeNode(value: 9, left: None, right: None)
+    let root = TreeNode(value: 3, left: Some(left), right: Some(right))
+
+    assert level_order(Some(root)) == [[3], [9, 20], [15, 7]]
+    assert level_order(None) == []
+}
+
+
+// ---- runner ----
+
+fn main() uses io {
+    let words = ["the", "day", "is", "sunny", "the", "the", "the", "sunny", "is", "is"]
+
+    print("""
+        two sum:      {two_sum([2, 7, 11, 15], 9)}
+        balanced:     {is_balanced("{{[()]}}")}
+        longest:      {longest_unique("pwwkew")}
+        top 4:        {top_k_frequent(words, 4)}
+        merged:       {merge_intervals([(1, 3), (2, 6), (8, 10)])}
+        max subarray: {max_subarray([-2, 1, -3, 4, -1, 2, 1, -5, 4])}
+        stairs(45):   {climb_stairs(45)}
+        """)
+}
