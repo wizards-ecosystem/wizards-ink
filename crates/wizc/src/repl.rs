@@ -3,7 +3,7 @@
 //! There is no second evaluator here and no special "REPL semantics". Each
 //! entry is appended to one accumulating source file, the whole thing is
 //! checked exactly as `wzi check` would check it, and the **new** instructions
-//! run on the registers the last entry left behind. So a binding is an ordinary
+//! run on the locals the last entry left behind. So a binding is an ordinary
 //! `let`, a function is an ordinary `fn`, an error is the diagnostic you would
 //! have got from a file, and nothing that already ran runs twice
 //! ([docs/design/tooling.md]).
@@ -21,7 +21,7 @@ use crate::check::world::ValueDef;
 use crate::diagnostics::Severity;
 use crate::interp::{ModuleUnit, render_panic};
 use crate::project::{self, ModuleData};
-use crate::vm::{self, exec::Slot};
+use crate::vm::{self, exec::MainState};
 
 /// One accumulating program, plus the machine state its statements have built.
 pub struct Repl {
@@ -29,7 +29,7 @@ pub struct Repl {
     items: Vec<String>,
     /// Statements inside `fn main()`, likewise.
     statements: Vec<String>,
-    registers: Vec<Slot>,
+    state: MainState,
     /// How many values the session has shown, so each gets its own name.
     values: u32,
     /// The clause `main` has earned. It is shown, never compiled: an entry
@@ -100,7 +100,7 @@ impl Repl {
         Repl {
             items: Vec::new(),
             statements: Vec::new(),
-            registers: Vec::new(),
+            state: MainState::default(),
             values: 0,
             clause: String::new(),
             seed: crate::interp::eval::fresh_seed(),
@@ -268,13 +268,13 @@ impl Repl {
             self.seed,
             &mut out,
         );
-        // The entry runs on a copy: a failed one leaves the session exactly as
-        // it was, bindings included.
-        let outcome = machine.resume_main(main, from, self.registers.clone());
+        // Hydration gives the entry its own runtime cells: a failed one leaves
+        // the session exactly as it was, bindings included.
+        let outcome = machine.resume_main(main, from, &self.state);
         let printed = String::from_utf8_lossy(&out).into_owned();
         match outcome {
-            Ok(registers) => {
-                self.registers = registers;
+            Ok(state) => {
+                self.state = state;
                 self.clause = clause;
                 if printed.is_empty() {
                     Answer::Quiet
@@ -706,6 +706,40 @@ mod tests {
         }
     }
 
+    fn panicked(repl: &mut Repl, entry: &str) -> String {
+        match repl.feed(entry) {
+            Answer::Panicked(report) => report,
+            _ => panic!("expected `{entry}` to panic"),
+        }
+    }
+
+    fn run_both(source: String) -> (String, String) {
+        let modules =
+            project::with_prelude(vec![project::analyze_source("repl", "repl.wzi", source)]);
+        let checked = project::check_modules(&modules, 0);
+        assert!(!checked.has_errors(), "the saved session must still check");
+        let units: Vec<ModuleUnit> = modules
+            .iter()
+            .map(|module| ModuleUnit {
+                name: module.name.clone(),
+                path: module.path.clone(),
+                source: &module.source,
+                ast: &module.lowered.module,
+            })
+            .collect();
+
+        let mut walked = Vec::new();
+        crate::interp::run_main(&checked, &units, Vec::new(), 0, &mut walked)
+            .expect("the tree-walker runs the saved session");
+        let mut compiled = Vec::new();
+        vm::run_main(&checked, &units, Vec::new(), 0, &mut compiled)
+            .expect("the VM runs the saved session");
+        (
+            String::from_utf8(walked).expect("tree-walker output is UTF-8"),
+            String::from_utf8(compiled).expect("VM output is UTF-8"),
+        )
+    }
+
     #[test]
     fn a_multi_line_entry_is_canonically_indented() {
         // The session accumulates entries as they were typed, at one level of
@@ -727,6 +761,152 @@ mod tests {
         assert_eq!(printed(&mut repl, "let n = 21"), "");
         assert_eq!(printed(&mut repl, "n * 2"), "42\n");
         assert_eq!(printed(&mut repl, "n"), "21\n");
+    }
+
+    #[test]
+    fn a_later_nonescaping_closure_shares_an_existing_local() {
+        let mut repl = Repl::new();
+        assert_eq!(printed(&mut repl, "let n = 21"), "");
+        assert_eq!(printed(&mut repl, "[0].map(fn(_item) { n })"), "[21]\n");
+
+        let expected = "[21]\n";
+        let (walked, compiled) = run_both(repl.source());
+        assert_eq!(walked, expected);
+        assert_eq!(compiled, expected);
+    }
+
+    #[test]
+    fn nested_nonescaping_closures_share_a_resumed_local() {
+        let mut repl = Repl::new();
+        assert_eq!(printed(&mut repl, "let base = 40"), "");
+        assert_eq!(
+            printed(
+                &mut repl,
+                "[0].map(fn(_outer) { [0].map(fn(_inner) { base + 2 })[0] })",
+            ),
+            "[42]\n"
+        );
+
+        let expected = "[42]\n";
+        let (walked, compiled) = run_both(repl.source());
+        assert_eq!(walked, expected);
+        assert_eq!(compiled, expected);
+    }
+
+    #[test]
+    fn a_panicking_entry_cannot_mutate_a_resumed_cell() {
+        let mut repl = Repl::new();
+        printed(&mut repl, "var total = 7");
+        assert_eq!(
+            printed(
+                &mut repl,
+                "[0].map(fn(_item) {\n    total += 1\n    total\n})",
+            ),
+            "[8]\n"
+        );
+        match repl.feed("let doomed = {\n    total += 10\n    1 / 0\n}") {
+            Answer::Panicked(report) => assert!(report.contains("division by zero"), "{report}"),
+            _ => panic!("expected the later entry to panic"),
+        }
+        assert_eq!(printed(&mut repl, "total"), "8\n");
+    }
+
+    #[test]
+    fn identity_values_keep_their_identity_across_entries() {
+        let mut repl = Repl::new();
+        printed(&mut repl, "let ch: Channel<Int> = channel(2)");
+        printed(&mut repl, "ch.send(7)");
+        assert_eq!(printed(&mut repl, "ch.receive()"), "Some(7)\n");
+    }
+
+    #[test]
+    fn a_stored_closure_survives_a_later_item() {
+        let mut repl = Repl::new();
+        printed(&mut repl, "let f = fn(x: Int) -> Int { x + 1 }");
+        printed(&mut repl, "fn dummy() -> Int { 0 }");
+        assert_eq!(printed(&mut repl, "f(41)"), "42\n");
+
+        let (walked, compiled) = run_both(repl.source());
+        assert_eq!(walked, "42\n");
+        assert_eq!(compiled, "42\n");
+    }
+
+    #[test]
+    fn a_stored_main_function_does_not_retarget_to_a_later_item() {
+        let mut repl = Repl::new();
+        printed(&mut repl, "let saved = main");
+        printed(&mut repl, "fn dummy() { panic(\"retargeted\") }");
+        let report = panicked(&mut repl, "saved()");
+        assert!(!report.contains("retargeted"), "{report}");
+        assert!(report.contains("call depth"), "{report}");
+    }
+
+    #[test]
+    fn nested_stored_main_functions_keep_their_source_identity() {
+        let mut repl = Repl::new();
+        printed(&mut repl, "let saved = [main]");
+        printed(&mut repl, "let invoke = fn() { saved[0]() }");
+        printed(&mut repl, "fn dummy() { panic(\"retargeted\") }");
+        let report = panicked(&mut repl, "invoke()");
+        assert!(!report.contains("retargeted"), "{report}");
+        assert!(report.contains("call depth"), "{report}");
+    }
+
+    #[test]
+    fn a_rejected_item_does_not_rekey_a_stored_main_function() {
+        let mut repl = Repl::new();
+        printed(&mut repl, "let saved = main");
+        let report = rejected(&mut repl, "fn broken() { nowhere }");
+        assert!(report.contains("unknown-name"), "{report}");
+        printed(&mut repl, "fn dummy() { panic(\"retargeted\") }");
+        let report = panicked(&mut repl, "saved()");
+        assert!(!report.contains("retargeted"), "{report}");
+        assert!(report.contains("call depth"), "{report}");
+    }
+
+    #[test]
+    fn multiple_stored_closures_keep_distinct_sites() {
+        let mut repl = Repl::new();
+        printed(&mut repl, "let inc = fn(x: Int) -> Int { x + 1 }");
+        printed(&mut repl, "let double = fn(x: Int) -> Int { x * 2 }");
+        printed(&mut repl, "fn dummy() -> Int { 0 }");
+        assert_eq!(printed(&mut repl, "inc(20) + double(10)"), "41\n");
+    }
+
+    #[test]
+    fn nested_closures_survive_an_item_with_a_default_body() {
+        let mut repl = Repl::new();
+        printed(
+            &mut repl,
+            "let make = fn(offset: Int) -> fn(Int) -> Int {\n    fn(value: Int) -> Int { value + offset }\n}",
+        );
+        printed(&mut repl, "let add_two = make(2)");
+        printed(&mut repl, "fn dummy(value: Int = 0) -> Int { value }");
+        assert_eq!(printed(&mut repl, "dummy()"), "0\n");
+        assert_eq!(printed(&mut repl, "add_two(40)"), "42\n");
+
+        let (walked, compiled) = run_both(repl.source());
+        assert_eq!(walked, "0\n42\n");
+        assert_eq!(compiled, "0\n42\n");
+    }
+
+    #[test]
+    fn a_rejected_entry_does_not_rekey_a_stored_closure() {
+        let mut repl = Repl::new();
+        printed(&mut repl, "let f = fn(x: Int) -> Int { x + 1 }");
+        let report = rejected(&mut repl, "fn broken() -> Int { nowhere }");
+        assert!(report.contains("unknown-name"), "{report}");
+        assert_eq!(printed(&mut repl, "f(41)"), "42\n");
+    }
+
+    #[test]
+    fn renaming_an_item_does_not_rekey_a_closure_it_created() {
+        let mut repl = Repl::new();
+        printed(&mut repl, "fn make() -> fn() -> Int { fn() -> Int { 1 } }");
+        printed(&mut repl, "let old = make()");
+        printed(&mut repl, "fn make() -> fn() -> Int { fn() -> Int { 2 } }");
+        assert_eq!(printed(&mut repl, "old()"), "1\n");
+        assert_eq!(printed(&mut repl, "make()()"), "2\n");
     }
 
     #[test]

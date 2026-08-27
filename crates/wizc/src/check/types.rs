@@ -87,9 +87,49 @@ impl Ty {
 #[derive(Default, Debug)]
 pub struct Unifier {
     bindings: Vec<Option<Ty>>,
+    trail: Vec<(u32, Option<Ty>)>,
+    transactions: u32,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct UnifierCheckpoint {
+    bindings: usize,
+    trail: usize,
 }
 
 impl Unifier {
+    pub(super) fn checkpoint(&mut self) -> UnifierCheckpoint {
+        self.transactions += 1;
+        UnifierCheckpoint {
+            bindings: self.bindings.len(),
+            trail: self.trail.len(),
+        }
+    }
+
+    pub(super) fn rollback(&mut self, checkpoint: UnifierCheckpoint) {
+        while self.trail.len() > checkpoint.trail {
+            let (var, binding) = self.trail.pop().expect("a binding after the checkpoint");
+            self.bindings[var as usize] = binding;
+        }
+        self.bindings.truncate(checkpoint.bindings);
+        self.transactions -= 1;
+        debug_assert!(self.transactions > 0 || self.trail.is_empty());
+    }
+
+    pub(super) fn commit(&mut self, checkpoint: UnifierCheckpoint) {
+        debug_assert!(self.bindings.len() >= checkpoint.bindings);
+        debug_assert!(self.trail.len() >= checkpoint.trail);
+        debug_assert!(self.transactions > 0);
+        self.transactions -= 1;
+        if self.transactions == 0 {
+            self.trail.clear();
+        }
+    }
+
+    pub(super) fn has_open_transaction(&self) -> bool {
+        self.transactions != 0 || !self.trail.is_empty()
+    }
+
     pub fn fresh(&mut self) -> Ty {
         self.bindings.push(None);
         Ty::Var(self.bindings.len() as u32 - 1)
@@ -140,7 +180,7 @@ impl Unifier {
     /// ([ADR-0029](../../../../docs/decisions/0029-marked-core.md)).
     pub fn mark(&mut self, ty: &Ty) {
         match self.shallow(ty) {
-            Ty::Var(v) => self.bindings[v as usize] = Some(Ty::Error),
+            Ty::Var(v) => self.set(v, Some(Ty::Error)),
             Ty::List(t) | Ty::Set(t) | Ty::Deque(t) | Ty::Task(t) | Ty::Chan(t) => self.mark(&t),
             Ty::Map(k, v) => {
                 self.mark(&k);
@@ -252,8 +292,16 @@ impl Unifier {
         if self.occurs(var, &ty) {
             return Err((Ty::Var(var), ty));
         }
-        self.bindings[var as usize] = Some(ty);
+        self.set(var, Some(ty));
         Ok(())
+    }
+
+    fn set(&mut self, var: u32, binding: Option<Ty>) {
+        let slot = &mut self.bindings[var as usize];
+        if self.transactions > 0 {
+            self.trail.push((var, slot.clone()));
+        }
+        *slot = binding;
     }
 
     fn occurs(&self, var: u32, ty: &Ty) -> bool {
@@ -275,6 +323,8 @@ impl Unifier {
     pub fn probe(&self, a: &Ty, b: &Ty) -> bool {
         let mut scratch = Unifier {
             bindings: self.bindings.clone(),
+            trail: Vec::new(),
+            transactions: 0,
         };
         scratch.unify(a, b).is_ok()
     }
@@ -474,5 +524,42 @@ mod tests {
         let v = u.fresh();
         assert!(u.probe(&v, &Ty::Int));
         assert!(u.unify(&v, &Ty::Str).is_ok());
+    }
+
+    #[test]
+    fn nested_commit_remains_undoable_by_its_parent() {
+        let mut u = Unifier::default();
+        let outer_var = u.fresh();
+        let inner_var = u.fresh();
+        let outer = u.checkpoint();
+        u.unify(&outer_var, &Ty::Int).unwrap();
+        let inner = u.checkpoint();
+        u.unify(&inner_var, &Ty::Str).unwrap();
+        u.commit(inner);
+        assert_eq!(u.resolve(&outer_var), Ty::Int);
+        assert_eq!(u.resolve(&inner_var), Ty::Str);
+
+        u.rollback(outer);
+        assert!(!u.is_resolved(&outer_var));
+        assert!(!u.is_resolved(&inner_var));
+        assert!(!u.has_open_transaction());
+    }
+
+    #[test]
+    fn nested_rollback_keeps_the_parent_and_top_level_commit_keeps_state() {
+        let mut u = Unifier::default();
+        let outer_var = u.fresh();
+        let inner_var = u.fresh();
+        let outer = u.checkpoint();
+        u.unify(&outer_var, &Ty::Int).unwrap();
+        let inner = u.checkpoint();
+        u.unify(&inner_var, &Ty::Str).unwrap();
+        u.rollback(inner);
+        assert_eq!(u.resolve(&outer_var), Ty::Int);
+        assert!(!u.is_resolved(&inner_var));
+
+        u.commit(outer);
+        assert_eq!(u.resolve(&outer_var), Ty::Int);
+        assert!(!u.has_open_transaction());
     }
 }

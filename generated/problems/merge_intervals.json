@@ -1,0 +1,40 @@
+{
+  "schema": 1,
+  "id": "merge_intervals",
+  "problem": "Merge Intervals",
+  "source": "LeetCode 56; sort-then-scan reference",
+  "solution": "merge_intervals.wzi",
+  "categories": [
+    {
+      "name": "intervals",
+      "justification": "The algorithm orders endpoint pairs and coalesces each overlap into the current interval."
+    }
+  ],
+  "reference": {
+    "approach": "Sort by start, then merge in one scan",
+    "time": "O(n log n)",
+    "space": "O(n)"
+  },
+  "achieved": {
+    "approach": "Use structural Interval order, then mutate the last merged endpoint",
+    "time": "O(n log n)",
+    "space": "O(n)",
+    "machinery": [
+      "Struct-derived Ord",
+      "List.sort",
+      "Nested List field mutation"
+    ]
+  },
+  "bound": "meets",
+  "reading": {
+    "python": {
+      "grade": "comparable",
+      "note": "Named start and end fields are slightly longer than pairs but make endpoint roles explicit."
+    },
+    "rust": {
+      "grade": "comparable",
+      "note": "Derived structural order removes a comparator while retaining the standard scan."
+    }
+  },
+  "bucket_three": []
+}

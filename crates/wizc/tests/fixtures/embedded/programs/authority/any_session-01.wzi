@@ -1,5 +1,5 @@
-import std.fs
-import std.io
+import std.fs as fs
+import std.io as io
 
 /// Reads a file, which is the only reason this package needs fs.read.
 pub fn load(path: String) -> String uses fs.read {

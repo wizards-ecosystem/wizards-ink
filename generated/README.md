@@ -72,3 +72,12 @@ finding.
 A program that exposes a real defect does **not** move into `examples/` wholesale. It
 graduates individually, rewritten to the corpus's standard, with a human reason attached
 ([ADR-0016](../docs/decisions/0016-corpus-split-and-gates.md)).
+
+## The graded problem catalogue
+
+[`problems/`](problems/) is the checked-in companion evidence source from
+[ADR-0068](../docs/decisions/0068-leetcode-evidence.md). Its standard algorithm solutions
+span every required category, record reference and achieved complexity separately, and
+compare the resulting Wizzy with Python and Rust. Unlike the disposable generated
+population, every catalogue record and solution is a build input: the gate discovers them,
+checks category and metadata completeness, and runs their test blocks on both backends.

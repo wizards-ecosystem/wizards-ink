@@ -1,0 +1,8 @@
+fn choose(number: Int) -> Int { number }
+fn choose(text: String) -> String { text }
+fn main() {
+    let one = choose(number: 1)
+    let word = choose(text: "one")
+    assert one == 1
+    assert word == "one"
+}

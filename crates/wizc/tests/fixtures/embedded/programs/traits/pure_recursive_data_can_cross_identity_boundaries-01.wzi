@@ -1,0 +1,10 @@
+enum Chain {
+    End
+    Link(Int, List<Chain>)
+}
+
+fn relay(channel: Channel<Chain>, value: Chain) {
+    channel.send(value)
+}
+
+fn main() {}

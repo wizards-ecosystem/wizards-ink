@@ -1,0 +1,7 @@
+fn old_positions(text: String) {
+    let window = 0..1
+    let _ = text.len()
+    let _ = len(text)
+    let _ = text[0..1]
+    let _ = text[window]
+}

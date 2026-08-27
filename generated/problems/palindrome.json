@@ -1,0 +1,50 @@
+{
+  "schema": 1,
+  "id": "palindrome",
+  "problem": "Valid Palindrome",
+  "source": "LeetCode 125; ASCII alphanumeric two-pointer reference",
+  "solution": "palindrome.wzi",
+  "categories": [
+    {
+      "name": "strings",
+      "justification": "The input is text whose case, punctuation, letters, and digits must be handled deliberately."
+    },
+    {
+      "name": "two_pointers",
+      "justification": "Two indices skip punctuation and converge from the ends of the normalized character sequence."
+    }
+  ],
+  "reference": {
+    "approach": "Scan characters lazily from both ends, skipping non-alphanumeric input",
+    "time": "O(n)",
+    "space": "O(1)"
+  },
+  "achieved": {
+    "approach": "Read one ASCII byte slice at each converging index and lowercase it",
+    "time": "O(n)",
+    "space": "O(1)",
+    "machinery": [
+      "String.byte_count and one-byte String.byte_slice ranges",
+      "Per-character String.to_lower",
+      "A hand-written ASCII letter-or-digit predicate"
+    ]
+  },
+  "bound": "meets",
+  "reading": {
+    "python": {
+      "grade": "worse",
+      "note": "Python supplies indexing and isalnum; Wizzy needs a Range slice helper plus explicit letter and digit comparisons."
+    },
+    "rust": {
+      "grade": "worse",
+      "note": "Rust byte access and is_ascii_alphanumeric avoid one-character String slices and a hand-written alphabet."
+    }
+  },
+  "bucket_three": [
+    {
+      "kind": "standard_library",
+      "summary": "ASCII traversal and character classification are expressible at the bound but read substantially worse.",
+      "evidence": "The printable-ASCII contract makes one-byte byte_slice calls constant-time, but each access needs an explicit Range and one-character String, and classification still spells four ordered comparisons instead of a named predicate."
+    }
+  ]
+}

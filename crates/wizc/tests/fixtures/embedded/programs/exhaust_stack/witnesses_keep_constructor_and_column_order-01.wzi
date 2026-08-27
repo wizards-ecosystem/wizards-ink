@@ -1,0 +1,6 @@
+fn classify(value: (Bool, Bool)) -> Int {
+    match value {
+        (false, false) => 0
+        (true, _) => 1
+    }
+}

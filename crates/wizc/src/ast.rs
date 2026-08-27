@@ -1,5 +1,7 @@
 use crate::span::Span;
 
+use std::collections::HashMap;
+
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct ExprId(pub u32);
 
@@ -8,6 +10,26 @@ pub struct PatId(pub u32);
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct TypeId(pub u32);
+
+/// A closure's identity within one module, stable while an item or `main`
+/// grows by appending source after what was already there.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct ClosureId {
+    owner: ItemId,
+    ordinal: u32,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum ItemId {
+    Main,
+    Item(u32),
+}
+
+impl ClosureId {
+    pub(crate) fn new(owner: ItemId, ordinal: u32) -> ClosureId {
+        ClosureId { owner, ordinal }
+    }
+}
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Name {
@@ -21,6 +43,8 @@ pub struct Module {
     pub exprs: Vec<Expr>,
     pub pats: Vec<Pat>,
     pub types: Vec<TypeRef>,
+    closure_ids: HashMap<ExprId, ClosureId>,
+    closure_exprs: HashMap<ClosureId, ExprId>,
     /// The value of every expression statement the parser had to cut short.
     /// Empty for a program that parses.
     truncated: Vec<ExprId>,
@@ -41,6 +65,19 @@ impl Module {
 
     pub fn mark_cut_short(&mut self, id: ExprId) {
         self.truncated.push(id);
+    }
+
+    pub fn closure_id(&self, expr: ExprId) -> ClosureId {
+        self.closure_ids[&expr]
+    }
+
+    pub fn closure_expr(&self, id: ClosureId) -> ExprId {
+        self.closure_exprs[&id]
+    }
+
+    pub(crate) fn record_closure(&mut self, expr: ExprId, id: ClosureId) {
+        assert!(self.closure_ids.insert(expr, id).is_none());
+        assert!(self.closure_exprs.insert(id, expr).is_none());
     }
 
     pub fn pat(&self, id: PatId) -> &Pat {
@@ -104,7 +141,18 @@ pub struct GenericParam {
 #[derive(Clone, Debug)]
 pub struct Import {
     pub path: Vec<Name>,
+    /// The name explicitly written after `as`. Missing only while recovering
+    /// from an invalid import.
+    pub binding: Option<Name>,
     pub span: Span,
+}
+
+impl Import {
+    /// The visible name, including the last path segment used solely to keep
+    /// checking useful after `missing-import-alias`.
+    pub fn bound_name(&self) -> Option<&Name> {
+        self.binding.as_ref().or_else(|| self.path.last())
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -146,6 +194,9 @@ pub struct Variant {
 
 #[derive(Clone, Debug)]
 pub struct FnDef {
+    /// Stable source identity within the module. Unlike `FnId`, this does not
+    /// depend on where generated `main` is registered in a recompilation.
+    pub site: ItemId,
     /// The `///` lines written above it.
     pub docs: String,
     pub name: Name,
@@ -163,7 +214,7 @@ pub struct FnDef {
 
 #[derive(Clone, Debug)]
 pub struct Param {
-    pub name: Name,
+    pub pattern: PatId,
     pub inout: bool,
     pub ty: TypeId,
     pub default: Option<ExprId>,
@@ -228,6 +279,8 @@ pub enum ExprKind {
         name: Name,
         args: Vec<Arg>,
         optional: bool,
+        access_span: Option<Span>,
+        open_paren_span: Option<Span>,
     },
     Call {
         callee: ExprId,
@@ -313,7 +366,7 @@ pub struct Block {
 
 #[derive(Clone, Debug)]
 pub struct ClosureParam {
-    pub name: Name,
+    pub pattern: PatId,
     pub ty: Option<TypeId>,
 }
 

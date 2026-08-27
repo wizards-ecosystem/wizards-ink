@@ -48,6 +48,33 @@ fn clean(body: &str) {
     assert!(found.is_empty(), "{found:?}");
 }
 
+#[test]
+fn parameter_patterns_transfer_resource_ownership_to_their_bindings() {
+    clean(include_str!(
+        "fixtures/embedded/templates/parameter_patterns/resources-01.wzi"
+    ));
+    assert!(
+        codes(include_str!(
+            "fixtures/embedded/templates/parameter_patterns/resource_wildcard-01.wzi"
+        ))
+        .contains(&"resource-discarded".to_string())
+    );
+    let closure_codes = codes(include_str!(
+        "fixtures/embedded/templates/parameter_patterns/closure_resource-01.wzi"
+    ));
+    assert_eq!(closure_codes, vec!["resource-inside"]);
+    let signature_codes = codes(include_str!(
+        "fixtures/embedded/templates/parameter_patterns/illegal_signature_resources-01.wzi"
+    ));
+    assert_eq!(
+        signature_codes
+            .iter()
+            .filter(|code| code.as_str() == "resource-inside")
+            .count(),
+        4
+    );
+}
+
 /// Runs a program on both backends and returns what they printed, having
 /// checked they agree.
 fn output(body: &str) -> String {
@@ -181,12 +208,25 @@ fn a_resource_may_not_sit_inside_another_type() {
         include_str!(
             "fixtures/embedded/programs/resources/a_resource_may_not_sit_inside_another_type-03.wzi"
         ),
+        include_str!(
+            "fixtures/embedded/programs/resources/a_transformed_recursive_argument_cannot_hide_a_resource-01.wzi"
+        ),
     ] {
         assert!(
             codes(body).contains(&"resource-inside".to_string()),
             "{body}"
         );
     }
+}
+
+#[test]
+fn closure_arguments_cannot_hide_illegal_resource_shapes() {
+    assert_eq!(
+        codes(include_str!(
+            "fixtures/embedded/programs/resources/closure_arguments_cannot_hide_illegal_resource_shapes-01.wzi"
+        )),
+        vec!["resource-inside", "resource-inside"]
+    );
 }
 
 #[test]

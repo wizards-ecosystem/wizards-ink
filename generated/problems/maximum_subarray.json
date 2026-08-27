@@ -1,0 +1,39 @@
+{
+  "schema": 1,
+  "id": "maximum_subarray",
+  "problem": "Maximum Subarray",
+  "source": "LeetCode 53; standard one-pass reference",
+  "solution": "maximum_subarray.wzi",
+  "categories": [
+    {
+      "name": "arrays",
+      "justification": "Kadane's scan exercises indexed List input and constant-state aggregation."
+    }
+  ],
+  "reference": {
+    "approach": "Kadane's algorithm",
+    "time": "O(n)",
+    "space": "O(1)"
+  },
+  "achieved": {
+    "approach": "One pass retaining the best suffix and global best",
+    "time": "O(n)",
+    "space": "O(1)",
+    "machinery": [
+      "List random access",
+      "Int comparison and checked addition"
+    ]
+  },
+  "bound": "meets",
+  "reading": {
+    "python": {
+      "grade": "comparable",
+      "note": "The loop and two accumulators are the same shape as direct Python."
+    },
+    "rust": {
+      "grade": "comparable",
+      "note": "The explicit non-empty assertion replaces Rust's iterator initialization ceremony."
+    }
+  },
+  "bucket_three": []
+}

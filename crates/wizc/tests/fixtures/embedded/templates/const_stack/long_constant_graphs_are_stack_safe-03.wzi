@@ -1,0 +1,5 @@
+let C_{0} = true
+let UNUSED_BAD = 1 / 0
+let LAZY_BAD = 1 / 0
+let SAFE = false && LAZY_BAD == 0
+let WIDE = [

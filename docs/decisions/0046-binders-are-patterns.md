@@ -3,6 +3,7 @@
 - Status: accepted
 - Date: 2026-08-25
 - Amends: [ADR-0020](0020-simplicity-triple.md)
+- Parameter call-label consequences: [ADR-0072](0072-parameter-patterns-without-names-are-positional.md)
 
 ## Problem
 
@@ -75,6 +76,10 @@ semantics.
 
 Making parameters patterns is what removes the last reason to want `.0`. It costs nothing:
 the checker already binds patterns in three other positions with the same machinery.
+
+[ADR-0072](0072-parameter-patterns-without-names-are-positional.md) completes the call-site
+rule: a plain-name parameter keeps that name as its optional argument label, while `_`,
+tuple, and struct parameters are positional-only. No label is derived from a pattern.
 
 ## Revisit if
 

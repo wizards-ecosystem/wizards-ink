@@ -9,7 +9,7 @@ fn close(l: Ledger) uses io {
 }
 
 fn open(name: String) -> Result<Ledger, String> {
-    if name.len() == 0 { Err("empty") } else { Ok(Ledger(name: name)) }
+    if name.byte_count() == 0 { Err("empty") } else { Ok(Ledger(name: name)) }
 }
 
 fn label(l: inout Ledger) -> String {

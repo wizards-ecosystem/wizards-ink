@@ -1,0 +1,12 @@
+struct Outer {
+    apply: fn(Int) -> Int
+}
+
+fn apply(_outer: Outer, value: Int) -> Int {
+    value + 20
+}
+
+fn main() {
+    let outer = Outer(apply: fn(value: Int) -> Int { value + 2 })
+    let _ = outer.apply(fn(value) { value.unknown(1 + ) })
+}

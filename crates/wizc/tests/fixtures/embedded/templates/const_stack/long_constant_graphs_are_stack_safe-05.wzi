@@ -1,0 +1,5 @@
+]
+
+fn main() uses io {
+    print("{WIDE.len()} {C_0} {SAFE}")
+}

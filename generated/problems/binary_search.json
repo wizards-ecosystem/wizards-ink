@@ -1,0 +1,39 @@
+{
+  "schema": 1,
+  "id": "binary_search",
+  "problem": "Binary Search",
+  "source": "LeetCode 704; half-open interval reference",
+  "solution": "binary_search.wzi",
+  "categories": [
+    {
+      "name": "binary_search",
+      "justification": "The solution halves a sorted List search interval on every iteration."
+    }
+  ],
+  "reference": {
+    "approach": "Iterative half-open binary search",
+    "time": "O(log n)",
+    "space": "O(1)"
+  },
+  "achieved": {
+    "approach": "Maintain [low, high) and choose an overflow-safe midpoint",
+    "time": "O(log n)",
+    "space": "O(1)",
+    "machinery": [
+      "List random access",
+      "Option return"
+    ]
+  },
+  "bound": "meets",
+  "reading": {
+    "python": {
+      "grade": "comparable",
+      "note": "The only extra syntax is the explicit optional result type."
+    },
+    "rust": {
+      "grade": "comparable",
+      "note": "Value semantics remove borrowing noise without changing the algorithm's shape."
+    }
+  },
+  "bucket_three": []
+}

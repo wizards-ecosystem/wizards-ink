@@ -3,9 +3,9 @@
 // Dial-3 effects: every clause below is written by `wzi fix`/the IDE, verified by the
 // compiler, and a bare signature is a PROOF of purity.
 
-import std.fs
-import std.net
-import std.time
+import std.fs as fs
+import std.net as net
+import std.time as time
 
 // Bare signature: the compiler guarantees this cannot touch the world.
 fn score(views: Int, likes: Int) -> Int {

@@ -50,26 +50,29 @@ Programmers never write a lifetime, ownership, or memory annotation.
 | Candidate | Verdict |
 | --- | --- |
 | **Optimized RC + reuse** (Lean 4, Koka, Swift surface, Nim ARC, Lobster) | **Chosen.** |
-| RC + day-one cycle collector (Nim ORC) | Escape valve, not default: cross-thread cycle collection is the algorithm's hard mode; value semantics makes cycles nearly impossible anyway (below). |
+| RC + day-one cycle collector (Nim ORC) | Rejected by ADR-0032: cycles must be unrepresentable, not collected. |
 | Per-green-thread tracing heaps (Erlang/BEAM, Pony ORCA, MPL) | Superb latency isolation, but loses deterministic frees, complicates Wasm, and still needs uniqueness bits for COW. Its best idea — thread confinement — is adopted *inside* the RC design. |
 | Rust-style ownership (even inferred, à la Mojo) | Rejected: Mojo shows users still confront ownership concepts at API boundaries, which Wizzy rules out. |
 | Vale generational references, ASAP static deallocation, interaction nets | Watched; no production evidence yet. |
 
 ## Cycles
 
-Under pure value semantics a value cannot contain itself — heap structure is a DAG, and
-RC reclaims DAGs perfectly. Swift's decade of data confirms cycles arise only through
-*reference* constructs and closures, never structs/enums. In Wizzy, the only routes to a
-cycle are a **`Shared<T>`** (or actor reference) reachable from itself — typically a
-closure stored inside a `Shared` that captures that same `Shared`.
+Under pure value semantics a value cannot contain itself: its heap structure is a DAG,
+which reference counting reclaims completely. [ADR-0032](../decisions/0032-shared-acyclic.md)
+supersedes the earlier `Weak` and debug-detector plan. `Shared<T>` must be acyclic by type;
+Wizzy has no weak reference, debug cycle detector, or cycle collector.
 
-Plan: (1) v0.x — `Weak<T>` references plus a **debug-mode cycle detector**: `Shared<T>`
-cell headers reserve an ORC-style root-index slot (O(1) register/unregister); Bacon-Rajan
-trial deletion runs over the candidate set on an allocation watermark, and an exit sweep
-reports every surviving cycle with the allocation backtraces of its members. All of it
-compiles out of release builds. (2) Only if real programs show meaningful leaks, promote
-the same machinery to a release-mode Nim-ORC-style collector — the candidate set stays
-statically restricted to `Shared`-containing types, so acyclic types pay nothing.
+[ADR-0071](../decisions/0071-identity-payloads-require-data.md) closes every shipped
+identity-owned route with one structural `Data` law. Channel messages and task results
+cannot contain functions, tasks, channels, resources, or values that contain them.
+Immutable aggregates and escaping closures may capture older identities, and spawning
+does the same; all such construction edges point backward in creation order. Values
+installed later behind a published identity — channel messages, task results, and future
+`Shared<T>` or actor state — require `Data`, so they cannot carry an identity back. A
+non-escaping closure may share a cell only for its synchronous call and cannot be stored
+or returned. Creation order therefore remains a topological order for the language heap.
+Regions remain the researched growth path only if a real shared-graph program justifies a
+superseding ADR.
 
 ## Engine specification (refined by the round-2 research)
 
@@ -97,7 +100,7 @@ statically restricted to `Shared`-containing types, so acyclic types pay nothing
   exclusivity protection — Swift's `_modify` semantics without coroutine machinery, and
   the fix for Swift's biggest COW footgun (per-level copy-out/copy-in on nested
   updates).
-- **Drop is iterative from day one** — recursive drop overflows the stack at real-world
+- **The committed memory engine makes Drop iterative from its first checkpoint** — recursive drop overflows the stack at real-world
   depths (Rust's ~300k-node lesson). The worklist is the freed objects themselves
   (pointer-reversal links in dead memory): O(1) auxiliary space. Large drops above a
   threshold go to a per-green-thread deferred-free queue drained by budget per scheduler
@@ -116,14 +119,21 @@ statically restricted to `Shared`-containing types, so acyclic types pay nothing
 
 ## v0.1 interpreter placeholder
 
-Rust `Rc<T>` for heap payloads (`String`/`List`/`Map` buffers, closure envs), with
-`Rc::strong_count == 1` / `Rc::make_mut` implementing observable copy-on-write. This
-makes the *semantics* — deterministic drop order, COW behavior, `inout` exclusivity —
-real from day one. All of it hides behind a small `Value`/`Heap` abstraction so the VM
-can swap in raw refcount headers without touching the evaluator. Channel sends (v0.2)
-start as BEAM-style deep copies — simplest correct rule. **Do not** prototype reuse
-analysis or borrow inference in the tree-walker; they are IR-level optimizations that
-belong in the VM compiler.
+The v0.1 evaluator and VM store recursive payloads in `Heap<T>` over Rust `Rc`. Last-owner
+destruction drains children through an explicit `Vec<Value>` worklist, making acyclic
+ordinary values stack-safe while remaining eager and O(n) auxiliary-space in the worst
+case. `WzList` stores shared storage plus an offset and length: slicing is O(1),
+observations see only the window, shared mutation detaches the visible window, and
+resizing normalizes it.
+
+An unchanged narrow window can retain the original backing allocation after every other
+view is gone. That is the direct space tradeoff of unconditional O(1) slicing in the
+placeholder; it must be measured before the final collection representation chooses any
+compaction threshold.
+
+This is not the final VM engine's raw headers, dead-object pointer-reversal worklist, or
+budgeted deferred-free queue. RC insertion/elision, reuse analysis, and borrow inference
+also remain IR-level work in the VM compiler, not tree-walker prototypes.
 
 ## Benchmark gate (must pass before the VM commits to the engine)
 
@@ -137,15 +147,15 @@ Compare against Go, Nim (ARC and ORC), and Swift:
    atomic-promotion — finds the crossover point.
 4. **Shared atomic stress**: N threads hammering one `Shared<T>` — quantifies worst-case
    contention accepted.
-5. **Cycle leak audit**: observer-pattern graphs with closure captures — measures whether
-   weak refs + debug detector suffice.
-6. **Deep-drop pause**: freeing a 10M-node structure — decide if lazy/incremental drops
-   are needed.
+5. **Acyclicity audit**: every reference-bearing route, including closure and opaque
+   payloads, either proves no back-edge or is rejected.
+6. **Deep-drop pause**: free a 10M-node structure; calibrate the eager/deferred threshold
+   and per-scheduler-tick drain budget, and measure maximum pause and total cleanup latency.
 7. **Wasm smoke test**: the RC runtime compiled to linear memory, early.
 
 The ordered 12-step implementation checklist for the VM engine (allocator → RC ops →
 iterative drop → Perceus insertion → drop-guided reuse → COW/uniquify-chain → scheduler
-contract → channels → deferred frees → borrow inference → `Shared`/`Weak`/detector →
+contract → channels → deferred frees → borrow inference → `Shared` acyclicity →
 Wasm build) lives in [research/memory.md](../research/memory.md) §D.
 
 ## Revisit if

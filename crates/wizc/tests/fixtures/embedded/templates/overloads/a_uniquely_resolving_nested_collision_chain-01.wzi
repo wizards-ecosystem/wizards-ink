@@ -1,0 +1,12 @@
+struct Handler {{
+    f: fn(Int, Int) -> Int
+}}
+
+fn f(_handler: Handler, value: Int, _flag: String) -> Int {{
+    value + 10
+}}
+
+fn main() {{
+    let handler = Handler(f: fn(value: Int, _flag: Int) -> Int {{ value + 1 }})
+    let _ = {nested}
+}}

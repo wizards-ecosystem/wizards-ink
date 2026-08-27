@@ -1,0 +1,27 @@
+fn shortest_path(graph: List<List<Int>>, start: Int, goal: Int) -> Int? {
+    var distances: List<Int> = []
+    for _ in graph {
+        distances.push(-1)
+    }
+    var frontier = Deque<Int>()
+    distances[start] = 0
+    frontier.push_back(start)
+    for frontier.len() > 0 {
+        let node = frontier.pop_front() ?? break
+        if node == goal {
+            return Some(distances[node])
+        }
+        for next in graph[node] {
+            if distances[next] == -1 {
+                distances[next] = distances[node] + 1
+                frontier.push_back(next)
+            }
+        }
+    }
+    None
+}
+
+test "shortest path" {
+    let graph = [[1, 2], [0, 3], [0, 3, 4], [1, 2, 4], [2, 3]]
+    assert shortest_path(graph, 0, 4) == Some(2)
+}

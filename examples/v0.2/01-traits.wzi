@@ -51,7 +51,7 @@ fn main() uses io {
     jobs.sort()
     print(describe("sorted jobs", jobs))
 
-    // Float is finite-only; IEEE totalOrder still distinguishes the signed zeros.
+    // Signed zeros are equal; stable sorting preserves their input order and Show sign.
     var readings = [1.5, -0.0, -2.0, 0.0]
     readings.sort()
     print(describe("sorted readings", readings))

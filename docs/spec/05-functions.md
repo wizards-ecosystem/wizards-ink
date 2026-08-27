@@ -12,6 +12,10 @@ fn distance(a: Point, b: Point) -> Float {
 
 - Parameter types are always written (inference is local to bodies, not signatures —
   signatures are contracts, for humans and tools alike).
+- A parameter binder is an irrefutable name, `_`, tuple, or struct pattern, recursively
+  ([ADR-0046](../decisions/0046-binders-are-patterns.md)). Literals, ranges, or-patterns,
+  and variants are `refutable-binder`. `inout` remains a plain name because writeback
+  needs one place.
 - `-> Type` is omitted for unit-returning functions.
 - Parameters are immutable inside the body unless declared `inout`
   ([chapter 2](02-bindings-and-mutation.md)).
@@ -23,8 +27,10 @@ fn distance(a: Point, b: Point) -> Float {
 
 ## Argument labels and defaults
 
-Any argument may be **labeled** with the parameter's real name — the caller's choice,
-never required ([ADR-0021](../decisions/0021-calls-and-constants.md)):
+A plain-name parameter may be **labeled** with that name — the caller's choice, never
+required ([ADR-0021](../decisions/0021-calls-and-constants.md)). Wildcard, tuple, and
+struct parameter patterns are positional-only; the language never invents a label from a
+pattern ([ADR-0072](../decisions/0072-parameter-patterns-without-names-are-positional.md)):
 
 ```wzi
 resize(img, width: 300, height: 500, crop: true)   // labels where they help
@@ -37,9 +43,10 @@ themselves. A wrong label is a compile error with a did-you-mean. Struct constru
 labels are required.
 
 Parameters may carry **default values**, restricted to compile-time-constant
-expressions:
+expressions. This includes tuple and struct parameter patterns; their default supplies the
+whole positional value before the binder destructures it:
 
-```wzi
+```wzi no-parse
 fn connect(host: String, port: Int = 443, timeout: Int = 30) -> Result<Conn, Error>
     uses net
 { ... }
@@ -51,14 +58,16 @@ try connect("db.local", timeout: 5)   // skip the middle one by label
 ## Uniform function call syntax — there are no methods
 
 `a.f(b)` is uniform call syntax ([ADR-0020](../decisions/0020-simplicity-triple.md)), with
-one additional value case from [ADR-0049](../decisions/0049-callable-fields.md). If `f`
-is a field of `a` whose value has function type, the spelling calls that field. Otherwise
-the dot resolves as `f(a, b)` among **in-scope functions whose first parameter type
-matches the receiver**. There is no method declaration or `impl` block; what look like
+one additional value case from [ADR-0049](../decisions/0049-callable-fields.md). The
+spelling has a field interpretation when `f` is a function-valued field of `a` that accepts
+the written arguments, and a UFCS interpretation when an **in-scope function accepts the
+receiver first and the written arguments after it**. Exactly one viable interpretation is
+called; both viable is `ambiguous-call`; neither uses the ordinary field/call diagnostics.
+There is no method declaration or `impl` block; what look like
 methods on built-in types (`xs.len()`, `s.trim()`) are ordinary prelude functions, and
 your own functions chain the same way:
 
-```wzi
+```wzi no-parse
 fn scaled(s: Shape, k: Float) -> Shape { ... }
 fn area(s: Shape) -> Float { ... }
 
@@ -92,6 +101,25 @@ Rules:
 
   On `maybe_handler?.run(job)`, choose inside a `match`; neither non-optional spelling
   preserves the `None` short circuit by itself.
+
+Candidate viability is input-local
+([ADR-0070](../decisions/0070-dot-call-viability-is-input-local.md)). It checks the receiver
+and written arguments with the ordinary arity, label, default, argument-type, generic-bound,
+closure, `inout`, and exclusivity rules. The result type and its surrounding expression do
+not participate. A result-only type parameter that the inputs do not settle remains a
+potentially viable candidate, so two input-compatible meanings are ambiguous.
+
+The candidates are checked independently; a failed probe cannot constrain or diagnose the
+other candidate. After an explicit field or UFCS spelling selects the meaning, ordinary
+result inference, formatting, trait, collection-key, resource, effect, and flow checks may
+still diagnose that choice. The two ambiguity edits require a human choice and are not
+applied by `wzi fix`.
+
+A field/UFCS collision nested in a candidate's written argument is not recursively selected
+using the candidate's context. Failures downstream of that unknown choice leave the
+candidate potentially viable; independent arity, label, `inout`, sibling-type, and input
+obligation failures still reject it. Parser marks remain invalid input. Explicitly spelling
+the outer call restores ordinary inference for the inner call.
 
 ## `inout` parameters
 
@@ -160,6 +188,11 @@ A closure parameter is **non-escaping** unless the function stores or returns it
 compiler infers this — nothing to write). The capture rules
 ([ADR-0018](../decisions/0018-research-pass-refinements.md)):
 
+A direct call is non-escaping only in the function's own synchronous body. A callback
+captured by a nested closure or invoked from a spawned task is escaping, even when the
+source use is written as `callback()`: the new closure or task, not the current call,
+owns that use.
+
 - A **non-escaping** closure may capture enclosing `var`s as `inout` — so accumulating
   in a loop-style HOF just works:
 
@@ -203,7 +236,7 @@ system — [chapter 13](13-effects.md).)
 
 A signature may carry an effect clause:
 
-```wzi
+```wzi no-parse
 fn read_config(path: String) -> Result<Config, fs.Error> uses fs.read { ... }
 ```
 

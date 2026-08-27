@@ -2,9 +2,12 @@
 
 Decisions: [ADR-0024](../decisions/0024-derived-traits.md),
 [ADR-0058](../decisions/0058-float-is-total.md), and
-[ADR-0067](../decisions/0067-set-and-deque.md).
+[ADR-0067](../decisions/0067-set-and-deque.md), and
+[ADR-0069](../decisions/0069-float-order-agrees-with-equality.md), and
+[ADR-0071](../decisions/0071-identity-payloads-require-data.md), and
+[ADR-0077](../decisions/0077-ordering-keys-are-evaluated-before-mutation.md).
 
-Wizzy has four traits. Nobody writes them, nobody implements them, and there is no
+Wizzy has five traits. Nobody implements them, and there is no
 `trait` or `impl` keyword: they are **derived structurally** by the compiler, and their
 only surface syntax is a **bound** on a type parameter.
 
@@ -12,33 +15,43 @@ only surface syntax is a **bound** on a type parameter.
 | --- | --- | --- |
 | `Show` | a text form, so `{x}` can interpolate it | `<T: Show>` |
 | `Eq` | structural `==` and `!=` | `<T: Eq>` |
-| `Ord` | `< <= > >=`, and `sort` | `<T: Ord>` |
+| `Ord` | `< <= > >=`, `sort`, and ordering keys | `<T: Ord>` |
 | `Hash` | being a map key or set element | `<K: Hash>` |
+| `Data` | crossing into an identity-owned message or result | `<T: Data>` |
 
 ## Derivation is structural
 
 A type has a trait exactly when everything it is built from has it.
 
-| Type | `Show` | `Eq` | `Ord` | `Hash` |
-| --- | --- | --- | --- | --- |
-| `Int`, `String`, `Bool` | ✓ | ✓ | ✓ | ✓ |
-| `Float` | ✓ | ✓ | ✓ | **✗** |
-| `fn(...) -> T` | ✗ | ✗ | ✗ | ✗ |
-| `Map<K, V>` | as `K`, `V` | as `K`, `V` | **✗** | as `K`, `V` |
-| `Set<T>` | as `T` | as `T` | **✗** | as `T` |
-| tuple, `List<T>`, `Deque<T>`, struct, enum | as its parts | as its parts | as its parts | as its parts |
+| Type | `Show` | `Eq` | `Ord` | `Hash` | `Data` |
+| --- | --- | --- | --- | --- | --- |
+| `Int`, `String`, `Bool` | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `Range` | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `Float` | ✓ | ✓ | ✓ | **✗** | ✓ |
+| `fn(...) -> T` | ✗ | ✗ | ✗ | ✗ | ✗ |
+| `Task<T>`, `Channel<T>`, resource | ✗ | ✗ | ✗ | ✗ | ✗ |
+| `Map<K, V>` | as `K`, `V` | as `K`, `V` | **✗** | as `K`, `V` | as `K`, `V` |
+| `Set<T>` | as `T` | as `T` | **✗** | as `T` | as `T` |
+| tuple, `List<T>`, `Deque<T>`, ordinary struct, enum | as its parts | as its parts | as its parts | as its parts | as its parts |
+| `Desc<T>` | as `T` | as `T` | reverse of `T` | as `T` | as `T` |
 
-`Float` is ordered but never hashable. Every Float is finite, so IEEE **totalOrder** gives
-sorting one total, deterministic answer, including `-0.0` below `+0.0`. The no-`Hash`
-boundary from ADR-0024 remains deliberately conservative: numerical equality is not an
-application's key identity, so code must choose and normalize an `Int` or `String` key
-explicitly. A `Float` anywhere inside a type rules that type out as a map key.
+`Float` is ordered but never hashable. Every Float is finite, so its numeric order is
+total. The two signed zeros are equal and compare equal, while `Show` preserves their
+sign; stable sorting therefore retains their input order. The no-`Hash` boundary from
+ADR-0024 remains deliberately conservative: numerical equality is not an application's
+key identity, so code must choose and normalize an `Int` or `String` key explicitly. A
+`Float` anywhere inside a type rules that type out as a map key.
 
 Enums order by **variant declaration order**, then by payload: in
 `enum Option<T> { Some(T) None }`, every `Some` sorts before `None`. Structs order field
 by field, in declaration order. Maps and sets have no `Ord`: their equality ignores
 insertion order, so presenting that observable iteration order as value order would be a
 lie. Deques compare lexicographically from front to back, like lists.
+
+`Data` is the memory boundary, not an operator. It excludes every identity-bearing value
+and anything containing one. `Task<T>` and `Channel<T>` require `T: Data`, and the result
+of `spawn` must be `Data`; ordinary lists of task or channel handles remain legal. `Data`
+neither implies nor is implied by any of the four operation traits.
 
 ## Bounds
 
@@ -69,6 +82,8 @@ struct Keyed<K: Hash, V> {
 
 - Several bounds are joined with `+`: `<T: Show + Ord>`.
 - `Ord` and `Hash` each **imply** `Eq`, so `T: Ord` never needs `+ Eq`.
+- `Data` has no implied bounds and no other bound implies it.
+- For every ordered value, `a == b` exactly when its derived order compares equal.
 - An unbounded parameter still supports only what every type supports
   ([chapter 3](03-types.md)) — it can be moved, copied, stored and matched, and nothing
   else.
@@ -83,7 +98,7 @@ Bounds are checked wherever a generic is used, against the resolved type argumen
 error: `Map<String, Int>` must be ordered here — `largest` needs it — but `Map<String, Int>` does not
 ```
 
-## `sort`
+## `sort` and `sort_by_key`
 
 `sort` is an `inout` prelude function on `List<T: Ord>`, dot-callable like any other
 ([chapter 5](05-functions.md)):
@@ -93,11 +108,33 @@ var scores = [42, 7, 99]
 scores.sort()              // [7, 42, 99]
 ```
 
+`sort_by_key` is likewise `inout`, but `T` need not be ordered. Its callback returns the
+ordered key:
+
+```wzi
+var players = [
+    Player(name: "Ada", score: 9),
+    Player(name: "Lin", score: 12),
+]
+players.sort_by_key(fn(player) { (Desc(player.score), player.name) })
+```
+
+`Desc(key)` reverses that key's lawful derived order without changing equality. It is a
+first-class one-payload constructor, so `map(Desc)` is valid. Nested `Desc` restores the
+original order, and wrapping a tuple reverses the tuple's whole lexicographic order.
+
+The key callback runs exactly once per element, front-to-back, and every key is obtained
+before the list is rearranged. It is an ordinary effect-polymorphic function parameter and
+may suspend. A panic or cancellation during key evaluation leaves the list in its original
+order, but does not roll back effects the callback already performed. After all keys
+return, sorting is stable: equal keys retain their input order, including signed-zero
+Float ties under `Desc`.
+
 ## User-defined traits
 
 There are none yet, and when they arrive they will not be `trait`/`impl` blocks — Wizzy
 has no methods to attach an impl to. The shape is a named set of function signatures
 satisfied **structurally**, the same way `x.draw()` already resolves to an in-scope
 `draw` whose first parameter fits. Nothing is built until the example corpus contains a
-program the four derived traits cannot express
+program the five derived traits cannot express
 ([ADR-0024](../decisions/0024-derived-traits.md), [ADR-0016](../decisions/0016-corpus-split-and-gates.md)).

@@ -3,6 +3,10 @@
 // like any other, and a callback it takes runs on the Wizzy stack, so a
 // callback that blocks parks like anything else.
 
+pub fn slice<T>(xs: List<T>, window: Range) -> List<T> {
+    xs[window]
+}
+
 pub fn map<T, U>(xs: List<T>, f: fn(T) -> U) -> List<U> {
     var out: List<U> = []
     for x in xs {

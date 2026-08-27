@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -172,21 +173,28 @@ fn every_fixture_is_referenced_and_classified() {
     let fixtures = fixture_root();
     let tests = fixtures.parent().expect("tests directory");
     let crate_root = tests.parent().expect("crate directory");
-    let rust_sources = files_below(crate_root)
+    let mut referenced = HashSet::new();
+    for rust_source in files_below(crate_root)
         .into_iter()
         .filter(|path| path.extension().is_some_and(|extension| extension == "rs"))
-        .map(|path| source(&path))
-        .collect::<Vec<_>>()
-        .join("\n");
+    {
+        for included in include_str_paths(&source(&rust_source)) {
+            let portable = included.replace('\\', "/");
+            let path = rust_source
+                .parent()
+                .expect("Rust source directory")
+                .join(portable);
+            if let Ok(path) = fs::canonicalize(path) {
+                referenced.insert(path);
+            }
+        }
+    }
     for path in wzi_files(&fixtures) {
-        let relative = path
-            .strip_prefix(tests)
-            .expect("fixture below tests")
-            .to_string_lossy()
-            .replace('\\', "/");
+        let canonical = fs::canonicalize(&path)
+            .unwrap_or_else(|error| panic!("cannot resolve {}: {error}", path.display()));
         assert!(
-            rust_sources.contains(&relative),
-            "{} is orphaned: no Rust test includes it",
+            referenced.contains(&canonical),
+            "{} is orphaned: no Rust include_str! references it",
             path.display()
         );
     }
@@ -306,7 +314,7 @@ fn triple_quoted_strings_are_one_formatter_unit() {
 }
 
 #[test]
-fn rust_tests_do_not_embed_escaped_wizzy_programs() {
+fn rust_tests_do_not_embed_wizzy_programs() {
     let fixtures = fixture_root();
     let tests = fixtures.parent().expect("tests directory");
     let mut offenders = Vec::new();
@@ -322,9 +330,89 @@ fn rust_tests_do_not_embed_escaped_wizzy_programs() {
     }
     assert!(
         offenders.is_empty(),
-        "move escaped Wizzy programs into checked-in fixtures:\n{}",
+        "move embedded Wizzy programs into checked-in fixtures:\n{}",
         offenders.join("\n")
     );
+}
+
+#[test]
+fn raw_rust_strings_cannot_hide_wizzy_programs() {
+    let raw = [
+        "const SOURCE: &str = r##\"",
+        "fn",
+        " hidden() {",
+        "\n",
+        "}",
+        "\"##;",
+    ]
+    .concat();
+    let escaped = [
+        "const SOURCE: &str = \"",
+        "fn",
+        " hidden() {\\n",
+        "}\\n",
+        "\";",
+    ]
+    .concat();
+    let hexadecimal = [
+        "const SOURCE: &str = \"",
+        "fn",
+        " hidden() {\\x0a",
+        "}\\x0a",
+        "\";",
+    ]
+    .concat();
+    let unicode = [
+        "const SOURCE: &str = \"",
+        "fn",
+        " hidden() {\\u{a}",
+        "}\\u{000A}",
+        "\";",
+    ]
+    .concat();
+    let carriage_return = [
+        "const SOURCE: &str = \"",
+        "fn",
+        " hidden() {\\r",
+        "}\\r",
+        "\";",
+    ]
+    .concat();
+
+    assert_eq!(
+        embedded_program_offsets(&raw),
+        vec![raw.find("r##\"").unwrap()]
+    );
+    assert_eq!(
+        embedded_program_offsets(&escaped),
+        vec![escaped.find('"').unwrap()]
+    );
+    assert_eq!(
+        embedded_program_offsets(&hexadecimal),
+        vec![hexadecimal.find('"').unwrap()]
+    );
+    assert_eq!(
+        embedded_program_offsets(&unicode),
+        vec![unicode.find('"').unwrap()]
+    );
+    assert_eq!(
+        embedded_program_offsets(&carriage_return),
+        vec![carriage_return.find('"').unwrap()]
+    );
+}
+
+#[test]
+fn only_real_include_str_macros_reference_fixtures() {
+    let fixture = ["fixtures/embedded/programs/", "not_a_real_fixture-01.wzi"].concat();
+    let comment = format!("// include_str!(\"{fixture}\")\n");
+    let dead_string = format!("const DEAD: &str = \"include_str!(\\\"{fixture}\\\")\";");
+    assert!(include_str_paths(&comment).is_empty());
+    assert!(include_str_paths(&dead_string).is_empty());
+
+    let windows = fixture.replace('/', "\\");
+    let actual = format!("const LIVE: &str = include_str /* exact */ ! (r#\"{windows}\"#);");
+    assert_eq!(include_str_paths(&actual), vec![windows.clone()]);
+    assert_eq!(windows.replace('\\', "/"), fixture);
 }
 
 fn embedded_program_offsets(text: &str) -> Vec<usize> {
@@ -338,16 +426,29 @@ fn embedded_program_offsets(text: &str) -> Vec<usize> {
                 .map_or(bytes.len(), |end| index + end + 1);
         } else if bytes[index..].starts_with(b"/*") {
             index = block_comment_end(bytes, index);
+        } else if matches!(bytes[index], b'b' | b'c')
+            && bytes.get(index + 1) == Some(&b'r')
+            && raw_hashes(bytes, index + 1).is_some()
+        {
+            index = raw_string_end(bytes, index + 1);
         } else if bytes[index] == b'r' && raw_hashes(bytes, index).is_some() {
-            index = raw_string_end(bytes, index);
+            match raw_string_value(text, index) {
+                Some((value, end)) => {
+                    if (value.contains('\n') || value.contains('\r')) && looks_like_wizzy(value) {
+                        offsets.push(index);
+                    }
+                    index = end;
+                }
+                None => index = bytes.len(),
+            }
         } else if bytes[index] == b'\'' && char_literal_end(text, index).is_some() {
             index = char_literal_end(text, index).expect("checked char literal");
         } else if bytes[index] == b'"' {
             let end = quoted_end(bytes, index, b'"');
             let body = &text[index + 1..end.saturating_sub(1)];
-            if (body.contains("\\n") || body.contains('\n'))
-                && decode_rust_string(body).is_some_and(|value| looks_like_wizzy(&value))
-            {
+            if decode_rust_string(body).is_some_and(|value| {
+                (value.contains('\n') || value.contains('\r')) && looks_like_wizzy(&value)
+            }) {
                 offsets.push(index);
             }
             index = end;
@@ -356,6 +457,120 @@ fn embedded_program_offsets(text: &str) -> Vec<usize> {
         }
     }
     offsets
+}
+
+fn include_str_paths(text: &str) -> Vec<String> {
+    let bytes = text.as_bytes();
+    let mut paths = Vec::new();
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index..].starts_with(b"//") {
+            index = text[index..]
+                .find('\n')
+                .map_or(bytes.len(), |end| index + end + 1);
+        } else if bytes[index..].starts_with(b"/*") {
+            index = block_comment_end(bytes, index);
+        } else if matches!(bytes[index], b'b' | b'c')
+            && bytes.get(index + 1) == Some(&b'r')
+            && raw_hashes(bytes, index + 1).is_some()
+        {
+            index = raw_string_end(bytes, index + 1);
+        } else if bytes[index] == b'r' && raw_hashes(bytes, index).is_some() {
+            index = raw_string_value(text, index).map_or(bytes.len(), |(_, end)| end);
+        } else if bytes[index] == b'\'' && char_literal_end(text, index).is_some() {
+            index = char_literal_end(text, index).expect("checked char literal");
+        } else if bytes[index] == b'"' {
+            index = quoted_end(bytes, index, b'"');
+        } else if let Some(end) = rust_identifier_end(text, index) {
+            if &text[index..end] == "include_str"
+                && let Some((path, macro_end)) = include_str_at(text, end)
+            {
+                paths.push(path);
+                index = macro_end;
+            } else {
+                index = end;
+            }
+        } else {
+            index += text[index..].chars().next().map_or(1, char::len_utf8);
+        }
+    }
+    paths
+}
+
+fn rust_identifier_end(text: &str, start: usize) -> Option<usize> {
+    let mut chars = text[start..].char_indices();
+    let (_, first) = chars.next()?;
+    if first != '_' && !first.is_alphabetic() {
+        return None;
+    }
+    let mut end = start + first.len_utf8();
+    for (offset, character) in chars {
+        if character != '_' && !character.is_alphanumeric() {
+            break;
+        }
+        end = start + offset + character.len_utf8();
+    }
+    Some(end)
+}
+
+fn include_str_at(text: &str, after_name: usize) -> Option<(String, usize)> {
+    let bytes = text.as_bytes();
+    let mut index = rust_trivia_end(text, after_name);
+    if bytes.get(index) != Some(&b'!') {
+        return None;
+    }
+    index = rust_trivia_end(text, index + 1);
+    let close = match bytes.get(index)? {
+        b'(' => b')',
+        b'[' => b']',
+        b'{' => b'}',
+        _ => return None,
+    };
+    index = rust_trivia_end(text, index + 1);
+    let (path, end) = rust_string_value(text, index)?;
+    index = rust_trivia_end(text, end);
+    if bytes.get(index) == Some(&b',') {
+        index = rust_trivia_end(text, index + 1);
+    }
+    (bytes.get(index) == Some(&close)).then_some((path, index + 1))
+}
+
+fn rust_trivia_end(text: &str, mut index: usize) -> usize {
+    let bytes = text.as_bytes();
+    loop {
+        while bytes.get(index).is_some_and(u8::is_ascii_whitespace) {
+            index += 1;
+        }
+        if bytes
+            .get(index..)
+            .is_some_and(|tail| tail.starts_with(b"//"))
+        {
+            index = text[index..]
+                .find('\n')
+                .map_or(bytes.len(), |end| index + end + 1);
+        } else if bytes
+            .get(index..)
+            .is_some_and(|tail| tail.starts_with(b"/*"))
+        {
+            index = block_comment_end(bytes, index);
+        } else {
+            return index;
+        }
+    }
+}
+
+fn rust_string_value(text: &str, start: usize) -> Option<(String, usize)> {
+    if text.as_bytes().get(start) == Some(&b'r') {
+        return raw_string_value(text, start).map(|(value, end)| (value.to_string(), end));
+    }
+    if text.as_bytes().get(start) != Some(&b'"') {
+        return None;
+    }
+    let end = quoted_end(text.as_bytes(), start, b'"');
+    if text.as_bytes().get(end.checked_sub(1)?) != Some(&b'"') {
+        return None;
+    }
+    decode_rust_string(&text[start + 1..end - 1]).map(|value| (value, end))
 }
 
 fn block_comment_end(bytes: &[u8], mut index: usize) -> usize {
@@ -399,6 +614,16 @@ fn raw_string_end(bytes: &[u8], start: usize) -> usize {
         index += 1;
     }
     bytes.len()
+}
+
+fn raw_string_value(text: &str, start: usize) -> Option<(&str, usize)> {
+    let bytes = text.as_bytes();
+    let hashes = raw_hashes(bytes, start)?;
+    let end = raw_string_end(bytes, start);
+    let body_start = start + hashes + 2;
+    let body_end = end.checked_sub(hashes + 1)?;
+    (bytes.get(body_end) == Some(&b'"') && body_start <= body_end)
+        .then(|| (&text[body_start..body_end], end))
 }
 
 fn quoted_end(bytes: &[u8], start: usize, quote: u8) -> usize {

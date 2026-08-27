@@ -1,0 +1,12 @@
+struct Handler {
+    f: fn(Bool) -> Int
+}
+
+fn f(_handler: Handler, _text: String) -> Int {
+    99
+}
+
+fn main() {
+    let handler = Handler(f: fn(_value: Bool) -> Int { 7 })
+    let _ = handler.f(3)
+}

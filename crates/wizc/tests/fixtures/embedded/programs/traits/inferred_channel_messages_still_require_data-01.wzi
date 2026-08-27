@@ -1,0 +1,6 @@
+fn main() {
+    scope {
+        let task = spawn 1
+        send(channel(1), task)
+    }
+}

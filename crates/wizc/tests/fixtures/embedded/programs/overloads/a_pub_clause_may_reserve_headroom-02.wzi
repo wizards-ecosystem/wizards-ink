@@ -1,4 +1,4 @@
-import std.io
+import std.io as io
 
 fn helper() -> Int uses io {
     1

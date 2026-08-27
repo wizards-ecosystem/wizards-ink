@@ -1,6 +1,7 @@
 # ADR-0037: Four Surface Forks — Channel Effects, Overloading, Tag Payloads, Effect Rows
 
-- Status: accepted
+- Status: accepted; channel-identity wording amended by
+  [ADR-0071](0071-identity-payloads-require-data.md)
 - Date: 2026-08-24
 - Supersedes: [ADR-0021](0021-calls-and-constants.md) decision 2's overloading clause (§2 below)
 
@@ -16,7 +17,7 @@ it is the part worth writing down:
 > **`uses` tracks ambient authority. It never tracks mutation of a value you were
 > handed.**
 
-A channel endpoint is a value someone gave you, exactly like a `List` you are pushing
+A channel handle is a value someone gave you, exactly like a `List` you are pushing
 onto. `xs.push(x)` needs no effect for the same reason. What a `uses` clause answers is
 *what can this function reach without being given anything* — and the answer for a
 function that only reads a channel is "nothing", which is why a bare signature on it is a
@@ -26,8 +27,7 @@ This pre-decides two things the design left dangling:
 
 - **`Shared<T>` carries no `state` effect either.** [design/concurrency.md](../design/concurrency.md)
   slated one; it is removed. A `Shared` is a value you were handed. The reasons to treat
-  it specially — it is outside the liveness theorems
-  ([ADR-0031](0031-liveness.md)), outside `deterministic` scopes, and acyclic by type
+  it specially — it is outside `deterministic` scopes and requires a `Data` payload
   ([ADR-0032](0032-shared-acyclic.md)) — are all *capability predicates*, which is a
   different machine from the effect clause.
 - **Nondeterminism is not smuggled in.** `receive` returning a different value each time
@@ -35,10 +35,10 @@ This pre-decides two things the design left dangling:
   ([ADR-0030](0030-deterministic-simulation.md)), so there is nothing observable to
   declare.
 
-The three subsystems that disagreed now agree: the effect system says a channel is a
-value, the exclusivity checker treats it as one, and after
-[ADR-0031](0031-liveness.md) the runtime does too — an endpoint is a resource, not a
-shared reference.
+The three subsystems that disagreed now agree: the effect system says a channel is an
+explicitly passed value, the exclusivity checker treats the handle as one, and the
+runtime implements its deliberate shared reference semantics. Effects track ambient
+authority, not whether a passed value contains identity.
 
 ## 2. A name may be overloaded on its first parameter (§6c)
 
@@ -64,8 +64,7 @@ Three things need it:
 
 - **`close` per resource.** [spec/12](../spec/12-resources.md) makes `close` the name of
   a resource's cleanup, so one name per module meant **one resource per module**.
-  `std.fs` has a `FileHandle` and a `Dir`, and after
-  [ADR-0031](0031-liveness.md) a `Sender` and a `Receiver` too.
+  `std.fs` has a `FileHandle` and a `Dir`.
 - **`map` on one shelf.** `map` is a prelude function on `List` and still a builtin on
   `Option`, kept apart by `World::prelude_fns` sitting beside `World::prelude_values`.
   With overloading they are one name with two candidates, `Option.map` moves into the

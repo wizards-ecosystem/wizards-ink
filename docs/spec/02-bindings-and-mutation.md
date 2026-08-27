@@ -66,7 +66,7 @@ There is no way in v0.1 to create shared mutable aliasing. Future explicit const
 To let a function mutate its caller's variable, the parameter is declared `inout` and the
 caller passes it with `&`:
 
-```wzi
+```wzi no-parse
 fn sort(list: inout List<Int>) { ... }
 
 var scores = [3, 1, 2]

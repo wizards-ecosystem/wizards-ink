@@ -60,6 +60,43 @@ fn the_codes_that_matter_most_are_explained() {
     }
 }
 
+#[test]
+fn bitwise_explanation_offers_the_named_api_as_the_replacement() {
+    let explanation = wizc::explain::explain("no-bitwise-operators")
+        .expect("bitwise diagnostics have an explanation");
+    let normalized = explanation.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(normalized.contains("permanently unavailable"));
+    assert!(normalized.contains("Use those functions directly or through UFCS"));
+    for name in ["bit_and", "bit_or", "bit_xor", "bit_not", "shl", "shr"] {
+        assert!(normalized.contains(name), "missing {name}: {normalized}");
+    }
+}
+
+#[test]
+fn explanations_name_the_current_collection_and_reserved_surfaces() {
+    let constructors = wizc::explain::explain("collection-constructor-values")
+        .expect("collection constructors have an explanation");
+    for name in ["List<T>()", "Map<K, V>()", "Set<T>()", "Deque<T>()"] {
+        assert!(
+            constructors.contains(name),
+            "missing {name}: {constructors}"
+        );
+    }
+
+    let iterable =
+        wizc::explain::explain("not-iterable").expect("iteration failures have an explanation");
+    for name in ["List", "Map", "Set", "Deque", "Range"] {
+        assert!(iterable.contains(name), "missing {name}: {iterable}");
+    }
+
+    let reserved =
+        wizc::explain::explain("reserved-word").expect("reserved words have an explanation");
+    assert!(
+        !reserved.contains("reserved for a future version"),
+        "{reserved}"
+    );
+}
+
 /// The other direction, which is the one that drifted.
 ///
 /// [every_explained_code_is_one_the_compiler_emits] catches an explanation for

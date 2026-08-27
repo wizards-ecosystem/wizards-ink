@@ -1,4 +1,4 @@
-import std.fs
+import std.fs as fs
 
 fn f() uses io {
     print("x")

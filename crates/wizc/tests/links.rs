@@ -76,3 +76,36 @@ fn a_doc_link_points_at_something() {
         dangling.join("\n")
     );
 }
+
+#[test]
+fn the_decision_index_names_every_record() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let dir = root.join("docs/decisions");
+    let mut records: Vec<String> = std::fs::read_dir(&dir)
+        .expect("decision directory")
+        .map(|entry| entry.expect("decision directory entry"))
+        .filter_map(|entry| {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let numbered = name.len() > 5
+                && name.as_bytes()[..4].iter().all(u8::is_ascii_digit)
+                && name.as_bytes()[4] == b'-'
+                && name.ends_with(".md");
+            numbered.then_some(name)
+        })
+        .collect();
+    records.sort();
+
+    let index = std::fs::read_to_string(dir.join("README.md")).expect("decision index");
+    let mut listed: Vec<String> = index
+        .lines()
+        .filter(|line| line.starts_with("| ["))
+        .filter_map(|line| {
+            let start = line.find("](")? + 2;
+            let end = line[start..].find(')')? + start;
+            Some(line[start..end].to_string())
+        })
+        .collect();
+    listed.sort();
+
+    assert_eq!(listed, records, "the ADR index must be complete and exact");
+}

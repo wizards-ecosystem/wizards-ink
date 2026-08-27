@@ -1,5 +1,5 @@
 //! Loading a program from disk: the entry file plus project-local imports
-//! (`import name` → `name.wzi` beside the importer, or in a sibling `src/`).
+//! (`import name as local_name` → `name.wzi` beside the importer, or in a sibling `src/`).
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -147,7 +147,7 @@ pub fn load_program(entry: &Path) -> Result<Vec<ModuleData>, LoadError> {
     Ok(with_prelude(modules))
 }
 
-/// `dir/import.wzi`, matching the name exactly.
+/// `dir/import.wzi`, matching the path exactly and independent of its binding.
 ///
 /// Asking the filesystem whether the path exists asks the *filesystem's* idea
 /// of a name: NTFS says yes to `A.wzi` for `a.wzi`, so `import A` found `a.wzi`

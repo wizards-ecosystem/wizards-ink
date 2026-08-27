@@ -1,7 +1,8 @@
 # Wizzy v0.1 Spec — 8. Strings and Interpolation
 
-Decisions: [ADR-0006 (always-on `{}` + tags)](../decisions/0006-string-interpolation.md)
-and [ADR-0044 (triple-quoted strings)](../decisions/0044-multi-line-strings.md).
+Decisions: [ADR-0006 (always-on `{}` + tags)](../decisions/0006-string-interpolation.md),
+[ADR-0044 (triple-quoted strings)](../decisions/0044-multi-line-strings.md), and
+[ADR-0057 (strings count characters)](../decisions/0057-strings-count-characters.md).
 
 All of Wizzy's string power flows through one mechanism: `{}` holes.
 
@@ -91,6 +92,9 @@ let line = "{name:<10} {price:.2} {qty:5} {id:08} {ratio:.1%} {mask:x} {n:,}"
 | `.N` | **fixed** N digits after the decimal point (Rust semantics, not Python's significant-digits) |
 | `type` | `x`/`X` hex, `b` binary, `e` scientific, `%` percentage (×100 with `%`) |
 
+`%` scales the decimal representation for display; it never constructs an intermediate
+`Float`. Formatting a finite value therefore cannot overflow into non-finite text.
+
 Anything else is a compile error. Type letters are terminal, so the grammar is
 prefix-extensible. All formatting compiles to direct append calls — no intermediate
 template object, no runtime spec parsing.
@@ -115,7 +119,7 @@ A bare identifier immediately before a string literal makes it a **tagged string
 tag receives the literal's *structure* — the text parts and the hole values, separately —
 never a flattened string:
 
-```wzi
+```wzi no-parse
 let q = sql"SELECT * FROM users WHERE id = {id} AND org = {org}"
 // sql receives: parts ["SELECT * FROM users WHERE id = ", " AND org = ", ""]
 //               values [id, org]
@@ -139,13 +143,21 @@ Tags are **not implemented**; `sql"..."` is a parse error.
 
 ## String operations (v0.1 prelude surface)
 
-`String` is immutable UTF-8 with value semantics. Core functions (dot-callable via UFCS,
-[chapter 5](05-functions.md)): `len` (bytes), `chars()` (→ `List<String>` of single
-characters), `lines()`, `split(sep)`, `trim()`, `contains(s)`, `starts_with(s)`,
-`ends_with(s)`, `replace(from, to)`, `to_upper()`, `to_lower()`, `parse_int()`
+`String` is immutable UTF-8 with value semantics. A character is one Unicode code point,
+represented as a one-character `String`; there is no `Char` type. Core functions
+(dot-callable via UFCS, [chapter 5](05-functions.md)): `chars()` (→ `List<String>`),
+`byte_count()`, `slice(range)` by characters, `byte_slice(range)` by UTF-8 bytes,
+`lines()`, `split(sep)`, `trim()`, `contains(s)`, `starts_with(s)`, `ends_with(s)`,
+`replace(from, to)`, `to_upper()`, `to_lower()`, `parse_int()`
 (→ `Result<Int, ParseError>`), `parse_float()` (→ `Result<Float, ParseError>`).
 Float parsing returns `Err(ParseError)` for NaN, either infinity, and a finite spelling
 whose magnitude overflows binary64; those are not Float values.
+
+`slice` and `byte_slice` use the ordinary first-class `Range`. `byte_slice` panics when a
+bound splits a code point. `len()` ultimately counts code points and is O(n), but during
+the one-release [ADR-0063](../decisions/0063-migration-mechanics.md) transition every
+`String.len()` is an error: write `text.chars().len()` to choose characters explicitly or
+`text.byte_count()` to choose bytes. Other collection `len()` calls are unaffected.
 
 **There is no string `+`** ([ADR-0020](../decisions/0020-simplicity-triple.md)) — `+` is
 purely numeric. Strings are built exactly two ways, and both are the right way:
@@ -164,5 +176,5 @@ let s = a + b                    // error: `+` is numeric
 This closes the classic accidental-O(n²) loop-concatenation trap — repeated
 `s = s + piece` is unwritable.
 
-Strings are not indexable by integer (`s[0]` is a compile error) — byte-vs-character
-indexing bugs are designed out; iterate `chars()` or use methods.
+Strings are not bracket-indexable (`s[0]` and `s[0..2]` are compile errors) — no bracket
+has units a reader must remember. Iterate `chars()` or use the named slicing functions.

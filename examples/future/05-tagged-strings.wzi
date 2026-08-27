@@ -3,8 +3,8 @@
 // A tag turns a string literal into STRUCTURE: the library receives the text parts
 // and the hole values separately — never a flattened string.
 
-import std.sql
-import std.html
+import std.sql as sql
+import std.html as html
 
 fn find_user(db: sql.Db, id: Int, org: String) -> Result<User, sql.Error>
     uses sql.query

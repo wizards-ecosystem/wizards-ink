@@ -1,6 +1,6 @@
 # ADR-0048: Sorting by a Key, and `Desc`
 
-- Status: accepted
+- Status: accepted (amended by [ADR-0077](0077-ordering-keys-are-evaluated-before-mutation.md))
 - Date: 2026-08-25
 - Amends: [ADR-0024](0024-derived-traits.md)
 
@@ -80,8 +80,9 @@ stability. Providing it as an escape hatch would invite exactly that bug.
 new category — six prelude types already have compiler support — but it does mean `Desc`
 cannot be read as ordinary library code, and a user cannot write a second one.
 
-Computing keys once per element is not an optimisation detail. It is why `sort_by_key` is
-faster than the decorate–sort–undecorate it replaces, rather than merely shorter.
+Computing keys once per element is an evaluation and cost contract, not an asymptotic
+improvement over decorate-sort-undecorate. ADR-0077 records the front-to-back order,
+failure boundary, effect behavior, and ordinary prelude implementation.
 
 ## Revisit if
 

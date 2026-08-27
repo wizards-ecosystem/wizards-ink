@@ -1,6 +1,8 @@
 # ADR-0010: Compiler-Optimized Reference Counting + Reuse Analysis
 
-- Status: accepted (amended by ADR-0018)
+- Status: accepted (amended by ADR-0018 and ADR-0032)
+- Amended by: [ADR-0018](0018-research-pass-refinements.md),
+  [ADR-0032](0032-shared-acyclic.md) (Shared/cycle policy)
 - Date: 2026-08-23
 
 ## Problem

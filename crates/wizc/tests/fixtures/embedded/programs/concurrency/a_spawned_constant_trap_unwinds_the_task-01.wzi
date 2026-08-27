@@ -1,0 +1,8 @@
+let BAD = 1 / 0
+
+fn main() uses io {
+    scope {
+        let task = spawn BAD
+        print("{task.join()}")
+    }
+}

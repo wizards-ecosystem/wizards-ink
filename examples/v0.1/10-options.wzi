@@ -41,6 +41,6 @@ fn main() uses io {
     assert missing.is_none()
     print(missing?.display_name() ?? "<absent>")
 
-    let nick_length = find_user(users, "Alan Turing")?.nickname?.len()
+    let nick_length = find_user(users, "Alan Turing")?.nickname?.chars()?.len()
     print("nickname length: {nick_length ?? 0}")
 }

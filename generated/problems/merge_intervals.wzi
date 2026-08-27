@@ -1,0 +1,43 @@
+struct Interval {
+    start: Int
+    end: Int
+}
+
+fn merge_intervals(intervals: List<Interval>) -> List<Interval> {
+    var ordered = intervals
+    ordered.sort()
+    var merged: List<Interval> = []
+    for interval in ordered {
+        if merged.len() == 0 {
+            merged.push(interval)
+        } else {
+            let last = merged.len() - 1
+            if interval.start <= merged[last].end {
+                if interval.end > merged[last].end {
+                    merged[last].end = interval.end
+                }
+            } else {
+                merged.push(interval)
+            }
+        }
+    }
+    merged
+}
+
+test "merge intervals" {
+    let merged = merge_intervals(
+        [
+            Interval(start: 1, end: 3),
+            Interval(start: 2, end: 6),
+            Interval(start: 8, end: 10),
+            Interval(start: 15, end: 18),
+        ],
+    )
+    assert merged ==
+        [
+            Interval(start: 1, end: 6),
+            Interval(start: 8, end: 10),
+            Interval(start: 15, end: 18),
+        ]
+    assert merge_intervals([]) == []
+}

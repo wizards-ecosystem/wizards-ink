@@ -1,0 +1,12 @@
+struct Handler {
+    f: fn() -> Int
+}
+
+fn f(_handler: Handler) -> String {
+    "not a number"
+}
+
+fn main() uses io {
+    let handler = Handler(f: fn() -> Int { 3 })
+    print("{-handler.f()}")
+}

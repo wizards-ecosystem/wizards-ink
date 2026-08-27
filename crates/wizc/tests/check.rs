@@ -28,6 +28,46 @@ fn assert_code(source: &str, code: &str) {
     );
 }
 
+#[test]
+fn parameter_binders_are_irrefutable_and_inout_is_a_plain_name() {
+    assert_clean(include_str!(
+        "fixtures/embedded/templates/parameter_patterns/clean-01.wzi"
+    ));
+    let diagnostic_source =
+        include_str!("fixtures/embedded/templates/parameter_patterns/diagnostics-01.wzi");
+    for code in [
+        "refutable-binder",
+        "duplicate-binding",
+        "inout-pattern",
+        "unknown-label",
+    ] {
+        assert_code(diagnostic_source, code);
+    }
+    let codes = check_codes(include_str!(
+        "fixtures/embedded/templates/parameter_patterns/recovery-01.wzi"
+    ));
+    assert_eq!(
+        codes
+            .iter()
+            .filter(|code| code.as_str() == "refutable-binder")
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn labelled_first_arguments_resolve_only_plain_name_overloads() {
+    assert_clean(include_str!(
+        "fixtures/embedded/templates/parameter_patterns/labelled_overloads-01.wzi"
+    ));
+    assert_code(
+        include_str!(
+            "fixtures/embedded/templates/parameter_patterns/ambiguous_labelled_overload-01.wzi"
+        ),
+        "ambiguous-call",
+    );
+}
+
 // ---- bindings and mutation ----
 
 #[test]
@@ -501,7 +541,7 @@ fn or_patterns_bind_consistently() {
 fn struct_patterns_check_fields() {
     let s = include_str!("fixtures/embedded/programs/check/struct_patterns_check_fields-01.wzi");
     assert_clean(&format!(
-        "{s}fn f(u: User) -> Int {{\n    match u {{\n        User(name, age, ..) => name.len() + age\n    }}\n}}\n"
+        "{s}fn f(u: User) -> Int {{\n    match u {{\n        User(name, age, ..) => name.chars().len() + age\n    }}\n}}\n"
     ));
     assert_code(
         &format!(
@@ -592,11 +632,10 @@ fn ufcs_dot_and_free_form_agree() {
 }
 
 #[test]
-fn ambiguous_ufcs_rejected() {
-    assert_code(
-        include_str!("fixtures/embedded/programs/check/ambiguous_ufcs_rejected-01.wzi"),
-        "ambiguous-call",
-    );
+fn a_local_ufcs_function_shadows_a_builtin() {
+    assert_clean(include_str!(
+        "fixtures/embedded/programs/check/a_local_ufcs_function_shadows_a_builtin-01.wzi"
+    ));
 }
 
 #[test]
@@ -619,7 +658,7 @@ fn optional_chaining_flattens() {
         "{s}fn f(u: Option<User>) -> String {{\n    u?.nickname ?? \"anon\"\n}}\n"
     ));
     assert_clean(&format!(
-        "{s}fn f(u: Option<User>) -> Int {{\n    u?.name?.len() ?? 0\n}}\n"
+        "{s}fn f(u: Option<User>) -> Int {{\n    u?.name?.chars()?.len() ?? 0\n}}\n"
     ));
     assert_code(
         include_str!("fixtures/embedded/programs/check/optional_chaining_flattens-02.wzi"),
@@ -672,6 +711,24 @@ fn escaping_closures_cannot_mutate_captures() {
         ),
         "escaping-capture",
     );
+}
+
+#[test]
+fn a_callback_captured_by_a_returned_closure_is_escaping() {
+    let source = include_str!(
+        "fixtures/embedded/programs/check/a_callback_captured_by_a_returned_closure_is_escaping-01.wzi"
+    );
+    let lexed = lexer::lex(source);
+    let parsed = parser::parse(source, &lexed);
+    let lowered = wizc::lower::lower(source, &lexed, &parsed.tree);
+    let checked = wizc::check::check_program(&[("main".to_string(), &lowered.module)], 0);
+    let retain = checked
+        .world
+        .fns
+        .iter()
+        .find(|function| function.name == "retain")
+        .expect("retain");
+    assert!(!retain.params[0].nonescaping);
 }
 
 /// spec/05: a closure parameter is non-escaping unless the function stores or
@@ -764,6 +821,53 @@ fn strings_not_position_indexable() {
         include_str!("fixtures/embedded/programs/check/strings_not_position_indexable-01.wzi"),
         "no-string-index",
     );
+}
+
+#[test]
+fn string_position_migration_requires_explicit_units() {
+    let old_positions = include_str!(
+        "fixtures/embedded/programs/check/string_positions_require_explicit_units-01.wzi"
+    );
+    let codes = check_codes(old_positions);
+    assert_eq!(
+        codes,
+        vec![
+            "string-len-migration",
+            "string-len-migration",
+            "string-slice-migration",
+            "string-slice-migration",
+        ]
+    );
+    let messages = check_messages(old_positions);
+    let len_message = "String.len() changed from bytes to Unicode code points — use `text.chars().len()` for characters or `text.byte_count()` for UTF-8 bytes during this migration";
+    let slice_message = "String bracket slicing was removed — use `text.slice(range)` for Unicode code points or `text.byte_slice(range)` for UTF-8 bytes";
+    assert_eq!(
+        messages,
+        vec![len_message, len_message, slice_message, slice_message,]
+    );
+    assert_clean(include_str!(
+        "fixtures/embedded/programs/check/string_positions_require_explicit_units-02.wzi"
+    ));
+}
+
+#[test]
+fn string_positions_are_not_assignable() {
+    let source =
+        include_str!("fixtures/embedded/programs/check/string_positions_are_not_assignable-01.wzi");
+    assert_eq!(
+        check_codes(source),
+        vec!["no-string-position-write", "no-string-position-write"]
+    );
+    for message in check_messages(source) {
+        assert!(
+            message.contains("assign the whole variable"),
+            "wrong write guidance: {message}"
+        );
+        assert!(
+            !message.contains("slice(range)"),
+            "false write fix: {message}"
+        );
+    }
 }
 
 // ---- consts ----

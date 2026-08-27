@@ -1,0 +1,2 @@
+let value = call()
+print(value)

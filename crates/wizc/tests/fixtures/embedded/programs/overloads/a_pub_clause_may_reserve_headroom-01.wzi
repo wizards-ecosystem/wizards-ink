@@ -1,4 +1,4 @@
-import std.io
+import std.io as io
 
 pub fn sync(url: String) -> String uses io {
     "got {url}"

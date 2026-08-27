@@ -53,7 +53,8 @@ Rust's four-trait split (`PartialEq`/`Eq`/`PartialOrd`/`Ord`) is lawful but cost
 (`f64` not `Ord` → `sort()` fails on floats, `OrderedFloat` crates, `total_cmp`
 disagreeing with `==` on ±0.0). Swift made Float fully Equatable/Comparable with IEEE
 semantics and NaN then breaks generic algorithms. Neither extreme is worth copying: one
-`Eq`/`Ord`, IEEE `==`, totalOrder `compare`, no Float hashing (below).
+`Eq`/`Ord`, finite numeric equality and ordering, no Float hashing (below). ADR-0069
+records the signed-zero law that the implementation later made explicit.
 
 ### 5. Monomorphization and the VM
 
@@ -96,10 +97,10 @@ predictability. Show/Eq/Ord/Hash need no associated types. Auto-derivation
    `inout`. A closure parameter is non-escaping unless stored/returned (inferred).
    Stdlib HOFs take non-escaping closures, so `xs.for_each(fn(x) { total += x })` works.
    Document the reducer pattern for long-lived state. Do not accelerate `Shared<T>`.
-3. **Eq/Ord/Float**: single `Eq` and `Ord` traits, no Partial split. `==` structural;
-   for Float, IEEE semantics (`NaN != NaN`, `-0.0 == 0.0`). `Ord.compare` for Float =
-   IEEE totalOrder (sorting always total/deterministic). **Float gets no `Hash`**; v0.2
-   map keys = any type with derived Eq+Hash, mechanically excluding Float.
+3. **Eq/Ord/Float**: single `Eq` and `Ord` traits, no Partial split. `==` is structural.
+   ADR-0069 later repairs the signed-zero law exposed by implementation: finite Float uses
+   numeric equality and ordering, so `-0.0` and `0.0` compare equal. **Float gets no
+   `Hash`**; v0.2 map keys = any type with derived Eq+Hash, mechanically excluding Float.
 4. **VM generics: type-erased execution** with uniform value representation; dictionary
    passing when trait bounds land (v0.2); monomorphization reserved for the AOT/native
    backend where it pays.

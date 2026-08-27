@@ -1,0 +1,7 @@
+import keys as keys
+
+struct Uses {
+    map: Map<keys.Later, Int>
+    set: Set<keys.Later>
+    bounded: keys.NeedsHash<keys.Later>
+}

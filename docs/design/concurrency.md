@@ -2,20 +2,20 @@
 
 Decision: [ADR-0005](../decisions/0005-colorless-concurrency.md), amended by
 [ADR-0018](../decisions/0018-research-pass-refinements.md) after the research pass
-([research/runtime.md](../research/runtime.md)). Tasks **shipped in v0.2** — the
-normative surface is [spec/11](../spec/11-concurrency.md); actors and `Shared<T>` are
-v0.3.
+([research/runtime.md](../research/runtime.md)) and by
+[ADR-0071](../decisions/0071-identity-payloads-require-data.md). Tasks **shipped in
+v0.2** — the normative surface is [spec/11](../spec/11-concurrency.md); actors and
+`Shared<T>` are v0.3.
 
 ## No function coloring
 
 There is no `async` keyword, no `await`, and no async function type. **Any function may
 suspend** (network, disk, sleep, channel receive); the runtime schedules green threads
-Go/BEAM-style — hundreds of thousands of them are cheap. The compiler still knows exactly
-which functions can suspend: suspension is the inferred, **internally-tracked** `suspend`
-effect ([effects.md](effects.md)) — it never appears in `uses` clauses (displaying it
-would recreate coloring as churn); it exists for the scheduler and for the rare
-`@nosuspend` latency-critical context. Machines get the information, humans skip the
-ceremony and the viral refactors.
+Go/BEAM-style — hundreds of thousands of them are cheap. The accepted design gives the
+compiler an inferred internal `suspend` fact ([effects.md](effects.md)) that never appears
+in `uses` clauses. The current compiler does not yet track it, and the proposed
+`@nosuspend` consumer conflicts with the later permanent closure of `@`; the syntax-lock
+handoff requires explicit supersession before either surface or tracking lands.
 
 ## Preemption: fuel, not signals
 
@@ -83,19 +83,21 @@ than compromises:
   ever hold one failure. The aggregation rule stays written down here for the day a
   multi-threaded scheduler makes two simultaneous failures possible.
 - **Cancellation is not observable and cleanup is not shielded.** A cancelled task is
-  dropped where it stands. There is nothing to run yet — deterministic teardown arrives
-  with `resource` types, and that is when the shielded-cleanup rule above gets built.
-- **The host-stack edge is closed.** `xs.map(f)` used to run `f` on Rust's stack, so an
+  dropped where it stands. Resource types now exist, but shielded cleanup still needs the
+  deferred re-entrant unwind/cleanup machinery shared with panic and process exit.
+- **The VM host-stack edge is closed.** `xs.map(f)` used to run `f` on Rust's stack, so an
   `f` that blocked could not be parked. `map` and `filter` are Wizzy source in the
   prelude now — on `List` and on `Option`, one name resolved on its first parameter
   ([ADR-0037](../decisions/0037-surface-forks.md) §2) — so their callbacks run on the
   Wizzy stack, park like anything else, and their effect rows fall out of ordinary
-  inference with nothing written. **No builtin calls back into Wizzy.** The only nested
-  run left is a constant's initializer.
+  inference with nothing written. **No builtin calls back into Wizzy.** Constant
+  initializers also use ordinary VM data frames; they remain scheduler-atomic without a
+  nested host run. The tree-walker evaluates their checked dependency plan iteratively.
 
-The internally-tracked `suspend` effect is likewise not built: nothing consumes it yet
-(`@nosuspend` is a v0.3 surface), and inferring an effect no one reads would be
-ceremony. It lands with the construct that needs it.
+The internally tracked `suspend` effect is likewise not built: nothing consumes it yet.
+ADR-0018's proposed `@nosuspend` conflicts with ADR-0056's permanent closure of `@`; the
+syntax-lock handoff requires an explicit supersession before any suspension contract or
+surface lands.
 
 ## What keeps tasks from racing
 
@@ -111,6 +113,13 @@ implement the send ladder from [memory.md](memory.md): a uniquely-held message *
 one deep-copies. Never a semantic difference, only speed. Closures passed to `spawn`
 follow the escaping-capture rules ([spec/05](../spec/05-functions.md)): captures are
 values, so a spawned task can never share mutable state by accident.
+
+Every channel message and completed task result must satisfy the structural `Data` bound
+([ADR-0071](../decisions/0071-identity-payloads-require-data.md)). Functions, task and
+channel handles, resources, and values containing them cannot cross those identity-owned
+boundaries. This keeps the reference-counted language heap acyclic; it is a memory law,
+not a static deadlock claim. The all-blocked runtime detector remains the liveness
+backstop.
 
 ## Shared state, when you really mean it
 
@@ -131,8 +140,9 @@ actor Counter {
 }
 ```
 
-Cycle risk (a `Shared` reachable from itself through a closure) is the one leak path in
-the memory design — see [memory.md](memory.md) for weak refs + the debug cycle detector.
+`Shared` has not shipped. Before it does, ADR-0032 requires its payload to be acyclic by
+type, including any closure or opaque payload that could hide a back-edge. Wizzy has no
+weak-reference or cycle-detector fallback; see [memory.md](memory.md).
 
 ## Automatic parallelism: an experiment, not a promise
 

@@ -1,0 +1,45 @@
+{
+  "schema": 1,
+  "id": "min_stack",
+  "problem": "Min Stack",
+  "source": "LeetCode 155; two-stack design reference",
+  "solution": "min_stack.wzi",
+  "categories": [
+    {
+      "name": "stack",
+      "justification": "Push, pop, top, and minimum all depend on synchronized LIFO state."
+    },
+    {
+      "name": "design",
+      "justification": "A public operation set preserves a representation invariant across a sequence of commands."
+    }
+  ],
+  "reference": {
+    "approach": "Store values beside a stack of running minima",
+    "time": "O(1)",
+    "space": "O(n)"
+  },
+  "achieved": {
+    "approach": "A MinStack struct owns value and minima Lists updated through inout UFCS functions",
+    "time": "O(1)",
+    "space": "O(n)",
+    "machinery": [
+      "Struct value semantics",
+      "Two List<Int> stacks",
+      "inout UFCS operations",
+      "Option results for empty operations"
+    ]
+  },
+  "bound": "meets",
+  "reading": {
+    "python": {
+      "grade": "comparable",
+      "note": "The representation is explicit, while UFCS keeps command sites in the familiar stack.operation form."
+    },
+    "rust": {
+      "grade": "comparable",
+      "note": "Free functions replace impl syntax at declarations but retain method-shaped calls through UFCS."
+    }
+  },
+  "bucket_three": []
+}

@@ -1,5 +1,5 @@
-import A
+import A as imported_a
 
 fn main() uses io {
-    print(A.hi())
+    print(imported_a.hi())
 }

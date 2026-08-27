@@ -110,7 +110,7 @@ Reserved in v0.1:
 
 ```
 fn let var struct enum match if else for in break continue
-return try import pub inout true false test assert uses effect
+return try import as pub inout true false test assert uses effect
 spawn scope resource
 ```
 
@@ -142,8 +142,17 @@ error: Wizzy has one loop keyword
 
 ## Identifiers
 
-`[A-Za-z_][A-Za-z0-9_]*`. Convention, not yet machine-enforced: `snake_case` for
-functions/variables/modules, `UpperCamelCase` for types and enum variants.
+The lexer accepts `[A-Za-z_][A-Za-z0-9_]*`. Checked names have one exact canonical form
+([ADR-0075](../decisions/0075-naming-grammar-and-semantic-renames.md)):
+
+- values, functions, fields, effects, modules and import bindings use
+  `[a-z][a-z0-9]*(?:_[a-z][a-z0-9]*)*`;
+- a lexical binder may add exactly one leading `_`; `_` alone is the wildcard; and
+- types, variants and generic parameters use `[A-Z](?:[a-z0-9]+[A-Z]?)*`.
+
+Thus `http2_server`, `Http2Server`, `E9`, and `_reason` are canonical; `foo_2`,
+`HTTPServer`, and `_Type` are not. Top-level values use the same value class as every
+other value ([ADR-0074](../decisions/0074-top-level-let-uses-value-case.md)).
 
 ## Literals
 
@@ -170,7 +179,7 @@ functions/variables/modules, `UpperCamelCase` for types and enum variants.
 ?                      optional type suffix: T? is Option<T> (type positions only)
 =                      assignment (to an existing var / inout target only)
 += -= *= /= %=         compound assignment
--> => . , : :: & ( ) [ ] { }
+-> => . , : & ( ) [ ] { }  // `::` is recognized only to reject it precisely
 ```
 
 `++` and `--` are reserved tokens whose only job is a diagnostic:
@@ -186,8 +195,8 @@ error: Wizzy has no ++ operator
 named prelude functions; Wizzy has no bitwise operators. `?` after a type spells
 `Option` ([ADR-0065](../decisions/0065-type-syntax.md)); in expressions, the only
 question-mark forms are `??` and `?.` ([ADR-0022](../decisions/0022-shortcuts.md)), and
-error propagation is the `try` prefix ([chapter 7](07-errors.md)). `::` is reserved
-(unused in v0.1).
+error propagation is the `try` prefix ([chapter 7](07-errors.md)). `::` is permanently
+shut and produces a teaching diagnostic for Wizzy's `.` module paths.
 
 The rest of the punctuation surface is closed
 ([ADR-0056](../decisions/0056-reserved-ledger.md)). `;`, `@`, `#`, `$`, `'`, backtick,

@@ -60,8 +60,9 @@ That is also the usual cause of this error. Wizzy's `sort` takes a list and noth
 
     xs.sort(fn(a, b) { a.score > b.score })    // arity: takes 1, given 2
 
-There is no comparator parameter and no `sort_by`. To order by something other than the
-natural order, sort a list of keys and read the values back out:
+There is no comparator parameter and no `sort_by`. ADR-0048 assigns key sorting to
+`sort_by_key` and `Desc`, but that accepted API is not implemented in this compiler
+release. For now, decorate values with ordered keys and read them back after sorting:
 
     var keyed: List<(Int, String, Player)> = []
     for p in players {
@@ -69,8 +70,8 @@ natural order, sort a list of keys and read the values back out:
     }
     keyed.sort()
 
-Tuples compare left to right, so that is \"score descending, then name ascending\" —
-descending is a negated key, which works for numbers and not for strings.
+Tuples compare left to right. This workaround cannot reverse a String key; that is the
+specific hole `Desc` will close.
 
 A missing argument is reported as `missing-arg` instead, naming the parameter.
 
@@ -483,13 +484,15 @@ See docs/decisions/0056-reserved-ledger.md.",
     (
         "no-bitwise-operators",
         "\
-Bitwise operations are functions, never punctuation.
+Bitwise operators are permanently unavailable in Wizzy.
 
-Write `bit_and`, `bit_or`, `bit_xor`, `bit_not`, `shl`, or `shr`, using dot
-call syntax when it reads naturally. `&` already marks an `inout` argument,
-`|` separates or-patterns, and `>>` must remain two generic closers.
+ADR-0056 assigns these operations to the named `Int` API: `bit_and`, `bit_or`,
+`bit_xor`, `bit_not`, `shl`, and `shr`. Use those functions directly or through
+UFCS. `&` already marks an `inout` argument, `|` separates or-patterns, and `>>`
+must remain two generic closers.
 
-See docs/decisions/0056-reserved-ledger.md.",
+See docs/decisions/0056-reserved-ledger.md and
+docs/decisions/0073-bitwise-int-uses-the-fixed-width-pattern.md.",
     ),
     (
         "no-where-clause",
@@ -728,7 +731,7 @@ everything it is built from has it. That rules out `Float` and anything
 containing one. Float's no-`Hash` boundary is deliberate: choose and normalize
 an `Int` or `String` key that represents identity in this program.
 
-Function types, tasks and channels have none of the four traits at all.
+Function types, tasks and channels have none of the five shipped traits at all.
 
 See docs/spec/10-traits.md.",
     ),
@@ -876,14 +879,17 @@ See docs/spec/03-types.md.",
     (
         "collection-constructor-values",
         "\
-`List<T>()` and `Map<K, V>()` are the typed spellings for empty collections.
-They are compiler-known constructors, not general generic calls and not
-builders that take initial values.
+`List<T>()`, `Map<K, V>()`, `Set<T>()`, and `Deque<T>()` are the typed
+spellings for empty collections. They are compiler-known constructors, not
+general generic calls and not builders that take initial values.
 
 Use a literal when values are already present:
 
     [1, 2, 3]
     [1: 10, 2: 20]
+
+Set and Deque have no literals or iterable constructors. Construct them empty,
+then use `add` or `push_back` / `push_front` on a `var` binding.
 
 See docs/spec/03-types.md.",
     ),
@@ -907,7 +913,8 @@ See docs/spec/03-types.md.",
         "\
 No binding, function, constant, or type by that name is visible here.
 
-If it lives in another module, `import` it — Wizzy has no ambient globals beyond
+If it lives in another module, bind that module explicitly with
+`import path.to.module as module` — Wizzy has no ambient globals beyond
 the prelude, so everything a file can reach is written at the top of it.
 
 See docs/spec/09-modules.md.",
@@ -933,7 +940,7 @@ Two that could both take this argument are not distinguishable. A callable
 struct field can also have the same dot spelling as an in-scope UFCS function.
 The compiler will not guess in either case:
 
-    import std.text
+    import std.text as text
     import mine.text as mine
 
     text.render(page)      // say which
@@ -1157,13 +1164,39 @@ declaration instead, and never reaches a match.
 See docs/spec/06-pattern-matching.md.",
     ),
     (
+        "string-len-migration",
+        "\
+`String.len()` is temporarily refused because its unit changed.
+
+It used to count UTF-8 bytes and will count Unicode code points. A silent change could
+keep compiling while producing a different answer, so this transition requires the
+unit at every old call site: use `text.chars().len()` for code points or
+`text.byte_count()` for bytes. Collection `len()` calls are unchanged.
+
+See docs/decisions/0057-strings-count-characters.md and
+docs/decisions/0063-migration-mechanics.md.",
+    ),
+    (
+        "string-slice-migration",
+        "\
+String bracket slicing was removed because its unit was implicit.
+
+Use `text.slice(range)` for Unicode code points or `text.byte_slice(range)` for UTF-8
+bytes. The byte form traps if either bound splits a code point. Lists still accept a
+`Range` in brackets, including for assignment and inout paths.
+
+See docs/decisions/0057-strings-count-characters.md.",
+    ),
+    (
         "bad-index",
         "\
 This value cannot be indexed that way.
 
-Lists take an `Int` or a range, maps take a key and never a range, and strings
-are read by range and never written. Indexing is not an overloadable operator,
-so what each type accepts is fixed rather than something a program can extend.
+Lists take an `Int` or `Range`, maps take their declared key type (including
+`Range` when that is the key), and strings are never bracket-indexed. String slices
+name their units with `slice(range)` or `byte_slice(range)`. Indexing is not an
+overloadable operator, so what each type accepts is fixed rather than something a
+program can extend.
 
 See docs/spec/03-types.md.",
     ),
@@ -1326,9 +1359,10 @@ See docs/spec/05-functions.md.",
         "\
 `for` cannot walk this.
 
-It iterates a `List`, a `Map` — which yields `(key, value)` pairs in insertion
-order — or a range. Iteration is not a protocol a type can implement in v0.1,
-so the three are the whole set.
+It iterates a `List`, `Set`, or `Deque` by element, a `Map` as `(key, value)`
+pairs in insertion order, or a `Range`. Set order is insertion order and Deque
+order is front to back. Iteration is not a protocol a type can implement in
+v0.1, so those built-in forms are the whole set.
 
 See docs/spec/04-expressions-and-control-flow.md.",
     ),
@@ -1337,7 +1371,8 @@ See docs/spec/04-expressions-and-control-flow.md.",
         "\
 A declaration used a built-in type's name.
 
-`Int`, `Float`, `Bool`, `String`, `List`, `Map`, `Option` and `Result` are the
+`Int`, `Float`, `Bool`, `String`, `List`, `Map`, `Set`, `Deque`, `Option`,
+`Result`, `ParseError`, `Task`, `Channel`, `Range`, and `Never` are the
 language's own. Shadowing one would make a signature mean different things in
 different modules, which is precisely what a type name must not do.
 
@@ -1387,10 +1422,11 @@ See docs/spec/03-types.md.",
     (
         "reserved-word",
         "\
-This word is reserved for a future version of the language.
+This word is reserved by a recorded language decision.
 
-It is reserved precisely so this message can exist: a name that will mean
-something later must not silently mean a variable now.
+The diagnostic names whether the word belongs to an accepted future construct
+or is held permanently to teach Wizzy's existing spelling. In either case it
+cannot silently become a variable name.
 
 See docs/spec/01-lexical.md.",
     ),

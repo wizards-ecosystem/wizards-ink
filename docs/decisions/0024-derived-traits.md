@@ -1,7 +1,15 @@
-# ADR-0024: Traits Are Derived, Not Declared — `Show`, `Eq`, `Ord`, `Hash` and Bounds
+# ADR-0024: Traits Are Derived, Not Declared — Operation Traits and Bounds
 
-- Status: accepted
+- Status: accepted; amended by [ADR-0071](0071-identity-payloads-require-data.md), and
+  decision 1's `Float` order superseded by
+  [ADR-0069](0069-float-order-agrees-with-equality.md)
 - Date: 2026-08-24
+- Amended by: [ADR-0069](0069-float-order-agrees-with-equality.md) (`Float` order)
+
+> The historical IEEE/NaN rationale below predates finite `Float`. ADR-0058 excludes
+> NaN and Infinity, and ADR-0069 supersedes the `totalOrder` rule with numeric order.
+> ADR-0071 later adds `Data`, a fifth derived structural trait with no implication to or
+> from the four operation traits decided here.
 
 ## Problem
 
@@ -19,7 +27,7 @@ is just `f(a, b)`), so the usual trait/impl machinery has nothing to attach to.
 
 ## Decision
 
-**1. The four traits are compiler-derived and structural.** `Show`, `Eq`, `Ord` and
+**1. The four operation traits are compiler-derived and structural.** `Show`, `Eq`, `Ord` and
 `Hash` are not declared anywhere and cannot be implemented by hand. A type has one
 exactly when every type it is built from has it:
 

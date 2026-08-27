@@ -2,7 +2,8 @@
 
 - Status: accepted
 - Date: 2026-08-25
-- Amends: [ADR-0028](0028-stdlib-scope.md)
+- Amends: [ADR-0018](0018-research-pass-refinements.md) (String slices),
+  [ADR-0028](0028-stdlib-scope.md)
 
 ## Problem
 
@@ -18,7 +19,8 @@ byte `len` — so a byte slice can split a multi-byte character and produce inva
 **Every position in a `String` is a character. Bytes appear only in functions that say
 so.**
 
-- **`len()` counts characters.** `s.len()` and `s.chars().len()` always agree.
+- **After ADR-0063's one-release error transition, `len()` counts characters.** Once the
+  name is re-enabled, `s.len()` and `s.chars().len()` always agree.
 - A **character is a Unicode code point**. This is stated, not inherited.
 - **`byte_count()`** is the byte length.
 - **`s[a..b]` is removed.** Brackets index `List` and `Map` only, one unit system each.
@@ -27,7 +29,7 @@ so.**
 - **`s[i]` stays refused.** Character indexing would be O(n) per access, so a loop over
   positions would be O(n²). `chars()` once, then index the list, is O(1) per access and is
   what a tokenizer should write.
-- `len()` on a `String` is **O(n)**, and documented as such.
+- The eventual `len()` on a `String` is **O(n)**, and documented as such.
 - **There is no `Char` type.** A character is a one-character `String`.
 
 ## Rationale

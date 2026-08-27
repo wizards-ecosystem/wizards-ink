@@ -1,0 +1,5 @@
+fn choose(number: Int) -> Int { number }
+fn choose(text: String) -> String { text }
+fn main() {
+    let _ = choose(number: 1, text: "one")
+}

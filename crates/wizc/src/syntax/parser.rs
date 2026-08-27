@@ -532,6 +532,12 @@ impl<'s> Parser<'s> {
             self.advance();
             self.expect(T::Ident);
         }
+        if self.at(T::As) {
+            let binding = self.open();
+            self.advance();
+            self.expect(T::Ident);
+            self.close(binding, ImportBinding);
+        }
         self.close(m, ImportItem);
     }
 
@@ -681,7 +687,7 @@ impl<'s> Parser<'s> {
                 break;
             }
             let p = self.open();
-            self.expect(T::Ident);
+            self.pattern();
             self.expect(T::Colon);
             self.eat(T::Inout);
             self.type_ref();
@@ -897,13 +903,7 @@ impl<'s> Parser<'s> {
         if self.at(T::LBrace) {
             self.block();
         } else if self.for_is_iteration() {
-            if self.at(T::LParen) {
-                self.pattern();
-            } else {
-                let p = self.open();
-                self.expect(T::Ident);
-                self.close(p, PathPat);
-            }
+            self.pattern();
             self.expect(T::In);
             self.expr(0);
             self.block();
@@ -922,18 +922,19 @@ impl<'s> Parser<'s> {
     /// condition and two complaints about a name the reader was told is
     /// reserved.
     fn for_is_iteration(&self) -> bool {
-        let names = |kind: TokenKind| matches!(kind, T::Ident | T::Reserved);
-        if names(self.nth(0)) && self.nth(1) == T::In {
-            return true;
-        }
-        if self.nth(0) == T::LParen {
-            let mut n = 1;
-            while names(self.nth(n)) || matches!(self.nth(n), T::Comma | T::Newline) {
-                n += 1;
+        let mut depth = 0_u32;
+        let mut n = 0;
+        loop {
+            match self.nth(n) {
+                T::LParen | T::LBracket => depth += 1,
+                T::RParen | T::RBracket => depth = depth.saturating_sub(1),
+                T::In if depth == 0 => return true,
+                T::LBrace if depth == 0 => return false,
+                T::Eof => return false,
+                _ => {}
             }
-            return self.nth(n) == T::RParen && self.nth(n + 1) == T::In;
+            n += 1;
         }
-        false
     }
 
     fn expr_or_assign_stmt(&mut self) {
@@ -1071,7 +1072,7 @@ impl<'s> Parser<'s> {
                         self.diagnostics.push(Diagnostic::error(
                             "no-bitwise-operators",
                             span,
-                            "bit shifts are functions — write `value.shr(count)`, not `value >> count`",
+                            "`>>` is permanently unavailable; use the named `Int.shr` function",
                         ));
                         let m = refused.is_none().then(|| self.open_before(lhs));
                         self.advance();
@@ -1519,7 +1520,7 @@ impl<'s> Parser<'s> {
                 break;
             }
             let param = self.open();
-            self.expect(T::Ident);
+            self.pattern();
             if self.eat(T::Colon) {
                 self.type_ref();
             }
@@ -1967,6 +1968,7 @@ fn token_name(kind: TokenKind) -> &'static str {
         T::For => "`for`",
         T::Let => "`let`",
         T::Import => "`import`",
+        T::As => "`as`",
         T::Struct => "`struct`",
         T::Resource => "`resource`",
         T::Enum => "`enum`",
@@ -2097,11 +2099,23 @@ mod tests {
     }
 
     #[test]
-    fn a_right_shift_teaches_the_function_without_breaking_nested_types() {
+    fn a_right_shift_is_refused_with_the_available_function() {
+        let source = "fn f(n: Int) -> Int {\n    n >> 2\n}\n";
+        let lexed = lex(source);
+        let parsed = parse(source, &lexed);
         assert_eq!(
-            parse_codes("fn f(n: Int) -> Int {\n    n >> 2\n}\n"),
-            vec!["no-bitwise-operators"]
+            parsed.diagnostics.len(),
+            1,
+            "unexpected diagnostics: {:?}",
+            parsed.diagnostics
         );
+        let diagnostic = &parsed.diagnostics[0];
+        assert_eq!(diagnostic.code, "no-bitwise-operators");
+        assert_eq!(
+            diagnostic.message,
+            "`>>` is permanently unavailable; use the named `Int.shr` function"
+        );
+        assert!(diagnostic.fixits.is_empty());
         parse_ok("fn f(xs: List<List<Int>>) -> List<List<Int>> {\n    xs\n}\n");
     }
 
@@ -2143,12 +2157,23 @@ mod tests {
 
     #[test]
     fn items_parse() {
-        parse_ok("import std.fs\n");
+        let parsed = parse_ok("import std.fs as files\n");
+        let import = parsed
+            .tree
+            .node_of(parsed.tree.root, ImportItem)
+            .expect("an import");
+        assert!(parsed.tree.node_of(import, ImportBinding).is_some());
         parse_ok("pub struct Point {\n    x: Float\n    y: Float\n}\n");
         parse_ok("enum Shape {\n    Circle(Float)\n    Rect(Float, Float)\n    Empty\n}\n");
         parse_ok("let LIMIT = 100\n");
         parse_ok("fn main() uses io {\n    print(\"hi\")\n}\n");
         parse_ok("test \"adds\" {\n    assert 1 + 1 == 2\n}\n");
+    }
+
+    #[test]
+    fn an_import_without_as_is_left_for_the_migration_diagnostic() {
+        parse_ok("import std.fs\n");
+        assert_eq!(parse_codes("import std.fs as\n"), vec!["expected"]);
     }
 
     #[test]
@@ -2191,6 +2216,18 @@ mod tests {
         parse_ok("fn f() {\n    for count < limit {\n        count += 1\n    }\n}\n");
         parse_ok("fn f() {\n    for {\n        break\n    }\n}\n");
         parse_ok("fn f() {\n    for (k, v) in pairs {\n        continue\n    }\n}\n");
+    }
+
+    #[test]
+    fn an_unclosed_for_head_stops_at_eof() {
+        for source in [
+            "fn f() {\n    for (x in xs\n}\n",
+            "fn f() {\n    for [x in xs\n}\n",
+        ] {
+            let codes = parse_codes(source);
+            assert!(codes.contains(&"expected"), "{codes:?}");
+            reconstructs(source);
+        }
     }
 
     #[test]

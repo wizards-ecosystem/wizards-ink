@@ -125,36 +125,42 @@ const HOLE: &str = "???";
 /// Every struct a type mentions, outermost first.
 fn referenced_types(ty: &Ty) -> Vec<crate::check::types::StructId> {
     let mut out = Vec::new();
-    fn walk(ty: &Ty, out: &mut Vec<crate::check::types::StructId>) {
+    let mut seen = BTreeSet::new();
+    let mut pending = vec![ty];
+    while let Some(ty) = pending.pop() {
         match ty {
             Ty::Struct(id, args) => {
-                if !out.contains(id) {
+                if seen.insert(id.0) {
                     out.push(*id);
                 }
-                for arg in args {
-                    walk(arg, out);
-                }
+                pending.extend(args.iter().rev());
             }
-            Ty::List(t) | Ty::Set(t) | Ty::Deque(t) | Ty::Task(t) | Ty::Chan(t) => walk(t, out),
-            Ty::Map(k, v) => {
-                walk(k, out);
-                walk(v, out);
+            Ty::List(inner)
+            | Ty::Set(inner)
+            | Ty::Deque(inner)
+            | Ty::Task(inner)
+            | Ty::Chan(inner) => pending.push(inner),
+            Ty::Map(key, value) => {
+                pending.push(value);
+                pending.push(key);
             }
             Ty::Tuple(items) | Ty::Enum(_, items) => {
-                for item in items {
-                    walk(item, out);
-                }
+                pending.extend(items.iter().rev());
             }
             Ty::Fn(params, ret) => {
-                for param in params {
-                    walk(param, out);
-                }
-                walk(ret, out);
+                pending.push(ret);
+                pending.extend(params.iter().rev());
             }
-            _ => {}
+            Ty::Error
+            | Ty::Never
+            | Ty::Int
+            | Ty::Float
+            | Ty::Bool
+            | Ty::Str
+            | Ty::Param(_)
+            | Ty::Var(_) => {}
         }
     }
-    walk(ty, &mut out);
     out
 }
 
@@ -1195,19 +1201,19 @@ impl Session {
             .and_then(|id| self.fn_definition(id));
 
         let mut related: Vec<Definition> = Vec::new();
-        let mut seen: Vec<String> = Vec::new();
+        let mut seen_types = BTreeSet::new();
         // The type that belongs here, and the types its fields are built from
         // — a reader needs the shape, not the whole graph.
         for id in referenced_types(&ty) {
-            self.push_type(id, &mut related, &mut seen);
+            self.push_type(id, &mut related, &mut seen_types);
         }
         // And whatever could fill it: a candidate is no use without its shape.
+        let mut seen: BTreeSet<String> = related.iter().map(|def| def.what.clone()).collect();
         for fit in &hole.fits {
             let name = fit.text.split('(').next().unwrap_or(&fit.text).to_string();
             if let Some(def) = self.named_definition(index, &name)
-                && !seen.contains(&def.what)
+                && seen.insert(def.what.clone())
             {
-                seen.push(def.what.clone());
                 related.push(def);
             }
         }
@@ -1233,39 +1239,40 @@ impl Session {
         &self,
         id: crate::check::types::StructId,
         out: &mut Vec<Definition>,
-        seen: &mut Vec<String>,
+        seen: &mut BTreeSet<u32>,
     ) {
-        let info = self.checked.world.struct_info(id);
-        let what = format!(
-            "{} {}",
-            if info.is_resource {
-                "resource"
-            } else {
-                "struct"
-            },
-            info.name
-        );
-        if seen.contains(&what) {
-            return;
-        }
-        seen.push(what.clone());
-        let fields: Vec<String> = info
-            .fields
-            .iter()
-            .map(|(name, ty)| format!("    {name}: {}", self.show(ty)))
-            .collect();
-        let field_tys: Vec<Ty> = info.fields.iter().map(|(_, ty)| ty.clone()).collect();
-        out.push(Definition {
-            what,
-            signature: format!("{{\n{}\n}}", fields.join("\n")),
-            docs: info.docs.clone(),
-            at: self.openable(info.module, info.name_span),
-        });
-        // A field's type is part of this type's shape, so it comes too.
-        for ty in field_tys {
-            for id in referenced_types(&ty) {
-                self.push_type(id, out, seen);
+        let mut pending = vec![id];
+        while let Some(id) = pending.pop() {
+            if !seen.insert(id.0) {
+                continue;
             }
+            let info = self.checked.world.struct_info(id);
+            let what = format!(
+                "{} {}",
+                if info.is_resource {
+                    "resource"
+                } else {
+                    "struct"
+                },
+                info.name
+            );
+            let fields: Vec<String> = info
+                .fields
+                .iter()
+                .map(|(name, ty)| format!("    {name}: {}", self.show(ty)))
+                .collect();
+            let nested: Vec<StructId> = info
+                .fields
+                .iter()
+                .flat_map(|(_, ty)| referenced_types(ty))
+                .collect();
+            out.push(Definition {
+                what,
+                signature: format!("{{\n{}\n}}", fields.join("\n")),
+                docs: info.docs.clone(),
+                at: self.openable(info.module, info.name_span),
+            });
+            pending.extend(nested.into_iter().rev());
         }
     }
 
@@ -1417,7 +1424,7 @@ impl Session {
                     forwards: found
                         .params
                         .iter()
-                        .filter_map(|p| info.params.get(*p as usize).map(|s| s.name.clone()))
+                        .filter_map(|p| info.params.get(*p as usize).and_then(|s| s.label.clone()))
                         .collect(),
                 }
             })
@@ -1843,4 +1850,29 @@ fn at(lines: &LineIndex, offset: u32) -> At {
 fn same_file(a: &str, b: &str) -> bool {
     let norm = |s: &str| s.replace('\\', "/").trim_start_matches("./").to_lowercase();
     norm(a) == norm(b)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn deeply_nested_referenced_types_fit_a_small_host_stack() {
+        std::thread::Builder::new()
+            .stack_size(1024 * 1024)
+            .spawn(|| {
+                let expected = StructId(7);
+                let mut ty = Ty::Struct(expected, Vec::new());
+                for _ in 0..100_000 {
+                    ty = Ty::List(Box::new(ty));
+                }
+                assert_eq!(referenced_types(&ty), vec![expected]);
+                while let Ty::List(inner) = ty {
+                    ty = *inner;
+                }
+            })
+            .expect("small-stack API worker starts")
+            .join()
+            .expect("type reference discovery stays off the host stack");
+    }
 }

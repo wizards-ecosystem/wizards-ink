@@ -1,0 +1,40 @@
+{
+  "schema": 1,
+  "id": "shortest_path",
+  "problem": "Shortest Path in an Unweighted Graph",
+  "source": "Canonical breadth-first-search problem",
+  "solution": "shortest_path.wzi",
+  "categories": [
+    {
+      "name": "graphs",
+      "justification": "An adjacency List, visited distances, and a FIFO frontier exercise the graph traversal core."
+    }
+  ],
+  "reference": {
+    "approach": "Breadth-first search with a queue",
+    "time": "O(V + E)",
+    "space": "O(V)"
+  },
+  "achieved": {
+    "approach": "Breadth-first search with Deque and a Map of discovered distances",
+    "time": "O(V + E)",
+    "space": "O(V)",
+    "machinery": [
+      "Deque<Int> frontier",
+      "Map<Int, Int> distance and visited state",
+      "Adjacency List<List<Int>>"
+    ]
+  },
+  "bound": "meets",
+  "reading": {
+    "python": {
+      "grade": "comparable",
+      "note": "Deque and a distance map have the same operational shape as Python's collections-based traversal."
+    },
+    "rust": {
+      "grade": "comparable",
+      "note": "Value iteration removes borrow scaffolding while Deque and Map state remain explicit."
+    }
+  },
+  "bucket_three": []
+}

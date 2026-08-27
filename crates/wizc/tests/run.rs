@@ -346,11 +346,11 @@ fn assert_messages_interpolate() {
 }
 
 #[test]
-fn finite_float_semantics_are_ieee() {
+fn finite_float_arithmetic_and_numeric_order_are_consistent() {
     let out = run_ok(include_str!(
         "fixtures/embedded/programs/run/float_semantics_are_ieee-01.wzi"
     ));
-    assert_eq!(out, "0.30000000000000004 true true\n");
+    assert_eq!(out, "0.30000000000000004 true false\n");
 }
 
 #[test]

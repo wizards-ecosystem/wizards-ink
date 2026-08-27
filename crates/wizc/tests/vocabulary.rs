@@ -125,6 +125,7 @@ const CANDIDATES: &[&str] = &[
     "return",
     "try",
     "import",
+    "as",
     "pub",
     "inout",
     "true",

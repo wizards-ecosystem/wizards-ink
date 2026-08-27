@@ -125,10 +125,12 @@ clause is a dead clause.
 Recoverable failure is already visible in the type, as `Result`
 ([chapter 7](07-errors.md)).
 
-**Suspension is not displayed.** The compiler tracks which functions may yield the green
-thread, because the scheduler needs it. It never appears in a `uses` clause: under green
+**Suspension is not displayed.** The accepted model reserves an internal `suspend` fact
+for functions that may yield the green thread, never a public `uses` label: under green
 threads nearly every I/O effect implies it, so showing it would be a tautology that
-doubles diff churn and quietly re-introduces function colouring.
+doubles diff churn and quietly re-introduces function colouring. The current compiler does
+not yet track that fact, and the rejected `@nosuspend` spelling leaves its consumer and
+surface awaiting the explicit supersession recorded in the syntax-lock handoff.
 
 **A `test` block needs no clause.** A test may do anything; it is not something another
 function calls.

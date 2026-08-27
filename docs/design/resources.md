@@ -58,7 +58,7 @@ resource type needs exactly one `fn close(r: T)` in its own module — that is w
 abandoning path calls, and there is no sensible default — and a resource may live only as
 a binding, a parameter, a return, a field of another resource, or the payload of an
 `Option`/`Result`. Anywhere else it would be copied, dropped or compared as if it were
-data. It also has none of the four derived traits, for the same reason.
+data. It also has none of the five derived traits, for the same reason.
 
 ## Uniqueness inference — the optimization
 

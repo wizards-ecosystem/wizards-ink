@@ -1,0 +1,14 @@
+struct Pair {
+    first: Int
+    second: Int
+}
+
+let FIRST_BAD = 1 / 0
+
+let SECOND_BAD = 2 / 0
+
+let BOTH = [Pair(first: FIRST_BAD, second: SECOND_BAD)]
+
+fn main() uses io {
+    print("{BOTH}")
+}

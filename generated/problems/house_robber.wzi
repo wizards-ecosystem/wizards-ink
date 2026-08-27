@@ -1,0 +1,17 @@
+fn house_robber(amounts: List<Int>) -> Int {
+    var two_back = 0
+    var one_back = 0
+    for amount in amounts {
+        let with_current = two_back + amount
+        let next = max(with_current, one_back)
+        two_back = one_back
+        one_back = next
+    }
+    one_back
+}
+
+test "house robber" {
+    assert house_robber([1, 2, 3, 1]) == 4
+    assert house_robber([2, 7, 9, 3, 1]) == 12
+    assert house_robber([]) == 0
+}

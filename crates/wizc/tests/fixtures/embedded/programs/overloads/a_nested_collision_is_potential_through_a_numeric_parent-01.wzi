@@ -1,0 +1,21 @@
+struct Inner {
+    g: fn(Int) -> Int
+}
+
+fn g(_inner: Inner, _value: String) -> Int {
+    20
+}
+
+struct Outer {
+    apply: fn(fn(Int) -> Int) -> Int
+}
+
+fn apply(_outer: Outer, callback: fn(String) -> Int) -> Int {
+    callback("function")
+}
+
+fn main() uses io {
+    let inner = Inner(g: fn(value: Int) -> Int { value + 1 })
+    let outer = Outer(apply: fn(callback: fn(Int) -> Int) -> Int { callback(2) })
+    print("{outer.apply(fn(value) { -inner.g(value) })}")
+}

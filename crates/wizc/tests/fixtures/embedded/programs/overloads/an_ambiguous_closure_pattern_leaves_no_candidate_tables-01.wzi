@@ -1,0 +1,18 @@
+enum Choice {
+    One(Int)
+}
+
+struct Handler {
+    f: fn(fn(Choice) -> Int) -> Int
+}
+
+fn f(_handler: Handler, callback: fn(Choice) -> Int) -> Int {
+    callback(Choice.One(2))
+}
+
+fn main() uses io {
+    let handler = Handler(
+        f: fn(callback: fn(Choice) -> Int) -> Int { callback(Choice.One(1)) },
+    )
+    print("{handler.f( fn(choice) { match choice { One(value) => value } }, )}")
+}

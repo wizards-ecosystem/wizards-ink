@@ -1,0 +1,12 @@
+struct Handler {
+    f: fn(Int) -> Int
+}
+
+fn f(_handler: Handler, value: Int) -> Int {
+    value + 10
+}
+
+fn main() {
+    let handler = Handler(f: fn(value: Int) -> Int { value + 1 })
+    let _ = handler.f(handler.f(1 + ))
+}

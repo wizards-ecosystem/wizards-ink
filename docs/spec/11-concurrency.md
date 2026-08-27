@@ -1,7 +1,8 @@
 # Wizzy Spec — 11. Concurrency (v0.2)
 
 Decision: [ADR-0005](../decisions/0005-colorless-concurrency.md), amended by
-[ADR-0018](../decisions/0018-research-pass-refinements.md). Design:
+[ADR-0018](../decisions/0018-research-pass-refinements.md) and
+[ADR-0071](../decisions/0071-identity-payloads-require-data.md). Design:
 [design/concurrency.md](../design/concurrency.md).
 
 Wizzy has green threads, and no function is coloured for them. There is no `async`, no
@@ -12,7 +13,7 @@ Two keywords, one handle type, one channel type. That is the whole surface.
 
 ## `scope`
 
-```wzi
+```wzi no-parse
 scope { ... }
 ```
 
@@ -30,8 +31,8 @@ spawn expression
 ```
 
 `spawn e` starts `e` on a new green thread and immediately returns a `Task<T>`, where `T`
-is the type of `e`. The expression is not evaluated at the point of the `spawn` — it is
-evaluated on the new thread.
+is the type of `e` and must satisfy `Data`. The expression is not evaluated at the point
+of the `spawn` — it is evaluated on the new thread.
 
 `spawn` must appear **lexically inside a `scope` in the same function or closure body**.
 A `spawn` with no enclosing `scope` is a compile error, and a closure body does not
@@ -57,9 +58,10 @@ let value = t.join()
 Joining a task that has already finished returns its value without suspending, and
 joining twice returns it twice — `Task<T>` is a handle to a result, not a one-shot.
 
-`Task<T>` has none of the four derived traits ([chapter 10](10-traits.md)): it is not
-showable, comparable, orderable, or hashable. It is an ordinary value otherwise, so a
-`List<Task<T>>` is how fan-out is written:
+`Task<T>` requires `T: Data` and itself has none of the five derived traits
+([chapter 10](10-traits.md)): it is not identity-free data, showable, comparable,
+orderable, or hashable. It is an ordinary value otherwise, so a `List<Task<T>>` is how
+fan-out is written:
 
 ```wzi
 scope {
@@ -103,12 +105,13 @@ same order on every run and every machine.
 
 That is a property of *this* scheduler, and it is **not a language guarantee**. A future
 scheduler may run threads in parallel and interleave them differently, and a program that
-depends on today's order is depending on an implementation detail. The guarantee with the
-same name is a different and stronger one: a `deterministic` scope
-([ADR-0031](../decisions/0031-liveness.md) §4) produces the *same result under any
-schedule*, which is Kahn's discipline and is what makes replay and property testing
-meaningful. Schedule-determinism says the runtime picks one order; schedule-independence
-says the order does not matter.
+depends on today's order is depending on an implementation detail. The accepted but
+unimplemented `deterministic` scope design
+([ADR-0030](../decisions/0030-deterministic-simulation.md),
+[ADR-0031](../decisions/0031-liveness.md) §4) is different and stronger: it requires the
+same result under any schedule, which is Kahn's discipline and is what makes replay and
+property testing meaningful. Schedule-determinism says the current runtime picks one
+order; schedule-independence says the order does not matter.
 
 ## `Channel<T>`
 
@@ -117,7 +120,8 @@ let ch: Channel<Int> = channel(capacity)
 ```
 
 `channel(n)` makes a channel that buffers `n` messages. The type argument comes from
-context, which is why the annotation above is written.
+context, which is why the annotation above is written. Its payload must satisfy `Data`:
+a channel cannot own a function, task, channel, resource, or a value containing one.
 
 | Operation | Meaning |
 | --- | --- |
@@ -129,7 +133,9 @@ A capacity of `0` is a **rendezvous**: a `send` completes only once a receiver i
 waiting for the message. Sending on a closed channel is a panic; a negative capacity is a
 panic. Closing an already-closed channel is allowed.
 
-Like `Task<T>`, `Channel<T>` has none of the derived traits.
+Like `Task<T>`, `Channel<T>` has none of the derived traits. Handles may still be kept in
+ordinary structs and collections; the `Data` restriction applies when an identity owns a
+payload, not to ordinary value storage.
 
 A program in which every thread is blocked cannot make progress, and says so rather than
 hanging:
@@ -145,7 +151,12 @@ panic: every task is blocked: the program cannot make progress
   parks like anything else. No builtin calls back into Wizzy any more, and the host-stack
   edge is gone rather than narrowed.
 - **Observable cancellation and shielded cleanup.** A cancelled task is dropped where it
-  stands; running its teardown first waits for `resource` types.
+  stands. Shielding teardown needs the deferred re-entrant unwind/cleanup machinery shared
+  with panic and process exit.
+- **`deterministic` scopes and the two-driver scheduler seam.** Their semantics are
+  accepted, but their concrete scope spelling and the schedule-independence checker/runtime
+  are unresolved or unimplemented. The syntax-lock handoff records both the surface-law
+  gap and the work required to close and implement it.
 - **Detaching a task**, `Shared<T>`, and actors are v0.3
   ([design/concurrency.md](../design/concurrency.md)).
 - **The tree-walker does not implement any of this.** It is v0.1's reference backend,

@@ -35,7 +35,7 @@ handed. There is no linking boundary in Wizzy.**
 
 ```wzi
 component sqlite {
-    import fs.read          // this, and nothing else
+    import fs.read as read  // this, and nothing else
     fn open(path: String) -> Result<Handle, Error>
 }
 ```

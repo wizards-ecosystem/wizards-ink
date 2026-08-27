@@ -1,8 +1,13 @@
 # ADR-0031: Channel Endpoints Are Resources
 
-- Status: accepted
+- Status: accepted in §4; endpoint-resource surface and static liveness claims
+  superseded by [ADR-0071](0071-identity-payloads-require-data.md)
 - Date: 2026-08-24
 - Extends: [ADR-0005](0005-colorless-concurrency.md), [ADR-0015](0015-object-model.md) §resources
+
+> The endpoint-resource surface and transfer analysis below did not ship. ADR-0071 keeps
+> the specified shared `Channel<T>` surface, closes identity cycles with `Data`, and
+> retains runtime all-blocked detection without a static deadlock-freedom claim.
 
 ## Problem
 

@@ -1,4 +1,4 @@
-import a
+import a as a
 
 fn main() uses io {
     print(a.hi())

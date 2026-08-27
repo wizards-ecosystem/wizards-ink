@@ -1,0 +1,48 @@
+resource Token {
+    value: Int
+}
+
+fn close(token: Token) {
+    match token {
+        Token(value: _) => {}
+    }
+}
+
+struct Inner {
+    by_parameter: fn(Int) -> Int
+    by_return: fn(Int) -> Int
+}
+
+fn by_parameter(_inner: Inner, _value: List<Token>) -> Int {
+    20
+}
+
+fn by_return(_inner: Inner, _value: String) -> Int {
+    30
+}
+
+struct Outer {
+    by_parameter: fn(fn(Int) -> Int) -> Int
+    by_return: fn(fn() -> Int) -> Int
+}
+
+fn by_parameter(_outer: Outer, _callback: fn(List<Token>) -> Int) -> Int {
+    40
+}
+
+fn by_return(_outer: Outer, _callback: fn() -> List<Token>) -> Int {
+    50
+}
+
+fn main() uses io {
+    let inner = Inner(
+        by_parameter: fn(value: Int) -> Int { value + 1 },
+        by_return: fn(value: Int) -> Int { value + 2 },
+    )
+    let outer = Outer(
+        by_parameter: fn(callback: fn(Int) -> Int) -> Int { callback(1) },
+        by_return: fn(callback: fn() -> Int) -> Int { callback() },
+    )
+    print("{outer.by_parameter(fn(value) { inner.by_parameter(value) })}")
+    print("{outer.by_return(fn() { inner.by_return(1) })}")
+}

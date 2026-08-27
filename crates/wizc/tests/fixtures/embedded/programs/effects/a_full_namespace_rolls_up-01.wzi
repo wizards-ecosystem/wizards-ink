@@ -1,4 +1,4 @@
-import std.fs
+import std.fs as fs
 
 fn f() -> Bool {
     let _ = fs.read_text("a")

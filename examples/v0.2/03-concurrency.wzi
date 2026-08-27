@@ -2,7 +2,7 @@
 // There is no `async`, no `await`, and no colored function type — every
 // function here is an ordinary one.
 
-import std.io
+import std.io as io
 
 struct Page {
     profile: String

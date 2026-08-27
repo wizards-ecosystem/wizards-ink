@@ -1,0 +1,9 @@
+struct Flip<A, B> {
+    next: Flip<B, A>?
+    value: A
+}
+
+fn main() {
+    let value: Flip<Int, Ledger> = Flip(next: None, value: 1)
+    let _ = value
+}

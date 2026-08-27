@@ -1,0 +1,25 @@
+enum Tree {
+    Empty
+    Node(Int, Tree, Tree)
+}
+
+fn tree_depth(tree: Tree) -> Int {
+    match tree {
+        Tree.Empty => 0
+        Tree.Node(_, left, right) => {
+            let left_depth = tree_depth(left)
+            let right_depth = tree_depth(right)
+            max(left_depth, right_depth) + 1
+        }
+    }
+}
+
+test "tree depth" {
+    let tree = Tree.Node(
+        3,
+        Tree.Node(9, Tree.Empty, Tree.Empty),
+        Tree.Node(20, Tree.Node(15, Tree.Empty, Tree.Empty), Tree.Empty),
+    )
+    assert tree_depth(tree) == 3
+    assert tree_depth(Tree.Empty) == 0
+}

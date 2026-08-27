@@ -1,0 +1,17 @@
+fn run_twice(callback: fn() -> ()) {
+    scope {
+        let first = spawn callback()
+        let second = spawn callback()
+        first.join()
+        second.join()
+    }
+}
+
+fn main() {
+    var count = 0
+    run_twice(
+        fn() {
+            count += 1
+        },
+    )
+}

@@ -8,15 +8,15 @@
 use std::cell::RefCell;
 use std::collections::{HashSet, VecDeque};
 use std::io::Write;
-use std::rc::Rc;
 
 use crate::ast::BinOp;
 use crate::check::types::{ConstId, FnId, ModuleId};
 use crate::check::{Checked, world};
 use crate::interp::builtins::Host;
 use crate::interp::value::{
-    Capture, ChanState, ClosureValue, MapKey, TaskResult, Value, WzMap, WzSet, checked_float,
-    compare_values, float_binary, format_value, render_display, values_equal,
+    Capture, ChanState, ClosureValue, Heap, MapKey, TaskResult, Value, WzList, WzMap, WzSet,
+    checked_float, compare_values, float_binary, format_value, range_slice_bounds, render_display,
+    slice_list, values_equal,
 };
 use crate::interp::{Panic, StackEntry};
 use crate::span::Span;
@@ -30,9 +30,9 @@ const FUEL: u32 = 4000;
 
 const DEADLOCK: &str = "every task is blocked: the program cannot make progress";
 
-fn chan_of(handle: &Value) -> Rc<RefCell<ChanState>> {
+fn chan_of(handle: &Value) -> Heap<RefCell<ChanState>> {
     match handle {
-        Value::Chan(state) => Rc::clone(state),
+        Value::Chan(state) => state.clone(),
         other => unreachable!("a channel op takes a channel, found {other:?}"),
     }
 }
@@ -72,13 +72,24 @@ struct Ret {
     writebacks: u32,
     /// Whether this frame appears in a reported stack trace.
     named: bool,
+    cache_const: Option<ConstId>,
 }
 
-#[derive(Clone)]
-pub enum Slot {
+enum Slot {
     Uninit,
     Direct(Value),
-    Cell(Rc<RefCell<Value>>),
+    Cell(Heap<RefCell<Value>>),
+}
+
+/// The logical locals left by one completed REPL entry.
+///
+/// Cells belong to one execution of `main`: only non-escaping closures share
+/// them, so none can survive the entry that borrowed them. Keeping values here
+/// makes local binding updates transactional and lets the newly checked body
+/// choose its current cell layout. Identity values retain their identity.
+#[derive(Default)]
+pub(crate) struct MainState {
+    slots: Vec<Option<Value>>,
 }
 
 struct Frame {
@@ -95,6 +106,9 @@ struct Frame {
     writebacks: u32,
     /// Whether this frame put an entry on the reported call stack.
     named: bool,
+    cache_const: Option<ConstId>,
+    /// How many logical locals a resumed REPL `main` preserves on return.
+    persistent_slots: Option<usize>,
 }
 
 /// Everything a parked green thread has to remember. A context switch is three
@@ -125,7 +139,7 @@ struct Task {
     joiners: Vec<u32>,
     /// The handle callers hold. It outlives this slot, which is why the slot
     /// can be recycled the moment the thread retires.
-    handle: Rc<RefCell<TaskResult>>,
+    handle: Heap<RefCell<TaskResult>>,
 }
 
 /// One `scope { }` block: the tasks it started, and the failure that killed it.
@@ -155,14 +169,10 @@ pub struct Vm<'a> {
     current: usize,
     ready: VecDeque<usize>,
     fuel: u32,
-    /// Depth of host-stack re-entrancy: a constant's initializer, or a
-    /// builtin that calls back into Wizzy, runs a nested loop — and a
-    /// nested loop is on Rust's stack, so it cannot be parked.
-    nested: u32,
-    /// The builtin whose callback is running, for the message that says so.
-    in_builtin: Option<&'static str>,
-    /// The outermost frame's registers, kept for a session that continues.
-    saved_regs: Vec<Slot>,
+    /// Constant evaluation stays atomic even though its frames are data.
+    const_frames: usize,
+    /// The logical locals an outermost resumed frame left behind.
+    saved_main: Option<MainState>,
 }
 
 impl<'a> Vm<'a> {
@@ -188,7 +198,7 @@ impl<'a> Vm<'a> {
                 scope: None,
                 open: Vec::new(),
                 joiners: Vec::new(),
-                handle: Rc::new(RefCell::new(TaskResult::Running(0))),
+                handle: Heap::new(RefCell::new(TaskResult::Running(0))),
             })],
             free_tasks: Vec::new(),
             scopes: Vec::new(),
@@ -196,9 +206,8 @@ impl<'a> Vm<'a> {
             current: 0,
             ready: VecDeque::new(),
             fuel: FUEL,
-            nested: 0,
-            in_builtin: None,
-            saved_regs: Vec::new(),
+            const_frames: 0,
+            saved_main: None,
         }
     }
 
@@ -213,23 +222,52 @@ impl<'a> Vm<'a> {
     }
 
     /// Runs one entry of a session: the *new* instructions of `fn main()`,
-    /// on the registers the last entry left behind.
+    /// on the logical locals the last entry left behind.
     ///
     /// A session's `main` only ever grows at the end, and the checker numbers
     /// slots in declaration order, so an entry's instructions are a suffix and
-    /// its bindings are the registers past the ones already filled. That is
+    /// its bindings follow the locals already filled. That is
     /// what makes a REPL a query over the same compiler rather than a second
     /// implementation of it ([crate::api]).
-    pub fn resume_main(&mut self, id: FnId, from: usize, regs: Vec<Slot>) -> Trap<Vec<Slot>> {
+    pub(crate) fn resume_main(
+        &mut self,
+        id: FnId,
+        from: usize,
+        state: &MainState,
+    ) -> Trap<MainState> {
         let info = self.checked.world.fn_info(id);
         let (module, span, name) = (info.module, info.span, info.name.clone());
         let body = self.program.fns[id.0 as usize];
         let registers = self.program.body(body).registers as usize;
+        let slots = self.checked.tables(module).bodies[&info.body].slots as usize;
+        assert!(
+            state.slots.len() <= slots,
+            "a resumed main cannot lose locals while its source only grows"
+        );
         self.stack.push(StackEntry { name, module, span });
 
-        self.regs = regs;
+        self.regs = state
+            .slots
+            .iter()
+            .map(|slot| match slot {
+                Some(value) => Slot::Direct(value.clone()),
+                None => Slot::Uninit,
+            })
+            .collect();
         self.regs.resize_with(registers, || Slot::Uninit);
         let cells: HashSet<u32> = self.program.body(body).cells.iter().copied().collect();
+        for &slot in &cells {
+            let slot = slot as usize;
+            if slot >= state.slots.len() {
+                continue;
+            }
+            let held = std::mem::replace(&mut self.regs[slot], Slot::Uninit);
+            self.regs[slot] = match held {
+                Slot::Direct(value) => Slot::Cell(Heap::new(RefCell::new(value))),
+                Slot::Uninit => Slot::Uninit,
+                Slot::Cell(_) => unreachable!("session state stores values, not runtime cells"),
+            };
+        }
         self.frames.push(Frame {
             body,
             base: 0,
@@ -238,6 +276,8 @@ impl<'a> Vm<'a> {
             caller_base: usize::MAX,
             writebacks: 0,
             named: false,
+            cache_const: None,
+            persistent_slots: Some(slots),
             captures: Vec::new(),
             cells,
         });
@@ -246,16 +286,17 @@ impl<'a> Vm<'a> {
                 Ok(Some(_)) if self.frames.is_empty() => break,
                 Ok(_) => {}
                 Err(panic) => {
-                    while !self.frames.is_empty() {
-                        self.pop_frame();
-                    }
+                    self.unwind_frames();
                     self.stack.pop();
                     return Err(panic);
                 }
             }
         }
         self.stack.pop();
-        Ok(std::mem::take(&mut self.saved_regs))
+        Ok(self
+            .saved_main
+            .take()
+            .expect("a resumed main returns its logical locals"))
     }
 
     pub fn call_test(&mut self, index: usize) -> Trap<()> {
@@ -291,6 +332,7 @@ impl<'a> Vm<'a> {
             caller_base,
             writebacks,
             named,
+            cache_const,
         } = ret;
         self.fuel = self.fuel.saturating_sub(1);
         let info = self.program.body(body);
@@ -298,6 +340,9 @@ impl<'a> Vm<'a> {
         let cells: HashSet<u32> = info.cells.iter().copied().collect();
         for _ in 0..info.registers {
             self.regs.push(Slot::Uninit);
+        }
+        if cache_const.is_some() {
+            self.const_frames += 1;
         }
         self.frames.push(Frame {
             body,
@@ -309,6 +354,8 @@ impl<'a> Vm<'a> {
             cells,
             writebacks,
             named,
+            cache_const,
+            persistent_slots: None,
         });
         for (index, value) in args.into_iter().enumerate() {
             self.write_slot(base, index as u32, value);
@@ -324,7 +371,7 @@ impl<'a> Vm<'a> {
         let entry = &mut self.regs[base + slot as usize];
         match entry {
             Slot::Cell(cell) => *cell.borrow_mut() = value,
-            _ if is_cell => *entry = Slot::Cell(Rc::new(RefCell::new(value))),
+            _ if is_cell => *entry = Slot::Cell(Heap::new(RefCell::new(value))),
             _ => *entry = Slot::Direct(value),
         }
     }
@@ -407,6 +454,7 @@ impl<'a> Vm<'a> {
                 caller_base: usize::MAX,
                 writebacks: 0,
                 named: false,
+                cache_const: None,
             },
             Site { module, span },
         )?;
@@ -422,9 +470,7 @@ impl<'a> Vm<'a> {
                 Ok(_) => {}
                 Err(panic) => {
                     if self.current == 0 {
-                        while !self.frames.is_empty() {
-                            self.pop_frame();
-                        }
+                        self.unwind_frames();
                         return Err(panic);
                     }
                     self.fail_task(panic)?;
@@ -433,58 +479,38 @@ impl<'a> Vm<'a> {
         }
     }
 
-    /// A nested run: a constant's initializer, evaluated on the current
-    /// thread's frame stack and never parked.
-    fn run_nested(&mut self, body: BodyId) -> Trap<Value> {
-        let depth = self.frames.len();
-        let info = self.program.body(body);
-        let (module, span) = (info.module, info.span);
-        self.push_frame(
-            body,
-            Vec::new(),
-            Vec::new(),
-            Ret {
-                dst: 0,
-                caller_base: usize::MAX,
-                writebacks: 0,
-                named: false,
-            },
-            Site { module, span },
-        )?;
-        self.nested += 1;
-        loop {
-            let step = self.step();
-            match step {
-                Ok(Some(value)) if self.frames.len() == depth => {
-                    self.nested -= 1;
-                    return Ok(value);
-                }
-                Ok(_) => {}
-                Err(panic) => {
-                    // Unwind to where this call started, so a caught-free panic
-                    // still leaves the machine consistent.
-                    while self.frames.len() > depth {
-                        self.pop_frame();
-                    }
-                    self.nested -= 1;
-                    return Err(panic);
-                }
-            }
-        }
-    }
-
     fn pop_frame(&mut self) -> Frame {
         let frame = self.frames.pop().expect("a frame");
-        if frame.base == 0 && frame.caller_base == usize::MAX {
-            // A session continues where this frame stopped, so its bindings
-            // outlive it.
-            self.saved_regs = self.regs.clone();
+        if frame.cache_const.is_some() {
+            self.const_frames -= 1;
+        }
+        if let Some(slots) = frame.persistent_slots {
+            debug_assert_eq!(frame.base, 0);
+            debug_assert_eq!(frame.caller_base, usize::MAX);
+            let slots = self
+                .regs
+                .get(..slots)
+                .expect("a resumed main has one register per logical local")
+                .iter()
+                .map(|slot| match slot {
+                    Slot::Uninit => None,
+                    Slot::Direct(value) => Some(value.clone()),
+                    Slot::Cell(cell) => Some(cell.borrow().clone()),
+                })
+                .collect();
+            self.saved_main = Some(MainState { slots });
         }
         self.regs.truncate(frame.base);
         if frame.named {
             self.stack.pop();
         }
         frame
+    }
+
+    fn unwind_frames(&mut self) {
+        while !self.frames.is_empty() {
+            self.pop_frame();
+        }
     }
 
     /// Executes one instruction. `Some(value)` means a frame returned.
@@ -502,7 +528,7 @@ impl<'a> Vm<'a> {
             self.fuel = FUEL;
             // The scheduler's turn, and the point where a scope that lost a
             // child delivers that failure to its owner.
-            if self.nested == 0 {
+            if self.const_frames == 0 {
                 if let Some(panic) = self.pending_failure() {
                     return Err(panic);
                 }
@@ -529,7 +555,17 @@ impl<'a> Vm<'a> {
                 let value = self.read_reg(base, src);
                 self.set_reg(base, dst, value);
             }
-            Op::FnRef(dst, id) => self.set_reg(base, dst, Value::Fn(id)),
+            Op::FnRef(dst, id) => {
+                let info = self.checked.world.fn_info(id);
+                self.set_reg(
+                    base,
+                    dst,
+                    Value::Fn(crate::interp::value::FnValue {
+                        module: info.module,
+                        site: info.site,
+                    }),
+                );
+            }
             Op::BuiltinRef(dst, id) => self.set_reg(base, dst, Value::Builtin(id)),
             Op::StructCtorRef(dst, id) => self.set_reg(base, dst, Value::StructCtor(id)),
             Op::VariantRef(dst, enm, variant) => {
@@ -542,7 +578,7 @@ impl<'a> Vm<'a> {
                     Value::Enum {
                         id: enm,
                         variant,
-                        payload: Rc::new(Vec::new()),
+                        payload: Heap::new(Vec::new()),
                     }
                 } else {
                     Value::VariantCtor(enm, variant)
@@ -550,8 +586,29 @@ impl<'a> Vm<'a> {
                 self.set_reg(base, dst, value);
             }
             Op::ConstRef(dst, id) => {
-                let value = self.const_value(id)?;
-                self.set_reg(base, dst, value);
+                if let Some(value) = &self.consts[id.0 as usize] {
+                    self.set_reg(base, dst, value.clone());
+                } else {
+                    let body = self.program.consts[id.0 as usize];
+                    let info = self.program.body(body);
+                    let site = Site {
+                        module: info.module,
+                        span: info.span,
+                    };
+                    self.push_frame(
+                        body,
+                        Vec::new(),
+                        Vec::new(),
+                        Ret {
+                            dst,
+                            caller_base: base,
+                            writebacks: 0,
+                            named: false,
+                            cache_const: Some(id),
+                        },
+                        site,
+                    )?;
+                }
             }
             Op::Load(dst, root) => {
                 let value = self.read_root(index, root);
@@ -674,17 +731,17 @@ impl<'a> Vm<'a> {
 
             Op::List(dst, start, count) => {
                 let items = self.collect(base, start, count, false);
-                self.set_reg(base, dst, Value::List(Rc::new(items)));
+                self.set_reg(base, dst, Value::List(WzList::new(items)));
             }
             Op::Tuple(dst, start, count) => {
                 let items = self.collect(base, start, count, false);
-                self.set_reg(base, dst, Value::Tuple(Rc::new(items)));
+                self.set_reg(base, dst, Value::Tuple(Heap::new(items)));
             }
             Op::Set(dst) => {
-                self.set_reg(base, dst, Value::Set(Rc::new(WzSet::default())));
+                self.set_reg(base, dst, Value::Set(Heap::new(WzSet::default())));
             }
             Op::Deque(dst) => {
-                self.set_reg(base, dst, Value::Deque(Rc::new(VecDeque::new())));
+                self.set_reg(base, dst, Value::Deque(Heap::new(VecDeque::new())));
             }
             Op::MapLit(dst, start, pairs) => {
                 let mut map = WzMap::default();
@@ -694,7 +751,7 @@ impl<'a> Vm<'a> {
                     let key = MapKey::of(&key).expect("the checker proved this key hashes");
                     map.insert(key, value);
                 }
-                self.set_reg(base, dst, Value::Map(Rc::new(map)));
+                self.set_reg(base, dst, Value::Map(Heap::new(map)));
             }
             Op::Closure(dst, body, captures) => {
                 let value = self.make_closure(index, body, captures);
@@ -729,7 +786,8 @@ impl<'a> Vm<'a> {
             Op::Project(dst, src, field) => {
                 let value = match self.read_reg(base, src) {
                     Value::Struct { fields, .. } => fields[field as usize].clone(),
-                    Value::Tuple(items) | Value::List(items) => items[field as usize].clone(),
+                    Value::Tuple(items) => items[field as usize].clone(),
+                    Value::List(items) => items[field as usize].clone(),
                     Value::Enum { payload, .. } => payload[field as usize].clone(),
                     other => unreachable!("projection of {other:?} survived checking"),
                 };
@@ -773,6 +831,7 @@ impl<'a> Vm<'a> {
                         caller_base: base,
                         writebacks: 0,
                         named: false,
+                        cache_const: None,
                     },
                     Site { module, span },
                 )?;
@@ -808,7 +867,7 @@ impl<'a> Vm<'a> {
                 let value = Value::Enum {
                     id: self.checked.world.option,
                     variant: 0,
-                    payload: Rc::new(vec![inner]),
+                    payload: Heap::new(vec![inner]),
                 };
                 self.set_reg(base, dst, value);
             }
@@ -816,7 +875,7 @@ impl<'a> Vm<'a> {
                 let value = Value::Enum {
                     id: self.checked.world.option,
                     variant: 1,
-                    payload: Rc::new(Vec::new()),
+                    payload: Heap::new(Vec::new()),
                 };
                 self.set_reg(base, dst, value);
             }
@@ -838,28 +897,13 @@ impl<'a> Vm<'a> {
                     Value::List(items) => items[at as usize].clone(),
                     Value::Map(map) => {
                         let (key, value) = map.iter().nth(at as usize).expect("in range");
-                        Value::Tuple(Rc::new(vec![key.to_value(), value.clone()]))
+                        Value::Tuple(Heap::new(vec![key.to_value(), value.clone()]))
                     }
                     Value::Set(set) => set.iter().nth(at as usize).expect("in range").to_value(),
                     Value::Deque(deque) => deque[at as usize].clone(),
                     other => unreachable!("iterating {other:?} survived checking"),
                 };
                 self.set_reg(base, dst, value);
-            }
-            Op::IncRangeEnd(dst, src) => {
-                let Value::Int(end) = self.read_reg(base, src) else {
-                    unreachable!()
-                };
-                match end.checked_add(1) {
-                    Some(v) => self.set_reg(base, dst, Value::Int(v)),
-                    None => {
-                        return Err(self.raise_boxed(
-                            module,
-                            span,
-                            "Int overflow in `..=`".to_string(),
-                        ));
-                    }
-                }
             }
             Op::Panic(message) => {
                 let Value::Str(text) = self.read_reg(base, message) else {
@@ -875,13 +919,21 @@ impl<'a> Vm<'a> {
     /// value to the caller.
     fn finish_frame(&mut self, value: Value) -> Trap<Value> {
         let frame = self.frames.last().expect("a frame");
-        let (base, dst, caller_base, writebacks) =
-            (frame.base, frame.dst, frame.caller_base, frame.writebacks);
+        let (base, dst, caller_base, writebacks, cache_const) = (
+            frame.base,
+            frame.dst,
+            frame.caller_base,
+            frame.writebacks,
+            frame.cache_const,
+        );
         let finals: Vec<(Root, u32, Span, Value)> = self.program.writebacks[writebacks as usize]
             .iter()
             .map(|w| (w.root, w.path, w.span, self.read_reg(base, w.param)))
             .collect();
         self.pop_frame();
+        if let Some(id) = cache_const {
+            self.consts[id.0 as usize] = Some(value.clone());
+        }
         if caller_base == usize::MAX {
             return Ok(value);
         }
@@ -1021,27 +1073,27 @@ impl<'a> Vm<'a> {
 
     fn make_closure(&mut self, frame: usize, body: BodyId, captures: u32) -> Value {
         let info = self.program.body(body);
-        let (module, expr) = info.site.expect("a closure body knows its site");
+        let (module, site) = info.site.expect("a closure body knows its site");
         let sources = self.program.captures[captures as usize].clone();
         let base = self.frames[frame].base;
         let captured = sources
             .iter()
             .map(|source| match source {
                 CaptureSrc::LocalShared(slot) => match &self.regs[base + *slot as usize] {
-                    Slot::Cell(cell) => Capture::Cell(Rc::clone(cell)),
+                    Slot::Cell(cell) => Capture::Cell(cell.clone()),
                     _ => unreachable!("shared capture slots live in cells"),
                 },
                 CaptureSrc::LocalBoxed(slot) => {
-                    Capture::Cell(Rc::new(RefCell::new(self.read_reg(base, *slot))))
+                    Capture::Cell(Heap::new(RefCell::new(self.read_reg(base, *slot))))
                 }
                 CaptureSrc::LocalCopy(slot) => Capture::Snapshot(self.read_reg(base, *slot)),
                 CaptureSrc::CaptureShared(index) => {
                     match &self.frames[frame].captures[*index as usize] {
-                        Capture::Cell(cell) => Capture::Cell(Rc::clone(cell)),
+                        Capture::Cell(cell) => Capture::Cell(cell.clone()),
                         Capture::Snapshot(_) => unreachable!("shared sources live in cells"),
                     }
                 }
-                CaptureSrc::CaptureBoxed(index) => Capture::Cell(Rc::new(RefCell::new(
+                CaptureSrc::CaptureBoxed(index) => Capture::Cell(Heap::new(RefCell::new(
                     self.frames[frame].captures[*index as usize].read(),
                 ))),
                 CaptureSrc::CaptureCopy(index) => {
@@ -1049,9 +1101,9 @@ impl<'a> Vm<'a> {
                 }
             })
             .collect();
-        Value::Closure(Rc::new(ClosureValue {
+        Value::Closure(Heap::new(ClosureValue {
             module,
-            expr,
+            site,
             captures: captured,
         }))
     }
@@ -1096,7 +1148,7 @@ impl<'a> Vm<'a> {
                         (Some(found), false) => Value::Enum {
                             id: self.checked.world.option,
                             variant: 0,
-                            payload: Rc::new(vec![found.clone()]),
+                            payload: Heap::new(vec![found.clone()]),
                         },
                         (None, true) => {
                             return Err(self.raise_boxed(
@@ -1108,24 +1160,14 @@ impl<'a> Vm<'a> {
                         (None, false) => Value::Enum {
                             id: self.checked.world.option,
                             variant: 1,
-                            payload: Rc::new(Vec::new()),
+                            payload: Heap::new(Vec::new()),
                         },
                     }
                 }
-                (Proj::Slice(start, end), Value::List(items)) => {
-                    let (a, b) = self.slice_bounds(base, (*start, *end), items.len(), site)?;
-                    Value::List(Rc::new(items[a..b].to_vec()))
-                }
-                (Proj::Slice(start, end), Value::Str(text)) => {
-                    let (a, b) = self.slice_bounds(base, (*start, *end), text.len(), site)?;
-                    if !text.is_char_boundary(a) || !text.is_char_boundary(b) {
-                        return Err(self.raise_boxed(
-                            module,
-                            span,
-                            "string slice does not fall on character boundaries".to_string(),
-                        ));
-                    }
-                    Value::str(&text[a..b])
+                (Proj::Slice(range), value) => {
+                    let range = self.read_reg(base, *range);
+                    slice_list(value, &range, self.checked.world.range)
+                        .map_err(|message| self.raise_boxed(module, span, message))?
                 }
                 (proj, other) => unreachable!("{proj:?} of {other:?} survived checking"),
             };
@@ -1136,25 +1178,14 @@ impl<'a> Vm<'a> {
     fn slice_bounds(
         &mut self,
         base: usize,
-        bounds: (Reg, Reg),
+        range: Reg,
         len: usize,
         site: Site,
     ) -> Trap<(usize, usize)> {
-        let (start, end) = bounds;
         let Site { module, span } = site;
-        let (Value::Int(start), Value::Int(end)) =
-            (self.read_reg(base, start), self.read_reg(base, end))
-        else {
-            unreachable!("slice bounds are Int")
-        };
-        if start < 0 || end < start || (end as usize) > len {
-            return Err(self.raise_boxed(
-                module,
-                span,
-                format!("slice {start}..{end} is out of bounds (length {len})"),
-            ));
-        }
-        Ok((start as usize, end as usize))
+        let range = self.read_reg(base, range);
+        range_slice_bounds(&range, self.checked.world.range, len)
+            .map_err(|message| self.raise_boxed(module, span, message))
     }
 
     /// Rewrites the value at a place.
@@ -1198,7 +1229,7 @@ impl<'a> Vm<'a> {
         };
         match (first, target) {
             (Proj::Field(index), Value::Struct { fields, .. }) => {
-                let fields = Rc::make_mut(fields);
+                let fields = fields.make_mut();
                 self.take_projected(&mut fields[*index as usize], rest, base, site)
             }
             (Proj::Index(reg), Value::List(items)) => {
@@ -1208,7 +1239,7 @@ impl<'a> Vm<'a> {
                 let len = items.len();
                 match usize::try_from(at).ok().filter(|i| *i < len) {
                     Some(index) => {
-                        let items = Rc::make_mut(items);
+                        let items = items.as_mut_slice();
                         self.take_projected(&mut items[index], rest, base, site)
                     }
                     None => Err(self.raise_boxed(
@@ -1221,7 +1252,7 @@ impl<'a> Vm<'a> {
             (Proj::Key(reg), Value::Map(map)) => {
                 let key = self.read_reg(base, *reg);
                 let key = MapKey::of(&key).expect("the checker proved this key hashes");
-                let map = Rc::make_mut(map);
+                let map = map.make_mut();
                 match map.get_mut(&key) {
                     Some(slot) => {
                         if rest.is_empty() {
@@ -1239,34 +1270,20 @@ impl<'a> Vm<'a> {
                     }
                 }
             }
-            // A slice is where ownership threading stops: `xs[a..b]` builds a
-            // fresh list either way, so there is nothing to move out of the
-            // original and the writeback splices the result back in.
-            (Proj::Slice(start, end), Value::List(items)) => {
+            // A slice is a value window; writeback replaces the selected range.
+            (Proj::Slice(range), Value::List(items)) => {
                 let len = items.len();
-                let (a, b) = self.slice_bounds(base, (*start, *end), len, site)?;
+                let (a, b) = self.slice_bounds(base, *range, len, site)?;
                 if rest.is_empty() {
-                    return Ok(Value::List(Rc::new(items[a..b].to_vec())));
+                    return Ok(Value::List(items.slice(a, b)));
                 }
-                let mut inner = Value::List(Rc::new(items[a..b].to_vec()));
+                let mut inner = Value::List(items.slice(a, b));
                 let taken = self.take_projected(&mut inner, rest, base, site)?;
                 let Value::List(segment) = inner else {
                     unreachable!()
                 };
-                let items = Rc::make_mut(items);
-                items.splice(a..b, segment.iter().cloned());
+                items.replace_range(a..b, segment);
                 Ok(taken)
-            }
-            (Proj::Slice(start, end), Value::Str(text)) => {
-                let (a, b) = self.slice_bounds(base, (*start, *end), text.len(), site)?;
-                if !text.is_char_boundary(a) || !text.is_char_boundary(b) {
-                    return Err(self.raise_boxed(
-                        module,
-                        span,
-                        "string slice does not fall on character boundaries".to_string(),
-                    ));
-                }
-                Ok(Value::str(&text[a..b]))
             }
             (proj, value) => unreachable!("{proj:?} through {value:?} survived checking"),
         }
@@ -1287,7 +1304,7 @@ impl<'a> Vm<'a> {
         };
         match (first, target) {
             (Proj::Field(index), Value::Struct { fields, .. }) => {
-                let fields = Rc::make_mut(fields);
+                let fields = fields.make_mut();
                 self.write_projected(&mut fields[*index as usize], rest, new, base, site)
             }
             (Proj::Index(reg), Value::List(items)) => {
@@ -1297,7 +1314,7 @@ impl<'a> Vm<'a> {
                 let len = items.len();
                 match usize::try_from(at).ok().filter(|i| *i < len) {
                     Some(index) => {
-                        let items = Rc::make_mut(items);
+                        let items = items.as_mut_slice();
                         self.write_projected(&mut items[index], rest, new, base, site)
                     }
                     None => Err(self.raise_boxed(
@@ -1310,7 +1327,7 @@ impl<'a> Vm<'a> {
             (Proj::Key(reg), Value::Map(map)) => {
                 let key = self.read_reg(base, *reg);
                 let key = MapKey::of(&key).expect("the checker proved this key hashes");
-                let map = Rc::make_mut(map);
+                let map = map.make_mut();
                 if rest.is_empty() {
                     map.insert(key, new);
                     return Ok(());
@@ -1327,24 +1344,22 @@ impl<'a> Vm<'a> {
                     }
                 }
             }
-            (Proj::Slice(start, end), Value::List(items)) => {
+            (Proj::Slice(range), Value::List(items)) => {
                 let len = items.len();
-                let (a, b) = self.slice_bounds(base, (*start, *end), len, site)?;
+                let (a, b) = self.slice_bounds(base, *range, len, site)?;
                 if rest.is_empty() {
                     let Value::List(segment) = new else {
                         unreachable!("slice assignment type survived checking")
                     };
-                    let items = Rc::make_mut(items);
-                    items.splice(a..b, segment.iter().cloned());
+                    items.replace_range(a..b, segment);
                     return Ok(());
                 }
-                let mut inner = Value::List(Rc::new(items[a..b].to_vec()));
+                let mut inner = Value::List(items.slice(a, b));
                 self.write_projected(&mut inner, rest, new, base, site)?;
                 let Value::List(segment) = inner else {
                     unreachable!()
                 };
-                let items = Rc::make_mut(items);
-                items.splice(a..b, segment.iter().cloned());
+                items.replace_range(a..b, segment);
                 Ok(())
             }
             (proj, other) => unreachable!("{proj:?} of {other:?} survived checking"),
@@ -1387,6 +1402,7 @@ impl<'a> Vm<'a> {
                         caller_base: base,
                         writebacks,
                         named: true,
+                        cache_const: None,
                     },
                     site,
                 )?;
@@ -1400,11 +1416,8 @@ impl<'a> Vm<'a> {
                     }
                     return Ok(None);
                 }
-                let name = self.checked.world.builtin(id).name;
-                let outer = self.in_builtin.replace(name);
                 let host: &mut dyn Host = self;
                 let called = host.builtin(kind, args, module, span);
-                self.in_builtin = outer;
                 let (result, writeback) = called?;
                 if let Some(new_first) = writeback {
                     let entry = self.program.writebacks[writebacks as usize]
@@ -1422,7 +1435,7 @@ impl<'a> Vm<'a> {
                     dst,
                     Value::Struct {
                         id,
-                        fields: Rc::new(args),
+                        fields: Heap::new(args),
                     },
                 );
                 Ok(None)
@@ -1434,7 +1447,7 @@ impl<'a> Vm<'a> {
                     Value::Enum {
                         id: enm,
                         variant,
-                        payload: Rc::new(args),
+                        payload: Heap::new(args),
                     },
                 );
                 Ok(None)
@@ -1462,7 +1475,8 @@ impl<'a> Vm<'a> {
     ) -> Trap<Option<Value>> {
         let Site { module, span } = site;
         match value {
-            Value::Fn(id) => {
+            Value::Fn(value) => {
+                let id = self.checked.world.fn_id(value.module, value.site);
                 let body = self.program.fns[id.0 as usize];
                 let name = self.checked.world.fn_info(id).name.clone();
                 self.stack.push(StackEntry { name, module, span });
@@ -1475,13 +1489,14 @@ impl<'a> Vm<'a> {
                         caller_base: base,
                         writebacks: 0,
                         named: true,
+                        cache_const: None,
                     },
                     site,
                 )?;
                 Ok(None)
             }
             Value::Closure(closure) => {
-                let key = (closure.module.0, closure.expr.0);
+                let key = (closure.module.0, closure.site);
                 let body = self.program.closure_bodies[&key];
                 self.stack.push(StackEntry {
                     name: "fn(..)".to_string(),
@@ -1497,6 +1512,7 @@ impl<'a> Vm<'a> {
                         caller_base: base,
                         writebacks: 0,
                         named: true,
+                        cache_const: None,
                     },
                     site,
                 )?;
@@ -1507,21 +1523,18 @@ impl<'a> Vm<'a> {
                 if let Some(outcome) = self.concurrency(kind, &args, site) {
                     return outcome;
                 }
-                let name = self.checked.world.builtin(id).name;
-                let outer = self.in_builtin.replace(name);
                 let host: &mut dyn Host = self;
                 let called = host.builtin(kind, args, module, span);
-                self.in_builtin = outer;
                 Ok(Some(called?.0))
             }
             Value::StructCtor(id) => Ok(Some(Value::Struct {
                 id,
-                fields: Rc::new(args),
+                fields: Heap::new(args),
             })),
             Value::VariantCtor(enm, variant) => Ok(Some(Value::Enum {
                 id: enm,
                 variant,
-                payload: Rc::new(args),
+                payload: Heap::new(args),
             })),
             other => unreachable!("calling {other:?} survived checking"),
         }
@@ -1546,6 +1559,7 @@ impl<'a> Vm<'a> {
     }
 
     fn take_state(&mut self) -> Saved {
+        debug_assert_eq!(self.const_frames, 0);
         Saved {
             frames: std::mem::take(&mut self.frames),
             regs: std::mem::take(&mut self.regs),
@@ -1582,12 +1596,6 @@ impl<'a> Vm<'a> {
     }
 
     fn park(&mut self, blocked: bool, site: Site) -> Trap<()> {
-        if self.nested > 0 {
-            // No builtin calls back into Wizzy any more, so the only nested
-            // run left is a constant's initializer.
-            let message = "cannot suspend while evaluating a constant".to_string();
-            return Err(self.raise_boxed(site.module, site.span, message));
-        }
         if blocked && !self.runnable() {
             return Err(self.raise_boxed(site.module, site.span, DEADLOCK.to_string()));
         }
@@ -1649,7 +1657,7 @@ impl<'a> Vm<'a> {
             .open
             .last()
             .expect("the checker requires an enclosing scope");
-        let handle = Rc::new(RefCell::new(TaskResult::Cancelled));
+        let handle = Heap::new(RefCell::new(TaskResult::Cancelled));
         let id = match self.free_tasks.pop() {
             Some(id) => id,
             None => {
@@ -1663,7 +1671,7 @@ impl<'a> Vm<'a> {
             scope: Some(scope),
             open: Vec::new(),
             joiners: Vec::new(),
-            handle: Rc::clone(&handle),
+            handle: handle.clone(),
         });
         let s = self.scope_mut(scope);
         s.children.push(id);
@@ -1699,10 +1707,11 @@ impl<'a> Vm<'a> {
             caller_base: usize::MAX,
             writebacks: 0,
             named: false,
+            cache_const: None,
         };
         match thunk {
             Value::Closure(closure) => {
-                let key = (closure.module.0, closure.expr.0);
+                let key = (closure.module.0, closure.site);
                 let body = self.program.closure_bodies[&key];
                 self.push_frame(body, Vec::new(), closure.captures.clone(), ret, site)
             }
@@ -1812,7 +1821,7 @@ impl<'a> Vm<'a> {
             module: panic.module,
             span: panic.span,
         };
-        self.frames.clear();
+        self.unwind_frames();
         self.regs.clear();
         self.stack.clear();
         let scope = self.task(id).scope.expect("a spawned task has a scope");
@@ -1920,7 +1929,7 @@ impl<'a> Vm<'a> {
                 format!("channel capacity {capacity} is negative"),
             ));
         }
-        Ok(Some(Value::Chan(Rc::new(RefCell::new(ChanState {
+        Ok(Some(Value::Chan(Heap::new(RefCell::new(ChanState {
             capacity: *capacity as usize,
             queue: VecDeque::new(),
             closed: false,
@@ -2016,7 +2025,7 @@ impl<'a> Vm<'a> {
         Value::Enum {
             id: self.checked.world.option,
             variant: 0,
-            payload: Rc::new(vec![value]),
+            payload: Heap::new(vec![value]),
         }
     }
 
@@ -2024,18 +2033,8 @@ impl<'a> Vm<'a> {
         Value::Enum {
             id: self.checked.world.option,
             variant: 1,
-            payload: Rc::new(Vec::new()),
+            payload: Heap::new(Vec::new()),
         }
-    }
-
-    fn const_value(&mut self, id: ConstId) -> Trap<Value> {
-        if let Some(value) = &self.consts[id.0 as usize] {
-            return Ok(value.clone());
-        }
-        let body = self.program.consts[id.0 as usize];
-        let value = self.run_nested(body)?;
-        self.consts[id.0 as usize] = Some(value.clone());
-        Ok(value)
     }
 
     fn raise_boxed(&self, module: ModuleId, span: Span, message: String) -> Box<Panic> {
@@ -2067,57 +2066,6 @@ impl<'a> Host for Vm<'a> {
         z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
         z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
         z ^ (z >> 31)
-    }
-
-    /// A builtin calling back into Wizzy runs a nested loop — the same
-    /// re-entrancy the tree-walker has, and the same place a future scheduler
-    /// will refuse to switch tasks.
-    fn call_value(
-        &mut self,
-        f: Value,
-        args: Vec<Value>,
-        module: ModuleId,
-        span: Span,
-    ) -> Result<Value, Box<Panic>> {
-        let depth = self.frames.len();
-        let base = self.frames.last().map(|frame| frame.base).unwrap_or(0);
-        // A nested call needs somewhere to land; the scratch register is the
-        // one past the current frame's window.
-        let scratch = self.regs.len() - base;
-        self.regs.push(Slot::Uninit);
-        self.nested += 1;
-        let entered = match self.enter_value(f, args, scratch as Reg, base, Site { module, span }) {
-            Ok(entered) => entered,
-            Err(panic) => {
-                self.nested -= 1;
-                self.regs.truncate(base + scratch);
-                return Err(panic);
-            }
-        };
-        let result = match entered {
-            Some(value) => {
-                self.nested -= 1;
-                self.regs.truncate(base + scratch);
-                return Ok(value);
-            }
-            None => loop {
-                match self.step() {
-                    Ok(Some(value)) if self.frames.len() == depth => break value,
-                    Ok(_) => {}
-                    Err(panic) => {
-                        self.nested -= 1;
-                        while self.frames.len() > depth {
-                            self.pop_frame();
-                        }
-                        self.regs.truncate(base + scratch);
-                        return Err(panic);
-                    }
-                }
-            },
-        };
-        self.nested -= 1;
-        self.regs.truncate(base + scratch);
-        Ok(result)
     }
 
     fn raise(&self, module: ModuleId, span: Span, message: String) -> Box<Panic> {

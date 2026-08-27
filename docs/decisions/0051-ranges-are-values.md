@@ -34,8 +34,9 @@ for i in window { ... }
 - In **pattern** position, `a..b` is always a range pattern over the scrutinee's value —
   never a literal `Range` to compare against. Matching a `Range` value uses a binding or a
   struct pattern.
-- The empty-range rule is unchanged: a range whose start is not before its end runs a loop
-  zero times rather than failing.
+- The empty-range rule is unchanged: an exclusive range with `start >= end`, or an
+  inclusive range with `start > end`, runs a loop zero times rather than failing.
+  `5..=5` contains that one value.
 
 ## Rationale
 

@@ -1,4 +1,4 @@
-import std.random
+import std.random as random
 
 fn main() uses io, random {
     var xs: List<Int> = []

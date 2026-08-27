@@ -2,15 +2,17 @@
 //!
 //! A builtin talks to its host through [`Host`] rather than to one evaluator,
 //! so the tree-walker and the bytecode VM run byte-for-byte the same `print`,
-//! the same `parse_int`, and the same `map`.
+//! the same `parse_int`, and the same collection operations.
 
 use std::io::Write;
-use std::rc::Rc;
 
 use crate::check::types::ModuleId;
 use crate::check::world::{Builtin, World};
 use crate::interp::Panic;
-use crate::interp::value::{MapKey, Value, checked_float, compare_values, render_debug};
+use crate::interp::value::{
+    Heap, MapKey, Value, WzList, byte_slice_string, checked_float, compare_values, render_debug,
+    slice_string,
+};
 use crate::span::Span;
 
 /// What a builtin needs from whichever machine is running it.
@@ -19,14 +21,6 @@ pub trait Host {
     fn out(&mut self) -> &mut dyn Write;
     fn cli_args(&self) -> &[String];
     fn next_random(&mut self) -> u64;
-    /// Calls back into Wizzy — `map` and `filter` need it.
-    fn call_value(
-        &mut self,
-        f: Value,
-        args: Vec<Value>,
-        module: ModuleId,
-        span: Span,
-    ) -> Result<Value, Box<Panic>>;
     fn raise(&self, module: ModuleId, span: Span, message: String) -> Box<Panic>;
 }
 
@@ -102,8 +96,8 @@ impl dyn Host + '_ {
                 plain(Value::Int(v))
             }
             B::MinFloat | B::MaxFloat => {
-                // The same IEEE totalOrder `<` and `sort` use. Rust's
-                // `f64::min`/`max` disagree with it for signed zero.
+                // Select only on a strict difference, so an equal first
+                // argument keeps its representation, including zero's sign.
                 let (Value::Float(a), Value::Float(b)) = (&args[0], &args[1]) else {
                     unreachable!()
                 };
@@ -138,20 +132,59 @@ impl dyn Host + '_ {
                 }
                 plain(Value::Int(t as i64))
             }
+            B::BitAnd | B::BitOr | B::BitXor => {
+                let (Value::Int(left), Value::Int(right)) = (&args[0], &args[1]) else {
+                    unreachable!()
+                };
+                let value = match kind {
+                    B::BitAnd => left & right,
+                    B::BitOr => left | right,
+                    B::BitXor => left ^ right,
+                    _ => unreachable!(),
+                };
+                plain(Value::Int(value))
+            }
+            B::BitNot => {
+                let Value::Int(value) = args[0] else {
+                    unreachable!()
+                };
+                plain(Value::Int(!value))
+            }
+            B::Shl | B::Shr => {
+                let (Value::Int(value), Value::Int(count)) = (&args[0], &args[1]) else {
+                    unreachable!()
+                };
+                let shift = u32::try_from(*count)
+                    .ok()
+                    .filter(|count| *count < i64::BITS)
+                    .ok_or_else(|| {
+                        self.panic_at(
+                            module,
+                            span,
+                            format!("shift count {count} is outside 0..63"),
+                        )
+                    })?;
+                let shifted = if kind == B::Shl {
+                    (*value as u64).wrapping_shl(shift) as i64
+                } else {
+                    *value >> shift
+                };
+                plain(Value::Int(shifted))
+            }
 
             B::ListPush => {
                 let x = args.pop().expect("arg");
                 let Value::List(mut items) = args.pop().expect("arg") else {
                     unreachable!()
                 };
-                Rc::make_mut(&mut items).push(x);
+                items.push(x);
                 Ok((Value::unit(), Some(Value::List(items))))
             }
             B::ListPop => {
                 let Value::List(mut items) = args.pop().expect("arg") else {
                     unreachable!()
                 };
-                let popped = Rc::make_mut(&mut items).pop();
+                let popped = items.pop();
                 let result = match popped {
                     Some(v) => self.some_value(v),
                     None => self.builtin_none(),
@@ -177,11 +210,7 @@ impl dyn Host + '_ {
                 let Value::List(mut items) = args.swap_remove(0) else {
                     unreachable!()
                 };
-                // In place when nothing else holds it, which after ownership
-                // threading is the ordinary case. Cloning unconditionally was
-                // the exact copy that work set out to remove; `push`, `pop`
-                // and `swap` all use `make_mut` already.
-                Rc::make_mut(&mut items).sort_by(compare_values);
+                items.sort_by(compare_values);
                 Ok((Value::unit(), Some(Value::List(items))))
             }
             B::ListSwap => {
@@ -198,7 +227,7 @@ impl dyn Host + '_ {
                 let valid = |n: i64| usize::try_from(n).ok().filter(|&n| n < len);
                 match (valid(i), valid(j)) {
                     (Some(a), Some(b)) => {
-                        Rc::make_mut(&mut items).swap(a, b);
+                        items.swap(a, b);
                         Ok((Value::unit(), Some(Value::List(items))))
                     }
                     _ => Err(self.panic_at(
@@ -253,7 +282,7 @@ impl dyn Host + '_ {
                 let Value::Map(mut map) = args.swap_remove(0) else {
                     unreachable!()
                 };
-                let removed = Rc::make_mut(&mut map).remove(&key);
+                let removed = map.make_mut().remove(&key);
                 let result = match removed {
                     Some(v) => self.some_value(v),
                     None => self.builtin_none(),
@@ -264,7 +293,7 @@ impl dyn Host + '_ {
                 let Value::Map(map) = &args[0] else {
                     unreachable!()
                 };
-                plain(Value::List(Rc::new(
+                plain(Value::List(WzList::new(
                     map.iter().map(|(k, _)| k.to_value()).collect(),
                 )))
             }
@@ -272,7 +301,7 @@ impl dyn Host + '_ {
                 let Value::Map(map) = &args[0] else {
                     unreachable!()
                 };
-                plain(Value::List(Rc::new(
+                plain(Value::List(WzList::new(
                     map.iter().map(|(_, v)| v.clone()).collect(),
                 )))
             }
@@ -282,7 +311,7 @@ impl dyn Host + '_ {
                 let Value::Set(mut set) = args.swap_remove(0) else {
                     unreachable!()
                 };
-                Rc::make_mut(&mut set).insert(element);
+                set.make_mut().insert(element);
                 Ok((Value::unit(), Some(Value::Set(set))))
             }
             B::SetRemove => {
@@ -290,7 +319,7 @@ impl dyn Host + '_ {
                 let Value::Set(mut set) = args.swap_remove(0) else {
                     unreachable!()
                 };
-                let removed = Rc::make_mut(&mut set).remove(&element);
+                let removed = set.make_mut().remove(&element);
                 Ok((Value::Bool(removed), Some(Value::Set(set))))
             }
             B::SetLen => {
@@ -329,7 +358,7 @@ impl dyn Host + '_ {
                     }
                     _ => unreachable!(),
                 }
-                plain(Value::Set(Rc::new(result)))
+                plain(Value::Set(Heap::new(result)))
             }
 
             B::DequePushFront | B::DequePushBack => {
@@ -338,9 +367,9 @@ impl dyn Host + '_ {
                     unreachable!()
                 };
                 if kind == B::DequePushFront {
-                    Rc::make_mut(&mut deque).push_front(element);
+                    deque.make_mut().push_front(element);
                 } else {
-                    Rc::make_mut(&mut deque).push_back(element);
+                    deque.make_mut().push_back(element);
                 }
                 Ok((Value::unit(), Some(Value::Deque(deque))))
             }
@@ -349,9 +378,9 @@ impl dyn Host + '_ {
                     unreachable!()
                 };
                 let popped = if kind == B::DequePopFront {
-                    Rc::make_mut(&mut deque).pop_front()
+                    deque.make_mut().pop_front()
                 } else {
-                    Rc::make_mut(&mut deque).pop_back()
+                    deque.make_mut().pop_back()
                 };
                 let result = popped.map_or_else(|| self.builtin_none(), |v| self.some_value(v));
                 Ok((result, Some(Value::Deque(deque))))
@@ -382,13 +411,31 @@ impl dyn Host + '_ {
                 let Value::Str(s) = &args[0] else {
                     unreachable!()
                 };
+                plain(Value::Int(s.chars().count() as i64))
+            }
+            B::StrByteCount => {
+                let Value::Str(s) = &args[0] else {
+                    unreachable!()
+                };
                 plain(Value::Int(s.len() as i64))
+            }
+            B::StrSlice | B::StrByteSlice => {
+                let (Value::Str(text), range) = (&args[0], &args[1]) else {
+                    unreachable!()
+                };
+                let sliced = if kind == B::StrSlice {
+                    slice_string(text, range, self.world().range)
+                } else {
+                    byte_slice_string(text, range, self.world().range)
+                }
+                .map_err(|message| self.panic_at(module, span, message))?;
+                plain(sliced)
             }
             B::StrChars => {
                 let Value::Str(s) = &args[0] else {
                     unreachable!()
                 };
-                plain(Value::List(Rc::new(
+                plain(Value::List(WzList::new(
                     s.chars().map(|c| Value::str(c.to_string())).collect(),
                 )))
             }
@@ -396,7 +443,9 @@ impl dyn Host + '_ {
                 let Value::Str(s) = &args[0] else {
                     unreachable!()
                 };
-                plain(Value::List(Rc::new(s.lines().map(Value::str).collect())))
+                plain(Value::List(WzList::new(
+                    s.lines().map(Value::str).collect(),
+                )))
             }
             B::StrSplit => {
                 let (Value::Str(s), Value::Str(sep)) = (&args[0], &args[1]) else {
@@ -405,7 +454,7 @@ impl dyn Host + '_ {
                 if sep.is_empty() {
                     return Err(self.panic_at(module, span, "split separator must not be empty"));
                 }
-                plain(Value::List(Rc::new(
+                plain(Value::List(WzList::new(
                     s.split(sep.as_ref()).map(Value::str).collect(),
                 )))
             }
@@ -570,7 +619,7 @@ impl dyn Host + '_ {
                 };
                 plain(Value::Bool(std::path::Path::new(path.as_ref()).exists()))
             }
-            B::EnvArgs => plain(Value::List(Rc::new(
+            B::EnvArgs => plain(Value::List(WzList::new(
                 self.cli_args().iter().map(Value::str).collect(),
             ))),
             B::EnvVar => {
@@ -650,7 +699,7 @@ impl dyn Host + '_ {
         Value::Enum {
             id: self.world().option,
             variant: 0,
-            payload: Rc::new(vec![inner]),
+            payload: Heap::new(vec![inner]),
         }
     }
 
@@ -658,7 +707,7 @@ impl dyn Host + '_ {
         Value::Enum {
             id: self.world().option,
             variant: 1,
-            payload: Rc::new(Vec::new()),
+            payload: Heap::new(Vec::new()),
         }
     }
 
@@ -666,7 +715,7 @@ impl dyn Host + '_ {
         Value::Enum {
             id: self.world().result,
             variant: 0,
-            payload: Rc::new(vec![value]),
+            payload: Heap::new(vec![value]),
         }
     }
 
@@ -674,7 +723,7 @@ impl dyn Host + '_ {
         Value::Enum {
             id: self.world().result,
             variant: 1,
-            payload: Rc::new(vec![error]),
+            payload: Heap::new(vec![error]),
         }
     }
 
@@ -682,7 +731,7 @@ impl dyn Host + '_ {
         Value::Enum {
             id: self.world().parse_error,
             variant: 0,
-            payload: Rc::new(vec![Value::str(text)]),
+            payload: Heap::new(vec![Value::str(text)]),
         }
     }
 
@@ -695,7 +744,7 @@ impl dyn Host + '_ {
         Value::Enum {
             id: self.world().fs_error,
             variant,
-            payload: Rc::new(vec![Value::str(detail)]),
+            payload: Heap::new(vec![Value::str(detail)]),
         }
     }
 }

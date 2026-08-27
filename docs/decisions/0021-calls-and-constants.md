@@ -1,7 +1,8 @@
 # ADR-0021: Operators Stay Built-In; Optional Labels; Constant Defaults; Top-Level `let`
 
 - Status: accepted; decision 2's overloading clause superseded by
-  [ADR-0037](0037-surface-forks.md) §2
+  [ADR-0037](0037-surface-forks.md) §2, and decision 4's top-level naming
+  convention superseded by [ADR-0074](0074-top-level-let-uses-value-case.md)
 - Date: 2026-08-23
 
 ## Problem
@@ -44,6 +45,9 @@ Defaults compose with labels:
 compile-time-evaluable expressions (literals, arithmetic on them, constructors of them);
 `pub let` exports; no initialization-order semantics exist because nothing runs.
 Convention (a `wzi fmt` warning, not an error): `UPPER_SNAKE_CASE` for top-level lets.
+
+> The declaration and evaluation rule stands. ADR-0074 supersedes only the historical
+> casing convention: top-level `let` now uses checked `snake_case`, like every value.
 Top-level `var` does not exist — global mutable state stays impossible.
 
 ## Rationale

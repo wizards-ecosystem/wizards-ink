@@ -1,0 +1,7 @@
+fn main() uses io {
+    let zero = 0
+    let one = 1
+    let five = 5
+    print("{bit_not(zero)} {five.bit_and(3)} {bit_or(five, 2)} {five.bit_xor(3)}")
+    print("{one.shl(63)} {one.shl(63).shl(1)} {(-2).shr(1)}")
+}

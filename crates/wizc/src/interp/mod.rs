@@ -2,6 +2,8 @@ pub mod builtins;
 pub mod eval;
 pub mod value;
 
+mod key;
+
 use std::io::Write;
 
 use crate::ast;

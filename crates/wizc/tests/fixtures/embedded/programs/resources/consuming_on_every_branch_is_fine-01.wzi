@@ -1,4 +1,4 @@
 fn main() uses io {
     let l = Ledger(name: "a")
-    if l.name.len() > 0 { close(l) } else { close(l) }
+    if l.name.byte_count() > 0 { close(l) } else { close(l) }
 }

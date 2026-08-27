@@ -1,0 +1,5 @@
+fn main() {
+    scope {
+        let _ = spawn fn() -> Int { 1 }
+    }
+}

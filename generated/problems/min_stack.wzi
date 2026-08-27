@@ -1,0 +1,53 @@
+struct MinStack {
+    values: List<Int>
+    minima: List<Int>
+}
+
+fn min_stack() -> MinStack {
+    MinStack(values: [], minima: [])
+}
+
+fn push(stack: inout MinStack, value: Int) {
+    stack.values.push(value)
+    if stack.minima.len() == 0 || value <= stack.minima[stack.minima.len() - 1] {
+        stack.minima.push(value)
+    }
+}
+
+fn pop(stack: inout MinStack) -> Int? {
+    match stack.values.pop() {
+        Some(value) => {
+            if value == stack.minima[stack.minima.len() - 1] {
+                let _ = stack.minima.pop()
+            }
+            Some(value)
+        }
+        None => None
+    }
+}
+
+fn top(stack: MinStack) -> Int? {
+    if stack.values.len() == 0 { None } else {
+        Some(stack.values[stack.values.len() - 1])
+    }
+}
+
+fn minimum(stack: MinStack) -> Int? {
+    if stack.minima.len() == 0 { None } else {
+        Some(stack.minima[stack.minima.len() - 1])
+    }
+}
+
+test "min stack" {
+    var stack = min_stack()
+    stack.push(-2)
+    stack.push(0)
+    stack.push(-3)
+    assert stack.minimum() == Some(-3)
+    assert stack.pop() == Some(-3)
+    assert stack.top() == Some(0)
+    assert stack.minimum() == Some(-2)
+    assert stack.pop() == Some(0)
+    assert stack.pop() == Some(-2)
+    assert stack.pop() == None
+}

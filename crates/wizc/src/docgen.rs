@@ -102,7 +102,13 @@ pub fn collect(session: &Session, private: bool) -> Vec<Module> {
                 .iter()
                 .map(|p| {
                     let inout = if p.inout { "inout " } else { "" };
-                    format!("{}: {inout}{}", p.name, show(world, &p.ty))
+                    let pattern = session.modules[index]
+                        .lowered
+                        .module
+                        .pat(p.pattern)
+                        .span
+                        .text(&session.modules[index].source);
+                    format!("{pattern}: {inout}{}", show(world, &p.ty))
                 })
                 .collect();
             let ret = if info.ret == Ty::unit() {

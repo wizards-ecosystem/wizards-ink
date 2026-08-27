@@ -1,0 +1,25 @@
+fn single_number(nums: List<Int>) -> Int {
+    var answer = 0
+    for number in nums {
+        answer = answer.bit_xor(number)
+    }
+    answer
+}
+
+test "single number" {
+    assert single_number([4, 1, 2, 1, 2]) == 4
+    assert single_number([-7, 3, 3]) == -7
+}
+
+test "fixed width bit helpers" {
+    let zero = 0
+    let one = 1
+    let five = 5
+    assert zero.bit_not() == -1
+    assert five.bit_and(3) == 1
+    assert five.bit_or(2) == 7
+    assert five.bit_xor(3) == 6
+    assert one.shl(63) == -9223372036854775808
+    assert one.shl(63).shl(1) == 0
+    assert (-2).shr(1) == -1
+}

@@ -117,9 +117,12 @@ let xs = [open_a(), open_b()]
 of such a type is linear too, and it has no `close` of its own — a path that abandons one
 is an error, because unwrapping it is the only way to know what to end.
 
-A resource also has **none of the four derived traits** ([chapter 10](10-traits.md)): it
+A resource also has **none of the five derived traits** ([chapter 10](10-traits.md)): it
 cannot be interpolated, compared, ordered, or used as a map key. Those are all questions
 about data, and a resource is not data.
+
+`Desc<T>` is an ordinary non-resource wrapper for this rule. `Desc<Ledger>` is
+`resource-inside`, not a way to give a resource an order.
 
 ## Loops
 

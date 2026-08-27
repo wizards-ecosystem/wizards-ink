@@ -1,7 +1,8 @@
 //! Match usefulness (Maranget's algorithm): exhaustiveness with witnesses,
 //! and unreachable-arm detection. Guarded arms never count toward coverage.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
+use std::rc::Rc;
 
 use crate::ast::{self, PatId, PatKind};
 use crate::check::PatRes;
@@ -90,6 +91,126 @@ struct Cx<'a> {
     pat_res: &'a HashMap<PatId, PatRes>,
 }
 
+#[derive(Clone)]
+enum SeqItems<'a, T> {
+    Empty,
+    Borrowed(&'a [T]),
+    Owned(Rc<[T]>),
+}
+
+impl<T> SeqItems<'_, T> {
+    fn as_slice(&self) -> &[T] {
+        match self {
+            Self::Empty => &[],
+            Self::Borrowed(items) => items,
+            Self::Owned(items) => items,
+        }
+    }
+}
+
+#[derive(Clone)]
+struct Seq<'a, T> {
+    items: SeqItems<'a, T>,
+    index: usize,
+    rest: Option<Rc<Seq<'a, T>>>,
+}
+
+impl<'a, T: Clone> Seq<'a, T> {
+    fn empty() -> Self {
+        Self {
+            items: SeqItems::Empty,
+            index: 0,
+            rest: None,
+        }
+    }
+
+    fn borrowed(items: &'a [T]) -> Self {
+        if items.is_empty() {
+            Self::empty()
+        } else {
+            Self {
+                items: SeqItems::Borrowed(items),
+                index: 0,
+                rest: None,
+            }
+        }
+    }
+
+    fn prepend(items: Vec<T>, rest: Self) -> Self {
+        if items.is_empty() {
+            rest
+        } else {
+            Self {
+                items: SeqItems::Owned(items.into()),
+                index: 0,
+                rest: (!rest.is_empty()).then(|| Rc::new(rest)),
+            }
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        matches!(self.items, SeqItems::Empty)
+    }
+
+    fn first(&self) -> Option<&T> {
+        self.items.as_slice().get(self.index)
+    }
+
+    fn tail(&self) -> Self {
+        if self.is_empty() {
+            return Self::empty();
+        }
+        if self.index + 1 == self.items.as_slice().len() {
+            self.rest.as_deref().cloned().unwrap_or_else(Self::empty)
+        } else {
+            Self {
+                items: self.items.clone(),
+                index: self.index + 1,
+                rest: self.rest.clone(),
+            }
+        }
+    }
+}
+
+type Matrix<'a> = Rc<Vec<Seq<'a, DPat>>>;
+
+struct UsefulQuery<'a> {
+    rows: Matrix<'a>,
+    v: Seq<'a, DPat>,
+    tys: Seq<'a, Ty>,
+}
+
+enum UsefulTask<'a> {
+    Eval(UsefulQuery<'a>),
+    Prefix(String),
+    Wrap {
+        ty: Ty,
+        ctor: DCtor,
+        arity: usize,
+    },
+    TryOr {
+        rows: Matrix<'a>,
+        v: Seq<'a, DPat>,
+        tys: Seq<'a, Ty>,
+        next: usize,
+    },
+    TryFinite {
+        rows: Matrix<'a>,
+        tail_v: Seq<'a, DPat>,
+        tail_tys: Seq<'a, Ty>,
+        ty: Ty,
+        ctors: Vec<DCtor>,
+        next: usize,
+    },
+    TryRanges {
+        rows: Matrix<'a>,
+        tail_v: Seq<'a, DPat>,
+        tail_tys: Seq<'a, Ty>,
+        atoms: Vec<(i128, i128)>,
+        next: usize,
+    },
+}
+
 impl<'a> Cx<'a> {
     fn normalize(&self, pat: PatId) -> DPat {
         match &self.ast.pat(pat).kind {
@@ -139,146 +260,246 @@ impl<'a> Cx<'a> {
     /// Is `v` useful against `matrix`? Returns a witness (one rendered pattern
     /// per column) of a value that `v` matches and the matrix misses.
     fn useful(&self, matrix: &[Vec<DPat>], v: &[DPat], tys: &[Ty]) -> Option<Vec<String>> {
-        if v.is_empty() {
-            return if matrix.is_empty() {
-                Some(Vec::new())
-            } else {
-                None
-            };
-        }
-        // Only when there is something to expand. This copied the whole matrix
-        // at every level of every call — and the call is made once per arm over
-        // a matrix that grows with the arms, so the copying was the arms
-        // squared times the width. A 12-column match of 4095 arms took 24
-        // seconds, and an editor re-checks on every keystroke.
-        let expanded;
-        let rows: &[Vec<DPat>] = if matrix
-            .iter()
-            .any(|row| matches!(row.first(), Some(DPat::Or(_))))
-        {
-            expanded = expand_heads(matrix);
-            &expanded
-        } else {
-            matrix
+        let rows = Rc::new(matrix.iter().map(|row| Seq::borrowed(row)).collect());
+        let query = UsefulQuery {
+            rows,
+            v: Seq::borrowed(v),
+            tys: Seq::borrowed(tys),
         };
-        let ty = &tys[0];
+        let mut tasks = vec![UsefulTask::Eval(query)];
+        let mut result: Option<VecDeque<String>> = None;
 
-        match &v[0] {
-            DPat::Or(alts) => {
-                for alt in alts {
-                    let mut v2 = vec![alt.clone()];
-                    v2.extend_from_slice(&v[1..]);
-                    if let Some(w) = self.useful(rows, &v2, tys) {
-                        return Some(w);
-                    }
-                }
-                None
-            }
-            DPat::Ctor(ctor, args) => {
-                // A range the rows cover only between them is still covered.
-                // `specialize_matrix` keeps a range row when it *contains* the
-                // one being tested, so `0..=4` and `5..=9` together did not
-                // cover `0..=9` and a third arm spelling it looked useful. The
-                // tested range is split at the rows' own boundaries first, the
-                // way the wildcard path already does it.
-                if let DCtor::Range(lo, hi) = ctor {
-                    let ranges = head_ranges(rows);
-                    for atom in atoms(&ranges, (*lo, *hi)) {
-                        let piece = DCtor::Range(atom.0, atom.1);
-                        let spec = specialize_matrix(rows, &piece, 0);
-                        if let Some(w) = self.useful(&spec, &v[1..], &tys[1..]) {
-                            let mut out = vec![render_int(atom.0)];
-                            out.extend(w);
-                            return Some(out);
+        while let Some(task) = tasks.pop() {
+            match task {
+                UsefulTask::Eval(query) => {
+                    result = None;
+                    if query.v.is_empty() {
+                        if query.rows.is_empty() {
+                            result = Some(VecDeque::new());
                         }
+                        continue;
                     }
-                    return None;
-                }
-                let sub = self.sub_tys(ty, ctor);
-                let spec = specialize_matrix(rows, ctor, sub.len());
-                // A pattern whose shape does not fit its type — `(1)` against
-                // an `Int`, a three-tuple against a pair — carries the wrong
-                // number of subpatterns. The type checker reports that; here
-                // the columns just have to stay in step, or the recursion runs
-                // off the end of them.
-                let mut v2 = args.clone();
-                v2.resize(sub.len(), DPat::Wild);
-                v2.extend_from_slice(&v[1..]);
-                let mut tys2 = sub.clone();
-                tys2.extend_from_slice(&tys[1..]);
-                let w = self.useful(&spec, &v2, &tys2)?;
-                Some(self.wrap_witness(ty, ctor, &w, sub.len()))
-            }
-            DPat::Wild => match self.domain(ty) {
-                Domain::Finite(ctors) => {
-                    let mut missing: Vec<&DCtor> = Vec::new();
-                    for ctor in &ctors {
-                        if !rows.iter().any(|row| head_covers(&row[0], ctor)) {
-                            missing.push(ctor);
+
+                    // Only expand when there is something to expand. The rows
+                    // below retain their unconsumed columns instead of copying
+                    // them at every level.
+                    let rows = expand_heads(query.rows);
+                    let ty = query.tys.first().expect("a type for every pattern column");
+
+                    match query.v.first().expect("a non-empty pattern row") {
+                        DPat::Or(_) => {
+                            tasks.push(UsefulTask::TryOr {
+                                rows,
+                                v: query.v,
+                                tys: query.tys,
+                                next: 0,
+                            });
                         }
-                    }
-                    if missing.is_empty() {
-                        for ctor in &ctors {
-                            let sub = self.sub_tys(ty, ctor);
-                            let spec = specialize_matrix(rows, ctor, sub.len());
-                            let mut v2 = vec![DPat::Wild; sub.len()];
-                            v2.extend_from_slice(&v[1..]);
-                            let mut tys2 = sub.clone();
-                            tys2.extend_from_slice(&tys[1..]);
-                            if let Some(w) = self.useful(&spec, &v2, &tys2) {
-                                return Some(self.wrap_witness(ty, ctor, &w, sub.len()));
+                        DPat::Ctor(ctor, args) => {
+                            // A range the rows cover only between them is still
+                            // covered. Split it at the matrix boundaries before
+                            // specializing, just as the wildcard path does.
+                            if let DCtor::Range(lo, hi) = ctor {
+                                let ranges = head_ranges(&rows);
+                                tasks.push(UsefulTask::TryRanges {
+                                    rows,
+                                    tail_v: query.v.tail(),
+                                    tail_tys: query.tys.tail(),
+                                    atoms: atoms(&ranges, (*lo, *hi)),
+                                    next: 0,
+                                });
+                                continue;
                             }
+
+                            let sub = self.sub_tys(ty, ctor);
+                            let spec = specialize_matrix(&rows, ctor, sub.len());
+                            // A malformed shape can carry the wrong number of
+                            // subpatterns. Keep the columns in step while the
+                            // type diagnostic owns that error.
+                            let mut fields = args.clone();
+                            fields.resize(sub.len(), DPat::Wild);
+                            tasks.push(UsefulTask::Wrap {
+                                ty: ty.clone(),
+                                ctor: ctor.clone(),
+                                arity: sub.len(),
+                            });
+                            tasks.push(UsefulTask::Eval(UsefulQuery {
+                                rows: spec,
+                                v: Seq::prepend(fields, query.v.tail()),
+                                tys: Seq::prepend(sub, query.tys.tail()),
+                            }));
                         }
-                        None
-                    } else {
-                        let default = default_matrix(rows);
-                        let w = self.useful(&default, &v[1..], &tys[1..])?;
-                        let mut out = vec![self.render_ctor(ty, missing[0], &[])];
-                        out.extend(w);
-                        Some(out)
+                        DPat::Wild => match self.domain(ty) {
+                            Domain::Finite(ctors) => {
+                                let missing = ctors.iter().find(|ctor| {
+                                    !rows.iter().any(|row| {
+                                        head_covers(row.first().expect("a matrix head"), ctor)
+                                    })
+                                });
+                                if let Some(missing) = missing {
+                                    tasks.push(UsefulTask::Prefix(self.render_ctor(
+                                        ty,
+                                        missing,
+                                        &[],
+                                    )));
+                                    tasks.push(UsefulTask::Eval(UsefulQuery {
+                                        rows: default_matrix(&rows),
+                                        v: query.v.tail(),
+                                        tys: query.tys.tail(),
+                                    }));
+                                } else {
+                                    tasks.push(UsefulTask::TryFinite {
+                                        rows,
+                                        tail_v: query.v.tail(),
+                                        tail_tys: query.tys.tail(),
+                                        ty: ty.clone(),
+                                        ctors,
+                                        next: 0,
+                                    });
+                                }
+                            }
+                            Domain::Int => {
+                                let ranges = head_ranges(&rows);
+                                let full = (i64::MIN as i128, i64::MAX as i128);
+                                if let Some(gap) = first_gap(&ranges, full) {
+                                    tasks.push(UsefulTask::Prefix(render_int(gap)));
+                                    tasks.push(UsefulTask::Eval(UsefulQuery {
+                                        rows: default_matrix(&rows),
+                                        v: query.v.tail(),
+                                        tys: query.tys.tail(),
+                                    }));
+                                } else {
+                                    tasks.push(UsefulTask::TryRanges {
+                                        rows,
+                                        tail_v: query.v.tail(),
+                                        tail_tys: query.tys.tail(),
+                                        atoms: atoms(&ranges, full),
+                                        next: 0,
+                                    });
+                                }
+                            }
+                            Domain::Single => {
+                                let ctor = DCtor::Product;
+                                let sub = self.sub_tys(ty, &ctor);
+                                let spec = specialize_matrix(&rows, &ctor, sub.len());
+                                tasks.push(UsefulTask::Wrap {
+                                    ty: ty.clone(),
+                                    ctor,
+                                    arity: sub.len(),
+                                });
+                                tasks.push(UsefulTask::Eval(UsefulQuery {
+                                    rows: spec,
+                                    v: Seq::prepend(vec![DPat::Wild; sub.len()], query.v.tail()),
+                                    tys: Seq::prepend(sub, query.tys.tail()),
+                                }));
+                            }
+                            Domain::Opaque => {
+                                tasks.push(UsefulTask::Prefix("_".to_string()));
+                                tasks.push(UsefulTask::Eval(UsefulQuery {
+                                    rows: default_matrix(&rows),
+                                    v: query.v.tail(),
+                                    tys: query.tys.tail(),
+                                }));
+                            }
+                        },
                     }
                 }
-                Domain::Int => {
-                    let ranges = head_ranges(rows);
-                    let full = (i64::MIN as i128, i64::MAX as i128);
-                    if let Some(gap) = first_gap(&ranges, full) {
-                        let default = default_matrix(rows);
-                        let w = self.useful(&default, &v[1..], &tys[1..])?;
-                        let mut out = vec![render_int(gap)];
-                        out.extend(w);
-                        return Some(out);
+                UsefulTask::Prefix(head) => {
+                    if let Some(witness) = result.as_mut() {
+                        witness.push_front(head);
                     }
-                    for atom in atoms(&ranges, full) {
-                        let ctor = DCtor::Range(atom.0, atom.1);
-                        let spec = specialize_matrix(rows, &ctor, 0);
-                        let v2 = v[1..].to_vec();
-                        if let Some(w) = self.useful(&spec, &v2, &tys[1..]) {
-                            let mut out = vec![render_int(atom.0)];
-                            out.extend(w);
-                            return Some(out);
-                        }
+                }
+                UsefulTask::Wrap { ty, ctor, arity } => {
+                    if let Some(witness) = result.as_mut() {
+                        let count = arity.min(witness.len());
+                        let fields: Vec<String> = witness.drain(..count).collect();
+                        witness.push_front(self.render_ctor(&ty, &ctor, &fields));
                     }
-                    None
                 }
-                Domain::Single => {
-                    let sub = self.sub_tys(ty, &DCtor::Product);
-                    let spec = specialize_matrix(rows, &DCtor::Product, sub.len());
-                    let mut v2 = vec![DPat::Wild; sub.len()];
-                    v2.extend_from_slice(&v[1..]);
-                    let mut tys2 = sub.clone();
-                    tys2.extend_from_slice(&tys[1..]);
-                    let w = self.useful(&spec, &v2, &tys2)?;
-                    Some(self.wrap_witness(ty, &DCtor::Product, &w, sub.len()))
+                UsefulTask::TryOr { rows, v, tys, next } => {
+                    let DPat::Or(alts) = v.first().expect("an or-pattern") else {
+                        unreachable!("an or-pattern continuation")
+                    };
+                    if result.is_some() || next == alts.len() {
+                        continue;
+                    }
+                    let alt = alts[next].clone();
+                    tasks.push(UsefulTask::TryOr {
+                        rows: rows.clone(),
+                        v: v.clone(),
+                        tys: tys.clone(),
+                        next: next + 1,
+                    });
+                    tasks.push(UsefulTask::Eval(UsefulQuery {
+                        rows,
+                        v: Seq::prepend(vec![alt], v.tail()),
+                        tys,
+                    }));
                 }
-                Domain::Opaque => {
-                    let default = default_matrix(rows);
-                    let w = self.useful(&default, &v[1..], &tys[1..])?;
-                    let mut out = vec!["_".to_string()];
-                    out.extend(w);
-                    Some(out)
+                UsefulTask::TryFinite {
+                    rows,
+                    tail_v,
+                    tail_tys,
+                    ty,
+                    ctors,
+                    next,
+                } => {
+                    if result.is_some() || next == ctors.len() {
+                        continue;
+                    }
+                    let ctor = ctors[next].clone();
+                    let sub = self.sub_tys(&ty, &ctor);
+                    let spec = specialize_matrix(&rows, &ctor, sub.len());
+                    tasks.push(UsefulTask::TryFinite {
+                        rows: rows.clone(),
+                        tail_v: tail_v.clone(),
+                        tail_tys: tail_tys.clone(),
+                        ty: ty.clone(),
+                        ctors,
+                        next: next + 1,
+                    });
+                    tasks.push(UsefulTask::Wrap {
+                        ty: ty.clone(),
+                        ctor,
+                        arity: sub.len(),
+                    });
+                    tasks.push(UsefulTask::Eval(UsefulQuery {
+                        rows: spec,
+                        v: Seq::prepend(vec![DPat::Wild; sub.len()], tail_v),
+                        tys: Seq::prepend(sub, tail_tys),
+                    }));
                 }
-            },
+                UsefulTask::TryRanges {
+                    rows,
+                    tail_v,
+                    tail_tys,
+                    atoms,
+                    next,
+                } => {
+                    if result.is_some() || next == atoms.len() {
+                        continue;
+                    }
+                    let atom = atoms[next];
+                    let ctor = DCtor::Range(atom.0, atom.1);
+                    let spec = specialize_matrix(&rows, &ctor, 0);
+                    tasks.push(UsefulTask::TryRanges {
+                        rows: rows.clone(),
+                        tail_v: tail_v.clone(),
+                        tail_tys: tail_tys.clone(),
+                        atoms,
+                        next: next + 1,
+                    });
+                    tasks.push(UsefulTask::Prefix(render_int(atom.0)));
+                    tasks.push(UsefulTask::Eval(UsefulQuery {
+                        rows: spec,
+                        v: tail_v,
+                        tys: tail_tys,
+                    }));
+                }
+            }
         }
+
+        result.map(|witness| witness.into_iter().collect())
     }
 
     fn domain(&self, ty: &Ty) -> Domain {
@@ -313,13 +534,6 @@ impl<'a> Cx<'a> {
                 .collect(),
             _ => Vec::new(),
         }
-    }
-
-    fn wrap_witness(&self, ty: &Ty, ctor: &DCtor, w: &[String], arity: usize) -> Vec<String> {
-        let (own, rest) = w.split_at(arity.min(w.len()));
-        let mut out = vec![self.render_ctor(ty, ctor, own)];
-        out.extend(rest.iter().cloned());
-        out
     }
 
     fn render_ctor(&self, ty: &Ty, ctor: &DCtor, fields: &[String]) -> String {
@@ -362,21 +576,32 @@ enum Domain {
 }
 
 /// Expands or-pattern heads so every row starts with `Wild` or `Ctor`.
-fn expand_heads(matrix: &[Vec<DPat>]) -> Vec<Vec<DPat>> {
+fn expand_heads<'a>(matrix: Matrix<'a>) -> Matrix<'a> {
+    if !matrix
+        .iter()
+        .any(|row| matches!(row.first(), Some(DPat::Or(_))))
+    {
+        return matrix;
+    }
+
     let mut out = Vec::with_capacity(matrix.len());
-    for row in matrix {
-        match &row[0] {
-            DPat::Or(alts) => {
-                for alt in alts {
-                    let mut new_row = vec![alt.clone()];
-                    new_row.extend_from_slice(&row[1..]);
-                    out.extend(expand_heads(&[new_row]));
-                }
+    for row in matrix.iter() {
+        let head = row.first().expect("a matrix head");
+        let DPat::Or(_) = head else {
+            out.push(row.clone());
+            continue;
+        };
+
+        let tail = row.tail();
+        let mut pending = vec![head];
+        while let Some(pat) = pending.pop() {
+            match pat {
+                DPat::Or(alts) => pending.extend(alts.iter().rev()),
+                _ => out.push(Seq::prepend(vec![pat.clone()], tail.clone())),
             }
-            _ => out.push(row.clone()),
         }
     }
-    out
+    Rc::new(out)
 }
 
 fn head_covers(head: &DPat, ctor: &DCtor) -> bool {
@@ -386,14 +611,12 @@ fn head_covers(head: &DPat, ctor: &DCtor) -> bool {
     }
 }
 
-fn specialize_matrix(rows: &[Vec<DPat>], ctor: &DCtor, arity: usize) -> Vec<Vec<DPat>> {
+fn specialize_matrix<'a>(rows: &[Seq<'a, DPat>], ctor: &DCtor, arity: usize) -> Matrix<'a> {
     let mut out = Vec::new();
     for row in rows {
-        match &row[0] {
+        match row.first().expect("a matrix head") {
             DPat::Wild => {
-                let mut new_row = vec![DPat::Wild; arity];
-                new_row.extend_from_slice(&row[1..]);
-                out.push(new_row);
+                out.push(Seq::prepend(vec![DPat::Wild; arity], row.tail()));
             }
             DPat::Ctor(c, args) => {
                 let covers = match (c, ctor) {
@@ -405,23 +628,24 @@ fn specialize_matrix(rows: &[Vec<DPat>], ctor: &DCtor, arity: usize) -> Vec<Vec<
                     // subpatterns than the type has fields. Every row has to
                     // stay the width the algorithm expects, and a missing one
                     // matches anything.
-                    let mut new_row = args.clone();
-                    new_row.resize(arity, DPat::Wild);
-                    new_row.extend_from_slice(&row[1..]);
-                    out.push(new_row);
+                    let mut fields = args.clone();
+                    fields.resize(arity, DPat::Wild);
+                    out.push(Seq::prepend(fields, row.tail()));
                 }
             }
             DPat::Or(_) => unreachable!("heads are expanded"),
         }
     }
-    out
+    Rc::new(out)
 }
 
-fn default_matrix(rows: &[Vec<DPat>]) -> Vec<Vec<DPat>> {
-    rows.iter()
-        .filter(|row| matches!(row[0], DPat::Wild))
-        .map(|row| row[1..].to_vec())
-        .collect()
+fn default_matrix<'a>(rows: &[Seq<'a, DPat>]) -> Matrix<'a> {
+    Rc::new(
+        rows.iter()
+            .filter(|row| matches!(row.first(), Some(DPat::Wild)))
+            .map(Seq::tail)
+            .collect(),
+    )
 }
 
 /// The smallest value in `full` not covered by any range.
@@ -446,9 +670,9 @@ fn first_gap(ranges: &[(i128, i128)], full: (i128, i128)) -> Option<i128> {
 }
 
 /// The ranges the matrix tests in its first column.
-fn head_ranges(rows: &[Vec<DPat>]) -> Vec<(i128, i128)> {
+fn head_ranges(rows: &[Seq<'_, DPat>]) -> Vec<(i128, i128)> {
     rows.iter()
-        .filter_map(|row| match &row[0] {
+        .filter_map(|row| match row.first().expect("a matrix head") {
             DPat::Ctor(DCtor::Range(a, b), _) => Some((*a, *b)),
             _ => None,
         })

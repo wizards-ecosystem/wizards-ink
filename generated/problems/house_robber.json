@@ -1,0 +1,39 @@
+{
+  "schema": 1,
+  "id": "house_robber",
+  "problem": "House Robber",
+  "source": "LeetCode 198; constant-space dynamic-programming reference",
+  "solution": "house_robber.wzi",
+  "categories": [
+    {
+      "name": "dynamic_programming",
+      "justification": "Each state depends on the best totals one and two positions earlier."
+    }
+  ],
+  "reference": {
+    "approach": "Rolling two-state dynamic program",
+    "time": "O(n)",
+    "space": "O(1)"
+  },
+  "achieved": {
+    "approach": "Update the previous and current optima for each amount",
+    "time": "O(n)",
+    "space": "O(1)",
+    "machinery": [
+      "List iteration",
+      "Two Int state slots"
+    ]
+  },
+  "bound": "meets",
+  "reading": {
+    "python": {
+      "grade": "comparable",
+      "note": "Two explicit assignments replace Python tuple assignment but expose the recurrence clearly."
+    },
+    "rust": {
+      "grade": "comparable",
+      "note": "The loop and rolling states match the idiomatic Rust formulation."
+    }
+  },
+  "bucket_three": []
+}

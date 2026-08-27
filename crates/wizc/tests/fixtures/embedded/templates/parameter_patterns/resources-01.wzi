@@ -1,0 +1,5 @@
+
+resource Boxed { ledger: Ledger }
+fn consume(Ledger(name: _): Ledger) {}
+fn close(Boxed(ledger: ledger): Boxed) uses io { close(ledger) }
+fn consume_box(Boxed(ledger: ledger): Boxed) uses io { close(ledger) }

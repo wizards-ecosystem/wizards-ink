@@ -28,22 +28,25 @@ version = "0.1.0"
 Every file under `src/` is a module named by its filename. Imports:
 
 ```wzi
-import std.fs          // standard library — always std-qualified
-import std.env
-import geometry        // project-local module (src/geometry.wzi)
+import std.fs as fs                 // standard library — always std-qualified
+import std.env as environment
+import geometry as shapes          // project-local module (src/geometry.wzi)
 ```
 
 - The **standard library is always `std.`-namespaced** (`std.fs`, `std.http`, …); bare
   names are project modules or (later) third-party packages. No ambiguity, no shadowing
   of std by dependencies.
-- An import binds the last path segment: after `import std.fs`, use `fs.read_text(...)`.
-- No glob imports, no renaming in v0.1.
+- Every import explicitly names its binding after `as`: the path chooses the module and
+  the binding is the qualifier used in this file. After `import std.env as environment`,
+  use `environment.args()`.
+- A bare import is `missing-import-alias` with a machine-applicable insertion of the last
+  path segment. There are no glob or selective imports.
 
 ## Visibility and module-level constants
 
 Items are module-private by default; `pub` exports:
 
-```wzi
+```wzi no-parse
 pub struct Point { x: Float, y: Float }
 
 pub fn area(p: Polygon) -> Float { ... }
@@ -62,13 +65,14 @@ made, rather than at somebody else's use.
 
 Constants are **top-level `let`** ([ADR-0021](../decisions/0021-calls-and-constants.md))
 — restricted to compile-time-evaluable expressions, so no initialization order exists;
-convention is `UPPER_SNAKE_CASE` (a `wzi fmt` warning). Top-level `var` does not exist:
+naming is `snake_case`, like every value binding
+([ADR-0074](../decisions/0074-top-level-let-uses-value-case.md)). Top-level `var` does not exist:
 global mutable state is impossible.
 
 ```wzi
-let MAX_RETRIES = 3
-pub let DEFAULT_PORT = 443
-let ORIGIN = Point(x: 0.0, y: 0.0)
+let max_retries = 3
+pub let default_port = 443
+let origin = Point(x: 0.0, y: 0.0)
 
 let t = now()      // error: top-level let must be compile-time evaluable
 ```

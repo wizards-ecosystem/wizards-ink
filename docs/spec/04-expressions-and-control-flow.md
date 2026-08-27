@@ -191,12 +191,17 @@ returned, stored, compared, interpolated, matched structurally, used as a map ke
 iterated. `Range` has one representation for both spellings and carries the start, end,
 and whether the end is included.
 
-```wzi
+```wzi no-parse
 fn window(first: Int, last: Int) -> Range { first..=last }
 
 let selected = window(2, 5)
 for i in selected { ... }
 ```
+
+Lists accept the value directly as a slice bound: `xs[selected]`. The read-only UFCS
+spelling is `xs.slice(selected)`; bracket syntax also serves list assignment and inout
+paths. Strings take the same value through the unit-explicit `slice(selected)` and
+`byte_slice(selected)` functions ([chapter 8](08-strings.md)).
 
 Iteration stays lazy. A literal loop such as `for i in 0..1_000_000` does not allocate a
 Range value merely to take it apart again.
@@ -214,7 +219,7 @@ An inclusive range reaching `Int`'s largest value terminates and does not overfl
 
 **Slicing is the exception, deliberately.** `xs[2..2]` is `[]`, but `xs[3..1]` panics. In a
 loop the bounds are usually a count that came out zero; in a slice they are two positions
-in one list the author picked, and a start past its end is not a small answer but a wrong
+in one sequence the author picked, and a start past its end is not a small answer but a wrong
 one.
 
 ## Tuples

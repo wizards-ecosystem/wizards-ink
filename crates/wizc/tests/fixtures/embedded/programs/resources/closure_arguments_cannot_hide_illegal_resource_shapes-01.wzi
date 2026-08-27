@@ -1,0 +1,18 @@
+resource Token {
+    value: Int
+}
+
+fn close(token: Token) {
+    match token {
+        Token(value: _) => {}
+    }
+}
+
+fn takes_parameter(_callback: fn(List<Token>) -> Int) {}
+
+fn takes_return(_callback: fn() -> List<Token>) {}
+
+fn main() {
+    takes_parameter(fn(_items) { 1 })
+    takes_return(fn() { panic("not called") })
+}

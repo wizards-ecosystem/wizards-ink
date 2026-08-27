@@ -24,6 +24,7 @@ pub struct Checked {
     pub const_tys: Vec<Ty>,
     pub effects: effect_check::EffectAnalysis,
     pub entry: ModuleId,
+    const_graph: ConstGraph,
 }
 
 impl Checked {
@@ -45,6 +46,34 @@ impl Checked {
             .iter()
             .any(|t| t.diagnostics.iter().any(|d| d.severity == Severity::Error))
     }
+
+    pub(crate) fn const_plan(
+        &self,
+        target: ConstId,
+        mut resolved: impl FnMut(ConstId) -> bool,
+    ) -> Vec<ConstId> {
+        let mut seen = HashSet::from([target]);
+        let mut stack = vec![(target, 0usize)];
+        let mut order = Vec::new();
+        while let Some((current, next)) = stack.last_mut() {
+            if let Some(dependency) = self.const_graph.deps[current.0 as usize].get(*next) {
+                *next += 1;
+                if seen.insert(*dependency) && !resolved(*dependency) {
+                    stack.push((*dependency, 0));
+                }
+                continue;
+            }
+            let (finished, _) = stack.pop().expect("a constant plan frame");
+            order.push(finished);
+        }
+        order
+    }
+}
+
+#[derive(Debug)]
+struct ConstGraph {
+    deps: Vec<Vec<ConstId>>,
+    order: Vec<ConstId>,
 }
 
 /// Everything the interpreter needs to run one module's bodies without
@@ -153,7 +182,6 @@ pub enum IndexKind {
     ListIndex,
     ListSlice,
     MapKey,
-    StrSlice,
 }
 
 #[derive(Clone, Debug)]
@@ -197,7 +225,7 @@ pub enum CaptureSource {
 /// The prelude goes last, so every module a caller passed keeps its id and its
 /// place in the tables. A caller that runs the program has to carry the
 /// prelude in its own module list too, so the bodies are there to execute
-/// ([project::with_prelude]).
+/// ([`crate::project::with_prelude`]).
 pub fn check_program(modules: &[(String, &ast::Module)], entry: usize) -> Checked {
     if modules
         .iter()
@@ -227,8 +255,13 @@ fn check_all(modules: &[(String, &ast::Module)], entry: usize) -> Checked {
     for (((_, module), id), diags) in modules.iter().zip(&ids).zip(&mut module_diags) {
         world.resolve_imports(*id, module, &by_name, diags);
     }
+    let mut signature_checks = Vec::with_capacity(modules.len());
     for (((_, module), id), diags) in modules.iter().zip(&ids).zip(&mut module_diags) {
-        world.lower_signatures(*id, module, diags);
+        signature_checks.push(world.lower_signatures(*id, module, diags));
+    }
+    world.refresh_resource_shapes();
+    for (checks, diags) in signature_checks.into_iter().zip(&mut module_diags) {
+        world.validate_signature_types(checks, diags);
     }
     // Whether two functions under one name can be told apart is a question
     // about their first parameters, so it is asked once those exist.
@@ -263,9 +296,10 @@ fn check_all(modules: &[(String, &ast::Module)], entry: usize) -> Checked {
     let table_index = |id: ModuleId| id.0 as usize - crate::check::world::STD_MODULES;
 
     // Consts first, in dependency order: their types feed everything else.
-    let const_order = check_const_cycles(&world, modules, &mut tables);
+    let const_graph = check_const_cycles(&world, modules, &mut tables);
     let mut const_tys = vec![Ty::Error; world.consts.len()];
-    for i in const_order {
+    for id in &const_graph.order {
+        let i = id.0 as usize;
         let info = &world.consts[i];
         let (module_id, value) = (info.module, info.value);
         let ast = module_of(module_id);
@@ -357,6 +391,7 @@ fn check_all(modules: &[(String, &ast::Module)], entry: usize) -> Checked {
         const_tys,
         effects,
         entry: entry_id,
+        const_graph,
     }
 }
 
@@ -399,7 +434,7 @@ fn check_const_cycles(
     world: &World,
     modules: &[(String, &ast::Module)],
     tables: &mut [ModuleTables],
-) -> Vec<usize> {
+) -> ConstGraph {
     let deps: Vec<Vec<ConstId>> = (0..world.consts.len())
         .map(|i| {
             let info = &world.consts[i];
@@ -412,35 +447,62 @@ fn check_const_cycles(
 
     let mut order = Vec::with_capacity(deps.len());
     let mut state = vec![0u8; deps.len()];
+    let mut cycle_roots = vec![false; deps.len()];
     for start in 0..deps.len() {
-        if visit(&deps, &mut state, start, &mut order) {
-            let info = &world.consts[start];
-            tables[info.module.0 as usize - crate::check::world::STD_MODULES]
-                .diagnostics
-                .push(Diagnostic::error(
-                    "const-cycle",
-                    info.span,
-                    format!("`{}` depends on itself through other constants", info.name),
-                ));
-        }
+        visit(&deps, &mut state, start, &mut order, &mut cycle_roots);
     }
-    order
+    for (index, cyclic) in cycle_roots.into_iter().enumerate() {
+        if !cyclic {
+            continue;
+        }
+        let info = &world.consts[index];
+        tables[info.module.0 as usize - crate::check::world::STD_MODULES]
+            .diagnostics
+            .push(Diagnostic::error(
+                "const-cycle",
+                info.span,
+                format!("`{}` depends on itself through other constants", info.name),
+            ));
+    }
+    ConstGraph {
+        deps,
+        order: order.into_iter().map(|i| ConstId(i as u32)).collect(),
+    }
 }
 
-fn visit(deps: &[Vec<ConstId>], state: &mut [u8], node: usize, order: &mut Vec<usize>) -> bool {
-    match state[node] {
-        1 => return true,
-        2 => return false,
-        _ => {}
+fn visit(
+    deps: &[Vec<ConstId>],
+    state: &mut [u8],
+    node: usize,
+    order: &mut Vec<usize>,
+    cycle_roots: &mut [bool],
+) {
+    if state[node] != 0 {
+        return;
     }
+
     state[node] = 1;
-    let mut found = false;
-    for d in &deps[node] {
-        found |= visit(deps, state, d.0 as usize, order);
+    let mut stack = vec![(node, 0usize)];
+    while let Some((current, next)) = stack.last_mut() {
+        if let Some(dep) = deps[*current].get(*next) {
+            *next += 1;
+            let dep = dep.0 as usize;
+            match state[dep] {
+                0 => {
+                    state[dep] = 1;
+                    stack.push((dep, 0));
+                }
+                1 => cycle_roots[dep] = true,
+                2 => {}
+                _ => unreachable!(),
+            }
+            continue;
+        }
+
+        let (finished, _) = stack.pop().expect("a constant graph frame");
+        state[finished] = 2;
+        order.push(finished);
     }
-    state[node] = 2;
-    order.push(node);
-    found
 }
 
 fn collect_const_deps(
@@ -450,48 +512,68 @@ fn collect_const_deps(
     expr: ast::ExprId,
     out: &mut Vec<ConstId>,
 ) {
-    let mut walk = |e: ast::ExprId| collect_const_deps(world, module_id, ast, e, out);
-    match &ast.expr(expr).kind {
-        ast::ExprKind::Name(name) => {
-            if let Some(world::ValueDef::Const(id)) = world.module(module_id).values.get(name) {
-                out.push(*id);
-            }
-        }
-        ast::ExprKind::Unary { operand, .. } => walk(*operand),
-        ast::ExprKind::Binary { lhs, rhs, .. } => {
-            walk(*lhs);
-            walk(*rhs);
-        }
-        ast::ExprKind::Tuple(elems) | ast::ExprKind::List(elems) => {
-            for &e in elems {
-                walk(e);
-            }
-        }
-        ast::ExprKind::MapLit(entries) => {
-            for (k, v) in entries {
-                walk(*k);
-                walk(*v);
-            }
-        }
-        ast::ExprKind::Call { callee, args } => {
-            walk(*callee);
-            for arg in args {
-                walk(arg.value);
-            }
-        }
-        ast::ExprKind::MethodCall { base, args, .. } => {
-            walk(*base);
-            for arg in args {
-                walk(arg.value);
-            }
-        }
-        ast::ExprKind::Str(parts) => {
-            for part in parts {
-                if let ast::StrPart::Hole { expr, .. } = part {
-                    walk(*expr);
+    let mut pending = vec![expr];
+    while let Some(expr) = pending.pop() {
+        match &ast.expr(expr).kind {
+            ast::ExprKind::Name(name) => {
+                if let Some(world::ValueDef::Const(id)) = world.module(module_id).values.get(name) {
+                    out.push(*id);
                 }
             }
+            ast::ExprKind::Unary { operand, .. } => pending.push(*operand),
+            ast::ExprKind::Binary { lhs, rhs, .. } => {
+                pending.push(*rhs);
+                pending.push(*lhs);
+            }
+            ast::ExprKind::Range { start, end, .. } => {
+                pending.push(*end);
+                pending.push(*start);
+            }
+            ast::ExprKind::Tuple(elems) | ast::ExprKind::List(elems) => {
+                pending.extend(elems.iter().rev().copied());
+            }
+            ast::ExprKind::MapLit(entries) => {
+                for (key, value) in entries.iter().rev() {
+                    pending.push(*value);
+                    pending.push(*key);
+                }
+            }
+            ast::ExprKind::Call { callee, args } => {
+                pending.extend(args.iter().rev().map(|arg| arg.value));
+                pending.push(*callee);
+            }
+            ast::ExprKind::MethodCall { base, args, .. } => {
+                pending.extend(args.iter().rev().map(|arg| arg.value));
+                pending.push(*base);
+            }
+            ast::ExprKind::Field {
+                base,
+                name,
+                optional: false,
+            } => {
+                let target = match &ast.expr(*base).kind {
+                    ast::ExprKind::Name(module) => world
+                        .module(module_id)
+                        .imports
+                        .get(module)
+                        .and_then(|id| world.module(*id).values.get(&name.text)),
+                    _ => None,
+                };
+                if let Some(world::ValueDef::Const(id)) = target {
+                    out.push(*id);
+                } else {
+                    pending.push(*base);
+                }
+            }
+            ast::ExprKind::Field { base, .. } => pending.push(*base),
+            ast::ExprKind::Str(parts) => {
+                for part in parts.iter().rev() {
+                    if let ast::StrPart::Hole { expr, .. } = part {
+                        pending.push(*expr);
+                    }
+                }
+            }
+            _ => {}
         }
-        _ => {}
     }
 }

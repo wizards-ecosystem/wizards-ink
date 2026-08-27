@@ -1,0 +1,5 @@
+import shapes as shapes
+
+fn main() {
+    shapes.f([])
+}

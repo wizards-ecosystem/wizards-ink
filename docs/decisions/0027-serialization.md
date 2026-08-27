@@ -1,6 +1,7 @@
-# ADR-0027: Serialization Is a Fifth Derived Trait
+# ADR-0027: Serialization Is a Derived Trait
 
-- Status: accepted
+- Status: accepted; ordinal wording amended by
+  [ADR-0071](0071-identity-payloads-require-data.md)
 - Date: 2026-08-24
 - Extends: [ADR-0024](0024-derived-traits.md)
 
@@ -18,7 +19,7 @@ solve it with.
 
 ## Decision
 
-**`Json` is the fifth derived trait, structural like the other four. A field may name
+**`Json` is a derived trait, structural like the operation traits. A field may name
 the key it maps to; nothing else is configurable.**
 
 ```wzi
@@ -68,12 +69,13 @@ let text = json.write(u)
 
 ## Consequences
 
-- The trait list in [spec/10](../spec/10-traits.md) grows from four to five, and
-  `<T: Json>` becomes a writable bound.
+- The trait list in [spec/10](../spec/10-traits.md) grows by one when `Json` ships, and
+  `<T: Json>` becomes a writable bound. `Data` shipped first and is semantically
+  independent.
 - `as "key"` is new field syntax in [spec/03](../spec/03-types.md); it is inert for
   every purpose except a format that asks for external names.
-- A `resource` has none of the five traits, which now reads as one rule rather than an
-  exception list: a resource is not data, and all five questions are about data.
+- A `resource` has none of the derived traits, which reads as one rule rather than an
+  exception list: a resource is not data.
 - The derived reader is where a malformed document is refused, so it is a trust boundary
   in the same sense as a foreign binding — but a checkable one, because the compiler
   wrote it.

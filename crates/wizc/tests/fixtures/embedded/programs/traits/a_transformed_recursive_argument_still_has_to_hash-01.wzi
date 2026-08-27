@@ -1,0 +1,8 @@
+enum Bad<T> {
+    More(Bad<Float>)
+    Leaf(T)
+}
+
+fn empty() -> Map<Bad<Int>, Int> {
+    Map<Bad<Int>, Int>()
+}

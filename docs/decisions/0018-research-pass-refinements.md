@@ -1,7 +1,15 @@
 # ADR-0018: Research-Pass Refinements (Batch)
 
-- Status: accepted (amends ADR-0003, 0004, 0005, 0008, 0009, 0010, 0012, 0014)
+- Status: accepted (amends ADR-0003, 0004, 0005, 0008, 0009, 0010, 0012, 0014);
+  `Float` clauses superseded by ADR-0058 and ADR-0069
 - Date: 2026-08-23
+- Amended by: [ADR-0032](0032-shared-acyclic.md) (Shared/cycle policy),
+  [ADR-0057](0057-strings-count-characters.md) (String slices only), and
+  [ADR-0069](0069-float-order-agrees-with-equality.md) (`Float` equality/order law)
+
+> The historical `Float` and canonical-NaN text below is superseded. `Float` is finite
+> under [ADR-0058](0058-float-is-total.md), and its equality and order follow
+> [ADR-0069](0069-float-order-agrees-with-equality.md).
 
 ## Problem
 A six-report adversarial research pass ([docs/research/](../research/README.md)) was run
@@ -53,7 +61,9 @@ green threads need nothing from Wasm; AOT-Wasm gated on stack-switching.
 **Value semantics (amends ADR-0003)** — **Inout paths**: `&xs[i]`, `&p.pos.x`, `&m[k]`
 are valid inout arguments; exclusivity extends to path disjointness; overlapping
 same-base indexed paths rejected (`xs.swap(i, j)` in stdlib). **Slices**: `xs[a..b]`,
-`s[a..b]` are COW values sharing the buffer. `for inout x in &xs` sugar (v0.2).
+`s[a..b]` are COW values sharing the buffer. ADR-0057 later removes the String bracket
+form in favor of unit-explicit named slicing; the List rule remains. `for inout x in &xs`
+sugar (v0.2).
 **Closures**: escaping closures capture by value and mutating a captured variable in
 one is a **compile error**; non-escaping closure parameters (not stored/returned —
 inferred) may capture `inout`; the reducer pattern is the documented architecture for

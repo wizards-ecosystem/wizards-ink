@@ -1,11 +1,210 @@
 use std::cell::RefCell;
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::fmt;
+use std::ops::{Deref, Range};
 use std::rc::Rc;
 
-use crate::ast::{Align, BinOp, ExprId, FmtKind, FormatSpec};
-use crate::check::types::{BuiltinId, EnumId, FnId, ModuleId, StructId};
+use crate::ast::{Align, BinOp, ClosureId, FmtKind, FormatSpec, ItemId};
+use crate::check::types::{BuiltinId, EnumId, ModuleId, StructId};
 use crate::check::world::World;
+
+pub use super::key::MapKey;
+use super::key::{KeyRef, KeyView};
+
+pub(crate) trait HeapPayload: Sized {
+    fn drain_into(self, work: &mut Vec<Value>);
+}
+
+struct HeapNode<T> {
+    value: Option<T>,
+    drain: fn(T),
+}
+
+impl<T> Drop for HeapNode<T> {
+    fn drop(&mut self) {
+        if let Some(value) = self.value.take() {
+            (self.drain)(value);
+        }
+    }
+}
+
+pub struct Heap<T>(Rc<HeapNode<T>>);
+
+impl<T> Clone for Heap<T> {
+    fn clone(&self) -> Self {
+        Self(Rc::clone(&self.0))
+    }
+}
+
+impl<T: fmt::Debug> fmt::Debug for Heap<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.deref().fmt(f)
+    }
+}
+
+impl<T> Deref for Heap<T> {
+    type Target = T;
+
+    fn deref(&self) -> &Self::Target {
+        self.0.value.as_ref().expect("live heap payload")
+    }
+}
+
+impl<T> Heap<T> {
+    pub(crate) fn new(value: T) -> Self
+    where
+        T: HeapPayload,
+    {
+        Self(Rc::new(HeapNode {
+            value: Some(value),
+            drain: drain_payload::<T>,
+        }))
+    }
+
+    pub(crate) fn make_mut(&mut self) -> &mut T
+    where
+        T: Clone,
+    {
+        if Rc::strong_count(&self.0) != 1 {
+            *self = Self(Rc::new(HeapNode {
+                value: Some(T::clone(&**self)),
+                drain: self.0.drain,
+            }));
+        }
+        Rc::get_mut(&mut self.0)
+            .expect("a heap with one owner is mutable")
+            .value
+            .as_mut()
+            .expect("a unique heap node has its payload")
+    }
+
+    fn strong_count(&self) -> usize {
+        Rc::strong_count(&self.0)
+    }
+
+    fn try_unwrap(self) -> Result<T, Self> {
+        match Rc::try_unwrap(self.0) {
+            Ok(mut node) => Ok(node.value.take().expect("live heap payload")),
+            Err(shared) => Err(Self(shared)),
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct WzList {
+    storage: Heap<Vec<Value>>,
+    start: usize,
+    len: usize,
+}
+
+impl WzList {
+    pub(crate) fn new(values: Vec<Value>) -> Self {
+        let len = values.len();
+        Self {
+            storage: Heap::new(values),
+            start: 0,
+            len,
+        }
+    }
+
+    pub(crate) fn slice(&self, start: usize, end: usize) -> Self {
+        debug_assert!(start <= end && end <= self.len);
+        Self {
+            storage: self.storage.clone(),
+            start: self.start + start,
+            len: end - start,
+        }
+    }
+
+    fn detach_visible_if_shared(&mut self) {
+        if self.storage.strong_count() == 1 {
+            return;
+        }
+        self.storage = Heap::new(self.as_slice().to_vec());
+        self.start = 0;
+    }
+
+    fn normalize(&mut self) {
+        if self.start == 0 && self.len == self.storage.len() {
+            return;
+        }
+        let replacement = Heap::new(Vec::new());
+        let storage = std::mem::replace(&mut self.storage, replacement);
+        self.storage = Heap::new(take_window(storage, self.start, self.len));
+        self.start = 0;
+    }
+
+    pub(crate) fn as_slice(&self) -> &[Value] {
+        &self.storage[self.start..self.start + self.len]
+    }
+
+    pub(crate) fn as_mut_slice(&mut self) -> &mut [Value] {
+        self.detach_visible_if_shared();
+        let start = self.start;
+        let end = start + self.len;
+        &mut self.storage.make_mut()[start..end]
+    }
+
+    pub(crate) fn push(&mut self, value: Value) {
+        self.normalize();
+        self.storage.make_mut().push(value);
+        self.len += 1;
+    }
+
+    pub(crate) fn pop(&mut self) -> Option<Value> {
+        self.normalize();
+        let value = self.storage.make_mut().pop();
+        if value.is_some() {
+            self.len -= 1;
+        }
+        value
+    }
+
+    pub(crate) fn sort_by(&mut self, compare: impl FnMut(&Value, &Value) -> Ordering) {
+        self.as_mut_slice().sort_by(compare);
+    }
+
+    pub(crate) fn swap(&mut self, a: usize, b: usize) {
+        self.as_mut_slice().swap(a, b);
+    }
+
+    pub(crate) fn replace_range(&mut self, range: Range<usize>, replacement: WzList) {
+        debug_assert!(range.start <= range.end && range.end <= self.len);
+        let replacement = replacement.into_vec();
+        self.normalize();
+        let values = self.storage.make_mut();
+        values.splice(range, replacement);
+        self.len = values.len();
+    }
+
+    fn into_vec(mut self) -> Vec<Value> {
+        self.normalize();
+        match self.storage.try_unwrap() {
+            Ok(values) => values,
+            Err(storage) => storage.as_slice().to_vec(),
+        }
+    }
+}
+
+impl Deref for WzList {
+    type Target = [Value];
+
+    fn deref(&self) -> &Self::Target {
+        self.as_slice()
+    }
+}
+
+fn take_window(storage: Heap<Vec<Value>>, start: usize, len: usize) -> Vec<Value> {
+    match storage.try_unwrap() {
+        Ok(mut values) => {
+            let mut tail = values.split_off(start);
+            tail.truncate(len);
+            tail
+        }
+        Err(storage) => storage[start..start + len].to_vec(),
+    }
+}
 
 #[derive(Clone, Debug)]
 pub enum Value {
@@ -13,32 +212,32 @@ pub enum Value {
     Float(f64),
     Bool(bool),
     Str(Rc<str>),
-    Tuple(Rc<Vec<Value>>),
-    List(Rc<Vec<Value>>),
-    Map(Rc<WzMap>),
-    Set(Rc<WzSet>),
-    Deque(Rc<VecDeque<Value>>),
+    Tuple(Heap<Vec<Value>>),
+    List(WzList),
+    Map(Heap<WzMap>),
+    Set(Heap<WzSet>),
+    Deque(Heap<VecDeque<Value>>),
     Struct {
         id: StructId,
-        fields: Rc<Vec<Value>>,
+        fields: Heap<Vec<Value>>,
     },
     Enum {
         id: EnumId,
         variant: u32,
-        payload: Rc<Vec<Value>>,
+        payload: Heap<Vec<Value>>,
     },
-    Fn(FnId),
+    Fn(FnValue),
     Builtin(BuiltinId),
     StructCtor(StructId),
     VariantCtor(EnumId, u32),
-    Closure(Rc<ClosureValue>),
+    Closure(Heap<ClosureValue>),
     /// A handle to a green thread. The result outlives the thread, so the
     /// handle owns it: the scheduler's own slot is recycled the moment the
     /// thread retires.
-    Task(Rc<RefCell<TaskResult>>),
+    Task(Heap<RefCell<TaskResult>>),
     /// A channel is the one reference-semantic value in the language: it is
     /// how two green threads share anything at all.
-    Chan(Rc<RefCell<ChanState>>),
+    Chan(Heap<RefCell<ChanState>>),
 }
 
 pub(crate) fn checked_float(value: f64) -> Result<f64, ()> {
@@ -74,12 +273,83 @@ pub(crate) fn float_binary(op: BinOp, a: f64, b: f64) -> Result<f64, &'static st
 
 impl Value {
     pub fn unit() -> Value {
-        Value::Tuple(Rc::new(Vec::new()))
+        Value::Tuple(Heap::new(Vec::new()))
     }
 
     pub fn str(s: impl AsRef<str>) -> Value {
         Value::Str(Rc::from(s.as_ref()))
     }
+}
+
+pub(crate) fn range_slice_bounds(
+    range: &Value,
+    range_id: StructId,
+    len: usize,
+) -> Result<(usize, usize), String> {
+    let Value::Struct { id, fields } = range else {
+        unreachable!("slice index type survived checking")
+    };
+    let [Value::Int(start), Value::Int(end), Value::Bool(inclusive)] = fields.as_slice() else {
+        unreachable!("Range fields survived checking")
+    };
+    debug_assert_eq!(*id, range_id);
+    let invalid = || {
+        let operator = if *inclusive { "..=" } else { ".." };
+        format!("slice {start}{operator}{end} is out of bounds (length {len})")
+    };
+    if start > end {
+        return Err(invalid());
+    }
+    let exclusive_end = if *inclusive {
+        end.checked_add(1).ok_or_else(invalid)?
+    } else {
+        *end
+    };
+    let bounds = usize::try_from(*start)
+        .ok()
+        .zip(usize::try_from(exclusive_end).ok())
+        .filter(|(start, end)| start <= end && *end <= len);
+    bounds.ok_or_else(invalid)
+}
+
+pub(crate) fn slice_list(
+    value: &Value,
+    range: &Value,
+    range_id: StructId,
+) -> Result<Value, String> {
+    let Value::List(items) = value else {
+        unreachable!("list slice base type survived checking")
+    };
+    let (start, end) = range_slice_bounds(range, range_id, items.len())?;
+    Ok(Value::List(items.slice(start, end)))
+}
+
+pub(crate) fn slice_string(text: &str, range: &Value, range_id: StructId) -> Result<Value, String> {
+    let count = text.chars().count();
+    let (start, end) = range_slice_bounds(range, range_id, count)?;
+    let mut offsets = text
+        .char_indices()
+        .map(|(offset, _)| offset)
+        .chain(std::iter::once(text.len()));
+    let byte_start = offsets.nth(start).expect("range was checked");
+    let byte_end = if end == start {
+        byte_start
+    } else {
+        offsets.nth(end - start - 1).expect("range was checked")
+    };
+    Ok(Value::str(&text[byte_start..byte_end]))
+}
+
+pub(crate) fn byte_slice_string(
+    text: &str,
+    range: &Value,
+    range_id: StructId,
+) -> Result<Value, String> {
+    let (start, end) = range_slice_bounds(range, range_id, text.len())?;
+    if !text.is_char_boundary(start) || !text.is_char_boundary(end) {
+        return Err("string byte slice does not fall on character boundaries".to_string());
+    }
+    Ok(Value::str(&text[start..end]))
 }
 
 /// What a `Task<T>` handle holds. `Running` names the scheduler's slot; once
@@ -104,14 +374,20 @@ pub struct ChanState {
 #[derive(Debug)]
 pub struct ClosureValue {
     pub module: ModuleId,
-    pub expr: ExprId,
+    pub site: ClosureId,
     pub captures: Vec<Capture>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct FnValue {
+    pub module: ModuleId,
+    pub site: ItemId,
 }
 
 #[derive(Clone, Debug)]
 pub enum Capture {
     /// Shared with the enclosing frame — non-escaping closures.
-    Cell(Rc<RefCell<Value>>),
+    Cell(Heap<RefCell<Value>>),
     /// An immutable copy taken at creation — escaping closures.
     Snapshot(Value),
 }
@@ -125,183 +401,7 @@ impl Capture {
     }
 }
 
-/// A map key: any value of a `Hash` type, which is every type built without a
-/// `Float` or a function ([check::traits]). The shape mirrors `Value`, so the
-/// key's equality is the same structural equality `==` uses.
-#[derive(Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
-pub enum MapKey {
-    Int(i64),
-    Str(String),
-    Bool(bool),
-    Tuple(Vec<MapKey>),
-    List(Vec<MapKey>),
-    Deque(Vec<MapKey>),
-    Struct(u32, Vec<MapKey>),
-    Enum(u32, u32, Vec<MapKey>),
-    Map(MapAsKey),
-    Set(SetAsKey),
-}
-
-/// A map used as a key.
-///
-/// Two maps are the same key when they hold the same entries, whatever order
-/// they were built in — so equality, hashing and ordering all go through the
-/// sorted form. The order they were built in is kept beside it, because reading
-/// the key back gives a map and spec/03 guarantees a map remembers the order
-/// its entries were inserted in. Rebuilding from the sorted form made the sort
-/// observable: `[["b": 1, "a": 2]: 7]` came back as `[["a": 2, "b": 1]: 7]`.
-#[derive(Clone, Debug)]
-pub struct MapAsKey {
-    sorted: Vec<(MapKey, MapKey)>,
-    inserted: Vec<(MapKey, MapKey)>,
-}
-
-impl PartialEq for MapAsKey {
-    fn eq(&self, other: &MapAsKey) -> bool {
-        self.sorted == other.sorted
-    }
-}
-
-impl Eq for MapAsKey {}
-
-impl std::hash::Hash for MapAsKey {
-    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        self.sorted.hash(state);
-    }
-}
-
-impl PartialOrd for MapAsKey {
-    fn partial_cmp(&self, other: &MapAsKey) -> Option<Ordering> {
-        Some(self.cmp(other))
-    }
-}
-
-impl Ord for MapAsKey {
-    fn cmp(&self, other: &MapAsKey) -> Ordering {
-        self.sorted.cmp(&other.sorted)
-    }
-}
-
-#[derive(Clone, Debug)]
-pub struct SetAsKey {
-    sorted: Vec<MapKey>,
-    inserted: Vec<MapKey>,
-}
-
-impl PartialEq for SetAsKey {
-    fn eq(&self, other: &SetAsKey) -> bool {
-        self.sorted == other.sorted
-    }
-}
-
-impl Eq for SetAsKey {}
-
-impl std::hash::Hash for SetAsKey {
-    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        self.sorted.hash(state);
-    }
-}
-
-impl PartialOrd for SetAsKey {
-    fn partial_cmp(&self, other: &SetAsKey) -> Option<Ordering> {
-        Some(self.cmp(other))
-    }
-}
-
-impl Ord for SetAsKey {
-    fn cmp(&self, other: &SetAsKey) -> Ordering {
-        self.sorted.cmp(&other.sorted)
-    }
-}
-
-impl MapKey {
-    pub fn of(value: &Value) -> Option<MapKey> {
-        Some(match value {
-            Value::Int(n) => MapKey::Int(*n),
-            Value::Str(s) => MapKey::Str(s.to_string()),
-            Value::Bool(b) => MapKey::Bool(*b),
-            Value::Tuple(elems) => MapKey::Tuple(Self::all(elems)?),
-            Value::List(elems) => MapKey::List(Self::all(elems)?),
-            Value::Deque(elems) => {
-                MapKey::Deque(elems.iter().map(MapKey::of).collect::<Option<_>>()?)
-            }
-            Value::Struct { id, fields } => MapKey::Struct(id.0, Self::all(fields)?),
-            Value::Enum {
-                id,
-                variant,
-                payload,
-            } => MapKey::Enum(id.0, *variant, Self::all(payload)?),
-            Value::Map(map) => {
-                let inserted: Vec<(MapKey, MapKey)> = map
-                    .iter()
-                    .map(|(k, v)| MapKey::of(&v.clone()).map(|v| (k.clone(), v)))
-                    .collect::<Option<_>>()?;
-                let mut sorted = inserted.clone();
-                sorted.sort();
-                MapKey::Map(MapAsKey { sorted, inserted })
-            }
-            Value::Set(set) => {
-                let inserted: Vec<MapKey> = set.iter().cloned().collect();
-                let mut sorted = inserted.clone();
-                sorted.sort();
-                MapKey::Set(SetAsKey { sorted, inserted })
-            }
-            Value::Float(_)
-            | Value::Fn(_)
-            | Value::Builtin(_)
-            | Value::StructCtor(_)
-            | Value::VariantCtor(..)
-            | Value::Closure(_)
-            | Value::Task(_)
-            | Value::Chan(_) => return None,
-        })
-    }
-
-    fn all(values: &[Value]) -> Option<Vec<MapKey>> {
-        values.iter().map(MapKey::of).collect()
-    }
-
-    pub fn to_value(&self) -> Value {
-        match self {
-            MapKey::Int(n) => Value::Int(*n),
-            MapKey::Str(s) => Value::str(s),
-            MapKey::Bool(b) => Value::Bool(*b),
-            MapKey::Tuple(elems) => Value::Tuple(Rc::new(Self::values(elems))),
-            MapKey::List(elems) => Value::List(Rc::new(Self::values(elems))),
-            MapKey::Deque(elems) => Value::Deque(Rc::new(Self::values(elems).into())),
-            MapKey::Struct(id, fields) => Value::Struct {
-                id: StructId(*id),
-                fields: Rc::new(Self::values(fields)),
-            },
-            MapKey::Enum(id, variant, payload) => Value::Enum {
-                id: EnumId(*id),
-                variant: *variant,
-                payload: Rc::new(Self::values(payload)),
-            },
-            MapKey::Map(entries) => {
-                let mut map = WzMap::default();
-                for (k, v) in &entries.inserted {
-                    map.insert(k.clone(), v.to_value());
-                }
-                Value::Map(Rc::new(map))
-            }
-            MapKey::Set(elements) => {
-                let mut set = WzSet::default();
-                for element in &elements.inserted {
-                    set.insert(element.clone());
-                }
-                Value::Set(Rc::new(set))
-            }
-        }
-    }
-
-    fn values(keys: &[MapKey]) -> Vec<Value> {
-        keys.iter().map(MapKey::to_value).collect()
-    }
-}
-
-/// The total order `Ord` supplies: numeric for `Int`, IEEE totalOrder for
-/// finite `Float`, byte order
+/// The total order `Ord` supplies: numeric for `Int` and finite `Float`, byte order
 /// for `String`, lexicographic for products, and declaration order for enum
 /// variants. Maps have no order — the checker rejects them.
 pub fn compare_values(a: &Value, b: &Value) -> Ordering {
@@ -329,13 +429,18 @@ pub fn compare_values(a: &Value, b: &Value) -> Ordering {
             Step::Lengths(x, y) => x.cmp(&y),
             Step::Pair(a, b) => match (a, b) {
                 (Value::Int(x), Value::Int(y)) => x.cmp(y),
-                (Value::Float(x), Value::Float(y)) => total_order(*x).cmp(&total_order(*y)),
+                (Value::Float(x), Value::Float(y)) => x
+                    .partial_cmp(y)
+                    .expect("non-finite Float reached derived order"),
                 (Value::Bool(x), Value::Bool(y)) => x.cmp(y),
                 (Value::Str(x), Value::Str(y)) => x.as_ref().cmp(y.as_ref()),
                 (Value::Tuple(x), Value::Tuple(y))
-                | (Value::List(x), Value::List(y))
                 | (Value::Struct { fields: x, .. }, Value::Struct { fields: y, .. }) => {
                     push_sequence(&mut work, x, y);
+                    Ordering::Equal
+                }
+                (Value::List(x), Value::List(y)) => {
+                    push_sequence(&mut work, x.as_slice(), y.as_slice());
                     Ordering::Equal
                 }
                 (Value::Deque(x), Value::Deque(y)) => {
@@ -371,13 +476,6 @@ pub fn compare_values(a: &Value, b: &Value) -> Ordering {
         }
     }
     Ordering::Equal
-}
-
-/// IEEE 754 totalOrder as a monotonic integer key: negatives reverse, and
-/// `-0.0` sorts below `+0.0`.
-fn total_order(f: f64) -> i64 {
-    let bits = f.to_bits() as i64;
-    bits ^ (((bits >> 63) as u64 >> 1) as i64)
 }
 
 /// Insertion-ordered map: updating a key keeps its position; removing and
@@ -433,7 +531,7 @@ impl WzMap {
         self.index.contains_key(key)
     }
 
-    pub fn iter(&self) -> impl Iterator<Item = &(MapKey, Value)> {
+    pub fn iter(&self) -> impl DoubleEndedIterator<Item = &(MapKey, Value)> {
         self.entries.iter()
     }
 }
@@ -485,7 +583,103 @@ impl WzSet {
     }
 }
 
-/// Structural equality; Float follows IEEE (`-0.0 == 0.0`).
+fn drain_payload<T: HeapPayload>(payload: T) {
+    let mut work = Vec::new();
+    payload.drain_into(&mut work);
+    drain_values(work);
+}
+
+fn drain_heap<T: HeapPayload>(heap: Heap<T>, work: &mut Vec<Value>) {
+    if let Ok(payload) = heap.try_unwrap() {
+        payload.drain_into(work);
+    }
+}
+
+fn drain_values(mut work: Vec<Value>) {
+    while let Some(value) = work.pop() {
+        match value {
+            Value::Int(_)
+            | Value::Float(_)
+            | Value::Bool(_)
+            | Value::Str(_)
+            | Value::Fn(_)
+            | Value::Builtin(_)
+            | Value::StructCtor(_)
+            | Value::VariantCtor(_, _) => {}
+            Value::Tuple(values) => drain_heap(values, &mut work),
+            Value::List(list) => drain_heap(list.storage, &mut work),
+            Value::Map(map) => drain_heap(map, &mut work),
+            Value::Set(set) => drain_heap(set, &mut work),
+            Value::Deque(values) => drain_heap(values, &mut work),
+            Value::Struct { fields, .. } => drain_heap(fields, &mut work),
+            Value::Enum { payload, .. } => drain_heap(payload, &mut work),
+            Value::Closure(closure) => drain_heap(closure, &mut work),
+            Value::Task(task) => drain_heap(task, &mut work),
+            Value::Chan(channel) => drain_heap(channel, &mut work),
+        }
+    }
+}
+
+impl HeapPayload for Value {
+    fn drain_into(self, work: &mut Vec<Value>) {
+        work.push(self);
+    }
+}
+
+impl HeapPayload for Vec<Value> {
+    fn drain_into(mut self, work: &mut Vec<Value>) {
+        work.append(&mut self);
+    }
+}
+
+impl HeapPayload for VecDeque<Value> {
+    fn drain_into(self, work: &mut Vec<Value>) {
+        work.extend(self);
+    }
+}
+
+impl HeapPayload for WzMap {
+    fn drain_into(self, work: &mut Vec<Value>) {
+        work.extend(self.entries.into_iter().map(|(_, value)| value));
+    }
+}
+
+impl HeapPayload for WzSet {
+    fn drain_into(self, _work: &mut Vec<Value>) {}
+}
+
+impl HeapPayload for ClosureValue {
+    fn drain_into(self, work: &mut Vec<Value>) {
+        for capture in self.captures {
+            match capture {
+                Capture::Cell(cell) => drain_heap(cell, work),
+                Capture::Snapshot(value) => work.push(value),
+            }
+        }
+    }
+}
+
+impl HeapPayload for TaskResult {
+    fn drain_into(self, work: &mut Vec<Value>) {
+        if let TaskResult::Done(value) = self {
+            work.push(value);
+        }
+    }
+}
+
+impl HeapPayload for ChanState {
+    fn drain_into(self, work: &mut Vec<Value>) {
+        work.extend(self.queue);
+    }
+}
+
+impl<T: HeapPayload> HeapPayload for RefCell<T> {
+    fn drain_into(self, work: &mut Vec<Value>) {
+        self.into_inner().drain_into(work);
+    }
+}
+
+/// Structural equality; finite Float uses numeric equality (`-0.0 == 0.0`).
 ///
 /// Iterative, like [compare_values] and [render_debug]. A value nests as deep
 /// as the program that built it, and nothing bounds that: a hundred thousand
@@ -500,7 +694,13 @@ pub fn values_equal(a: &Value, b: &Value) -> bool {
             (Value::Float(x), Value::Float(y)) => x == y,
             (Value::Bool(x), Value::Bool(y)) => x == y,
             (Value::Str(x), Value::Str(y)) => x == y,
-            (Value::Tuple(x), Value::Tuple(y)) | (Value::List(x), Value::List(y)) => {
+            (Value::Tuple(x), Value::Tuple(y)) => {
+                x.len() == y.len() && {
+                    work.extend(x.iter().zip(y.iter()));
+                    true
+                }
+            }
+            (Value::List(x), Value::List(y)) => {
                 x.len() == y.len() && {
                     work.extend(x.iter().zip(y.iter()));
                     true
@@ -576,6 +776,7 @@ pub fn render_debug(value: &Value, world: &World) -> String {
     // `format!` did — the pieces are just named now instead of nested.
     enum Piece<'v> {
         Value(&'v Value),
+        Key(KeyRef<'v>),
         Owned(String),
         Text(&'static str),
     }
@@ -603,6 +804,81 @@ pub fn render_debug(value: &Value, world: &World) -> String {
             }
             Piece::Owned(text) => {
                 out.push_str(&text);
+                continue;
+            }
+            Piece::Key(key) => {
+                match key.view() {
+                    KeyView::Int(value) => out.push_str(&value.to_string()),
+                    KeyView::Str(value) => out.push_str(&format!("{value:?}")),
+                    KeyView::Bool(value) => out.push_str(&value.to_string()),
+                    KeyView::Tuple(items) => {
+                        work.push(Piece::Text(")"));
+                        push_commas(&mut work, items.len(), |work, index| {
+                            work.push(Piece::Key(key.child(items[index])))
+                        });
+                        work.push(Piece::Text("("));
+                    }
+                    KeyView::List(items) => {
+                        work.push(Piece::Text("]"));
+                        push_commas(&mut work, items.len(), |work, index| {
+                            work.push(Piece::Key(key.child(items[index])))
+                        });
+                        work.push(Piece::Text("["));
+                    }
+                    KeyView::Deque(items) => {
+                        work.push(Piece::Text("])"));
+                        push_commas(&mut work, items.len(), |work, index| {
+                            work.push(Piece::Key(key.child(items[index])))
+                        });
+                        work.push(Piece::Text("Deque(["));
+                    }
+                    KeyView::Struct(id, fields) => {
+                        let info = world.struct_info(StructId(id));
+                        work.push(Piece::Text(")"));
+                        push_commas(
+                            &mut work,
+                            fields.len().min(info.fields.len()),
+                            |work, index| {
+                                work.push(Piece::Key(key.child(fields[index])));
+                                work.push(Piece::Owned(format!("{}: ", info.fields[index].0)));
+                            },
+                        );
+                        work.push(Piece::Owned(format!("{}(", info.name)));
+                    }
+                    KeyView::Enum(id, variant, payload) => {
+                        let name = &world.enum_info(EnumId(id)).variants[variant as usize].0;
+                        if payload.is_empty() {
+                            out.push_str(name);
+                        } else {
+                            work.push(Piece::Text(")"));
+                            push_commas(&mut work, payload.len(), |work, index| {
+                                work.push(Piece::Key(key.child(payload[index])))
+                            });
+                            work.push(Piece::Owned(format!("{name}(")));
+                        }
+                    }
+                    KeyView::Map(entries) => {
+                        if entries.is_empty() {
+                            out.push_str("[:]");
+                        } else {
+                            work.push(Piece::Text("]"));
+                            push_commas(&mut work, entries.len(), |work, index| {
+                                let (entry_key, value) = entries[index];
+                                work.push(Piece::Key(key.child(value)));
+                                work.push(Piece::Text(": "));
+                                work.push(Piece::Key(key.child(entry_key)));
+                            });
+                            work.push(Piece::Text("["));
+                        }
+                    }
+                    KeyView::Set(items) => {
+                        work.push(Piece::Text("])"));
+                        push_commas(&mut work, items.len(), |work, index| {
+                            work.push(Piece::Key(key.child(items[index])))
+                        });
+                        work.push(Piece::Text("Set(["));
+                    }
+                }
                 continue;
             }
             Piece::Value(value) => value,
@@ -637,11 +913,7 @@ pub fn render_debug(value: &Value, world: &World) -> String {
                     let (key, entry) = entries[index];
                     work.push(Piece::Value(entry));
                     work.push(Piece::Text(": "));
-                    // A key becomes a `Value` only when it is asked for, and
-                    // then it owns itself — so it is rendered here rather than
-                    // pushed as a borrow of something about to be dropped. A
-                    // key is a scalar or a shallow product, never a deep one.
-                    work.push(Piece::Owned(render_debug(&key.to_value(), world)));
+                    work.push(Piece::Key(key.root_ref()));
                 });
                 work.push(Piece::Text("["));
             }
@@ -649,10 +921,7 @@ pub fn render_debug(value: &Value, world: &World) -> String {
                 work.push(Piece::Text("])"));
                 let elements: Vec<&MapKey> = set.iter().collect();
                 push_commas(&mut work, elements.len(), |work, index| {
-                    work.push(Piece::Owned(render_debug(
-                        &elements[index].to_value(),
-                        world,
-                    )))
+                    work.push(Piece::Key(elements[index].root_ref()))
                 });
                 work.push(Piece::Text("Set(["));
             }
@@ -688,7 +957,10 @@ pub fn render_debug(value: &Value, world: &World) -> String {
                     work.push(Piece::Owned(format!("{name}(")));
                 }
             }
-            Value::Fn(id) => out.push_str(&format!("fn {}", world.fn_info(*id).name)),
+            Value::Fn(value) => out.push_str(&format!(
+                "fn {}",
+                world.fn_info(world.fn_id(value.module, value.site)).name
+            )),
             Value::Builtin(id) => out.push_str(&format!("fn {}", world.builtin(*id).name)),
             Value::StructCtor(id) => out.push_str(&world.struct_info(*id).name),
             Value::VariantCtor(id, idx) => {
@@ -717,9 +989,75 @@ fn render_float(f: f64) -> String {
     format!("{f:?}")
 }
 
+fn render_percent(magnitude: f64, precision: Option<u32>) -> String {
+    debug_assert!(magnitude.is_finite() && !magnitude.is_sign_negative());
+    match precision {
+        Some(precision) => render_percent_fixed(magnitude, precision),
+        None => render_percent_shortest(magnitude),
+    }
+}
+
+fn render_percent_fixed(magnitude: f64, precision: u32) -> String {
+    let precision = precision as usize;
+    // Rounding x at p + 2 places is rounding 100x at p places.
+    let source = format!("{magnitude:.*}", precision + 2);
+    let (integer, fraction) = source
+        .split_once('.')
+        .expect("percent source has two fractional digits");
+    let mut shifted = format!("{integer}{}", &fraction[..2]);
+    let first_digit = shifted
+        .bytes()
+        .position(|digit| digit != b'0')
+        .unwrap_or(shifted.len() - 1);
+    shifted.drain(..first_digit);
+    if precision > 0 {
+        shifted.push('.');
+        shifted.push_str(&fraction[2..]);
+    }
+    shifted
+}
+
+fn render_percent_shortest(magnitude: f64) -> String {
+    if magnitude == 0.0 {
+        return "0.0".to_string();
+    }
+    let scientific = format!("{magnitude:e}");
+    let (mantissa, exponent) = scientific
+        .split_once('e')
+        .expect("finite scientific Float has an exponent");
+    let exponent = exponent
+        .parse::<i32>()
+        .expect("Float exponent is an integer")
+        + 2;
+    let digits = mantissa.replace('.', "");
+
+    // The same fixed/scientific boundary `render_float` uses, after scaling.
+    if !(-4..16).contains(&exponent) {
+        let mut out = String::new();
+        out.push(digits.as_bytes()[0] as char);
+        if digits.len() > 1 {
+            out.push('.');
+            out.push_str(&digits[1..]);
+        }
+        out.push('e');
+        out.push_str(&exponent.to_string());
+        return out;
+    }
+
+    let point = exponent + 1;
+    if point <= 0 {
+        return format!("0.{}{digits}", "0".repeat((-point) as usize));
+    }
+    let point = point as usize;
+    if point >= digits.len() {
+        return format!("{}{}.0", digits, "0".repeat(point - digits.len()));
+    }
+    format!("{}.{}", &digits[..point], &digits[point..])
+}
+
 /// Applies a `{expr:spec}` format spec — `[align][sign][0][width][,][.prec][type]`.
 pub fn format_value(value: &Value, spec: &FormatSpec, world: &World) -> String {
-    let (mut core, negative, numeric) = match value {
+    let (mut core, suffix, negative, numeric) = match value {
         Value::Int(n) => {
             let magnitude = n.unsigned_abs();
             let digits = match spec.kind {
@@ -728,34 +1066,31 @@ pub fn format_value(value: &Value, spec: &FormatSpec, world: &World) -> String {
                 Some(FmtKind::Binary) => format!("{magnitude:b}"),
                 _ => magnitude.to_string(),
             };
-            (digits, *n < 0, true)
+            (digits, "", *n < 0, true)
         }
         Value::Float(f) => {
-            let (shown, suffix) = match spec.kind {
-                Some(FmtKind::Percent) => (f * 100.0, "%"),
-                _ => (*f, ""),
-            };
-            let magnitude = shown.abs();
-            let body = match (spec.kind, spec.precision) {
+            let magnitude = f.abs();
+            let (body, suffix) = match (spec.kind, spec.precision) {
+                (Some(FmtKind::Percent), precision) => (render_percent(magnitude, precision), "%"),
                 (Some(FmtKind::Scientific), Some(p)) => {
-                    format!("{magnitude:.*e}", p as usize)
+                    (format!("{magnitude:.*e}", p as usize), "")
                 }
-                (Some(FmtKind::Scientific), None) => format!("{magnitude:e}"),
-                (_, Some(p)) => format!("{magnitude:.*}", p as usize),
-                (_, None) if magnitude.is_finite() => render_float(magnitude),
-                (_, None) => magnitude.to_string(),
+                (Some(FmtKind::Scientific), None) => (format!("{magnitude:e}"), ""),
+                (_, Some(p)) => (format!("{magnitude:.*}", p as usize), ""),
+                (_, None) => (render_float(magnitude), ""),
             };
             // `-0.0 < 0.0` is false, so the sign was dropped under a precision
             // spec and kept without one: `{nz:.1}` printed `0.0` where `{nz}`
             // printed `-0`. The sign bit is what says which it is.
-            (format!("{body}{suffix}"), shown.is_sign_negative(), true)
+            (body, suffix, f.is_sign_negative(), true)
         }
-        other => (render_display(other, world), false, false),
+        other => (render_display(other, world), "", false, false),
     };
 
     if spec.comma && numeric {
         core = group_thousands(&core);
     }
+    core.push_str(suffix);
     let sign = if negative {
         "-"
     } else if spec.plus && numeric {
@@ -792,6 +1127,9 @@ pub fn format_value(value: &Value, spec: &FormatSpec, world: &World) -> String {
 
 /// Inserts `,` every three digits of the integer part.
 fn group_thousands(core: &str) -> String {
+    if core.contains(['e', 'E']) {
+        return core.to_string();
+    }
     let (int_part, rest) = match core.find('.') {
         Some(i) => core.split_at(i),
         None => (core, ""),
@@ -811,6 +1149,10 @@ fn group_thousands(core: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn key(value: Value) -> MapKey {
+        MapKey::of(&value).expect("a hashable key")
+    }
 
     fn spec() -> FormatSpec {
         FormatSpec::default()
@@ -928,37 +1270,362 @@ mod tests {
     }
 
     #[test]
+    fn percent_formatting_stays_in_the_finite_domain() {
+        let world = World::new();
+        let percent = |value, precision| {
+            format_value(
+                &Value::Float(value),
+                &FormatSpec {
+                    precision,
+                    kind: Some(FmtKind::Percent),
+                    ..spec()
+                },
+                &world,
+            )
+        };
+
+        assert_eq!(percent(f64::MAX, None), "1.7976931348623157e310%");
+        assert_eq!(percent(f64::from_bits(1), None), "5e-322%");
+        assert_eq!(percent(-0.0, None), "-0.0%");
+        assert_eq!(percent(-0.0, Some(2)), "-0.00%");
+        assert_eq!(percent(1e-6, None), "0.0001%");
+        assert_eq!(percent(1e-7, None), "1e-5%");
+        assert_eq!(percent(1e13, None), "1000000000000000.0%");
+        assert_eq!(percent(1e14, None), "1e16%");
+        assert_eq!(percent(1.23456, Some(1)), "123.5%");
+        assert_eq!(percent(0.125, Some(0)), "12%");
+        let max_fixed = percent(f64::MAX, Some(0));
+        assert_eq!(max_fixed.len(), 312);
+        assert!(max_fixed.ends_with("00%"));
+
+        assert_eq!(
+            format_value(
+                &Value::Float(f64::MAX),
+                &FormatSpec {
+                    comma: true,
+                    kind: Some(FmtKind::Percent),
+                    ..spec()
+                },
+                &world,
+            ),
+            "1.7976931348623157e310%"
+        );
+        assert_eq!(
+            format_value(
+                &Value::Float(12345.0),
+                &FormatSpec {
+                    comma: true,
+                    precision: Some(0),
+                    kind: Some(FmtKind::Percent),
+                    ..spec()
+                },
+                &world,
+            ),
+            "1,234,500%"
+        );
+    }
+
+    #[test]
     fn map_insertion_order() {
         let mut m = WzMap::default();
-        m.insert(MapKey::Str("a".into()), Value::Int(1));
-        m.insert(MapKey::Str("b".into()), Value::Int(2));
-        m.insert(MapKey::Str("a".into()), Value::Int(9));
+        let a = key(Value::str("a"));
+        let b = key(Value::str("b"));
+        m.insert(a.clone(), Value::Int(1));
+        m.insert(b.clone(), Value::Int(2));
+        m.insert(a.clone(), Value::Int(9));
         let keys: Vec<_> = m.iter().map(|(k, _)| k.clone()).collect();
-        assert_eq!(keys, vec![MapKey::Str("a".into()), MapKey::Str("b".into())]);
-        m.remove(&MapKey::Str("a".into()));
-        m.insert(MapKey::Str("a".into()), Value::Int(3));
+        assert_eq!(keys, vec![a.clone(), b.clone()]);
+        m.remove(&a);
+        m.insert(a.clone(), Value::Int(3));
         let keys: Vec<_> = m.iter().map(|(k, _)| k.clone()).collect();
-        assert_eq!(keys, vec![MapKey::Str("b".into()), MapKey::Str("a".into())]);
+        assert_eq!(keys, vec![b, a]);
     }
 
     #[test]
     fn set_insertion_order_and_equality_are_distinct() {
         let mut left = WzSet::default();
-        left.insert(MapKey::Int(2));
-        left.insert(MapKey::Int(1));
-        left.insert(MapKey::Int(2));
+        let one = key(Value::Int(1));
+        let two = key(Value::Int(2));
+        left.insert(two.clone());
+        left.insert(one.clone());
+        left.insert(two.clone());
         assert_eq!(
             left.iter().cloned().collect::<Vec<_>>(),
-            vec![MapKey::Int(2), MapKey::Int(1)]
+            vec![two.clone(), one.clone()]
         );
 
         let mut right = WzSet::default();
-        right.insert(MapKey::Int(1));
-        right.insert(MapKey::Int(2));
+        right.insert(one);
+        right.insert(two);
         assert!(values_equal(
-            &Value::Set(Rc::new(left)),
-            &Value::Set(Rc::new(right))
+            &Value::Set(Heap::new(left)),
+            &Value::Set(Heap::new(right))
         ));
+    }
+
+    #[test]
+    fn list_windows_share_then_detach_only_the_visible_value() {
+        let mut source = WzList::new((0..5).map(Value::Int).collect());
+        let mut slice = source.slice(1, 4);
+        let nested = slice.slice(1, 2);
+
+        assert!(Rc::ptr_eq(&source.storage.0, &slice.storage.0));
+        assert!(Rc::ptr_eq(&slice.storage.0, &nested.storage.0));
+        assert_eq!(slice.start, 1);
+        assert_eq!(nested.start, 2);
+
+        source.as_mut_slice()[2] = Value::Int(20);
+        assert!(!Rc::ptr_eq(&source.storage.0, &slice.storage.0));
+        assert!(values_equal(
+            &Value::List(slice.clone()),
+            &Value::List(WzList::new(vec![
+                Value::Int(1),
+                Value::Int(2),
+                Value::Int(3),
+            ])),
+        ));
+
+        slice.as_mut_slice()[0] = Value::Int(10);
+        assert!(!Rc::ptr_eq(&slice.storage.0, &nested.storage.0));
+        assert_eq!(slice.storage.len(), slice.len());
+        assert!(matches!(nested[0], Value::Int(2)));
+
+        drop(source);
+        assert!(matches!(slice[0], Value::Int(10)));
+        slice.push(Value::Int(4));
+        assert!(matches!(slice.pop(), Some(Value::Int(4))));
+    }
+
+    #[test]
+    fn list_window_laws_ignore_hidden_storage_and_handle_aliasing() {
+        let source = WzList::new(vec![
+            Value::Int(99),
+            Value::Int(1),
+            Value::Int(2),
+            Value::Int(88),
+        ]);
+        let window = source.slice(1, 3);
+        let plain = WzList::new(vec![Value::Int(1), Value::Int(2)]);
+        let window_value = Value::List(window.clone());
+        let plain_value = Value::List(plain);
+
+        assert!(values_equal(&window_value, &plain_value));
+        assert_eq!(compare_values(&window_value, &plain_value), Ordering::Equal);
+        assert_eq!(render_debug(&window_value, &World::new()), "[1, 2]");
+        let window_key = key(window_value);
+        assert_eq!(window_key, key(plain_value.clone()));
+        assert!(values_equal(&window_key.to_value(), &plain_value));
+
+        let mut target = WzList::new((0..5).map(Value::Int).collect());
+        let replacement = target.slice(1, 4);
+        target.replace_range(0..2, replacement);
+        assert!(values_equal(
+            &Value::List(target),
+            &Value::List(WzList::new(vec![
+                Value::Int(1),
+                Value::Int(2),
+                Value::Int(3),
+                Value::Int(2),
+                Value::Int(3),
+                Value::Int(4),
+            ])),
+        ));
+    }
+
+    #[test]
+    fn list_windows_follow_the_vec_model_after_their_source_is_gone() {
+        fn values(list: &WzList) -> Vec<i64> {
+            list.iter()
+                .map(|value| match value {
+                    Value::Int(value) => *value,
+                    _ => unreachable!("the model contains only Ints"),
+                })
+                .collect()
+        }
+
+        for source_len in 0..=6 {
+            for start in 0..=source_len {
+                for end in start..=source_len {
+                    let source = WzList::new((0..source_len as i64).map(Value::Int).collect());
+                    let mut actual = source.slice(start, end);
+                    let mut model: Vec<i64> = (start as i64..end as i64).collect();
+                    drop(source);
+
+                    if !model.is_empty() {
+                        actual.as_mut_slice()[0] = Value::Int(20);
+                        model[0] = 20;
+                    }
+                    assert_eq!(values(&actual), model);
+
+                    actual.push(Value::Int(9));
+                    model.push(9);
+                    assert_eq!(values(&actual), model);
+                    assert_eq!(actual.start, 0);
+                    assert_eq!(actual.storage.len(), actual.len());
+
+                    assert!(matches!(actual.pop(), Some(Value::Int(9))));
+                    assert_eq!(model.pop(), Some(9));
+                    if model.len() > 1 {
+                        let last = model.len() - 1;
+                        actual.swap(0, last);
+                        model.swap(0, last);
+                    }
+                    actual.sort_by(compare_values);
+                    model.sort();
+                    assert_eq!(values(&actual), model);
+
+                    if !model.is_empty() {
+                        let replacement = actual.slice(0, 1);
+                        let replacement_model = model[0..1].to_vec();
+                        let at = model.len() / 2;
+                        actual.replace_range(at..at, replacement);
+                        model.splice(at..at, replacement_model);
+                        assert_eq!(values(&actual), model);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn every_recursive_heap_payload_drops_iteratively_on_a_small_stack() {
+        std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                const DEPTH: usize = 120_000;
+                let map_key = key(Value::Int(0));
+                let leaf: Rc<str> = Rc::from("reclaimed");
+                let reclaimed = Rc::downgrade(&leaf);
+                let mut value = Value::Str(leaf);
+                for depth in 0..DEPTH {
+                    value = match depth % 10 {
+                        0 => Value::List(WzList::new(vec![value])),
+                        1 => Value::Tuple(Heap::new(vec![value])),
+                        2 => Value::Struct {
+                            id: StructId(0),
+                            fields: Heap::new(vec![value]),
+                        },
+                        3 => Value::Enum {
+                            id: EnumId(0),
+                            variant: 0,
+                            payload: Heap::new(vec![value]),
+                        },
+                        4 => {
+                            let mut map = WzMap::default();
+                            map.insert(map_key.clone(), value);
+                            Value::Map(Heap::new(map))
+                        }
+                        5 => Value::Deque(Heap::new(VecDeque::from([value]))),
+                        6 => Value::Closure(Heap::new(ClosureValue {
+                            module: ModuleId(0),
+                            site: ClosureId::new(crate::ast::ItemId::Main, 0),
+                            captures: vec![Capture::Snapshot(value)],
+                        })),
+                        7 => Value::Closure(Heap::new(ClosureValue {
+                            module: ModuleId(0),
+                            site: ClosureId::new(crate::ast::ItemId::Main, 0),
+                            captures: vec![Capture::Cell(Heap::new(RefCell::new(value)))],
+                        })),
+                        8 => Value::Task(Heap::new(RefCell::new(TaskResult::Done(value)))),
+                        _ => Value::Chan(Heap::new(RefCell::new(ChanState {
+                            capacity: 1,
+                            queue: VecDeque::from([value]),
+                            closed: true,
+                            senders: Vec::new(),
+                            receivers: Vec::new(),
+                        }))),
+                    };
+                }
+
+                let shared = value.clone();
+                drop(Value::Tuple(Heap::new(vec![value, shared])));
+                assert!(
+                    reclaimed.upgrade().is_none(),
+                    "the deep graph was leaked instead of reclaimed"
+                );
+            })
+            .expect("a small-stack recursive-value test thread")
+            .join()
+            .expect("iterative recursive-value destruction finishes");
+    }
+
+    #[test]
+    fn deep_keys_convert_hash_compare_and_render_on_a_small_stack() {
+        std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                const DEPTH: usize = 25_000;
+
+                let mut original = Value::Int(7);
+                for _ in 0..DEPTH {
+                    original = Value::List(WzList::new(vec![original]));
+                }
+
+                let key = MapKey::of(&original).expect("deep Lists are hashable");
+                let equal = MapKey::of(&original).expect("the same key converts twice");
+                assert_eq!(key, equal);
+                assert_eq!(key.cmp(&equal), Ordering::Equal);
+
+                let mut map = WzMap::default();
+                map.insert(key.clone(), Value::Bool(true));
+                assert!(matches!(map.get(&equal), Some(Value::Bool(true))));
+
+                let mut set = WzSet::default();
+                assert!(set.insert(key.clone()));
+                assert!(set.contains(&equal));
+                assert!(!set.insert(equal.clone()));
+
+                let set_value = Value::Set(Heap::new(set));
+                let shown = render_debug(&set_value, &World::new());
+                assert!(shown.starts_with("Set([[["), "{shown}");
+                assert!(shown.ends_with("]]])"), "{shown}");
+                assert_eq!(shown.len(), DEPTH * 2 + "Set([7])".len());
+
+                let recovered = key.to_value();
+                assert!(values_equal(&original, &recovered));
+
+                drop(set_value);
+                drop(map);
+                drop(key);
+                drop(equal);
+                drop(original);
+                drop(recovered);
+            })
+            .expect("a small-stack key test thread")
+            .join()
+            .expect("deep key operations finish");
+    }
+
+    #[test]
+    fn finite_float_order_agrees_with_equality_across_bit_classes() {
+        let subnormal = f64::from_bits(1);
+        let values = [
+            -f64::MAX,
+            -1.0,
+            -f64::MIN_POSITIVE,
+            -subnormal,
+            -0.0,
+            0.0,
+            subnormal,
+            f64::MIN_POSITIVE,
+            1.0,
+            f64::MAX,
+        ];
+
+        for &left in &values {
+            assert!(checked_float(left).is_ok());
+            for &right in &values {
+                let left = Value::Float(left);
+                let right = Value::Float(right);
+                let order = compare_values(&left, &right);
+                assert_eq!(
+                    order == Ordering::Equal,
+                    values_equal(&left, &right),
+                    "{left:?} versus {right:?}"
+                );
+                assert_eq!(order, compare_values(&right, &left).reverse());
+            }
+        }
     }
 
     #[test]

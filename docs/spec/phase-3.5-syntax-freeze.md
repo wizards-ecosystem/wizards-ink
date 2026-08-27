@@ -1,17 +1,18 @@
 # Phase 3.5 — Syntax and Style, Before the Freeze
 
-- Status: **every entry is decided — awaiting chapter rewrites, then deletion**
+- Status: **every entry is decided — implementation and chapter reconciliation remain**
 - Opened: 2026-08-24 · Evidence verified against `d66b995`, re-verified at `b2ecadd`
 - Decided: 2026-08-25, in [ADR-0043](../decisions/0043-try-precedence.md) through
-  [ADR-0064](../decisions/0064-tag-protocol-deferred.md)
+  [ADR-0064](../decisions/0064-tag-protocol-deferred.md), with follow-on type and evidence
+  decisions through [ADR-0068](../decisions/0068-leetcode-evidence.md)
 - Deleted when: the chapters here say what those records decided
 
 > **This file is no longer a live agenda.** All thirty-one entries below were decided in one
 > session on 2026-08-25 and are recorded in `docs/decisions/`. Where an entry's text below
 > disagrees with a record, **the record governs** — the text is preserved as the statement
 > of the problem each record answers, not as an open question. The affected chapters in this
-> folder still describe the pre-decision language; rewriting them and deleting this file are
-> the remaining work.
+> folder still mix implemented and pre-decision language; reconciling them, completing the
+> accepted implementation queue, and deleting this file are the remaining work.
 >
 > An audit pass over the decided set found eleven interactions no single entry had
 > considered — an interop escape that [ADR-0055](../decisions/0055-naming-is-checked.md)
@@ -84,7 +85,7 @@ in [token.rs](../../crates/wizc/src/syntax/token.rs).
 
 Not forks. Work, and it gates Part D.
 
-### A1. Embedded test programs become migratable
+### A1. Embedded test programs become migratable — complete
 
 332 Wizzy programs are embedded in the Rust test suite as **escaped** string literals —
 `assert_code("fn f() {\n    let x = 1\n}\n", "immutable")` —
@@ -93,16 +94,21 @@ only grown since. Not one of them is a raw string: the handful of `r"..."` liter
 have arrived hold escape sequences and a Windows path, and no Wizzy program is written as
 one.
 
-`wzi fmt` cannot reach any of them. This is the largest manual cost in any syntax change,
-it is invisible in the corpus, and it grows with every feature. Extract to `.wzi` fixtures,
-or at minimum to raw strings, so the migration engine the project already trusts can see
-them.
+At the phase opening, `wzi fmt` could not reach any of them. This was the largest manual
+cost in any syntax change, was invisible in the corpus, and grew with every feature. The
+required correction was to extract them to `.wzi` fixtures so the migration engine the
+project already trusts could see them.
 
-### A2. The spec's code fences get checked by the build
+Completed in `9035c2e`: embedded programs, syntax-error cases, layout inputs, and assembly
+templates now live under `crates/wizc/tests/fixtures/embedded/`, with an integrity test that
+checks their taxonomy and reachability.
 
-[README.md](README.md) claims: *"every code sample in them follows every accepted decision
-record — samples are the first place a contradiction shows up."* Nothing in the repository
-parses a markdown fence, across all 70 wzi fences in this folder's chapters. The claim is not enforced,
+### A2. The spec's code fences get checked by the build — complete
+
+[README.md](README.md) claimed at the phase opening: *"every code sample in them follows
+every accepted decision record — samples are the first place a contradiction shows up."*
+At that point, nothing in the repository parsed a Markdown fence across the 70 `wzi`
+fences in this folder's chapters. The claim was not enforced,
 and Part B is four contradictions it should have caught — one of which
 ([the first corpus run](../../generated/runs/2026-08-24-opus-5.md), finding 11) cost a
 generator real attempts, and two of which it *still* would not catch, because they are prose
@@ -115,8 +121,13 @@ rotted spec poisons the evidence channel meant to say whether a syntax decision 
 The project believes in this class of check three times over —
 [claims.rs](../../crates/wizc/tests/claims.rs) on evidence classes,
 [links.rs](../../crates/wizc/tests/links.rs) on link targets,
-[docs.rs](../../crates/wizc/tests/docs.rs) on doc comments. This is the missing fourth. It
-needs an opt-out marker, because several chapters teach errors on purpose.
+[docs.rs](../../crates/wizc/tests/docs.rs) on doc comments. This was the missing fourth. It
+needed an opt-out marker, because several chapters teach errors on purpose.
+
+Completed by [spec_fences.rs](../../crates/wizc/tests/spec_fences.rs): it walks every
+Markdown file below this folder, parses CommonMark fence length and indentation, and
+syntax-checks every `wzi` fence. The sole opt-out is `wzi no-parse`, reserved for a
+deliberately invalid or non-program fragment; unknown policies fail the same gate.
 
 ### A3. A second model runs the harness — *partly done*
 
@@ -244,12 +255,13 @@ token nor the fix. It is `error[no-path-colons]` now, with a machine-applicable 
 how `while` teaches `for`. Spend it or shut it permanently; the third option, releasing it,
 now costs a good error.
 
-**L3. `String.len()` is bytes; there is no `Char` — *evidence-bearing*.** `chars()` returns
-`List<String>` of one-character strings, so character iteration allocates a list per string. A
-tokenizer written for this phase calls it once per file and indexes, which works and reads
-acceptably — but `s.len()` meaning bytes while `s.chars().len()` means characters is the
-classic trap, and a compiler indexes characters constantly. **Options:** a `Char` type · a
-character-count function beside `len` · rename `len` to say which it is · keep.
+**L3. `String.len()` was bytes; there is no `Char` — ~~*evidence-bearing*~~ *closed by
+[ADR-0057](../decisions/0057-strings-count-characters.md).*** The observed state was that
+`chars()` returned `List<String>` of one-code-point strings while `s.len()` counted bytes.
+The decision keeps the one-character `String` model, makes eventual `len()` count code
+points, names encoded length `byte_count()`, and removes bracket slicing in favor of
+unit-explicit `slice(range)` and `byte_slice(range)`. During ADR-0063's transition every
+old `String.len()` spelling is an error, so no call is silently reinterpreted.
 
 **L4. `?.` cannot continue a line — *evidence-bearing*.** [01](01-lexical.md) rule 3
 continues a line only when the next one starts with `.` — deliberately a single token. So an
@@ -349,15 +361,14 @@ fork is whether the brace should be needed in the one position where a statement
 position is unambiguous. Low stakes; listed because a freeze is when small things get spent or
 dropped.
 
-**E5. Ranges are not first-class — *evidence-bearing; the edge case was specified in
-`fa32f00`*.**
-[04](04-expressions-and-control-flow.md): ranges "appear only in those two positions". A range
-that cannot be bound, passed or returned is a special form, and Wizzy has few — `let r = 1..5`
-is still `error[range-position]` at `b2ecadd`, which is the fork: whether ranges become
-values. The second half is answered: `for i in 1..0` was unspecified, which
-[the run](../../generated/runs/2026-08-24-opus-5.md) records a generator guarding defensively
-rather than find out, and a range whose start is not before its end is now specified as
-empty rather than an error.
+**E5. Ranges are not first-class — ~~*evidence-bearing*~~ *closed by
+[ADR-0051](../decisions/0051-ranges-are-values.md).***
+`Range` is now an ordinary `Int`-bounded value that can be bound, passed, returned, stored,
+iterated, compared, and used as a map key. Lists accept computed Range values for reads,
+assignment, and inout paths; Strings use the unit-explicit named operations decided by
+[ADR-0057](../decisions/0057-strings-count-characters.md). Iteration treats backwards ranges
+as empty, while slicing deliberately rejects a start past its end. Exclusive equal bounds
+are empty and inclusive equal bounds contain that one value.
 
 **E6. `for` binder destructuring is specified only for `Map` — ~~*evidence-bearing*~~ *closed*.**
 It works generally, and [the run](../../generated/runs/2026-08-24-opus-5.md) records two
@@ -374,34 +385,19 @@ idiom (C3) leans on tuples hard.
 
 ### Calls and resolution
 
-**C1. UFCS and first-class function fields collide — *evidence-bearing*.**
+**C1. UFCS and first-class function fields collide — ~~*evidence-bearing*~~ *closed by
+[ADR-0049](../decisions/0049-callable-fields.md).*** A callable field supports ordinary
+dot-call syntax. When a callable field and a UFCS target both fit the written call, the
+compiler refuses the ambiguity and offers exact spellings for each interpretation. Labels,
+`inout`, arity, and defaults participate in call-shape filtering; neither importing a
+function nor adding a field can silently retarget an existing call. The current checker
+checks argument types, generic bounds, closures, and mutable-place requirements in isolated,
+reversible input-local probes as specified by
+[ADR-0070](../decisions/0070-dot-call-viability-is-input-local.md).
 
-```wzi
-struct Handler { f: fn(Int) -> Int }
-h.f(3)          // error[unknown-method]: no in-scope function `f` takes Handler first
-let g = h.f
-g(3)            // works
-```
-
-`a.f(b)` *is* `f(a, b)` ([ADR-0020](../decisions/0020-simplicity-triple.md)) and there is no
-method concept to fall back to. The entry most likely to get worse rather than stay flat: v0.3
-adds effect rows in function types ([ADR-0037](../decisions/0037-surface-forks.md) §4), whose
-whole purpose is to make stored and returned function values idiomatic. It is rare today only
-because storing functions is rare today. **Options:** dot-call prefers a function-typed field
-before UFCS · a distinct call syntax through a field · keep, and let the diagnostic teach.
-**Decides it:** ADR-0020's own terms — UFCS was taken because "if two constructs are secretly
-one, ship one"; a field call and a UFCS call are not secretly one. Prior art says the same
-harder: C++ spent years across four candidate-set rules and four resolution strategies, the
-leading proposal polled 24 for / 24 against / 21 abstaining, and the reason recorded was
-fragility of lookup — which is what "prefer the field" would import.
-
-**The third option's half is taken.** The diagnostic names the field, shows its type at this
-call, and carries a machine-applicable edit to `(h.f)(3)` — which already compiled and which
-nothing pointed at. What is left is whether the rule itself changes.
-
-**C2. Imports have no renaming and no glob — *structural*.** [09](09-modules.md): "no glob
-imports, no renaming in v0.1." `import` binds the last path segment, so two dependencies whose
-last segments collide cannot both be imported. Expires at packages — v0.3, not v0.4.
+**C2. Imports have no renaming and no glob — ~~*structural*~~ *closed by
+[ADR-0052](../decisions/0052-imports-name-their-binding.md).*** Every import now writes a
+mandatory `as` binding. Glob and selective imports remain unavailable.
 
 **C3. There is no way to sort by a key — *evidence-bearing, the strongest entry on the slate*.**
 `ps.sort(fn(x, y) { … })` is `error[arity]`; `sort` takes a list and nothing else.
@@ -433,20 +429,13 @@ it:** the descending case, which is what rules the smallest option in or out.
 
 ### Words
 
-**W1. Seventeen reserved words are spent or released — *structural*.** A reserved word is a name
-taken from users. Each is held for one of three reasons, and only the third is open:
-
-| Reason | Words |
-| --- | --- |
-| **Claimed** — an ADR will spend it | `actor`, `shared` ([0032](../decisions/0032-shared-acyclic.md)), `query` ([0035](../decisions/0035-query-fn.md)), `fip` ([0032](../decisions/0032-shared-acyclic.md), [0040](../decisions/0040-fip-compatibility.md)), `component` ([0026](../decisions/0026-interop-components.md)), `requires`, `ensures`, `spec` ([0036](../decisions/0036-verification-dial.md)) |
-| **Deliberately shut** — held forever, to give a good error | `while`, `do`, `loop` ([0019](../decisions/0019-one-loop.md)), `trait`, `impl` ([0024](../decisions/0024-derived-traits.md)), `unsafe`, `extern` ([0026](../decisions/0026-interop-components.md)) |
-| **Unexamined** | `where`, `defer` |
-
-Confirm row 1 against its ADR; confirm row 2 is permanent (a permanently shut word is a fine
-thing to hold — it is how `while` teaches `for`); decide row 3. `defer` is arguably shut by
-[ADR-0025](../decisions/0025-resource-cleanup.md)'s scope-based cleanup and `where` by
-[ADR-0024](../decisions/0024-derived-traits.md) making bounds the only trait syntax — but neither
-ADR says so, so neither word is decided. E1 and E2 both bear on `while` and `loop`.
+**W1. Seventeen reserved words are spent or released — ~~*structural*~~ *recorded by
+[ADR-0056](../decisions/0056-reserved-ledger.md).*** Every word is now either claimed by a
+recorded feature or held permanently for a teaching diagnostic; `where` and `defer` joined
+the permanently shut set. The same record closes the punctuation inventory. Its closure of
+`where` and `@` still conflicts with earlier accepted refinement and `@nosuspend` syntax;
+that cross-record contradiction needs explicit supersession rather than being hidden as an
+open ledger cell.
 
 ## Part E — Non-syntax, still pre-v0.4
 

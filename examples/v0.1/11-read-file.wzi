@@ -1,11 +1,11 @@
 // Reading a file with std.fs — effectful, fallible, honest about both.
 
-import std.fs
+import std.fs as fs
 
 /// Loads a list of names, skipping blank lines.
 fn load_names(path: String) -> Result<List<String>, fs.Error> uses fs.read {
     let text = try fs.read_text(path)
-    Ok(text.lines().filter(fn(line) { line.trim().len() > 0 }))
+    Ok(text.lines().filter(fn(line) { line.trim().byte_count() > 0 }))
 }
 
 fn main() uses fs.read, io {

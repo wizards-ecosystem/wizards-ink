@@ -1,0 +1,12 @@
+struct Handler {
+    f: fn(String) -> Int
+}
+
+fn f(_handler: Handler, value: Int) -> Int {
+    value + 10
+}
+
+fn main() uses io {
+    let handler = Handler(f: fn(_text: String) -> Int { 99 })
+    print("{handler.f(3)}")
+}

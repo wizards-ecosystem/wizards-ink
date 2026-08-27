@@ -14,5 +14,5 @@ fn main() uses io {
     let n = build(50000)
     let m = build(50000)
     print("{n == m} {n < m}")
-    print("{"{n}".len()}")
+    print("{"{n}".byte_count()}")
 }

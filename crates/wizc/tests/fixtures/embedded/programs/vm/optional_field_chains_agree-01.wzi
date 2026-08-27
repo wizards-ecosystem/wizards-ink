@@ -8,5 +8,5 @@ fn main() uses io {
     let b: User? = None
     print("{a?.nickname ?? "none"}")
     print("{b?.name ?? "none"}")
-    print("{a?.name?.len() ?? 0}")
+    print("{a?.name?.chars()?.len() ?? 0}")
 }

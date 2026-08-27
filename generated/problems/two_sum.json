@@ -1,0 +1,39 @@
+{
+  "schema": 1,
+  "id": "two_sum",
+  "problem": "Two Sum",
+  "source": "LeetCode 1; hash-table reference",
+  "solution": "two_sum.wzi",
+  "categories": [
+    {
+      "name": "hashing",
+      "justification": "A Map from prior values to positions is what changes the scan from quadratic to linear."
+    }
+  ],
+  "reference": {
+    "approach": "One-pass complement hash table",
+    "time": "O(n)",
+    "space": "O(n)"
+  },
+  "achieved": {
+    "approach": "Probe a Map for each complement before inserting the current position",
+    "time": "O(n)",
+    "space": "O(n)",
+    "machinery": [
+      "Map<Int, Int>",
+      "Option match for lookup"
+    ]
+  },
+  "bound": "meets",
+  "reading": {
+    "python": {
+      "grade": "comparable",
+      "note": "Option matching is longer than `in`, but it makes absence and the found index one operation."
+    },
+    "rust": {
+      "grade": "comparable",
+      "note": "The Map lookup and early return mirror a Rust HashMap solution without borrowing syntax."
+    }
+  },
+  "bucket_three": []
+}

@@ -1,0 +1,21 @@
+fn minimum_window(target: Int, nums: List<Int>) -> Int {
+    var left = 0
+    var total = 0
+    var best = nums.len() + 1
+    for right in 0..nums.len() {
+        total += nums[right]
+        for total >= target {
+            let width = right - left + 1
+            best = min(best, width)
+            total -= nums[left]
+            left += 1
+        }
+    }
+    if best == nums.len() + 1 { 0 } else { best }
+}
+
+test "minimum window" {
+    assert minimum_window(7, [2, 3, 1, 2, 4, 3]) == 2
+    assert minimum_window(4, [1, 4, 4]) == 1
+    assert minimum_window(20, [1, 2, 3]) == 0
+}

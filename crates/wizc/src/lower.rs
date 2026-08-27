@@ -1,5 +1,5 @@
 use crate::ast::*;
-use crate::diagnostics::Diagnostic;
+use crate::diagnostics::{Applicability, Diagnostic, TextEdit};
 use crate::span::Span;
 use crate::syntax::kind::NodeKind;
 use crate::syntax::lexer::Lexed;
@@ -19,6 +19,8 @@ pub fn lower(source: &str, lexed: &Lexed, tree: &SyntaxTree) -> Lowered {
         tree,
         module: Module::default(),
         diagnostics: Vec::new(),
+        closure_owner: ItemId::Item(0),
+        next_closure: 0,
     };
     lowerer.module(tree.root);
     Lowered {
@@ -33,6 +35,8 @@ struct Lowerer<'s> {
     tree: &'s SyntaxTree,
     module: Module,
     diagnostics: Vec<Diagnostic>,
+    closure_owner: ItemId,
+    next_closure: u32,
 }
 
 use NodeKind as N;
@@ -63,6 +67,9 @@ fn is_expr_kind(kind: NodeKind) -> bool {
             | N::SpawnExpr
             | N::ScopeExpr
             | N::Block
+            | N::BreakStmt
+            | N::ContinueStmt
+            | N::ReturnStmt
             // An expression the parser could not read is a mark, not an
             // absence: dropping it turns `[x]` into `[]` and `f(a, x)` into a
             // call with one argument, and the reader is then told about a
@@ -262,8 +269,15 @@ impl<'s> Lowerer<'s> {
     }
 
     fn alloc_expr(&mut self, kind: ExprKind, span: Span) -> ExprId {
+        let closure = matches!(kind, ExprKind::Closure { .. });
         self.module.exprs.push(Expr { kind, span });
-        ExprId(self.module.exprs.len() as u32 - 1)
+        let expr = ExprId(self.module.exprs.len() as u32 - 1);
+        if closure {
+            let id = ClosureId::new(self.closure_owner, self.next_closure);
+            self.next_closure += 1;
+            self.module.record_closure(expr, id);
+        }
+        expr
     }
 
     fn alloc_pat(&mut self, kind: PatKind, span: Span) -> PatId {
@@ -290,8 +304,38 @@ impl<'s> Lowerer<'s> {
     // ---- items ----
 
     fn module(&mut self, root: NodeId) {
+        let mut next_item = 0u32;
+        let mut saw_main = false;
         for child in self.tree.child_nodes(root).collect::<Vec<_>>() {
-            match self.tree.kind(child) {
+            let kind = self.tree.kind(child);
+            if !matches!(
+                kind,
+                N::ImportItem
+                    | N::StructItem
+                    | N::EnumItem
+                    | N::FnItem
+                    | N::ConstItem
+                    | N::TestItem
+                    | N::EffectItem
+            ) {
+                continue;
+            }
+            let is_main = kind == N::FnItem
+                && !saw_main
+                && self
+                    .first_ident(child)
+                    .is_some_and(|name| name.text == "main");
+            self.closure_owner = if is_main {
+                saw_main = true;
+                ItemId::Main
+            } else {
+                let owner = ItemId::Item(next_item);
+                next_item += 1;
+                owner
+            };
+            self.next_closure = 0;
+
+            match kind {
                 N::ImportItem => self.import_item(child),
                 N::StructItem => self.struct_item(child),
                 N::EnumItem => self.enum_item(child),
@@ -299,15 +343,44 @@ impl<'s> Lowerer<'s> {
                 N::ConstItem => self.const_item(child),
                 N::TestItem => self.test_item(child),
                 N::EffectItem => self.effect_item(child),
-                _ => {}
+                _ => unreachable!("only item nodes reach item lowering"),
             }
         }
     }
 
     fn import_item(&mut self, node: NodeId) {
         let path = self.idents(node);
+        let binding = self
+            .tree
+            .node_of(node, N::ImportBinding)
+            .and_then(|binding| self.first_ident(binding));
         let span = self.span(node);
-        self.module.items.push(Item::Import(Import { path, span }));
+        if binding.is_none()
+            && !self.has(node, T::As)
+            && let Some(last) = path.last()
+            && last.span.end == span.end
+        {
+            self.diagnostics.push(
+                Diagnostic::error(
+                    "missing-import-alias",
+                    span,
+                    format!("every import names its binding — write `as {}`", last.text),
+                )
+                .with_fixit(
+                    format!("bind this module as `{}`", last.text),
+                    vec![TextEdit {
+                        span: Span::new(last.span.end, last.span.end),
+                        replacement: format!(" as {}", last.text),
+                    }],
+                    Applicability::MachineApplicable,
+                ),
+            );
+        }
+        self.module.items.push(Item::Import(Import {
+            path,
+            binding,
+            span,
+        }));
     }
 
     fn generics(&self, node: NodeId) -> Vec<GenericParam> {
@@ -417,6 +490,7 @@ impl<'s> Lowerer<'s> {
         };
         let span = self.span(node);
         self.module.items.push(Item::Fn(FnDef {
+            site: self.closure_owner,
             docs: self.docs(node),
             name,
             generics,
@@ -463,9 +537,10 @@ impl<'s> Lowerer<'s> {
     fn fn_params(&mut self, list: NodeId) -> Vec<Param> {
         let mut params = Vec::new();
         for param in self.tree.nodes_of(list, N::Param).collect::<Vec<_>>() {
-            let Some(name) = self.first_ident(param) else {
-                continue;
-            };
+            let pattern = self
+                .pat_child(param)
+                .map(|pat| self.lower_pat(pat))
+                .unwrap_or_else(|| self.alloc_pat(PatKind::Missing, self.span(param)));
             let inout = self.has(param, T::Inout);
             let ty = self.lower_type_opt(self.type_child(param), self.span(param));
             let default = self
@@ -473,7 +548,7 @@ impl<'s> Lowerer<'s> {
                 .first()
                 .map(|&e| self.lower_expr(e));
             params.push(Param {
-                name,
+                pattern,
                 inout,
                 ty,
                 default,
@@ -593,7 +668,6 @@ impl<'s> Lowerer<'s> {
             Some(p) => self.lower_pat(p),
             None => self.alloc_pat(PatKind::Missing, span),
         };
-        self.require_binding_pat(target);
         let ty = self.type_child(node).map(|t| self.lower_type(t));
         let value = self.lower_expr_opt(self.expr_after(node, T::Eq), span);
         Some(StmtKind::Let {
@@ -602,28 +676,6 @@ impl<'s> Lowerer<'s> {
             ty,
             value,
         })
-    }
-
-    fn require_binding_pat(&mut self, pat: PatId) {
-        let (kind, span) = {
-            let p = self.module.pat(pat);
-            (p.kind.clone(), p.span)
-        };
-        match kind {
-            PatKind::Wildcard(_) | PatKind::Missing => {}
-            PatKind::Path { segments, args } if segments.len() == 1 && args.is_none() => {}
-            PatKind::Tuple(elems) => {
-                for elem in elems {
-                    self.require_binding_pat(elem);
-                }
-            }
-            _ => self.error(
-                "binding-pattern",
-                span,
-                "`let`/`var` and `for` bind plain names or tuples of names — \
-                 destructure other shapes with `match`",
-            ),
-        }
     }
 
     fn assign_stmt(&mut self, node: NodeId) -> Option<StmtKind> {
@@ -683,7 +735,6 @@ impl<'s> Lowerer<'s> {
                 Some(p) => self.lower_pat(p),
                 None => self.alloc_pat(PatKind::Missing, span),
             };
-            self.require_binding_pat(pat);
             let iterable = self.lower_expr_opt(self.expr_after(node, T::In), span);
             return Some(StmtKind::For(ForLoop::Iter {
                 pat,
@@ -823,9 +874,8 @@ impl<'s> Lowerer<'s> {
             }
             N::CallExpr => {
                 let callee_node = self.expr_children(node).first().copied();
-                let args = self
-                    .tree
-                    .node_of(node, N::ArgList)
+                let arg_list = self.tree.node_of(node, N::ArgList);
+                let args = arg_list
                     .map(|list| self.lower_args(list))
                     .unwrap_or_default();
                 match callee_node {
@@ -833,12 +883,25 @@ impl<'s> Lowerer<'s> {
                         let base =
                             self.lower_expr_opt(self.expr_children(callee).first().copied(), span);
                         let optional = self.has(callee, T::QuestionDot);
+                        let access_span = self
+                            .tree
+                            .token_of(
+                                self.lexed,
+                                callee,
+                                if optional { T::QuestionDot } else { T::Dot },
+                            )
+                            .map(|token| token.span);
+                        let open_paren_span = arg_list
+                            .and_then(|list| self.tree.token_of(self.lexed, list, T::LParen))
+                            .map(|token| token.span);
                         match self.first_ident(callee) {
                             Some(name) => ExprKind::MethodCall {
                                 base,
                                 name,
                                 args,
                                 optional,
+                                access_span,
+                                open_paren_span,
                             },
                             None => ExprKind::Missing,
                         }
@@ -1074,11 +1137,12 @@ impl<'s> Lowerer<'s> {
     fn closure_params(&mut self, list: NodeId) -> Vec<ClosureParam> {
         let mut params = Vec::new();
         for param in self.tree.nodes_of(list, N::Param).collect::<Vec<_>>() {
-            let Some(name) = self.first_ident(param) else {
-                continue;
-            };
+            let pattern = self
+                .pat_child(param)
+                .map(|pat| self.lower_pat(pat))
+                .unwrap_or_else(|| self.alloc_pat(PatKind::Missing, self.span(param)));
             let ty = self.type_child(param).map(|t| self.lower_type(t));
-            params.push(ClosureParam { name, ty });
+            params.push(ClosureParam { pattern, ty });
         }
         params
     }
@@ -1597,6 +1661,7 @@ fn parse_format_spec(spec: &str) -> Result<FormatSpec, String> {
 mod tests {
     use super::*;
     use crate::syntax::{lexer, parser};
+    use std::collections::HashSet;
 
     fn lower_ok(source: &str) -> Module {
         let lexed = lexer::lex(source);
@@ -1625,7 +1690,7 @@ mod tests {
     #[test]
     fn items_lower() {
         let module = lower_ok(
-            "import std.fs\n\nstruct Point {\n    x: Float\n    y: Float\n}\n\nenum Shape {\n    Circle(Float)\n    Empty\n}\n\nlet LIMIT = 100\n\nfn main() uses io {\n    print(\"hi\")\n}\n\ntest \"t\" {\n    assert true\n}\n",
+            "import std.fs as files\n\nstruct Point {\n    x: Float\n    y: Float\n}\n\nenum Shape {\n    Circle(Float)\n    Empty\n}\n\nlet LIMIT = 100\n\nfn main() uses io {\n    print(\"hi\")\n}\n\ntest \"t\" {\n    assert true\n}\n",
         );
         assert_eq!(module.items.len(), 6);
         let Item::Struct(s) = &module.items[1] else {
@@ -1644,6 +1709,71 @@ mod tests {
     }
 
     #[test]
+    fn imports_separate_the_loaded_path_from_the_written_binding() {
+        let module = lower_ok("import geometry as shapes\n");
+        let Item::Import(import) = &module.items[0] else {
+            panic!("expected an import")
+        };
+        assert_eq!(
+            import
+                .path
+                .iter()
+                .map(|part| part.text.as_str())
+                .collect::<Vec<_>>(),
+            ["geometry"]
+        );
+        assert_eq!(
+            import.binding.as_ref().map(|name| name.text.as_str()),
+            Some("shapes")
+        );
+        assert_eq!(
+            import.bound_name().map(|name| name.text.as_str()),
+            Some("shapes")
+        );
+    }
+
+    #[test]
+    fn a_bare_import_has_one_exact_insertion_and_a_recovery_binding() {
+        let source = include_str!(
+            "../tests/fixtures/embedded/templates/imports/a_bare_import_names_its_binding-01.wzi"
+        );
+        let lexed = lexer::lex(source);
+        let parsed = parser::parse(source, &lexed);
+        assert!(parsed.diagnostics.is_empty());
+        let lowered = lower(source, &lexed, &parsed.tree);
+        assert_eq!(lowered.diagnostics.len(), 1);
+        let diagnostic = &lowered.diagnostics[0];
+        assert_eq!(diagnostic.code, "missing-import-alias");
+        assert_eq!(diagnostic.fixits.len(), 1);
+        assert_eq!(
+            diagnostic.fixits[0].applicability,
+            Applicability::MachineApplicable
+        );
+        assert_eq!(diagnostic.fixits[0].edits[0].replacement, " as fs");
+        let Item::Import(import) = &lowered.module.items[0] else {
+            panic!("expected an import")
+        };
+        assert!(import.binding.is_none());
+        assert_eq!(
+            import.bound_name().map(|name| name.text.as_str()),
+            Some("fs")
+        );
+        assert_eq!(
+            crate::diagnostics::apply(source, &diagnostic.fixits[0].edits).as_deref(),
+            Some("import std.fs as fs\n")
+        );
+
+        let crlf = "import std.fs  // keep\r\n";
+        let lexed = lexer::lex(crlf);
+        let parsed = parser::parse(crlf, &lexed);
+        let lowered = lower(crlf, &lexed, &parsed.tree);
+        assert_eq!(
+            crate::diagnostics::apply(crlf, &lowered.diagnostics[0].fixits[0].edits).as_deref(),
+            Some("import std.fs as fs  // keep\r\n")
+        );
+    }
+
+    #[test]
     fn method_call_shape() {
         let module = lower_ok("fn f() {\n    let n = xs.map(double).len()\n}\n");
         let has_method_call = module
@@ -1651,6 +1781,27 @@ mod tests {
             .iter()
             .any(|e| matches!(&e.kind, ExprKind::MethodCall { name, .. } if name.text == "len"));
         assert!(has_method_call);
+    }
+
+    #[test]
+    fn closure_sites_ignore_main_placement_and_later_items() {
+        fn sites(module: &Module) -> HashSet<ClosureId> {
+            module
+                .exprs
+                .iter()
+                .enumerate()
+                .filter(|(_, expr)| matches!(&expr.kind, ExprKind::Closure { .. }))
+                .map(|(index, _)| module.closure_id(ExprId(index as u32)))
+                .collect()
+        }
+
+        let before = lower_ok(
+            "fn make() -> fn() -> Int { fn() -> Int { 1 } }\n\nfn main() {\n    let outer = fn() -> fn() -> Int { fn() -> Int { 2 } }\n}\n",
+        );
+        let after = lower_ok(
+            "fn main() {\n    let outer = fn() -> fn() -> Int { fn() -> Int { 2 } }\n}\n\nfn make() -> fn() -> Int { fn() -> Int { 1 } }\n\nfn later() {}\n",
+        );
+        assert_eq!(sites(&before), sites(&after));
     }
 
     #[test]
@@ -1718,7 +1869,6 @@ mod tests {
     #[test]
     fn bad_targets_rejected() {
         assert!(lower_codes("fn f() {\n    f(x) = 3\n}\n").contains(&"invalid-assign-target"));
-        assert!(lower_codes("fn f() {\n    let Some(x) = y\n}\n").contains(&"binding-pattern"));
     }
 
     #[test]

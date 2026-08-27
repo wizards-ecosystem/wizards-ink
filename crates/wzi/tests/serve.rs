@@ -60,7 +60,12 @@ fn ask(method: &str, params: serde_json::Value) -> serde_json::Value {
 /// A program written on disk, so the queries have something real to answer
 /// about.
 fn program() -> std::path::PathBuf {
-    let root = std::env::temp_dir().join("wizzy-serve-program");
+    static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let root = std::env::temp_dir().join(format!(
+        "wizzy-serve-program-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    ));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).expect("temp");
     let file = root.join("main.wzi");

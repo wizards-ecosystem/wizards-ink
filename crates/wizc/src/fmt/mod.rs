@@ -31,8 +31,8 @@ use crate::syntax::tree::{Child, NodeId, SyntaxTree, is_trivia};
 /// The one column limit. Not configurable — see docs/design/tooling.md.
 pub const MAX_WIDTH: usize = 90;
 
-/// A width nothing reaches — used to render string-hole expressions flat, since
-/// a hole's layout is the string's own text and cannot carry indentation.
+/// A width nothing reaches — used to render string-hole expressions flat when
+/// they do not contain a block whose statements require newline separators.
 ///
 /// Large rather than `usize::MAX` because [doc::Arena::render] measures in
 /// `i64`: the maximum would overflow the subtraction that gives the remaining
@@ -256,14 +256,10 @@ struct Builder<'a> {
     arena: Arena,
     cursor: usize,
     emitted_any: bool,
-    /// Whether what is being emitted has to fit on one line whatever its width.
+    /// Whether soft layout inside a string hole has to fit on one line.
     ///
-    /// A string literal cannot hold a newline, so the expression in a hole is
-    /// rendered flat. A width nothing reaches is enough for every *soft* break,
-    /// but not for a separator that is a newline and nothing else: match arms
-    /// are newline-separated, so flattening them ran two arms together and the
-    /// result did not parse. Inside a hole they take the comma Wizzy also
-    /// accepts.
+    /// Most hole expressions are rendered flat. Match arms use commas there;
+    /// multi-statement blocks keep the newlines required by their grammar.
     in_hole: bool,
 }
 
@@ -574,7 +570,7 @@ impl<'a> Builder<'a> {
         }
     }
 
-    /// `import std.fs`, `pub effect fs.read`: keywords spaced, dots flush.
+    /// `import std.fs as fs`, `pub effect fs.read`: keywords spaced, dots flush.
     /// Spacing follows the previous *significant* token, never the raw one —
     /// whitespace in the input must not survive into the output.
     fn dotted_path(&mut self, node: NodeId) -> DocId {
@@ -1985,6 +1981,7 @@ impl<'a> Builder<'a> {
     fn param(&mut self, node: NodeId) -> DocId {
         let mut parts = Vec::new();
         let mut seen_eq = false;
+        let mut seen_colon = false;
         for kid in self.kids(node) {
             match kid {
                 Kid::Tok(index) => match self.kind(index) {
@@ -1993,6 +1990,7 @@ impl<'a> Builder<'a> {
                         parts.push(doc);
                         let space = self.arena.text(" ");
                         parts.push(space);
+                        seen_colon = true;
                     }
                     T::Inout => {
                         let doc = self.tok(index);
@@ -2017,6 +2015,8 @@ impl<'a> Builder<'a> {
                 Kid::Node(n) => {
                     let doc = if seen_eq {
                         self.expr(n, false)
+                    } else if !seen_colon {
+                        self.pattern(n)
                     } else {
                         self.type_ref(n)
                     };
@@ -2094,8 +2094,8 @@ impl<'a> Builder<'a> {
         found
     }
 
-    /// A `{expr:spec}` hole. The expression is formatted, but always flat — a
-    /// string literal never grows a line break.
+    /// A `{expr:spec}` hole. Soft layout is flat; a multi-statement block keeps
+    /// the newlines that separate its statements.
     fn string_hole(&mut self, node: NodeId) -> DocId {
         let mut parts = Vec::new();
         for kid in self.kids(node) {
@@ -2105,16 +2105,42 @@ impl<'a> Builder<'a> {
                     parts.push(doc);
                 }
                 Kid::Node(n) => {
+                    let needs_lines = self.hole_needs_lines(n);
                     let outer = std::mem::replace(&mut self.in_hole, true);
                     let inner = self.expr(n, false);
                     self.in_hole = outer;
-                    let rendered = self.arena.render(inner, FLAT_WIDTH);
-                    let doc = self.arena.text(flatten(rendered.trim_end()));
+                    let doc = if needs_lines {
+                        inner
+                    } else {
+                        let rendered = self.arena.render(inner, FLAT_WIDTH);
+                        self.arena.text(flatten(rendered.trim_end()))
+                    };
                     parts.push(doc);
                 }
             }
         }
         self.arena.concat(parts)
+    }
+
+    fn hole_needs_lines(&self, root: NodeId) -> bool {
+        let mut pending = vec![root];
+        while let Some(node) = pending.pop() {
+            let children = &self.tree.node(node).children;
+            if self.tree.kind(node) == K::Block
+                && children
+                    .iter()
+                    .filter(|child| matches!(child, Child::Node(_)))
+                    .nth(1)
+                    .is_some()
+            {
+                return true;
+            }
+            pending.extend(children.iter().filter_map(|child| match child {
+                Child::Node(inner) => Some(*inner),
+                Child::Token(_) => None,
+            }));
+        }
+        false
     }
 
     // ---- patterns ----

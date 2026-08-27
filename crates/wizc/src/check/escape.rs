@@ -1,4 +1,4 @@
-//! Which function parameters a closure can outlive.
+//! Which function parameters a closure can outlive or use concurrently.
 //!
 //! [spec/05](../../../../docs/spec/05-functions.md): *"A closure parameter is
 //! **non-escaping** unless the function stores or returns it (the compiler
@@ -8,10 +8,10 @@
 //! call — or as the immutable copies an escaping closure gets.
 //!
 //! The rule is one line: **a parameter is non-escaping when every mention of it
-//! in the body is the callee of a direct call.** Calling a function value
-//! cannot make it outlive the frame; every other use might. Storing it,
-//! returning it, putting it in a list, handing it to something else, naming it
-//! at all — each is treated as escape.
+//! in the body is the callee of a direct call outside a nested closure or
+//! spawned task.** A synchronous direct call cannot retain the function value;
+//! every other use might. Storing it, returning it, capturing it, handing it to
+//! another task, or naming it at all is treated as escape.
 //!
 //! That is an approximation in one direction only. It never calls an escaping
 //! parameter non-escaping, so a closure is never given a cell it can outlive;
@@ -36,10 +36,14 @@ pub fn nonescaping_params(module: &ast::Module, def: &ast::FnDef) -> Vec<bool> {
     def.params
         .iter()
         .map(|param| {
+            let Some(name) = plain_binder_name(module, param.pattern) else {
+                return false;
+            };
             let mut walk = Walk {
                 module,
-                name: &param.name.text,
+                name,
                 escapes: false,
+                crosses_boundary: false,
             };
             walk.expr(def.body);
             !walk.escapes
@@ -51,6 +55,7 @@ struct Walk<'a> {
     module: &'a ast::Module,
     name: &'a str,
     escapes: bool,
+    crosses_boundary: bool,
 }
 
 impl Walk<'_> {
@@ -145,8 +150,13 @@ impl Walk<'_> {
             // The one position that is not escape. The callee itself is not
             // visited: calling a function value cannot outlive the call.
             ExprKind::Call { callee, args } => {
-                if !matches!(self.module.expr(callee).kind, ExprKind::Name(ref n) if n == self.name)
-                {
+                let direct = matches!(
+                    self.module.expr(callee).kind,
+                    ExprKind::Name(ref n) if n == self.name
+                );
+                if direct {
+                    self.escapes = self.crosses_boundary;
+                } else {
                     self.expr(callee);
                 }
                 for arg in &args {
@@ -218,15 +228,22 @@ impl Walk<'_> {
             }
             ExprKind::Block(block) => self.block(&block),
             ExprKind::Closure { params, body, .. } => {
-                if params.iter().any(|p| p.name.text == self.name) {
+                if params.iter().any(|p| self.pat_binds(p.pattern)) {
                     self.escapes = true;
                     return;
                 }
+                let previous = self.crosses_boundary;
+                self.crosses_boundary = true;
                 self.expr(body);
+                self.crosses_boundary = previous;
             }
-            ExprKind::Try(inner) | ExprKind::Spawn(inner) | ExprKind::Scope(inner) => {
-                self.expr(inner)
+            ExprKind::Spawn(inner) => {
+                let previous = self.crosses_boundary;
+                self.crosses_boundary = true;
+                self.expr(inner);
+                self.crosses_boundary = previous;
             }
+            ExprKind::Try(inner) | ExprKind::Scope(inner) => self.expr(inner),
             ExprKind::List(items) | ExprKind::Tuple(items) => {
                 for &item in &items {
                     self.expr(item);
@@ -239,5 +256,15 @@ impl Walk<'_> {
                 }
             }
         }
+    }
+}
+
+fn plain_binder_name(module: &ast::Module, pat: PatId) -> Option<&str> {
+    match &module.pat(pat).kind {
+        PatKind::Path {
+            segments,
+            args: None,
+        } if segments.len() == 1 => Some(&segments[0].text),
+        _ => None,
     }
 }

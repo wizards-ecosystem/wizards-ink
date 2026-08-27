@@ -1,0 +1,5 @@
+import std.fs as helper
+
+fn helper() {}
+
+fn main() {}

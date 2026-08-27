@@ -1,0 +1,36 @@
+fn is_ascii_alphanumeric(character: String) -> Bool {
+    (character >= "a" && character <= "z") || (character >= "0" && character <= "9")
+}
+
+fn ascii_at(text: String, index: Int) -> String {
+    text.byte_slice(index..index + 1).to_lower()
+}
+
+fn is_palindrome(text: String) -> Bool {
+    if text.byte_count() < 2 {
+        return true
+    }
+    var left = 0
+    var right = text.byte_count() - 1
+    for left < right {
+        for left < right && !is_ascii_alphanumeric(ascii_at(text, left)) {
+            left += 1
+        }
+        for left < right && !is_ascii_alphanumeric(ascii_at(text, right)) {
+            right -= 1
+        }
+        if ascii_at(text, left) != ascii_at(text, right) {
+            return false
+        }
+        left += 1
+        right -= 1
+    }
+    true
+}
+
+test "palindrome" {
+    assert is_palindrome("A man, a plan, a canal: Panama")
+    assert !is_palindrome("race a car")
+    assert is_palindrome(" ")
+    assert !is_palindrome("0P")
+}

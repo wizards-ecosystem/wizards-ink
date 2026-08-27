@@ -1,0 +1,39 @@
+{
+  "schema": 1,
+  "id": "tree_depth",
+  "problem": "Maximum Depth of Binary Tree",
+  "source": "LeetCode 104; recursive depth-first reference",
+  "solution": "tree_depth.wzi",
+  "categories": [
+    {
+      "name": "trees",
+      "justification": "A recursive enum models an empty tree or a node with two subtrees."
+    }
+  ],
+  "reference": {
+    "approach": "Recursive depth-first traversal",
+    "time": "O(n)",
+    "space": "O(h)"
+  },
+  "achieved": {
+    "approach": "Exhaustively match the tree enum and recurse into both children",
+    "time": "O(n)",
+    "space": "O(h)",
+    "machinery": [
+      "Recursive enum",
+      "Exhaustive pattern matching"
+    ]
+  },
+  "bound": "meets",
+  "reading": {
+    "python": {
+      "grade": "comparable",
+      "note": "The enum makes the empty case explicit instead of representing it with null."
+    },
+    "rust": {
+      "grade": "comparable",
+      "note": "The recursive enum and match are the same algebraic shape with less ownership syntax."
+    }
+  },
+  "bucket_three": []
+}

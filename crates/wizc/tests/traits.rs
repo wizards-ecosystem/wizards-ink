@@ -1,18 +1,29 @@
-//! `Show`, `Eq`, `Ord`, `Hash`: derived structurally, asked for by bound.
+//! `Show`, `Eq`, `Ord`, `Hash`, `Data`: derived structurally, asked for by bound.
 
 use wizc::project;
 
 fn codes(source: &str) -> Vec<&'static str> {
-    let modules = project::with_prelude(vec![project::analyze_source(
-        "main",
-        "main.wzi",
-        source.to_string(),
-    )]);
+    codes_in_modules(
+        vec![project::analyze_source(
+            "main",
+            "main.wzi",
+            source.to_string(),
+        )],
+        0,
+    )
+}
+
+fn codes_in_modules(modules: Vec<project::ModuleData>, entry: usize) -> Vec<&'static str> {
+    let modules = project::with_prelude(modules);
     for module in &modules {
         let diagnostics = module.syntax_diagnostics();
-        assert!(diagnostics.is_empty(), "syntax: {diagnostics:?}\n{source}");
+        assert!(
+            diagnostics.is_empty(),
+            "syntax in {}: {diagnostics:?}",
+            module.path
+        );
     }
-    project::check_modules(&modules, 0)
+    project::check_modules(&modules, entry)
         .module_tables
         .iter()
         .flat_map(|t| t.diagnostics.iter().map(|d| d.code))
@@ -181,14 +192,14 @@ fn sort_needs_an_order_and_gets_one() {
     );
 }
 
-/// IEEE totalOrder distinguishes the signed zeros while every Float stays finite.
+/// Numeric order ties the signed zeros; stable sort preserves their Show representations.
 #[test]
-fn floats_sort_by_total_order() {
+fn floats_sort_stably_by_numeric_order() {
     assert_eq!(
         run(include_str!(
-            "fixtures/embedded/programs/traits/floats_sort_by_total_order-01.wzi"
+            "fixtures/embedded/programs/traits/floats_sort_stably_by_numeric_order-01.wzi"
         )),
-        "[-1.0, -0.0, 0.0, 1.0]\n"
+        "[-1.0, 0.0, -0.0, 1.0]\n"
     );
 }
 
@@ -284,6 +295,104 @@ fn a_bound_flows_through_a_generic_struct() {
         ),
         "missing-bound",
     );
+}
+
+#[test]
+fn signature_trait_checks_ignore_declaration_order() {
+    for source in [
+        include_str!(
+            "fixtures/embedded/programs/traits/trait_checks_ignore_declaration_order-01.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/traits/trait_checks_ignore_declaration_order-02.wzi"
+        ),
+    ] {
+        assert_eq!(
+            codes(source),
+            vec!["map-key-type", "set-element-type", "missing-bound"]
+        );
+    }
+}
+
+#[test]
+fn signature_trait_checks_see_imported_nominal_bodies_in_either_module_order() {
+    const MAIN: &str = include_str!(
+        "fixtures/embedded/programs/traits/trait_checks_see_imported_nominal_bodies-01.wzi"
+    );
+    const KEYS: &str = include_str!(
+        "fixtures/embedded/programs/traits/trait_checks_see_imported_nominal_bodies-02.wzi"
+    );
+
+    for keys_first in [false, true] {
+        let main = project::analyze_source("main", "main.wzi", MAIN.to_string());
+        let keys = project::analyze_source("keys", "keys.wzi", KEYS.to_string());
+        let (modules, entry) = if keys_first {
+            (vec![keys, main], 1)
+        } else {
+            (vec![main, keys], 0)
+        };
+        assert_eq!(
+            codes_in_modules(modules, entry),
+            vec!["map-key-type", "set-element-type", "missing-bound"]
+        );
+    }
+}
+
+#[test]
+fn recursive_derivation_tracks_transformed_arguments_without_expanding_them() {
+    rejects(
+        include_str!(
+            "fixtures/embedded/programs/traits/a_transformed_recursive_argument_still_has_to_hash-01.wzi"
+        ),
+        "map-key-type",
+    );
+    clean(include_str!(
+        "fixtures/embedded/programs/traits/growing_polymorphic_recursion_derives_structurally-01.wzi"
+    ));
+}
+
+// ---- identity-free data ----
+
+#[test]
+fn data_is_a_public_structural_bound() {
+    clean(include_str!(
+        "fixtures/embedded/programs/traits/data_is_a_public_structural_bound-01.wzi"
+    ));
+    rejects(
+        include_str!("fixtures/embedded/programs/traits/data_is_a_public_structural_bound-02.wzi"),
+        "missing-bound",
+    );
+}
+
+#[test]
+fn pure_recursive_data_can_cross_identity_boundaries() {
+    clean(include_str!(
+        "fixtures/embedded/programs/traits/pure_recursive_data_can_cross_identity_boundaries-01.wzi"
+    ));
+}
+
+#[test]
+fn identity_owned_payloads_reject_transitive_identities() {
+    for source in [
+        include_str!("fixtures/embedded/programs/traits/a_channel_cannot_own_a_closure-01.wzi"),
+        include_str!(
+            "fixtures/embedded/programs/traits/a_channel_cannot_own_itself_through_a_nominal-01.wzi"
+        ),
+        include_str!("fixtures/embedded/programs/traits/a_task_result_cannot_be_a_channel-01.wzi"),
+        include_str!("fixtures/embedded/programs/traits/a_task_result_cannot_be_a_function-01.wzi"),
+        include_str!(
+            "fixtures/embedded/programs/traits/inferred_channel_messages_still_require_data-01.wzi"
+        ),
+    ] {
+        assert_eq!(codes(source), vec!["missing-bound"], "{source}");
+    }
+}
+
+#[test]
+fn identities_can_still_live_in_ordinary_value_collections() {
+    clean(include_str!(
+        "fixtures/embedded/programs/traits/identities_can_still_live_in_ordinary_value_collections-01.wzi"
+    ));
 }
 
 #[test]

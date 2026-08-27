@@ -1,6 +1,7 @@
 # ADR-0032: `Shared<T>` Is Acyclic by Type, and `fip` Is Inferred
 
-- Status: accepted
+- Status: accepted; payload rule made concrete by
+  [ADR-0071](0071-identity-payloads-require-data.md)
 - Date: 2026-08-24
 - Extends: [ADR-0010](0010-memory-optimized-rc.md), amends [ADR-0018](0018-research-pass-refinements.md)
 
@@ -27,8 +28,10 @@ builds. This ADR replaces that sketch.
 
 ## Decision
 
-**`Shared<T>` requires `T` to contain no interior `Shared`. A cycle is not
-representable, so the theorem holds without an asterisk.**
+**`Shared<T>` requires `T: Data`. A cycle is not representable, so the theorem holds
+without an asterisk.** [ADR-0071](0071-identity-payloads-require-data.md) gives the
+shared structural boundary a public name and applies it to the identity stores that
+already ship.
 
 ```wzi
 Shared<Config>                    // fine
@@ -36,9 +39,10 @@ Shared<Map<String, Int>>          // fine
 Shared<Node>                      // error[shared-nested] when Node holds a Shared
 ```
 
-- The rule is structural and checked like any other type rule: a `Shared<T>` is legal
-  exactly when `T`'s transitive shape contains no `Shared` and no actor reference. The
-  diagnostic names the field that closes the loop.
+- The rule is structural and checked like any other type bound: a `Shared<T>` is legal
+  exactly when `T`'s transitive shape contains no function, resource, `Task`, `Channel`,
+  `Shared`, or actor reference. The diagnostic names the component that crosses the
+  boundary.
 - **`Weak<T>` is removed from the design.** It exists only to break cycles, and there
   are none.
 - **No cycle collector, ever** — not in release, not in debug, not as an escape hatch.

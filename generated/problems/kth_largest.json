@@ -1,0 +1,46 @@
+{
+  "schema": 1,
+  "id": "kth_largest",
+  "problem": "Kth Largest Element in an Array",
+  "source": "LeetCode 215; bounded min-heap reference",
+  "solution": "kth_largest.wzi",
+  "categories": [
+    {
+      "name": "heaps",
+      "justification": "Keeping the largest k inputs requires logarithmic bounded-priority updates."
+    }
+  ],
+  "reference": {
+    "approach": "Maintain a size-k min-heap",
+    "time": "O(n log k)",
+    "space": "O(k)"
+  },
+  "achieved": {
+    "approach": "Implement a binary min-heap over List and replace its root when needed",
+    "time": "O(n log k)",
+    "space": "O(k)",
+    "machinery": [
+      "User-written binary heap over List<Int>",
+      "Parent and child index repair loops",
+      "List.swap"
+    ]
+  },
+  "bound": "meets",
+  "reading": {
+    "python": {
+      "grade": "worse",
+      "note": "Python's heapq solution delegates repair loops to a trusted library; Wizzy repeats them in user code."
+    },
+    "rust": {
+      "grade": "worse",
+      "note": "Rust's BinaryHeap centralizes the invariant; Wizzy must maintain heap indexing and repair manually."
+    }
+  },
+  "bucket_three": [
+    {
+      "kind": "standard_library",
+      "summary": "Heap bounds are expressible, but this standard problem requires error-prone user machinery.",
+      "evidence": "This one bounded top-k solution adds separate sift-up and sift-down routines solely to recover the abstraction supplied by Python heapq and Rust BinaryHeap."
+    }
+  ]
+}

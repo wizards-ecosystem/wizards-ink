@@ -3,6 +3,9 @@
 - Status: accepted
 - Date: 2026-08-25
 - Amends: [ADR-0013](0013-numeric-semantics.md)
+- Supersedes: [ADR-0018](0018-research-pass-refinements.md)'s canonical-NaN and IEEE
+  equality premises
+- Extended by: [ADR-0069](0069-float-order-agrees-with-equality.md) (`Float` order)
 
 ## Problem
 

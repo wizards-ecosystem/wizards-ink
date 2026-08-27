@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::ast;
 use std::collections::BTreeSet;
@@ -16,6 +16,7 @@ pub struct World {
     pub structs: Vec<StructInfo>,
     pub enums: Vec<EnumInfo>,
     pub fns: Vec<FnInfo>,
+    fn_sites: HashMap<(ModuleId, ast::ItemId), FnId>,
     pub consts: Vec<ConstInfo>,
     pub tests: Vec<TestInfo>,
     pub builtins: Vec<BuiltinSig>,
@@ -34,6 +35,164 @@ pub struct World {
     pub result: EnumId,
     pub parse_error: EnumId,
     pub fs_error: EnumId,
+    resource_shapes: ResourceShapes,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+enum ResourceFormula {
+    Never,
+    Always,
+    Params(BTreeSet<u32>),
+}
+
+impl ResourceFormula {
+    fn param(index: u32) -> ResourceFormula {
+        ResourceFormula::Params(BTreeSet::from([index]))
+    }
+
+    fn or(self, other: ResourceFormula) -> ResourceFormula {
+        match (self, other) {
+            (ResourceFormula::Always, _) | (_, ResourceFormula::Always) => ResourceFormula::Always,
+            (ResourceFormula::Never, other) | (other, ResourceFormula::Never) => other,
+            (ResourceFormula::Params(mut left), ResourceFormula::Params(right)) => {
+                left.extend(right);
+                ResourceFormula::Params(left)
+            }
+        }
+    }
+}
+
+#[derive(Debug, Default)]
+struct ResourceShapes {
+    structs: Vec<ResourceFormula>,
+    enums: Vec<ResourceFormula>,
+}
+
+enum ResourceStep<'a> {
+    Visit(&'a Ty),
+    Merge(usize),
+}
+
+impl ResourceShapes {
+    fn solve(world: &World) -> ResourceShapes {
+        let mut shapes = ResourceShapes {
+            structs: vec![ResourceFormula::Never; world.structs.len()],
+            enums: vec![ResourceFormula::Never; world.enums.len()],
+        };
+        loop {
+            let mut changed = false;
+            for index in 0..shapes.structs.len() {
+                let info = &world.structs[index];
+                let next = if info.is_resource {
+                    ResourceFormula::Always
+                } else {
+                    info.fields
+                        .iter()
+                        .fold(ResourceFormula::Never, |result, (_, ty)| {
+                            result.or(shapes.of(world, ty))
+                        })
+                };
+                if shapes.structs[index] != next {
+                    shapes.structs[index] = next;
+                    changed = true;
+                }
+            }
+            for index in 0..shapes.enums.len() {
+                let next = world.enums[index]
+                    .variants
+                    .iter()
+                    .flat_map(|(_, payload)| payload)
+                    .fold(ResourceFormula::Never, |result, ty| {
+                        result.or(shapes.of(world, ty))
+                    });
+                if shapes.enums[index] != next {
+                    shapes.enums[index] = next;
+                    changed = true;
+                }
+            }
+            if !changed {
+                return shapes;
+            }
+        }
+    }
+
+    fn of(&self, world: &World, ty: &Ty) -> ResourceFormula {
+        let mut steps = vec![ResourceStep::Visit(ty)];
+        let mut values = Vec::new();
+        while let Some(step) = steps.pop() {
+            match step {
+                ResourceStep::Merge(count) => {
+                    let start = values.len() - count;
+                    let merged = values
+                        .split_off(start)
+                        .into_iter()
+                        .fold(ResourceFormula::Never, ResourceFormula::or);
+                    values.push(merged);
+                }
+                ResourceStep::Visit(ty) => match ty {
+                    Ty::Error
+                    | Ty::Never
+                    | Ty::Int
+                    | Ty::Float
+                    | Ty::Bool
+                    | Ty::Str
+                    | Ty::Var(_) => values.push(ResourceFormula::Never),
+                    Ty::Param(index) => values.push(ResourceFormula::param(*index)),
+                    Ty::List(inner)
+                    | Ty::Set(inner)
+                    | Ty::Deque(inner)
+                    | Ty::Task(inner)
+                    | Ty::Chan(inner) => steps.push(ResourceStep::Visit(inner)),
+                    Ty::Map(key, value) => {
+                        steps.push(ResourceStep::Merge(2));
+                        steps.push(ResourceStep::Visit(value));
+                        steps.push(ResourceStep::Visit(key));
+                    }
+                    Ty::Tuple(parts) => {
+                        steps.push(ResourceStep::Merge(parts.len()));
+                        steps.extend(parts.iter().rev().map(ResourceStep::Visit));
+                    }
+                    Ty::Fn(params, ret) => {
+                        steps.push(ResourceStep::Merge(params.len() + 1));
+                        steps.push(ResourceStep::Visit(ret));
+                        steps.extend(params.iter().rev().map(ResourceStep::Visit));
+                    }
+                    Ty::Struct(id, args) => {
+                        if world.struct_info(*id).is_resource {
+                            values.push(ResourceFormula::Always);
+                            continue;
+                        }
+                        self.expand(&self.structs[id.0 as usize], args, &mut steps, &mut values);
+                    }
+                    Ty::Enum(id, args) => {
+                        self.expand(&self.enums[id.0 as usize], args, &mut steps, &mut values);
+                    }
+                },
+            }
+        }
+        values.pop().unwrap_or(ResourceFormula::Never)
+    }
+
+    fn expand<'a>(
+        &self,
+        formula: &ResourceFormula,
+        args: &'a [Ty],
+        steps: &mut Vec<ResourceStep<'a>>,
+        values: &mut Vec<ResourceFormula>,
+    ) {
+        match formula {
+            ResourceFormula::Never => values.push(ResourceFormula::Never),
+            ResourceFormula::Always => values.push(ResourceFormula::Always),
+            ResourceFormula::Params(params) => {
+                let selected: Vec<&Ty> = params
+                    .iter()
+                    .filter_map(|index| args.get(*index as usize))
+                    .collect();
+                steps.push(ResourceStep::Merge(selected.len()));
+                steps.extend(selected.into_iter().rev().map(ResourceStep::Visit));
+            }
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -130,6 +289,7 @@ impl EnumInfo {
 #[derive(Debug)]
 pub struct FnInfo {
     pub module: ModuleId,
+    pub site: ast::ItemId,
     pub name: String,
     /// Where the name itself is written, which is where a jump should land.
     pub name_span: Span,
@@ -157,7 +317,8 @@ pub struct FnInfo {
 
 #[derive(Debug)]
 pub struct ParamSig {
-    pub name: String,
+    pub label: Option<String>,
+    pub pattern: ast::PatId,
     pub inout: bool,
     pub ty: Ty,
     pub default: Option<ast::ExprId>,
@@ -190,6 +351,46 @@ pub struct TestInfo {
 }
 
 #[derive(Debug)]
+pub(crate) enum SignatureTypeCheck {
+    MapKey {
+        key: Ty,
+        bounds: Vec<BTreeSet<Trait>>,
+        names: Vec<String>,
+        span: Span,
+    },
+    SetElement {
+        element: Ty,
+        bounds: Vec<BTreeSet<Trait>>,
+        names: Vec<String>,
+        span: Span,
+    },
+    Bound {
+        arg: Ty,
+        wanted: Trait,
+        outer: Vec<BTreeSet<Trait>>,
+        owner: String,
+        span: Span,
+    },
+    ResourceShape {
+        ty: Ty,
+        span: Span,
+    },
+}
+
+enum TypeCheckMode<'a> {
+    Immediate,
+    Deferred(&'a mut Vec<SignatureTypeCheck>),
+}
+
+#[derive(Clone, Copy)]
+struct TypeLoweringScope<'a> {
+    module_id: ModuleId,
+    module: &'a ast::Module,
+    generics: &'a [String],
+    bounds: &'a [BTreeSet<Trait>],
+}
+
+#[derive(Debug)]
 pub struct BuiltinSig {
     pub name: &'static str,
     pub generics: u32,
@@ -213,6 +414,12 @@ pub enum Builtin {
     MaxFloat,
     FloatOf,
     IntOf,
+    BitAnd,
+    BitOr,
+    BitXor,
+    BitNot,
+    Shl,
+    Shr,
     ListPush,
     ListPop,
     ListLen,
@@ -241,6 +448,9 @@ pub enum Builtin {
     DequeBack,
     DequeLen,
     StrLen,
+    StrByteCount,
+    StrSlice,
+    StrByteSlice,
     StrChars,
     StrLines,
     StrSplit,
@@ -330,6 +540,7 @@ pub fn builtin_bounds(kind: Builtin) -> &'static [(u32, Trait)] {
         | B::SetUnion
         | B::SetIntersect
         | B::SetDifference => &[(0, Trait::Hash)],
+        B::ChanNew => &[(0, Trait::Data)],
         _ => &[],
     }
 }
@@ -376,6 +587,10 @@ impl Default for World {
 }
 
 impl World {
+    pub(crate) fn refresh_resource_shapes(&mut self) {
+        self.resource_shapes = ResourceShapes::solve(self);
+    }
+
     /// Whether this type is a resource: linear, non-copyable, must be
     /// consumed ([crate::check::linear]).
     pub fn is_resource(&self, ty: &Ty) -> bool {
@@ -395,81 +610,38 @@ impl World {
     /// value is spelled, not containers that could duplicate it — so a value
     /// of such a type is linear too.
     pub fn holds_resource(&self, ty: &Ty) -> bool {
-        if self.is_resource(ty) {
-            return true;
+        let mut pending = vec![ty];
+        while let Some(ty) = pending.pop() {
+            if self.is_resource(ty) {
+                return true;
+            }
+            if let Ty::Enum(id, args) = ty
+                && (*id == self.option || *id == self.result)
+            {
+                pending.extend(args);
+            }
         }
-        self.wrapper_args(ty)
-            .is_some_and(|args| args.iter().any(|t| self.holds_resource(t)))
+        false
     }
 
     /// A resource reached through anything other than `Option`/`Result`: it
     /// would be copied, dropped, or compared as if it were data, and none of
     /// those mean anything for a thing the world holds once.
     pub fn illegal_resource(&self, ty: &Ty) -> bool {
-        if let Some(args) = self.wrapper_args(ty) {
-            return args.iter().any(|t| self.illegal_resource(t));
+        let mut pending = vec![ty];
+        while let Some(ty) = pending.pop() {
+            if let Ty::Enum(id, args) = ty
+                && (*id == self.option || *id == self.result)
+            {
+                pending.extend(args);
+                continue;
+            }
+            if !self.is_resource(ty) && self.resource_shapes.of(self, ty) == ResourceFormula::Always
+            {
+                return true;
+            }
         }
-        if self.is_resource(ty) {
-            return false;
-        }
-        let mut seen = Vec::new();
-        self.buried(ty, &mut seen)
-    }
-
-    fn wrapper_args(&self, ty: &Ty) -> Option<Vec<Ty>> {
-        match ty {
-            Ty::Enum(id, args) if *id == self.option || *id == self.result => Some(args.clone()),
-            _ => None,
-        }
-    }
-
-    fn buried(&self, ty: &Ty, seen: &mut Vec<(bool, u32)>) -> bool {
-        let parts: Vec<Ty> = match ty {
-            Ty::List(t) | Ty::Set(t) | Ty::Deque(t) | Ty::Task(t) | Ty::Chan(t) => {
-                vec![(**t).clone()]
-            }
-            Ty::Map(k, v) => vec![(**k).clone(), (**v).clone()],
-            Ty::Tuple(elems) => elems.clone(),
-            Ty::Fn(params, ret) => {
-                let mut parts = params.clone();
-                parts.push((**ret).clone());
-                parts
-            }
-            Ty::Struct(id, args) => {
-                // A resource's own fields are the one place another resource
-                // legitimately lives.
-                if self.struct_info(*id).is_resource || seen.contains(&(true, id.0)) {
-                    return false;
-                }
-                seen.push((true, id.0));
-                let found = self
-                    .struct_info(*id)
-                    .fields
-                    .iter()
-                    .any(|(_, t)| self.reaches_resource(&t.instantiate(args), seen));
-                seen.pop();
-                return found;
-            }
-            Ty::Enum(id, args) => {
-                if seen.contains(&(false, id.0)) {
-                    return false;
-                }
-                seen.push((false, id.0));
-                let found = self.enum_info(*id).variants.iter().any(|(_, payload)| {
-                    payload
-                        .iter()
-                        .any(|t| self.reaches_resource(&t.instantiate(args), seen))
-                });
-                seen.pop();
-                return found;
-            }
-            _ => Vec::new(),
-        };
-        parts.iter().any(|t| self.reaches_resource(t, seen))
-    }
-
-    fn reaches_resource(&self, ty: &Ty, seen: &mut Vec<(bool, u32)>) -> bool {
-        self.is_resource(ty) || self.buried(ty, seen)
+        false
     }
 
     pub fn struct_info(&self, id: StructId) -> &StructInfo {
@@ -482,6 +654,10 @@ impl World {
 
     pub fn fn_info(&self, id: FnId) -> &FnInfo {
         &self.fns[id.0 as usize]
+    }
+
+    pub fn fn_id(&self, module: ModuleId, site: ast::ItemId) -> FnId {
+        self.fn_sites[&(module, site)]
     }
 
     pub fn const_info(&self, id: ConstId) -> &ConstInfo {
@@ -627,6 +803,12 @@ impl World {
             sig("max", 0, vec![Float, Float], Float, B::MaxFloat),
             sig("Float", 0, vec![Int], Float, B::FloatOf),
             sig("Int", 0, vec![Float], Int, B::IntOf),
+            sig("bit_and", 0, vec![Int, Int], Int, B::BitAnd),
+            sig("bit_or", 0, vec![Int, Int], Int, B::BitOr),
+            sig("bit_xor", 0, vec![Int, Int], Int, B::BitXor),
+            sig("bit_not", 0, vec![Int], Int, B::BitNot),
+            sig("shl", 0, vec![Int, Int], Int, B::Shl),
+            sig("shr", 0, vec![Int, Int], Int, B::Shr),
             sig_inout(
                 "push",
                 1,
@@ -775,6 +957,21 @@ impl World {
             ),
             sig("len", 1, vec![deque(Param(0))], Int, B::DequeLen),
             sig("len", 0, vec![Str], Int, B::StrLen),
+            sig("byte_count", 0, vec![Str], Int, B::StrByteCount),
+            sig(
+                "slice",
+                0,
+                vec![Str, Ty::Struct(range, Vec::new())],
+                Str,
+                B::StrSlice,
+            ),
+            sig(
+                "byte_slice",
+                0,
+                vec![Str, Ty::Struct(range, Vec::new())],
+                Str,
+                B::StrByteSlice,
+            ),
             sig("chars", 0, vec![Str], list(Str), B::StrChars),
             sig("lines", 0, vec![Str], list(Str), B::StrLines),
             sig("split", 0, vec![Str, Str], list(Str), B::StrSplit),
@@ -899,6 +1096,12 @@ impl World {
             "max",
             "Float",
             "Int",
+            "bit_and",
+            "bit_or",
+            "bit_xor",
+            "bit_not",
+            "shl",
+            "shr",
             "push",
             "pop",
             "len",
@@ -923,6 +1126,9 @@ impl World {
             "pop_back",
             "front",
             "back",
+            "byte_count",
+            "slice",
+            "byte_slice",
             "chars",
             "lines",
             "split",
@@ -997,12 +1203,13 @@ impl World {
             effects.declare(path);
         }
 
-        World {
+        let mut world = World {
             effects,
             modules,
             structs,
             enums,
             fns: Vec::new(),
+            fn_sites: HashMap::new(),
             consts: Vec::new(),
             tests: Vec::new(),
             builtins,
@@ -1014,7 +1221,10 @@ impl World {
             result,
             parse_error,
             fs_error,
-        }
+            resource_shapes: ResourceShapes::default(),
+        };
+        world.refresh_resource_shapes();
+        world
     }
 
     pub fn std_module_id(&self, name: &str) -> Option<ModuleId> {
@@ -1102,6 +1312,7 @@ impl World {
                     let id = FnId(self.fns.len() as u32);
                     self.fns.push(FnInfo {
                         module: module_id,
+                        site: def.site,
                         name: def.name.text.clone(),
                         name_span: def.name.span,
                         docs: def.docs.clone(),
@@ -1118,6 +1329,7 @@ impl World {
                         is_pub: def.is_pub,
                         span: def.span,
                     });
+                    assert!(self.fn_sites.insert((module_id, def.site), id).is_none());
                     match info.values.get_mut(&key_of(&def.name)) {
                         Some(ValueDef::Fns(set)) => set.push(id),
                         _ => {
@@ -1216,14 +1428,36 @@ impl World {
         user_modules: &HashMap<String, ModuleId>,
         diagnostics: &mut Vec<Diagnostic>,
     ) {
+        let mut declared = HashSet::new();
         for item in &module.items {
             let ast::Item::Import(import) = item else {
                 continue;
             };
+            let Some(binding) = import.bound_name() else {
+                continue;
+            };
+            let alias = binding.text.clone();
+            if !declared.insert(alias.clone()) {
+                diagnostics.push(Diagnostic::error(
+                    "duplicate-name",
+                    binding.span,
+                    format!("import binding `{alias}` is already declared in this module"),
+                ));
+                continue;
+            }
+            let module_info = &self.modules[module_id.0 as usize];
+            if module_info.values.contains_key(&alias) || module_info.types.contains_key(&alias) {
+                diagnostics.push(Diagnostic::error(
+                    "duplicate-name",
+                    binding.span,
+                    format!("`{alias}` is already defined in this module"),
+                ));
+                continue;
+            }
             let segments: Vec<&str> = import.path.iter().map(|n| n.text.as_str()).collect();
             let resolved = match segments.as_slice() {
                 ["std", name] => match self.std_module_id(name) {
-                    Some(id) => Some((name.to_string(), id)),
+                    Some(id) => Some(id),
                     None => {
                         diagnostics.push(Diagnostic::error(
                             "unknown-module",
@@ -1236,7 +1470,7 @@ impl World {
                     }
                 },
                 [name] => match user_modules.get(*name) {
-                    Some(id) => Some((name.to_string(), *id)),
+                    Some(id) => Some(*id),
                     None => {
                         diagnostics.push(Diagnostic::error(
                             "unknown-module",
@@ -1250,13 +1484,19 @@ impl World {
                     diagnostics.push(Diagnostic::error(
                         "unknown-module",
                         import.span,
-                        "imports are `import std.<module>` or `import <project_module>`",
+                        "imports are `import std.<module> as <name>` or `import <project_module> as <name>`",
                     ));
                     None
                 }
             };
-            if let Some((alias, id)) = resolved {
-                self.modules[module_id.0 as usize].imports.insert(alias, id);
+            if let Some(id) = resolved {
+                assert!(
+                    self.modules[module_id.0 as usize]
+                        .imports
+                        .insert(alias, id)
+                        .is_none(),
+                    "an import binding was overwritten"
+                );
             }
         }
     }
@@ -1565,12 +1805,13 @@ impl World {
         }
     }
 
-    pub fn lower_signatures(
+    pub(crate) fn lower_signatures(
         &mut self,
         module_id: ModuleId,
         module: &ast::Module,
         diagnostics: &mut Vec<Diagnostic>,
-    ) {
+    ) -> Vec<SignatureTypeCheck> {
+        let mut checks = Vec::new();
         for item in &module.items {
             match item {
                 ast::Item::Struct(def) => {
@@ -1587,6 +1828,12 @@ impl World {
                     let generics: Vec<String> =
                         def.generics.iter().map(|g| g.name.text.clone()).collect();
                     let bounds = self.structs[id.0 as usize].bounds.clone();
+                    let scope = TypeLoweringScope {
+                        module_id,
+                        module,
+                        generics: &generics,
+                        bounds: &bounds,
+                    };
                     let mut fields = Vec::new();
                     for field in &def.fields {
                         if fields.iter().any(|(n, _)| n == &field.name.text) {
@@ -1597,14 +1844,8 @@ impl World {
                             ));
                             continue;
                         }
-                        let ty = self.lower_type(
-                            module_id,
-                            module,
-                            &generics,
-                            &bounds,
-                            field.ty,
-                            diagnostics,
-                        );
+                        let ty =
+                            self.lower_signature_type(scope, field.ty, diagnostics, &mut checks);
                         fields.push((field.name.text.clone(), ty));
                     }
                     self.structs[id.0 as usize].fields = fields;
@@ -1623,6 +1864,12 @@ impl World {
                     let generics: Vec<String> =
                         def.generics.iter().map(|g| g.name.text.clone()).collect();
                     let bounds = self.enums[id.0 as usize].bounds.clone();
+                    let scope = TypeLoweringScope {
+                        module_id,
+                        module,
+                        generics: &generics,
+                        bounds: &bounds,
+                    };
                     let mut variants = Vec::new();
                     for variant in &def.variants {
                         if variants
@@ -1639,16 +1886,7 @@ impl World {
                         let payload = variant
                             .payload
                             .iter()
-                            .map(|&t| {
-                                self.lower_type(
-                                    module_id,
-                                    module,
-                                    &generics,
-                                    &bounds,
-                                    t,
-                                    diagnostics,
-                                )
-                            })
+                            .map(|&t| self.lower_signature_type(scope, t, diagnostics, &mut checks))
                             .collect();
                         variants.push((variant.name.text.clone(), payload));
                     }
@@ -1671,38 +1909,37 @@ impl World {
                     let generics: Vec<String> =
                         def.generics.iter().map(|g| g.name.text.clone()).collect();
                     let bounds = self.fns[id.0 as usize].bounds.clone();
+                    let scope = TypeLoweringScope {
+                        module_id,
+                        module,
+                        generics: &generics,
+                        bounds: &bounds,
+                    };
                     let nonescaping = super::escape::nonescaping_params(module, def);
                     let mut params = Vec::new();
                     for (index, param) in def.params.iter().enumerate() {
-                        if params.iter().any(|p: &ParamSig| p.name == param.name.text) {
-                            diagnostics.push(Diagnostic::error(
-                                "duplicate-param",
-                                param.name.span,
-                                format!("parameter `{}` appears twice", param.name.text),
-                            ));
-                            continue;
-                        }
-                        let ty = self.lower_type(
-                            module_id,
-                            module,
-                            &generics,
-                            &bounds,
-                            param.ty,
-                            diagnostics,
-                        );
+                        let ty =
+                            self.lower_signature_type(scope, param.ty, diagnostics, &mut checks);
+                        let pattern = module.pat(param.pattern);
+                        let label = match &pattern.kind {
+                            ast::PatKind::Path {
+                                segments,
+                                args: None,
+                            } if segments.len() == 1 => Some(segments[0].text.clone()),
+                            _ => None,
+                        };
                         params.push(ParamSig {
-                            name: param.name.text.clone(),
+                            label,
+                            pattern: param.pattern,
                             inout: param.inout,
                             ty,
                             default: param.default,
-                            span: param.name.span,
+                            span: pattern.span,
                             nonescaping: nonescaping[index],
                         });
                     }
                     let ret = match def.ret {
-                        Some(t) => {
-                            self.lower_type(module_id, module, &generics, &bounds, t, diagnostics)
-                        }
+                        Some(t) => self.lower_signature_type(scope, t, diagnostics, &mut checks),
                         None => Ty::unit(),
                     };
                     let declared_effects =
@@ -1730,12 +1967,68 @@ impl World {
                     if self.consts[id.0 as usize].value != def.value {
                         continue;
                     }
-                    let annotation = def
-                        .ty
-                        .map(|t| self.lower_type(module_id, module, &[], &[], t, diagnostics));
+                    let annotation = def.ty.map(|t| {
+                        self.lower_signature_type(
+                            TypeLoweringScope {
+                                module_id,
+                                module,
+                                generics: &[],
+                                bounds: &[],
+                            },
+                            t,
+                            diagnostics,
+                            &mut checks,
+                        )
+                    });
                     self.consts[id.0 as usize].annotation = annotation;
                 }
                 _ => {}
+            }
+        }
+        checks
+    }
+
+    pub(crate) fn validate_signature_types(
+        &self,
+        checks: Vec<SignatureTypeCheck>,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) {
+        let mut resource_shapes = HashSet::new();
+        for check in checks {
+            match check {
+                SignatureTypeCheck::MapKey {
+                    key,
+                    bounds,
+                    names,
+                    span,
+                } => self.require_hashable_key(&key, &bounds, &names, span, diagnostics),
+                SignatureTypeCheck::SetElement {
+                    element,
+                    bounds,
+                    names,
+                    span,
+                } => {
+                    self.require_hashable_set_element(&element, &bounds, &names, span, diagnostics)
+                }
+                SignatureTypeCheck::Bound {
+                    arg,
+                    wanted,
+                    outer,
+                    owner,
+                    span,
+                } => self.require_type_bound(&arg, wanted, &outer, &owner, span, diagnostics),
+                SignatureTypeCheck::ResourceShape { ty, span } => {
+                    let shown = display(&ty, self);
+                    if self.illegal_resource(&ty) && resource_shapes.insert(shown.clone()) {
+                        diagnostics.push(Diagnostic::error(
+                            "resource-inside",
+                            span,
+                            format!(
+                                "`{shown}` puts a resource inside another type — a resource can be a binding, a parameter, a return, a field of another resource, or the payload of an `Option` or `Result`, and nothing else"
+                            ),
+                        ));
+                    }
+                }
             }
         }
     }
@@ -1851,7 +2144,7 @@ impl World {
         set
     }
 
-    /// TypeRef â†’ Ty within a module and a generic scope.
+    /// TypeRef to Ty within a module and a generic scope.
     pub fn lower_type(
         &self,
         module_id: ModuleId,
@@ -1861,23 +2154,54 @@ impl World {
         ty: ast::TypeId,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Ty {
-        let type_ref = module.ty(ty);
+        self.lower_type_with(
+            TypeLoweringScope {
+                module_id,
+                module,
+                generics,
+                bounds,
+            },
+            ty,
+            diagnostics,
+            &mut TypeCheckMode::Immediate,
+        )
+    }
+
+    fn lower_signature_type(
+        &self,
+        scope: TypeLoweringScope<'_>,
+        ty: ast::TypeId,
+        diagnostics: &mut Vec<Diagnostic>,
+        checks: &mut Vec<SignatureTypeCheck>,
+    ) -> Ty {
+        let lowered =
+            self.lower_type_with(scope, ty, diagnostics, &mut TypeCheckMode::Deferred(checks));
+        checks.push(SignatureTypeCheck::ResourceShape {
+            ty: lowered.clone(),
+            span: scope.module.ty(ty).span,
+        });
+        lowered
+    }
+
+    fn lower_type_with(
+        &self,
+        scope: TypeLoweringScope<'_>,
+        ty: ast::TypeId,
+        diagnostics: &mut Vec<Diagnostic>,
+        checks: &mut TypeCheckMode<'_>,
+    ) -> Ty {
+        let type_ref = scope.module.ty(ty);
         match &type_ref.kind {
             ast::TypeRefKind::Missing => Ty::Error,
             ast::TypeRefKind::Tuple(elems) => Ty::Tuple(
                 elems
                     .iter()
-                    .map(|&t| self.lower_type(module_id, module, generics, bounds, t, diagnostics))
+                    .map(|&t| self.lower_type_with(scope, t, diagnostics, checks))
                     .collect(),
             ),
-            ast::TypeRefKind::Optional(inner) => self.option_of(self.lower_type(
-                module_id,
-                module,
-                generics,
-                bounds,
-                *inner,
-                diagnostics,
-            )),
+            ast::TypeRefKind::Optional(inner) => {
+                self.option_of(self.lower_type_with(scope, *inner, diagnostics, checks))
+            }
             ast::TypeRefKind::Fn { params, ret, uses } => {
                 if let Some(clause) = uses {
                     diagnostics.push(Diagnostic::error(
@@ -1890,14 +2214,10 @@ impl World {
                 Ty::Fn(
                     params
                         .iter()
-                        .map(|&t| {
-                            self.lower_type(module_id, module, generics, bounds, t, diagnostics)
-                        })
+                        .map(|&t| self.lower_type_with(scope, t, diagnostics, checks))
                         .collect(),
                     Box::new(match ret {
-                        Some(r) => {
-                            self.lower_type(module_id, module, generics, bounds, *r, diagnostics)
-                        }
+                        Some(r) => self.lower_type_with(scope, *r, diagnostics, checks),
                         None => Ty::unit(),
                     }),
                 )
@@ -1905,30 +2225,28 @@ impl World {
             ast::TypeRefKind::Path { segments, args } => {
                 let args: Vec<Ty> = args
                     .iter()
-                    .map(|&t| self.lower_type(module_id, module, generics, bounds, t, diagnostics))
+                    .map(|&t| self.lower_type_with(scope, t, diagnostics, checks))
                     .collect();
-                self.lower_path_type(
-                    module_id,
-                    (generics, bounds),
-                    segments,
-                    args,
-                    type_ref.span,
-                    diagnostics,
-                )
+                self.lower_path_type(scope, segments, args, type_ref.span, diagnostics, checks)
             }
         }
     }
 
     fn lower_path_type(
         &self,
-        module_id: ModuleId,
-        scope: (&[String], &[BTreeSet<Trait>]),
+        scope: TypeLoweringScope<'_>,
         segments: &[ast::Name],
         args: Vec<Ty>,
         span: Span,
         diagnostics: &mut Vec<Diagnostic>,
+        checks: &mut TypeCheckMode<'_>,
     ) -> Ty {
-        let (generics, bounds) = scope;
+        let TypeLoweringScope {
+            module_id,
+            generics,
+            bounds,
+            ..
+        } = scope;
         let arity = |expected: usize, name: &str, diagnostics: &mut Vec<Diagnostic>| {
             if args.len() != expected {
                 diagnostics.push(Diagnostic::error(
@@ -1981,7 +2299,19 @@ impl World {
                         }
                         let mut it = args.into_iter();
                         let key = it.next().unwrap();
-                        self.require_hashable_key(&key, bounds, generics, span, diagnostics);
+                        match checks {
+                            TypeCheckMode::Immediate => {
+                                self.require_hashable_key(&key, bounds, generics, span, diagnostics)
+                            }
+                            TypeCheckMode::Deferred(checks) => {
+                                checks.push(SignatureTypeCheck::MapKey {
+                                    key: key.clone(),
+                                    bounds: bounds.to_vec(),
+                                    names: generics.to_vec(),
+                                    span,
+                                });
+                            }
+                        }
                         return Ty::Map(Box::new(key), Box::new(it.next().unwrap()));
                     }
                     "Set" => {
@@ -1989,13 +2319,23 @@ impl World {
                             return Ty::Error;
                         }
                         let elem = args.into_iter().next().unwrap();
-                        self.require_hashable_set_element(
-                            &elem,
-                            bounds,
-                            generics,
-                            span,
-                            diagnostics,
-                        );
+                        match checks {
+                            TypeCheckMode::Immediate => self.require_hashable_set_element(
+                                &elem,
+                                bounds,
+                                generics,
+                                span,
+                                diagnostics,
+                            ),
+                            TypeCheckMode::Deferred(checks) => {
+                                checks.push(SignatureTypeCheck::SetElement {
+                                    element: elem.clone(),
+                                    bounds: bounds.to_vec(),
+                                    names: generics.to_vec(),
+                                    span,
+                                });
+                            }
+                        }
                         return Ty::Set(Box::new(elem));
                     }
                     "Deque" => {
@@ -2026,18 +2366,60 @@ impl World {
                         if !arity(1, "Task", diagnostics) {
                             return Ty::Error;
                         }
-                        return Ty::Task(Box::new(args.into_iter().next().unwrap()));
+                        let payload = args.into_iter().next().unwrap();
+                        match checks {
+                            TypeCheckMode::Immediate => self.require_type_bound(
+                                &payload,
+                                Trait::Data,
+                                bounds,
+                                "Task",
+                                span,
+                                diagnostics,
+                            ),
+                            TypeCheckMode::Deferred(checks) => {
+                                checks.push(SignatureTypeCheck::Bound {
+                                    arg: payload.clone(),
+                                    wanted: Trait::Data,
+                                    outer: bounds.to_vec(),
+                                    owner: "Task".to_string(),
+                                    span,
+                                });
+                            }
+                        }
+                        return Ty::Task(Box::new(payload));
                     }
                     "Channel" => {
                         if !arity(1, "Channel", diagnostics) {
                             return Ty::Error;
                         }
-                        return Ty::Chan(Box::new(args.into_iter().next().unwrap()));
+                        let payload = args.into_iter().next().unwrap();
+                        match checks {
+                            TypeCheckMode::Immediate => self.require_type_bound(
+                                &payload,
+                                Trait::Data,
+                                bounds,
+                                "Channel",
+                                span,
+                                diagnostics,
+                            ),
+                            TypeCheckMode::Deferred(checks) => {
+                                checks.push(SignatureTypeCheck::Bound {
+                                    arg: payload.clone(),
+                                    wanted: Trait::Data,
+                                    outer: bounds.to_vec(),
+                                    owner: "Channel".to_string(),
+                                    span,
+                                });
+                            }
+                        }
+                        return Ty::Chan(Box::new(payload));
                     }
                     _ => {}
                 }
                 match self.module(module_id).types.get(name) {
-                    Some(def) => self.check_def_arity(*def, args, bounds, span, diagnostics),
+                    Some(def) => {
+                        self.check_def_arity(*def, args, bounds, span, diagnostics, checks)
+                    }
                     None => {
                         diagnostics.push(Diagnostic::error(
                             "unknown-type",
@@ -2073,7 +2455,7 @@ impl World {
                                 ),
                             ));
                         }
-                        self.check_def_arity(*def, args, bounds, span, diagnostics)
+                        self.check_def_arity(*def, args, bounds, span, diagnostics, checks)
                     }
                     None => {
                         diagnostics.push(Diagnostic::error(
@@ -2103,6 +2485,7 @@ impl World {
         outer: &[BTreeSet<Trait>],
         span: Span,
         diagnostics: &mut Vec<Diagnostic>,
+        checks: &mut TypeCheckMode<'_>,
     ) -> Ty {
         let (expected, name, bounds) = match def {
             TypeDef::Struct(id) => {
@@ -2116,18 +2499,20 @@ impl World {
         };
         for (arg, wanted) in args.iter().zip(bounds) {
             for &t in wanted {
-                if traits::holds(self, arg, t, outer) {
-                    continue;
+                match checks {
+                    TypeCheckMode::Immediate => {
+                        self.require_type_bound(arg, t, outer, &name, span, diagnostics);
+                    }
+                    TypeCheckMode::Deferred(checks) => {
+                        checks.push(SignatureTypeCheck::Bound {
+                            arg: arg.clone(),
+                            wanted: t,
+                            outer: outer.to_vec(),
+                            owner: name.clone(),
+                            span,
+                        });
+                    }
                 }
-                let shown = display(arg, self);
-                diagnostics.push(Diagnostic::error(
-                    "missing-bound",
-                    span,
-                    format!(
-                        "`{shown}` must {} here — `{name}` needs it — but it does not",
-                        t.requirement()
-                    ),
-                ));
             }
         }
         if args.len() != expected {
@@ -2146,6 +2531,29 @@ impl World {
             TypeDef::Struct(id) => Ty::Struct(id, args),
             TypeDef::Enum(id) => Ty::Enum(id, args),
         }
+    }
+
+    fn require_type_bound(
+        &self,
+        arg: &Ty,
+        wanted: Trait,
+        outer: &[BTreeSet<Trait>],
+        owner: &str,
+        span: Span,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) {
+        if traits::holds(self, arg, wanted, outer) {
+            return;
+        }
+        let shown = display(arg, self);
+        diagnostics.push(Diagnostic::error(
+            "missing-bound",
+            span,
+            format!(
+                "`{shown}` must {} here — `{owner}` needs it — but it does not",
+                wanted.requirement()
+            ),
+        ));
     }
 }
 
@@ -2274,7 +2682,7 @@ fn resolve_bounds(
                         "unknown-trait",
                         bound.span,
                         format!(
-                            "no trait `{}` — v0.2 derives Show, Eq, Ord and Hash structurally",
+                            "no trait `{}` — v0.2 derives Show, Eq, Ord, Hash, and Data structurally",
                             bound.text
                         ),
                     )),
@@ -2307,4 +2715,44 @@ pub fn key_of(name: &ast::Name) -> String {
 /// Whether a key is one [key_of] invented, rather than one somebody wrote.
 pub fn is_anonymous(key: &str) -> bool {
     key.starts_with('\0')
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn deeply_nested_resource_shapes_fit_a_small_host_stack() {
+        std::thread::Builder::new()
+            .stack_size(1024 * 1024)
+            .spawn(|| {
+                let mut world = World::new();
+                world.structs[world.range.0 as usize].is_resource = true;
+                world.refresh_resource_shapes();
+                let resource = Ty::Struct(world.range, Vec::new());
+
+                let mut wrapped = resource.clone();
+                for _ in 0..100_000 {
+                    wrapped = Ty::Enum(world.option, vec![wrapped]);
+                }
+                assert!(world.holds_resource(&wrapped));
+                assert!(!world.illegal_resource(&wrapped));
+                while let Ty::Enum(_, mut args) = wrapped {
+                    wrapped = args.pop().expect("the test builds unary Options");
+                }
+
+                let mut buried = resource;
+                for _ in 0..100_000 {
+                    buried = Ty::List(Box::new(buried));
+                }
+                assert!(!world.holds_resource(&buried));
+                assert!(world.illegal_resource(&buried));
+                while let Ty::List(inner) = buried {
+                    buried = *inner;
+                }
+            })
+            .expect("small-stack resource worker starts")
+            .join()
+            .expect("resource shape checks stay off the host stack");
+    }
 }

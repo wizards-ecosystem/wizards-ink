@@ -69,6 +69,7 @@ const PIECES: &[&str] = &[
     "return ",
     "try ",
     "import ",
+    "as ",
     "pub ",
     "inout ",
     "test ",

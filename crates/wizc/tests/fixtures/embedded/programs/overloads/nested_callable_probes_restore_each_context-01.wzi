@@ -1,0 +1,21 @@
+struct Inner {
+    g: fn() -> Int
+}
+
+fn g(_inner: Inner) -> String {
+    "function"
+}
+
+struct Outer {
+    f: fn(Int) -> Int
+}
+
+fn f(_outer: Outer, _value: String) -> Int {
+    20
+}
+
+fn main() uses io {
+    let inner = Inner(g: fn() -> Int { 3 })
+    let outer = Outer(f: fn(value: Int) -> Int { value + 1 })
+    print("{outer.f(inner.g())}")
+}

@@ -1,0 +1,5 @@
+struct Message {
+    reply: Channel<Message>
+}
+
+fn main() {}

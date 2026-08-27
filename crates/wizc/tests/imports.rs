@@ -1,0 +1,65 @@
+use wizc::project::{self, ModuleData};
+
+const ALIAS_MAIN: &str =
+    include_str!("fixtures/embedded/programs/imports/the_written_binding_is_the_qualifier-01.wzi");
+const ALIAS_GEOMETRY: &str =
+    include_str!("fixtures/embedded/programs/imports/the_written_binding_is_the_qualifier-02.wzi");
+const COLLISIONS: &[&str] = &[
+    include_str!("fixtures/embedded/templates/imports/two_imports_cannot_overwrite-01.wzi"),
+    include_str!("fixtures/embedded/templates/imports/an_import_cannot_overwrite_a_value-01.wzi"),
+    include_str!("fixtures/embedded/templates/imports/an_import_cannot_overwrite_a_type-01.wzi"),
+];
+
+fn module(name: &str, source: &str) -> ModuleData {
+    let module = project::analyze_source(name, name, source.to_string());
+    assert!(
+        module.syntax_diagnostics().is_empty(),
+        "{:?}",
+        module.syntax_diagnostics()
+    );
+    module
+}
+
+fn codes(modules: &[ModuleData]) -> Vec<&'static str> {
+    project::check_modules(modules, 0)
+        .module_tables
+        .iter()
+        .flat_map(|tables| tables.diagnostics.iter().map(|diagnostic| diagnostic.code))
+        .collect()
+}
+
+#[test]
+fn the_written_binding_is_the_only_qualifier() {
+    let main = module("main", ALIAS_MAIN);
+    let geometry = module("geometry", ALIAS_GEOMETRY);
+    assert!(codes(&[main, geometry]).is_empty());
+}
+
+#[test]
+fn import_bindings_never_overwrite_each_other_or_items() {
+    for source in COLLISIONS {
+        let main = module("main", source);
+        assert_eq!(
+            codes(&[main])
+                .into_iter()
+                .filter(|code| *code == "duplicate-name")
+                .count(),
+            1,
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn program_loading_follows_the_path_not_the_alias() {
+    let root = std::env::temp_dir().join("wizzy-import-alias-path");
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).expect("temp directory");
+    std::fs::write(root.join("main.wzi"), ALIAS_MAIN).expect("entry");
+    std::fs::write(root.join("geometry.wzi"), ALIAS_GEOMETRY).expect("module");
+    let modules = project::load_program(&root.join("main.wzi")).expect("program loads");
+    assert!(modules.iter().any(|module| module.name == "geometry"));
+    assert!(!modules.iter().any(|module| module.name == "shapes"));
+    assert!(codes(&modules).is_empty());
+    let _ = std::fs::remove_dir_all(&root);
+}

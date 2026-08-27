@@ -6,6 +6,7 @@ pub enum NodeKind {
     ErrorTree,
 
     ImportItem,
+    ImportBinding,
     StructItem,
     EnumItem,
     FnItem,

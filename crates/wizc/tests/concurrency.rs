@@ -151,6 +151,16 @@ fn a_failing_child_cancels_its_siblings_and_re_raises() {
 }
 
 #[test]
+fn a_spawned_constant_trap_unwinds_the_task() {
+    let (out, panic) = run(include_str!(
+        "fixtures/embedded/programs/concurrency/a_spawned_constant_trap_unwinds_the_task-01.wzi"
+    ));
+    assert_eq!(out, "");
+    assert!(panic.starts_with("panic: division by zero"), "{panic}");
+    assert!(panic.contains("main.wzi:1"), "{panic}");
+}
+
+#[test]
 fn cancellation_reaches_a_thread_that_never_blocks() {
     let (out, panic) = run(include_str!(
         "fixtures/embedded/programs/concurrency/cancellation_reaches_a_thread_that_never_blocks-01.wzi"
@@ -299,6 +309,17 @@ fn spawn_absorbs_what_the_spawned_body_does() {
     ));
     assert!(
         found.iter().any(|d| d.starts_with("missing-effect")),
+        "{found:?}"
+    );
+}
+
+#[test]
+fn spawned_callbacks_cannot_share_captured_mutation() {
+    let found = diagnostics(include_str!(
+        "fixtures/embedded/programs/concurrency/spawned_callbacks_cannot_share_captured_mutation-01.wzi"
+    ));
+    assert!(
+        found.iter().any(|d| d.starts_with("escaping-capture")),
         "{found:?}"
     );
 }

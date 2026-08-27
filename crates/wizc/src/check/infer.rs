@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use crate::ast::{self, BinOp, ExprId, ExprKind, PatId, StrPart, UnOp};
 use crate::check::exhaust;
@@ -6,12 +6,12 @@ use crate::check::types::*;
 use std::collections::BTreeSet;
 
 use crate::check::traits::{self, Trait};
-use crate::check::world::{TypeDef, ValueDef, World};
+use crate::check::world::{Builtin, TypeDef, ValueDef, World};
 use crate::check::{
     ArgSource, Binding, BodyInfo, CallRes, CallTarget, CaptureSource, ClosureInfo, IndexKind,
     ModuleTables, NameRes, PatRes,
 };
-use crate::diagnostics::{Applicability, Diagnostic, TextEdit};
+use crate::diagnostics::{Applicability, Diagnostic, Severity, TextEdit};
 use crate::span::Span;
 
 pub fn check_fn_body(
@@ -36,8 +36,22 @@ pub fn check_fn_body(
     checker.generic_names = fn_generic_names(ast, info.body, info.span);
 
     checker.push_body(info.body, info.ret.clone(), false);
-    for param in &info.params {
-        checker.declare_param(&param.name, param.inout, param.ty.clone(), param.span);
+    let roots: Vec<u32> = info
+        .params
+        .iter()
+        .map(|param| checker.reserve_param(param.inout, param.ty.clone()))
+        .collect();
+    for (param, root) in info.params.iter().zip(roots) {
+        if param.inout
+            && !matches!(ast.pat(param.pattern).kind, ast::PatKind::Path { ref segments, args: None } if segments.len() == 1)
+        {
+            checker.error(
+                "inout-pattern",
+                param.span,
+                "an `inout` parameter must be one plain name so its value has one place to write back to",
+            );
+        }
+        checker.bind_binder_pattern(param.pattern, &param.ty, false, true, Some(root));
     }
     for param in &info.params {
         if let Some(default) = param.default {
@@ -123,7 +137,7 @@ struct LocalInfo {
     is_param: bool,
     ty: Ty,
     /// Which [Binding] this is, so an unused one can say where it was written.
-    binding: usize,
+    binding: Option<usize>,
     /// Whether the name was ever mentioned after it was bound.
     ///
     /// Any mention counts, including assigning to a `var`: telling a read from
@@ -154,21 +168,6 @@ enum Mutability {
     /// Reached through a closure that outlives the frame, so what it holds is
     /// a copy ([spec/05](../../../../docs/spec/05-functions.md)).
     Copied,
-}
-
-/// A point in the checker's accumulators, for [Checker::rewind].
-///
-/// Every list the checker appends to and reads at the end belongs here. One
-/// that does not is one a probe can leave a duplicate in.
-#[derive(Clone, Copy)]
-struct Found {
-    diagnostics: usize,
-    audit: usize,
-    holes_found: usize,
-    holes: usize,
-    map_keys: usize,
-    stmt_results: usize,
-    bound_checks: usize,
 }
 
 struct BodyCtx {
@@ -205,6 +204,190 @@ enum Resolved {
     Module(ModuleId),
     AmbiguousBuiltin,
     Unknown,
+}
+
+struct MethodSyntax {
+    optional: bool,
+    access_span: Option<Span>,
+    open_paren_span: Option<Span>,
+}
+
+struct MethodReceiver {
+    expr: ExprId,
+    ty: Ty,
+    optional: bool,
+}
+
+struct Checkpoint {
+    u: UnifierCheckpoint,
+    body_depth: usize,
+    body_locals: Vec<usize>,
+    body_captures: Vec<usize>,
+    body_scopes: Vec<Vec<usize>>,
+    body_loops: Vec<u32>,
+    diagnostics: usize,
+    bindings: usize,
+    table_holes: usize,
+    table_undo: usize,
+    body_undo: usize,
+    bound_checks: usize,
+    span_hint: Span,
+    audit: usize,
+    expr_tys: usize,
+    pat_tys: usize,
+    scope_spans: usize,
+    holes_found: usize,
+    visible_from: Option<u32>,
+    holes: usize,
+    stmt_results: usize,
+    map_keys: usize,
+    const_mode: bool,
+    allow_fn_param: bool,
+    scope_depth: u32,
+    candidate_probe: Option<CandidateProbeCheckpoint>,
+}
+
+enum TableUndo {
+    Name(ExprId, Option<NameRes>),
+    Call(ExprId, Option<CallRes>),
+    Field(ExprId, Option<u32>),
+    Index(ExprId, Option<IndexKind>),
+    Pattern(PatId, Option<PatRes>),
+    Body(ExprId, Option<BodyInfo>),
+    Closure(ExprId, Option<ClosureInfo>),
+    Optional(ExprId, Option<bool>),
+}
+
+enum BodyUndo {
+    Used(usize, usize, bool),
+    Cell(usize, u32),
+    CaptureCell(usize, u32),
+}
+
+fn restore_entry<K: Eq + std::hash::Hash, V>(map: &mut HashMap<K, V>, key: K, old: Option<V>) {
+    match old {
+        Some(value) => {
+            map.insert(key, value);
+        }
+        None => {
+            map.remove(&key);
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct ProbeStart {
+    diagnostics: usize,
+    audit: usize,
+    holes_found: usize,
+    holes: usize,
+    stmt_results: usize,
+    map_keys: usize,
+    bound_checks: usize,
+    expr_tys: usize,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ProbeViability {
+    Invalid,
+    Viable,
+    Potential,
+}
+
+struct ProbeOutcome {
+    viability: ProbeViability,
+    missing: bool,
+    used: Vec<(usize, usize)>,
+}
+
+impl ProbeOutcome {
+    fn is_possible(&self) -> bool {
+        self.viability != ProbeViability::Invalid
+    }
+}
+
+#[derive(Default)]
+struct CandidateProbe {
+    potential: bool,
+    potential_events: u32,
+    missing: bool,
+    tainted_audit: Vec<usize>,
+    tainted_expr_tys: Vec<usize>,
+}
+
+struct CandidateProbeCheckpoint {
+    potential: bool,
+    potential_events: u32,
+    missing: bool,
+    tainted_audit: usize,
+    tainted_expr_tys: usize,
+}
+
+impl CandidateProbe {
+    fn checkpoint(&self) -> CandidateProbeCheckpoint {
+        CandidateProbeCheckpoint {
+            potential: self.potential,
+            potential_events: self.potential_events,
+            missing: self.missing,
+            tainted_audit: self.tainted_audit.len(),
+            tainted_expr_tys: self.tainted_expr_tys.len(),
+        }
+    }
+
+    fn restore(&mut self, checkpoint: CandidateProbeCheckpoint) {
+        self.potential = checkpoint.potential;
+        self.potential_events = checkpoint.potential_events;
+        self.missing = checkpoint.missing;
+        debug_assert!(self.tainted_audit.len() >= checkpoint.tainted_audit);
+        self.tainted_audit.truncate(checkpoint.tainted_audit);
+        debug_assert!(self.tainted_expr_tys.len() >= checkpoint.tainted_expr_tys);
+        self.tainted_expr_tys.truncate(checkpoint.tainted_expr_tys);
+    }
+}
+
+#[derive(Default)]
+struct RecoveryBindings {
+    active: HashMap<String, Vec<Vec<Span>>>,
+    scopes: Vec<Vec<String>>,
+}
+
+impl RecoveryBindings {
+    fn push_scope(&mut self) {
+        self.scopes.push(Vec::new());
+    }
+
+    fn pop_scope(&mut self) {
+        for name in self
+            .scopes
+            .pop()
+            .expect("a recovery scope")
+            .into_iter()
+            .rev()
+        {
+            let entries = self.active.get_mut(&name).expect("a recovery binding");
+            entries.pop();
+            if entries.is_empty() {
+                self.active.remove(&name);
+            }
+        }
+    }
+
+    fn bind(&mut self, name: String, mut declarations: Vec<Span>) {
+        declarations.sort_unstable_by_key(|span| (span.start, span.end));
+        declarations.dedup();
+        self.active
+            .entry(name.clone())
+            .or_default()
+            .push(declarations);
+        self.scopes.last_mut().expect("a recovery scope").push(name);
+    }
+
+    fn resolve(&self, name: &str) -> Option<&[Span]> {
+        self.active
+            .get(name)
+            .and_then(|entries| entries.last())
+            .map(Vec::as_slice)
+    }
 }
 
 struct Checker<'a> {
@@ -249,6 +432,13 @@ struct Checker<'a> {
     /// How many `scope` blocks enclose what is being checked — a `spawn`
     /// outside one would outlive everything.
     scope_depth: u32,
+    transactions: u32,
+    table_undo: Vec<TableUndo>,
+    body_undo: Vec<BodyUndo>,
+    candidate_probe: Option<CandidateProbe>,
+    recovered_inputs: HashMap<ExprId, bool>,
+    recovered_binding_uses: HashSet<Span>,
+    binder: Option<(bool, bool)>,
 }
 
 impl<'a> Checker<'a> {
@@ -288,6 +478,89 @@ impl<'a> Checker<'a> {
             scope_depth: 0,
             const_mode: false,
             allow_fn_param: false,
+            transactions: 0,
+            table_undo: Vec::new(),
+            body_undo: Vec::new(),
+            candidate_probe: None,
+            recovered_inputs: HashMap::new(),
+            recovered_binding_uses: HashSet::new(),
+            binder: None,
+        }
+    }
+
+    fn insert_name_res(&mut self, expr: ExprId, value: NameRes) {
+        let old = self.tables.name_res.insert(expr, value);
+        if self.transactions > 0 {
+            self.table_undo.push(TableUndo::Name(expr, old));
+        }
+    }
+
+    fn insert_call_res(&mut self, expr: ExprId, value: CallRes) {
+        let old = self.tables.call_res.insert(expr, value);
+        if self.transactions > 0 {
+            self.table_undo.push(TableUndo::Call(expr, old));
+        }
+    }
+
+    fn insert_field_res(&mut self, expr: ExprId, value: u32) {
+        let old = self.tables.field_res.insert(expr, value);
+        if self.transactions > 0 {
+            self.table_undo.push(TableUndo::Field(expr, old));
+        }
+    }
+
+    fn insert_index_kind(&mut self, expr: ExprId, value: IndexKind) {
+        let old = self.tables.index_kind.insert(expr, value);
+        if self.transactions > 0 {
+            self.table_undo.push(TableUndo::Index(expr, old));
+        }
+    }
+
+    fn insert_pat_res(&mut self, pat: PatId, value: PatRes) {
+        let old = self.tables.pat_res.insert(pat, value);
+        if self.transactions > 0 {
+            self.table_undo.push(TableUndo::Pattern(pat, old));
+        }
+    }
+
+    fn insert_body_info(&mut self, expr: ExprId, value: BodyInfo) {
+        let old = self.tables.bodies.insert(expr, value);
+        if self.transactions > 0 {
+            self.table_undo.push(TableUndo::Body(expr, old));
+        }
+    }
+
+    fn insert_closure_info(&mut self, expr: ExprId, value: ClosureInfo) {
+        let old = self.tables.closures.insert(expr, value);
+        if self.transactions > 0 {
+            self.table_undo.push(TableUndo::Closure(expr, old));
+        }
+    }
+
+    fn insert_opt_flatten(&mut self, expr: ExprId, value: bool) {
+        let old = self.tables.opt_flatten.insert(expr, value);
+        if self.transactions > 0 {
+            self.table_undo.push(TableUndo::Optional(expr, old));
+        }
+    }
+
+    fn mark_used(&mut self, body: usize, local: usize) {
+        let old = self.bodies[body].locals[local].used;
+        if self.transactions > 0 {
+            self.body_undo.push(BodyUndo::Used(body, local, old));
+        }
+        self.bodies[body].locals[local].used = true;
+    }
+
+    fn insert_cell(&mut self, body: usize, slot: u32) {
+        if self.bodies[body].cells.insert(slot) && self.transactions > 0 {
+            self.body_undo.push(BodyUndo::Cell(body, slot));
+        }
+    }
+
+    fn insert_capture_cell(&mut self, body: usize, slot: u32) {
+        if self.bodies[body].capture_cells.insert(slot) && self.transactions > 0 {
+            self.body_undo.push(BodyUndo::CaptureCell(body, slot));
         }
     }
 
@@ -433,7 +706,9 @@ impl<'a> Checker<'a> {
             {
                 continue;
             }
-            let binding = &self.tables.bindings[local.binding];
+            let Some(binding) = local.binding.map(|binding| &self.tables.bindings[binding]) else {
+                continue;
+            };
             let (name, span) = (binding.name.clone(), binding.decl);
             let mut diagnostic = Diagnostic::error(
                 "unused-binding",
@@ -449,7 +724,7 @@ impl<'a> Checker<'a> {
         self.scope_spans.pop();
         let body = self.bodies.pop().expect("body");
         self.report_unused_bindings(&body);
-        self.tables.bodies.insert(
+        self.insert_body_info(
             body.key,
             BodyInfo {
                 slots: body.locals.len() as u32,
@@ -457,7 +732,7 @@ impl<'a> Checker<'a> {
             },
         );
         if !self.bodies.is_empty() {
-            self.tables.closures.insert(
+            self.insert_closure_info(
                 body.key,
                 ClosureInfo {
                     escaping: body.escaping,
@@ -482,15 +757,8 @@ impl<'a> Checker<'a> {
         self.body().scopes.pop();
     }
 
-    fn declare_param(&mut self, name: &str, inout: bool, ty: Ty, span: Span) -> u32 {
-        self.declare(name, inout, true, ty, span)
-    }
-
-    fn declare_local(&mut self, name: &str, mutable: bool, ty: Ty, span: Span) -> u32 {
-        self.declare(name, mutable, false, ty, span)
-    }
-
     fn declare(&mut self, name: &str, assignable: bool, is_param: bool, ty: Ty, span: Span) -> u32 {
+        let recovered_use = self.recovered_binding_uses.contains(&span);
         let body = self.bodies.last_mut().expect("body");
         let scope = body.scopes.last().expect("scope");
         if name != "_" && scope.iter().any(|(n, _)| n == name) {
@@ -516,20 +784,69 @@ impl<'a> Checker<'a> {
             assignable,
             is_param,
             ty,
-            binding,
+            binding: Some(binding),
             // A parameter is the caller's contract, not the body's choice, so
             // it is never unused in the sense worth reporting. `_` is the
             // spelling for "I do not want this", so it is already answered.
             // And a name bound with nothing known about it is one `mark_pattern`
             // put in scope so the body would not report a name the author did
             // write — whether it is a binding at all is what was not known.
-            used: is_param || name.starts_with('_') || nothing_known,
+            used: is_param || name.starts_with('_') || nothing_known || recovered_use,
         });
         body.scopes
             .last_mut()
             .expect("scope")
             .push((name.to_string(), slot));
         slot
+    }
+
+    fn reserve_param(&mut self, inout: bool, ty: Ty) -> u32 {
+        let slot = self.body().locals.len() as u32;
+        self.body().locals.push(LocalInfo {
+            assignable: inout,
+            is_param: true,
+            ty,
+            binding: None,
+            used: true,
+        });
+        slot
+    }
+
+    fn attach_param_name(&mut self, slot: u32, name: &str, span: Span) {
+        let ty = self.body().locals[slot as usize].ty.clone();
+        let assignable = self.body().locals[slot as usize].assignable;
+        let over = *self.scope_spans.last().expect("a scope");
+        if self
+            .body()
+            .scopes
+            .last()
+            .expect("scope")
+            .iter()
+            .any(|(n, _)| n == name)
+        {
+            self.error(
+                "duplicate-binding",
+                span,
+                format!(
+                    "`{name}` is already defined in this scope â€” shadowing needs a new scope"
+                ),
+            );
+        }
+        self.tables.bindings.push(Binding {
+            name: name.to_string(),
+            ty,
+            decl: span,
+            visible_from: self.visible_from.unwrap_or(span.start),
+            over,
+            assignable,
+            is_param: true,
+        });
+        self.body().locals[slot as usize].binding = Some(self.tables.bindings.len() - 1);
+        self.body()
+            .scopes
+            .last_mut()
+            .expect("scope")
+            .push((name.to_string(), slot));
     }
 
     /// Finds a name in the local scopes of the current or an enclosing body,
@@ -571,7 +888,7 @@ impl<'a> Checker<'a> {
         // The one place a local name is resolved, whether to read it, to assign
         // to it, or to capture it — so it is the one place that has to say the
         // name was mentioned.
-        self.bodies[level].locals[slot as usize].used = true;
+        self.mark_used(level, slot as usize);
 
         if level == top {
             let local = &self.bodies[level].locals[slot as usize];
@@ -607,10 +924,10 @@ impl<'a> Checker<'a> {
                     if !self.bodies[i].escaping {
                         match source {
                             CaptureSource::Local(s) => {
-                                self.bodies[i - 1].cells.insert(s);
+                                self.insert_cell(i - 1, s);
                             }
                             CaptureSource::Capture(c) => {
-                                self.bodies[i - 1].capture_cells.insert(c);
+                                self.insert_capture_cell(i - 1, c);
                             }
                         }
                     }
@@ -648,6 +965,9 @@ impl<'a> Checker<'a> {
         if let Some(def) = module.values.get(name) {
             return self.value_def_to_resolved(def.clone());
         }
+        if let Some(&id) = module.imports.get(name) {
+            return Resolved::Module(id);
+        }
         if let Some(def) = self.world.prelude_values.get(name) {
             // A name the prelude also defines as a function overloads on the
             // first argument, even when the builtin side of it does not.
@@ -672,9 +992,6 @@ impl<'a> Checker<'a> {
             "Result" => return Resolved::EnumType(self.world.result),
             "ParseError" => return Resolved::EnumType(self.world.parse_error),
             _ => {}
-        }
-        if let Some(&id) = module.imports.get(name) {
-            return Resolved::Module(id);
         }
         Resolved::Unknown
     }
@@ -782,7 +1099,7 @@ impl<'a> Checker<'a> {
     }
 
     /// Whether a builtin under this name takes such a receiver.
-    fn builtin_takes_first(&mut self, name: &str, receiver: &Ty) -> bool {
+    fn builtin_takes_first(&self, name: &str, receiver: &Ty) -> bool {
         let Some(ValueDef::Builtins(set)) = self.world.prelude_values.get(name).cloned() else {
             return false;
         };
@@ -790,9 +1107,11 @@ impl<'a> Checker<'a> {
             let sig = self.world.builtin(*id);
             let params = sig.params.clone();
             let generics = sig.generics as usize;
-            let args = self.u.fresh_many(generics);
+            let receiver = self.u.known(receiver);
+            let mut probe = Unifier::default();
+            let args = probe.fresh_many(generics);
             match params.first() {
-                Some(first) => self.u.probe(receiver, &first.instantiate(&args)),
+                Some(first) => probe.unify(&receiver, &first.instantiate(&args)).is_ok(),
                 None => false,
             }
         })
@@ -860,6 +1179,10 @@ impl<'a> Checker<'a> {
     // ---- expressions ----
 
     fn infer_expr(&mut self, expr: ExprId, expected: Option<&Ty>) -> Ty {
+        let potential_events = self
+            .candidate_probe
+            .as_ref()
+            .map_or(0, |probe| probe.potential_events);
         let span = self.ast.expr(expr).span;
         let outer = std::mem::replace(&mut self.span_hint, span);
         let ty = self.infer_expr_inner(expr, expected);
@@ -867,8 +1190,16 @@ impl<'a> Checker<'a> {
         if let Some(exp) = expected {
             self.unify_at(&ty, exp, span, "this expression");
         }
+        let audit = self.audit.len();
         self.audit.push((span, ty.clone()));
+        let expr_ty = self.expr_tys.len();
         self.expr_tys.push((expr, ty.clone()));
+        if let Some(probe) = &mut self.candidate_probe
+            && probe.potential_events > potential_events
+        {
+            probe.tainted_audit.push(audit);
+            probe.tainted_expr_tys.push(expr_ty);
+        }
         ty
     }
 
@@ -885,7 +1216,12 @@ impl<'a> Checker<'a> {
             return Ty::Error;
         }
         match kind {
-            ExprKind::Missing => Ty::Error,
+            ExprKind::Missing => {
+                if let Some(probe) = &mut self.candidate_probe {
+                    probe.missing = true;
+                }
+                Ty::Error
+            }
             // A jump produces no value, so it is `Never` and fits wherever a
             // value is wanted
             // ([ADR-0045](../../../../docs/decisions/0045-never-expressions.md)).
@@ -953,7 +1289,20 @@ impl<'a> Checker<'a> {
                 name,
                 args,
                 optional,
-            } => self.infer_method_call(expr, base, &name, &args, optional, span),
+                access_span,
+                open_paren_span,
+            } => self.infer_method_call(
+                expr,
+                base,
+                &name,
+                &args,
+                MethodSyntax {
+                    optional,
+                    access_span,
+                    open_paren_span,
+                },
+                span,
+            ),
             ExprKind::Call { callee, args } => self.infer_call(expr, callee, &args, span),
             ExprKind::Index { base, index } => self.infer_index(expr, base, index, false, span).0,
             ExprKind::Range { .. } => {
@@ -1029,7 +1378,10 @@ impl<'a> Checker<'a> {
                 // expression that started it, so its captures are copies.
                 let ty = self.infer_closure(thunk, None, true);
                 match self.u.shallow(&ty) {
-                    Ty::Fn(_, ret) => Ty::Task(ret),
+                    Ty::Fn(_, ret) => {
+                        self.require(&ret, Trait::Data, span, "a spawned task owns its result");
+                        Ty::Task(ret)
+                    }
                     _ => Ty::Error,
                 }
             }
@@ -1209,11 +1561,11 @@ impl<'a> Checker<'a> {
                         ),
                     );
                 }
-                self.tables.name_res.insert(expr, res);
+                self.insert_name_res(expr, res);
                 ty
             }
             Resolved::StructType(id) => {
-                self.tables.name_res.insert(expr, NameRes::StructCtor(id));
+                self.insert_name_res(expr, NameRes::StructCtor(id));
                 let info = self.world.struct_info(id);
                 let bounds = info.bounds.clone();
                 let what = info.name.clone();
@@ -1315,6 +1667,9 @@ impl<'a> Checker<'a> {
         }
 
         let base_ty = self.infer_expr(base, None);
+        if matches!(self.u.shallow(&base_ty), Ty::Error) {
+            return Ty::Error;
+        }
         let inner = if optional {
             let elem = self.u.fresh();
             let opt = self.world.option_of(elem.clone());
@@ -1330,7 +1685,7 @@ impl<'a> Checker<'a> {
                 let info = self.world.struct_info(id);
                 match info.fields.iter().position(|(n, _)| n == &name.text) {
                     Some(idx) => {
-                        self.tables.field_res.insert(expr, idx as u32);
+                        self.insert_field_res(expr, idx as u32);
                         info.fields[idx].1.instantiate(&args)
                     }
                     None => {
@@ -1376,7 +1731,7 @@ impl<'a> Checker<'a> {
             self.u.shallow(&member_ty),
             Ty::Enum(id, _) if id == self.world.option
         );
-        self.tables.opt_flatten.insert(expr, flattens);
+        self.insert_opt_flatten(expr, flattens);
         if flattens {
             member_ty
         } else {
@@ -1447,7 +1802,7 @@ impl<'a> Checker<'a> {
         match self.world.module(module).types.get(&name.text).copied() {
             Some(TypeDef::Struct(id)) => {
                 self.check_type_visibility(TypeDef::Struct(id), &module_name, span);
-                self.tables.name_res.insert(expr, NameRes::StructCtor(id));
+                self.insert_name_res(expr, NameRes::StructCtor(id));
                 let info = self.world.struct_info(id);
                 let bounds = info.bounds.clone();
                 let what = info.name.clone();
@@ -1488,7 +1843,7 @@ impl<'a> Checker<'a> {
                 }
                 match self.value_def_to_resolved(def) {
                     Resolved::Value(res, ty) => {
-                        self.tables.name_res.insert(expr, res);
+                        self.insert_name_res(expr, res);
                         ty
                     }
                     _ => Ty::Error,
@@ -1508,7 +1863,7 @@ impl<'a> Checker<'a> {
         let info = self.world.enum_info(id);
         match info.variant(&name.text) {
             Some(idx) => {
-                self.tables.name_res.insert(expr, NameRes::Variant(id, idx));
+                self.insert_name_res(expr, NameRes::Variant(id, idx));
                 let bounds = info.bounds.clone();
                 let what = info.name.clone();
                 let args = self.instantiate(&bounds, &what);
@@ -1617,41 +1972,8 @@ impl<'a> Checker<'a> {
     ) -> Ty {
         match self.u.shallow(&callee_ty) {
             Ty::Fn(params, ret) => {
-                if args.len() != params.len() {
-                    self.error(
-                        "arity",
-                        span,
-                        format!(
-                            "this function takes {} argument{}, found {}",
-                            params.len(),
-                            if params.len() == 1 { "" } else { "s" },
-                            args.len()
-                        ),
-                    );
-                }
-                let mut sources = Vec::new();
-                for (i, (arg, param)) in args.iter().zip(&params).enumerate() {
-                    if arg.label.is_some() {
-                        self.error(
-                            "unexpected-label",
-                            self.ast.expr(arg.value).span,
-                            "function values take positional arguments",
-                        );
-                    }
-                    if arg.is_ref {
-                        self.error(
-                            "unexpected-ref",
-                            self.ast.expr(arg.value).span,
-                            "`&` marks inout parameters; function values have none",
-                        );
-                    }
-                    self.infer_arg(arg.value, Some(param), false);
-                    sources.push(ArgSource::Given(i as u32));
-                }
-                for arg in args.iter().skip(params.len()) {
-                    self.infer_arg(arg.value, None, false);
-                }
-                self.tables.call_res.insert(
+                let sources = self.check_value_args(&params, args, span);
+                self.insert_call_res(
                     expr,
                     CallRes {
                         target: CallTarget::Value,
@@ -1685,6 +2007,44 @@ impl<'a> Checker<'a> {
                 Ty::Error
             }
         }
+    }
+
+    fn check_value_args(&mut self, params: &[Ty], args: &[ast::Arg], span: Span) -> Vec<ArgSource> {
+        if args.len() != params.len() {
+            self.error(
+                "arity",
+                span,
+                format!(
+                    "this function takes {} argument{}, found {}",
+                    params.len(),
+                    if params.len() == 1 { "" } else { "s" },
+                    args.len()
+                ),
+            );
+        }
+        let mut sources = Vec::new();
+        for (i, (arg, param)) in args.iter().zip(params).enumerate() {
+            if arg.label.is_some() {
+                self.error(
+                    "unexpected-label",
+                    self.ast.expr(arg.value).span,
+                    "function values take positional arguments",
+                );
+            }
+            if arg.is_ref {
+                self.error(
+                    "unexpected-ref",
+                    self.ast.expr(arg.value).span,
+                    "`&` marks inout parameters; function values have none",
+                );
+            }
+            self.infer_arg(arg.value, Some(param), false);
+            sources.push(ArgSource::Given(i as u32));
+        }
+        for arg in args.iter().skip(params.len()) {
+            self.infer_arg(arg.value, None, false);
+        }
+        sources
     }
 
     fn check_variant_call(
@@ -1728,7 +2088,7 @@ impl<'a> Checker<'a> {
             self.infer_arg(arg.value, payload.get(i), false);
             sources.push(ArgSource::Given(i as u32));
         }
-        self.tables.call_res.insert(
+        self.insert_call_res(
             expr,
             CallRes {
                 target: CallTarget::Variant(enm, idx),
@@ -1801,7 +2161,7 @@ impl<'a> Checker<'a> {
                 format!("`{struct_name}` is missing: {}", missing.join(", ")),
             );
         }
-        self.tables.call_res.insert(
+        self.insert_call_res(
             expr,
             CallRes {
                 target: CallTarget::StructCtor(id),
@@ -1809,6 +2169,16 @@ impl<'a> Checker<'a> {
             },
         );
         Ty::Struct(id, generic_args)
+    }
+
+    fn check_builtin_migration(&mut self, id: BuiltinId, span: Span) {
+        if self.world.builtin(id).kind == Builtin::StrLen {
+            self.error(
+                "string-len-migration",
+                span,
+                "String.len() changed from bytes to Unicode code points — use `text.chars().len()` for characters or `text.byte_count()` for UTF-8 bytes during this migration",
+            );
+        }
     }
 
     /// Calls where the target has named parameters: user functions and builtins.
@@ -1847,7 +2217,7 @@ impl<'a> Checker<'a> {
                     .params
                     .iter()
                     .map(|p| ParamView {
-                        name: Some(p.name.clone()),
+                        name: p.label.clone(),
                         inout: p.inout,
                         ty: p.ty.instantiate(&generic_args),
                         default: p.default,
@@ -1857,6 +2227,7 @@ impl<'a> Checker<'a> {
                 ret = info.ret.instantiate(&generic_args);
             }
             CallTarget::Builtin(id) => {
+                self.check_builtin_migration(id, span);
                 let sig = self.world.builtin(id);
                 let bounds = self.builtin_bounds(id);
                 let generic_args = self.instantiate(&bounds, sig.name);
@@ -2023,7 +2394,7 @@ impl<'a> Checker<'a> {
             .filter(|_| params.first().is_some_and(|p| p.inout))
             .map(|(e, _)| *e);
         self.check_exclusivity(args, held_receiver, span);
-        self.tables.call_res.insert(
+        self.insert_call_res(
             expr,
             CallRes {
                 target,
@@ -2046,7 +2417,23 @@ impl<'a> Checker<'a> {
         args: &[ast::Arg],
         span: Span,
     ) -> Ty {
-        let Some(first) = args.first().filter(|arg| arg.label.is_none()) else {
+        let first = args.first().filter(|arg| arg.label.is_none()).or_else(|| {
+            let mut found = args.iter().filter(|arg| {
+                arg.label.as_ref().is_some_and(|label| {
+                    set.iter().any(|id| {
+                        self.world
+                            .fn_info(*id)
+                            .params
+                            .first()
+                            .and_then(|param| param.label.as_deref())
+                            == Some(label.text.as_str())
+                    })
+                })
+            });
+            let first = found.next();
+            first.filter(|_| found.next().is_none())
+        });
+        let Some(first) = first else {
             self.error(
                 "ambiguous-call",
                 span,
@@ -2062,15 +2449,36 @@ impl<'a> Checker<'a> {
         } else {
             self.infer_arg(first.value, None, false)
         };
-        if matches!(first_ty, Ty::Error) {
-            for arg in args.iter().skip(1) {
+        if matches!(self.u.shallow(&first_ty), Ty::Error) {
+            for arg in args.iter().filter(|arg| !std::ptr::eq(*arg, first)) {
+                self.infer_arg(arg.value, None, false);
+            }
+            return Ty::Error;
+        }
+        if !self.u.is_resolved(&first_ty) {
+            self.error(
+                "cannot-infer",
+                span,
+                format!(
+                    "the type here isn't known yet, so `{name}` can't be resolved — annotate it"
+                ),
+            );
+            for arg in args.iter().filter(|arg| !std::ptr::eq(*arg, first)) {
                 self.infer_arg(arg.value, None, false);
             }
             return Ty::Error;
         }
         let mut fits: Vec<FnId> = Vec::new();
         for id in set {
-            if self.fn_takes_first(*id, &first_ty) {
+            let label_fits = first.label.as_ref().is_none_or(|label| {
+                self.world
+                    .fn_info(*id)
+                    .params
+                    .first()
+                    .and_then(|param| param.label.as_deref())
+                    == Some(label.text.as_str())
+            });
+            if label_fits && self.fn_takes_first(*id, &first_ty) {
                 fits.push(*id);
             }
         }
@@ -2083,7 +2491,7 @@ impl<'a> Checker<'a> {
                     span,
                     format!("no `{name}` in that module takes {shown} first"),
                 );
-                for arg in args.iter().skip(1) {
+                for arg in args.iter().filter(|arg| !std::ptr::eq(*arg, first)) {
                     self.infer_arg(arg.value, None, false);
                 }
                 Ty::Error
@@ -2119,11 +2527,11 @@ impl<'a> Checker<'a> {
     /// dot-call disagreed on the same arguments: the direct one picked the
     /// local function silently while the dot-call called it ambiguous, and the
     /// ambiguity was unqualifiable because there is no name for the prelude.
-    fn candidates_for(&mut self, name: &str, first_ty: &Ty) -> Vec<FnId> {
-        if matches!(first_ty, Ty::Error) {
+    fn candidates_for(&self, name: &str, first_ty: &Ty) -> Vec<FnId> {
+        if matches!(self.u.shallow(first_ty), Ty::Error) {
             return Vec::new();
         }
-        let fits = |checker: &mut Self, set: Vec<FnId>| -> Vec<FnId> {
+        let fits = |checker: &Self, set: Vec<FnId>| -> Vec<FnId> {
             let mut out: Vec<FnId> = Vec::new();
             for id in set {
                 if checker.fn_takes_first(id, first_ty) && !out.contains(&id) {
@@ -2177,7 +2585,7 @@ impl<'a> Checker<'a> {
         let firsts: Vec<&str> = ids
             .iter()
             .filter_map(|id| self.world.fn_info(*id).params.first())
-            .map(|param| param.name.as_str())
+            .filter_map(|param| param.label.as_deref())
             .collect();
         // A label names one candidate's first parameter. Two *different*
         // such names in one call name two candidates equally, and taking the
@@ -2204,49 +2612,743 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// How much has been found so far, so that a probe can be undone.
-    ///
-    /// Resolving an overloaded name infers its first argument to find out
-    /// which function this is, and the call below then checks that same
-    /// argument properly and reports there. Everything the probe found is a
-    /// duplicate of what the check will find. Rolling back only the
-    /// diagnostics left the rest — a `???` in that argument was answered
-    /// twice, and so was a value with no text form, because those are
-    /// reported at the end from lists nobody rewound.
-    fn found_so_far(&self) -> Found {
-        Found {
+    fn checkpoint(&mut self) -> Checkpoint {
+        self.transactions += 1;
+        Checkpoint {
+            u: self.u.checkpoint(),
+            body_depth: self.bodies.len(),
+            body_locals: self.bodies.iter().map(|body| body.locals.len()).collect(),
+            body_captures: self.bodies.iter().map(|body| body.captures.len()).collect(),
+            body_scopes: self
+                .bodies
+                .iter()
+                .map(|body| body.scopes.iter().map(Vec::len).collect())
+                .collect(),
+            body_loops: self.bodies.iter().map(|body| body.loop_depth).collect(),
+            diagnostics: self.tables.diagnostics.len(),
+            bindings: self.tables.bindings.len(),
+            table_holes: self.tables.holes.len(),
+            table_undo: self.table_undo.len(),
+            body_undo: self.body_undo.len(),
+            bound_checks: self.bound_checks.len(),
+            span_hint: self.span_hint,
+            audit: self.audit.len(),
+            expr_tys: self.expr_tys.len(),
+            pat_tys: self.pat_tys.len(),
+            scope_spans: self.scope_spans.len(),
+            holes_found: self.holes_found.len(),
+            visible_from: self.visible_from,
+            holes: self.holes.len(),
+            stmt_results: self.stmt_results.len(),
+            map_keys: self.map_keys.len(),
+            const_mode: self.const_mode,
+            allow_fn_param: self.allow_fn_param,
+            scope_depth: self.scope_depth,
+            candidate_probe: self
+                .candidate_probe
+                .as_ref()
+                .map(CandidateProbe::checkpoint),
+        }
+    }
+
+    fn restore(&mut self, checkpoint: Checkpoint) {
+        while self.table_undo.len() > checkpoint.table_undo {
+            match self.table_undo.pop().expect("a table write to undo") {
+                TableUndo::Name(expr, old) => restore_entry(&mut self.tables.name_res, expr, old),
+                TableUndo::Call(expr, old) => restore_entry(&mut self.tables.call_res, expr, old),
+                TableUndo::Field(expr, old) => restore_entry(&mut self.tables.field_res, expr, old),
+                TableUndo::Index(expr, old) => {
+                    restore_entry(&mut self.tables.index_kind, expr, old)
+                }
+                TableUndo::Pattern(pat, old) => restore_entry(&mut self.tables.pat_res, pat, old),
+                TableUndo::Body(expr, old) => restore_entry(&mut self.tables.bodies, expr, old),
+                TableUndo::Closure(expr, old) => {
+                    restore_entry(&mut self.tables.closures, expr, old)
+                }
+                TableUndo::Optional(expr, old) => {
+                    restore_entry(&mut self.tables.opt_flatten, expr, old)
+                }
+            }
+        }
+        while self.body_undo.len() > checkpoint.body_undo {
+            match self.body_undo.pop().expect("a body write to undo") {
+                BodyUndo::Used(body, local, old) if body < checkpoint.body_depth => {
+                    let binding = self.bodies[body].locals[local]
+                        .binding
+                        .expect("a scoped local has a binding");
+                    let declaration = self.tables.bindings[binding].decl;
+                    self.bodies[body].locals[local].used =
+                        old || self.recovered_binding_uses.contains(&declaration);
+                }
+                BodyUndo::Cell(body, slot) if body < checkpoint.body_depth => {
+                    self.bodies[body].cells.remove(&slot);
+                }
+                BodyUndo::CaptureCell(body, slot) if body < checkpoint.body_depth => {
+                    self.bodies[body].capture_cells.remove(&slot);
+                }
+                BodyUndo::Used(..) | BodyUndo::Cell(..) | BodyUndo::CaptureCell(..) => {}
+            }
+        }
+        debug_assert!(self.bodies.len() >= checkpoint.body_depth);
+        self.bodies.truncate(checkpoint.body_depth);
+        for ((((body, locals), captures), scopes), loop_depth) in self
+            .bodies
+            .iter_mut()
+            .zip(checkpoint.body_locals)
+            .zip(checkpoint.body_captures)
+            .zip(checkpoint.body_scopes)
+            .zip(checkpoint.body_loops)
+        {
+            debug_assert_eq!(body.scopes.len(), scopes.len());
+            debug_assert_eq!(body.loop_depth, loop_depth);
+            for (scope, entries) in body.scopes.iter_mut().zip(scopes) {
+                scope.truncate(entries);
+            }
+            body.locals.truncate(locals);
+            body.captures.truncate(captures);
+        }
+        self.tables.diagnostics.truncate(checkpoint.diagnostics);
+        self.tables.bindings.truncate(checkpoint.bindings);
+        self.tables.holes.truncate(checkpoint.table_holes);
+        self.bound_checks.truncate(checkpoint.bound_checks);
+        self.span_hint = checkpoint.span_hint;
+        self.audit.truncate(checkpoint.audit);
+        self.expr_tys.truncate(checkpoint.expr_tys);
+        self.pat_tys.truncate(checkpoint.pat_tys);
+        self.scope_spans.truncate(checkpoint.scope_spans);
+        self.holes_found.truncate(checkpoint.holes_found);
+        self.visible_from = checkpoint.visible_from;
+        self.holes.truncate(checkpoint.holes);
+        self.stmt_results.truncate(checkpoint.stmt_results);
+        self.map_keys.truncate(checkpoint.map_keys);
+        self.const_mode = checkpoint.const_mode;
+        self.allow_fn_param = checkpoint.allow_fn_param;
+        self.scope_depth = checkpoint.scope_depth;
+        match checkpoint.candidate_probe {
+            Some(candidate) => self
+                .candidate_probe
+                .get_or_insert_with(CandidateProbe::default)
+                .restore(candidate),
+            None => self.candidate_probe = None,
+        }
+        self.u.rollback(checkpoint.u);
+        self.transactions -= 1;
+        debug_assert!(
+            self.transactions > 0 || (self.table_undo.is_empty() && self.body_undo.is_empty())
+        );
+    }
+
+    fn commit(&mut self, checkpoint: Checkpoint) {
+        self.u.commit(checkpoint.u);
+        debug_assert!(self.transactions > 0);
+        self.transactions -= 1;
+        if self.transactions == 0 {
+            debug_assert_eq!(checkpoint.table_undo, 0);
+            debug_assert_eq!(checkpoint.body_undo, 0);
+            self.table_undo.clear();
+            self.body_undo.clear();
+        }
+    }
+
+    fn probe_start(&self) -> ProbeStart {
+        ProbeStart {
             diagnostics: self.tables.diagnostics.len(),
             audit: self.audit.len(),
             holes_found: self.holes_found.len(),
             holes: self.holes.len(),
-            map_keys: self.map_keys.len(),
             stmt_results: self.stmt_results.len(),
+            map_keys: self.map_keys.len(),
             bound_checks: self.bound_checks.len(),
+            expr_tys: self.expr_tys.len(),
         }
     }
 
-    fn rewind(&mut self, to: Found) {
-        self.tables.diagnostics.truncate(to.diagnostics);
-        self.audit.truncate(to.audit);
-        self.holes_found.truncate(to.holes_found);
-        self.holes.truncate(to.holes);
-        self.map_keys.truncate(to.map_keys);
-        self.stmt_results.truncate(to.stmt_results);
-        self.bound_checks.truncate(to.bound_checks);
+    fn used_since(&self, checkpoint: &Checkpoint) -> Vec<(usize, usize)> {
+        let mut used: Vec<_> = self.body_undo[checkpoint.body_undo..]
+            .iter()
+            .filter_map(|undo| match undo {
+                BodyUndo::Used(body, local, false)
+                    if *body < checkpoint.body_depth && *local < checkpoint.body_locals[*body] =>
+                {
+                    Some((*body, *local))
+                }
+                _ => None,
+            })
+            .collect();
+        used.sort_unstable();
+        used.dedup();
+        used
+    }
+
+    fn apply_used(&mut self, used: &[(usize, usize)]) {
+        for &(body, local) in used {
+            self.mark_used(body, local);
+        }
+    }
+
+    fn probe_call(&mut self, check: impl FnOnce(&mut Self)) -> ProbeOutcome {
+        debug_assert!(self.candidate_probe.is_none());
+        let checkpoint = self.checkpoint();
+        let start = self.probe_start();
+        self.candidate_probe = Some(CandidateProbe::default());
+        check(self);
+        let probe = self
+            .candidate_probe
+            .take()
+            .expect("an open candidate probe");
+        let viability = if probe.missing {
+            ProbeViability::Invalid
+        } else if self.probe_is_viable(start, &probe) {
+            if probe.potential {
+                ProbeViability::Potential
+            } else {
+                ProbeViability::Viable
+            }
+        } else {
+            ProbeViability::Invalid
+        };
+        let used = self.used_since(&checkpoint);
+        self.restore(checkpoint);
+        self.apply_used(&used);
+        ProbeOutcome {
+            viability,
+            missing: probe.missing,
+            used,
+        }
+    }
+
+    fn recover_call_inputs(&mut self, expr: ExprId, args: &[ast::Arg]) -> bool {
+        if let Some(missing) = self.recovered_inputs.get(&expr) {
+            return *missing;
+        }
+        let (mut bindings, slots) = self.recovery_bindings();
+        let mut uses = HashSet::new();
+        let mut missing = false;
+        for arg in args {
+            missing |= self.recover_input_expr(arg.value, &mut bindings, &mut uses);
+        }
+        self.recovered_inputs.insert(expr, missing);
+        let mut used_slots: Vec<_> = uses
+            .iter()
+            .filter_map(|span| slots.get(span).copied())
+            .collect();
+        used_slots.sort_unstable();
+        used_slots.dedup();
+        self.recovered_binding_uses.extend(uses);
+        for (body, local) in used_slots {
+            if !self.bodies[body].locals[local].used {
+                self.mark_used(body, local);
+            }
+        }
+        missing
+    }
+
+    fn recovery_bindings(&self) -> (RecoveryBindings, HashMap<Span, (usize, usize)>) {
+        let mut recovered = RecoveryBindings::default();
+        let mut slots = HashMap::new();
+        recovered.push_scope();
+        for (body, context) in self.bodies.iter().enumerate() {
+            for scope in &context.scopes {
+                for (name, slot) in scope {
+                    let local = *slot as usize;
+                    let binding = context.locals[local]
+                        .binding
+                        .expect("a scoped local has a binding");
+                    let declaration = self.tables.bindings[binding].decl;
+                    recovered.bind(name.clone(), vec![declaration]);
+                    slots.insert(declaration, (body, local));
+                }
+            }
+        }
+        (recovered, slots)
+    }
+
+    fn recover_input_expr(
+        &mut self,
+        expr: ExprId,
+        bindings: &mut RecoveryBindings,
+        uses: &mut HashSet<Span>,
+    ) -> bool {
+        let cut_short = self.ast.cut_short(expr);
+        let missing = match self.ast.expr(expr).kind.clone() {
+            ExprKind::Missing => true,
+            ExprKind::Name(name) => {
+                if let Some(declarations) = bindings.resolve(&name) {
+                    uses.extend(declarations.iter().copied());
+                }
+                false
+            }
+            ExprKind::Field { base, .. } => self.recover_input_expr(base, bindings, uses),
+            ExprKind::MethodCall { base, args, .. } => {
+                let mut missing = self.recover_input_expr(base, bindings, uses);
+                let mut args_missing = false;
+                for arg in &args {
+                    args_missing |= self.recover_input_expr(arg.value, bindings, uses);
+                }
+                self.recovered_inputs.insert(expr, args_missing);
+                missing |= args_missing;
+                missing
+            }
+            ExprKind::Call { callee, args } => {
+                let mut missing = self.recover_input_expr(callee, bindings, uses);
+                for arg in &args {
+                    missing |= self.recover_input_expr(arg.value, bindings, uses);
+                }
+                missing
+            }
+            ExprKind::Index { base, index } => {
+                let mut missing = self.recover_input_expr(base, bindings, uses);
+                missing |= self.recover_input_expr(index, bindings, uses);
+                missing
+            }
+            ExprKind::Range { start, end, .. } => {
+                let mut missing = self.recover_input_expr(start, bindings, uses);
+                missing |= self.recover_input_expr(end, bindings, uses);
+                missing
+            }
+            ExprKind::Unary { operand, .. } | ExprKind::Try(operand) => {
+                self.recover_input_expr(operand, bindings, uses)
+            }
+            ExprKind::Binary { lhs, rhs, .. } => {
+                let mut missing = self.recover_input_expr(lhs, bindings, uses);
+                missing |= self.recover_input_expr(rhs, bindings, uses);
+                missing
+            }
+            ExprKind::If {
+                cond,
+                then_branch,
+                else_branch,
+            } => {
+                let mut missing = self.recover_input_expr(cond, bindings, uses);
+                missing |= self.recover_input_expr(then_branch, bindings, uses);
+                if let Some(other) = else_branch {
+                    missing |= self.recover_input_expr(other, bindings, uses);
+                }
+                missing
+            }
+            ExprKind::Match { scrutinee, arms } => {
+                let mut missing = self.recover_input_expr(scrutinee, bindings, uses);
+                for arm in arms {
+                    bindings.push_scope();
+                    missing |= self.recovery_pattern_missing(arm.pat);
+                    self.bind_recovery_match_pattern(arm.pat, bindings);
+                    if let Some(guard) = arm.guard {
+                        missing |= self.recover_input_expr(guard, bindings, uses);
+                    }
+                    missing |= self.recover_input_expr(arm.body, bindings, uses);
+                    bindings.pop_scope();
+                }
+                missing
+            }
+            ExprKind::Block(block) => {
+                bindings.push_scope();
+                let mut missing = false;
+                for stmt in &block.stmts {
+                    missing |= self.recover_input_stmt(stmt, bindings, uses);
+                }
+                if let Some(tail) = block.tail {
+                    missing |= self.recover_input_expr(tail, bindings, uses);
+                }
+                bindings.pop_scope();
+                missing
+            }
+            ExprKind::Closure { params, ret, body } => {
+                let mut missing = ret.is_some_and(|ty| self.recovery_type_missing(ty));
+                bindings.push_scope();
+                for param in params {
+                    if let Some(ty) = param.ty {
+                        missing |= self.recovery_type_missing(ty);
+                    }
+                    self.bind_recovery_let_pattern(param.pattern, bindings);
+                }
+                missing |= self.recover_input_expr(body, bindings, uses);
+                bindings.pop_scope();
+                missing
+            }
+            ExprKind::Spawn(body) | ExprKind::Scope(body) => {
+                self.recover_input_expr(body, bindings, uses)
+            }
+            ExprKind::Str(parts) => {
+                let mut missing = false;
+                for part in parts {
+                    if let StrPart::Hole { expr, .. } = part {
+                        missing |= self.recover_input_expr(expr, bindings, uses);
+                    }
+                }
+                missing
+            }
+            ExprKind::List(items) | ExprKind::Tuple(items) => {
+                let mut missing = false;
+                for item in items {
+                    missing |= self.recover_input_expr(item, bindings, uses);
+                }
+                missing
+            }
+            ExprKind::MapLit(entries) => {
+                let mut missing = false;
+                for (key, value) in entries {
+                    missing |= self.recover_input_expr(key, bindings, uses);
+                    missing |= self.recover_input_expr(value, bindings, uses);
+                }
+                missing
+            }
+            ExprKind::Return(Some(value)) => self.recover_input_expr(value, bindings, uses),
+            ExprKind::EmptyCollection { types, .. } => {
+                let mut missing = false;
+                for ty in types {
+                    missing |= self.recovery_type_missing(ty);
+                }
+                missing
+            }
+            ExprKind::Hole
+            | ExprKind::Break
+            | ExprKind::Continue
+            | ExprKind::Return(None)
+            | ExprKind::Int(_)
+            | ExprKind::Float(_)
+            | ExprKind::Bool(_) => false,
+        };
+        cut_short || missing
+    }
+
+    fn recover_input_stmt(
+        &mut self,
+        stmt: &ast::Stmt,
+        bindings: &mut RecoveryBindings,
+        uses: &mut HashSet<Span>,
+    ) -> bool {
+        match stmt.kind.clone() {
+            ast::StmtKind::Let {
+                target, ty, value, ..
+            } => {
+                let mut missing = ty.is_some_and(|ty| self.recovery_type_missing(ty));
+                missing |= self.recover_input_expr(value, bindings, uses);
+                missing |= self.recovery_pattern_missing(target);
+                self.bind_recovery_let_pattern(target, bindings);
+                missing
+            }
+            ast::StmtKind::Assign { target, value, .. } => {
+                let mut missing = self.recover_input_expr(target, bindings, uses);
+                missing |= self.recover_input_expr(value, bindings, uses);
+                missing
+            }
+            ast::StmtKind::Expr(expr) => self.recover_input_expr(expr, bindings, uses),
+            ast::StmtKind::For(loop_) => match loop_ {
+                ast::ForLoop::Iter {
+                    pat,
+                    iterable,
+                    body,
+                } => {
+                    let mut missing = self.recover_input_expr(iterable, bindings, uses);
+                    missing |= self.recovery_pattern_missing(pat);
+                    bindings.push_scope();
+                    self.bind_recovery_let_pattern(pat, bindings);
+                    missing |= self.recover_input_expr(body, bindings, uses);
+                    bindings.pop_scope();
+                    missing
+                }
+                ast::ForLoop::While { cond, body } => {
+                    let mut missing = self.recover_input_expr(cond, bindings, uses);
+                    missing |= self.recover_input_expr(body, bindings, uses);
+                    missing
+                }
+                ast::ForLoop::Infinite { body } => self.recover_input_expr(body, bindings, uses),
+            },
+            ast::StmtKind::Assert { cond, message } => {
+                let mut missing = self.recover_input_expr(cond, bindings, uses);
+                if let Some(message) = message {
+                    missing |= self.recover_input_expr(message, bindings, uses);
+                }
+                missing
+            }
+        }
+    }
+
+    fn bind_recovery_let_pattern(&self, pat: PatId, bindings: &mut RecoveryBindings) {
+        match self.ast.pat(pat).kind.clone() {
+            ast::PatKind::Wildcard(refused) => {
+                for pat in refused {
+                    self.bind_recovery_mark_pattern(pat, bindings);
+                }
+            }
+            ast::PatKind::Path {
+                segments,
+                args: None,
+            } if segments.len() == 1 => {
+                bindings.bind(segments[0].text.clone(), vec![self.ast.pat(pat).span]);
+            }
+            ast::PatKind::Tuple(parts) | ast::PatKind::Or(parts) => {
+                for part in parts {
+                    self.bind_recovery_let_pattern(part, bindings);
+                }
+            }
+            ast::PatKind::Path {
+                args: Some(args), ..
+            } => {
+                for arg in args.args {
+                    self.bind_recovery_let_pattern(arg.pat, bindings);
+                }
+            }
+            ast::PatKind::Missing
+            | ast::PatKind::LitInt(_)
+            | ast::PatKind::LitBool(_)
+            | ast::PatKind::LitStr(_)
+            | ast::PatKind::Range { .. }
+            | ast::PatKind::Path { .. } => {}
+        }
+    }
+
+    fn bind_recovery_mark_pattern(&self, pat: PatId, bindings: &mut RecoveryBindings) {
+        match self.ast.pat(pat).kind.clone() {
+            ast::PatKind::Tuple(refused) => {
+                for pat in refused {
+                    self.bind_recovery_mark_pattern(pat, bindings);
+                }
+            }
+            ast::PatKind::Path { segments, args } => match args {
+                Some(args) => {
+                    for arg in args.args {
+                        self.bind_recovery_mark_pattern(arg.pat, bindings);
+                    }
+                }
+                None if segments.len() == 1 => {
+                    bindings.bind(segments[0].text.clone(), vec![self.ast.pat(pat).span]);
+                }
+                None => {}
+            },
+            ast::PatKind::Missing
+            | ast::PatKind::Wildcard(_)
+            | ast::PatKind::Or(_)
+            | ast::PatKind::LitInt(_)
+            | ast::PatKind::LitBool(_)
+            | ast::PatKind::LitStr(_)
+            | ast::PatKind::Range { .. } => {}
+        }
+    }
+
+    fn bind_recovery_match_pattern(&self, pat: PatId, bindings: &mut RecoveryBindings) {
+        match self.ast.pat(pat).kind.clone() {
+            ast::PatKind::Wildcard(refused) => {
+                for pat in refused {
+                    self.bind_recovery_mark_pattern(pat, bindings);
+                }
+            }
+            ast::PatKind::Tuple(refused) => {
+                for pat in refused {
+                    self.bind_recovery_match_pattern(pat, bindings);
+                }
+            }
+            ast::PatKind::Path { segments, args } => match args {
+                Some(args) => {
+                    for arg in args.args {
+                        self.bind_recovery_match_pattern(arg.pat, bindings);
+                    }
+                }
+                None if segments.len() == 1 => {
+                    let name = segments[0].text.clone();
+                    let mut declarations = vec![self.ast.pat(pat).span];
+                    if self
+                        .world
+                        .enums
+                        .iter()
+                        .any(|info| info.variant(&name).is_some())
+                        && let Some(outer) = bindings.resolve(&name)
+                    {
+                        declarations.extend_from_slice(outer);
+                    }
+                    bindings.bind(name, declarations);
+                }
+                None => {}
+            },
+            ast::PatKind::Or(alternatives) => {
+                if let Some(first) = alternatives.first() {
+                    self.bind_recovery_match_pattern(*first, bindings);
+                }
+            }
+            ast::PatKind::Missing
+            | ast::PatKind::LitInt(_)
+            | ast::PatKind::LitBool(_)
+            | ast::PatKind::LitStr(_)
+            | ast::PatKind::Range { .. } => {}
+        }
+    }
+
+    fn recovery_pattern_missing(&self, pat: PatId) -> bool {
+        match &self.ast.pat(pat).kind {
+            ast::PatKind::Missing => true,
+            ast::PatKind::Wildcard(parts)
+            | ast::PatKind::Tuple(parts)
+            | ast::PatKind::Or(parts) => {
+                let mut missing = false;
+                for &part in parts {
+                    missing |= self.recovery_pattern_missing(part);
+                }
+                missing
+            }
+            ast::PatKind::Path { args, .. } => {
+                let mut missing = false;
+                if let Some(args) = args {
+                    for arg in &args.args {
+                        missing |= self.recovery_pattern_missing(arg.pat);
+                    }
+                }
+                missing
+            }
+            ast::PatKind::LitInt(_)
+            | ast::PatKind::LitBool(_)
+            | ast::PatKind::LitStr(_)
+            | ast::PatKind::Range { .. } => false,
+        }
+    }
+
+    fn recovery_type_missing(&self, ty: ast::TypeId) -> bool {
+        match &self.ast.ty(ty).kind {
+            ast::TypeRefKind::Missing => true,
+            ast::TypeRefKind::Path { args, .. } | ast::TypeRefKind::Tuple(args) => {
+                let mut missing = false;
+                for &arg in args {
+                    missing |= self.recovery_type_missing(arg);
+                }
+                missing
+            }
+            ast::TypeRefKind::Optional(inner) => self.recovery_type_missing(*inner),
+            ast::TypeRefKind::Fn { params, ret, .. } => {
+                let mut missing = false;
+                for &param in params {
+                    missing |= self.recovery_type_missing(param);
+                }
+                if let Some(ret) = ret {
+                    missing |= self.recovery_type_missing(*ret);
+                }
+                missing
+            }
+        }
+    }
+
+    fn probe_is_viable(&mut self, start: ProbeStart, probe: &CandidateProbe) -> bool {
+        if self.expr_tys[start.expr_tys..]
+            .iter()
+            .enumerate()
+            .any(|(offset, (_, ty))| {
+                matches!(self.u.shallow(ty), Ty::Error)
+                    && probe
+                        .tainted_expr_tys
+                        .binary_search(&(start.expr_tys + offset))
+                        .is_err()
+            })
+        {
+            return false;
+        }
+        let found_holes: Vec<Ty> = self.holes_found[start.holes_found..]
+            .iter()
+            .map(|(_, ty)| ty.clone())
+            .collect();
+        for ty in &found_holes {
+            self.u.mark(ty);
+        }
+
+        let display_holes: Vec<_> = self.holes[start.holes..]
+            .iter()
+            .map(|hole| (hole.ty.clone(), hole.format, hole.span))
+            .collect();
+        for (hole_ty, format, span) in display_holes {
+            let ty = self.u.resolve(&hole_ty);
+            if !traits::holds(self.world, &ty, Trait::Show, &self.param_bounds) {
+                return false;
+            }
+            if let Some(spec) = format {
+                self.check_format(&ty, &spec, span);
+            }
+        }
+        if self.tables.diagnostics[start.diagnostics..]
+            .iter()
+            .any(|diagnostic| diagnostic.severity == Severity::Error)
+        {
+            return false;
+        }
+        if self.audit[start.audit..]
+            .iter()
+            .enumerate()
+            .any(|(offset, (_, ty))| {
+                !self.u.is_resolved(ty)
+                    && probe
+                        .tainted_audit
+                        .binary_search(&(start.audit + offset))
+                        .is_err()
+            })
+        {
+            return false;
+        }
+        if self.stmt_results[start.stmt_results..]
+            .iter()
+            .any(|(_, ty)| {
+                let ty = self.u.resolve(ty);
+                !(ty.is_unit() || matches!(ty, Ty::Never | Ty::Error))
+            })
+        {
+            return false;
+        }
+        for (span, key) in &self.map_keys[start.map_keys..] {
+            let mut diagnostics = Vec::new();
+            self.world.require_hashable_key(
+                &self.u.resolve(key),
+                &self.param_bounds,
+                &self.generic_names,
+                *span,
+                &mut diagnostics,
+            );
+            if diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.severity == Severity::Error)
+            {
+                return false;
+            }
+        }
+        if self.bound_checks[start.bound_checks..].iter().any(|check| {
+            let ty = self.u.resolve(&check.ty);
+            !traits::holds(self.world, &ty, check.wanted, &self.param_bounds)
+        }) {
+            return false;
+        }
+        !self.expr_tys[start.expr_tys..]
+            .iter()
+            .any(|(_, ty)| self.world.illegal_resource(&self.u.resolve(ty)))
+    }
+
+    fn record_ambiguous_holes(&mut self, args: &[ast::Arg]) {
+        let mut holes = Vec::new();
+        let mut missing = false;
+        for arg in args {
+            collect_recovery_marks(self.ast, arg.value, &mut holes, &mut missing);
+        }
+        holes.sort_unstable_by_key(|expr| expr.0);
+        holes.dedup();
+        for expr in holes {
+            let ty = self.u.fresh();
+            self.holes_found.push((expr, ty.clone()));
+            self.audit.push((self.ast.expr(expr).span, ty.clone()));
+            self.expr_tys.push((expr, ty));
+        }
     }
 
     /// Every function and builtin whose first parameter takes this receiver.
-    fn dot_candidates(&mut self, name: &str, recv_ty: &Ty) -> Vec<CallTarget> {
-        let mut candidates: Vec<CallTarget> = Vec::new();
-        for id in self.candidates_for(name, recv_ty) {
-            candidates.push(CallTarget::Fn(id));
+    fn dot_candidates(&self, name: &str, recv_ty: &Ty) -> Vec<CallTarget> {
+        let functions = self.candidates_for(name, recv_ty);
+        if !functions.is_empty() {
+            return functions.into_iter().map(CallTarget::Fn).collect();
         }
+        let mut candidates = Vec::new();
         if let Some(ValueDef::Builtins(set)) = self.world.prelude_values.get(name) {
             for id in set.clone() {
                 let sig = self.world.builtin(id);
                 if let Some(first) = sig.params.first().cloned() {
-                    let generic_args = self.u.fresh_many(sig.generics as usize);
-                    if self.u.probe(recv_ty, &first.instantiate(&generic_args)) {
+                    let recv_ty = self.u.known(recv_ty);
+                    let mut probe = Unifier::default();
+                    let generic_args = probe.fresh_many(sig.generics as usize);
+                    if probe
+                        .unify(&recv_ty, &first.instantiate(&generic_args))
+                        .is_ok()
+                    {
                         candidates.push(CallTarget::Builtin(id));
                     }
                 }
@@ -2256,14 +3358,16 @@ impl<'a> Checker<'a> {
     }
 
     /// Whether a function's first parameter accepts this type.
-    fn fn_takes_first(&mut self, id: FnId, first_ty: &Ty) -> bool {
+    fn fn_takes_first(&self, id: FnId, first_ty: &Ty) -> bool {
         let info = self.world.fn_info(id);
         let generics = info.generics as usize;
         let Some(first) = info.params.first().map(|p| p.ty.clone()) else {
             return false;
         };
-        let args = self.u.fresh_many(generics);
-        self.u.probe(first_ty, &first.instantiate(&args))
+        let first_ty = self.u.known(first_ty);
+        let mut probe = Unifier::default();
+        let args = probe.fresh_many(generics);
+        probe.unify(&first_ty, &first.instantiate(&args)).is_ok()
     }
 
     /// An overloaded name resolves on the type of its first argument, whether
@@ -2280,9 +3384,6 @@ impl<'a> Checker<'a> {
             Some(ValueDef::Builtins(set)) => set.clone(),
             _ => Vec::new(),
         };
-        // Where everything found so far ends, for the one path below that
-        // checks the same argument a second time.
-        let before = self.found_so_far();
         let first = match args.first() {
             Some(arg) if arg.label.is_none() => Some(arg),
             // A label is the parameter's real name and may be written
@@ -2304,6 +3405,7 @@ impl<'a> Checker<'a> {
                 }
             },
         };
+        let before = receiver.is_none().then(|| self.checkpoint());
         let first_ty = match &receiver {
             Some((_, ty)) => ty.clone(),
             None => match first {
@@ -2322,6 +3424,9 @@ impl<'a> Checker<'a> {
                             "`{name}` is several functions, and which one this is depends on its first argument"
                         ),
                     );
+                    if let Some(before) = before {
+                        self.commit(before);
+                    }
                     return Ty::Error;
                 }
             },
@@ -2334,19 +3439,23 @@ impl<'a> Checker<'a> {
                     "the type here isn't known yet, so `{name}` can't be resolved — annotate it"
                 ),
             );
+            if let Some(before) = before {
+                self.commit(before);
+            }
             return Ty::Error;
         }
+        let known_first = self.u.known(&first_ty);
         let matches: Vec<BuiltinId> = set
             .iter()
             .copied()
             .filter(|id| {
                 let sig = self.world.builtin(*id);
-                let mut probe_args: Vec<Ty> = Vec::new();
-                for _ in 0..sig.generics {
-                    probe_args.push(self.u.fresh());
-                }
+                let mut probe = Unifier::default();
+                let probe_args = probe.fresh_many(sig.generics as usize);
                 match sig.params.first() {
-                    Some(p) => self.u.probe(&first_ty, &p.instantiate(&probe_args)),
+                    Some(p) => probe
+                        .unify(&known_first, &p.instantiate(&probe_args))
+                        .is_ok(),
                     None => false,
                 }
             })
@@ -2363,10 +3472,13 @@ impl<'a> Checker<'a> {
         // which function this is, and saying so is a second complaint about a
         // mistake the reader has been told about
         // ([ADR-0029](../../../../docs/decisions/0029-marked-core.md)).
-        if matches!(first_ty, Ty::Error) {
+        if matches!(self.u.shallow(&first_ty), Ty::Error) {
             let done = first.map(|arg| arg.value);
             for arg in args.iter().filter(|arg| Some(arg.value) != done) {
                 self.infer_arg(arg.value, None, false);
+            }
+            if let Some(before) = before {
+                self.commit(before);
             }
             return Ty::Error;
         }
@@ -2377,7 +3489,9 @@ impl<'a> Checker<'a> {
             // against the parameter it landed on, and reports there with the
             // expected type in hand. Keeping both said every mistake inside
             // that argument twice.
-            self.rewind(before);
+            if let Some(before) = before {
+                self.restore(before);
+            }
             return self.check_fn_call(expr, CallTarget::Fn(*id), args, receiver, span);
         }
         if fn_matches.len() > 1 {
@@ -2389,9 +3503,12 @@ impl<'a> Checker<'a> {
                     self.show(&first_ty)
                 ),
             );
+            if let Some(before) = before {
+                self.commit(before);
+            }
             return Ty::Error;
         }
-        match matches.as_slice() {
+        let result = match matches.as_slice() {
             [] => {
                 let shown = self.show(&first_ty);
                 self.error(
@@ -2417,6 +3534,7 @@ impl<'a> Checker<'a> {
                         self.check_fn_call(expr, CallTarget::Builtin(id), args, Some(r), span)
                     }
                     None => {
+                        self.check_builtin_migration(id, span);
                         // First argument is already inferred; re-run mapping with the rest.
                         let sig = self.world.builtin(id);
                         let bounds = self.builtin_bounds(id);
@@ -2476,7 +3594,7 @@ impl<'a> Checker<'a> {
                             self.infer_arg(arg.value, None, false);
                         }
                         self.check_exclusivity(args, None, span);
-                        self.tables.call_res.insert(
+                        self.insert_call_res(
                             expr,
                             CallRes {
                                 target: CallTarget::Builtin(id),
@@ -2495,7 +3613,11 @@ impl<'a> Checker<'a> {
                 );
                 Ty::Error
             }
+        };
+        if let Some(before) = before {
+            self.commit(before);
         }
+        result
     }
 
     fn infer_method_call(
@@ -2504,9 +3626,14 @@ impl<'a> Checker<'a> {
         base: ExprId,
         name: &ast::Name,
         args: &[ast::Arg],
-        optional: bool,
+        syntax: MethodSyntax,
         span: Span,
     ) -> Ty {
+        let MethodSyntax {
+            optional,
+            access_span,
+            open_paren_span,
+        } = syntax;
         // `module.f(...)`, `module.Type(...)`, and `Enum.Variant(...)` first.
         if let ExprKind::Name(base_name) = self.ast.expr(base).kind.clone()
             && !optional
@@ -2624,6 +3751,12 @@ impl<'a> Checker<'a> {
 
         // UFCS: candidates are in-scope functions whose first parameter fits.
         let base_ty = self.infer_expr(base, None);
+        if matches!(self.u.shallow(&base_ty), Ty::Error) {
+            for arg in args {
+                self.infer_arg(arg.value, None, false);
+            }
+            return Ty::Error;
+        }
         let recv_ty = if optional {
             let elem = self.u.fresh();
             let opt = self.world.option_of(elem.clone());
@@ -2669,21 +3802,105 @@ impl<'a> Checker<'a> {
         }
 
         let field = self.fn_field(&recv_ty, &name.text);
-        if let Some((_, field_ty)) = &field
+        if field.is_some()
             && !candidates.is_empty()
+            && let Some(probe) = &mut self.candidate_probe
         {
+            probe.potential = true;
+            probe.potential_events += 1;
+            return Ty::Error;
+        }
+
+        if field.is_some()
+            && !candidates.is_empty()
+            && self.candidate_probe.is_none()
+            && self.recover_call_inputs(expr, args)
+        {
+            return Ty::Error;
+        }
+
+        let field_probe = if candidates.is_empty() {
+            None
+        } else {
+            field.as_ref().map(|(index, field_ty)| {
+                let field_ty = field_ty.clone();
+                self.probe_call(|checker| {
+                    checker.check_method_field_call(expr, *index, field_ty, args, span);
+                })
+            })
+        };
+        let field_viable = field_probe.as_ref().is_some_and(ProbeOutcome::is_possible);
+        let candidate_probes: Vec<(CallTarget, ProbeOutcome)> = if field.is_some() {
+            candidates
+                .iter()
+                .copied()
+                .map(|target| {
+                    let probe = self.probe_call(|checker| {
+                        checker.check_method_ufcs_call(
+                            expr,
+                            target,
+                            args,
+                            MethodReceiver {
+                                expr: base,
+                                ty: recv_ty.clone(),
+                                optional,
+                            },
+                            span,
+                        );
+                    });
+                    (target, probe)
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let viable_candidates: Vec<CallTarget> = candidate_probes
+            .iter()
+            .filter(|(_, probe)| probe.is_possible())
+            .map(|(target, _)| *target)
+            .collect();
+        if field_probe.as_ref().is_some_and(|probe| probe.missing)
+            || candidate_probes.iter().any(|(_, probe)| probe.missing)
+        {
+            let mut used = field_probe
+                .iter()
+                .flat_map(|probe| probe.used.iter().copied())
+                .collect::<Vec<_>>();
+            used.extend(
+                candidate_probes
+                    .iter()
+                    .flat_map(|(_, probe)| probe.used.iter().copied()),
+            );
+            used.sort_unstable();
+            used.dedup();
+            self.apply_used(&used);
+            return Ty::Error;
+        }
+        if let Some((_, field_ty)) = &field
+            && field_viable
+            && !viable_candidates.is_empty()
+        {
+            let mut used = field_probe
+                .iter()
+                .flat_map(|probe| probe.used.iter().copied())
+                .collect::<Vec<_>>();
+            used.extend(
+                candidate_probes
+                    .iter()
+                    .filter(|(_, probe)| probe.is_possible())
+                    .flat_map(|(_, probe)| probe.used.iter().copied()),
+            );
+            used.sort_unstable();
+            used.dedup();
+            self.apply_used(&used);
             let shown = self.show(&recv_ty);
-            let field = self.show(field_ty);
+            let shown_field = self.show(field_ty);
             let base_span = self.ast.expr(base).span;
-            let function_tail_start = args
-                .first()
-                .map(|arg| self.ast.expr(arg.value).span.start)
-                .unwrap_or(span.end - 1);
             let mut diagnostic = Diagnostic::error(
                 "ambiguous-call",
                 name.span,
                 format!(
-                    "`{}` is both a field of {shown} holding `{field}` and an in-scope \
+                    "`{}` is both a field of {shown} holding `{shown_field}` and an in-scope \
                      function taking {shown} first",
                     name.text
                 ),
@@ -2691,50 +3908,85 @@ impl<'a> Checker<'a> {
             if optional {
                 diagnostic
                     .message
-                    .push_str(" â€” choose one inside a `match` so `None` still short-circuits");
+                    .push_str(" — choose one inside a `match` so `None` still short-circuits");
             } else {
-                diagnostic = diagnostic
-                    .with_fixit(
-                        "call the field",
-                        vec![
-                            TextEdit {
-                                span: Span::new(base_span.start, base_span.start),
-                                replacement: "(".into(),
-                            },
-                            TextEdit {
-                                span: Span::new(name.span.end, name.span.end),
-                                replacement: ")".into(),
-                            },
-                        ],
-                        Applicability::MachineApplicable,
-                    )
-                    .with_fixit(
+                diagnostic = diagnostic.with_fixit(
+                    "call the field",
+                    vec![
+                        TextEdit {
+                            span: Span::new(base_span.start, base_span.start),
+                            replacement: "(".into(),
+                        },
+                        TextEdit {
+                            span: Span::new(name.span.end, name.span.end),
+                            replacement: ")".into(),
+                        },
+                    ],
+                    Applicability::MaybeIncorrect,
+                );
+                if let [target] = viable_candidates.as_slice()
+                    && let (Some(access_span), Some(open_paren_span)) =
+                        (access_span, open_paren_span)
+                    && base_span.end <= access_span.start
+                    && access_span.end <= name.span.start
+                    && name.span.end <= open_paren_span.start
+                {
+                    let separator = match args.first() {
+                        None => "",
+                        Some(arg) if open_paren_span.end == self.ast.expr(arg.value).span.start => {
+                            ", "
+                        }
+                        Some(_) => ",",
+                    };
+                    diagnostic = diagnostic.with_fixit(
                         "call the function",
                         vec![
                             TextEdit {
                                 span: Span::new(base_span.start, base_span.start),
-                                replacement: format!("{}(", name.text),
+                                replacement: format!(
+                                    "{}({}",
+                                    name.text,
+                                    if self.method_receiver_is_inout(*target) {
+                                        "&"
+                                    } else {
+                                        ""
+                                    }
+                                ),
                             },
                             TextEdit {
-                                span: Span::new(base_span.end, function_tail_start),
-                                replacement: if args.is_empty() { "" } else { ", " }.into(),
+                                span: access_span,
+                                replacement: separator.into(),
+                            },
+                            TextEdit {
+                                span: name.span,
+                                replacement: String::new(),
+                            },
+                            TextEdit {
+                                span: open_paren_span,
+                                replacement: String::new(),
                             },
                         ],
-                        Applicability::MachineApplicable,
+                        Applicability::MaybeIncorrect,
                     );
+                }
             }
             self.tables.diagnostics.push(diagnostic);
-            for arg in args {
-                self.infer_arg(arg.value, None, false);
-            }
+            self.record_ambiguous_holes(args);
             return Ty::Error;
+        }
+
+        if field.is_some() {
+            match (field_viable, viable_candidates.is_empty()) {
+                (true, true) => candidates.clear(),
+                (false, false) => candidates = viable_candidates,
+                _ => {}
+            }
         }
 
         let result_ty = match candidates.as_slice() {
             [] => {
                 if let Some((index, field_ty)) = field {
-                    self.tables.field_res.insert(expr, index);
-                    self.check_value_call(expr, field_ty, args, span)
+                    self.check_method_field_call(expr, index, field_ty, args, span)
                 } else {
                     let shown = self.show(&recv_ty);
                     let mut message =
@@ -2749,31 +4001,17 @@ impl<'a> Checker<'a> {
                     return Ty::Error;
                 }
             }
-            [target] => {
-                let target = *target;
-                let inout_first = match target {
-                    CallTarget::Fn(id) => self
-                        .world
-                        .fn_info(id)
-                        .params
-                        .first()
-                        .is_some_and(|p| p.inout),
-                    CallTarget::Builtin(id) => self.world.builtin(id).first_inout,
-                    _ => false,
-                };
-                if inout_first {
-                    if optional {
-                        self.error(
-                            "inout-through-optional",
-                            span,
-                            "`?.` cannot mutate through an Option — match on it first",
-                        );
-                    } else {
-                        self.check_place(base, true);
-                    }
-                }
-                self.check_fn_call(expr, target, args, Some((base, recv_ty)), span)
-            }
+            [target] => self.check_method_ufcs_call(
+                expr,
+                *target,
+                args,
+                MethodReceiver {
+                    expr: base,
+                    ty: recv_ty,
+                    optional,
+                },
+                span,
+            ),
             _ => {
                 self.error(
                     "ambiguous-call",
@@ -2787,11 +4025,67 @@ impl<'a> Checker<'a> {
             }
         };
 
+        self.finish_method_result(expr, optional, result_ty)
+    }
+
+    fn finish_method_result(&mut self, expr: ExprId, optional: bool, result: Ty) -> Ty {
         if optional {
-            self.wrap_optional(expr, result_ty)
+            self.wrap_optional(expr, result)
         } else {
-            result_ty
+            result
         }
+    }
+
+    fn method_receiver_is_inout(&self, target: CallTarget) -> bool {
+        match target {
+            CallTarget::Fn(id) => self
+                .world
+                .fn_info(id)
+                .params
+                .first()
+                .is_some_and(|param| param.inout),
+            CallTarget::Builtin(id) => self.world.builtin(id).first_inout,
+            _ => false,
+        }
+    }
+
+    fn check_method_field_call(
+        &mut self,
+        expr: ExprId,
+        field: u32,
+        field_ty: Ty,
+        args: &[ast::Arg],
+        span: Span,
+    ) -> Ty {
+        self.insert_field_res(expr, field);
+        self.check_value_call(expr, field_ty, args, span)
+    }
+
+    fn check_method_ufcs_call(
+        &mut self,
+        expr: ExprId,
+        target: CallTarget,
+        args: &[ast::Arg],
+        receiver: MethodReceiver,
+        span: Span,
+    ) -> Ty {
+        let MethodReceiver {
+            expr: base,
+            ty: recv_ty,
+            optional,
+        } = receiver;
+        if self.method_receiver_is_inout(target) {
+            if optional {
+                self.error(
+                    "inout-through-optional",
+                    span,
+                    "`?.` cannot mutate through an Option — match on it first",
+                );
+            } else {
+                self.check_place(base, true);
+            }
+        }
+        self.check_fn_call(expr, target, args, Some((base, recv_ty)), span)
     }
 
     /// Infers an argument, given whether a closure written here dies with the
@@ -2807,11 +4101,24 @@ impl<'a> Checker<'a> {
     /// argument has no parameter at all.
     fn infer_arg(&mut self, expr: ExprId, expected: Option<&Ty>, nonescaping: bool) -> Ty {
         if matches!(self.ast.expr(expr).kind, ExprKind::Closure { .. }) {
+            let potential_events = self
+                .candidate_probe
+                .as_ref()
+                .map_or(0, |probe| probe.potential_events);
             let ty = self.infer_closure(expr, expected, !nonescaping);
             if let Some(exp) = expected {
                 self.unify_at(&ty, exp, self.ast.expr(expr).span, "this closure");
             }
+            let audit = self.audit.len();
             self.audit.push((self.ast.expr(expr).span, ty.clone()));
+            let expr_ty = self.expr_tys.len();
+            self.expr_tys.push((expr, ty.clone()));
+            if let Some(probe) = &mut self.candidate_probe
+                && probe.potential_events > potential_events
+            {
+                probe.tainted_audit.push(audit);
+                probe.tainted_expr_tys.push(expr_ty);
+            }
             return ty;
         }
         let saved = std::mem::replace(&mut self.allow_fn_param, true);
@@ -2863,8 +4170,12 @@ impl<'a> Checker<'a> {
         };
 
         self.push_body(expr, ret_ty.clone(), escaping);
-        for (p, ty) in params.iter().zip(&param_tys) {
-            self.declare_param(&p.name.text, false, ty.clone(), p.name.span);
+        let roots: Vec<u32> = param_tys
+            .iter()
+            .map(|ty| self.reserve_param(false, ty.clone()))
+            .collect();
+        for ((p, ty), root) in params.iter().zip(&param_tys).zip(roots) {
+            self.bind_binder_pattern(p.pattern, ty, false, true, Some(root));
         }
         // A closure body is its own place to run: the scopes around where it
         // was written say nothing about where it is called.
@@ -2978,29 +4289,36 @@ impl<'a> Checker<'a> {
         span: Span,
     ) -> (Ty, bool) {
         let base_ty = self.infer_expr(base, None);
-        let is_range = matches!(self.ast.expr(index).kind, ExprKind::Range { .. });
+        self.infer_index_with_base(expr, base_ty, index, write, span)
+    }
 
+    fn infer_index_with_base(
+        &mut self,
+        expr: ExprId,
+        base_ty: Ty,
+        index: ExprId,
+        write: bool,
+        span: Span,
+    ) -> (Ty, bool) {
         match self.u.shallow(&base_ty) {
             Ty::List(elem) => {
-                if is_range {
-                    self.check_range_bounds(index);
-                    self.tables.index_kind.insert(expr, IndexKind::ListSlice);
+                let idx_span = self.ast.expr(index).span;
+                let idx_ty = self.infer_expr(index, None);
+                if matches!(
+                    self.u.shallow(&idx_ty),
+                    Ty::Struct(id, _) if id == self.world.range
+                ) {
+                    self.insert_index_kind(expr, IndexKind::ListSlice);
                     (Ty::List(elem), true)
                 } else {
-                    let idx_span = self.ast.expr(index).span;
-                    let idx_ty = self.infer_expr(index, None);
                     self.unify_at(&idx_ty, &Ty::Int, idx_span, "a list index");
-                    self.tables.index_kind.insert(expr, IndexKind::ListIndex);
+                    self.insert_index_kind(expr, IndexKind::ListIndex);
                     ((*elem).clone(), true)
                 }
             }
             Ty::Map(key, value) => {
-                if is_range {
-                    self.error("bad-index", span, "maps are indexed by key, not by range");
-                    return (Ty::Error, false);
-                }
                 self.infer_expr(index, Some(&key));
-                self.tables.index_kind.insert(expr, IndexKind::MapKey);
+                self.insert_index_kind(expr, IndexKind::MapKey);
                 if write {
                     ((*value).clone(), true)
                 } else {
@@ -3008,21 +4326,31 @@ impl<'a> Checker<'a> {
                 }
             }
             Ty::Str => {
-                if is_range && !write {
-                    self.check_range_bounds(index);
-                    self.tables.index_kind.insert(expr, IndexKind::StrSlice);
-                    (Ty::Str, true)
-                } else if write {
-                    self.error("bad-index", span, "strings are immutable");
-                    (Ty::Error, false)
+                let idx_ty = self.infer_expr(index, None);
+                let is_range = matches!(
+                    self.u.shallow(&idx_ty),
+                    Ty::Struct(id, _) if id == self.world.range
+                );
+                if write {
+                    self.error(
+                        "no-string-position-write",
+                        span,
+                        "String positions are not assignable — named slices return values; build a replacement String and assign the whole variable",
+                    );
+                } else if is_range {
+                    self.error(
+                        "string-slice-migration",
+                        span,
+                        "String bracket slicing was removed — use `text.slice(range)` for Unicode code points or `text.byte_slice(range)` for UTF-8 bytes",
+                    );
                 } else {
                     self.error(
                         "no-string-index",
                         span,
-                        "strings aren't indexable by position — iterate `chars()` or slice `s[a..b]`",
+                        "strings aren't bracket-indexable — iterate `chars()` or use `s.slice(range)` / `s.byte_slice(range)`",
                     );
-                    (Ty::Error, false)
                 }
+                (Ty::Error, false)
             }
             Ty::Error | Ty::Never => (Ty::Error, false),
             Ty::Var(_) => {
@@ -3122,15 +4450,19 @@ impl<'a> Checker<'a> {
                 }
             }
             ast::PatKind::LitInt(_) => {
+                self.refutable_binder(span);
                 self.unify_at(&Ty::Int, expected, span, "this pattern");
             }
             ast::PatKind::LitBool(_) => {
+                self.refutable_binder(span);
                 self.unify_at(&Ty::Bool, expected, span, "this pattern");
             }
             ast::PatKind::LitStr(_) => {
+                self.refutable_binder(span);
                 self.unify_at(&Ty::Str, expected, span, "this pattern");
             }
             ast::PatKind::Range { .. } => {
+                self.refutable_binder(span);
                 self.unify_at(&Ty::Int, expected, span, "a range pattern");
             }
             ast::PatKind::Tuple(elems) => {
@@ -3175,6 +4507,7 @@ impl<'a> Checker<'a> {
                 }
             }
             ast::PatKind::Or(alts) => {
+                self.refutable_binder(span);
                 let mut first_bindings: Vec<(String, u32)> = Vec::new();
                 for (i, alt) in alts.iter().enumerate() {
                     if i == 0 {
@@ -3192,6 +4525,50 @@ impl<'a> Checker<'a> {
                 self.bind_path_pattern(pat, &segments, args.as_ref(), expected, shared, span);
             }
         }
+    }
+
+    fn refutable_binder(&mut self, span: Span) {
+        if self.binder.is_some() {
+            self.error(
+                "refutable-binder",
+                span,
+                "this pattern can fail to match â€” binders accept only names, `_`, tuples, and structs",
+            );
+        }
+    }
+
+    fn bind_binder_pattern(
+        &mut self,
+        pat: PatId,
+        ty: &Ty,
+        mutable: bool,
+        is_param: bool,
+        root: Option<u32>,
+    ) {
+        let direct_name = match &self.ast.pat(pat).kind {
+            ast::PatKind::Path {
+                segments,
+                args: None,
+            } if segments.len() == 1
+                && !segments[0]
+                    .text
+                    .chars()
+                    .next()
+                    .is_some_and(char::is_uppercase) =>
+            {
+                Some((segments[0].text.clone(), segments[0].span))
+            }
+            _ => None,
+        };
+        if let (Some(root), Some((name, span))) = (root, direct_name) {
+            self.pat_tys.push((pat, ty.clone()));
+            self.attach_param_name(root, &name, span);
+            self.insert_pat_res(pat, PatRes::Binding(root));
+            return;
+        }
+        let previous = self.binder.replace((mutable, is_param));
+        self.bind_pattern(pat, ty, None);
+        self.binder = previous;
     }
 
     /// Binds every name a pattern introduces, with nothing known about it.
@@ -3244,7 +4621,7 @@ impl<'a> Checker<'a> {
                 Some((_, slot)) => {
                     let slot_ty = self.body().locals[*slot as usize].ty.clone();
                     self.unify_at(ty, &slot_ty, span, "this or-pattern binding");
-                    self.tables.pat_res.insert(pat, PatRes::Binding(*slot));
+                    self.insert_pat_res(pat, PatRes::Binding(*slot));
                 }
                 None => {
                     self.error(
@@ -3255,8 +4632,9 @@ impl<'a> Checker<'a> {
                 }
             },
             None => {
-                let slot = self.declare_local(name, false, ty.clone(), span);
-                self.tables.pat_res.insert(pat, PatRes::Binding(slot));
+                let (mutable, is_param) = self.binder.unwrap_or((false, false));
+                let slot = self.declare(name, mutable, is_param, ty.clone(), span);
+                self.insert_pat_res(pat, PatRes::Binding(slot));
             }
         }
     }
@@ -3270,6 +4648,24 @@ impl<'a> Checker<'a> {
         shared: Option<&[(String, u32)]>,
         span: Span,
     ) {
+        if self.binder.is_some()
+            && segments.len() == 1
+            && args.is_none()
+            && segments[0]
+                .text
+                .chars()
+                .next()
+                .is_some_and(char::is_uppercase)
+        {
+            self.refutable_binder(span);
+            return;
+        }
+        if self.binder.is_some()
+            && (segments.len() != 1
+                || (args.is_some() && matches!(self.u.shallow(expected), Ty::Enum(..))))
+        {
+            self.refutable_binder(span);
+        }
         let scrut = self.u.shallow(expected);
 
         // Qualified variant: `Shape.Circle(...)`.
@@ -3314,7 +4710,7 @@ impl<'a> Checker<'a> {
         let name = &segments[0];
         match (&scrut, args) {
             // Bare name, no args: a variant of the scrutinee's enum, else a binding.
-            (Ty::Enum(id, _), None) => {
+            (Ty::Enum(id, _), None) if self.binder.is_none() => {
                 let info = self.world.enum_info(*id);
                 match info.variant(&name.text) {
                     Some(idx) => {
@@ -3331,7 +4727,7 @@ impl<'a> Checker<'a> {
                                 ),
                             );
                         }
-                        self.tables.pat_res.insert(
+                        self.insert_pat_res(
                             pat,
                             PatRes::Variant {
                                 enm: *id,
@@ -3404,9 +4800,7 @@ impl<'a> Checker<'a> {
             .iter()
             .map(|t| t.instantiate(enum_args))
             .collect();
-        self.tables
-            .pat_res
-            .insert(pat, PatRes::Variant { enm, variant: idx });
+        self.insert_pat_res(pat, PatRes::Variant { enm, variant: idx });
 
         let Some(pat_args) = args else {
             if !payload.is_empty() {
@@ -3531,7 +4925,7 @@ impl<'a> Checker<'a> {
                 );
             }
         }
-        self.tables.pat_res.insert(
+        self.insert_pat_res(
             pat,
             PatRes::Struct {
                 id,
@@ -3574,7 +4968,7 @@ impl<'a> Checker<'a> {
                 // before: `let y = y` is an unknown name, and a query has to
                 // agree with the checker about that.
                 self.visible_from = Some(stmt.span.end);
-                self.bind_let_pattern(*target, &bind_ty, *mutable);
+                self.bind_binder_pattern(*target, &bind_ty, *mutable, false, None);
                 self.visible_from = None;
                 matches!(self.u.shallow(&value_ty), Ty::Never)
             }
@@ -3606,34 +5000,6 @@ impl<'a> Checker<'a> {
         }
     }
 
-    fn bind_let_pattern(&mut self, pat: PatId, ty: &Ty, mutable: bool) {
-        self.pat_tys.push((pat, ty.clone()));
-        let span = self.ast.pat(pat).span;
-        match self.ast.pat(pat).kind.clone() {
-            ast::PatKind::Missing => {}
-            ast::PatKind::Wildcard(refused) => {
-                for arg in refused {
-                    self.mark_pattern(arg, None);
-                }
-            }
-            ast::PatKind::Path {
-                segments,
-                args: None,
-            } if segments.len() == 1 => {
-                let slot = self.declare_local(&segments[0].text, mutable, ty.clone(), span);
-                self.tables.pat_res.insert(pat, PatRes::Binding(slot));
-            }
-            ast::PatKind::Tuple(elems) => {
-                let elem_tys = self.u.fresh_many(elems.len());
-                self.unify_at(&Ty::Tuple(elem_tys.clone()), ty, span, "this tuple binding");
-                for (p, t) in elems.iter().zip(&elem_tys) {
-                    self.bind_let_pattern(*p, t, mutable);
-                }
-            }
-            _ => {}
-        }
-    }
-
     fn check_for(&mut self, for_loop: &ast::ForLoop) {
         match for_loop {
             ast::ForLoop::Iter {
@@ -3662,7 +5028,7 @@ impl<'a> Checker<'a> {
                     }
                 };
                 self.push_scope(self.ast.expr(*body).span);
-                self.bind_let_pattern(*pat, &elem_ty, false);
+                self.bind_binder_pattern(*pat, &elem_ty, false, false, None);
                 self.check_loop_body(*body);
                 self.pop_scope();
             }
@@ -3763,7 +5129,7 @@ impl<'a> Checker<'a> {
         match self.ast.expr(expr).kind.clone() {
             ExprKind::Name(name) => match self.resolve_name(&name) {
                 Resolved::Value(res, ty) => {
-                    self.tables.name_res.insert(expr, res);
+                    self.insert_name_res(expr, res);
                     if need_mut {
                         let how = match res {
                             NameRes::Local(slot) => {
@@ -3831,7 +5197,7 @@ impl<'a> Checker<'a> {
                         let info = self.world.struct_info(id);
                         match info.fields.iter().position(|(n, _)| n == &name.text) {
                             Some(idx) => {
-                                self.tables.field_res.insert(expr, idx as u32);
+                                self.insert_field_res(expr, idx as u32);
                                 info.fields[idx].1.instantiate(&args)
                             }
                             None => {
@@ -3893,37 +5259,7 @@ impl<'a> Checker<'a> {
                 self.place_type_only(base)
             }
         };
-        let is_range = matches!(self.ast.expr(index).kind, ExprKind::Range { .. });
-        match self.u.shallow(&base_ty) {
-            Ty::List(elem) => {
-                if is_range {
-                    self.check_range_bounds(index);
-                    self.tables.index_kind.insert(expr, IndexKind::ListSlice);
-                    (Ty::List(elem), true)
-                } else {
-                    let idx_span = self.ast.expr(index).span;
-                    let t = self.infer_expr(index, None);
-                    self.unify_at(&t, &Ty::Int, idx_span, "a list index");
-                    self.tables.index_kind.insert(expr, IndexKind::ListIndex);
-                    ((*elem).clone(), true)
-                }
-            }
-            Ty::Map(key, value) => {
-                self.infer_expr(index, Some(&key));
-                self.tables.index_kind.insert(expr, IndexKind::MapKey);
-                ((*value).clone(), true)
-            }
-            Ty::Str => {
-                self.error("bad-index", span, "strings are immutable");
-                (Ty::Error, false)
-            }
-            Ty::Error | Ty::Never => (Ty::Error, false),
-            other => {
-                let shown = display(&self.u.resolve(&other), self.world);
-                self.error("bad-index", span, format!("{shown} is not indexable"));
-                (Ty::Error, false)
-            }
-        }
+        self.infer_index_with_base(expr, base_ty, index, true, span)
     }
 
     fn place_type_only(&mut self, expr: ExprId) -> Ty {
@@ -3946,19 +5282,13 @@ impl<'a> Checker<'a> {
                     _ => Ty::Error,
                 }
             }
-            ExprKind::Index { base, index } => {
+            ExprKind::Index { base, .. } => {
                 let base_ty = self.place_type_only(base);
-                // A range index is a slice, not an element. Reading it as one
-                // typed `xs[a..b]` inside a place chain as `Int`, so
-                // `xs[a..b][0]` was `Int is not indexable` — and the branches
-                // in all three place navigators that handle a slice with more
-                // path after it were unreachable from any source program.
-                let ranged = matches!(self.ast.expr(index).kind, ExprKind::Range { .. });
-                match self.u.shallow(&base_ty) {
-                    Ty::List(elem) if ranged => Ty::List(elem),
-                    Ty::Str if ranged => Ty::Str,
-                    Ty::List(elem) => (*elem).clone(),
-                    Ty::Map(_, v) => (*v).clone(),
+                let kind = self.tables.index_kind.get(&expr);
+                match (self.u.shallow(&base_ty), kind) {
+                    (Ty::List(elem), Some(IndexKind::ListSlice)) => Ty::List(elem),
+                    (Ty::List(elem), Some(IndexKind::ListIndex)) => (*elem).clone(),
+                    (Ty::Map(_, value), Some(IndexKind::MapKey)) => (*value).clone(),
                     _ => Ty::Error,
                 }
             }
@@ -4190,6 +5520,22 @@ impl<'a> Checker<'a> {
     // ---- end-of-body validation ----
 
     fn finish(mut self) {
+        assert_eq!(
+            self.transactions, 0,
+            "an inference transaction was left open"
+        );
+        assert!(
+            self.table_undo.is_empty() && self.body_undo.is_empty(),
+            "an inference transaction left rollback entries"
+        );
+        assert!(
+            !self.u.has_open_transaction(),
+            "an inference transaction left unifier state"
+        );
+        assert!(
+            self.candidate_probe.is_none(),
+            "a candidate probe was left open"
+        );
         // Holes first: they answer about themselves, and what they leave open
         // is marked so that nothing below reports it a second time.
         // Not taken: `hole_inside` reads this below, to keep a hole from
@@ -4351,7 +5697,12 @@ impl<'a> Checker<'a> {
         // Every later mention of the same shape is the first one's shadow: the
         // binding that could not be made is read, passed on, printed. One
         // mistake, one error.
-        if !self.nested_resources.insert(shown.clone()) {
+        if !self.nested_resources.insert(shown.clone())
+            || self.tables.diagnostics.iter().any(|diagnostic| {
+                diagnostic.code == "resource-inside"
+                    && diagnostic.message.starts_with(&format!("`{shown}` "))
+            })
+        {
             return;
         }
         self.error(
@@ -4488,6 +5839,140 @@ fn collect_in_path(ast: &ast::Module, expr: ExprId, f: &mut impl FnMut(&str, &[S
             collect_accesses(ast, *index, f);
         }
         _ => {}
+    }
+}
+
+fn collect_recovery_marks(
+    ast: &ast::Module,
+    expr: ExprId,
+    holes: &mut Vec<ExprId>,
+    missing: &mut bool,
+) {
+    match &ast.expr(expr).kind {
+        ExprKind::Hole => holes.push(expr),
+        ExprKind::Missing => *missing = true,
+        ExprKind::Field { base, .. } => collect_recovery_marks(ast, *base, holes, missing),
+        ExprKind::MethodCall { base, args, .. } => {
+            collect_recovery_marks(ast, *base, holes, missing);
+            for arg in args {
+                collect_recovery_marks(ast, arg.value, holes, missing);
+            }
+        }
+        ExprKind::Call { callee, args } => {
+            collect_recovery_marks(ast, *callee, holes, missing);
+            for arg in args {
+                collect_recovery_marks(ast, arg.value, holes, missing);
+            }
+        }
+        ExprKind::Index { base, index } => {
+            collect_recovery_marks(ast, *base, holes, missing);
+            collect_recovery_marks(ast, *index, holes, missing);
+        }
+        ExprKind::Range { start, end, .. } => {
+            collect_recovery_marks(ast, *start, holes, missing);
+            collect_recovery_marks(ast, *end, holes, missing);
+        }
+        ExprKind::Unary { operand, .. } => collect_recovery_marks(ast, *operand, holes, missing),
+        ExprKind::Binary { lhs, rhs, .. } => {
+            collect_recovery_marks(ast, *lhs, holes, missing);
+            collect_recovery_marks(ast, *rhs, holes, missing);
+        }
+        ExprKind::If {
+            cond,
+            then_branch,
+            else_branch,
+        } => {
+            collect_recovery_marks(ast, *cond, holes, missing);
+            collect_recovery_marks(ast, *then_branch, holes, missing);
+            if let Some(other) = else_branch {
+                collect_recovery_marks(ast, *other, holes, missing);
+            }
+        }
+        ExprKind::Match { scrutinee, arms } => {
+            collect_recovery_marks(ast, *scrutinee, holes, missing);
+            for arm in arms {
+                if let Some(guard) = arm.guard {
+                    collect_recovery_marks(ast, guard, holes, missing);
+                }
+                collect_recovery_marks(ast, arm.body, holes, missing);
+            }
+        }
+        ExprKind::Block(block) => {
+            for stmt in &block.stmts {
+                collect_recovery_marks_in_stmt(ast, stmt, holes, missing);
+            }
+            if let Some(tail) = block.tail {
+                collect_recovery_marks(ast, tail, holes, missing);
+            }
+        }
+        ExprKind::Closure { body, .. }
+        | ExprKind::Try(body)
+        | ExprKind::Spawn(body)
+        | ExprKind::Scope(body) => collect_recovery_marks(ast, *body, holes, missing),
+        ExprKind::Str(parts) => {
+            for part in parts {
+                if let StrPart::Hole { expr, .. } = part {
+                    collect_recovery_marks(ast, *expr, holes, missing);
+                }
+            }
+        }
+        ExprKind::List(items) | ExprKind::Tuple(items) => {
+            for item in items {
+                collect_recovery_marks(ast, *item, holes, missing);
+            }
+        }
+        ExprKind::MapLit(entries) => {
+            for (key, value) in entries {
+                collect_recovery_marks(ast, *key, holes, missing);
+                collect_recovery_marks(ast, *value, holes, missing);
+            }
+        }
+        ExprKind::Return(Some(value)) => collect_recovery_marks(ast, *value, holes, missing),
+        ExprKind::Break
+        | ExprKind::Continue
+        | ExprKind::Return(None)
+        | ExprKind::Int(_)
+        | ExprKind::Float(_)
+        | ExprKind::Bool(_)
+        | ExprKind::Name(_)
+        | ExprKind::EmptyCollection { .. } => {}
+    }
+}
+
+fn collect_recovery_marks_in_stmt(
+    ast: &ast::Module,
+    stmt: &ast::Stmt,
+    holes: &mut Vec<ExprId>,
+    missing: &mut bool,
+) {
+    use ast::StmtKind as S;
+    match &stmt.kind {
+        S::Expr(expr) => collect_recovery_marks(ast, *expr, holes, missing),
+        S::Assert { cond, message } => {
+            collect_recovery_marks(ast, *cond, holes, missing);
+            if let Some(message) = message {
+                collect_recovery_marks(ast, *message, holes, missing);
+            }
+        }
+        S::Let { value, .. } => collect_recovery_marks(ast, *value, holes, missing),
+        S::Assign { target, value, .. } => {
+            collect_recovery_marks(ast, *target, holes, missing);
+            collect_recovery_marks(ast, *value, holes, missing);
+        }
+        S::For(loop_) => {
+            use ast::ForLoop as F;
+            match loop_ {
+                F::Iter { iterable, body, .. } => {
+                    collect_recovery_marks(ast, *iterable, holes, missing);
+                    collect_recovery_marks(ast, *body, holes, missing);
+                }
+                F::While { cond, body } => {
+                    collect_recovery_marks(ast, *cond, holes, missing);
+                    collect_recovery_marks(ast, *body, holes, missing);
+                }
+                F::Infinite { body } => collect_recovery_marks(ast, *body, holes, missing),
+            }
+        }
     }
 }
 

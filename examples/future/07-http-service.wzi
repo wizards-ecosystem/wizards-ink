@@ -2,8 +2,8 @@
 //
 // A small HTTP service. One green thread per connection — plain functions all the way.
 
-import std.http
-import std.json
+import std.http as http
+import std.json as json
 
 struct Greeting {
     name: String

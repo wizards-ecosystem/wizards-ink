@@ -49,6 +49,26 @@ fn readable(source: &str) -> bool {
     lexed.diagnostics.is_empty() && parser::parse(source, &lexed).diagnostics.is_empty()
 }
 
+#[test]
+fn callable_ambiguity_offers_choices_but_no_automatic_edits() {
+    let source = include_str!(
+        "fixtures/embedded/programs/overloads/a_callable_field_and_ufcs_candidate_are_ambiguous-01.wzi"
+    );
+    let found = diagnostics(source);
+    let ambiguity = found
+        .iter()
+        .find(|diagnostic| diagnostic.code == "ambiguous-call")
+        .expect("an ambiguity");
+    assert_eq!(ambiguity.fixits.len(), 2, "{ambiguity:?}");
+    assert!(
+        ambiguity
+            .fixits
+            .iter()
+            .all(|fix| fix.applicability == Applicability::MaybeIncorrect)
+    );
+    assert!(certain_edits(source).is_empty());
+}
+
 /// Programs that draw at least one certain fix, one mistake at a time.
 const BROKEN: &[&str] = &[
     include_str!("fixtures/embedded/syntax-errors/fixits/readable-01.wzi"),
@@ -59,6 +79,7 @@ const BROKEN: &[&str] = &[
     include_str!("fixtures/embedded/syntax-errors/fixits/readable-06.wzi"),
     include_str!("fixtures/embedded/syntax-errors/fixits/readable-07.wzi"),
     include_str!("fixtures/embedded/syntax-errors/fixits/readable-08.wzi"),
+    include_str!("fixtures/embedded/templates/imports/a_bare_import_names_its_binding-01.wzi"),
 ];
 
 #[test]

@@ -127,6 +127,66 @@ fn agree(label: &str, source: &str) -> String {
     walked.0
 }
 
+#[test]
+fn parameter_and_local_struct_binders_agree() {
+    let source = include_str!(
+        "fixtures/embedded/programs/vm/parameter_and_local_struct_binders_agree-01.wzi"
+    );
+    assert_eq!(agree("parameter binders", source), "14\n21\n3\n");
+}
+
+#[test]
+fn bitwise_int_agrees() {
+    let output = agree(
+        "bitwise Int",
+        include_str!("fixtures/embedded/programs/vm/bitwise_int_agrees-01.wzi"),
+    );
+    assert_eq!(output, "-1 1 7 6\n-9223372036854775808 0 -1\n");
+
+    for (source, count) in [
+        (
+            include_str!("fixtures/embedded/programs/vm/bitwise_int_agrees-02.wzi"),
+            -1,
+        ),
+        (
+            include_str!("fixtures/embedded/programs/vm/bitwise_int_agrees-03.wzi"),
+            64,
+        ),
+    ] {
+        let (walked, compiled) = both(
+            vec![("main".to_string(), source.to_string())],
+            vec!["main.wzi".to_string()],
+        );
+        assert_eq!(walked, compiled);
+        assert!(
+            walked
+                .1
+                .starts_with(&format!("panic: shift count {count} is outside 0..63"))
+        );
+    }
+}
+
+#[test]
+fn jumps_in_expression_positions_never_lower_to_missing() {
+    for source in [
+        include_str!("fixtures/embedded/programs/vm/empty_match_arm_agrees-01.wzi"),
+        include_str!("fixtures/embedded/programs/vm/break_in_or_else_agrees-01.wzi"),
+    ] {
+        let modules = project::with_prelude(vec![project::analyze_source(
+            "main",
+            "main.wzi",
+            source.to_string(),
+        )]);
+        let checked = project::check_modules(&modules, 0);
+        assert!(checked.module_tables[0].diagnostics.is_empty());
+        let units = units(&modules);
+        let walked = interp::run_tests(&checked, &units, interp::eval::TEST_SEED, None);
+        let compiled = vm::run_tests(&checked, &units, interp::eval::TEST_SEED, None);
+        assert_eq!(walked.tests, compiled.tests);
+        assert!(compiled.tests.iter().all(|test| test.failure.is_none()));
+    }
+}
+
 fn corpus(version: &str) -> Vec<PathBuf> {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../examples")
@@ -234,6 +294,28 @@ fn every_test_block_agrees() {
     }
 }
 
+#[test]
+fn return_exits_a_test_body_on_both_backends() {
+    let (walked, compiled) = on_big_stack(|| {
+        let modules = project::with_prelude(vec![project::analyze_source(
+            "main",
+            "main.wzi",
+            include_str!("fixtures/embedded/programs/vm/return_exits_a_test_body_agree-01.wzi")
+                .to_string(),
+        )]);
+        assert!(modules[0].syntax_diagnostics().is_empty());
+        let checked = project::check_modules(&modules, 0);
+        assert!(checked.module_tables[0].diagnostics.is_empty());
+        let units = units(&modules);
+        (
+            interp::run_tests(&checked, &units, interp::eval::TEST_SEED, None),
+            vm::run_tests(&checked, &units, interp::eval::TEST_SEED, None),
+        )
+    });
+    assert_eq!(walked.passed(), 2);
+    assert_eq!(walked.tests, compiled.tests);
+}
+
 // ---- semantics probes, run through both backends ----
 
 #[test]
@@ -269,6 +351,69 @@ fn slices_agree() {
         include_str!("fixtures/embedded/programs/vm/slices_agree-01.wzi"),
     );
     assert_eq!(out, "[2, 3, 4] [9, 3, 4, 5]\nwiz\n");
+}
+
+#[test]
+fn list_slice_windows_copy_only_when_mutated_and_write_back_once() {
+    let out = agree(
+        "List slice COW windows",
+        include_str!("fixtures/embedded/programs/vm/list_slice_cow_windows_agree-01.wzi"),
+    );
+    assert_eq!(
+        out,
+        "[1, 2, 3] [2, 3, 4] [10, 2, 3]\n[2, 3, 8, 6, 7, 2, 3, 4, 5]\n"
+    );
+}
+
+#[test]
+fn named_returned_and_stored_ranges_slice_everywhere() {
+    let out = agree(
+        "computed Range slices",
+        include_str!("fixtures/embedded/programs/vm/computed_range_slices_agree-01.wzi"),
+    );
+    assert_eq!(
+        out,
+        "[1, 2, 3] [2, 3] [0, 1]\n\
+         [1, 2, 3] \u{e9}\u{754c}\u{1f642} a\u{e9} \u{754c}\u{1f642} \u{e9}\n\
+         5 11 <>\n\
+         [8, 9, 2, 10, 3, 4]\n\
+         [[7, 8], [3, 4], [5, 6]]\n\
+         literal stored\n"
+    );
+}
+
+#[test]
+fn string_range_failures_agree() {
+    for (label, source, message) in [
+        (
+            "character range bounds",
+            include_str!(
+                "fixtures/embedded/programs/vm/string_range_slices_trap_consistently-01.wzi"
+            ),
+            "slice 0..3 is out of bounds (length 2)",
+        ),
+        (
+            "UTF-8 byte boundary",
+            include_str!(
+                "fixtures/embedded/programs/vm/string_range_slices_trap_consistently-02.wzi"
+            ),
+            "string byte slice does not fall on character boundaries",
+        ),
+        (
+            "backwards inclusive range",
+            include_str!(
+                "fixtures/embedded/programs/vm/string_range_slices_trap_consistently-03.wzi"
+            ),
+            "slice 1..=0 is out of bounds (length 2)",
+        ),
+    ] {
+        let (walked, compiled) = both(
+            vec![("main".to_string(), source.to_string())],
+            vec!["main.wzi".to_string()],
+        );
+        assert_eq!(walked, compiled, "{label}: backend divergence");
+        assert!(walked.1.contains(message), "{label}: {walked:?}");
+    }
 }
 
 #[test]
@@ -419,6 +564,22 @@ fn string_formatting_agrees() {
         include_str!("fixtures/embedded/programs/vm/string_formatting_agrees-01.wzi"),
     );
     assert!(out.contains("Wizzy     |"), "{out}");
+}
+
+#[test]
+fn finite_percent_formatting_agrees() {
+    let out = agree(
+        "finite percent formatting",
+        include_str!("fixtures/embedded/programs/vm/finite_percent_formatting_agrees-01.wzi"),
+    );
+    assert_eq!(
+        out,
+        "1.7976931348623157e310%|-1.7976931348623157e310%\n\
+         5e-322%|-0.0%|-0.00%\n\
+         0.0001%|1e-5%|1000000000000000.0%|1e16%\n\
+         314.2%|12%|1,234,500%|13%\n\
+         \x20\x20+25.0%|-000.00%\n"
+    );
 }
 
 #[test]
@@ -656,24 +817,25 @@ fn a_runaway_stack_trace_counts_its_middle() {
 
 #[test]
 fn one_order_for_the_whole_language() {
-    // Scalar comparison, aggregate comparison and sort all use IEEE totalOrder,
-    // including its distinction between the signed zeros.
+    // Scalar and aggregate `Ord` compare equal exactly when `Eq` does. Show
+    // preserves zero's sign, so the stable-sort assertion also proves ties
+    // keep their source order.
     let out = agree(
         "float order",
         include_str!("fixtures/embedded/programs/vm/one_order_for_the_whole_language-01.wzi"),
     );
     let lines: Vec<&str> = out.lines().collect();
     assert_eq!(
-        lines[0], "true true true",
-        "scalar Float order disagrees: {out}"
+        lines[0], "true false false true true",
+        "scalar Float equality and order disagree: {out}"
     );
     assert_eq!(
-        lines[1], "true true",
-        "a list of floats must order the way the floats do: {out}"
+        lines[1], "true false false true",
+        "aggregate Float equality and order disagree: {out}"
     );
     assert_eq!(
-        lines[2], "[-1.0, -0.0, 0.0, 1.0]",
-        "-0 must sort below +0: {out}"
+        lines[2], "[-1.0, 0.0, -0.0, 1.0]",
+        "stable sorting must preserve signed-zero ties: {out}"
     );
 }
 
@@ -717,9 +879,9 @@ fn an_inclusive_range_reaches_its_last_element() {
 
 /// One type, one order.
 ///
-/// ADR-0024 makes `Ord` on `Float` IEEE totalOrder, and `<`, `sort`, `min` and
-/// `max` all implement that same order. Rust's `f64::min`/`max` disagree for
-/// signed zero.
+/// ADR-0069 makes `Ord` on `Float` numeric, and `<`, `sort`, `min` and `max`
+/// all implement that same order. The signed zeros compare equal, so stable
+/// operations keep the first representation.
 ///
 /// `-0.0` also lost its sign under a precision spec, because `-0.0 < 0.0` is
 /// false and that is what decided whether to write one.
@@ -730,8 +892,9 @@ fn min_and_max_agree_with_less_than() {
     let out = agree("float order", source);
     assert_eq!(
         out,
-        "true -0.0 0.0\n\
-         [-1.0, -0.0, 0.0, 1.0]\n\
+        "false -0.0 -0.0\n\
+         0.0 0.0\n\
+         [-1.0, 0.0, -0.0, 1.0]\n\
          -0.0 -0.0 0.0 -1.5\n"
     );
 }
@@ -759,7 +922,7 @@ fn a_map_used_as_a_key_keeps_its_order() {
 ///
 /// `for i in 0..n` is the shape nearly every loop has, and `n == 0` is an
 /// ordinary length; making it a panic would make every such loop wrong. Two
-/// slice bounds are positions the author picked in one list, so a start past
+/// slice bounds are positions the author picked in one sequence, so a start past
 /// the end there is a wrong answer rather than a small one.
 #[test]
 fn an_empty_range_is_empty_and_a_backwards_slice_is_not() {

@@ -2,8 +2,8 @@
 //
 //   wzi run 12-word-count.wzi -- input.txt
 
-import std.env
-import std.fs
+import std.env as env
+import std.fs as fs
 
 fn count_words(text: String) -> Map<String, Int> {
     var counts = Map<String, Int>()
@@ -11,7 +11,7 @@ fn count_words(text: String) -> Map<String, Int> {
     for line in text.lines() {
         for word in line.split(" ") {
             let w = word.trim().to_lower()
-            if w.len() > 0 {
+            if w.byte_count() > 0 {
                 counts[w] = (counts[w] ?? 0) + 1
             }
         }

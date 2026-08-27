@@ -2,13 +2,19 @@
 
 Sequencing rule: **design from programs inward.** Each version ships the spec + examples
 first, implementation second, and no later phase begins until its gate is met. Nothing on
-this roadmap is an open question — decisions live in [docs/decisions/](docs/decisions/),
-and revisiting one requires new evidence, recorded as a superseding decision record.
+this roadmap silently overrides an accepted decision: records live in
+[docs/decisions/](docs/decisions/), revisiting one requires new evidence and a superseding
+record, and known contradictions awaiting that process are indexed by the syntax-lock
+handoff.
 
 ## v0.1 — Core language + tree-walking interpreter
 
-**Step 1 (this repo, done):** minimal spec ([docs/spec/](docs/spec/)) + example corpus
-([examples/v0.1/](examples/v0.1/)).
+**Step 1 (initial checkpoint held):** minimal spec ([docs/spec/](docs/spec/)) + example
+corpus ([examples/v0.1/](examples/v0.1/)). Later accepted records reopened chapter and
+corpus reconciliation; current status is tracked in the
+[syntax-lock handoff](docs/research/syntax-lock-handoff-2026-08-26.md). The
+[foundation audit](docs/research/audit-2026-08-26-foundations.md) remains the historical
+evidence for the recovery checkpoint that preceded it.
 
 **Step 2:** a Rust **tree-walking interpreter** over the typed AST that runs every program
 in `examples/v0.1/`. (Interpreter first, VM later — see
@@ -27,26 +33,32 @@ on the corpus:
   significance, leading-dot continuation, whitespace-sensitive prefix ops) → lossless
   syntax tree + arena AST; `wzi check` reports syntax diagnostics. Gate held: every
   v0.1 example parses clean and the tree reconstructs its source byte-for-byte.
-- **Phase 2 — done**: name resolution + type inference (generics, closures with escape
+- **Phase 2 — behavior and safe-Rust representation gates held**: name resolution + type inference (generics, closures with escape
   analysis, UFCS, labels/defaults, inout exclusivity), match exhaustiveness with
   witnesses, and the tree-walking interpreter (COW values, insertion-ordered maps,
   trapping Int arithmetic, Wizzy stack traces); project-local + `std.*` modules;
   `wzi run` and `wzi test`. Gate held: every v0.1 example runs against golden output
-  and every corpus test block passes.
+  and every corpus test block passes. The safe-Rust placeholder drains acyclic recursive
+  values iteratively and represents List slices as O(1) shared windows with copy-on-write
+  mutation. The final VM memory engine remains v0.2 work.
 - **Phase 3 — done**: `wzi fmt` — a Wadler/Lindig pretty-printer over the lossless
   syntax tree, one canonical style at 90 columns, comments and blank lines carried
   across, `--check` for CI. Gate held: the whole corpus is already canonical, formatting
   is idempotent, and formatting never changes a program's syntax tree.
 
-Language surface in v0.1:
+Language surface at the original v0.1 checkpoint (the accepted ADR-0043–0068 tranche and
+its exact current implementation status are indexed by the syntax-lock handoff):
 
 - `let` / `var` bindings, value semantics, `inout` parameters + **inout paths**
-  (`&xs[i]`, `&p.x`) and COW slices (`xs[a..b]`)
-- `Int` (64-bit, overflow traps), `Float` (f64, canonical NaN), `Bool`, `String`
+  (`&xs[i]`, `&p.x`) and O(1) shared-window, value-semantic List slices (`xs[a..b]`)
+- `Int` (64-bit, overflow traps), finite `Float` (f64; non-finite results trap), `Bool`,
+  `String`
 - Structs (call-syntax construction, ADR-0017), enums, **restricted generics** (no trait
   bounds, type-erased execution), `Option`, `Result`
 - Control flow: `if`/`else` and `match` as expressions, one unified `for` loop with `break`/`continue` (ADR-0019)
-- **UFCS**: `a.f(b)` ≡ `f(a, b)` — no separate method concept (ADR-0020); string `+` removed (`+` is numeric only)
+- **UFCS**: an ordinary `a.f(b)` is `f(a, b)` when that is its sole viable interpretation;
+  callable fields add ADR-0049's explicit ambiguity rule. There is no separate method
+  concept; string `+` is removed (`+` is numeric only).
 - `??` or-else, `?.` optional chaining, tuple assignment (ADR-0022); no `++`
 - Optional argument labels, constant default values, top-level `let` constants; no
   operator overloading, and one name per first-parameter type
@@ -55,15 +67,19 @@ Language surface in v0.1:
 - Pattern matching with exhaustiveness checking
 - `try` propagation, panics, `assert`
 - Always-on `{}` string interpolation with format specs
-- Modules: `import std.*` + project-local modules, `pub` exports
+- Modules: mandatory `import path as binding` for `std.*` and project-local modules,
+  with `pub` exports; load paths and local bindings are distinct, and the old bare form
+  carries a machine-applicable migration
 - `uses` effect clauses parsed (enforcement landed with v0.2)
 - Test blocks (`test "name" { ... }`) + `wzi test`
 - CLI: `wzi run`, `wzi check`, `wzi test`, `wzi fmt`
 - Diagnostics that are structured data first, rendered text second
 
-Memory in v0.1 is a placeholder with no semantic weight: Rust `Rc` + `make_mut`
-copy-on-write behind a `Value`/`Heap` abstraction (see
-[docs/design/memory.md](docs/design/memory.md)).
+Memory in v0.1 remains a safe-Rust `Rc` placeholder behind the internal `Value`/`Heap`
+boundary (see [docs/design/memory.md](docs/design/memory.md)). Recursive payloads use eager,
+explicit-worklist destruction, and `WzList` slices share storage in O(1) before copy-on-write
+mutation. Raw refcount headers, dead-object pointer reversal, deferred frees, RC
+insertion/elision, and reuse remain v0.2 VM-engine work.
 
 **Exit gate:** every `examples/v0.1/` program runs; `wzi fmt` is idempotent on the corpus.
 
@@ -93,11 +109,13 @@ copy-on-write behind a `Value`/`Heap` abstraction (see
   here: capability-value mocking (`with time = FakeClock(...)`), which needs the v0.3
   capability runtime.
 - **Traits — done** ([ADR-0024](docs/decisions/0024-derived-traits.md),
-  [spec/10](docs/spec/10-traits.md)): `Show`, `Eq`, `Ord` and `Hash` derived
+  [ADR-0071](docs/decisions/0071-identity-payloads-require-data.md),
+  [ADR-0069](docs/decisions/0069-float-order-agrees-with-equality.md),
+  [spec/10](docs/spec/10-traits.md)): `Show`, `Eq`, `Ord`, `Hash`, and `Data` derived
   structurally and never written by hand; bounds (`<T: Ord>`, `<K: Hash, V>`,
   `<T: Show + Eq>`) are the only trait syntax, checked wherever a generic is used;
   interpolation is `Show`-checked; map keys widen to any `Hash` type; `sort` joins the
-  `List` surface with IEEE totalOrder on `Float`. User-defined traits are deferred
+  `List` surface with finite numeric order on `Float`. User-defined traits are deferred
   until the corpus needs them, and will not be `trait`/`impl` blocks.
 - **Structured concurrency — done** ([ADR-0005](docs/decisions/0005-colorless-concurrency.md),
   [spec/11](docs/spec/11-concurrency.md)): green threads on the VM with **fuel-based
@@ -114,16 +132,18 @@ copy-on-write behind a `Value`/`Heap` abstraction (see
   The host-stack edge is **closed**: `map` and `filter` are Wizzy source in the prelude,
   on `List` and on `Option` alike, so a callback that blocks parks like anything else and
   their effect rows fall out of ordinary inference. No builtin calls back into Wizzy.
-  Still open here: observable cancellation with shielded cleanup, and the endpoint
-  linearity that buys machine-checked deadlock and leak freedom
-  ([ADR-0031](docs/decisions/0031-liveness.md)).
+  Identity-owned messages and task results require `Data`, so the shared `Channel<T>`
+  surface cannot close an RC cycle
+  ([ADR-0071](docs/decisions/0071-identity-payloads-require-data.md)). Still open here:
+  observable cancellation with shielded cleanup. Deadlock remains a runtime all-blocked
+  error; the language offers no static liveness guarantee.
 - **`resource` types — done** ([ADR-0015](docs/decisions/0015-object-model.md) §resources,
   [ADR-0025](docs/decisions/0025-resource-cleanup.md), [spec/12](docs/spec/12-resources.md)):
   linear and non-copyable, using one by value moves it, use-after-move is a compile error
   with a note at the move, and a scope may not end with one still live; `inout` borrows
   without consuming; branches must agree; a resource may not sit inside a `List`, `Map`,
   tuple, ordinary struct, closure capture, `Task` or `Channel`, though `Option` and
-  `Result` carry one; a resource has none of the four derived traits. `return`, a failing
+  `Result` carry one; a resource has none of the five shipped derived traits. `return`, a failing
   `try`, `break` and `continue` close what they leave behind in reverse declaration order,
   and the implicit call's effects join the caller's clause. Still open here: cleanup while
   a **panic** unwinds, which needs the drop machinery the memory engine introduces below.
@@ -237,8 +257,9 @@ rests on.
 - Cranelift native backend (after Wasm; LLVM explicitly not planned initially)
 - Reproducible builds
 - Deferred until here or later: sized/unsigned integer types (FFI milestone), C FFI,
-  refinement/contract checking, metaprogramming (typed derives first), Nim-ORC-style cycle
-  collector for `Shared<T>` (only if the debug detector shows real-world leaks)
+  refinement/contract checking, and metaprogramming (typed derives first). Regions are the
+  researched growth path only if a concrete shared-graph program justifies superseding
+  ADR-0032; a cycle collector remains refused.
 
 ## Theory track (parallel to all versions — ADR-0023, sequenced by ADR-0042)
 
@@ -288,8 +309,7 @@ an unqualified first carries the search that justifies it.
 | **Totality**: marking succeeds on every parse tree | the recipe is mechanized (Hazel, POPL 2024); nobody has applied it to *effects* | [ADR-0029](docs/decisions/0029-marked-core.md) |
 | **Incremental ≡ batch** for the query spine | no language has proved this about a production incremental checker | [ADR-0029](docs/decisions/0029-marked-core.md) |
 | **Nursery semantics** — quiescence, error groups, shielded cleanup | Trio-style structured concurrency has *never* been formalized by anyone | [ADR-0031](docs/decisions/0031-liveness.md) |
-| **Deadlock and leak freedom** in the default fragment | falls out of endpoint linearity plus acyclic connectivity (LinearActris, POPL 2024) | [ADR-0031](docs/decisions/0031-liveness.md) |
-| **Acyclicity**: the safe fragment ⇒ every heap is a DAG ⇒ RC is complete | the load-bearing lemma under the no-GC identity, which the Perceus line *assumes* | [ADR-0032](docs/decisions/0032-shared-acyclic.md) |
+| **Acyclicity**: the safe fragment ⇒ every heap is a DAG ⇒ RC is complete | the load-bearing lemma under the no-GC identity, now closed at every identity-owned payload by `Data` | [ADR-0032](docs/decisions/0032-shared-acyclic.md), [ADR-0071](docs/decisions/0071-identity-payloads-require-data.md) |
 | **Simulation adequacy**: the test scheduler explores real schedules | no mechanized link exists between any simulator and a real runtime | [ADR-0030](docs/decisions/0030-deterministic-simulation.md) |
 
 ## What the 2026-08-24 decisions schedule
@@ -311,8 +331,6 @@ answers with the expected type, the scope, and the semantically related definiti
 - The lethal-trifecta lint — a capture set holding a secret source, untrusted input and a
   sink ([ADR-0033](docs/decisions/0033-information-flow.md)); days of work, no new theory
 - The cursor-as-hole probe through the Salsa spine rather than a full re-check
-- Channel endpoints as resources, and the acyclic endpoint-transfer rule
-  ([ADR-0031](docs/decisions/0031-liveness.md)) — a breaking change to `Channel<T>`
 - `deterministic` scopes, and the two-driver scheduler seam
   ([ADR-0030](docs/decisions/0030-deterministic-simulation.md))
 - The standard library's determinism discipline, as spec-level requirements
@@ -343,7 +361,7 @@ five were decided the same day; what follows is the work they schedule, not the 
   reacting; showing both sets costs nothing and does not need a registry to exist first
 - The component boundary ([ADR-0026](docs/decisions/0026-interop-components.md)), which
   is also the Wasm backend: a Wizzy program *is* a component
-- `Json` as the fifth derived trait ([ADR-0027](docs/decisions/0027-serialization.md))
+- `Json` as an additional derived trait ([ADR-0027](docs/decisions/0027-serialization.md))
 - The standard library's outer ring ([ADR-0028](docs/decisions/0028-stdlib-scope.md)),
   each minting capability shipping with its simulated twin
 - Flow-label inference, and `declassify` as a capability — inferred and displayed, written

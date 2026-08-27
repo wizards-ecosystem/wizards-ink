@@ -37,18 +37,24 @@ match found {
 | Tuple | `(a, b)` | destructures a tuple |
 | Or | `0 \| 1 \| 2` | any alternative (alternatives must bind identical names) |
 
-Variant patterns may use the bare variant name when the scrutinee's type makes it
-unambiguous (`Circle(r)` inside a `match` on `Shape`); the qualified form
-(`Shape.Circle(r)`) always works.
+Bare uppercase variants resolve against enums declared in the current module plus the
+prelude. When two such enums declare the same name, the pattern is ambiguous and must be
+qualified; a scrutinee type does not silently choose between them. Imported variants
+remain qualified through their import binding. Thus `Circle(r)` may match a locally
+declared `Shape.Circle`, and `Shape.Circle(r)` always names it explicitly.
+
+Implementation status: this accepted bare-variant rule is not yet in the compiler; it is
+tracked in the syntax-lock handoff.
 
 A struct pattern is written with the same parentheses as a call-syntax constructor
 ([ADR-0017](../decisions/0017-call-syntax-constructors.md)) and is **not** the same
-shape. A constructor names every field — `User(id: 1, name: "Ada")`, and leaving one
-out is `error[missing-fields]` — because it is supplying values and a reader should see
-which. A pattern is selecting, so it takes positional shorthand and `..`:
+shape. A constructor supplies every field and either writes its label or uses the
+bare-name shorthand `field` for `field: field`; leaving one out is
+`error[missing-fields]`. A pattern is selecting, so it also takes bare-name shorthand and
+may use `..`:
 
-```wzi
-let u = User(id: 1, name: "Ada")     // construction: every field, labelled
+```wzi no-parse
+let u = User(id: 1, name)            // construction: every field, label or shorthand
 
 match u {
     User(id, name) => ...            // pattern: positional shorthand

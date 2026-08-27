@@ -91,6 +91,7 @@ struct BodyPlan {
     params: u32,
     span: Span,
     closure: Option<ExprId>,
+    patterns: Vec<PatId>,
 }
 
 enum Pending {
@@ -240,6 +241,7 @@ impl<'a> Compiler<'a> {
                         params,
                         span,
                         closure: None,
+                        patterns: info.params.iter().map(|param| param.pattern).collect(),
                     },
                 );
             }
@@ -259,6 +261,7 @@ impl<'a> Compiler<'a> {
                         params,
                         span,
                         closure: None,
+                        patterns: Vec::new(),
                     },
                 );
             }
@@ -279,6 +282,12 @@ impl<'a> Compiler<'a> {
                         params,
                         span,
                         closure: Some(expr),
+                        patterns: match &self.ast(module).expr(expr).kind {
+                            ast::ExprKind::Closure { params, .. } => {
+                                params.iter().map(|param| param.pattern).collect()
+                            }
+                            _ => Vec::new(),
+                        },
                     },
                 );
             }
@@ -293,6 +302,7 @@ impl<'a> Compiler<'a> {
             params,
             span,
             closure,
+            patterns,
         } = plan;
         let info = self.tables(module).bodies.get(&info_key);
         let slots = info.map(|b| b.slots).unwrap_or(0);
@@ -311,20 +321,25 @@ impl<'a> Compiler<'a> {
             scopes: 0,
         });
 
+        for (index, pattern) in patterns.into_iter().enumerate() {
+            self.bind(pattern, index as Reg, span);
+        }
+
         let result = self.temp();
         self.expr(body, result);
         self.emit(Op::Return(result), span);
 
         let frame = self.frames.pop().expect("frame");
+        let closure_site = closure.map(|expr| self.ast(module).closure_id(expr));
         let target = &mut self.program.bodies[id.0 as usize];
         target.params = params;
         target.registers = frame.max_reg.max(slots);
         target.cells = cells;
         target.code = frame.code;
         target.spans = frame.spans;
-        if let Some(expr) = closure {
-            target.site = Some((module, expr));
-            self.program.closure_bodies.insert((module.0, expr.0), id);
+        if let Some(site) = closure_site {
+            target.site = Some((module, site));
+            self.program.closure_bodies.insert((module.0, site), id);
         }
     }
 
@@ -847,7 +862,6 @@ impl<'a> Compiler<'a> {
         let base = self.expr_temp(cursor);
         let mut projs = Vec::new();
         for step in steps {
-            let span = self.ast(module).expr(step).span;
             match self.ast(module).expr(step).kind.clone() {
                 ExprKind::Field { .. } => {
                     projs.push(Proj::Field(self.tables(module).field_res[&step]));
@@ -857,9 +871,8 @@ impl<'a> Compiler<'a> {
                     match kind {
                         IndexKind::ListIndex => projs.push(Proj::Index(self.expr_temp(index))),
                         IndexKind::MapKey => projs.push(Proj::Key(self.expr_temp(index))),
-                        IndexKind::ListSlice | IndexKind::StrSlice => {
-                            let (start, end) = self.slice_range(index, span);
-                            projs.push(Proj::Slice(start, end));
+                        IndexKind::ListSlice => {
+                            projs.push(Proj::Slice(self.expr_temp(index)));
                         }
                     }
                 }
@@ -897,7 +910,6 @@ impl<'a> Compiler<'a> {
         };
         let mut projs = Vec::new();
         for step in steps {
-            let span = self.ast(module).expr(step).span;
             match self.ast(module).expr(step).kind.clone() {
                 ExprKind::Field { .. } => {
                     projs.push(Proj::Field(self.tables(module).field_res[&step]));
@@ -905,9 +917,8 @@ impl<'a> Compiler<'a> {
                 ExprKind::Index { index, .. } => match self.tables(module).index_kind[&step] {
                     IndexKind::ListIndex => projs.push(Proj::Index(self.expr_temp(index))),
                     IndexKind::MapKey => projs.push(Proj::Key(self.expr_temp(index))),
-                    IndexKind::ListSlice | IndexKind::StrSlice => {
-                        let (start, end) = self.slice_range(index, span);
-                        projs.push(Proj::Slice(start, end));
+                    IndexKind::ListSlice => {
+                        projs.push(Proj::Slice(self.expr_temp(index)));
                     }
                 },
                 _ => unreachable!("path step is a field or an index"),
@@ -916,12 +927,8 @@ impl<'a> Compiler<'a> {
         (root, self.program.intern_path(projs))
     }
 
-    /// `a..b` / `a..=b` as two registers holding an exclusive pair.
-    /// `(start, end, inclusive)` — the bound as written.
-    ///
-    /// Inclusivity used to be folded away here, as `end + 1`, which made every
-    /// inclusive range touching `Int.MAX` trap on a range that is perfectly
-    /// well defined. The loop reads the flag instead.
+    /// Literal Range loop bounds stay unnormalized so an inclusive `Int.MAX`
+    /// endpoint remains representable.
     fn range(&mut self, expr: ExprId, _span: Span) -> (Reg, Reg, bool) {
         let module = self.module();
         match self.ast(module).expr(expr).kind.clone() {
@@ -934,21 +941,8 @@ impl<'a> Compiler<'a> {
                 let end_reg = self.expr_temp(end);
                 (start_reg, end_reg, inclusive)
             }
-            _ => unreachable!("a slice index is a range"),
+            _ => unreachable!("a literal Range loop has a Range expression"),
         }
-    }
-
-    /// Half-open `(start, end)` for a range used as a slice.
-    ///
-    /// An index is bounded by the length of what it indexes, so `end + 1` here
-    /// cannot overflow on any range that was going to succeed; one that would
-    /// is out of bounds, and the bounds check says so in those terms.
-    fn slice_range(&mut self, expr: ExprId, span: Span) -> (Reg, Reg) {
-        let (start, end, inclusive) = self.range(expr, span);
-        if inclusive {
-            self.emit(Op::IncRangeEnd(end, end), span);
-        }
-        (start, end)
     }
 
     // ---- calls ----
@@ -1298,6 +1292,21 @@ impl<'a> Compiler<'a> {
                 }
                 self.release(mark);
             }
+            ast::PatKind::Path { .. } => match self.tables(module).pat_res.get(&pat).cloned() {
+                Some(PatRes::Binding(slot)) => {
+                    self.emit(Op::Store(Root::Local(slot), value), span);
+                }
+                Some(PatRes::Struct { fields, .. }) => {
+                    let mark = self.mark();
+                    for (index, sub) in fields {
+                        let part = self.temp();
+                        self.emit(Op::Project(part, value, index), span);
+                        self.bind(sub, part, span);
+                    }
+                    self.release(mark);
+                }
+                _ => {}
+            },
             _ => {
                 if let Some(PatRes::Binding(slot)) = self.tables(module).pat_res.get(&pat) {
                     let slot = *slot;

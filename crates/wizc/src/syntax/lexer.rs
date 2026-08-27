@@ -347,7 +347,7 @@ impl<'s> Lexer<'s> {
                 self.error_span(
                     "no-bitwise-operators",
                     Span::new(start, self.pos),
-                    "bit shifts are functions — write `value.shl(count)`, not `value << count`",
+                    "`<<` is permanently unavailable; use the named `Int.shl` function",
                 );
                 self.emit(TokenKind::Error, start);
             }
@@ -446,8 +446,8 @@ impl<'s> Lexer<'s> {
                     '`' => {
                         "Wizzy has no raw strings or escaped identifiers — use quoted strings and canonical names"
                     }
-                    '~' => "bitwise operations are functions — write `value.bit_not()`",
-                    '^' => "bitwise operations are functions — write `value.bit_xor(other)`",
+                    '~' => "`~` is permanently unavailable; use the named `Int.bit_not` function",
+                    '^' => "`^` is permanently unavailable; use the named `Int.bit_xor` function",
                     '\\' => {
                         "a backslash never continues a line; it is an escape only inside a String"
                     }
@@ -930,6 +930,10 @@ mod tests {
     #[test]
     fn keywords_and_idents() {
         assert_eq!(kinds("let count = fizzbuzz"), vec![Let, Ident, Eq, Ident]);
+        assert_eq!(
+            kinds("import std.fs as files"),
+            vec![Import, Ident, Dot, Ident, As, Ident]
+        );
         assert_eq!(kinds("while do loop trait"), vec![Reserved; 4]);
     }
 
@@ -1093,8 +1097,25 @@ mod tests {
         for source in ["@", "#", "$", "'", "`", "\\"] {
             assert_eq!(codes(source), vec!["closed-punctuation"], "{source:?}");
         }
-        for source in ["~", "^", "1 << 2"] {
-            assert_eq!(codes(source), vec!["no-bitwise-operators"], "{source:?}");
+        for (source, message) in [
+            (
+                "~",
+                "`~` is permanently unavailable; use the named `Int.bit_not` function",
+            ),
+            (
+                "^",
+                "`^` is permanently unavailable; use the named `Int.bit_xor` function",
+            ),
+            (
+                "1 << 2",
+                "`<<` is permanently unavailable; use the named `Int.shl` function",
+            ),
+        ] {
+            let diagnostics = lex(source).diagnostics;
+            assert_eq!(diagnostics.len(), 1, "{source:?}");
+            assert_eq!(diagnostics[0].code, "no-bitwise-operators", "{source:?}");
+            assert_eq!(diagnostics[0].message, message, "{source:?}");
+            assert!(diagnostics[0].fixits.is_empty(), "{source:?}");
         }
         assert_eq!(codes("*/"), vec!["no-block-comments"]);
     }

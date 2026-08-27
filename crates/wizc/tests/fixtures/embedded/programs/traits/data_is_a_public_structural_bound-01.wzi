@@ -1,0 +1,13 @@
+struct Envelope<T> {
+    value: T
+}
+
+fn keep<T: Data>(value: T) -> Envelope<T> {
+    Envelope(value: value)
+}
+
+fn relay<T: Data>(channel: Channel<T>, value: T) {
+    channel.send(value)
+}
+
+fn main() {}

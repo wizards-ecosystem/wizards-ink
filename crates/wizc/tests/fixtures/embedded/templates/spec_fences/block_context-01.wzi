@@ -1,0 +1,3 @@
+fn spec_fence() {
+__SPEC_FENCE_BODY__
+}

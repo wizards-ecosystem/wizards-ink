@@ -1,0 +1,39 @@
+{
+  "schema": 1,
+  "id": "minimum_window",
+  "problem": "Minimum Size Subarray Sum",
+  "source": "LeetCode 209; positive-integer sliding-window reference",
+  "solution": "minimum_window.wzi",
+  "categories": [
+    {
+      "name": "sliding_window",
+      "justification": "The left edge advances monotonically while the right edge visits each value once."
+    }
+  ],
+  "reference": {
+    "approach": "Variable-width window over positive values",
+    "time": "O(n)",
+    "space": "O(1)"
+  },
+  "achieved": {
+    "approach": "Expand in a for loop and shrink in a condition-form for loop",
+    "time": "O(n)",
+    "space": "O(1)",
+    "machinery": [
+      "List random access",
+      "Condition-form for loop"
+    ]
+  },
+  "bound": "meets",
+  "reading": {
+    "python": {
+      "grade": "comparable",
+      "note": "The condition-form for loop occupies the same role as Python's while loop."
+    },
+    "rust": {
+      "grade": "comparable",
+      "note": "Direct indices and checked Int arithmetic read like the standard Rust solution."
+    }
+  },
+  "bucket_three": []
+}

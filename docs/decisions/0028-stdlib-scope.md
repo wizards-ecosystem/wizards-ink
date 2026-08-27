@@ -1,6 +1,7 @@
 # ADR-0028: A Large Standard Library Over a Small Trusted Core
 
-- Status: accepted
+- Status: accepted; import spelling amended by
+  [ADR-0052](0052-imports-name-their-binding.md)
 - Date: 2026-08-24
 
 ## Problem
@@ -22,7 +23,7 @@ Read naively those two pull in opposite directions. They do not.
 ## Decision
 
 **Wizzy ships a large standard library, and only a small part of it can mint
-capabilities. Everything is `import std.x` with no ceremony; the distinction is
+capabilities. Everything is `import std.x as x` with no dependency ceremony; the distinction is
 internal.**
 
 - **The minting core** — `std.fs`, `std.env`, `std.io`, `std.time`, `std.random`,
@@ -33,7 +34,7 @@ internal.**
   `std.http`, `std.regex`, `std.time.Date`, `std.crypto`, `std.url`, `std.text`,
   `std.math`, `std.collections`. `std.http` gets its socket access handed to it the way
   your program would; the compiler proves its effects rather than trusting them.
-- **A user never sees the line.** `import std.http` works with no dependency to declare
+- **A user never sees the trust line.** `import std.http as http` works with no dependency to declare
   and no version to pick. The core/ring split shows up in exactly one place:
   `wzi capabilities` says which effects are *minted* and which are *forwarded*, and only
   the minting core appears in the first list.

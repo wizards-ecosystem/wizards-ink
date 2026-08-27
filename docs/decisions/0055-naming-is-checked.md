@@ -1,6 +1,8 @@
 # ADR-0055: Naming Is Checked, Not Suggested
 
-- Status: accepted
+- Status: accepted; top-level value case clarified by
+  [ADR-0074](0074-top-level-let-uses-value-case.md), exact grammar and migration mechanics
+  supplied by [ADR-0075](0075-naming-grammar-and-semantic-renames.md)
 - Date: 2026-08-25
 
 ## Problem

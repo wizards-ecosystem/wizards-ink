@@ -1,0 +1,2 @@
+fn f(1: Int) {}
+fn g(x: Int) { match x { 1 => {}, _ => {} } }

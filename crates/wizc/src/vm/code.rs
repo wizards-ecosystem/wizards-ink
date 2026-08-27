@@ -10,7 +10,7 @@
 //! the same code the tree-walker calls. The VM changes how a program is
 //! sequenced, never what it means.
 
-use crate::ast::FormatSpec;
+use crate::ast::{ClosureId, FormatSpec};
 use crate::check::types::{BuiltinId, ConstId, EnumId, FnId, ModuleId, StructId};
 use crate::span::Span;
 
@@ -35,7 +35,7 @@ pub enum Proj {
     Index(Reg),
     /// A map key, likewise.
     Key(Reg),
-    Slice(Reg, Reg),
+    Slice(Reg),
 }
 
 /// A parameter that copies out into a caller's place when the call returns.
@@ -163,9 +163,6 @@ pub enum Op {
     IterLen(Reg, Reg),
     /// The element at an index: a list item, or a `(key, value)` pair.
     IterElem(Reg, Reg, Reg),
-    /// `a..=b` counts to `b`, so its exclusive end is one past it — and that
-    /// addition can overflow.
-    IncRangeEnd(Reg, Reg),
     Panic(Reg),
 
     // ---- structured concurrency ----
@@ -184,9 +181,9 @@ pub struct Body {
     pub name: String,
     pub module: ModuleId,
     pub span: Span,
-    /// For a closure body, the expression it came from — a closure value
-    /// carries its site so any backend can find it again.
-    pub site: Option<(ModuleId, crate::ast::ExprId)>,
+    /// For a closure body, its source-stable site, which survives a REPL
+    /// recompilation even when this program's dense body IDs move.
+    pub site: Option<(ModuleId, ClosureId)>,
     pub params: u32,
     pub registers: u32,
     /// Slots that a non-escaping closure shares, so they live in cells.
@@ -208,7 +205,7 @@ pub struct Program {
     pub captures: Vec<Vec<CaptureSrc>>,
     pub writebacks: Vec<Vec<Writeback>>,
     /// Closure site → body, so calling a closure value finds its code.
-    pub closure_bodies: std::collections::HashMap<(u32, u32), BodyId>,
+    pub closure_bodies: std::collections::HashMap<(u32, ClosureId), BodyId>,
 }
 
 /// Where one capture of a closure comes from, and how it is held.

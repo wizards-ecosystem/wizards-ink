@@ -2,6 +2,7 @@
 
 - Status: accepted
 - Date: 2026-08-25
+- Amended by: [ADR-0067](0067-set-and-deque.md) (iterable inventory)
 
 ## Problem
 

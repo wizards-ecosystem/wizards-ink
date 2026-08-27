@@ -1,0 +1,39 @@
+{
+  "schema": 1,
+  "id": "single_number",
+  "problem": "Single Number",
+  "source": "LeetCode 136; XOR-fold reference",
+  "solution": "single_number.wzi",
+  "categories": [
+    {
+      "name": "bit_manipulation",
+      "justification": "The cancellation law of XOR yields constant-space duplicate removal."
+    }
+  ],
+  "reference": {
+    "approach": "XOR every fixed-width integer pattern",
+    "time": "O(n)",
+    "space": "O(1)"
+  },
+  "achieved": {
+    "approach": "Fold List values with Int.bit_xor and probe the full fixed-width helper surface",
+    "time": "O(n)",
+    "space": "O(1)",
+    "machinery": [
+      "Int.bit_xor",
+      "ADR-0073 fixed-width Int bit functions"
+    ]
+  },
+  "bound": "meets",
+  "reading": {
+    "python": {
+      "grade": "comparable",
+      "note": "A named bit_xor is longer than punctuation but states that bit operations are a distinct numeric surface."
+    },
+    "rust": {
+      "grade": "comparable",
+      "note": "The fold is identical apart from using the explicit named operation."
+    }
+  },
+  "bucket_three": []
+}

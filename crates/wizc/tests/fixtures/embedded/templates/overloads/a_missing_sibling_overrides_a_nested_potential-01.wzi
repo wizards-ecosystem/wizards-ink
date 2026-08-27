@@ -1,0 +1,21 @@
+struct Inner {
+    f: fn(Int) -> Int
+}
+
+fn f(_inner: Inner, value: Int) -> Int {
+    value + 10
+}
+
+struct Outer {
+    apply: fn(Int, Int) -> Int
+}
+
+fn apply(_outer: Outer, first: Int, second: Int) -> Int {
+    first + second
+}
+
+fn main() {
+    let inner = Inner(f: fn(value: Int) -> Int { value + 1 })
+    let outer = Outer(apply: fn(first: Int, second: Int) -> Int { first + second })
+    let _ = outer.apply(inner.f(1), 1 + )
+}

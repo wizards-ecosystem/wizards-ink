@@ -41,6 +41,29 @@ fn run(session: &Session) -> String {
     String::from_utf8(out).expect("utf-8")
 }
 
+fn run_tree(session: &Session) -> String {
+    let units: Vec<wizc::interp::ModuleUnit> = session
+        .modules
+        .iter()
+        .map(|m| wizc::interp::ModuleUnit {
+            name: m.name.clone(),
+            path: m.path.clone(),
+            source: &m.source,
+            ast: &m.lowered.module,
+        })
+        .collect();
+    let mut out = Vec::new();
+    wizc::interp::run_main(
+        &session.checked,
+        &units,
+        vec!["main".to_string()],
+        wizc::interp::eval::TEST_SEED,
+        &mut out,
+    )
+    .expect("no panic");
+    String::from_utf8(out).expect("utf-8")
+}
+
 fn codes(source: &str) -> Vec<&'static str> {
     session(source)
         .diagnostics()
@@ -253,6 +276,27 @@ fn a_qualified_call_that_fits_nothing_says_which_module() {
         "{}",
         found[0].diagnostic.message
     );
+}
+
+#[test]
+fn a_qualified_overload_needs_a_resolved_first_argument() {
+    let session = program(&[
+        (
+            "main",
+            include_str!(
+                "fixtures/embedded/programs/overloads/a_qualified_overload_needs_a_resolved_first_argument-01.wzi"
+            ),
+        ),
+        (
+            "shapes",
+            include_str!(
+                "fixtures/embedded/programs/overloads/a_qualified_overload_needs_a_resolved_first_argument-02.wzi"
+            ),
+        ),
+    ]);
+    let found = session.diagnostics();
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].diagnostic.code, "cannot-infer");
 }
 
 #[test]
@@ -498,6 +542,867 @@ fn a_callable_field_and_ufcs_candidate_are_ambiguous() {
 }
 
 #[test]
+fn callable_field_fixes_preserve_multiline_argument_comments() {
+    const SOURCE: &str = include_str!(
+        "fixtures/embedded/programs/overloads/callable_field_fixes_preserve_multiline_argument_comments-01.wzi"
+    );
+    let opened = session(SOURCE);
+    let found = opened.diagnostics();
+    assert_eq!(found.len(), 1, "{found:?}");
+    let diagnostic = &found[0].diagnostic;
+    assert_eq!(diagnostic.code, "ambiguous-call");
+    assert_eq!(diagnostic.fixits.len(), 2, "{diagnostic:?}");
+    assert!(
+        diagnostic
+            .fixits
+            .iter()
+            .all(|fix| { fix.applicability == wizc::diagnostics::Applicability::MaybeIncorrect })
+    );
+
+    let field = wizc::diagnostics::apply(SOURCE, &diagnostic.fixits[0].edits).unwrap();
+    let function = wizc::diagnostics::apply(SOURCE, &diagnostic.fixits[1].edits).unwrap();
+    assert_eq!(field, SOURCE.replacen("handler.f(", "(handler.f)(", 1));
+    assert_eq!(function, SOURCE.replacen("handler.f(", "f(handler,", 1));
+    assert!(session(&field).diagnostics().is_empty(), "{field}");
+    assert!(session(&function).diagnostics().is_empty(), "{function}");
+}
+
+#[test]
+fn later_resource_flow_does_not_disambiguate_a_callable_field() {
+    const SOURCE: &str = include_str!(
+        "fixtures/embedded/programs/overloads/later_resource_flow_does_not_disambiguate_a_callable_field-01.wzi"
+    );
+    let opened = session(SOURCE);
+    let found = opened.diagnostics();
+    assert_eq!(found.len(), 1, "{found:?}");
+    let diagnostic = &found[0].diagnostic;
+    assert_eq!(diagnostic.code, "ambiguous-call");
+    assert_eq!(diagnostic.fixits.len(), 2, "{diagnostic:?}");
+    assert!(
+        diagnostic
+            .fixits
+            .iter()
+            .all(|fix| fix.applicability == wizc::diagnostics::Applicability::MaybeIncorrect)
+    );
+
+    let field = wizc::diagnostics::apply(SOURCE, &diagnostic.fixits[0].edits).unwrap();
+    let function = wizc::diagnostics::apply(SOURCE, &diagnostic.fixits[1].edits).unwrap();
+    let field = session(&field);
+    let function = session(&function);
+    assert!(field.diagnostics().is_empty(), "{:?}", field.diagnostics());
+    assert_eq!(run(&field), "4\n");
+    assert_eq!(run_tree(&field), "4\n");
+    let function_codes: Vec<_> = function
+        .diagnostics()
+        .iter()
+        .map(|entry| entry.diagnostic.code)
+        .collect();
+    assert_eq!(function_codes, vec!["use-after-move"]);
+}
+
+#[test]
+fn a_callable_field_wins_when_ufcs_has_wrong_arity() {
+    let opened = session(include_str!(
+        "fixtures/embedded/programs/overloads/a_callable_field_wins_when_ufcs_has_wrong_arity-01.wzi"
+    ));
+    assert!(
+        opened.diagnostics().is_empty(),
+        "{:?}",
+        opened.diagnostics()
+    );
+    assert_eq!(run(&opened), "4\n");
+}
+
+#[test]
+fn argument_types_make_each_interpretation_win_in_its_direction() {
+    let field = session(include_str!(
+        "fixtures/embedded/programs/overloads/a_callable_field_wins_when_ufcs_argument_type_is_wrong-01.wzi"
+    ));
+    assert!(field.diagnostics().is_empty(), "{:?}", field.diagnostics());
+    assert_eq!(run(&field), "4\n");
+    assert_eq!(run_tree(&field), "4\n");
+
+    let ufcs = session(include_str!(
+        "fixtures/embedded/programs/overloads/ufcs_wins_when_callable_field_argument_type_is_wrong-01.wzi"
+    ));
+    assert!(ufcs.diagnostics().is_empty(), "{:?}", ufcs.diagnostics());
+    assert_eq!(run(&ufcs), "13\n");
+    assert_eq!(run_tree(&ufcs), "13\n");
+}
+
+#[test]
+fn a_delayed_generic_bound_is_part_of_ufcs_viability() {
+    let opened = session(include_str!(
+        "fixtures/embedded/programs/overloads/a_generic_ufcs_bound_failure_leaves_the_callable_field-01.wzi"
+    ));
+    assert!(
+        opened.diagnostics().is_empty(),
+        "{:?}",
+        opened.diagnostics()
+    );
+    assert_eq!(run(&opened), "7\n");
+    assert_eq!(run_tree(&opened), "7\n");
+}
+
+#[test]
+fn generic_ufcs_arguments_share_one_unification_transaction() {
+    let opened = session(include_str!(
+        "fixtures/embedded/programs/overloads/generic_ufcs_arguments_share_one_inference_transaction-01.wzi"
+    ));
+    assert!(
+        opened.diagnostics().is_empty(),
+        "{:?}",
+        opened.diagnostics()
+    );
+    assert_eq!(run(&opened), "7\n");
+    assert_eq!(run_tree(&opened), "7\n");
+}
+
+#[test]
+fn an_inout_ufcs_receiver_must_be_a_mutable_exclusive_place() {
+    let immutable = session(include_str!(
+        "fixtures/embedded/programs/overloads/an_immutable_receiver_rejects_only_the_inout_ufcs_candidate-01.wzi"
+    ));
+    assert!(
+        immutable.diagnostics().is_empty(),
+        "{:?}",
+        immutable.diagnostics()
+    );
+    assert_eq!(run(&immutable), "4\n");
+    assert_eq!(run_tree(&immutable), "4\n");
+
+    let overlapping = session(include_str!(
+        "fixtures/embedded/programs/overloads/an_exclusive_receiver_rejects_a_ufcs_candidate_that_reads_it_again-01.wzi"
+    ));
+    assert!(
+        overlapping.diagnostics().is_empty(),
+        "{:?}",
+        overlapping.diagnostics()
+    );
+    assert_eq!(run(&overlapping), "5\n");
+    assert_eq!(run_tree(&overlapping), "5\n");
+}
+
+#[test]
+fn a_failed_field_probe_leaks_no_escaping_capture_state() {
+    let opened = session(include_str!(
+        "fixtures/embedded/programs/overloads/a_failed_escaping_field_probe_leaves_a_nonescaping_ufcs_closure_intact-01.wzi"
+    ));
+    assert!(
+        opened.diagnostics().is_empty(),
+        "{:?}",
+        opened.diagnostics()
+    );
+    assert_eq!(run(&opened), "1 1\n");
+    assert_eq!(run_tree(&opened), "1 1\n");
+}
+
+#[test]
+fn ambiguity_keeps_shared_context_for_an_unannotated_closure() {
+    const SOURCE: &str = include_str!(
+        "fixtures/embedded/programs/overloads/an_ambiguous_unannotated_closure_uses_the_shared_argument_context-01.wzi"
+    );
+    let opened = session(SOURCE);
+    let found = opened.diagnostics();
+    assert_eq!(found.len(), 1, "{found:?}");
+    let diagnostic = &found[0].diagnostic;
+    assert_eq!(diagnostic.code, "ambiguous-call");
+    assert_eq!(diagnostic.fixits.len(), 2, "{diagnostic:?}");
+
+    let field = wizc::diagnostics::apply(SOURCE, &diagnostic.fixits[0].edits).unwrap();
+    let function = wizc::diagnostics::apply(SOURCE, &diagnostic.fixits[1].edits).unwrap();
+    let field = session(&field);
+    let function = session(&function);
+    assert!(field.diagnostics().is_empty(), "{:?}", field.diagnostics());
+    assert!(
+        function.diagnostics().is_empty(),
+        "{:?}",
+        function.diagnostics()
+    );
+    assert_eq!(run(&field), "2\n");
+    assert_eq!(run(&function), "1\n");
+}
+
+#[test]
+fn return_only_bounds_do_not_disambiguate_a_dot_call() {
+    const SOURCE: &str = include_str!(
+        "fixtures/embedded/programs/overloads/return_only_bounds_do_not_disambiguate_a_dot_call-01.wzi"
+    );
+    let opened = session(SOURCE);
+    let found = opened.diagnostics();
+    assert_eq!(found.len(), 1, "{found:?}");
+    let diagnostic = &found[0].diagnostic;
+    assert_eq!(diagnostic.code, "ambiguous-call");
+    assert_eq!(diagnostic.fixits.len(), 2, "{diagnostic:?}");
+
+    let field = wizc::diagnostics::apply(SOURCE, &diagnostic.fixits[0].edits).unwrap();
+    let function = wizc::diagnostics::apply(SOURCE, &diagnostic.fixits[1].edits).unwrap();
+    let field = session(&field);
+    assert!(field.diagnostics().is_empty(), "{:?}", field.diagnostics());
+    assert_eq!(run(&field), "1.5\n");
+    assert_eq!(run_tree(&field), "1.5\n");
+    assert_eq!(codes(&function), vec!["missing-bound"]);
+}
+
+#[test]
+fn an_unconstrained_candidate_return_is_potentially_viable() {
+    const SOURCE: &str = include_str!(
+        "fixtures/embedded/programs/overloads/an_unconstrained_candidate_return_remains_potentially_viable-01.wzi"
+    );
+    let opened = session(SOURCE);
+    let found = opened.diagnostics();
+    assert_eq!(found.len(), 1, "{found:?}");
+    let diagnostic = &found[0].diagnostic;
+    assert_eq!(diagnostic.code, "ambiguous-call");
+    assert_eq!(diagnostic.fixits.len(), 2, "{diagnostic:?}");
+
+    let field = wizc::diagnostics::apply(SOURCE, &diagnostic.fixits[0].edits).unwrap();
+    let function = wizc::diagnostics::apply(SOURCE, &diagnostic.fixits[1].edits).unwrap();
+    let field = session(&field);
+    assert!(field.diagnostics().is_empty(), "{:?}", field.diagnostics());
+    assert_eq!(run(&field), "3\n");
+    assert_eq!(run_tree(&field), "3\n");
+    assert_eq!(codes(&function), vec!["cannot-infer"]);
+}
+
+#[test]
+fn a_later_argument_can_settle_a_shared_outer_expected_type() {
+    const SOURCE: &str = include_str!(
+        "fixtures/embedded/programs/overloads/a_later_argument_can_settle_a_shared_outer_expected_type-01.wzi"
+    );
+    let opened = session(SOURCE);
+    let found = opened.diagnostics();
+    assert_eq!(found.len(), 1, "{found:?}");
+    let diagnostic = &found[0].diagnostic;
+    assert_eq!(diagnostic.code, "ambiguous-call");
+    assert_eq!(diagnostic.fixits.len(), 2, "{diagnostic:?}");
+
+    let field = wizc::diagnostics::apply(SOURCE, &diagnostic.fixits[0].edits).unwrap();
+    let function = wizc::diagnostics::apply(SOURCE, &diagnostic.fixits[1].edits).unwrap();
+    let field = session(&field);
+    let function = session(&function);
+    assert!(field.diagnostics().is_empty(), "{:?}", field.diagnostics());
+    assert!(
+        function.diagnostics().is_empty(),
+        "{:?}",
+        function.diagnostics()
+    );
+    assert_eq!(run(&field), "[3]\n");
+    assert_eq!(run_tree(&field), "[3]\n");
+    assert_eq!(run(&function), "[]\n");
+    assert_eq!(run_tree(&function), "[]\n");
+}
+
+#[test]
+fn shared_result_context_never_resolves_collisions_by_source_order() {
+    let forward = codes(include_str!(
+        "fixtures/embedded/programs/overloads/shared_result_context_does_not_resolve_collisions_in_source_order-01.wzi"
+    ));
+    let reversed = codes(include_str!(
+        "fixtures/embedded/programs/overloads/shared_result_context_does_not_resolve_collisions_in_source_order-02.wzi"
+    ));
+    assert_eq!(forward, vec!["ambiguous-call", "ambiguous-call"]);
+    assert_eq!(reversed, forward);
+}
+
+#[test]
+fn parent_shape_and_finish_obligations_do_not_disambiguate_inputs() {
+    const NUMERIC: &str = include_str!(
+        "fixtures/embedded/programs/overloads/a_numeric_parent_does_not_disambiguate_callable_inputs-01.wzi"
+    );
+    let numeric = session(NUMERIC);
+    let found = numeric.diagnostics();
+    assert_eq!(found.len(), 1, "{found:?}");
+    let ambiguity = &found[0].diagnostic;
+    assert_eq!(ambiguity.code, "ambiguous-call");
+    let field = wizc::diagnostics::apply(NUMERIC, &ambiguity.fixits[0].edits).unwrap();
+    let function = wizc::diagnostics::apply(NUMERIC, &ambiguity.fixits[1].edits).unwrap();
+    let field = session(&field);
+    assert!(field.diagnostics().is_empty(), "{:?}", field.diagnostics());
+    assert_eq!(run(&field), "-3\n");
+    assert_eq!(codes(&function), vec!["numeric-op"]);
+
+    const BOUND: &str = include_str!(
+        "fixtures/embedded/programs/overloads/an_outer_bound_does_not_disambiguate_callable_inputs-01.wzi"
+    );
+    let bound = session(BOUND);
+    let found = bound.diagnostics();
+    assert_eq!(found.len(), 1, "{found:?}");
+    let ambiguity = &found[0].diagnostic;
+    assert_eq!(ambiguity.code, "ambiguous-call");
+    let field = wizc::diagnostics::apply(BOUND, &ambiguity.fixits[0].edits).unwrap();
+    let function = wizc::diagnostics::apply(BOUND, &ambiguity.fixits[1].edits).unwrap();
+    assert!(session(&field).diagnostics().is_empty(), "{field}");
+    assert_eq!(codes(&function), vec!["missing-bound"]);
+
+    const FORMAT: &str = include_str!(
+        "fixtures/embedded/programs/overloads/a_format_requirement_does_not_disambiguate_callable_inputs-01.wzi"
+    );
+    let formatted = session(FORMAT);
+    let found = formatted.diagnostics();
+    assert_eq!(found.len(), 1, "{found:?}");
+    let ambiguity = &found[0].diagnostic;
+    assert_eq!(ambiguity.code, "ambiguous-call");
+    let field = wizc::diagnostics::apply(FORMAT, &ambiguity.fixits[0].edits).unwrap();
+    let function = wizc::diagnostics::apply(FORMAT, &ambiguity.fixits[1].edits).unwrap();
+    let field = session(&field);
+    assert!(field.diagnostics().is_empty(), "{:?}", field.diagnostics());
+    assert_eq!(run(&field), "f\n");
+    assert_eq!(codes(&function), vec!["bad-format-for-type"]);
+}
+
+#[test]
+fn optional_result_context_does_not_disambiguate_inputs() {
+    let opened = session(include_str!(
+        "fixtures/embedded/programs/overloads/optional_result_context_does_not_disambiguate_inputs-01.wzi"
+    ));
+    let found = opened.diagnostics();
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].diagnostic.code, "ambiguous-call");
+}
+
+#[test]
+fn a_local_ufcs_function_shadows_a_matching_builtin_in_both_spellings() {
+    let opened = session(include_str!(
+        "fixtures/embedded/programs/overloads/a_local_ufcs_function_shadows_a_matching_builtin-01.wzi"
+    ));
+    assert!(
+        opened.diagnostics().is_empty(),
+        "{:?}",
+        opened.diagnostics()
+    );
+    assert_eq!(run(&opened), "99\n");
+    assert_eq!(run_tree(&opened), "99\n");
+}
+
+#[test]
+fn a_marked_argument_makes_neither_interpretation_viable() {
+    let found = codes(include_str!(
+        "fixtures/embedded/templates/overloads/a_missing_expression_makes_neither_callable_interpretation_viable-01.wzi"
+    ));
+    assert_eq!(found, vec!["expected-expression"]);
+}
+
+#[test]
+fn a_typed_hole_keeps_both_callable_interpretations_viable() {
+    let opened = session(include_str!(
+        "fixtures/embedded/programs/overloads/a_typed_hole_keeps_both_callable_interpretations_viable-01.wzi"
+    ));
+    let found = opened.diagnostics();
+    assert_eq!(found.len(), 2, "{found:?}");
+    assert!(
+        found
+            .iter()
+            .any(|entry| entry.diagnostic.code == "ambiguous-call"),
+        "{found:?}"
+    );
+    let hole = found
+        .iter()
+        .find(|entry| entry.diagnostic.code == "hole")
+        .expect("the typed hole remains reportable");
+    assert!(
+        hole.diagnostic
+            .message
+            .starts_with("nothing here says what `???` should be"),
+        "{hole:?}"
+    );
+    assert!(!hole.diagnostic.message.contains("Int"), "{hole:?}");
+
+    let reordered = session(include_str!(
+        "fixtures/embedded/programs/overloads/a_typed_hole_in_an_ambiguity_has_no_candidate_context-01.wzi"
+    ));
+    let reordered_diagnostics = reordered.diagnostics();
+    let reordered_hole = reordered_diagnostics
+        .iter()
+        .find(|entry| entry.diagnostic.code == "hole")
+        .expect("the reordered collision's typed hole");
+    assert_eq!(reordered_hole.diagnostic.message, hole.diagnostic.message);
+}
+
+#[test]
+fn an_ambiguous_closure_pattern_leaves_no_candidate_tables() {
+    let opened = session(include_str!(
+        "fixtures/embedded/programs/overloads/an_ambiguous_closure_pattern_leaves_no_candidate_tables-01.wzi"
+    ));
+    let found = opened.diagnostics();
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].diagnostic.code, "ambiguous-call");
+    let ast = &opened.modules[0].lowered.module;
+    let variant = ast
+        .pats
+        .iter()
+        .position(|pat| {
+            matches!(
+                &pat.kind,
+                wizc::ast::PatKind::Path { segments, .. }
+                    if segments.first().is_some_and(|name| name.text == "One")
+            )
+        })
+        .expect("the closure's variant pattern");
+    assert!(
+        !opened.checked.module_tables[0]
+            .pat_res
+            .contains_key(&wizc::ast::PatId(variant as u32)),
+        "a rejected candidate left pattern resolution behind: {:?}",
+        opened.checked.module_tables[0].pat_res
+    );
+}
+
+#[test]
+fn nested_callable_probes_restore_each_input_context() {
+    const SOURCE: &str = include_str!(
+        "fixtures/embedded/programs/overloads/nested_callable_probes_restore_each_context-01.wzi"
+    );
+    let opened = session(SOURCE);
+    let found = opened.diagnostics();
+    assert_eq!(found.len(), 1, "{found:?}");
+    let diagnostic = &found[0].diagnostic;
+    assert_eq!(diagnostic.code, "ambiguous-call");
+    assert_eq!(diagnostic.fixits.len(), 2, "{diagnostic:?}");
+
+    let field = wizc::diagnostics::apply(SOURCE, &diagnostic.fixits[0].edits).unwrap();
+    let function = wizc::diagnostics::apply(SOURCE, &diagnostic.fixits[1].edits).unwrap();
+    let field_opened = session(&field);
+    let function_opened = session(&function);
+    let field_diagnostics = field_opened.diagnostics();
+    let function_diagnostics = function_opened.diagnostics();
+    assert_eq!(field_diagnostics.len(), 1, "{field_diagnostics:?}");
+    assert_eq!(function_diagnostics.len(), 1, "{function_diagnostics:?}");
+    assert_eq!(field_diagnostics[0].diagnostic.code, "ambiguous-call");
+    assert_eq!(function_diagnostics[0].diagnostic.code, "ambiguous-call");
+
+    let field =
+        wizc::diagnostics::apply(&field, &field_diagnostics[0].diagnostic.fixits[0].edits).unwrap();
+    let function = wizc::diagnostics::apply(
+        &function,
+        &function_diagnostics[0].diagnostic.fixits[1].edits,
+    )
+    .unwrap();
+    let field = session(&field);
+    let function = session(&function);
+    assert!(field.diagnostics().is_empty(), "{:?}", field.diagnostics());
+    assert!(
+        function.diagnostics().is_empty(),
+        "{:?}",
+        function.diagnostics()
+    );
+    assert_eq!(run(&field), "4\n");
+    assert_eq!(run_tree(&field), "4\n");
+    assert_eq!(run(&function), "20\n");
+    assert_eq!(run_tree(&function), "20\n");
+}
+
+#[test]
+fn nested_collisions_are_candidate_neutral_boundaries() {
+    let used = session(include_str!(
+        "fixtures/embedded/programs/overloads/an_ambiguous_argument_still_uses_its_local-01.wzi"
+    ));
+    let found = used.diagnostics();
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].diagnostic.code, "ambiguous-call");
+
+    let nested = session(include_str!(
+        "fixtures/embedded/programs/overloads/nested_collisions_are_potential_inside_candidate_probes-01.wzi"
+    ));
+    let found = nested.diagnostics();
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].diagnostic.code, "ambiguous-call");
+    assert!(
+        found[0]
+            .diagnostic
+            .message
+            .starts_with("`f` is both a field of Outer"),
+        "{found:?}"
+    );
+
+    let missing = codes(include_str!(
+        "fixtures/embedded/templates/overloads/a_missing_nested_collision_is_not_potential-01.wzi"
+    ));
+    assert_eq!(missing, vec!["expected-expression"]);
+
+    let missing_sibling = codes(include_str!(
+        "fixtures/embedded/templates/overloads/a_missing_sibling_overrides_a_nested_potential-01.wzi"
+    ));
+    assert_eq!(missing_sibling, vec!["expected-expression"]);
+}
+
+#[test]
+fn structural_input_recovery_is_total_and_scope_aware() {
+    let hidden_use = codes(include_str!(
+        "fixtures/embedded/programs/overloads/an_ambiguous_nested_input_recovers_a_hidden_local_use-01.wzi"
+    ));
+    assert_eq!(hidden_use, vec!["ambiguous-call"]);
+
+    let block_shadow = codes(include_str!(
+        "fixtures/embedded/programs/overloads/an_ambiguous_input_block_keeps_shadowed_outer_local_unused-01.wzi"
+    ));
+    assert_eq!(block_shadow, vec!["unused-binding", "ambiguous-call"]);
+
+    let closure_shadow = codes(include_str!(
+        "fixtures/embedded/programs/overloads/an_ambiguous_input_closure_keeps_shadowed_outer_local_unused-01.wzi"
+    ));
+    assert_eq!(closure_shadow, vec!["unused-binding", "ambiguous-call"]);
+
+    let hidden_missing = codes(include_str!(
+        "fixtures/embedded/templates/overloads/a_hidden_missing_input_still_dominates_callable_probes-01.wzi"
+    ));
+    assert_eq!(hidden_missing, vec!["expected-expression"]);
+}
+
+#[test]
+fn illegal_resource_shapes_stay_definitive_under_potential_closure_inputs() {
+    let opened = session(include_str!(
+        "fixtures/embedded/programs/overloads/illegal_resource_shapes_stay_definitive_under_potential_closure_inputs-01.wzi"
+    ));
+    assert_eq!(
+        opened
+            .diagnostics()
+            .iter()
+            .filter(|diagnostic| diagnostic.diagnostic.code == "resource-inside")
+            .count(),
+        3
+    );
+}
+
+#[test]
+fn a_nested_collision_stays_potential_through_a_numeric_parent() {
+    const SOURCE: &str = include_str!(
+        "fixtures/embedded/programs/overloads/a_nested_collision_is_potential_through_a_numeric_parent-01.wzi"
+    );
+    let opened = session(SOURCE);
+    let found = opened.diagnostics();
+    assert_eq!(found.len(), 1, "{found:?}");
+    let diagnostic = &found[0].diagnostic;
+    assert_eq!(diagnostic.code, "ambiguous-call");
+    assert!(
+        diagnostic
+            .message
+            .starts_with("`apply` is both a field of Outer"),
+        "{diagnostic:?}"
+    );
+    assert_eq!(diagnostic.fixits.len(), 2, "{diagnostic:?}");
+
+    let field = wizc::diagnostics::apply(SOURCE, &diagnostic.fixits[0].edits).unwrap();
+    let function = wizc::diagnostics::apply(SOURCE, &diagnostic.fixits[1].edits).unwrap();
+    let field = session(&field);
+    let function = session(&function);
+    assert!(field.diagnostics().is_empty(), "{:?}", field.diagnostics());
+    assert!(
+        function.diagnostics().is_empty(),
+        "{:?}",
+        function.diagnostics()
+    );
+    assert_eq!(run(&field), "-3\n");
+    assert_eq!(run_tree(&field), "-3\n");
+    assert_eq!(run(&function), "-20\n");
+    assert_eq!(run_tree(&function), "-20\n");
+
+    const GENERIC_SOURCE: &str = include_str!(
+        "fixtures/embedded/programs/overloads/a_nested_collision_taints_an_unresolved_closure_return-01.wzi"
+    );
+    let generic = session(GENERIC_SOURCE);
+    let found = generic.diagnostics();
+    assert_eq!(found.len(), 1, "{found:?}");
+    let diagnostic = &found[0].diagnostic;
+    assert_eq!(diagnostic.code, "ambiguous-call");
+    assert_eq!(diagnostic.fixits.len(), 2, "{diagnostic:?}");
+    let field = wizc::diagnostics::apply(GENERIC_SOURCE, &diagnostic.fixits[0].edits).unwrap();
+    let function = wizc::diagnostics::apply(GENERIC_SOURCE, &diagnostic.fixits[1].edits).unwrap();
+    let field = session(&field);
+    let function = session(&function);
+    assert!(field.diagnostics().is_empty(), "{:?}", field.diagnostics());
+    assert!(
+        function.diagnostics().is_empty(),
+        "{:?}",
+        function.diagnostics()
+    );
+    assert_eq!(run(&field), "3\n");
+    assert_eq!(run_tree(&field), "3\n");
+    assert_eq!(run(&function), "20\n");
+    assert_eq!(run_tree(&function), "20\n");
+}
+
+#[test]
+fn independent_inputs_still_reject_a_candidate_with_a_potential_sibling() {
+    let type_sibling = session(include_str!(
+        "fixtures/embedded/programs/overloads/an_independent_sibling_type_rejects_a_potential_candidate-01.wzi"
+    ));
+    assert!(
+        type_sibling.diagnostics().is_empty(),
+        "{:?}",
+        type_sibling.diagnostics()
+    );
+    assert_eq!(run(&type_sibling), "3\n");
+    assert_eq!(run_tree(&type_sibling), "3\n");
+
+    let reversed = session(include_str!(
+        "fixtures/embedded/programs/overloads/an_independent_sibling_before_a_potential_argument_is_still_definitive-01.wzi"
+    ));
+    assert!(
+        reversed.diagnostics().is_empty(),
+        "{:?}",
+        reversed.diagnostics()
+    );
+    assert_eq!(run(&reversed), "3\n");
+    assert_eq!(run_tree(&reversed), "3\n");
+
+    let ufcs = session(include_str!(
+        "fixtures/embedded/programs/overloads/an_independent_sibling_type_can_leave_only_the_ufcs_candidate-01.wzi"
+    ));
+    assert!(ufcs.diagnostics().is_empty(), "{:?}", ufcs.diagnostics());
+    assert_eq!(run(&ufcs), "22\n");
+    assert_eq!(run_tree(&ufcs), "22\n");
+
+    let arity = session(include_str!(
+        "fixtures/embedded/programs/overloads/an_independent_arity_error_rejects_a_potential_candidate-01.wzi"
+    ));
+    assert!(arity.diagnostics().is_empty(), "{:?}", arity.diagnostics());
+    assert_eq!(run(&arity), "3\n");
+    assert_eq!(run_tree(&arity), "3\n");
+
+    let label = session(include_str!(
+        "fixtures/embedded/programs/overloads/an_independent_label_error_rejects_a_potential_candidate-01.wzi"
+    ));
+    assert!(label.diagnostics().is_empty(), "{:?}", label.diagnostics());
+    assert_eq!(run(&label), "22\n");
+    assert_eq!(run_tree(&label), "22\n");
+
+    let inout = session(include_str!(
+        "fixtures/embedded/programs/overloads/an_independent_inout_error_rejects_a_potential_candidate-01.wzi"
+    ));
+    assert!(inout.diagnostics().is_empty(), "{:?}", inout.diagnostics());
+    assert_eq!(run(&inout), "3\n");
+    assert_eq!(run_tree(&inout), "3\n");
+
+    let bound = session(include_str!(
+        "fixtures/embedded/programs/overloads/an_independent_bound_rejects_a_potential_candidate-01.wzi"
+    ));
+    assert!(bound.diagnostics().is_empty(), "{:?}", bound.diagnostics());
+    assert_eq!(run(&bound), "3\n");
+    assert_eq!(run_tree(&bound), "3\n");
+}
+
+#[test]
+fn nested_collision_depth_does_not_branch_candidate_probes() {
+    const DEPTH: usize = 14;
+    let mut nested = "1".to_string();
+    for _ in 0..DEPTH {
+        nested = format!("handler.f({nested})");
+    }
+    let source = format!(
+        include_str!(
+            "fixtures/embedded/templates/overloads/nested_collision_depth_does_not_branch_candidate_probes-01.wzi"
+        ),
+        nested = nested,
+    );
+    assert_eq!(codes(&source), vec!["ambiguous-call"]);
+}
+
+#[test]
+fn a_uniquely_resolving_nested_collision_chain_stays_bounded() {
+    fn check(depth: usize) -> std::time::Duration {
+        let mut nested = "1".to_string();
+        for _ in 0..depth {
+            nested = format!("handler.f({nested}, 0)");
+        }
+        let source = format!(
+            include_str!(
+                "fixtures/embedded/templates/overloads/a_uniquely_resolving_nested_collision_chain-01.wzi"
+            ),
+            nested = nested,
+        );
+        let start = std::time::Instant::now();
+        let opened = session(&source);
+        let elapsed = start.elapsed();
+        assert!(
+            opened.diagnostics().is_empty(),
+            "{:?}",
+            opened.diagnostics()
+        );
+        elapsed
+    }
+
+    let fastest = |depth| (0..3).map(|_| check(depth)).min().unwrap();
+    let small = fastest(10);
+    let large = fastest(80);
+    assert!(large < small * 6, "10 deep: {small:?}; 80 deep: {large:?}");
+
+    let with_uses = |depth| {
+        let binding =
+            include_str!("fixtures/embedded/templates/overloads/a_unique_local_binding-01.wzi");
+        let locals = (0..depth)
+            .map(|index| binding.replace("{index}", &index.to_string()))
+            .collect::<String>();
+        let mut nested = "1".to_string();
+        for index in (0..depth).rev() {
+            nested = format!("handler.f(x{index}, {nested})");
+        }
+        let source = format!(
+            include_str!(
+                "fixtures/embedded/templates/overloads/a_uniquely_resolving_chain_uses_each_local-01.wzi"
+            ),
+            locals = locals,
+            nested = nested,
+        );
+        let start = std::time::Instant::now();
+        let opened = session(&source);
+        let elapsed = start.elapsed();
+        assert!(
+            opened.diagnostics().is_empty(),
+            "{:?}",
+            opened.diagnostics()
+        );
+        elapsed
+    };
+    let small = (0..3).map(|_| with_uses(10)).min().unwrap();
+    let large = (0..3).map(|_| with_uses(80)).min().unwrap();
+    assert!(large < small * 6, "10 deep: {small:?}; 80 deep: {large:?}");
+}
+
+#[test]
+fn a_wide_collision_input_is_checked_without_branching_or_suffix_replay() {
+    let items = std::iter::repeat_n("inner.g(1)", 4096)
+        .collect::<Vec<_>>()
+        .join(", ");
+    let source = format!(
+        include_str!(
+            "fixtures/embedded/templates/overloads/a_wide_collision_input_stays_bounded-01.wzi"
+        ),
+        items = items,
+    );
+    assert_eq!(codes(&source), vec!["ambiguous-call"]);
+}
+
+#[test]
+fn a_nested_builtin_probe_commits_only_inside_its_parent() {
+    let opened = session(include_str!(
+        "fixtures/embedded/programs/overloads/a_nested_builtin_probe_commits_only_inside_its_parent-01.wzi"
+    ));
+    assert!(
+        opened.diagnostics().is_empty(),
+        "{:?}",
+        opened.diagnostics()
+    );
+    assert_eq!(run(&opened), "2\n");
+    assert_eq!(run_tree(&opened), "2\n");
+}
+
+#[test]
+fn neither_viable_interpretation_uses_the_ordinary_ufcs_diagnostic() {
+    let opened = session(include_str!(
+        "fixtures/embedded/programs/overloads/neither_viable_interpretation_keeps_the_ordinary_ufcs_diagnostic-01.wzi"
+    ));
+    let found = opened.diagnostics();
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].diagnostic.code, "type-mismatch");
+    assert!(found[0].diagnostic.message.contains("String"), "{found:?}");
+}
+
+#[test]
+fn an_inout_ufcs_ambiguity_inserts_ref_in_its_function_fix() {
+    const SOURCE: &str = include_str!(
+        "fixtures/embedded/programs/overloads/an_inout_ufcs_ambiguity_has_two_compiling_fixes-01.wzi"
+    );
+    let opened = session(SOURCE);
+    let found = opened.diagnostics();
+    assert_eq!(found.len(), 1, "{found:?}");
+    let diagnostic = &found[0].diagnostic;
+    assert_eq!(diagnostic.code, "ambiguous-call");
+    assert_eq!(diagnostic.fixits.len(), 2, "{diagnostic:?}");
+
+    let field = wizc::diagnostics::apply(SOURCE, &diagnostic.fixits[0].edits).unwrap();
+    let function = wizc::diagnostics::apply(SOURCE, &diagnostic.fixits[1].edits).unwrap();
+    assert!(field.contains("(handler.f)(3)"), "{field}");
+    assert!(function.contains("f(&handler, 3)"), "{function}");
+
+    let field = session(&field);
+    let function = session(&function);
+    assert!(field.diagnostics().is_empty(), "{:?}", field.diagnostics());
+    assert!(
+        function.diagnostics().is_empty(),
+        "{:?}",
+        function.diagnostics()
+    );
+    assert_eq!(run(&field), "4\n");
+    assert_eq!(run(&function), "14\n");
+}
+
+#[test]
+fn a_callable_field_wins_when_ufcs_defaults_do_not_cover_required_arguments() {
+    let opened = session(include_str!(
+        "fixtures/embedded/programs/overloads/a_callable_field_wins_when_ufcs_defaults_do_not_cover_required_arguments-01.wzi"
+    ));
+    assert!(
+        opened.diagnostics().is_empty(),
+        "{:?}",
+        opened.diagnostics()
+    );
+    assert_eq!(run(&opened), "4\n");
+}
+
+#[test]
+fn neither_call_shape_keeps_the_ufcs_argument_diagnostic() {
+    assert_eq!(
+        codes(include_str!(
+            "fixtures/embedded/programs/overloads/neither_call_shape_keeps_the_ufcs_argument_diagnostic-01.wzi"
+        )),
+        vec!["missing-arg"]
+    );
+}
+
+#[test]
+fn labels_and_inout_select_ufcs_when_a_callable_field_cannot_take_them() {
+    let labelled = session(include_str!(
+        "fixtures/embedded/programs/overloads/a_label_disambiguates_a_callable_field_from_ufcs-01.wzi"
+    ));
+    assert!(
+        labelled.diagnostics().is_empty(),
+        "{:?}",
+        labelled.diagnostics()
+    );
+    assert_eq!(run(&labelled), "13\n");
+
+    let inout = session(include_str!(
+        "fixtures/embedded/programs/overloads/an_inout_argument_disambiguates_a_callable_field_from_ufcs-01.wzi"
+    ));
+    assert!(inout.diagnostics().is_empty(), "{:?}", inout.diagnostics());
+    assert_eq!(run(&inout), "4\n");
+}
+
+#[test]
+fn a_wrong_field_arity_leaves_only_ufcs() {
+    let opened = session(include_str!(
+        "fixtures/embedded/programs/overloads/a_wrong_field_arity_leaves_only_ufcs-01.wzi"
+    ));
+    assert!(
+        opened.diagnostics().is_empty(),
+        "{:?}",
+        opened.diagnostics()
+    );
+    assert_eq!(run(&opened), "10\n");
+}
+
+#[test]
+fn a_zero_argument_callable_field_ambiguity_has_exact_fixes() {
+    const SOURCE: &str = include_str!(
+        "fixtures/embedded/programs/overloads/a_zero_argument_callable_field_ambiguity_has_exact_fixes-01.wzi"
+    );
+    let opened = session(SOURCE);
+    let found = opened.diagnostics();
+    assert_eq!(found.len(), 1, "{found:?}");
+    let diagnostic = &found[0].diagnostic;
+    assert_eq!(diagnostic.code, "ambiguous-call");
+    assert_eq!(diagnostic.fixits.len(), 2, "{diagnostic:?}");
+
+    let field = wizc::diagnostics::apply(SOURCE, &diagnostic.fixits[0].edits).unwrap();
+    let function = wizc::diagnostics::apply(SOURCE, &diagnostic.fixits[1].edits).unwrap();
+    assert!(field.contains("(handler.f)()"), "{field}");
+    assert!(function.contains("f(handler)"), "{function}");
+    assert!(session(&field).diagnostics().is_empty(), "{field}");
+    assert!(session(&function).diagnostics().is_empty(), "{function}");
+}
+
+#[test]
 fn an_optional_callable_field_ambiguity_does_not_offer_a_false_fix() {
     let opened = session(include_str!(
         "fixtures/embedded/programs/overloads/an_optional_callable_field_ambiguity_does_not_offer_a_false_fix-01.wzi"
@@ -506,7 +1411,12 @@ fn an_optional_callable_field_ambiguity_does_not_offer_a_false_fix() {
     assert_eq!(found.len(), 1, "{found:?}");
     let diagnostic = &found[0].diagnostic;
     assert_eq!(diagnostic.code, "ambiguous-call");
-    assert!(diagnostic.message.contains("inside a `match`"));
+    assert!(
+        diagnostic
+            .message
+            .ends_with(" — choose one inside a `match` so `None` still short-circuits"),
+        "{diagnostic:?}"
+    );
     assert!(diagnostic.fixits.is_empty(), "{diagnostic:?}");
 }
 

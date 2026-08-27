@@ -1,0 +1,26 @@
+fn shortest_path(graph: List<List<Int>>, start: Int, goal: Int) -> Int? {
+    var distances = Map<Int, Int>()
+    var frontier = Deque<Int>()
+    distances[start] = 0
+    frontier.push_back(start)
+    for frontier.len() > 0 {
+        let node = frontier.pop_front() ?? break
+        let distance = distances[node] ?? break
+        if node == goal {
+            return Some(distance)
+        }
+        for next in graph[node] {
+            if !distances.contains_key(next) {
+                distances[next] = distance + 1
+                frontier.push_back(next)
+            }
+        }
+    }
+    None
+}
+
+test "shortest path" {
+    let graph = [[1, 2], [0, 3], [0, 3, 4], [1, 2, 4], [2, 3]]
+    assert shortest_path(graph, 0, 4) == Some(2)
+    assert shortest_path([[1], [0], []], 0, 2) == None
+}

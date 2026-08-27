@@ -151,37 +151,27 @@ impl<'a> Walk<'a> {
     fn enter_fn(&mut self, id: FnId) {
         self.open_block();
         let info = self.world.fn_info(id);
-        let params: Vec<(u32, StructId, Span)> = info
+        let owned_bare: Vec<(StructId, Span)> = info
             .params
             .iter()
-            .enumerate()
-            .filter_map(|(i, p)| match &p.ty {
+            .filter_map(|p| match &p.ty {
                 Ty::Struct(owner, _) if !p.inout && self.world.struct_info(*owner).is_resource => {
-                    Some((i as u32, *owner, p.span))
+                    Some((*owner, p.span))
                 }
                 _ => None,
             })
             .collect();
-        if let Some((_, owner, _)) = params.first()
+        if let Some((owner, _)) = owned_bare.first()
             && self.world.struct_info(*owner).close == Some(id)
         {
             self.closing = Some(*owner);
         }
-        for (slot, owner, span) in params {
-            self.declare(slot, span, Some(owner));
-        }
-        // An `inout` resource is the caller's: usable, never givable.
-        let borrowed: Vec<u32> = self
-            .world
-            .fn_info(id)
-            .params
-            .iter()
-            .enumerate()
-            .filter(|(_, p)| p.inout && self.world.holds_resource(&p.ty))
-            .map(|(i, _)| i as u32)
-            .collect();
-        for slot in borrowed {
-            self.state.insert(slot, Status::Borrowed);
+        for (slot, param) in info.params.iter().enumerate() {
+            if param.inout && self.world.holds_resource(&param.ty) {
+                self.state.insert(slot as u32, Status::Borrowed);
+            } else {
+                self.bind_pattern(param.pattern);
+            }
         }
     }
 
@@ -718,7 +708,7 @@ impl<'a> Walk<'a> {
                 self.leave_block(flow);
                 flow
             }
-            ExprKind::Closure { body, .. } => {
+            ExprKind::Closure { params, body, .. } => {
                 // A closure runs somewhere else: whatever it captures, it
                 // captures as data, and a resource is not data.
                 // Slots are numbered per body, so the enclosing body's tables
@@ -729,6 +719,9 @@ impl<'a> Walk<'a> {
                 let floors = std::mem::take(&mut self.loop_floors);
                 let closing = self.closing.take();
                 self.open_block();
+                for param in params {
+                    self.bind_pattern(param.pattern);
+                }
                 let flow = self.expr(body);
                 self.leave_block(flow);
                 self.state = outer;
@@ -833,17 +826,7 @@ impl<'a> Walk<'a> {
         match &stmt.kind {
             StmtKind::Let { target, value, .. } => {
                 self.expr(*value);
-                if let Some(id) = self.tables.resource_exprs.get(value).copied() {
-                    match self.tables.pat_res.get(target) {
-                        Some(PatRes::Binding(slot)) => {
-                            let slot = *slot;
-                            self.declare(slot, self.ast.pat(*target).span, id);
-                        }
-                        // `let _ = ...` is how an ordinary value is discarded;
-                        // a resource is the one thing that cannot be.
-                        _ => self.discarded(self.ast.pat(*target).span),
-                    }
-                }
+                self.bind_pattern(*target);
                 Flow::Normal
             }
             StmtKind::Assign { target, value, .. } => {

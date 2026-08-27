@@ -1,6 +1,7 @@
 # ADR-0049: A Dot-Call Prefers a Callable Field
 
-- Status: accepted
+- Status: accepted; input-local viability clarified by
+  [ADR-0070](0070-dot-call-viability-is-input-local.md)
 - Date: 2026-08-25
 - Amends: [ADR-0020](0020-simplicity-triple.md)
 
@@ -28,8 +29,15 @@ today.
 
 ## Decision
 
-**A dot-call resolves to a field of function type when the receiver has one; otherwise it
-resolves by UFCS.**
+**A dot-call forms two possible interpretations.** The field interpretation is viable when
+the receiver has a field of function type that accepts the written arguments. The UFCS
+interpretation is viable when an in-scope function accepts the receiver first and the
+written arguments after it. Exactly one viable interpretation is called; two are
+`error[ambiguous-call]`; neither keeps the ordinary field/call diagnostics.
+
+> [ADR-0070](0070-dot-call-viability-is-input-local.md) confirms that “accepts the written
+> arguments” is the complete viability boundary. Result and enclosing-expression
+> constraints do not choose between input-compatible calls.
 
 ```wzi
 let res = router.on_get(req)     // the field
@@ -83,8 +91,9 @@ The `ambiguous-call` error is what makes the whole thing safe, and it is the rea
 goes one step past D, Kotlin and C#. Under any bare "prefer X" rule, a declaration
 elsewhere can silently change what an existing call means. Refusing the collision means such
 a declaration can only ever turn a call into a compile error — never into a different
-program. It costs nothing to implement: the compiler already computes both candidate sets to
-produce today's diagnostic.
+program. Implementing that rule requires both interpretations to be checked without one
+probe leaking type constraints or diagnostics into the other; merely discovering two names
+is not enough.
 
 The same treatment is applied to bare variant names in
 [ADR-0050](0050-construction-and-patterns.md), for the same reason.

@@ -4,6 +4,11 @@ Date: 2026-08-23 · Status: findings adopted via
 [ADR-0018](../decisions/0018-research-pass-refinements.md) · Normative text:
 [design/memory.md](../design/memory.md)
 
+> **Later correction:** [ADR-0032](../decisions/0032-shared-acyclic.md) supersedes the
+> `Weak`/debug-cycle-detector conclusion in §A.6, adopted item C.7, the debug root-index
+> header field, and checklist step D.11. The current design enforces `Shared` acyclicity
+> and has no weak reference, detector, or collector.
+
 ## A. Findings
 
 ### 1. Perceus in practice — what Koka changed post-2021
@@ -82,7 +87,7 @@ unfixed). VM answer Rust can't use: **use the dead objects themselves as the wor
 tick, threshold-triggered so small drops stay eager (preserving garbage-free promptness
 and reuse tokens).
 
-### 6. Weak refs + debug cycle detection
+### 6. Weak refs + debug cycle detection (historical; superseded by ADR-0032)
 
 Nim ORC: potentially-cyclic objects reserve a header root-index slot → O(1)
 register/unregister; collection is Bacon-Rajan/Lins trial deletion over candidates only;
@@ -125,8 +130,8 @@ frames. Only AOT-compiled-Wizzy-to-Wasm waits on stack-switching.
 4. Immortal counts for interned strings, metadata, constants.
 5. `inout` = ownership threading in the IR + uniquify-chain for nested paths.
 6. Iterative drop (freed-objects-as-worklist) + budgeted deferred-free queue.
-7. Debug cycle detector: ORC-style O(1) registration on `Shared<T>` headers + trial
-   deletion + leak-at-exit report with backtraces.
+7. **Superseded by ADR-0032:** the proposed debug cycle detector and weak-reference
+   fallback are not part of Wizzy.
 8. Tooling as design requirement: implicit-copy warnings, COW-clone profiler events,
    `unique`/`fip`-style assertion annotation.
 9. Wasm: RC-in-linear-memory always; VM-on-Wasm green threads free; AOT-Wasm gated on
@@ -135,7 +140,7 @@ frames. Only AOT-compiled-Wizzy-to-Wasm waits on stack-switching.
 ## D. Ordered implementation checklist (VM memory engine)
 
 1. mimalloc-style allocator w/ cross-thread delayed free; header: RC word (immortal
-   sentinel + ST/MT bit) + type tag + debug root-index slot.
+   sentinel + ST/MT bit) + type tag.
 2. Non-atomic RC ops + `is_unique` intrinsic; immortal constants.
 3. Iterative drop; per-type drop specialization.
 4. Perceus insertion (owned/borrowed, precise dup/drop) — garbage-free baseline + RC-op
@@ -148,7 +153,8 @@ frames. Only AOT-compiled-Wizzy-to-Wasm waits on stack-switching.
 8. Channels: unique-move fast path, deep-copy slow path.
 9. Deferred-free queue with pause budget.
 10. Borrow inference (elide dup/drop on read-only params).
-11. `Shared<T>`/`Weak<T>` (atomic) + `mark_mt`; debug cycle detector + exit report.
+11. `Shared<T>` (atomic) + `mark_mt`; reject every payload whose transitive shape or
+    hidden captures can form a back-edge.
 12. Wasm build of the VM; later stack-switching experiment on Wasmtime.
 
 ## E. Sources

@@ -3,6 +3,7 @@
 - Status: accepted
 - Date: 2026-08-25
 - Amends: [ADR-0017](0017-call-syntax-constructors.md)
+- Amended by: [ADR-0076](0076-nullary-variants-are-values-not-calls.md)
 
 ## Problem
 
@@ -37,9 +38,12 @@ let c = Color.Red            // always ok
 let s = http.Status.Ok       // imported: qualified
 ```
 
-When two enums in scope declare the same variant name — or a variant and a struct share a
-name — that is `error[ambiguous-variant]`, resolved by qualifying. A declaration elsewhere
-can turn code into a compile error, never into a different program.
+When two enums in scope declare the same variant name, that is always
+`error[ambiguous-variant]`, resolved by qualifying. A variant and a struct with the same
+name follow [ADR-0076](0076-nullary-variants-are-values-not-calls.md): explicit labels,
+qualification and value-versus-call shape may leave one meaning; two viable meanings are
+still ambiguous. A declaration elsewhere can turn code into a compile error, never into a
+different program.
 
 **2. Bare-name shorthand works in construction as well as in patterns.** In `Name(...)`, a
 bare name means `name: name`.

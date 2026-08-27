@@ -25,11 +25,12 @@ An **effect** is a static label describing what running a function may do to the
 [authority.md](authority.md)). Effects are **transitive**: a function has the union of
 its own primitive effects and those of everything it calls.
 
-Suspension (`suspend` — may yield the green thread) is tracked by the compiler for the
-scheduler and for `@nosuspend` contexts, but is **never displayed** in `uses` clauses:
-under green threads nearly every I/O effect implies it, so displaying it would be a
-tautology that doubles diff churn and quietly re-introduces function coloring — the
-research pass's sharpest finding.
+Suspension (`suspend` — may yield the green thread) is an accepted internal fact and is
+**never displayed** in `uses` clauses: under green threads nearly every I/O effect implies
+it, so displaying it would be a tautology that doubles diff churn and quietly re-introduces
+function coloring — the research pass's sharpest finding. It is not yet tracked by the
+compiler. Its consumer and surface await explicit resolution of ADR-0018's `@nosuspend`
+proposal against the later permanent closure of `@`.
 
 Wizzy's rule — the strongest honest setting:
 

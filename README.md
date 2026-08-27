@@ -5,11 +5,13 @@ compiler deep knowledge of effects, resources, authority, and concurrency — so
 write simple code and machines write code safely. The best of Go, Rust, and Python,
 readable by humans *and* AI.
 
-Wizzy is in early development. The v0.1 language is fully specified and the Rust
-implementation is underway — see [Status](#status).
+Wizzy is in early development. Its executable v0.1 checkpoint is substantial, while later
+accepted records and known law conflicts still require reconciliation before syntax lock;
+see [Status](#status) and the
+[current handoff](docs/research/syntax-lock-handoff-2026-08-26.md).
 
 ```wzi
-import std.fs
+import std.fs as fs
 
 struct Point {
     x: Float
@@ -62,15 +64,17 @@ The full thesis, goals, and evaluation criteria live in [docs/vision.md](docs/vi
 
 Wizzy is **pre-0.1** — but Wizzy programs run, and everything below is tested.
 
-**The v0.1 language is done.** A lossless mode-stack lexer, a resilient event-based parser
+**The original v0.1 implementation checkpoint is held.** A lossless mode-stack lexer, a
+resilient event-based parser
 (lossless syntax tree plus an arena AST), name resolution and type inference (generics,
 closures with escape analysis, UFCS, labelled arguments and defaults, `inout` exclusivity,
 match exhaustiveness with witnesses), a tree-walking interpreter with copy-on-write value
 semantics, insertion-ordered maps, trapping `Int` arithmetic and Wizzy-level stack traces,
 and `wzi fmt` — one canonical style, no options. Programs import project-local modules and
 `std.fs` / `std.env` / `std.io` / `std.time` / `std.random`. The v0.1 spec
-([docs/spec/](docs/spec/)) and acceptance corpus ([examples/v0.1/](examples/v0.1/)) are
-complete.
+([docs/spec/](docs/spec/)) and acceptance corpus ([examples/v0.1/](examples/v0.1/)) run
+clean, but later accepted syntax and migration work remains explicitly queued in the
+syntax-lock handoff.
 
 **v0.2 is most of the way there.**
 
@@ -185,7 +189,7 @@ at `wzi mcp`. Both speak their protocol over stdio and need no configuration.
 | [CONSIDERATIONS.md](CONSIDERATIONS.md) | Open items, conflicts and the work queue between the syntax records and the freeze — temporary |
 | [docs/os-userland.md](docs/os-userland.md) | Considerations for Wizzy as an operating system's userland — decides nothing, names the forks |
 | [docs/spec/](docs/spec/) | The language specification (13 chapters) |
-| [docs/decisions/](docs/decisions/) | Decision records (ADRs) — every design fork, with rationale |
+| [docs/decisions/](docs/decisions/) | Accepted decision records and supersessions, with rationale; known unresolved conflicts are indexed by the syntax-lock handoff |
 | [docs/design/](docs/design/) | Decided architecture beyond v0.1: memory, effects, authority, concurrency, tooling |
 | [docs/formal/](docs/formal/) | Wizzy Core — the typed calculus the surface elaborates into, and what its theorems will be about |
 | [docs/research/](docs/research/) | Evidence trail — adversarial reports on every pillar, the 2026-08-24 corpus review, the original-brief audit |

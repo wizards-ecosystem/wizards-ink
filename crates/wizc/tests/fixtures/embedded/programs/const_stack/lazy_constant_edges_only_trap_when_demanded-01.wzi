@@ -1,0 +1,26 @@
+let UNUSED_BAD = 99 / 0
+
+let BAD_AND = 1 / 0 == 0
+
+let BAD_OR = 2 / 0 == 0
+
+let BAD_COALESCE = 3 / 0
+
+let SAFE_AND = false && BAD_AND
+
+let SAFE_OR = true || BAD_OR
+
+let SAFE_COALESCE = Some(7) ?? BAD_COALESCE
+
+fn warm() uses io {
+    print("{SAFE_AND} {SAFE_OR} {SAFE_COALESCE}")
+}
+
+fn demand() -> Bool {
+    BAD_AND
+}
+
+fn main() uses io {
+    warm()
+    print("{demand()}")
+}

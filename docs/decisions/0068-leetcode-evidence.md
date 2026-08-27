@@ -4,6 +4,12 @@
 - Date: 2026-08-25
 - Amends: [ADR-0041](0041-evidence-source.md)
 
+> **Evidence correction (2026-08-26).** A head-index List BFS is linear, and a binary heap
+> over List can meet logarithmic push/pop bounds. The catalogue must distinguish a bound
+> that is inexpressible, a structure users can implement, and a structure frequent and
+> error-prone enough to standardize. The catalogue decision remains accepted. See the
+> [foundation audit](../research/audit-2026-08-26-foundations.md#complexity-evidence-corrections).
+
 ## Problem
 
 [ADR-0041](0041-evidence-source.md) established that Wizzy's design evidence is generated:
@@ -21,10 +27,11 @@ Wizzy can report that the language was awkward. It cannot report that the langua
 was supposed to be. So an entire class of gap — a missing data structure that changes
 achievable complexity — is invisible to the only evidence mechanism the project has.
 
-That class is not hypothetical. Wizzy has no heap, so Dijkstra, streaming top-k,
-merge-k-sorted and running median cannot reach their required bounds; it had no deque, so
-every breadth-first search was quadratic. Neither fact could have been produced by the
-existing harness.
+That class is not hypothetical, but it needs precise grading. A user can implement a binary
+heap over `List`, and breadth-first search with a monotonically increasing List head is
+linear while retaining consumed storage. The evidence question is therefore not only
+whether a bound is expressible: it is also whether repeated, error-prone user machinery
+earns a trusted standard abstraction. The existing harness records neither distinction.
 
 ## Decision
 
@@ -37,8 +44,9 @@ alongside the generated corpus.**
 - Each problem is solved in Wizzy and kept in `generated/problems/`, with the reference
   solution's **stated complexity bound** recorded beside it.
 - Each solution is graded on two axes:
-  1. **Bound** — does the Wizzy solution meet the stated complexity? A miss is a
-     bucket-three finding, and it names what is missing.
+  1. **Bound** — can a Wizzy solution meet the stated complexity? A genuine language-level
+     miss is a bucket-three finding. If user code can meet it, the record says what data
+     structure and machinery were required instead of calling the bound inexpressible.
   2. **Reading** — does it read worse than the reference in Python and Rust? A yes is a
      bucket-three finding about syntax or the standard library.
 - Findings enter [ADR-0016](0016-corpus-split-and-gates.md)'s process unchanged: they
@@ -56,9 +64,9 @@ available now rather than when a second contributor arrives.
 
 The complexity bound is what makes it sharper than the generated corpus rather than merely
 different. It is externally specified, unambiguous, and mechanical to check against a
-solution's structure. No other evidence source the project has can produce a finding of the
-form *this program is expressible and too slow* — and that is the exact shape of a missing
-data structure, which is the most expensive kind of standard-library gap to discover late.
+solution's structure. Paired with the implementation record, it distinguishes a bound the
+language cannot express from one users can reach only by repeatedly rebuilding a standard
+data structure. Both are valuable findings, but only the first is an expressibility gap.
 
 Two objections, both real.
 

@@ -1,0 +1,19 @@
+fn binary_search(nums: List<Int>, target: Int) -> Int? {
+    var low = 0
+    var high = nums.len()
+    for low < high {
+        let middle = low + (high - low) / 2
+        if nums[middle] < target {
+            low = middle + 1
+        } else {
+            high = middle
+        }
+    }
+    if low < nums.len() && nums[low] == target { Some(low) } else { None }
+}
+
+test "binary search" {
+    assert binary_search([-1, 0, 3, 5, 9, 12], 9) == Some(4)
+    assert binary_search([-1, 0, 3, 5, 9, 12], 2) == None
+    assert binary_search([], 2) == None
+}

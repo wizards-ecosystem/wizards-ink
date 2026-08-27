@@ -30,6 +30,23 @@ Bikeshedding is spent once, here, never again.
 | `wzi repl` | Interactive session on the VM. **Shipped.** A name written again takes the name over, and what held it keeps its value under a fresh one — the session's one rule of its own, and the reason `:source` stays a file that does what the session did. |
 | `wzi merge` | The semantic merge driver for `uses` clauses (rule 4 below). **Shipped.** |
 
+The REPL persists `main`'s logical local values, not bytecode temporaries or the reference
+cells an execution happens to need. Every accepted entry checks the accumulated file again,
+hydrates those values into the new frame layout, runs only the new instruction suffix, and
+commits a new logical snapshot only when the entry returns. A later non-escaping closure can
+therefore turn an older local into a shared cell without changing or replaying its value, and
+a panic cannot leak assignments through that cell. `Task` and `Channel` values keep their
+language-level identity across entries; effects already performed through an identity (like
+printed output) are observable effects, not state the prompt pretends to roll back. Saving
+`:source` removes the incremental boundary, and that file remains in the ordinary
+tree-walker/VM differential gate. A persisted closure names its source owner and ordinal, not
+an arena expression index or dense bytecode body index: appending a declaration may renumber
+both compiler representations without changing which closure value the session already holds.
+A persisted named function uses the same stable module-and-source-item identity. Dense `FnId`s
+remain an internal property of each checked batch and are resolved only when the value is called;
+in particular, inserting a declaration before generated `main` cannot retarget an older `main`
+value to that declaration.
+
 ## v0.3 commands
 
 | Command | Does |

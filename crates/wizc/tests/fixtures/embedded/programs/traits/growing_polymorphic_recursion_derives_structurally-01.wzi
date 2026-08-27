@@ -1,0 +1,8 @@
+enum Growing<T> {
+    Leaf(T)
+    More(Growing<List<T>>)
+}
+
+fn empty() -> Map<Growing<Int>, Int> {
+    Map<Growing<Int>, Int>()
+}

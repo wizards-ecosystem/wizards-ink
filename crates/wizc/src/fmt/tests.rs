@@ -32,6 +32,14 @@ fn canonical_spacing() {
 }
 
 #[test]
+fn parameter_patterns_round_trip() {
+    assert_eq!(
+        idempotent("fn f((x,y):(Int,Int),Pair(left:a,right:_):Pair) {\nx\n}\n"),
+        "fn f((x, y): (Int, Int), Pair(left: a, right: _): Pair) {\n    x\n}\n"
+    );
+}
+
+#[test]
 fn option_types_use_the_canonical_suffix_without_changing_meaning() {
     assert_eq!(idempotent(LEGACY_OPTION_FORMS), CANONICAL_OPTION_FORMS);
 }
@@ -47,13 +55,21 @@ fn blank_lines_collapse_to_one() {
 #[test]
 fn items_are_separated_by_one_blank_line() {
     assert_eq!(
-        idempotent("import std.fs\nimport std.env\nfn f() {\n    let a = 1\n}\n"),
-        "import std.fs\nimport std.env\n\nfn f() {\n    let a = 1\n}\n"
+        idempotent("import std.fs as fs\nimport std.env as env\nfn f() {\n    let a = 1\n}\n"),
+        "import std.fs as fs\nimport std.env as env\n\nfn f() {\n    let a = 1\n}\n"
     );
     // An author's own grouping of imports survives.
     assert_eq!(
-        idempotent("import std.fs\n\nimport std.env\n"),
-        "import std.fs\n\nimport std.env\n"
+        idempotent("import std.fs as fs\n\nimport std.env as env\n"),
+        "import std.fs as fs\n\nimport std.env as env\n"
+    );
+}
+
+#[test]
+fn import_alias_spacing_comments_and_line_endings_are_canonical() {
+    assert_eq!(
+        format("import  std . fs  as  files // keep\r\n").expect("formats"),
+        "import std.fs as files // keep\n"
     );
 }
 
@@ -189,8 +205,8 @@ fn effect_declarations_and_rows_format() {
 #[test]
 fn uses_clauses_are_sorted() {
     assert_eq!(
-        idempotent("import std.fs\n\nfn f() uses io, fs.read {\n    let a = 1\n}\n"),
-        "import std.fs\n\nfn f() uses fs.read, io {\n    let a = 1\n}\n"
+        idempotent("import std.fs as fs\n\nfn f() uses io, fs.read {\n    let a = 1\n}\n"),
+        "import std.fs as fs\n\nfn f() uses fs.read, io {\n    let a = 1\n}\n"
     );
 }
 
@@ -533,8 +549,8 @@ fn a_byte_order_mark_and_crlf_are_canonicalised() {
     );
 }
 
-/// A string literal never grows a line break, and never grows indentation
-/// either.
+/// A hole without a block that requires statement separators stays flat and
+/// never grows indentation.
 ///
 /// The expression in a hole is rendered at a width nothing reaches, which stops
 /// every *soft* break — but a nested `if` or `match` takes its own lines
@@ -558,4 +574,14 @@ fn a_hole_is_flattened_including_its_indentation() {
     // file, which is how a `match` in a string came to be unformattable.
     let with_match = "fn f(n: Int) -> String {\n    \"{match n { 0 => 1, _ => 2 }}\"\n}\n";
     assert_eq!(idempotent(with_match), with_match);
+}
+
+#[test]
+fn a_hole_keeps_the_newlines_a_block_needs_between_statements() {
+    let source = "fn f(callback: fn(Int) -> Int) -> String {\n    \"{callback(fn(value) {\n        let copy = value\n        copy + 1\n    })}\"\n}\n";
+    let formatted = idempotent(source);
+    assert_eq!(
+        formatted,
+        "fn f(callback: fn(Int) -> Int) -> String {\n    \"{callback(\n        fn(value) {\n            let copy = value\n            copy + 1\n        },\n    )}\"\n}\n"
+    );
 }

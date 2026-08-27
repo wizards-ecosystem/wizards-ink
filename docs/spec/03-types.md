@@ -5,14 +5,17 @@ Decisions: [ADR-0012 (generics in v0.1)](../decisions/0012-generics-in-v01.md),
 [ADR-0015 (object model)](../decisions/0015-object-model.md),
 [ADR-0058 (Float is total)](../decisions/0058-float-is-total.md), and
 [ADR-0065 (type syntax)](../decisions/0065-type-syntax.md), and
-[ADR-0067 (`Set` and `Deque`)](../decisions/0067-set-and-deque.md).
+[ADR-0067 (`Set` and `Deque`)](../decisions/0067-set-and-deque.md), and
+[ADR-0069 (Float order)](../decisions/0069-float-order-agrees-with-equality.md), and
+[ADR-0073 (bitwise `Int`)](../decisions/0073-bitwise-int-uses-the-fixed-width-pattern.md),
+and [ADR-0077 (ordering keys)](../decisions/0077-ordering-keys-are-evaluated-before-mutation.md).
 
 ## Built-in scalar types
 
 | Type | Definition |
 | --- | --- |
 | `Int` | 64-bit signed integer. **Overflow traps (panics) in every build mode.** Division or modulo by zero traps. Division truncates toward zero; `%` takes the dividend's sign (`-7 / 2 == -3`, `-7 % 2 == -1`). |
-| `Float` | A finite IEEE 754 binary64 value. An operation that would produce NaN or an infinity panics; division or modulo by zero has the same panic as `Int`. `==` is IEEE on finite values (`-0.0 == 0.0`); ordering uses IEEE totalOrder, including `-0.0 < 0.0`. Float remains excluded from map keys. |
+| `Float` | A finite IEEE 754 binary64 value. An operation that would produce NaN or an infinity panics; division or modulo by zero has the same panic as `Int`. Equality and ordering are numeric: `-0.0 == 0.0`, and neither zero is less than the other. The sign remains observable through `Show`. Float remains excluded from map keys. |
 | `Bool` | `true` / `false`. Conditions must be `Bool` — no truthiness. |
 | `String` | Immutable UTF-8 text with value semantics. Always interpolating ([chapter 8](08-strings.md)). |
 
@@ -32,9 +35,19 @@ print("{2.0} {-0.0} {1.0 / 3.0} {1e300}")    // 2.0 -0.0 0.3333333333333333 1e30
 print("{2.0:.0} {2.0:.2}")                   // 2 2.00
 ```
 
+`Ord` agrees with `Eq`: two Float values compare equal exactly when `==` says they are
+equal. Stable sorting preserves the input order of `-0.0` and `0.0` ties; `min` and `max`
+return their first argument on a tie.
+
 `1.0 / 0.0` and `0.0 / 0.0` panic with `division by zero`; arithmetic overflow
 panics with `Float overflow`; `sqrt` panics when its argument is negative. None of
 these operations constructs a non-finite Float first.
+
+`Int` exposes its fixed 64-bit two's-complement pattern through the pure named functions
+`bit_and`, `bit_or`, `bit_xor`, `bit_not`, `shl`, and `shr`. Left shift discards bits that
+leave the pattern; right shift sign-extends. A shift count outside `0..63` panics. These are
+bit operations, not arithmetic operators: multiplication remains checked for overflow, and
+there is no bitwise punctuation or implicit unsigned type.
 
 ## No null
 
@@ -53,11 +66,16 @@ let u = User(id: 1, name: "Ada")
 print(u.name)
 ```
 
-Construction is **labeled call syntax** ([ADR-0017](../decisions/0017-call-syntax-constructors.md)):
-every field is named, labels must match field names, and the constructor is an ordinary
-function value (`xs.map(Wrap)` works). Declarations keep braces; braces in expressions
-mean exactly one thing — blocks — so `if p { }` is never ambiguous. Field access is `.`.
-Structs are values ([chapter 2](02-bindings-and-mutation.md)).
+Construction is **labeled call syntax** ([ADR-0017](../decisions/0017-call-syntax-constructors.md),
+[ADR-0050](../decisions/0050-construction-and-patterns.md)). Every field must be supplied,
+and an explicit label must match its field. A bare value name is shorthand for the same
+field label: `User(id, name)` means `User(id: id, name: name)`. The constructor is an
+ordinary function value (`xs.map(Wrap)` works). Declarations keep braces; braces in
+expressions mean exactly one thing — blocks — so `if p { }` is never ambiguous. Field
+access is `.`. Structs are values ([chapter 2](02-bindings-and-mutation.md)).
+
+Implementation status: construction shorthand is accepted language law but is not yet in
+the compiler; it is tracked in the syntax-lock handoff.
 
 ## Enums (sum types)
 
@@ -71,8 +89,17 @@ enum Shape {
 let s = Shape.Circle(2.0)
 ```
 
-Variants may carry positional payloads or none. Construction is `EnumName.Variant(...)`;
-inside a `match`, bare variant names are allowed in patterns ([chapter 6](06-pattern-matching.md)).
+Variants may carry positional payloads or none. A variant declared in the current module
+or the prelude may be bare in expressions and patterns; imported variants remain qualified.
+A payload-bearing variant is a first-class constructor, while a payload-free variant is a
+value and is never called: `Empty`, not `Empty()`
+([ADR-0050](../decisions/0050-construction-and-patterns.md),
+[ADR-0076](../decisions/0076-nullary-variants-are-values-not-calls.md)). Qualification such
+as `Shape.Circle(2.0)` always works.
+
+Implementation status: general bare-variant resolution and the nullary value/call
+distinction are accepted language law but are not yet in the compiler; they are tracked in
+the syntax-lock handoff.
 
 ## Recursive types
 
@@ -159,7 +186,7 @@ The prelude re-exports `Some`, `None`, `Ok`, `Err` unqualified. See
 `T?` and `Option<T>` name exactly the same type. `Option<T>` remains legal input, but
 `wzi fmt` writes the suffix when it is unambiguous:
 
-```wzi
+```wzi no-parse
 fn find(id: Int) -> User?
 let rows: List<Row?> = []
 ```
@@ -174,7 +201,7 @@ Two operators make `Option` pleasant everywhere
 ```wzi
 let n = counts[word] ?? 0                 // ?? : unwrap Some, or evaluate the default
 let name = user?.nickname ?? "anonymous"  // ?. : None short-circuits the chain
-let len = maybe_line?.trim()?.len()       // Int?; UFCS works through ?.
+let len = maybe_line?.trim()?.chars()?.len() // Int?; character count; UFCS works through ?.
 ```
 
 `a ?? b` requires `a: Option<T>` and `b: T`, yields `T`, and evaluates `b` only when
@@ -195,13 +222,16 @@ operator works on `Result` — failure handling belongs to `try`
   `xs.get(i)` returns `T?`. `List<T>()` constructs an empty list without needing an
   expected type; `[]` remains legal when context supplies `T`. Core functions
   (dot-callable via UFCS): `push`, `pop` (→ `T?`), `len`, `contains`, `map`, `filter`,
-  `swap(i, j)`, `sort()` (on
-  `List<T: Ord>`), and on `List<String>`: `join(sep)`.
-- **Slices**: `xs[a..b]` (and `s[a..b]` on `String`) is a **value** that shares the
+  `swap(i, j)`, `sort()` (on `List<T: Ord>`), `sort_by_key(f)`, and on
+  `List<String>`: `join(sep)`.
+- **List slices**: `xs[range]` accepts any `Range` value; `a..b` and `a..=b` are
+  ordinary inline cases. Pure reads also have the UFCS spelling `xs.slice(range)`. A
+  slice is a **value** that shares the
   underlying buffer — taking a slice is O(1) (a reference-count bump), and mutating a
   shared slice copies-on-write like any value. Write-back is `xs[a..b] = seg` or an
   inout path (`reverse(&xs[2..8])`). A slice that outlives its source simply keeps the
-  buffer alive; there are no dangling views and no lifetime annotations.
+  buffer alive; there are no dangling views and no lifetime annotations. String slicing
+  is named and uses explicit character or byte units ([chapter 8](08-strings.md)).
 - `Map<K, V>` — hash map, value semantics. Non-empty literal: `["a": 1, "b": 2]`;
   `Map<K, V>()` constructs an empty map. The former `[:]` spelling is a migration error.
   `m[k]` returns `V?`; `m[k] = v` inserts/updates (map must be `var`). Core
@@ -217,27 +247,34 @@ operator works on `Result` — failure handling belongs to `try`
   Iteration follows insertion order. `union` keeps the left set's order and appends unseen
   right elements; `intersect` and `difference` retain the left set's order. Adding an
   existing element does not move it; removing and reinserting moves it to the end.
-- `Deque<T>` — double-ended queue with O(1) `push_front`, `push_back`, `pop_front`, and
-  `pop_back`, constructed empty as `Deque<T>()`. The pushes mutate and return `()`; the
-  pops return `T?`. `front()` and `back()` inspect without mutation and return `T?`;
-  `len()` reports the number of elements. Iteration is front to back. A deque has value
-  semantics, not channel-like shared identity.
+- `Deque<T>` — double-ended queue with amortized O(1) `push_front`, `push_back`,
+  `pop_front`, and `pop_back`, constructed empty as `Deque<T>()`. The pushes mutate and
+  return `()`; the pops return `T?`. `front()` and `back()` inspect without mutation and
+  return `T?`; `len()` reports the number of elements. Iteration is front to back. A deque
+  has value semantics, not channel-like shared identity.
 
-Map keys are any type with a derived `Hash` ([chapter 10](10-traits.md)) — scalars,
-tuples, lists, deques, sets, structs, enums, and maps of them. Set elements follow the
-same rule. That mechanically excludes `Float` and anything containing one: hashing needs
-an equivalence relation, and IEEE equality is not one.
+Map keys are any type with a derived `Hash` ([chapter 10](10-traits.md)) — `Int`, `String`,
+`Bool`, `Range`, unit and tuples, lists, deques, sets, structs, enums, and maps composed of
+hashable values. Set elements follow the same rule. That mechanically excludes `Float` and
+anything containing one. That boundary is deliberately conservative: numeric equality is
+not automatically an application's key identity, so callers choose and normalize an `Int`
+or `String` key explicitly.
 
 ## Concurrency handles
 
 `Task<T>` is what `spawn` returns and `Channel<T>` is what `channel(capacity)` returns
 ([chapter 11](11-concurrency.md)). Both are ordinary values — they can be bound, passed,
-and collected in a `List` — and both have **none** of the derived traits, so neither can
-be interpolated, compared, ordered, or used as a map key.
+and collected in a `List` — but neither is `Data` or supports any derived operation
+trait, so neither can be interpolated, compared, ordered, used as a map key, sent through
+a channel, or returned from a spawned task.
 
-`Channel<T>` is the one construct in the language with reference semantics, and that is
-its entire purpose: it is how two green threads share anything at all. Everything else
-that crosses a task boundary crosses as a value.
+Both constructors require `T: Data`. This constrains what an identity may own, not where
+the handle may live: `List<Task<Int>>` and `List<Channel<Int>>` are ordinary values.
+
+`Task<T>` and `Channel<T>` are identity-bearing handles. A task handle observes one
+scheduler-owned completion result; a channel is the language's only shared communication
+and mutable-identity mechanism, which is how two green threads share anything at all.
+Everything else that crosses a task boundary crosses as a value.
 
 ## Object model
 

@@ -1,0 +1,12 @@
+struct Handler {
+    f: fn(Int, String) -> Int
+}
+
+fn f<T>(_handler: Handler, _left: T, _right: T) -> Int {
+    99
+}
+
+fn main() uses io {
+    let handler = Handler(f: fn(_left: Int, _right: String) -> Int { 7 })
+    print("{handler.f(1, "right")}")
+}

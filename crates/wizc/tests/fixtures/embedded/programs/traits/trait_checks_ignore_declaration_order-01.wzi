@@ -1,0 +1,13 @@
+struct NeedsHash<T: Hash> {
+    value: T
+}
+
+struct Uses {
+    map: Map<Later, Int>
+    set: Set<Later>
+    bounded: NeedsHash<Later>
+}
+
+struct Later {
+    value: Float
+}

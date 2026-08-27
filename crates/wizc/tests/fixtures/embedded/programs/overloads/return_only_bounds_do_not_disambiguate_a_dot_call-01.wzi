@@ -1,0 +1,13 @@
+struct Handler {
+    f: fn() -> Float
+}
+
+fn f<T: Hash>(_handler: Handler) -> T {
+    panic("unreachable")
+}
+
+fn main() uses io {
+    let handler = Handler(f: fn() -> Float { 1.5 })
+    let value: Float = handler.f()
+    print("{value}")
+}

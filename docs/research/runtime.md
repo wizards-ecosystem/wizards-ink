@@ -6,6 +6,10 @@ Date: 2026-08-23 · Status: findings adopted via
 [design/compiler-architecture.md](../design/compiler-architecture.md),
 [spec/03](../spec/03-types.md)
 
+> Later correction: the canonical-NaN proposal in sections A.6, B.6, and C is historical.
+> [ADR-0058](../decisions/0058-float-is-total.md) supersedes it: Wizzy `Float` admits
+> neither NaN nor Infinity, and an operation that would produce either panics.
+
 ## A. Findings
 
 ### 1. Green-thread runtimes
