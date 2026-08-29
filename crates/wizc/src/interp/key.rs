@@ -212,10 +212,9 @@ impl MapKey {
                     }
                     Shape::Map(count) => {
                         let values = children(&mut roots, count * 2);
-                        let inserted: Vec<_> = values
-                            .chunks_exact(2)
-                            .map(|pair| (pair[0], pair[1]))
-                            .collect();
+                        let (pairs, _) = values.as_chunks::<2>();
+                        let inserted: Vec<_> =
+                            pairs.iter().map(|pair| (pair[0], pair[1])).collect();
                         let mut sorted = inserted.clone();
                         sorted.sort_by(|(left_key, left_value), (right_key, right_value)| {
                             compare_nodes(&nodes, *left_key, &nodes, *right_key).then_with(|| {

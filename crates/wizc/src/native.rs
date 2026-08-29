@@ -1584,8 +1584,9 @@ impl NativeState {
             return None;
         }
         let handle = self.registers[reg as usize * 2];
-        self.registers
-            .chunks_exact(2)
+        let (slots, _) = self.registers.as_chunks::<2>();
+        slots
+            .iter()
             .position(|slot| {
                 matches!(
                     slot[1],
@@ -1659,7 +1660,7 @@ impl NativeState {
             tree.fields.clear();
         }
         self.refresh_tree_view();
-        for slot in self.registers.chunks_exact_mut(2) {
+        for slot in self.registers.as_chunks_mut::<2>().0.iter_mut() {
             slot[1] = SLOT_UNINIT;
         }
     }
@@ -1863,7 +1864,7 @@ impl NativeState {
             (SLOT_SHARED_INT_LIST_OBJECT, SLOT_SHARED_INT_LIST_BORROWED)
         };
         let view = self.views[handle].as_mut() as *mut NativeView as usize as i64;
-        for slot in self.registers.chunks_exact_mut(2) {
+        for slot in self.registers.as_chunks_mut::<2>().0.iter_mut() {
             if slot[0] != view {
                 continue;
             }
@@ -1888,7 +1889,7 @@ impl NativeState {
             (SLOT_SHARED_INT_MAP_OBJECT, SLOT_SHARED_INT_MAP_BORROWED)
         };
         let view = self.views[handle].as_mut() as *mut NativeView as usize as i64;
-        for slot in self.registers.chunks_exact_mut(2) {
+        for slot in self.registers.as_chunks_mut::<2>().0.iter_mut() {
             if slot[0] != view {
                 continue;
             }
@@ -1910,7 +1911,7 @@ impl NativeState {
             (SLOT_SHARED_PACKED_OBJECT, SLOT_SHARED_PACKED_BORROWED)
         };
         let view = self.views[handle].as_mut() as *mut NativeView as usize as i64;
-        for slot in self.registers.chunks_exact_mut(2) {
+        for slot in self.registers.as_chunks_mut::<2>().0.iter_mut() {
             if slot[0] != view {
                 continue;
             }
@@ -2073,18 +2074,15 @@ impl NativeState {
         let Some(frame) = self.call_frames.pop() else {
             return false;
         };
-        if let Some(slot) = self
-            .registers
-            .chunks_exact_mut(2)
+        let (slots, _) = self.registers.as_chunks_mut::<2>();
+        if let Some(slot) = slots
+            .iter_mut()
             .find(|slot| slot[0] == value && slot[1] == tag)
         {
             slot[1] = SLOT_UNINIT;
         }
-        if self
-            .registers
-            .chunks_exact(2)
-            .any(|slot| slot[1] != SLOT_UNINIT)
-        {
+        let (slots, _) = self.registers.as_chunks::<2>();
+        if slots.iter().any(|slot| slot[1] != SLOT_UNINIT) {
             for reg in 0..self.register_count() as Reg {
                 self.clear_register(reg);
             }

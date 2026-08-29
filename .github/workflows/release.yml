@@ -59,7 +59,9 @@ jobs:
         shell: bash
         run: |
           version="${GITHUB_REF_NAME#v}"
-          [ "${{ github.event_name }}" = "workflow_dispatch" ] && version="${{ inputs.tag }}"
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            version="${{ inputs.tag }}"
+          fi
           version="${version#v}"
           stem="wzi-${version}-${{ matrix.target }}"
           mkdir -p "dist/${stem}"
@@ -127,7 +129,10 @@ jobs:
   # withdrawn or renumbered, so a person approves it.
   crates-io:
     needs: [build, publish]
-    if: github.event_name == 'push'
+    # Publishing to crates.io publishes source, permanently and publicly. While
+    # this repository is private that is never the intent, so the job refuses
+    # rather than relying on nobody pushing a tag.
+    if: github.event_name == 'push' && github.event.repository.private == false
     runs-on: ubuntu-latest
     environment: release
     permissions:
