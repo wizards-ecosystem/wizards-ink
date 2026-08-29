@@ -170,7 +170,7 @@ See [ROADMAP.md](ROADMAP.md) for the path from v0.1 through self-hosting.
 You need a recent stable [Rust toolchain](https://rustup.rs/).
 
 ```sh
-git clone https://github.com/limbwizard/wizards-ink
+git clone https://github.com/wizards-ecosystem/wizards-ink
 cd wizards-ink
 cargo build
 cargo test

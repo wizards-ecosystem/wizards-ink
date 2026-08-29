@@ -16,3 +16,10 @@
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# Secrets. Never committed, and named broadly because the cost of missing one
+# is a live credential in a public history.
+.env
+.env.*
+*.pem
+*.key

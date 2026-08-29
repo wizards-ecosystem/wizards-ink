@@ -6,7 +6,7 @@ members = ["crates/wizc", "crates/wzi"]
 version = "0.0.1"
 edition = "2024"
 license = "MIT OR Apache-2.0"
-repository = "https://github.com/limbwizard/wizards-ink"
+repository = "https://github.com/wizards-ecosystem/wizards-ink"
 
 [workspace.dependencies]
 wizc = { path = "crates/wizc", version = "0.0.1" }

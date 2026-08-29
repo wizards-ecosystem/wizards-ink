@@ -1,6 +1,6 @@
 # wzi
 
-The command-line toolchain for [Wizzy](https://github.com/limbwizard/wizards-ink), a
+The command-line toolchain for [Wizzy](https://github.com/wizards-ecosystem/wizards-ink), a
 statically typed language whose compiler knows about effects, resources, authority, and
 concurrency.
 

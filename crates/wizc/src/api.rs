@@ -1819,7 +1819,7 @@ fn sarif_driver(rules: Vec<serde_json::Value>) -> serde_json::Value {
     serde_json::json!({
         "name": "wzi",
         "version": env!("CARGO_PKG_VERSION"),
-        "informationUri": "https://github.com/limbwizard/wizards-ink",
+        "informationUri": "https://github.com/wizards-ecosystem/wizards-ink",
         "rules": rules,
     })
 }
