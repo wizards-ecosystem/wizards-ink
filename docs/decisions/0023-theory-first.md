@@ -1,7 +1,9 @@
 # ADR-0023: Theory-First Stance and the Upgrades It Commits
 
 - Status: accepted (amends ADR-0008/0009's internal semantics; extends the roadmap);
-  decision 3's sequencing superseded by [ADR-0042](0042-theory-sequencing.md)
+  decision 2's direct `uses` rendering superseded by
+  [ADR-0080](0080-uses-projects-nominal-captures.md), and decision 3's sequencing
+  superseded by [ADR-0042](0042-theory-sequencing.md)
 - Date: 2026-08-23
 
 ## Problem
@@ -24,9 +26,10 @@ steering.
 **2. Effects get a capture-set core, now — not as a watch item.** The internal semantics
 of the effect system is committed to the direction the 2025-26 literature converged on
 (Scala Capless OOPSLA 2025; Rows-and-Capabilities-as-Modal-Effects 2025): **a function's
-effect is the set of capability values its body may use** (its capture set). The `uses`
-clause is the surface rendering of that set; the machine-maintained Dial-3 experience is
-unchanged. Consequences: effects and capabilities (ADR-0009) become one theory at the
+effect is the set of capability values its body may use** (its capture set). ADR-0080
+retains that core and supersedes the sentence that made `uses` its entire rendering:
+`uses` is the authority projection, while behavior facets and provenance remain derived
+facts. The machine-maintained Dial-3 experience is unchanged. Consequences: effects and capabilities (ADR-0009) become one theory at the
 core rather than two coordinated layers; derived manifests gain a path to
 *soundness-backed* scopes (capture tracking) instead of best-effort forever; and if
 modal effect types mature, retargeting is a core swap, not a redesign.

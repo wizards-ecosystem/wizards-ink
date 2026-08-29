@@ -2,7 +2,9 @@
 
 - Status: accepted; decision 2's overloading clause superseded by
   [ADR-0037](0037-surface-forks.md) §2, and decision 4's top-level naming
-  convention superseded by [ADR-0074](0074-top-level-let-uses-value-case.md)
+  convention superseded by [ADR-0074](0074-top-level-let-uses-value-case.md);
+  direct-call labels/defaults clarified by
+  [ADR-0079](0079-one-explicit-type-application.md)
 - Date: 2026-08-23
 
 ## Problem

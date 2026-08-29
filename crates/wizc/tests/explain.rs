@@ -50,8 +50,17 @@ fn the_codes_that_matter_most_are_explained() {
         "no-string-plus",
         "one-loop",
         "non-exhaustive",
+        "ambiguous-variant",
         "inout-needs-ref",
         "hole",
+        "nondeterministic-driver",
+        "nondeterministic-channel",
+        "deterministic-channel-unknown",
+        "deterministic-owner-unknown",
+        "deterministic-unknown",
+        "deterministic-termination",
+        "nondeterministic-scope",
+        "deterministic-effect",
     ] {
         assert!(
             wizc::explain::explain(code).is_some(),
@@ -74,15 +83,6 @@ fn bitwise_explanation_offers_the_named_api_as_the_replacement() {
 
 #[test]
 fn explanations_name_the_current_collection_and_reserved_surfaces() {
-    let constructors = wizc::explain::explain("collection-constructor-values")
-        .expect("collection constructors have an explanation");
-    for name in ["List<T>()", "Map<K, V>()", "Set<T>()", "Deque<T>()"] {
-        assert!(
-            constructors.contains(name),
-            "missing {name}: {constructors}"
-        );
-    }
-
     let iterable =
         wizc::explain::explain("not-iterable").expect("iteration failures have an explanation");
     for name in ["List", "Map", "Set", "Deque", "Range"] {

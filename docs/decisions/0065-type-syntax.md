@@ -3,6 +3,8 @@
 - Status: accepted
 - Date: 2026-08-25
 - Amends: [ADR-0012](0012-generics-in-v01.md)
+- Amended by: [ADR-0079](0079-one-explicit-type-application.md), which makes the
+  collection construction spelling an instance of general call-site type application
 
 ## Problem
 
@@ -49,6 +51,8 @@ rewrites *from*: the canonical written form is `T?`.
 `[K: V]`. Angle brackets stay.
 
 **3. An empty collection is built with a constructor, not a literal.** `[:]` is removed.
+The original collection-only exception is superseded by ADR-0079; these are ordinary
+explicitly applied generic calls.
 
 ```wzi
 var seen = Map<Int, Int>()

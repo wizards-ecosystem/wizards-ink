@@ -1,7 +1,8 @@
 # Wizzy Spec — 12. Resources (v0.2)
 
 Decision: [ADR-0015](../decisions/0015-object-model.md) §resources, refined by
-[ADR-0025](../decisions/0025-resource-cleanup.md). Design:
+[ADR-0025](../decisions/0025-resource-cleanup.md) and
+[ADR-0082](../decisions/0082-linearity-is-structural.md). Design:
 [design/resources.md](../design/resources.md).
 
 Some values *are* unique in the world: a file handle, a socket, a database transaction, a
@@ -31,23 +32,25 @@ close(l)            // error[use-after-move]: this resource was already moved
 Passing a resource to a function that takes it **by value** gives it away. So does
 binding it to another name, returning it, or matching on it. What does *not* move it:
 
-- reading a field — `l.name`
+- reading a `Copy` field — `l.name`; extracting a linear field is a partial move
 - passing it `inout` — `record(&l, 10)`, or the receiver of a dot-call whose first
   parameter is `inout`
 
-## Must be consumed
+## Every live leaf is consumed or cleaned up
 
-A scope may not end with a resource still live:
+A live resource may be moved to an explicit consuming operation or abandoned to the
+scope's deterministic cleanup. Normal scope end uses the same cleanup protocol as every
+other exit:
 
 ```wzi
 fn main() uses io {
     let l = Ledger(name: "audit", entries: [])
-}   // error[resource-not-consumed]: this resource is still live where its scope ends
+}   // implicitly calls close(l)
 ```
 
-Consuming it means giving it to something that takes it by value. Every resource type
-needs exactly one `fn close(r: T)` in the module that declares it, and taking the value
-apart is how the chain ends:
+Explicitly consuming it means giving it to something that takes it by value. Every
+resource type needs exactly one `fn close(r: T)` in the module that declares it; this is
+the leaf operation implicit cleanup calls. Taking the value apart is how that chain ends:
 
 ```wzi
 fn close(l: Ledger) uses io {
@@ -62,27 +65,27 @@ declare as many resources as it likes: `close` is resolved on its first paramete
 any other name ([chapter 5](05-functions.md)), so each resource has its own. A `pub`
 resource needs a `pub` close, or nobody outside could end it.
 
-Only these consume it. Everything else that could copy, drop or duplicate one is
-rejected:
+`let _ = expression` and a `_` pattern explicitly abandon the owned value at that point;
+they run its structural cleanup immediately rather than silently dropping it.
 
-- `let _ = open(path)` — a resource is the one value `let _` may not throw away.
-- A `_` covering a resource in a pattern, for the same reason.
+Using the value never silently copies it. The following are rejected:
+
 - Moving one inside a `match` guard: a guard runs on arms that are not taken.
 - Moving one from the right of `&&`, `||` or `??`, or from an `assert` message: those
   may never run, and a value moved on one path only is neither usable nor droppable.
-- Passing one to a **generic** parameter — `fn sink<T>(x: T)` accepts any type, and a
-  body that knows nothing about a resource could copy it, drop it, or store two of it.
-  `Some`, `Ok` and `Err` are the exceptions.
+- Passing one to generic code that requires `T: Copy`. An unbounded generic parameter may
+  consume or forward its value once; duplicating it states the `Copy` bound.
 - Moving out of an `inout` parameter: that value is the caller's.
 - A **module-level** `let`, which lives forever and can be read as often as anyone likes.
 
-Branches must agree. Consuming on one arm of an `if` and not the other is an error where
-the scope ends, and using a value that *may* have been moved is an error at the use.
+Branches must agree on which places remain live. Using a value that may have been moved is
+an error at the use; each branch's remaining leaves are cleaned up when that branch exits.
 
-## Non-local exits clean up
+## Every exit cleans up
 
-`return`, a failing `try`, `break` and `continue` close whatever they leave behind, in
-**reverse declaration order** — newest first ([ADR-0025](../decisions/0025-resource-cleanup.md)):
+Normal scope end, `return`, a failing `try`, `break`, `continue`, panic, cancellation, and
+process termination close whatever they leave behind, in **reverse declaration order** —
+newest first ([ADR-0082](../decisions/0082-linearity-is-structural.md)):
 
 ```wzi
 fn combine(first: String, second: String) -> Result<Int, String> uses io {
@@ -96,33 +99,36 @@ fn combine(first: String, second: String) -> Result<Int, String> uses io {
 }
 ```
 
-The implicit call is a call: its effects join the caller's, so `uses` still tells the
-whole truth. A `close` may not abandon its own argument to itself: returning without
-consuming it is `resource-close-escape`, and falling off the end without consuming it is
-`resource-not-consumed`, like any other scope. It has to consume it on every path.
+The implicit call is a call: its authority and behavior facts join the caller's full
+capture summary. A `close` may not abandon its own argument back to implicit cleanup and
+re-enter itself: returning without structurally consuming the argument is
+`resource-close-escape`. It has to consume it on every path.
 
-## Where a resource may live
+## Structural linearity
 
-A resource may be a binding, a parameter, a return, a field of another resource, or the
-payload of an `Option` or a `Result`. Nowhere else — a `List`, a `Map`, a tuple, an
-ordinary struct, a closure's captures, a `Task` or a `Channel` would all copy, drop or
-compare it as if it were data:
+A tuple, struct, enum, `List`, `Map`, or `Deque` is linear when any value it may contain is
+linear. `Option` and `Result` follow this ordinary enum rule; they are not checker
+exceptions. A linear aggregate moves on a by-value use and cannot satisfy `Copy` or any
+operation trait its resource leaves do not satisfy.
 
-```wzi
-let xs = [open_a(), open_b()]
-// error[resource-inside]: `List<Ledger>` puts a resource inside another type
-```
+Pattern binding and matching transfer ownership to the bound pieces. Extracting a linear
+field or element is a partial move tracked by its place; it cannot be read again until the
+whole value is reassembled. A `for` over a linear iterable consumes it and moves each
+element into the binder. Operations such as `pop` and `remove` transfer ownership rather
+than copying.
 
-`Option` and `Result` are how absence and failure are spelled, so they carry one. A value
-of such a type is linear too, and it has no `close` of its own — a path that abandons one
-is an error, because unwrapping it is the only way to know what to end.
+Abandoning an aggregate recursively closes its live resource leaves in deterministic
+reverse order: fields/payloads back to front, lists/deques back to front, and maps in
+reverse insertion order. Moved paths are skipped. Only a declared `resource` supplies a
+leaf `close`; an aggregate does not need a compiler-known close function.
 
-A resource also has **none of the five derived traits** ([chapter 10](10-traits.md)): it
-cannot be interpolated, compared, ordered, or used as a map key. Those are all questions
-about data, and a resource is not data.
+A closure still cannot capture a resource until the language has a linear callable type.
+`Task`, `Channel`, and future identity-owned stores require `Data`, so their payloads
+cannot contain a resource. Map keys and set elements require `Hash` and `Copy`, which
+likewise excludes resources.
 
-`Desc<T>` is an ordinary non-resource wrapper for this rule. `Desc<Ledger>` is
-`resource-inside`, not a way to give a resource an order.
+A resource has none of the six derived traits ([chapter 10](10-traits.md)): it cannot be
+copied, interpolated, compared, ordered, hashed, or installed behind an identity.
 
 ## Loops
 
@@ -131,12 +137,17 @@ would move it again. Creating and consuming one inside the body is fine, and `br
 `continue` closes it on the way out — and only it: a jump leaves the loop, not the
 function, so what was live above the loop is still live afterwards.
 
-## What is not here yet
+## Unwind implementation
 
-**A panic does not run cleanup.** The other four exits are program points the compiler
-can name; a panic is not, and running guest code while the machine unwinds needs the same
-re-entrant teardown the memory engine's drop machinery introduces. It lands with that
-milestone ([ROADMAP](../../ROADMAP.md)).
+Language law requires the same explicit unwind state machine for normal scope end,
+`return`, failing `try`, `break`, `continue`, panic, cancellation, and process termination
+([ADR-0082](../decisions/0082-linearity-is-structural.md)). Cleanup is shielded from
+cancellation, may suspend, and continues after attaching a cleanup failure as suppressed.
+
+The compiler emits structural cleanup plans and both runtime paths execute the shared
+re-entrant protocol. Normal end, named exits, panic, VM cancellation, and process
+termination preserve reverse cleanup order; a cleanup failure is suppressed under the
+primary signal and cannot skip later cleanup.
 
 The standard library has no resource types yet — `fs.read_text`/`fs.write_text` open and
 close in one call. `fs.open` returning a `FileHandle` arrives with the capability runtime

@@ -1,0 +1,19 @@
+resource Fragile {
+    name: String
+}
+
+fn close(value: Fragile) uses io {
+    match value {
+        Fragile(name: name) => {
+            print("closing {name}")
+            if name == "second" {
+                panic("close failed")
+            }
+        }
+    }
+}
+
+fn main() uses io {
+    let values = [Fragile(name: "first"), Fragile(name: "second")]
+    panic("boom")
+}

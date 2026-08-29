@@ -1,28 +1,11 @@
-//! Linearity: the `resource` contract.
+//! Structural linearity and the cleanup plans for every exit.
 //!
-//! A `resource` is a value the outside world holds exactly once — a file
-//! handle, a socket, a transaction. Declaring the type makes linearity part of
-//! its public API: it is non-copyable, using it by value **moves** it, and a
-//! scope may not end with one still live ([docs/design/resources.md]).
-//!
-//! The one place cleanup is implicit is a **non-local exit** — `return`, a
-//! failing `try`, `break` or `continue` — where the resource is being
-//! abandoned rather than used, and abandonment has one right answer. Falling
-//! off the end of a scope is not abandonment, it is forgetting, and the
-//! compiler cannot guess whether you meant `commit` or `rollback`
-//! ([ADR-0025](../../../../docs/decisions/0025-resource-cleanup.md)).
-//!
-//! A **panic** is not in that list. ADR-0025 defers panic-time cleanup past
-//! v0.2, so a panic today aborts without closing what was live. This paragraph
-//! said otherwise, which matters because it is the first thing a reader of this
-//! pass trusts.
-//!
-//! The analysis is an ordinary forward walk over the typed AST. Branches are
-//! walked from the same entry state and joined; a slot moved on one path and
-//! not the other becomes `Maybe`, which is an error to use and an error to
-//! leave behind.
+//! A type is linear when it may contain a declared `resource`. This pass tracks
+//! whole and partial moves, then records reverse-lexical structural cleanup for
+//! normal exits, jumps, and panic unwind ([ADR-0082]). Branches join ownership
+//! state; a value moved on only some paths becomes unavailable on every path.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use crate::ast::{self, ExprId, ExprKind, StmtKind};
 use crate::check::types::{FnId, ModuleId, StructId, Ty};
@@ -31,14 +14,28 @@ use crate::check::{CallTarget, ModuleTables, NameRes, PatRes};
 use crate::diagnostics::{Diagnostic, Label};
 use crate::span::Span;
 
-/// What every non-local exit closes on its way out, keyed by the span of the
-/// `return`, `break`, `continue`, or `try` that leaves.
-pub type Drops = HashMap<Span, Vec<(u32, FnId)>>;
+/// One live binding a scope exit cleans structurally.
+#[derive(Clone, Debug)]
+pub struct Drop {
+    pub slot: u32,
+    pub moved: Vec<Vec<u32>>,
+    pub ty: Ty,
+}
 
-#[derive(Clone, Copy, Debug)]
-enum Status {
+/// What every scope exit cleans, keyed by the expression that leaves it.
+pub type Drops = HashMap<Span, Vec<Drop>>;
+
+#[derive(Clone, Debug)]
+struct Status {
+    name: Span,
+    ty: Ty,
+    ownership: Ownership,
+}
+
+#[derive(Clone, Debug)]
+enum Ownership {
     Live {
-        name: Span,
+        moved: BTreeMap<Vec<u32>, Span>,
     },
     Moved {
         at: Span,
@@ -60,6 +57,16 @@ enum Flow {
     Diverged,
 }
 
+#[derive(Clone, Copy)]
+enum PlaceRoot {
+    Local(u32),
+    Capture,
+}
+
+fn overlaps(left: &[u32], right: &[u32]) -> bool {
+    left.starts_with(right) || right.starts_with(left)
+}
+
 /// Checks every function and test body in the program.
 pub fn check(world: &World, modules: &[(String, &ast::Module)], tables: &mut [ModuleTables]) {
     for index in 0..world.fns.len() {
@@ -68,22 +75,24 @@ pub fn check(world: &World, modules: &[(String, &ast::Module)], tables: &mut [Mo
         let mut walk = Walk::new(world, ast, tables_of(tables, info.module));
         walk.enter_fn(FnId(index as u32));
         let flow = walk.expr(info.body);
-        walk.leave_block(flow);
+        walk.leave_block(flow, ast.expr(info.body).span);
         let (found, drops) = walk.finish();
         let table = tables_mut(tables, info.module);
         table.diagnostics.extend(found);
-        table.drops.extend(drops);
+        table.drops.extend(drops.0);
+        table.unwind_drops.extend(drops.1);
     }
     for info in &world.tests {
         let ast = module_ast(modules, info.module);
         let mut walk = Walk::new(world, ast, tables_of(tables, info.module));
         walk.open_block();
         let flow = walk.expr(info.body);
-        walk.leave_block(flow);
+        walk.leave_block(flow, ast.expr(info.body).span);
         let (found, drops) = walk.finish();
         let table = tables_mut(tables, info.module);
         table.diagnostics.extend(found);
-        table.drops.extend(drops);
+        table.drops.extend(drops.0);
+        table.unwind_drops.extend(drops.1);
     }
 }
 
@@ -107,15 +116,13 @@ struct Walk<'a> {
     state: HashMap<u32, Status>,
     /// Slots whose scope is each open block, innermost last.
     blocks: Vec<Vec<u32>>,
-    /// How each live slot is closed if a path abandons it.
-    closes: HashMap<u32, FnId>,
     drops: Drops,
+    unwind_drops: Drops,
     /// The resource this body is the `close` of, so it cannot abandon its own
     /// argument to itself.
     closing: Option<StructId>,
-    /// Block depth at each enclosing loop, so `break` and `continue` close
-    /// what the loop holds and nothing above it.
-    loop_floors: Vec<usize>,
+    /// Cleanup floors for `break` and `continue` in each enclosing loop.
+    loop_floors: Vec<(usize, usize)>,
     /// Whether the walk is inside a `match` guard, where a move would happen
     /// on an arm that is not taken.
     in_guard: bool,
@@ -133,8 +140,8 @@ impl<'a> Walk<'a> {
             diagnostics: Vec::new(),
             state: HashMap::new(),
             blocks: Vec::new(),
-            closes: HashMap::new(),
             drops: HashMap::new(),
+            unwind_drops: HashMap::new(),
             closing: None,
             loop_floors: Vec::new(),
             in_guard: false,
@@ -142,8 +149,8 @@ impl<'a> Walk<'a> {
         }
     }
 
-    fn finish(self) -> (Vec<Diagnostic>, Drops) {
-        (self.diagnostics, self.drops)
+    fn finish(self) -> (Vec<Diagnostic>, (Drops, Drops)) {
+        (self.diagnostics, (self.drops, self.unwind_drops))
     }
 
     /// A function's parameters live in the body's own scope: taking a resource
@@ -167,8 +174,15 @@ impl<'a> Walk<'a> {
             self.closing = Some(*owner);
         }
         for (slot, param) in info.params.iter().enumerate() {
-            if param.inout && self.world.holds_resource(&param.ty) {
-                self.state.insert(slot as u32, Status::Borrowed);
+            if param.inout && self.world.is_linear(info.module, &param.ty, &info.bounds) {
+                self.state.insert(
+                    slot as u32,
+                    Status {
+                        name: param.span,
+                        ty: param.ty.clone(),
+                        ownership: Ownership::Borrowed,
+                    },
+                );
             } else {
                 self.bind_pattern(param.pattern);
             }
@@ -179,66 +193,57 @@ impl<'a> Walk<'a> {
         self.blocks.push(Vec::new());
     }
 
-    /// `bare` is the resource itself; `None` means an `Option` or `Result`
-    /// carrying one, which has no close of its own.
-    fn declare(&mut self, slot: u32, name: Span, bare: Option<StructId>) {
-        self.state.insert(slot, Status::Live { name });
-        self.blocks.last_mut().expect("a block").push(slot);
-        if let Some(close) = bare.and_then(|id| self.world.struct_info(id).close) {
-            self.closes.insert(slot, close);
+    fn declare(&mut self, slot: u32, name: Span, ty: Ty) {
+        if self.state.contains_key(&slot) {
+            return;
         }
+        self.state.insert(
+            slot,
+            Status {
+                name,
+                ty,
+                ownership: Ownership::Live {
+                    moved: BTreeMap::new(),
+                },
+            },
+        );
+        self.blocks.last_mut().expect("a block").push(slot);
     }
 
     /// What a path leaving here abandons: every live resource in scope, in
     /// reverse declaration order, so the newest goes first.
     fn record_drops(&mut self, at: Span, floor: usize) {
         let mut live = Vec::new();
-        let mut wrapped = false;
         let mut own_argument = false;
         for block in &self.blocks[floor..] {
             for slot in block {
-                match self.state.get(slot) {
-                    Some(Status::Live { .. }) => {
+                match self.state.get(slot).map(|status| &status.ownership) {
+                    Some(Ownership::Live { moved }) => {
                         own_argument |= *slot == 0 && self.closing.is_some();
-                        match self.closes.get(slot) {
-                            Some(close) => live.push((*slot, *close)),
-                            None => wrapped = true,
-                        }
+                        live.push(Drop {
+                            slot: *slot,
+                            moved: moved.keys().cloned().collect(),
+                            ty: self.state[slot].ty.clone(),
+                        });
                     }
-                    Some(Status::Maybe { .. }) => live.push((*slot, FnId(u32::MAX))),
+                    Some(Ownership::Maybe { at }) => {
+                        self.diagnostics.push(
+                            Diagnostic::error(
+                                "resource-not-consumed",
+                                *at,
+                                "a linear value is moved on some paths and not others",
+                            )
+                            .with_fixit(
+                                "move it on every path, or move the consuming operation outside the branch",
+                                Vec::new(),
+                                crate::diagnostics::Applicability::MaybeIncorrect,
+                            ),
+                        );
+                        return;
+                    }
                     _ => {}
                 }
             }
-        }
-        if live.iter().any(|(_, close)| close.0 == u32::MAX) {
-            self.diagnostics.push(
-                Diagnostic::error(
-                    "resource-not-consumed",
-                    at,
-                    "a resource is consumed on some paths and not others, so leaving here cannot know what to do with it",
-                )
-                .with_fixit(
-                    "consume it on every path, or move the consuming call before the branch",
-                    Vec::new(),
-                    crate::diagnostics::Applicability::MaybeIncorrect,
-                ),
-            );
-            return;
-        }
-        if wrapped {
-            self.diagnostics.push(
-                Diagnostic::error(
-                    "resource-not-consumed",
-                    at,
-                    "a value holding a resource is still live where this path leaves",
-                )
-                .with_fixit(
-                    "unwrap it with `try` or `match` and consume the resource before leaving",
-                    Vec::new(),
-                    crate::diagnostics::Applicability::MaybeIncorrect,
-                ),
-            );
-            return;
         }
         // Only the close's *own* argument would recurse; another resource it
         // happens to hold is abandoned like any other.
@@ -259,63 +264,74 @@ impl<'a> Walk<'a> {
         }
         live.reverse();
         if !live.is_empty() {
-            self.drops.insert(at, live);
+            self.drops.entry(at).or_default().extend(live);
         }
     }
 
-    /// Closes the innermost scope. On a normal exit every resource it declared
-    /// must be gone; a non-local exit hands them to the runtime instead.
-    fn leave_block(&mut self, flow: Flow) {
-        let slots = self.blocks.pop().expect("a block");
-        for slot in slots {
-            let status = self.state.remove(&slot);
-            if flow == Flow::Diverged {
-                continue;
-            }
-            let at = match status {
-                Some(Status::Live { name }) => name,
-                Some(Status::Maybe { at }) => {
-                    self.diagnostics.push(
-                        Diagnostic::error(
-                            "resource-not-consumed",
-                            at,
-                            "this resource is consumed on some paths and not others",
-                        )
-                        .with_fixit(
-                            "consume it on every path, or move the consuming call after the branch",
-                            Vec::new(),
-                            crate::diagnostics::Applicability::MaybeIncorrect,
-                        ),
-                    );
+    fn record_unwind(&mut self, at: Span) {
+        let mut live = Vec::new();
+        for block in &self.blocks {
+            for slot in block {
+                if *slot == 0 && self.closing.is_some() {
                     continue;
                 }
-                _ => continue,
-            };
-            self.diagnostics.push(
-                Diagnostic::error(
-                    "resource-not-consumed",
-                    at,
-                    "this resource is still live where its scope ends",
-                )
-                .with_fixit(
-                    "pass it to a function that takes it by value — `close(it)` is the usual one",
-                    Vec::new(),
-                    crate::diagnostics::Applicability::MaybeIncorrect,
-                ),
-            );
+                let Some(status) = self.state.get(slot) else {
+                    continue;
+                };
+                if let Ownership::Live { moved } = &status.ownership {
+                    live.push(Drop {
+                        slot: *slot,
+                        moved: moved.keys().cloned().collect(),
+                        ty: status.ty.clone(),
+                    });
+                }
+            }
+        }
+        live.reverse();
+        if !live.is_empty() {
+            self.unwind_drops.insert(at, live);
+        }
+    }
+
+    /// A non-local exit has already recorded every scope it crosses; a normal
+    /// exit records this scope here.
+    fn leave_block(&mut self, flow: Flow, at: Span) {
+        if flow == Flow::Normal {
+            self.record_drops(at, self.blocks.len() - 1);
+        }
+        let slots = self.blocks.pop().expect("a block");
+        for slot in slots {
+            self.state.remove(&slot);
         }
     }
 
     // ---- uses ----
 
-    /// A slot read by value: the resource moves out of it.
-    fn take(&mut self, slot: u32, span: Span) {
-        if matches!(self.state.get(&slot), Some(Status::Borrowed)) {
+    fn take_path(&mut self, slot: u32, path: Vec<u32>, span: Span) {
+        let Some(status) = self.state.get(&slot) else {
+            return;
+        };
+        if !path.is_empty() && self.world.is_resource(&status.ty) {
+            self.diagnostics.push(
+                Diagnostic::error(
+                    "resource-field",
+                    span,
+                    "a declared resource is one linear leaf; its fields cannot be moved out separately",
+                )
+                .with_fixit(
+                    "consume the whole resource, usually by pattern matching inside its `close`",
+                    Vec::new(),
+                    crate::diagnostics::Applicability::MaybeIncorrect,
+                ),
+            );
+            return;
+        }
+        if matches!(status.ownership, Ownership::Borrowed) {
             self.diagnostics.push(
                 Diagnostic::error(
                     "resource-moved-out-of-borrow",
                     span,
-                    "an `inout` resource belongs to the caller and cannot be given away",
+                    "an `inout` linear value belongs to the caller and cannot be given away",
                 )
                 .with_fixit(
                     "take it by value if this function is meant to consume it",
@@ -325,12 +341,12 @@ impl<'a> Walk<'a> {
             );
             return;
         }
-        if self.in_guard && self.state.contains_key(&slot) {
+        if self.in_guard {
             self.diagnostics.push(
                 Diagnostic::error(
                     "resource-moved-in-guard",
                     span,
-                    "a `match` guard cannot move a resource: it runs on arms that are not taken",
+                    "a `match` guard cannot move a linear value: it runs on arms that are not taken",
                 )
                 .with_fixit(
                     "test something that does not consume it, and move it inside the arm",
@@ -338,66 +354,97 @@ impl<'a> Walk<'a> {
                     crate::diagnostics::Applicability::MaybeIncorrect,
                 ),
             );
-            self.state.insert(slot, Status::Moved { at: span });
             return;
         }
-        if !self.check_use(slot, span) {
-            // Reporting it once is enough: from here on treat it as gone, so
-            // one mistake is one error.
-            if self.state.contains_key(&slot) {
-                self.state.insert(slot, Status::Moved { at: span });
-            }
-            return;
-        }
-        if self.state.contains_key(&slot) {
-            self.state.insert(slot, Status::Moved { at: span });
-        }
-    }
-
-    /// A slot read without giving it up: a field, an index, an `inout`.
-    fn read(&mut self, slot: u32, span: Span) {
-        self.check_use(slot, span);
-    }
-
-    fn check_use(&mut self, slot: u32, span: Span) -> bool {
-        let (message, at) = match self.state.get(&slot) {
-            Some(Status::Moved { at }) => ("this resource was already moved", *at),
-            Some(Status::Maybe { at }) => ("this resource may already have been moved", *at),
-            _ => return true,
+        let conflict = match &status.ownership {
+            Ownership::Moved { at } => Some(("this linear value was already moved", *at)),
+            Ownership::Maybe { at } => Some(("this linear value may already have been moved", *at)),
+            Ownership::Live { moved } => moved
+                .iter()
+                .find(|(other, _)| overlaps(&path, other))
+                .map(|(_, at)| ("this part of the value was already moved", *at)),
+            Ownership::Borrowed => unreachable!(),
         };
+        if let Some((message, at)) = conflict {
+            self.move_error(span, at, message);
+            self.state.get_mut(&slot).expect("known slot").ownership =
+                Ownership::Moved { at: span };
+            return;
+        }
+        let status = self.state.get_mut(&slot).expect("live slot");
+        if path.is_empty() {
+            status.ownership = Ownership::Moved { at: span };
+        } else if let Ownership::Live { moved } = &mut status.ownership {
+            moved.insert(path, span);
+        }
+    }
+
+    fn read_path(&mut self, slot: u32, path: &[u32], span: Span) {
+        let conflict = match self.state.get(&slot).map(|status| &status.ownership) {
+            Some(Ownership::Moved { at }) => Some(("this linear value was already moved", *at)),
+            Some(Ownership::Maybe { at }) => {
+                Some(("this linear value may already have been moved", *at))
+            }
+            Some(Ownership::Live { moved }) => moved
+                .iter()
+                .find(|(other, _)| overlaps(path, other))
+                .map(|(_, at)| ("this part of the value was already moved", *at)),
+            _ => None,
+        };
+        if let Some((message, at)) = conflict {
+            self.move_error(span, at, message);
+        }
+    }
+
+    fn move_error(&mut self, span: Span, at: Span, message: &str) {
         let mut diagnostic = Diagnostic::error("use-after-move", span, message);
         diagnostic.labels.push(Label {
             span: at,
             message: "moved here".to_string(),
         });
         diagnostic.fixits.push(crate::diagnostics::FixIt {
-            message: "a resource is not copyable — use it before the move, or have the callee give it back".to_string(),
+            message: "a linear value is not copyable — use it before the move, or have the callee give it back".to_string(),
             edits: Vec::new(),
             applicability: crate::diagnostics::Applicability::MaybeIncorrect,
         });
         self.diagnostics.push(diagnostic);
-        false
     }
 
-    /// The slot a name expression reads, when it reads a resource at all.
-    fn resource_slot(&mut self, expr: ExprId) -> Option<u32> {
-        if !self.tables.resource_exprs.contains_key(&expr) {
+    fn place(&self, expr: ExprId) -> Option<(PlaceRoot, Vec<u32>)> {
+        match self.ast.expr(expr).kind {
+            ExprKind::Name(_) => match self.tables.name_res.get(&expr) {
+                Some(NameRes::Local(slot)) => Some((PlaceRoot::Local(*slot), Vec::new())),
+                Some(NameRes::Capture(_)) => Some((PlaceRoot::Capture, Vec::new())),
+                _ => None,
+            },
+            ExprKind::Field {
+                base,
+                optional: false,
+                ..
+            } => {
+                let (root, mut path) = self.place(base)?;
+                path.push(*self.tables.field_res.get(&expr)?);
+                Some((root, path))
+            }
+            _ => None,
+        }
+    }
+
+    fn linear_place(&mut self, expr: ExprId) -> Option<(u32, Vec<u32>)> {
+        if !self.tables.linear_exprs.contains_key(&expr) {
             return None;
         }
-        match self.tables.name_res.get(&expr) {
-            Some(NameRes::Local(slot)) => Some(*slot),
-            Some(NameRes::Capture(_)) => {
-                // A closure runs somewhere else and captures data; a resource
-                // is the one thing there is only one of. `spawn e` is a closure
-                // too, but nobody wrote one, so it gets its own words.
+        match self.place(expr) {
+            Some((PlaceRoot::Local(slot), path)) => Some((slot, path)),
+            Some((PlaceRoot::Capture, _)) => {
                 let (message, help) = if self.in_spawn {
                     (
-                        "a spawned task cannot take a resource with it",
-                        "a task's captures are copies — end the resource before spawning, or send what it holds over a channel",
+                        "a spawned task cannot take a linear value with it",
+                        "a task's captures are copies — consume the value before spawning, or send data over a channel",
                     )
                 } else {
                     (
-                        "a closure cannot capture a resource",
+                        "a closure cannot capture a linear value",
                         "pass it in as an argument instead, so the move is written down",
                     )
                 };
@@ -418,23 +465,11 @@ impl<'a> Walk<'a> {
     /// Declares whatever a pattern binds that carries a resource. Taking a
     /// resource apart is how it ends, so the pieces are linear too.
     fn bind_pattern(&mut self, pat: ast::PatId) {
-        if let Some(bare) = self.tables.resource_pats.get(&pat).copied() {
-            match self.tables.pat_res.get(&pat) {
-                Some(PatRes::Binding(slot)) => {
-                    let slot = *slot;
-                    self.declare(slot, self.ast.pat(pat).span, bare);
-                }
-                // A `_` here matches a resource and lets it go: unwrapping is
-                // the only way to know what to end.
-                _ if matches!(
-                    self.ast.pat(pat).kind,
-                    ast::PatKind::Wildcard(_) | ast::PatKind::Missing
-                ) =>
-                {
-                    self.discarded(self.ast.pat(pat).span)
-                }
-                _ => {}
-            }
+        if let Some(ty) = self.tables.linear_pats.get(&pat).cloned()
+            && let Some(PatRes::Binding(slot)) = self.tables.pat_res.get(&pat)
+        {
+            let slot = *slot;
+            self.declare(slot, self.ast.pat(pat).span, ty);
         }
         match self.ast.pat(pat).kind.clone() {
             ast::PatKind::Tuple(elems) | ast::PatKind::Or(elems) => {
@@ -453,17 +488,6 @@ impl<'a> Walk<'a> {
         }
     }
 
-    fn discarded(&mut self, at: Span) {
-        self.diagnostics.push(
-            Diagnostic::error("resource-discarded", at, "a resource cannot be thrown away")
-                .with_fixit(
-                    "bind it and consume it — `close(it)` is the usual ending",
-                    Vec::new(),
-                    crate::diagnostics::Applicability::MaybeIncorrect,
-                ),
-        );
-    }
-
     /// Walks something that may not run at all: whatever it moves is moved on
     /// one path only, which is neither usable nor droppable afterwards.
     fn maybe(&mut self, expr: ExprId) {
@@ -477,75 +501,14 @@ impl<'a> Walk<'a> {
         self.state = merge(entry, taken);
     }
 
-    /// A resource handed to a parameter that accepts *any* type would be
-    /// copied, dropped or duplicated by a body that knows nothing about it.
-    /// `Some`, `Ok` and `Err` are the sanctioned exceptions — they are how
-    /// absence and failure are spelled ([crate::check::world::World::holds_resource]).
-    fn generic_positions(&mut self, call: ExprId, receiver: Option<ExprId>, args: &[ast::Arg]) {
-        let Some(res) = self.tables.call_res.get(&call).cloned() else {
-            return;
-        };
-        let declared: Vec<Ty> = match res.target {
-            CallTarget::Fn(id) => self
-                .world
-                .fn_info(id)
-                .params
-                .iter()
-                .map(|p| p.ty.clone())
-                .collect(),
-            CallTarget::Builtin(id) => self.world.builtin(id).params.clone(),
-            CallTarget::StructCtor(id) => self
-                .world
-                .struct_info(id)
-                .fields
-                .iter()
-                .map(|(_, ty)| ty.clone())
-                .collect(),
-            CallTarget::Variant(id, index) => {
-                if id == self.world.option || id == self.world.result {
-                    return;
-                }
-                self.world.enum_info(id).variants[index as usize].1.clone()
-            }
-            CallTarget::Value => return,
-        };
-        for (param, ty) in declared.iter().enumerate() {
-            if !mentions_param(ty) {
-                continue;
-            }
-            let source = match res.args.get(param) {
-                Some(crate::check::ArgSource::Receiver) => receiver,
-                Some(crate::check::ArgSource::Given(index)) => {
-                    args.get(*index as usize).map(|arg| arg.value)
-                }
-                _ => None,
-            };
-            let Some(source) = source else { continue };
-            if !self.tables.resource_exprs.contains_key(&source) {
-                continue;
-            }
-            self.diagnostics.push(
-                Diagnostic::error(
-                    "resource-as-any",
-                    self.ast.expr(source).span,
-                    "a resource cannot be passed where any type is accepted",
-                )
-                .with_fixit(
-                    "a generic body could copy or drop it — take the resource by its own type, or hand over what it holds instead",
-                    Vec::new(),
-                    crate::diagnostics::Applicability::MaybeIncorrect,
-                ),
-            );
-        }
-    }
-
     // ---- expressions ----
 
-    /// Walks an expression in value position: a resource name here moves.
+    /// Walks an expression in value position: a linear place here moves.
     fn expr(&mut self, expr: ExprId) -> Flow {
-        if let Some(slot) = self.resource_slot(expr) {
+        if let Some((slot, path)) = self.linear_place(expr) {
             let span = self.ast.expr(expr).span;
-            self.take(slot, span);
+            self.take_path(slot, path, span);
+            self.record_unwind(span);
             return Flow::Normal;
         }
         self.walk(expr)
@@ -553,9 +516,10 @@ impl<'a> Walk<'a> {
 
     /// Walks an expression that only looks at what it names.
     fn borrow(&mut self, expr: ExprId) -> Flow {
-        if let Some(slot) = self.resource_slot(expr) {
+        if let Some((slot, path)) = self.linear_place(expr) {
             let span = self.ast.expr(expr).span;
-            self.read(slot, span);
+            self.read_path(slot, &path, span);
+            self.record_unwind(span);
             return Flow::Normal;
         }
         self.walk(expr)
@@ -563,9 +527,8 @@ impl<'a> Walk<'a> {
 
     fn walk(&mut self, expr: ExprId) -> Flow {
         let span = self.ast.expr(expr).span;
-        match self.ast.expr(expr).kind.clone() {
+        let flow = match self.ast.expr(expr).kind.clone() {
             ExprKind::Missing
-            | ExprKind::EmptyCollection { .. }
             | ExprKind::Hole
             | ExprKind::Int(_)
             | ExprKind::Float(_)
@@ -580,21 +543,27 @@ impl<'a> Walk<'a> {
                 Flow::Normal
             }
             ExprKind::Field { base, .. } => {
-                if self.tables.resource_exprs.contains_key(&expr) {
+                let place = self.place(expr);
+                if self.tables.linear_exprs.contains_key(&expr) && place.is_none() {
                     self.diagnostics.push(
                         Diagnostic::error(
-                            "resource-field",
+                            "linear-element-copy",
                             span,
-                            "a resource field cannot be taken out on its own",
+                            "this field access cannot transfer its linear result out of the containing value",
                         )
                         .with_fixit(
-                            "move the whole value instead — a resource is unique, and so is every resource inside it",
+                            "bind the containing value, then move a direct field, or decompose it with a pattern",
                             Vec::new(),
                             crate::diagnostics::Applicability::MaybeIncorrect,
                         ),
                     );
+                    self.borrow(base);
+                } else if let Some((PlaceRoot::Local(slot), path)) = place {
+                    self.read_path(slot, &path, span);
+                } else {
+                    self.borrow(base);
                 }
-                self.borrow(base)
+                Flow::Normal
             }
             ExprKind::MethodCall {
                 base,
@@ -615,17 +584,39 @@ impl<'a> Walk<'a> {
                 } else {
                     self.args(&args);
                 }
-                self.generic_positions(expr, Some(base), &args);
                 Flow::Normal
             }
-            ExprKind::Call { callee, args } => {
+            ExprKind::Call { callee, args, .. } => {
                 self.borrow(callee);
                 self.args(&args);
-                self.generic_positions(expr, None, &args);
                 Flow::Normal
             }
             ExprKind::Index { base, index } => {
-                self.borrow(base);
+                let linear = self.tables.linear_exprs.contains_key(&expr);
+                let consuming_slice = linear
+                    && matches!(
+                        self.tables.index_kind.get(&expr),
+                        Some(crate::check::IndexKind::ListSlice)
+                    );
+                if linear && !consuming_slice {
+                    self.diagnostics.push(
+                        Diagnostic::error(
+                            "linear-element-copy",
+                            span,
+                            "indexing would copy a linear element",
+                        )
+                        .with_fixit(
+                            "consume it with `pop`, `remove`, or linear iteration",
+                            Vec::new(),
+                            crate::diagnostics::Applicability::MaybeIncorrect,
+                        ),
+                    );
+                }
+                if consuming_slice {
+                    self.expr(base);
+                } else {
+                    self.borrow(base);
+                }
                 self.expr(index);
                 Flow::Normal
             }
@@ -636,13 +627,26 @@ impl<'a> Walk<'a> {
             }
             ExprKind::Unary { operand, .. } => self.expr(operand),
             ExprKind::Binary { op, lhs, rhs } => {
-                self.expr(lhs);
-                // `&&`, `||` and `??` may never reach their right side, so a
-                // move there is a move on one path only.
-                match op {
-                    ast::BinOp::And | ast::BinOp::Or | ast::BinOp::OrElse => self.maybe(rhs),
-                    _ => {
-                        self.expr(rhs);
+                if matches!(
+                    op,
+                    ast::BinOp::Eq
+                        | ast::BinOp::Ne
+                        | ast::BinOp::Lt
+                        | ast::BinOp::Le
+                        | ast::BinOp::Gt
+                        | ast::BinOp::Ge
+                ) {
+                    self.borrow(lhs);
+                    self.borrow(rhs);
+                } else {
+                    self.expr(lhs);
+                    // `&&`, `||` and `??` may never reach their right side, so
+                    // a move there is a move on one path only.
+                    match op {
+                        ast::BinOp::And | ast::BinOp::Or | ast::BinOp::OrElse => self.maybe(rhs),
+                        _ => {
+                            self.expr(rhs);
+                        }
                     }
                 }
                 Flow::Normal
@@ -677,7 +681,7 @@ impl<'a> Walk<'a> {
                         self.in_guard = outer;
                     }
                     let arm_flow = self.expr(arm.body);
-                    self.leave_block(arm_flow);
+                    self.leave_block(arm_flow, self.ast.expr(arm.body).span);
                     if arm_flow == Flow::Diverged {
                         continue;
                     }
@@ -705,7 +709,7 @@ impl<'a> Walk<'a> {
                 {
                     flow = self.expr(tail);
                 }
-                self.leave_block(flow);
+                self.leave_block(flow, span);
                 flow
             }
             ExprKind::Closure { params, body, .. } => {
@@ -715,7 +719,6 @@ impl<'a> Walk<'a> {
                 // would mean something else in here.
                 let outer = std::mem::take(&mut self.state);
                 let blocks = std::mem::take(&mut self.blocks);
-                let closes = std::mem::take(&mut self.closes);
                 let floors = std::mem::take(&mut self.loop_floors);
                 let closing = self.closing.take();
                 self.open_block();
@@ -723,18 +726,22 @@ impl<'a> Walk<'a> {
                     self.bind_pattern(param.pattern);
                 }
                 let flow = self.expr(body);
-                self.leave_block(flow);
+                self.leave_block(flow, self.ast.expr(body).span);
                 self.state = outer;
                 self.blocks = blocks;
-                self.closes = closes;
                 self.loop_floors = floors;
                 self.closing = closing;
                 Flow::Normal
             }
-            ExprKind::Break | ExprKind::Continue => {
+            kind @ (ExprKind::Break | ExprKind::Continue) => {
                 // A jump out of a loop leaves the loop, not the function: what
                 // is live above it is still live afterwards.
-                let floor = self.loop_floors.last().copied().unwrap_or(0);
+                let floors = self.loop_floors.last().copied().unwrap_or((0, 0));
+                let floor = if matches!(kind, ExprKind::Break) {
+                    floors.0
+                } else {
+                    floors.1
+                };
                 self.record_drops(span, floor);
                 Flow::Diverged
             }
@@ -758,7 +765,7 @@ impl<'a> Walk<'a> {
                 self.in_spawn = outer;
                 flow
             }
-            ExprKind::Scope(body) => self.expr(body),
+            ExprKind::Scope { body, .. } => self.expr(body),
             ExprKind::List(items) | ExprKind::Tuple(items) => {
                 for item in &items {
                     self.expr(*item);
@@ -772,7 +779,9 @@ impl<'a> Walk<'a> {
                 }
                 Flow::Normal
             }
-        }
+        };
+        self.record_unwind(span);
+        flow
     }
 
     /// Arguments in source order; `&x` looks without taking.
@@ -831,7 +840,7 @@ impl<'a> Walk<'a> {
             }
             StmtKind::Assign { target, value, .. } => {
                 self.expr(*value);
-                self.assign_target(*target, self.tables.resource_exprs.contains_key(value));
+                self.assign_target(*target, self.tables.linear_exprs.contains_key(value));
                 Flow::Normal
             }
             StmtKind::Expr(expr) => self.expr(*expr),
@@ -850,28 +859,13 @@ impl<'a> Walk<'a> {
         }
     }
 
-    fn assign_target(&mut self, target: ExprId, gives_resource: bool) {
+    fn assign_target(&mut self, target: ExprId, gives_linear: bool) {
         let span = self.ast.expr(target).span;
-        if let Some(NameRes::Local(slot)) = self.tables.name_res.get(&target).copied() {
-            match self.state.get(&slot) {
-                Some(Status::Live { .. }) | Some(Status::Maybe { .. }) => {
-                    self.diagnostics.push(
-                        Diagnostic::error(
-                            "resource-overwritten",
-                            span,
-                            "this would overwrite a resource that is still live",
-                        )
-                        .with_fixit(
-                            "consume the one it holds before giving it another",
-                            Vec::new(),
-                            crate::diagnostics::Applicability::MaybeIncorrect,
-                        ),
-                    );
-                }
-                Some(Status::Moved { .. }) if gives_resource => {
-                    self.state.insert(slot, Status::Live { name: span });
-                }
-                _ => {}
+        if let Some((PlaceRoot::Local(slot), path)) = self.place(target) {
+            if gives_linear {
+                self.restore_path(slot, &path, span);
+            } else {
+                self.read_path(slot, &path, span);
             }
             return;
         }
@@ -881,6 +875,20 @@ impl<'a> Walk<'a> {
                 self.borrow(base);
             }
             ExprKind::Index { base, index } => {
+                if gives_linear {
+                    self.diagnostics.push(
+                        Diagnostic::error(
+                            "linear-element-overwritten",
+                            span,
+                            "assigning here would overwrite a live linear element",
+                        )
+                        .with_fixit(
+                            "remove the old element with a consuming operation before inserting the new one",
+                            Vec::new(),
+                            crate::diagnostics::Applicability::MaybeIncorrect,
+                        ),
+                    );
+                }
                 self.borrow(base);
                 self.expr(index);
             }
@@ -893,39 +901,135 @@ impl<'a> Walk<'a> {
         }
     }
 
+    fn restore_path(&mut self, slot: u32, path: &[u32], span: Span) {
+        let Some(status) = self.state.get(&slot) else {
+            return;
+        };
+        let next = match &status.ownership {
+            Ownership::Moved { .. } if path.is_empty() => Some(BTreeMap::new()),
+            Ownership::Moved { at } | Ownership::Maybe { at } => {
+                self.move_error(
+                    span,
+                    *at,
+                    "the containing value is not available to assign through",
+                );
+                return;
+            }
+            Ownership::Borrowed => {
+                self.diagnostics.push(Diagnostic::error(
+                    "resource-overwritten",
+                    span,
+                    "this would overwrite a linear value owned by the caller",
+                ));
+                return;
+            }
+            Ownership::Live { moved } => {
+                let mut next = moved.clone();
+                let restored: Vec<Vec<u32>> = next
+                    .keys()
+                    .filter(|moved| moved.starts_with(path))
+                    .cloned()
+                    .collect();
+                if path.is_empty() || restored.is_empty() {
+                    self.diagnostics.push(
+                        Diagnostic::error(
+                            "resource-overwritten",
+                            span,
+                            "this would overwrite a linear value that is still live",
+                        )
+                        .with_fixit(
+                            "move that part out before assigning its replacement",
+                            Vec::new(),
+                            crate::diagnostics::Applicability::MaybeIncorrect,
+                        ),
+                    );
+                    return;
+                }
+                if let Some((_, at)) = next.iter().find(|(moved, _)| {
+                    path != moved.as_slice() && path.starts_with(moved.as_slice())
+                }) {
+                    self.move_error(span, *at, "the containing part was already moved");
+                    return;
+                }
+                for restored in restored {
+                    next.remove(&restored);
+                }
+                Some(next)
+            }
+        };
+        if let Some(moved) = next {
+            self.state.get_mut(&slot).expect("known slot").ownership = Ownership::Live { moved };
+        }
+    }
+
     fn for_loop(&mut self, loop_: &ast::ForLoop) {
-        let (body, before) = match loop_ {
-            ast::ForLoop::Iter { iterable, body, .. } => {
+        let (body, binder, iterator) = match loop_ {
+            ast::ForLoop::Iter {
+                pat,
+                iterable,
+                body,
+            } => {
                 self.expr(*iterable);
-                (*body, self.state.clone())
+                let iterator = self.tables.linear_exprs.get(iterable).cloned().map(|ty| {
+                    (
+                        self.tables.iter_slots[iterable],
+                        ty,
+                        self.ast.expr(*iterable).span,
+                    )
+                });
+                (*body, Some(*pat), iterator)
             }
             ast::ForLoop::While { cond, body } => {
                 self.expr(*cond);
-                (*body, self.state.clone())
+                (*body, None, None)
             }
-            ast::ForLoop::Infinite { body } => (*body, self.state.clone()),
+            ast::ForLoop::Infinite { body } => (*body, None, None),
         };
-        self.loop_floors.push(self.blocks.len());
-        self.expr(body);
+        let floor = self.blocks.len();
+        if let Some((slot, ty, at)) = &iterator {
+            self.open_block();
+            self.declare(*slot, *at, ty.clone());
+        }
+        let before = self.state.clone();
+        let continue_floor = self.blocks.len();
+        if let Some(pattern) = binder {
+            self.open_block();
+            self.bind_pattern(pattern);
+        }
+        self.loop_floors.push((floor, continue_floor));
+        let flow = self.expr(body);
         self.loop_floors.pop();
+        if binder.is_some() {
+            self.leave_block(flow, self.ast.expr(body).span);
+        }
         // A move inside a loop body would happen again on the next turn.
         let mut after = before.clone();
         for (slot, status) in &before {
-            if !matches!(status, Status::Live { .. }) {
+            let Ownership::Live {
+                moved: before_moved,
+            } = &status.ownership
+            else {
                 continue;
-            }
-            let moved = match self.state.get(slot) {
-                Some(Status::Moved { at }) | Some(Status::Maybe { at }) => *at,
+            };
+            let moved = match self.state.get(slot).map(|status| &status.ownership) {
+                Some(Ownership::Moved { at }) | Some(Ownership::Maybe { at }) => *at,
+                Some(Ownership::Live { moved }) if moved != before_moved => moved
+                    .values()
+                    .find(|at| !before_moved.values().any(|before| before == *at))
+                    .copied()
+                    .or_else(|| before_moved.values().next().copied())
+                    .unwrap_or(status.name),
                 _ => continue,
             };
             // Reporting it once is enough: leave it moved so the end of the
             // scope does not say the same thing a second way.
-            after.insert(*slot, Status::Moved { at: moved });
+            after.get_mut(slot).expect("loop entry slot").ownership =
+                Ownership::Moved { at: moved };
             self.diagnostics.push(
                 Diagnostic::error(
                     "resource-moved-in-loop",
                     moved,
-                    "this resource is moved inside a loop, so the next turn would move it again",
+                    "this linear value is moved inside a loop, so the next turn would move it again",
                 )
                 .with_fixit(
                     "move it after the loop, or create it inside the loop",
@@ -935,6 +1039,9 @@ impl<'a> Walk<'a> {
             );
         }
         self.state = after;
+        if iterator.is_some() {
+            self.leave_block(Flow::Normal, self.ast.expr(body).span);
+        }
     }
 }
 
@@ -943,34 +1050,37 @@ impl<'a> Walk<'a> {
 fn merge(a: HashMap<u32, Status>, b: HashMap<u32, Status>) -> HashMap<u32, Status> {
     let mut out = a;
     for (slot, right) in b {
-        let combined = match (out.get(&slot).copied(), right) {
-            (None, right) => right,
-            (Some(Status::Live { name }), Status::Live { .. }) => Status::Live { name },
-            (Some(Status::Moved { at }), Status::Moved { .. }) => Status::Moved { at },
-            (Some(Status::Moved { at }), _) | (Some(_), Status::Moved { at }) => {
-                Status::Maybe { at }
-            }
-            (Some(Status::Borrowed), _) | (_, Status::Borrowed) => Status::Borrowed,
-            (Some(Status::Maybe { at }), _) => Status::Maybe { at },
-            (Some(Status::Live { .. }), Status::Maybe { at }) => Status::Maybe { at },
+        let Some(mut left) = out.remove(&slot) else {
+            out.insert(slot, right);
+            continue;
         };
-        out.insert(slot, combined);
+        let name = left.name;
+        left.ownership = match (&left.ownership, &right.ownership) {
+            (Ownership::Live { moved: left }, Ownership::Live { moved: right })
+                if left == right =>
+            {
+                Ownership::Live {
+                    moved: left.clone(),
+                }
+            }
+            (Ownership::Live { moved: left }, Ownership::Live { moved: right }) => {
+                let at = left
+                    .iter()
+                    .find(|(path, _)| !right.contains_key(*path))
+                    .or_else(|| right.iter().find(|(path, _)| !left.contains_key(*path)))
+                    .map(|(_, at)| *at)
+                    .unwrap_or(name);
+                Ownership::Maybe { at }
+            }
+            (Ownership::Moved { at }, Ownership::Moved { .. }) => Ownership::Moved { at: *at },
+            (Ownership::Moved { at }, _) | (_, Ownership::Moved { at }) => {
+                Ownership::Maybe { at: *at }
+            }
+            (Ownership::Borrowed, _) | (_, Ownership::Borrowed) => Ownership::Borrowed,
+            (Ownership::Maybe { at }, _) => Ownership::Maybe { at: *at },
+            (Ownership::Live { .. }, Ownership::Maybe { at }) => Ownership::Maybe { at: *at },
+        };
+        out.insert(slot, left);
     }
     out
-}
-
-/// Whether a declared type mentions a type parameter anywhere: a position that
-/// accepts any type accepts one it cannot reason about.
-fn mentions_param(ty: &Ty) -> bool {
-    match ty {
-        Ty::Param(_) => true,
-        Ty::List(inner) | Ty::Set(inner) | Ty::Deque(inner) | Ty::Task(inner) | Ty::Chan(inner) => {
-            mentions_param(inner)
-        }
-        Ty::Map(key, value) => mentions_param(key) || mentions_param(value),
-        Ty::Tuple(elems) => elems.iter().any(mentions_param),
-        Ty::Fn(params, ret) => params.iter().any(mentions_param) || mentions_param(ret),
-        Ty::Struct(_, args) | Ty::Enum(_, args) => args.iter().any(mentions_param),
-        _ => false,
-    }
 }

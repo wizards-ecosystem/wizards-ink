@@ -1,0 +1,15 @@
+enum Color {
+    Red
+    Rgb(Int)
+}
+
+fn choose(red: Bool) -> Color {
+    if red { Red } else { Rgb(3) }
+}
+
+fn code(color: Color) -> Int {
+    match color {
+        Red => 0
+        Rgb(value) => value
+    }
+}

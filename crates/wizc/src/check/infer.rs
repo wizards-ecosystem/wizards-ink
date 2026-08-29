@@ -199,11 +199,19 @@ struct BoundCheck {
 
 enum Resolved {
     Value(NameRes, Ty),
+    BareVariants(Vec<(EnumId, u32)>),
+    StructVariants(StructId, Vec<(EnumId, u32)>),
     EnumType(EnumId),
     StructType(StructId),
     Module(ModuleId),
     AmbiguousBuiltin,
     Unknown,
+}
+
+#[derive(Clone, Copy)]
+enum OpaqueNominal {
+    Struct(StructId),
+    Enum(EnumId),
 }
 
 struct MethodSyntax {
@@ -240,7 +248,8 @@ struct Checkpoint {
     visible_from: Option<u32>,
     holes: usize,
     stmt_results: usize,
-    map_keys: usize,
+    hash_members: usize,
+    call_type_args: usize,
     const_mode: bool,
     allow_fn_param: bool,
     scope_depth: u32,
@@ -282,7 +291,7 @@ struct ProbeStart {
     holes_found: usize,
     holes: usize,
     stmt_results: usize,
-    map_keys: usize,
+    hash_members: usize,
     bound_checks: usize,
     expr_tys: usize,
 }
@@ -292,6 +301,12 @@ enum ProbeViability {
     Invalid,
     Viable,
     Potential,
+}
+
+#[derive(Clone, Copy)]
+enum HashMember {
+    MapKey,
+    SetElement,
 }
 
 struct ProbeOutcome {
@@ -424,9 +439,9 @@ struct Checker<'a> {
     bindings_start: usize,
     holes: Vec<HoleCheck>,
     stmt_results: Vec<(Span, Ty)>,
-    map_keys: Vec<(Span, Ty)>,
+    hash_members: Vec<(HashMember, Span, Ty)>,
+    call_type_args: Vec<(ExprId, Vec<Ty>)>,
     /// Resource-nesting shapes already reported in this body.
-    nested_resources: HashSet<String>,
     const_mode: bool,
     allow_fn_param: bool,
     /// How many `scope` blocks enclose what is being checked — a `spawn`
@@ -473,8 +488,8 @@ impl<'a> Checker<'a> {
             bindings_start,
             holes: Vec::new(),
             stmt_results: Vec::new(),
-            map_keys: Vec::new(),
-            nested_resources: HashSet::new(),
+            hash_members: Vec::new(),
+            call_type_args: Vec::new(),
             scope_depth: 0,
             const_mode: false,
             allow_fn_param: false,
@@ -701,9 +716,11 @@ impl<'a> Checker<'a> {
             // closed when the scope it was bound in ends, so a name that is
             // never mentioned again is doing its whole job — and `_` would say
             // something else entirely, namely discard it now.
-            if let Ty::Struct(id, _) = self.u.shallow(&local.ty)
-                && self.world.struct_info(id).is_resource
-            {
+            if self.world.is_linear(
+                self.module_id,
+                &self.u.resolve(&local.ty),
+                &self.param_bounds,
+            ) {
                 continue;
             }
             let Some(binding) = local.binding.map(|binding| &self.tables.bindings[binding]) else {
@@ -724,10 +741,16 @@ impl<'a> Checker<'a> {
         self.scope_spans.pop();
         let body = self.bodies.pop().expect("body");
         self.report_unused_bindings(&body);
+        let slot_tys = body
+            .locals
+            .iter()
+            .map(|local| self.u.resolve(&local.ty))
+            .collect();
         self.insert_body_info(
             body.key,
             BodyInfo {
                 slots: body.locals.len() as u32,
+                slot_tys,
                 cells: body.cells,
             },
         );
@@ -805,6 +828,18 @@ impl<'a> Checker<'a> {
         self.body().locals.push(LocalInfo {
             assignable: inout,
             is_param: true,
+            ty,
+            binding: None,
+            used: true,
+        });
+        slot
+    }
+
+    fn reserve_hidden(&mut self, ty: Ty) -> u32 {
+        let slot = self.body().locals.len() as u32;
+        self.body().locals.push(LocalInfo {
+            assignable: false,
+            is_param: false,
             ty,
             binding: None,
             used: true,
@@ -968,6 +1003,13 @@ impl<'a> Checker<'a> {
         if let Some(&id) = module.imports.get(name) {
             return Resolved::Module(id);
         }
+        let variants = self.world.bare_variants(self.module_id, name);
+        if !variants.is_empty() {
+            return match module.types.get(name).copied() {
+                Some(TypeDef::Struct(id)) => Resolved::StructVariants(id, variants),
+                _ => Resolved::BareVariants(variants),
+            };
+        }
         if let Some(def) = self.world.prelude_values.get(name) {
             // A name the prelude also defines as a function overloads on the
             // first argument, even when the builtin side of it does not.
@@ -991,9 +1033,17 @@ impl<'a> Checker<'a> {
             "Option" => return Resolved::EnumType(self.world.option),
             "Result" => return Resolved::EnumType(self.world.result),
             "ParseError" => return Resolved::EnumType(self.world.parse_error),
+            "Desc" => return Resolved::EnumType(self.world.desc),
             _ => {}
         }
         Resolved::Unknown
+    }
+
+    fn resolve_call_name(&mut self, name: &str) -> Resolved {
+        let bounds = self.bound_checks.len();
+        let resolved = self.resolve_name(name);
+        self.bound_checks.truncate(bounds);
+        resolved
     }
 
     fn value_def_to_resolved(&mut self, def: ValueDef) -> Resolved {
@@ -1135,6 +1185,7 @@ impl<'a> Checker<'a> {
                 .filter(|key| !crate::check::world::is_anonymous(key))
                 .cloned(),
         );
+        out.extend(self.world.module(self.module_id).variants.keys().cloned());
         out.extend(self.world.prelude_values.keys().cloned());
         out.extend(self.world.prelude_fns.keys().cloned());
         out.sort();
@@ -1278,7 +1329,7 @@ impl<'a> Checker<'a> {
                 }
                 Ty::Str
             }
-            ExprKind::Name(name) => self.infer_name(expr, &name, span),
+            ExprKind::Name(name) => self.infer_name(expr, &name, span, expected),
             ExprKind::Field {
                 base,
                 name,
@@ -1287,6 +1338,7 @@ impl<'a> Checker<'a> {
             ExprKind::MethodCall {
                 base,
                 name,
+                type_args: _,
                 args,
                 optional,
                 access_span,
@@ -1303,7 +1355,11 @@ impl<'a> Checker<'a> {
                 },
                 span,
             ),
-            ExprKind::Call { callee, args } => self.infer_call(expr, callee, &args, span),
+            ExprKind::Call {
+                callee,
+                type_args: _,
+                args,
+            } => self.infer_call(expr, callee, &args, span),
             ExprKind::Index { base, index } => self.infer_index(expr, base, index, false, span).0,
             ExprKind::Range { .. } => {
                 self.check_range_bounds(expr);
@@ -1385,7 +1441,7 @@ impl<'a> Checker<'a> {
                     _ => Ty::Error,
                 }
             }
-            ExprKind::Scope(body) => {
+            ExprKind::Scope { body, .. } => {
                 self.scope_depth += 1;
                 let ty = self.infer_expr(body, expected);
                 self.scope_depth -= 1;
@@ -1419,52 +1475,6 @@ impl<'a> Checker<'a> {
                 }
                 ok
             }
-            ExprKind::EmptyCollection { kind, types } => {
-                let expected_arity = match kind {
-                    ast::CollectionKind::List => 1,
-                    ast::CollectionKind::Map => 2,
-                    ast::CollectionKind::Set | ast::CollectionKind::Deque => 1,
-                };
-                let name = match kind {
-                    ast::CollectionKind::List => "List",
-                    ast::CollectionKind::Map => "Map",
-                    ast::CollectionKind::Set => "Set",
-                    ast::CollectionKind::Deque => "Deque",
-                };
-                let lowered: Vec<_> = types.into_iter().map(|ty| self.lower_type(ty)).collect();
-                if lowered.len() != expected_arity {
-                    self.error(
-                        "type-arity",
-                        span,
-                        format!(
-                            "`{name}` takes {expected_arity} type argument{}, found {}",
-                            if expected_arity == 1 { "" } else { "s" },
-                            lowered.len()
-                        ),
-                    );
-                    Ty::Error
-                } else {
-                    match kind {
-                        ast::CollectionKind::List => {
-                            Ty::List(Box::new(lowered.into_iter().next().unwrap()))
-                        }
-                        ast::CollectionKind::Map => {
-                            let mut lowered = lowered.into_iter();
-                            let key = lowered.next().unwrap();
-                            let value = lowered.next().unwrap();
-                            self.map_keys.push((span, key.clone()));
-                            Ty::Map(Box::new(key), Box::new(value))
-                        }
-                        ast::CollectionKind::Set => {
-                            let elem = lowered.into_iter().next().unwrap();
-                            Ty::Set(Box::new(elem))
-                        }
-                        ast::CollectionKind::Deque => {
-                            Ty::Deque(Box::new(lowered.into_iter().next().unwrap()))
-                        }
-                    }
-                }
-            }
             ExprKind::List(elems) => {
                 let elem = self.u.fresh();
                 let ty = Ty::List(Box::new(elem.clone()));
@@ -1492,7 +1502,7 @@ impl<'a> Checker<'a> {
                 // what was expected of it, and that was checked where it was
                 // written. One mistake, one error.
                 if written {
-                    self.map_keys.push((span, key));
+                    self.hash_members.push((HashMember::MapKey, span, key));
                 }
                 ty
             }
@@ -1514,7 +1524,7 @@ impl<'a> Checker<'a> {
         }
     }
 
-    fn infer_name(&mut self, expr: ExprId, name: &str, span: Span) -> Ty {
+    fn infer_name(&mut self, expr: ExprId, name: &str, span: Span, expected: Option<&Ty>) -> Ty {
         match self.resolve_name(name) {
             // A default is evaluated where the *caller* stands, before the
             // frame it would belong to exists, so no parameter or local is in
@@ -1564,19 +1574,18 @@ impl<'a> Checker<'a> {
                 self.insert_name_res(expr, res);
                 ty
             }
-            Resolved::StructType(id) => {
-                self.insert_name_res(expr, NameRes::StructCtor(id));
-                let info = self.world.struct_info(id);
-                let bounds = info.bounds.clone();
-                let what = info.name.clone();
-                let args = self.instantiate(&bounds, &what);
-                let fields: Vec<Ty> = info
-                    .fields
-                    .iter()
-                    .map(|(_, t)| t.instantiate(&args))
-                    .collect();
-                Ty::Fn(fields, Box::new(Ty::Struct(id, args)))
+            Resolved::BareVariants(candidates) => {
+                self.resolve_bare_variant_value(expr, name, &candidates, span)
             }
+            Resolved::StructVariants(structure, candidates) => self.resolve_struct_variant_value(
+                expr,
+                name,
+                structure,
+                &candidates,
+                expected,
+                span,
+            ),
+            Resolved::StructType(id) => self.struct_constructor_value(expr, id),
             Resolved::EnumType(id) => {
                 let enum_name = &self.world.enum_info(id).name;
                 self.error(
@@ -1682,6 +1691,9 @@ impl<'a> Checker<'a> {
 
         let field_ty = match self.u.shallow(&inner) {
             Ty::Struct(id, args) => {
+                if self.sealed_struct(id, name.span) {
+                    return Ty::Error;
+                }
                 let info = self.world.struct_info(id);
                 match info.fields.iter().position(|(n, _)| n == &name.text) {
                     Some(idx) => {
@@ -1791,6 +1803,68 @@ impl<'a> Checker<'a> {
         }
     }
 
+    fn sealed_struct(&mut self, id: StructId, span: Span) -> bool {
+        let info = self.world.struct_info(id);
+        if !info.is_pub || !info.is_opaque || info.module == self.module_id {
+            return false;
+        }
+        let module = info.module;
+        let name = info.name.clone();
+        self.report_sealed(module, &name, OpaqueNominal::Struct(id), span);
+        true
+    }
+
+    fn sealed_enum(&mut self, id: EnumId, span: Span) -> bool {
+        let info = self.world.enum_info(id);
+        if !info.is_pub || !info.is_opaque || info.module == self.module_id {
+            return false;
+        }
+        let module = info.module;
+        let name = info.name.clone();
+        self.report_sealed(module, &name, OpaqueNominal::Enum(id), span);
+        true
+    }
+
+    fn report_sealed(&mut self, module: ModuleId, name: &str, nominal: OpaqueNominal, span: Span) {
+        let module_name = self.world.module(module).name.clone();
+        let qualification = self
+            .world
+            .module(self.module_id)
+            .imports
+            .iter()
+            .filter_map(|(binding, target)| (*target == module).then_some(binding.as_str()))
+            .min()
+            .map_or_else(|| module_name.clone(), str::to_string);
+        let mut operations: Vec<String> = self
+            .world
+            .fns
+            .iter()
+            .filter(|function| {
+                function.module == module
+                    && function.is_pub
+                    && contains_nominal(&function.ret, nominal)
+            })
+            .map(|function| format!("`{qualification}.{}`", function.name))
+            .collect();
+        operations.sort();
+        operations.dedup();
+        let guidance = if operations.is_empty() {
+            "this module exposes no public operation that returns it yet".to_string()
+        } else {
+            format!(
+                "public operations that return it: {}",
+                operations.join(", ")
+            )
+        };
+        self.error(
+            "sealed-representation",
+            span,
+            format!(
+                "`{qualification}.{name}` has a sealed representation outside module `{module_name}` — use its public operations; {guidance}"
+            ),
+        );
+    }
+
     fn module_member(
         &mut self,
         expr: ExprId,
@@ -1802,6 +1876,9 @@ impl<'a> Checker<'a> {
         match self.world.module(module).types.get(&name.text).copied() {
             Some(TypeDef::Struct(id)) => {
                 self.check_type_visibility(TypeDef::Struct(id), &module_name, span);
+                if self.sealed_struct(id, span) {
+                    return Ty::Error;
+                }
                 self.insert_name_res(expr, NameRes::StructCtor(id));
                 let info = self.world.struct_info(id);
                 let bounds = info.bounds.clone();
@@ -1860,25 +1937,12 @@ impl<'a> Checker<'a> {
         }
     }
     fn variant_value(&mut self, expr: ExprId, id: EnumId, name: &ast::Name, span: Span) -> Ty {
+        if self.sealed_enum(id, span) {
+            return Ty::Error;
+        }
         let info = self.world.enum_info(id);
         match info.variant(&name.text) {
-            Some(idx) => {
-                self.insert_name_res(expr, NameRes::Variant(id, idx));
-                let bounds = info.bounds.clone();
-                let what = info.name.clone();
-                let args = self.instantiate(&bounds, &what);
-                let payload: Vec<Ty> = info.variants[idx as usize]
-                    .1
-                    .iter()
-                    .map(|t| t.instantiate(&args))
-                    .collect();
-                let enum_ty = Ty::Enum(id, args);
-                if payload.is_empty() {
-                    enum_ty
-                } else {
-                    Ty::Fn(payload, Box::new(enum_ty))
-                }
-            }
+            Some(idx) => self.resolved_variant_value(expr, id, idx),
             None => {
                 let enum_name = &info.name;
                 self.error(
@@ -1891,11 +1955,152 @@ impl<'a> Checker<'a> {
         }
     }
 
+    fn resolve_bare_variant_value(
+        &mut self,
+        expr: ExprId,
+        name: &str,
+        candidates: &[(EnumId, u32)],
+        span: Span,
+    ) -> Ty {
+        let [candidate] = candidates else {
+            return self.ambiguous_variant(name, candidates, span);
+        };
+        self.resolved_variant_value(expr, candidate.0, candidate.1)
+    }
+
+    fn resolve_struct_variant_value(
+        &mut self,
+        expr: ExprId,
+        name: &str,
+        structure: StructId,
+        candidates: &[(EnumId, u32)],
+        expected: Option<&Ty>,
+        span: Span,
+    ) -> Ty {
+        let [variant] = candidates else {
+            return self.ambiguous_variant(name, candidates, span);
+        };
+        let Some(expected) = expected.filter(|expected| self.u.is_resolved(expected)) else {
+            return self.ambiguous_struct_variant(name, structure, *variant, span);
+        };
+        let structure_fits = self.struct_constructor_fits(structure, expected);
+        let variant_fits = self.variant_value_fits(*variant, expected);
+        match (structure_fits, variant_fits) {
+            (true, false) => self.struct_constructor_value(expr, structure),
+            (false, true) => self.resolved_variant_value(expr, variant.0, variant.1),
+            _ => self.ambiguous_struct_variant(name, structure, *variant, span),
+        }
+    }
+
+    fn struct_constructor_value(&mut self, expr: ExprId, id: StructId) -> Ty {
+        if self.sealed_struct(id, self.ast.expr(expr).span) {
+            return Ty::Error;
+        }
+        self.insert_name_res(expr, NameRes::StructCtor(id));
+        let info = self.world.struct_info(id);
+        let bounds = info.bounds.clone();
+        let what = info.name.clone();
+        let args = self.instantiate(&bounds, &what);
+        let fields: Vec<Ty> = info
+            .fields
+            .iter()
+            .map(|(_, ty)| ty.instantiate(&args))
+            .collect();
+        Ty::Fn(fields, Box::new(Ty::Struct(id, args)))
+    }
+
+    fn resolved_variant_value(&mut self, expr: ExprId, enm: EnumId, variant: u32) -> Ty {
+        if self.sealed_enum(enm, self.ast.expr(expr).span) {
+            return Ty::Error;
+        }
+        self.insert_name_res(expr, NameRes::Variant(enm, variant));
+        let info = self.world.enum_info(enm);
+        let bounds = info.bounds.clone();
+        let what = info.name.clone();
+        let args = self.instantiate(&bounds, &what);
+        let payload: Vec<Ty> = info.variants[variant as usize]
+            .1
+            .iter()
+            .map(|ty| ty.instantiate(&args))
+            .collect();
+        let enum_ty = Ty::Enum(enm, args);
+        if payload.is_empty() {
+            enum_ty
+        } else {
+            Ty::Fn(payload, Box::new(enum_ty))
+        }
+    }
+
+    fn struct_constructor_fits(&self, id: StructId, expected: &Ty) -> bool {
+        let info = self.world.struct_info(id);
+        let mut probe = Unifier::default();
+        let args = probe.fresh_many(info.generics as usize);
+        let fields = info
+            .fields
+            .iter()
+            .map(|(_, ty)| ty.instantiate(&args))
+            .collect();
+        let candidate = Ty::Fn(fields, Box::new(Ty::Struct(id, args)));
+        probe.unify(&candidate, &self.u.resolve(expected)).is_ok()
+    }
+
+    fn variant_value_fits(&self, candidate: (EnumId, u32), expected: &Ty) -> bool {
+        let (enm, variant) = candidate;
+        let info = self.world.enum_info(enm);
+        let mut probe = Unifier::default();
+        let args = probe.fresh_many(info.generics as usize);
+        let payload: Vec<Ty> = info.variants[variant as usize]
+            .1
+            .iter()
+            .map(|ty| ty.instantiate(&args))
+            .collect();
+        let enum_ty = Ty::Enum(enm, args);
+        let candidate = if payload.is_empty() {
+            enum_ty
+        } else {
+            Ty::Fn(payload, Box::new(enum_ty))
+        };
+        probe.unify(&candidate, &self.u.resolve(expected)).is_ok()
+    }
+
+    fn ambiguous_variant(&mut self, name: &str, candidates: &[(EnumId, u32)], span: Span) -> Ty {
+        let choices = candidates
+            .iter()
+            .map(|(enm, _)| format!("{}.{name}", self.world.enum_info(*enm).name))
+            .collect::<Vec<_>>()
+            .join(" or ");
+        self.error(
+            "ambiguous-variant",
+            span,
+            format!("`{name}` is declared by more than one enum; write {choices}"),
+        );
+        Ty::Error
+    }
+
+    fn ambiguous_struct_variant(
+        &mut self,
+        name: &str,
+        structure: StructId,
+        variant: (EnumId, u32),
+        span: Span,
+    ) -> Ty {
+        let structure = &self.world.struct_info(structure).name;
+        let enm = &self.world.enum_info(variant.0).name;
+        self.error(
+            "ambiguous-variant",
+            span,
+            format!(
+                "`{name}` could mean the struct constructor `{structure}` or `{enm}.{name}`; qualify the variant or add a constraining type"
+            ),
+        );
+        Ty::Error
+    }
+
     // ---- calls ----
 
     fn infer_call(&mut self, expr: ExprId, callee: ExprId, args: &[ast::Arg], span: Span) -> Ty {
         if let ExprKind::Name(name) = self.ast.expr(callee).kind.clone() {
-            match self.resolve_name(&name) {
+            match self.resolve_call_name(&name) {
                 Resolved::Value(NameRes::Fn(id), _) => {
                     if self.const_mode {
                         return self.const_call_error(span);
@@ -1918,6 +2123,26 @@ impl<'a> Checker<'a> {
                 }
                 Resolved::Value(NameRes::Variant(enm, idx), _) => {
                     return self.check_variant_call(expr, enm, idx, args, span);
+                }
+                Resolved::BareVariants(candidates) => {
+                    let [candidate] = candidates.as_slice() else {
+                        let ty = self.ambiguous_variant(&name, &candidates, span);
+                        for arg in args {
+                            self.infer_arg(arg.value, None, false);
+                        }
+                        return ty;
+                    };
+                    return self.check_variant_call(expr, candidate.0, candidate.1, args, span);
+                }
+                Resolved::StructVariants(structure, candidates) => {
+                    return self.check_struct_variant_call(
+                        expr,
+                        &name,
+                        structure,
+                        &candidates,
+                        args,
+                        span,
+                    );
                 }
                 Resolved::Value(NameRes::Builtin(id), _) => {
                     if self.const_mode {
@@ -1970,6 +2195,13 @@ impl<'a> Checker<'a> {
         args: &[ast::Arg],
         span: Span,
     ) -> Ty {
+        if !self.call_type_args(expr).is_empty() {
+            self.error(
+                "type-application-value",
+                span,
+                "explicit type arguments apply to a directly resolved generic callable, not a stored function value",
+            );
+        }
         match self.u.shallow(&callee_ty) {
             Ty::Fn(params, ret) => {
                 let sources = self.check_value_args(&params, args, span);
@@ -2055,15 +2287,34 @@ impl<'a> Checker<'a> {
         args: &[ast::Arg],
         span: Span,
     ) -> Ty {
+        if self.sealed_enum(enm, span) {
+            for arg in args {
+                self.infer_arg(arg.value, None, false);
+            }
+            return Ty::Error;
+        }
         let info = self.world.enum_info(enm);
         let variant_name = info.variants[idx as usize].0.clone();
         let bounds = info.bounds.clone();
-        let generic_args = self.instantiate(&bounds, &variant_name);
+        let generic_args = self.instantiate_for_call(expr, &bounds, &variant_name, span);
         let payload: Vec<Ty> = info.variants[idx as usize]
             .1
             .iter()
             .map(|t| t.instantiate(&generic_args))
             .collect();
+        if payload.is_empty() {
+            self.error(
+                "variant-arity",
+                span,
+                format!(
+                    "`{variant_name}` carries no values and is already a value; write `{variant_name}` without `()`"
+                ),
+            );
+            for arg in args {
+                self.infer_arg(arg.value, None, false);
+            }
+            return Ty::Enum(enm, generic_args);
+        }
         if args.len() != payload.len() {
             self.error(
                 "arity",
@@ -2097,6 +2348,39 @@ impl<'a> Checker<'a> {
         );
         Ty::Enum(enm, generic_args)
     }
+
+    fn check_struct_variant_call(
+        &mut self,
+        expr: ExprId,
+        name: &str,
+        structure: StructId,
+        candidates: &[(EnumId, u32)],
+        args: &[ast::Arg],
+        span: Span,
+    ) -> Ty {
+        let [variant] = candidates else {
+            let ty = self.ambiguous_variant(name, candidates, span);
+            for arg in args {
+                self.infer_arg(arg.value, None, false);
+            }
+            return ty;
+        };
+        let info = self.world.struct_info(structure);
+        let fields: Vec<String> = info.fields.iter().map(|(name, _)| name.clone()).collect();
+        let struct_shape = args.is_empty() && fields.is_empty()
+            || args.iter().any(|arg| {
+                arg.label.is_some()
+                    || matches!(
+                        &self.ast.expr(arg.value).kind,
+                        ExprKind::Name(argument) if fields.contains(argument)
+                    )
+            });
+        if struct_shape {
+            self.check_struct_call(expr, structure, args, span)
+        } else {
+            self.check_variant_call(expr, variant.0, variant.1, args, span)
+        }
+    }
     fn check_struct_call(
         &mut self,
         expr: ExprId,
@@ -2104,10 +2388,16 @@ impl<'a> Checker<'a> {
         args: &[ast::Arg],
         span: Span,
     ) -> Ty {
+        if self.sealed_struct(id, span) {
+            for arg in args {
+                self.infer_arg(arg.value, None, false);
+            }
+            return Ty::Error;
+        }
         let info = self.world.struct_info(id);
         let struct_name = info.name.clone();
         let bounds = info.bounds.clone();
-        let generic_args = self.instantiate(&bounds, &struct_name);
+        let generic_args = self.instantiate_for_call(expr, &bounds, &struct_name, span);
         let fields: Vec<(String, Ty)> = info
             .fields
             .iter()
@@ -2117,7 +2407,20 @@ impl<'a> Checker<'a> {
         let mut sources: Vec<Option<ArgSource>> = vec![None; fields.len()];
         for (i, arg) in args.iter().enumerate() {
             let arg_span = self.ast.expr(arg.value).span;
-            let Some(label) = &arg.label else {
+            let label = arg
+                .label
+                .as_ref()
+                .map(|label| (label.text.as_str(), label.span))
+                .or_else(|| {
+                    let ExprKind::Name(name) = &self.ast.expr(arg.value).kind else {
+                        return None;
+                    };
+                    fields
+                        .iter()
+                        .any(|(field, _)| field == name)
+                        .then_some((name.as_str(), arg_span))
+                });
+            let Some((label, label_span)) = label else {
                 self.error(
                     "labels-required",
                     arg_span,
@@ -2126,13 +2429,13 @@ impl<'a> Checker<'a> {
                 self.infer_arg(arg.value, None, false);
                 continue;
             };
-            match fields.iter().position(|(n, _)| n == &label.text) {
+            match fields.iter().position(|(n, _)| n == label) {
                 Some(idx) => {
                     if sources[idx].is_some() {
                         self.error(
                             "duplicate-arg",
-                            label.span,
-                            format!("field `{}` is given twice", label.text),
+                            label_span,
+                            format!("field `{label}` is given twice"),
                         );
                     }
                     self.infer_arg(arg.value, Some(&fields[idx].1.clone()), false);
@@ -2141,8 +2444,8 @@ impl<'a> Checker<'a> {
                 None => {
                     self.error(
                         "unknown-field",
-                        label.span,
-                        format!("`{struct_name}` has no field `{}`", label.text),
+                        label_span,
+                        format!("`{struct_name}` has no field `{label}`"),
                     );
                     self.infer_arg(arg.value, None, false);
                 }
@@ -2200,6 +2503,7 @@ impl<'a> Checker<'a> {
         }
         let params: Vec<ParamView>;
         let ret: Ty;
+        let generic_args: Vec<Ty>;
         match target {
             CallTarget::Fn(id) => {
                 let info = self.world.fn_info(id);
@@ -2212,7 +2516,7 @@ impl<'a> Checker<'a> {
                 }
                 let bounds = info.bounds.clone();
                 let what = info.name.clone();
-                let generic_args = self.instantiate(&bounds, &what);
+                generic_args = self.instantiate_for_call(expr, &bounds, &what, span);
                 params = info
                     .params
                     .iter()
@@ -2230,7 +2534,19 @@ impl<'a> Checker<'a> {
                 self.check_builtin_migration(id, span);
                 let sig = self.world.builtin(id);
                 let bounds = self.builtin_bounds(id);
-                let generic_args = self.instantiate(&bounds, sig.name);
+                generic_args = self.instantiate_for_call(expr, &bounds, sig.name, span);
+                match sig.kind {
+                    Builtin::MapNew => {
+                        self.hash_members
+                            .push((HashMember::MapKey, span, generic_args[0].clone()))
+                    }
+                    Builtin::SetNew => self.hash_members.push((
+                        HashMember::SetElement,
+                        span,
+                        generic_args[0].clone(),
+                    )),
+                    _ => {}
+                }
                 params = sig
                     .params
                     .iter()
@@ -2401,6 +2717,7 @@ impl<'a> Checker<'a> {
                 args: sources,
             },
         );
+        self.call_type_args.push((expr, generic_args));
         ret
     }
 
@@ -2640,7 +2957,8 @@ impl<'a> Checker<'a> {
             visible_from: self.visible_from,
             holes: self.holes.len(),
             stmt_results: self.stmt_results.len(),
-            map_keys: self.map_keys.len(),
+            hash_members: self.hash_members.len(),
+            call_type_args: self.call_type_args.len(),
             const_mode: self.const_mode,
             allow_fn_param: self.allow_fn_param,
             scope_depth: self.scope_depth,
@@ -2720,7 +3038,8 @@ impl<'a> Checker<'a> {
         self.visible_from = checkpoint.visible_from;
         self.holes.truncate(checkpoint.holes);
         self.stmt_results.truncate(checkpoint.stmt_results);
-        self.map_keys.truncate(checkpoint.map_keys);
+        self.hash_members.truncate(checkpoint.hash_members);
+        self.call_type_args.truncate(checkpoint.call_type_args);
         self.const_mode = checkpoint.const_mode;
         self.allow_fn_param = checkpoint.allow_fn_param;
         self.scope_depth = checkpoint.scope_depth;
@@ -2757,7 +3076,7 @@ impl<'a> Checker<'a> {
             holes_found: self.holes_found.len(),
             holes: self.holes.len(),
             stmt_results: self.stmt_results.len(),
-            map_keys: self.map_keys.len(),
+            hash_members: self.hash_members.len(),
             bound_checks: self.bound_checks.len(),
             expr_tys: self.expr_tys.len(),
         }
@@ -2879,8 +3198,16 @@ impl<'a> Checker<'a> {
                 false
             }
             ExprKind::Field { base, .. } => self.recover_input_expr(base, bindings, uses),
-            ExprKind::MethodCall { base, args, .. } => {
+            ExprKind::MethodCall {
+                base,
+                type_args,
+                args,
+                ..
+            } => {
                 let mut missing = self.recover_input_expr(base, bindings, uses);
+                for ty in type_args {
+                    missing |= self.recovery_type_missing(ty);
+                }
                 let mut args_missing = false;
                 for arg in &args {
                     args_missing |= self.recover_input_expr(arg.value, bindings, uses);
@@ -2889,8 +3216,15 @@ impl<'a> Checker<'a> {
                 missing |= args_missing;
                 missing
             }
-            ExprKind::Call { callee, args } => {
+            ExprKind::Call {
+                callee,
+                type_args,
+                args,
+            } => {
                 let mut missing = self.recover_input_expr(callee, bindings, uses);
+                for ty in type_args {
+                    missing |= self.recovery_type_missing(ty);
+                }
                 for arg in &args {
                     missing |= self.recover_input_expr(arg.value, bindings, uses);
                 }
@@ -2965,7 +3299,7 @@ impl<'a> Checker<'a> {
                 bindings.pop_scope();
                 missing
             }
-            ExprKind::Spawn(body) | ExprKind::Scope(body) => {
+            ExprKind::Spawn(body) | ExprKind::Scope { body, .. } => {
                 self.recover_input_expr(body, bindings, uses)
             }
             ExprKind::Str(parts) => {
@@ -2993,13 +3327,6 @@ impl<'a> Checker<'a> {
                 missing
             }
             ExprKind::Return(Some(value)) => self.recover_input_expr(value, bindings, uses),
-            ExprKind::EmptyCollection { types, .. } => {
-                let mut missing = false;
-                for ty in types {
-                    missing |= self.recovery_type_missing(ty);
-                }
-                missing
-            }
             ExprKind::Hole
             | ExprKind::Break
             | ExprKind::Continue
@@ -3147,11 +3474,7 @@ impl<'a> Checker<'a> {
                 None if segments.len() == 1 => {
                     let name = segments[0].text.clone();
                     let mut declarations = vec![self.ast.pat(pat).span];
-                    if self
-                        .world
-                        .enums
-                        .iter()
-                        .any(|info| info.variant(&name).is_some())
+                    if !self.world.bare_variants(self.module_id, &name).is_empty()
                         && let Some(outer) = bindings.resolve(&name)
                     {
                         declarations.extend_from_slice(outer);
@@ -3253,7 +3576,13 @@ impl<'a> Checker<'a> {
             .collect();
         for (hole_ty, format, span) in display_holes {
             let ty = self.u.resolve(&hole_ty);
-            if !traits::holds(self.world, &ty, Trait::Show, &self.param_bounds) {
+            if !traits::holds_from(
+                self.world,
+                self.module_id,
+                &ty,
+                Trait::Show,
+                &self.param_bounds,
+            ) {
                 return false;
             }
             if let Some(spec) = format {
@@ -3288,15 +3617,27 @@ impl<'a> Checker<'a> {
         {
             return false;
         }
-        for (span, key) in &self.map_keys[start.map_keys..] {
+        for (kind, span, ty) in &self.hash_members[start.hash_members..] {
             let mut diagnostics = Vec::new();
-            self.world.require_hashable_key(
-                &self.u.resolve(key),
-                &self.param_bounds,
-                &self.generic_names,
-                *span,
-                &mut diagnostics,
-            );
+            let ty = self.u.resolve(ty);
+            match kind {
+                HashMember::MapKey => self.world.require_hashable_key(
+                    self.module_id,
+                    &ty,
+                    &self.param_bounds,
+                    &self.generic_names,
+                    *span,
+                    &mut diagnostics,
+                ),
+                HashMember::SetElement => self.world.require_hashable_set_element(
+                    self.module_id,
+                    &ty,
+                    &self.param_bounds,
+                    &self.generic_names,
+                    *span,
+                    &mut diagnostics,
+                ),
+            }
             if diagnostics
                 .iter()
                 .any(|diagnostic| diagnostic.severity == Severity::Error)
@@ -3306,13 +3647,17 @@ impl<'a> Checker<'a> {
         }
         if self.bound_checks[start.bound_checks..].iter().any(|check| {
             let ty = self.u.resolve(&check.ty);
-            !traits::holds(self.world, &ty, check.wanted, &self.param_bounds)
+            !traits::holds_from(
+                self.world,
+                self.module_id,
+                &ty,
+                check.wanted,
+                &self.param_bounds,
+            )
         }) {
             return false;
         }
-        !self.expr_tys[start.expr_tys..]
-            .iter()
-            .any(|(_, ty)| self.world.illegal_resource(&self.u.resolve(ty)))
+        true
     }
 
     fn record_ambiguous_holes(&mut self, args: &[ast::Arg]) {
@@ -3538,7 +3883,7 @@ impl<'a> Checker<'a> {
                         // First argument is already inferred; re-run mapping with the rest.
                         let sig = self.world.builtin(id);
                         let bounds = self.builtin_bounds(id);
-                        let generic_args = self.instantiate(&bounds, sig.name);
+                        let generic_args = self.instantiate_for_call(expr, &bounds, sig.name, span);
                         let params: Vec<Ty> = sig
                             .params
                             .iter()
@@ -4422,11 +4767,14 @@ impl<'a> Checker<'a> {
         if !matches!(scrut_resolved, Ty::Error) {
             exhaust::check_match(
                 self.world,
+                self.module_id,
                 self.ast,
                 &self.tables.pat_res,
-                &scrut_resolved,
-                arms,
-                span,
+                exhaust::MatchInput {
+                    scrutinee: &scrut_resolved,
+                    arms,
+                    span,
+                },
                 &mut self.tables.diagnostics,
             );
         }
@@ -4445,6 +4793,8 @@ impl<'a> Checker<'a> {
             // refused. Their names are still in scope as far as the author is
             // concerned, and nothing is known about them.
             ast::PatKind::Wildcard(refused) => {
+                let slot = self.reserve_hidden(expected.clone());
+                self.insert_pat_res(pat, PatRes::Binding(slot));
                 for arg in refused {
                     self.mark_pattern(arg, shared);
                 }
@@ -4593,7 +4943,13 @@ impl<'a> Checker<'a> {
                     }
                     // A bare lowercase path is a binding; a qualified one names
                     // a variant, and binds nothing.
-                    None if segments.len() == 1 => {
+                    None if segments.len() == 1
+                        && !segments[0]
+                            .text
+                            .chars()
+                            .next()
+                            .is_some_and(|c| c.is_ascii_uppercase()) =>
+                    {
                         let name = segments[0].text.clone();
                         self.bind_name(pat, &name, &Ty::Error, shared, span);
                     }
@@ -4668,83 +5024,184 @@ impl<'a> Checker<'a> {
         }
         let scrut = self.u.shallow(expected);
 
-        // Qualified variant: `Shape.Circle(...)`.
+        // Qualified local variant: `Shape.Circle(...)`.
         if segments.len() == 2 {
-            let (enm, enum_args) = match &scrut {
-                Ty::Enum(id, targs) => (*id, targs.clone()),
-                Ty::Error | Ty::Never => return,
-                other => {
-                    let shown = display(&self.u.resolve(other), self.world);
+            let candidate = self
+                .world
+                .module(self.module_id)
+                .types
+                .get(&segments[0].text)
+                .copied();
+            if let Some(TypeDef::Enum(enm)) = candidate {
+                self.bind_selected_variant_pattern(pat, enm, &segments[1], args, expected, shared);
+                return;
+            }
+            let imported = self
+                .world
+                .module(self.module_id)
+                .imports
+                .get(&segments[0].text)
+                .and_then(|module| {
+                    self.world
+                        .module(*module)
+                        .types
+                        .get(&segments[1].text)
+                        .copied()
+                });
+            if let Some(TypeDef::Struct(structure)) = imported {
+                self.check_type_visibility(
+                    TypeDef::Struct(structure),
+                    &segments[0].text,
+                    segments[1].span,
+                );
+                if self.sealed_struct(structure, span) {
+                    self.mark_pattern(pat, shared);
+                } else if let Some(args) = args {
+                    self.bind_selected_struct_pattern(pat, structure, args, expected, shared, span);
+                } else {
                     self.error(
                         "pattern-type",
                         span,
-                        format!("this pattern names an enum variant, but the value is {shown}"),
+                        format!(
+                            "`{}.{}` is a struct pattern and needs `(...)`",
+                            segments[0].text, segments[1].text
+                        ),
                     );
-                    return;
                 }
-            };
-            let info = self.world.enum_info(enm);
-            if info.name != segments[0].text {
-                self.error(
-                    "pattern-type",
-                    segments[0].span,
-                    format!(
-                        "the value here is `{}`, not `{}`",
-                        info.name, segments[0].text
-                    ),
-                );
                 return;
             }
-            self.bind_variant_pattern(pat, enm, &enum_args, &segments[1], args, shared);
+            self.error(
+                "pattern-type",
+                segments[0].span,
+                format!(
+                    "`{}` is neither a local enum nor an imported module with struct `{}`",
+                    segments[0].text, segments[1].text
+                ),
+            );
+            self.mark_pattern(pat, shared);
             return;
         }
-        if segments.len() > 2 {
+
+        // Imported variant: `binding.Enum.Variant(...)`.
+        if segments.len() == 3 {
+            let binding = &segments[0];
+            let enum_name = &segments[1];
+            let variant = &segments[2];
+            let module = self
+                .world
+                .module(self.module_id)
+                .imports
+                .get(&binding.text)
+                .copied();
+            let candidate = module.and_then(|module| {
+                self.world
+                    .module(module)
+                    .types
+                    .get(&enum_name.text)
+                    .copied()
+            });
+            let Some(TypeDef::Enum(enm)) = candidate else {
+                self.error(
+                    "pattern-type",
+                    enum_name.span,
+                    format!(
+                        "`{}.{}` is not an imported enum",
+                        binding.text, enum_name.text
+                    ),
+                );
+                self.mark_pattern(pat, shared);
+                return;
+            };
+            self.check_type_visibility(TypeDef::Enum(enm), &binding.text, enum_name.span);
+            self.bind_selected_variant_pattern(pat, enm, variant, args, expected, shared);
+            return;
+        }
+        if segments.len() > 3 {
             self.error(
                 "pattern-type",
                 span,
-                "patterns are `Name` or `Enum.Variant`",
+                "variant patterns are `Name`, `Enum.Variant`, or `binding.Enum.Variant`",
             );
+            self.mark_pattern(pat, shared);
             return;
         }
 
         let name = &segments[0];
-        match (&scrut, args) {
+        let uppercase = name
+            .text
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_uppercase());
+        let variants = if uppercase {
+            self.world.bare_variants(self.module_id, &name.text)
+        } else {
+            Vec::new()
+        };
+        let structure = self
+            .world
+            .module(self.module_id)
+            .types
+            .get(&name.text)
+            .and_then(|definition| match definition {
+                TypeDef::Struct(id) => Some(*id),
+                TypeDef::Enum(_) => None,
+            });
+        if variants.len() > 1 {
+            self.ambiguous_variant(&name.text, &variants, name.span);
+            self.mark_pattern(pat, shared);
+            return;
+        }
+        if uppercase {
+            if let Some(pat_args) = args
+                && let Some(structure) = structure
+                && (variants.is_empty() || self.struct_pattern_shape(structure, pat_args))
+            {
+                self.bind_selected_struct_pattern(pat, structure, pat_args, expected, shared, span);
+                return;
+            }
+            if let [variant] = variants.as_slice() {
+                self.bind_selected_variant_pattern(pat, variant.0, name, args, expected, shared);
+                return;
+            }
+        }
+        match (&scrut, args, uppercase) {
             // Bare name, no args: a variant of the scrutinee's enum, else a binding.
-            (Ty::Enum(id, _), None) if self.binder.is_none() => {
+            (Ty::Enum(id, _), None, false) if self.binder.is_none() => {
                 let info = self.world.enum_info(*id);
-                match info.variant(&name.text) {
-                    Some(idx) => {
-                        if !info.variants[idx as usize].1.is_empty() {
-                            let n = info.variants[idx as usize].1.len();
-                            self.error(
-                                "variant-arity",
-                                span,
-                                format!(
-                                    "`{}` carries {n} value{} — match `{}(...)`",
-                                    name.text,
-                                    if n == 1 { "" } else { "s" },
-                                    name.text
-                                ),
-                            );
-                        }
-                        self.insert_pat_res(
-                            pat,
-                            PatRes::Variant {
-                                enm: *id,
-                                variant: idx,
-                            },
-                        );
-                    }
-                    None => self.bind_name(pat, &name.text, expected, shared, span),
+                if let Some((variant, _)) = info
+                    .variants
+                    .iter()
+                    .find(|(variant, _)| variant.eq_ignore_ascii_case(&name.text))
+                {
+                    let qualified = self.variant_qualification(*id, variant);
+                    self.error(
+                        "variant-case",
+                        name.span,
+                        format!(
+                            "`{}` is lowercase, so it binds a new name; match `{qualified}` to name the variant",
+                            name.text
+                        ),
+                    );
                 }
+                self.bind_name(pat, &name.text, expected, shared, span);
             }
-            (_, None) => self.bind_name(pat, &name.text, expected, shared, span),
-            // With args: a variant, or the scrutinee struct destructured.
-            (Ty::Enum(id, targs), Some(_)) => {
-                let (id, targs) = (*id, targs.clone());
-                self.bind_variant_pattern(pat, id, &targs, name, args, shared);
+            (Ty::Error | Ty::Never, _, _) | (Ty::Var(_), _, true) => {
+                self.mark_pattern(pat, shared);
             }
-            (Ty::Struct(id, targs), Some(pat_args)) => {
+            (_, None, false) => self.bind_name(pat, &name.text, expected, shared, span),
+            (_, None, true) => {
+                let shown = self.show(&scrut);
+                self.error(
+                    "pattern-type",
+                    span,
+                    format!(
+                        "`{}` is a variant pattern, but the value is {shown}",
+                        name.text
+                    ),
+                );
+            }
+            // With args: the scrutinee struct destructured.
+            (Ty::Struct(id, targs), Some(pat_args), _) => {
                 let (id, targs) = (*id, targs.clone());
                 let info = self.world.struct_info(id);
                 if info.name != name.text {
@@ -4762,8 +5219,7 @@ impl<'a> Checker<'a> {
             // names — marked — so the arm's body is checked rather than
             // complaining about names the reader can plainly see
             // ([ADR-0029](../../../../docs/decisions/0029-marked-core.md)).
-            (Ty::Error | Ty::Never | Ty::Var(_), _) => self.mark_pattern(pat, shared),
-            (other, Some(_)) => {
+            (other, Some(_), _) => {
                 let shown = self.show(other);
                 self.error(
                     "pattern-type",
@@ -4772,6 +5228,25 @@ impl<'a> Checker<'a> {
                 );
                 self.mark_pattern(pat, shared);
             }
+        }
+    }
+
+    fn variant_qualification(&self, enm: EnumId, variant: &str) -> String {
+        let info = self.world.enum_info(enm);
+        if info.module == self.module_id || Some(info.module) == self.world.prelude_module {
+            return format!("{}.{variant}", info.name);
+        }
+        let mut bindings: Vec<&str> = self
+            .world
+            .module(self.module_id)
+            .imports
+            .iter()
+            .filter_map(|(binding, module)| (*module == info.module).then_some(binding.as_str()))
+            .collect();
+        bindings.sort_unstable();
+        match bindings.first() {
+            Some(binding) => format!("{binding}.{}.{variant}", info.name),
+            None => format!("{}.{variant}", info.name),
         }
     }
 
@@ -4812,6 +5287,20 @@ impl<'a> Checker<'a> {
             }
             return;
         };
+        if payload.is_empty() {
+            self.error(
+                "variant-arity",
+                span,
+                format!(
+                    "`{}` carries no values; match it as `{}` without `()`",
+                    variant_name.text, variant_name.text
+                ),
+            );
+            for arg in &pat_args.args {
+                self.bind_pattern(arg.pat, &Ty::Error, shared);
+            }
+            return;
+        }
         if pat_args.has_rest {
             self.error(
                 "rest-in-variant",
@@ -4847,6 +5336,91 @@ impl<'a> Checker<'a> {
         }
     }
 
+    fn bind_selected_variant_pattern(
+        &mut self,
+        pat: PatId,
+        enm: EnumId,
+        variant: &ast::Name,
+        args: Option<&ast::PatArgs>,
+        expected: &Ty,
+        shared: Option<&[(String, u32)]>,
+    ) {
+        if self.sealed_enum(enm, variant.span) {
+            self.mark_pattern(pat, shared);
+            return;
+        }
+        match self.u.shallow(expected) {
+            Ty::Enum(found, targs) if found == enm => {
+                self.bind_variant_pattern(pat, enm, &targs, variant, args, shared);
+            }
+            Ty::Error | Ty::Never => self.mark_pattern(pat, shared),
+            other => {
+                let wanted = self.world.enum_info(enm).name.clone();
+                let shown = display(&self.u.resolve(&other), self.world);
+                self.error(
+                    "pattern-type",
+                    variant.span,
+                    format!(
+                        "`{wanted}.{}` matches `{wanted}`, but the value is {shown}",
+                        variant.text
+                    ),
+                );
+                self.mark_pattern(pat, shared);
+            }
+        }
+    }
+
+    fn bind_selected_struct_pattern(
+        &mut self,
+        pat: PatId,
+        structure: StructId,
+        args: &ast::PatArgs,
+        expected: &Ty,
+        shared: Option<&[(String, u32)]>,
+        span: Span,
+    ) {
+        if self.sealed_struct(structure, span) {
+            self.mark_pattern(pat, shared);
+            return;
+        }
+        match self.u.shallow(expected) {
+            Ty::Struct(found, targs) if found == structure => {
+                self.bind_struct_pattern(pat, structure, &targs, args, shared, span);
+            }
+            Ty::Error | Ty::Never => self.mark_pattern(pat, shared),
+            other => {
+                let wanted = self.world.struct_info(structure).name.clone();
+                let shown = display(&self.u.resolve(&other), self.world);
+                self.error(
+                    "pattern-type",
+                    span,
+                    format!("`{wanted}(...)` matches `{wanted}`, but the value is {shown}"),
+                );
+                self.mark_pattern(pat, shared);
+            }
+        }
+    }
+
+    fn struct_pattern_shape(&self, structure: StructId, args: &ast::PatArgs) -> bool {
+        let fields: Vec<&str> = self
+            .world
+            .struct_info(structure)
+            .fields
+            .iter()
+            .map(|(name, _)| name.as_str())
+            .collect();
+        args.has_rest
+            || args.args.is_empty() && fields.is_empty()
+            || args.args.iter().any(|arg| {
+                arg.label.is_some()
+                    || matches!(
+                        &self.ast.pat(arg.pat).kind,
+                        ast::PatKind::Path { segments, args: None }
+                            if matches!(segments.as_slice(), [name] if fields.contains(&name.text.as_str()))
+                    )
+            })
+    }
+
     fn bind_struct_pattern(
         &mut self,
         pat: PatId,
@@ -4856,6 +5430,10 @@ impl<'a> Checker<'a> {
         shared: Option<&[(String, u32)]>,
         span: Span,
     ) {
+        if self.sealed_struct(id, span) {
+            self.mark_pattern(pat, shared);
+            return;
+        }
         let info = self.world.struct_info(id);
         let struct_name = info.name.clone();
         let fields: Vec<(String, Ty)> = info
@@ -5027,6 +5605,8 @@ impl<'a> Checker<'a> {
                         Ty::Error
                     }
                 };
+                let slot = self.reserve_hidden(self.u.resolve(&ty));
+                self.tables.iter_slots.insert(*iterable, slot);
                 self.push_scope(self.ast.expr(*body).span);
                 self.bind_binder_pattern(*pat, &elem_ty, false, false, None);
                 self.check_loop_body(*body);
@@ -5409,6 +5989,55 @@ impl<'a> Checker<'a> {
         args
     }
 
+    fn call_type_args(&self, expr: ExprId) -> Vec<ast::TypeId> {
+        match &self.ast.expr(expr).kind {
+            ExprKind::Call { type_args, .. } | ExprKind::MethodCall { type_args, .. } => {
+                type_args.clone()
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// Instantiates one directly resolved call from either inference or the complete
+    /// explicit argument list written at that call.
+    fn instantiate_for_call(
+        &mut self,
+        expr: ExprId,
+        bounds: &[BTreeSet<Trait>],
+        what: &str,
+        span: Span,
+    ) -> Vec<Ty> {
+        let written = self.call_type_args(expr);
+        if written.is_empty() {
+            return self.instantiate(bounds, what);
+        }
+
+        let found = written.len();
+        let mut args: Vec<Ty> = written
+            .into_iter()
+            .map(|arg| self.lower_type(arg))
+            .collect();
+        if found != bounds.len() {
+            self.error(
+                "type-arity",
+                span,
+                format!(
+                    "`{what}` takes {} type argument{}, found {found}",
+                    bounds.len(),
+                    if bounds.len() == 1 { "" } else { "s" }
+                ),
+            );
+            args.truncate(bounds.len());
+            args.extend(self.u.fresh_many(bounds.len().saturating_sub(args.len())));
+        }
+        for (arg, wanted) in args.iter().zip(bounds) {
+            for &trait_ in wanted {
+                self.require(arg, trait_, span, format!("`{what}` needs it"));
+            }
+        }
+        args
+    }
+
     /// The bounds of one builtin's type parameters, in parameter order.
     fn builtin_bounds(&self, id: BuiltinId) -> Vec<BTreeSet<Trait>> {
         let sig = self.world.builtin(id);
@@ -5425,11 +6054,23 @@ impl<'a> Checker<'a> {
         let checks = std::mem::take(&mut self.bound_checks);
         for check in checks {
             let ty = self.u.resolve(&check.ty);
-            if traits::holds(self.world, &ty, check.wanted, &self.param_bounds) {
+            if traits::holds_from(
+                self.world,
+                self.module_id,
+                &ty,
+                check.wanted,
+                &self.param_bounds,
+            ) {
                 continue;
             }
-            let culprit = traits::blame(self.world, &ty, check.wanted, &self.param_bounds)
-                .unwrap_or(ty.clone());
+            let culprit = traits::blame_from(
+                self.world,
+                self.module_id,
+                &ty,
+                check.wanted,
+                &self.param_bounds,
+            )
+            .unwrap_or(ty.clone());
             let shown = self.show(&ty);
             let blamed = self.show(&culprit);
             let detail = match culprit {
@@ -5620,10 +6261,22 @@ impl<'a> Checker<'a> {
         let holes = std::mem::take(&mut self.holes);
         for hole in holes {
             let ty = self.u.resolve(&hole.ty);
-            if !traits::holds(self.world, &ty, Trait::Show, &self.param_bounds) {
+            if !traits::holds_from(
+                self.world,
+                self.module_id,
+                &ty,
+                Trait::Show,
+                &self.param_bounds,
+            ) {
                 let shown = display(&ty, self.world);
-                let culprit = traits::blame(self.world, &ty, Trait::Show, &self.param_bounds)
-                    .unwrap_or(ty.clone());
+                let culprit = traits::blame_from(
+                    self.world,
+                    self.module_id,
+                    &ty,
+                    Trait::Show,
+                    &self.param_bounds,
+                )
+                .unwrap_or(ty.clone());
                 let blamed = display(&culprit, self.world);
                 let message = if matches!(culprit, Ty::Param(_)) {
                     format!(
@@ -5641,35 +6294,50 @@ impl<'a> Checker<'a> {
             }
         }
 
-        let map_keys = std::mem::take(&mut self.map_keys);
-        for (span, key) in map_keys {
-            let resolved = self.u.resolve(&key);
+        let hash_members = std::mem::take(&mut self.hash_members);
+        for (kind, span, ty) in hash_members {
+            let resolved = self.u.resolve(&ty);
             let mut diagnostics = Vec::new();
-            self.world.require_hashable_key(
-                &resolved,
-                &self.param_bounds,
-                &self.generic_names,
-                span,
-                &mut diagnostics,
-            );
+            match kind {
+                HashMember::MapKey => self.world.require_hashable_key(
+                    self.module_id,
+                    &resolved,
+                    &self.param_bounds,
+                    &self.generic_names,
+                    span,
+                    &mut diagnostics,
+                ),
+                HashMember::SetElement => self.world.require_hashable_set_element(
+                    self.module_id,
+                    &resolved,
+                    &self.param_bounds,
+                    &self.generic_names,
+                    span,
+                    &mut diagnostics,
+                ),
+            }
             self.tables.diagnostics.extend(diagnostics);
         }
 
         self.verify_bounds();
 
+        for (expr, args) in std::mem::take(&mut self.call_type_args) {
+            self.tables.call_type_args.insert(
+                expr,
+                args.into_iter().map(|ty| self.u.resolve(&ty)).collect(),
+            );
+        }
         for (expr, ty) in std::mem::take(&mut self.expr_tys) {
             let ty = self.u.resolve(&ty);
             self.tables.expr_tys.insert(expr, ty.clone());
             if matches!(ty, Ty::Float) {
                 self.tables.float_exprs.insert(expr);
             }
-            if self.world.holds_resource(&ty) {
-                let bare = self.world.resource_of(&ty);
-                self.tables.resource_exprs.insert(expr, bare);
-            }
-            if self.world.illegal_resource(&ty) {
-                let span = self.ast.expr(expr).span;
-                self.resource_nesting(&ty, span);
+            if self
+                .world
+                .is_linear(self.module_id, &ty, &self.param_bounds)
+            {
+                self.tables.linear_exprs.insert(expr, ty);
             }
         }
         for index in self.bindings_start..self.tables.bindings.len() {
@@ -5679,9 +6347,11 @@ impl<'a> Checker<'a> {
         for (pat, ty) in std::mem::take(&mut self.pat_tys) {
             let ty = self.u.resolve(&ty);
             self.tables.pat_tys.insert(pat, ty.clone());
-            if self.world.holds_resource(&ty) {
-                let bare = self.world.resource_of(&ty);
-                self.tables.resource_pats.insert(pat, bare);
+            if self
+                .world
+                .is_linear(self.module_id, &ty, &self.param_bounds)
+            {
+                self.tables.linear_pats.insert(pat, ty);
             }
             // A pattern's type is its initializer's type, and the expression
             // sweep above already reported that — on the literal that puts the
@@ -5690,28 +6360,6 @@ impl<'a> Checker<'a> {
             // twice. A pattern with no expression behind it is a parameter,
             // and those are checked against their written types.
         }
-    }
-
-    fn resource_nesting(&mut self, ty: &Ty, span: Span) {
-        let shown = display(ty, self.world);
-        // Every later mention of the same shape is the first one's shadow: the
-        // binding that could not be made is read, passed on, printed. One
-        // mistake, one error.
-        if !self.nested_resources.insert(shown.clone())
-            || self.tables.diagnostics.iter().any(|diagnostic| {
-                diagnostic.code == "resource-inside"
-                    && diagnostic.message.starts_with(&format!("`{shown}` "))
-            })
-        {
-            return;
-        }
-        self.error(
-            "resource-inside",
-            span,
-            format!(
-                "`{shown}` puts a resource inside another type — a resource can be a binding, a parameter, a return, a field of another resource, or the payload of an `Option` or `Result`, and nothing else"
-            ),
-        );
     }
 
     fn check_format(&mut self, ty: &Ty, spec: &ast::FormatSpec, span: Span) {
@@ -5858,7 +6506,7 @@ fn collect_recovery_marks(
                 collect_recovery_marks(ast, arg.value, holes, missing);
             }
         }
-        ExprKind::Call { callee, args } => {
+        ExprKind::Call { callee, args, .. } => {
             collect_recovery_marks(ast, *callee, holes, missing);
             for arg in args {
                 collect_recovery_marks(ast, arg.value, holes, missing);
@@ -5908,7 +6556,7 @@ fn collect_recovery_marks(
         ExprKind::Closure { body, .. }
         | ExprKind::Try(body)
         | ExprKind::Spawn(body)
-        | ExprKind::Scope(body) => collect_recovery_marks(ast, *body, holes, missing),
+        | ExprKind::Scope { body, .. } => collect_recovery_marks(ast, *body, holes, missing),
         ExprKind::Str(parts) => {
             for part in parts {
                 if let StrPart::Hole { expr, .. } = part {
@@ -5934,8 +6582,7 @@ fn collect_recovery_marks(
         | ExprKind::Int(_)
         | ExprKind::Float(_)
         | ExprKind::Bool(_)
-        | ExprKind::Name(_)
-        | ExprKind::EmptyCollection { .. } => {}
+        | ExprKind::Name(_) => {}
     }
 }
 
@@ -5992,7 +6639,7 @@ fn collect_accesses(ast: &ast::Module, expr: ExprId, f: &mut impl FnMut(&str, &[
                 collect_accesses(ast, arg.value, f);
             }
         }
-        ExprKind::Call { callee, args } => {
+        ExprKind::Call { callee, args, .. } => {
             collect_accesses(ast, *callee, f);
             for arg in args {
                 collect_accesses(ast, arg.value, f);
@@ -6071,10 +6718,11 @@ fn collect_accesses(ast: &ast::Module, expr: ExprId, f: &mut impl FnMut(&str, &[
                 collect_accesses(ast, arm.body, f);
             }
         }
-        ExprKind::Spawn(inner) | ExprKind::Scope(inner) => collect_accesses(ast, *inner, f),
+        ExprKind::Spawn(inner) | ExprKind::Scope { body: inner, .. } => {
+            collect_accesses(ast, *inner, f)
+        }
         ExprKind::Return(Some(value)) => collect_accesses(ast, *value, f),
         ExprKind::Missing
-        | ExprKind::EmptyCollection { .. }
         | ExprKind::Hole
         | ExprKind::Break
         | ExprKind::Continue
@@ -6134,6 +6782,36 @@ fn absent_value(name: &str) -> Option<&'static str> {
         )
 }
 
+fn contains_nominal(ty: &Ty, wanted: OpaqueNominal) -> bool {
+    let mut pending = vec![ty];
+    while let Some(ty) = pending.pop() {
+        match ty {
+            Ty::Struct(id, _) if matches!(wanted, OpaqueNominal::Struct(want) if *id == want) => {
+                return true;
+            }
+            Ty::Enum(id, _) if matches!(wanted, OpaqueNominal::Enum(want) if *id == want) => {
+                return true;
+            }
+            Ty::Struct(_, args) | Ty::Enum(_, args) | Ty::Tuple(args) => pending.extend(args),
+            Ty::List(inner)
+            | Ty::Set(inner)
+            | Ty::Deque(inner)
+            | Ty::Task(inner)
+            | Ty::Chan(inner) => pending.push(inner),
+            Ty::Map(key, value) => {
+                pending.push(key);
+                pending.push(value);
+            }
+            Ty::Fn(params, ret) => {
+                pending.extend(params);
+                pending.push(ret);
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
 /// Whether this name is a word Wizzy is holding for a future version.
 fn reserved(name: &str) -> bool {
     matches!(
@@ -6156,7 +6834,6 @@ fn const_allowed(kind: &ExprKind) -> bool {
             | ExprKind::Tuple(_)
             | ExprKind::List(_)
             | ExprKind::MapLit(_)
-            | ExprKind::EmptyCollection { .. }
             | ExprKind::Call { .. }
             | ExprKind::MethodCall { .. }
             | ExprKind::Field { .. }

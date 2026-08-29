@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use crate::ast::{self, PatId, PatKind};
 use crate::check::PatRes;
-use crate::check::types::{EnumId, Ty};
+use crate::check::types::{EnumId, ModuleId, Ty};
 use crate::check::world::World;
 use crate::diagnostics::Diagnostic;
 use crate::span::Span;
@@ -28,17 +28,28 @@ enum DCtor {
     Product,
 }
 
+pub struct MatchInput<'a> {
+    pub scrutinee: &'a Ty,
+    pub arms: &'a [ast::MatchArm],
+    pub span: Span,
+}
+
 pub fn check_match(
     world: &World,
+    module: ModuleId,
     ast: &ast::Module,
     pat_res: &HashMap<PatId, PatRes>,
-    scrut_ty: &Ty,
-    arms: &[ast::MatchArm],
-    span: Span,
+    input: MatchInput<'_>,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
+    let MatchInput {
+        scrutinee,
+        arms,
+        span,
+    } = input;
     let cx = Cx {
         world,
+        module,
         ast,
         pat_res,
     };
@@ -60,7 +71,7 @@ pub fn check_match(
             .useful(
                 &matrix,
                 std::slice::from_ref(&pat),
-                std::slice::from_ref(scrut_ty),
+                std::slice::from_ref(scrutinee),
             )
             .is_none()
         {
@@ -75,7 +86,7 @@ pub fn check_match(
         }
     }
 
-    if let Some(witness) = cx.useful(&matrix, &[DPat::Wild], std::slice::from_ref(scrut_ty)) {
+    if let Some(witness) = cx.useful(&matrix, &[DPat::Wild], std::slice::from_ref(scrutinee)) {
         let missing = witness.first().cloned().unwrap_or_else(|| "_".to_string());
         diagnostics.push(Diagnostic::error(
             "non-exhaustive",
@@ -87,6 +98,7 @@ pub fn check_match(
 
 struct Cx<'a> {
     world: &'a World,
+    module: ModuleId,
     ast: &'a ast::Module,
     pat_res: &'a HashMap<PatId, PatRes>,
 }
@@ -505,12 +517,24 @@ impl<'a> Cx<'a> {
     fn domain(&self, ty: &Ty) -> Domain {
         match ty {
             Ty::Bool => Domain::Finite(vec![DCtor::Bool(false), DCtor::Bool(true)]),
+            Ty::Enum(id, _)
+                if self.world.enum_info(*id).is_opaque
+                    && self.world.enum_info(*id).module != self.module =>
+            {
+                Domain::Opaque
+            }
             Ty::Enum(id, _) => Domain::Finite(
                 (0..self.world.enum_info(*id).variants.len() as u32)
                     .map(DCtor::Variant)
                     .collect(),
             ),
             Ty::Int => Domain::Int,
+            Ty::Struct(id, _)
+                if self.world.struct_info(*id).is_opaque
+                    && self.world.struct_info(*id).module != self.module =>
+            {
+                Domain::Opaque
+            }
             Ty::Tuple(_) | Ty::Struct(..) => Domain::Single,
             _ => Domain::Opaque,
         }

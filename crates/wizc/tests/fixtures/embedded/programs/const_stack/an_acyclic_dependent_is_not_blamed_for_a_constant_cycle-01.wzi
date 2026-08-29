@@ -1,5 +1,5 @@
-let ROOT = LOOP_A
+let root = loop_a
 
-let LOOP_A = LOOP_B
+let loop_a = loop_b
 
-let LOOP_B = LOOP_A
+let loop_b = loop_a

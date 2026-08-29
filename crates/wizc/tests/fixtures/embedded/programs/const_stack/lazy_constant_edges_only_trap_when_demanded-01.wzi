@@ -1,23 +1,23 @@
-let UNUSED_BAD = 99 / 0
+let unused_bad = 99 / 0
 
-let BAD_AND = 1 / 0 == 0
+let bad_and = 1 / 0 == 0
 
-let BAD_OR = 2 / 0 == 0
+let bad_or = 2 / 0 == 0
 
-let BAD_COALESCE = 3 / 0
+let bad_coalesce = 3 / 0
 
-let SAFE_AND = false && BAD_AND
+let safe_and = false && bad_and
 
-let SAFE_OR = true || BAD_OR
+let safe_or = true || bad_or
 
-let SAFE_COALESCE = Some(7) ?? BAD_COALESCE
+let safe_coalesce = Some(7) ?? bad_coalesce
 
 fn warm() uses io {
-    print("{SAFE_AND} {SAFE_OR} {SAFE_COALESCE}")
+    print("{safe_and} {safe_or} {safe_coalesce}")
 }
 
 fn demand() -> Bool {
-    BAD_AND
+    bad_and
 }
 
 fn main() uses io {

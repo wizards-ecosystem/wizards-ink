@@ -1,403 +1,663 @@
 # Wizzy Core
 
-The typed core calculus the surface language elaborates into. This is the definitive
-answer to *what does this construct mean* — where the interpreter, the VM and the spec
-disagree, this is what they are all trying to be.
+Wizzy Core is the executable mathematical relation for the shipped language. Given a
+checked surface program and a machine configuration, the rules below determine the next
+configuration or name the exact choices a runtime driver may make. No Rust behavior is
+part of the definition.
 
-Decision: [ADR-0023](../decisions/0023-theory-first.md) §3, sequenced by
-[ADR-0042](../decisions/0042-theory-sequencing.md), which makes this document a release
-gate for v0.3. Track and theorems: [design/formal.md](../design/formal.md).
+Decision: [ADR-0023](../decisions/0023-theory-first.md), sequenced by
+[ADR-0042](../decisions/0042-theory-sequencing.md), with the completeness gate defined by
+[ADR-0085](../decisions/0085-the-core-gate-is-an-executable-relation.md). The surface
+chapters remain normative for syntax and primitive data operations. The generated
+[prelude inventory](../spec/prelude-inventory.md) is the closed primitive signature and
+behavior table used here.
 
-**Evidence class of everything below: `specified`.** These are definitions and stated
-properties. Nothing here is `argued` and nothing is `mechanized`; where a property is
-stated, it is stated as an obligation, not a result.
+**Evidence status.** The relation and propositions T1-T7 are `specified`: every domain,
+judgment, transition, and elaboration they quantify over is defined below and indexed by
+[core-index.md](core-index.md). No proposition is `argued` or `mechanized`; this document
+states propositions and does not claim proofs.
 
-**Scope.** Core covers what has shipped — values and `let`/`var`, `inout` paths, capture-set
-effects, pattern matching, `spawn`/`scope`/channels, and resources. It deliberately omits
-generics, traits, modules and the surface's sugar: those elaborate away
-([§9](#9-elaboration)). It omits `Shared<T>` and refinements, which have not shipped.
-
----
-
-## 1. Syntax
-
-### Types
-
-```
-κ  ::= io | fs.read | fs.write | net | env | time | random        capability kinds
-C  ⊆  finite set of capability kinds                              capture set
-
-τ  ::= Unit | Int | Bool | Str
-     | (τ₁, …, τₙ)                                                tuple
-     | D[τ̄]                                                       datatype instance
-     | List[τ] | Map[τ, τ]
-     | (τ̄ ; σ̄) →ᶜ τ                                               function
-     | Cap κ                                                      capability value
-     | Chan[τ] | Task[τ]
-     | Res ρ                                                      resource
-```
-
-A function type carries three things: the types of its **by-value** parameters `τ̄`, the
-types of its **inout** parameters `σ̄`, and the capture set `C` its body may use. The
-surface `uses` clause is a rendering of `C` ([spec/13](../spec/13-effects.md)).
-
-A datatype `D` is declared once, globally, as a set of constructors:
-`data D[ᾱ] = c₁(τ̄₁) | … | cₙ(τ̄ₙ)`. A struct is the one-constructor case. `Res ρ` is a
-datatype tagged linear.
-
-### Terms and places
-
-```
-v  ::= n | b | s | ()                                             literals
-     | (v₁, …, vₙ) | c(v̄) | [v̄] | {v̄ ↦ v̄}
-     | ⟨λ(x̄; ȳ). e, C⟩                                            closure value
-     | cap κ | chan ι | task ι
-
-e  ::= v | x | p
-     | (e₁, …, eₙ) | c(ē) | [ē]
-     | λ(x̄ : τ̄ ; ȳ : σ̄). e
-     | e(ē ; p̄)                                                   call
-     | let x = e₁ in e₂                                           immutable binding
-     | var x = e₁ in e₂                                           mutable binding
-     | p ← e                                                      assignment
-     | match e { c₁(x̄₁) ⇒ e₁ ; … }
-     | use e                                                      perform a capability
-     | spawn e | scope e | send(e, e) | recv(e) | close(e)
-     | ⊥                                                          the hole (runtime only)
-
-p  ::= x | p.i | p[e]                                             place
-```
-
-**Places are a separate syntactic class and never a value.** There is no term that
-produces a `p`, no type of places, and no way to store one. This is the whole of what
-"second-class accesses" means (Racordon, *Mutable Value Semantics*), and it is what makes
-[§4](#4-exclusivity) a syntactic check rather than an alias analysis.
-
-`⊥` is not source syntax. It marks storage whose value has been moved out for the duration
-of a call, and [§5](#5-dynamic-semantics) is what guarantees no rule ever reads it.
+The relation covers the shipped compiler: modules, nominal data, generics and derived
+traits, values and mutation, functions and `inout`, constants, effects and marks,
+resources, scopes, tasks, channels, cancellation, panic, driver effects, and process
+termination. Future capability values, `Shared`, components, information-flow labels,
+refinements, tagged strings, and user trait implementations are outside this version.
 
 ---
 
-## 2. Static semantics
+## 1. Closed domains
 
-Environments carry a **mode** with each binding:
+All identifiers below are nominal natural numbers allocated during elaboration. Equal
+printed names do not imply equal identifiers.
 
-```
-m  ::= val | var | lin                                            immutable | mutable | linear
-Γ  ::= ∅ | Γ, x :ᵐ τ
-```
+### 1.1 Program and types
 
-The judgement is
+`[G-PROGRAM]` A Core program is:
 
-```
-Γ ⊢ e : τ ! C
-```
+```text
+P = (Delta, F, K, B, Close, entry)
 
-— *under `Γ`, `e` has type `τ` and may use at most the capabilities in `C`*. The `at most`
-is deliberate and is what [§8](#8-stated-properties) T2 turns into an obligation.
-
-### Core rules
-
-```
-                Γ(x) = τ                          Γ ⊢ p ▷ τ
-  (Var)  ─────────────────────────      (Read) ─────────────────────
-              Γ ⊢ x : τ ! ∅                     Γ ⊢ p : τ ! ∅
-
-
-         Γ ⊢ e₁ : τ₁ ! C₁      Γ, x :ᵛᵃˡ τ₁ ⊢ e₂ : τ₂ ! C₂
-  (Let)  ────────────────────────────────────────────────────
-              Γ ⊢ let x = e₁ in e₂ : τ₂ ! C₁ ∪ C₂
-
-
-         Γ ⊢ e₁ : τ₁ ! C₁      Γ, x :ᵛᵃʳ τ₁ ⊢ e₂ : τ₂ ! C₂
-  (Var-)  ───────────────────────────────────────────────────
-              Γ ⊢ var x = e₁ in e₂ : τ₂ ! C₁ ∪ C₂
-
-
-         Γ ⊢ p ▷ τ    root(p) :ᵛᵃʳ _ ∈ Γ     Γ ⊢ e : τ ! C
-  (Asgn) ─────────────────────────────────────────────────────
-                    Γ ⊢ p ← e : Unit ! C
-
-
-         Γ, x̄ :ᵛᵃˡ τ̄, ȳ :ᵛᵃʳ σ̄ ⊢ e : τ ! C′        C′ ⊆ C
-  (Lam)  ──────────────────────────────────────────────────────
-          Γ ⊢ λ(x̄ : τ̄ ; ȳ : σ̄). e : (τ̄ ; σ̄) →ᶜ τ ! ∅
-
-
-         Γ ⊢ e : Cap κ ! C
-  (Use)  ─────────────────────────
-          Γ ⊢ use e : Unit ! C ∪ {κ}
+Delta : nominal datatype id -> declaration
+F     : function id -> function body
+K     : constant id -> (initializer, dependency list)
+B     : primitive id -> primitive descriptor
+Close : resource datatype id -> function id
+entry : function id
 ```
 
-`(Lam)` is where effects become a promise: a closure's *own* effect is empty — building a
-function does nothing — and its capture set `C` must cover everything its body may do.
-`C′ ⊆ C` rather than `C′ = C` is what lets a `pub` signature reserve headroom
-([ADR-0034](../decisions/0034-effect-versioning.md)); the surface reports `C ⊋ C′` as
-`dead-effect` for anything not `pub` ([spec/13](../spec/13-effects.md)).
+A datatype declaration fixes its type parameters, structural bounds, opacity bit,
+resource bit, and ordered constructors. A one-constructor declaration is a struct. The
+primitive descriptors are exactly the rows marked `primitive` in the generated inventory;
+each carries its signature, nominal authority set, behavior facets, and deterministic
+scope requirement.
 
-`(Use)` is the only rule that introduces a capability into a capture set. Everything else
-propagates.
+`[G-TYPE]` Closed Core types are:
 
-### Calls
-
-```
-        Γ ⊢ f : (τ̄ ; σ̄) →ᶜᶠ τ ! C_f
-        Γ ⊢ eᵢ : τᵢ ! Cᵢ                  for each by-value argument
-        Γ ⊢ pⱼ ▷ σⱼ    root(pⱼ) :ᵛᵃʳ _ ∈ Γ   for each inout argument
-        disjoint(p̄)                       §4
-        ∀ j. p̄ⱼ ∉ reads(f, ē)             §4
-  (App) ──────────────────────────────────────────────────────────────
-        Γ ⊢ f(ē ; p̄) : τ ! C_f ∪ ⋃ᵢ Cᵢ
+```text
+tau ::= Int | Float | Bool | String | Unit | Never | Error
+      | Tuple(tau*)
+      | DataType(d, tau*)
+      | List(tau) | Map(tau, tau) | Set(tau) | Deque(tau)
+      | Fn(tau*; inout tau* -> tau)
+      | Task(tau) | Channel(tau)
 ```
 
-The effect of a call is the callee's declared set plus whatever evaluating the arguments
-does. Note what is *absent*: no rule lets a caller's capture set exceed the union, which
-is the whole of effect transitivity.
+`Error` is recovery-only. No successfully checked program contains it. Function types are
+structural in shipped source. Exact capture summaries remain attached to concrete
+function values and resolved call targets, not to stored `Fn` types.
 
-**Effect polymorphism is parametricity, not a feature.** A function taking `g : (τ) →ᶜᵍ τ′`
-has `C_g` free in its own type, so `map`'s capture set mentions its argument's. There is no
-polymorphism construct in Core; [spec/13](../spec/13-effects.md)'s "pure + whatever `f`
-does" is this and nothing more.
+### 1.2 Capture summaries
 
-### Linearity
+`[G-SUMMARY]` A summary is the ADR-0080 tuple:
 
-A `lin` binding must be consumed exactly once on every path.
+```text
+S = (A, O, P, Q, H, U)
 
+A : finite set of nominal authority ids
+O : finite set of (authority id, ambient | captured | supplied)
+P : finite set of forwarded callable/capability parameter positions
+Q : finite set of type-parameter positions whose cleanup may run
+H : subset of {state, suspend, nondeterministic, terminate, nonportable}
+U : Boolean unknown/top bit
 ```
-        Γ₁ ⊢ e₁ : Res ρ ! C₁        Γ₂, x :ˡⁱⁿ Res ρ ⊢ e₂ : τ ! C₂
-        x consumed exactly once in e₂
-  (Res) ──────────────────────────────────────────────────────────────
-              Γ₁ ⊗ Γ₂ ⊢ let x = e₁ in e₂ : τ ! C₁ ∪ C₂
+
+Join is componentwise union and Boolean disjunction. `top(S)` holds exactly when `U` is
+true. Calling a known function substitutes actual summaries for positions in `P`, adds
+cleanup summaries selected by `Q`, and joins the result. Crossing a closure boundary
+changes a reachable origin's provenance to `captured`; a capability argument changes it
+to `supplied`. The source `uses` projection is canonical `(A, P, Q)` authority only.
+Behavior facets and `U` never disappear under projection.
+
+### 1.3 Places, values, patterns, and terms
+
+`[G-PLACE]` A place is second-class:
+
+```text
+p ::= local(x) | p.field(i) | p.index(v)
 ```
 
-`⊗` splits the linear part of the environment; `match` on a `Res ρ` consumes it, and
-passing it by value consumes it. Passing it as an **inout** argument does not: `p̄` are
-places, and a place is not a value, so nothing is moved. That is the formal content of
-"`inout` borrows without consuming" ([spec/12](../spec/12-resources.md)).
+It denotes storage but is never a value, has no type constructor, and cannot be captured
+as a place. Index expressions are evaluated before the place is formed.
+
+`[G-VALUE]` Values are:
+
+```text
+v ::= integer | finite-float | Boolean | string | ()
+    | tuple(v*) | ctor(d, c, v*)
+    | list(v*) | map((v, v)*) | set(v*) | deque(v*)
+    | closure(f, rho, S) | builtin(b)
+    | task(i) | channel(i)
+```
+
+Map and set sequences are insertion order. Set membership and map lookup use structural
+hash/equality, but iteration uses the stored sequence. `rho` captures values and internal
+cells; cells are machine locations and cannot occur inside a guest value.
+
+`[G-PATTERN]` Patterns are:
+
+```text
+q ::= _ | bind(x) | literal(v) | tuple(q*) | ctor(d, c, q*)
+    | int-range(lo, hi, inclusive) | or(q+)
+```
+
+`match(q, v)` is a partial function returning bindings. It tries `or` alternatives
+left-to-right, constructor and tuple fields left-to-right, and otherwise follows the
+structural/literal relation. A wildcard succeeds with no bindings. Exhaustiveness is a
+static requirement, so a checked match always selects an arm.
+
+`[G-TERM]` Core terms are:
+
+```text
+e ::= v | read(p) | move(p) | mark(tau)
+    | tuple(e*) | ctor(d, c, e*) | list(e*) | map((e, e)*)
+    | unary(op, e) | binary(op, e, e)
+    | field(e, i) | index(e, e) | range(e, e, inclusive)
+    | if(e, e, e) | match(e, (q, guard?, e)+)
+    | block(stmt*, e) | closure(f, captures)
+    | call(e, value-args*; place-args*) | primitive(b, value-args*; place-args*)
+    | return(e) | break | continue
+    | for(q, e, e) | loop(e)
+    | spawn(e) | scope(mode, e)
+
+stmt ::= bind(immutable | mutable, q, e)
+       | assign(p, e) | evaluate(e) | assert(e, e?)
+
+mode ::= ordinary | deterministic
+```
+
+String interpolation, optional access, `try`, UFCS, labels/defaults, compound assignment,
+and collection constructor syntax elaborate into this grammar in section 4.
+
+### 1.4 Signals and machine configuration
+
+`[G-SIGNAL]` Abrupt results are data:
+
+```text
+r ::= value(v) | return(v) | break | continue
+    | panic(message, site, stack, suppressed*)
+    | cancel(site, suppressed*)
+    | terminate(code, site, suppressed*)
+```
+
+`terminate` is distinct from panic. A suppressed reason retains its own kind and site.
+
+`[G-MACHINE]` A machine configuration is:
+
+```text
+M = <P, D, T, C, N, ready, current, event, primary, result>
+
+D       runtime-driver state
+T       task id -> task state
+C       channel id -> channel state
+N       scope id -> scope state
+ready   ordered runnable task ids
+current task id or none
+event   scheduler decision number
+primary absent or the first process-termination signal
+result  absent or {code, stdout, stderr, trace, failure?}
+```
+
+A task state is `<control, env, store, frames, scopes, fuel, cancel-level, cleanup-shield,
+spawn-site>`. Control is `eval(e)`, `deliver(r)`, `blocked(reason)`, `unwind(r, plan)`, or
+`retired(r)`. A frame is one of the evaluation contexts in section 5. A scope records its
+owner, children in spawn order, live count, first child failure, and whether cancellation
+has begun. A channel is `<capacity, open, queue, send-waiters, receive-waiters>`; waiter
+lists are FIFO.
+
+Machine identifiers are chosen by the least unused natural number. This removes address
+identity and makes allocation choices exact.
 
 ---
 
-## 3. Values are values
+## 2. Static relation
 
-Core has **no reference type and no location type**. A value is inductive data; two
-variables never share structure that a program can observe. Assignment substitutes:
+### 2.1 Structural predicates
 
+`[S-TRAITS]` `Show`, `Eq`, `Ord`, `Hash`, `Data`, and `Copy` are least fixed points over
+the following equations:
+
+- scalars have `Show`, `Eq`, `Ord`, `Data`, and `Copy`; `Int`, `Bool`, and `String` also
+  have `Hash`; `Float` does not;
+- tuples and transparent datatypes have a trait exactly when every reachable field has
+  it, except resources have none;
+- `List`, `Deque`, and `Option` follow their element; `Map` follows key and value; `Set`
+  follows its element; `Result` follows both parameters;
+- `Fn`, `Task`, and `Channel` have only `Copy`;
+- an opaque non-resource has only `Copy`; an opaque resource has none;
+- `Ord` implies `Eq`, `Hash` implies `Eq`, and `Data` implies `Copy`.
+
+`Linear(tau)` holds for a resource datatype and recursively for every tuple, datatype,
+list, deque, map value, option, or result that can contain a linear value. A map key and a
+set element cannot be linear because both require `Hash + Copy`. `Task` and `Channel`
+payloads require `Data`, so identity-owned storage cannot contain functions, task/channel
+handles, or linear values.
+
+### 2.2 Typing and ownership judgment
+
+`[S-JUDGMENT]` The expression judgment is:
+
+```text
+Delta; Gamma; L; depth |- e : tau ; L' ! S
 ```
-⟨σ, x ← v⟩  →  ⟨σ[x ↦ v], ()⟩
-```
 
-There is no aliasing to reason about because there is nothing in the value domain that
-could alias. Copy-on-write, reference counting and in-place reuse are **implementation**
-of this semantics, not part of it: [design/memory.md](../design/memory.md) elides a copy
-exactly when no other binding can observe the difference, which is a statement about
-refinement and is stated as T3 in [§8](#8-stated-properties).
+`Gamma` maps locals to `(tau, immutable | mutable | inout)`. `L` maps every structural
+linear leaf place to `live`, `moved`, or `partially-moved(children)`. `depth` is the
+lexically enclosing scope count in the current function/closure body. The judgment gives
+the resulting ownership map and full summary.
 
-This is why the calculus is small. Every language that puts references in the value domain
-pays for it in every subsequent rule.
+The compositional rules below quantify over operands in written left-to-right order. Their
+summaries join and each operand's output ownership state feeds the next operand.
+
+`[S-VALUE]` A literal or constructed value has its structural type. Construction checks
+arity and fields and joins operand summaries. Reading a place requires it live; it leaves
+`L` unchanged when `Copy(tau)` and otherwise is a move. `move(p)` marks precisely the
+selected structural leaves moved. Reconstructing a partially moved aggregate with all
+missing leaves restores it to live.
+
+`[S-BIND]` A binding checks its initializer, matches the irrefutable binding pattern, and
+adds its structural leaves to `L`. Assignment requires a mutable/inout root, checks the
+right side before writing, cleans the overwritten live value, and marks the assigned
+aggregate live. Branches join only when their live/moved shapes agree; a diverging branch
+does not constrain the continuing branch.
+
+`[S-CONTROL]` `if` requires `Bool`; `match` checks each reachable guard as `Bool` and each
+body against one result type. `for` requires `List`, `Deque`, `Set`, `Map`, `String`, or
+`Range`; a linear iterable is consumed and each element is moved to the binder. `break`,
+`continue`, and `return` have `Never`. A loop back-edge requires every place declared
+outside it to have its entry ownership state.
+
+`[S-CLOSURE]` A closure captures `FV(body) - parameters`. A nonescaping closure may retain
+ordinary captured cells in the current task. A stored/returned closure and a spawn thunk
+require every capture to satisfy `Copy`; capture copies its value at creation. Concrete
+closures retain exact `S`. Coercion to a structural `Fn` in a data position requires an
+authority-free summary and replaces its behavior facts with `U = true`; parameter
+position stays flow-sensitive while the callee only calls it.
+
+`[S-CALL]` A resolved call checks the callee, value arguments, then inout-place index
+expressions in written argument order. Labels/defaults have already selected one parameter
+order. Inout places must have mutable/inout roots, be pairwise nonoverlapping, and not
+overlap `Reads(callee, value-args)`. Their values are borrowed for ownership checking, not
+moved. The result summary is the call-substitution operation from `[G-SUMMARY]`.
+
+`[S-PRIMITIVE]` A primitive call uses its inventory signature and bounds. Its summary is
+the descriptor's authority origins and behavior facets. Collection mutations with an
+inout first parameter obey `[S-CALL]`. `panic` has `Never` but no authority facet. `exit`
+has `Never`, nominal `proc`, and `terminate`.
+
+`[S-SPAWN]` `spawn(e)` requires `depth > 0`, checks `e` as if inside a fresh closure, and
+requires all captures and result type to satisfy `Copy` and `Data` respectively. It has
+type `Task(tau)`. The spawned expression's summary joins the enclosing function summary.
+The new task is a distinct deterministic owner.
+
+`[S-SCOPE]` `scope(mode, e)` checks `e` at `depth + 1` and has its type and summary. For
+`deterministic`, `U`, `nondeterministic`, `terminate`, `time`, and `random` are forbidden;
+each concrete channel has at most one sending/closing owner and one receiving owner; all
+driver operations have one owner. Unknown channel identity or structural callable
+ownership is rejected. Helper parameters/returns and concrete callbacks forward identity
+and owner facts.
+
+`[S-MARK]` A recovery node has the expected type, sets `U = true`, and otherwise introduces
+no authority. The checker may continue locally, but security, determinism, query-safety,
+and compatibility consumers must report the unknown top.
+
+### 2.3 Total auxiliary functions
+
+`[S-FREE]` `FV` is defined structurally over every term: a place contributes its root and
+the free variables of index values; a binder removes names from its following body; a
+closure removes parameters and local binders; every other form is the union of its
+immediate children. `spawn` and `scope` are ordinary children. Pattern guards, assertion
+messages, defaults, and interpolation expressions are children after elaboration.
+
+`[S-READS]` `Reads` is the analogous structural function returning places that may be
+read. `read(p)` contributes `p` plus reads in indices. `move(p)` and an assignment target
+contribute index reads but not the target value. A closure value contributes captured
+places used by its body. All immediate children of calls, guards, assertions, scopes, and
+spawn thunks are visited. This definition is total because `[G-TERM]` has no residual
+case.
+
+`[S-OVERLAP]` Two field places overlap iff either is a prefix of the other. Two indices
+into the same collection are disjoint only when both are distinct literal integers;
+otherwise they conservatively overlap. Different roots do not overlap. Index expressions
+are evaluated before this relation is asked.
+
+`[S-CLEANUP-PLAN]` `cleanup(v, tau)` is a sequence of leaf calls:
+
+- resource value: `[Close[d](v)]`;
+- tuple/constructor fields: concatenate field plans in reverse field order;
+- list/deque: concatenate element plans back-to-front;
+- map: concatenate value plans in reverse insertion order; keys need no plan;
+- option/result: the present payload plan;
+- moved leaf, scalar, set, function, task, or channel: empty.
+
+Plans contain values, not places. Taking a plan from a place marks those leaves moved, so
+the plan cannot run twice. A generic function's `Q` positions are exactly the type
+parameters for which this function may instantiate a nonempty plan.
 
 ---
 
-## 4. Exclusivity
+## 3. Primitive relation
 
-A place denotes storage. Two places **overlap** when one is a prefix of the other after
-evaluating indices:
+`[P-PURE]` A pure primitive step is `delta(b, values, inout-values) =
+(value, inout-values')` or `panic(message)`. `delta` is closed by the generated inventory
+and these family definitions:
 
+- numeric conversion, checked integer arithmetic, finite-float arithmetic, total float
+  equality/order, shifts, and bit operations use the exact domains and exceptional cases
+  in [spec/03](../spec/03-types.md);
+- structural display/equality/order/hash recurse left-to-right over the type declaration;
+  `Desc(x)` reverses only ordering; sorting is stable and key order is fixed by
+  [spec/10](../spec/10-traits.md);
+- collection primitives operate on the insertion-ordered sequences in `[G-VALUE]` with
+  the bounds, return types, ownership transfer, and out-of-range behavior in
+  [spec/03](../spec/03-types.md);
+- string primitives operate on Unicode scalar values except explicitly named byte
+  operations, exactly as [spec/08](../spec/08-strings.md) defines;
+- `Option`/`Result` queries inspect their constructor; an invalid `unwrap` panics;
+- `panic(s)` produces `panic(s)` and no ordinary value.
+
+These chapters define algorithms and exceptional cases, not implementation latitude. For
+example, a map's keys are returned in insertion order and `fs.list_dir` is not in this
+pure relation.
+
+`[P-DRIVER]` A driver request is one of:
+
+```text
+stdout(text) | stderr(text) | stdin
+args | env(name)
+fs-read(path) | fs-write(path, text) | fs-exists(path) | fs-list(path)
+now | sleep(milliseconds) | entropy | exit(code)
+choose(runnable-task-ids, event)
 ```
-overlap(p, q)  ⟺  p ⊑ q  ∨  q ⊑ p
-```
 
-`(App)` requires:
+`D --request/reply--> D'` is a transition of the chosen driver mode. Production permits
+the host reply of the declared type. Simulation is a total function of its initial world,
+seed, schedule strategy, and scripted faults. Every request and reply appends one indexed
+trace event. Replay requires byte-equal events and the recorded chosen task; the first
+difference is the replay divergence. Finishing before or after the recording is also a
+divergence.
 
-1. **`disjoint(p̄)`** — no two inout arguments of one call overlap. `both(&p.a, &p.b)` is
-   fine; `both(&xs, &xs)` is not.
-2. **`p̄ⱼ ∉ reads(f, ē)`** — no *other part of the same call* reads a place passed inout,
-   where `reads` is every place mentioned in the callee expression and in the by-value
-   arguments, including inside closures they contain.
+`[P-HOST]` Guest mapping is exact:
 
-Condition 2 is the one that carries weight in [§5](#5-dynamic-semantics), and it must be
-**total over the term syntax**: a form it does not visit is a form that can read storage
-while the call holds it. The surface compiler's walker having missed four such forms — a
-match guard, an `assert` message, and the bodies of `spawn` and `scope` — is exactly this
-condition being checked incompletely, and it let a `List[Int]` hold `⊥`.
+- stdout/stderr failure panics; `print` appends `"\n"`, while `eprint` does not;
+- stdin removes one CR/LF line ending and returns `None` at EOF;
+- filesystem errors map to `NotFound(path)`, `PermissionDenied(path)`, or
+  `Other("{path}: {host-message}")`; writes mutate only on success;
+- `list_dir` returns immediate basenames only, excludes `.`/`..`, and sorts by String
+  order;
+- sleep rejects negative values and advances simulated time by the nonnegative duration;
+- random integer maps one entropy word into the checked inclusive bounds with
+  `low + entropy mod (high - low + 1)`;
+  random float is finite in `[0, 1)`; entropy and scheduler draws use independent streams;
+- `exit(n)` accepts exactly `0 <= n <= 255`, records the request, and produces
+  `terminate(n)`; another integer panics without requesting exit.
 
-Indices are evaluated before the check, so `xs[i]` and `xs[j]` overlap when `i = j`. Core
-takes the conservative reading: two index places into the same collection overlap unless
-the indices are syntactically distinct literals. The surface compiler may do better; it
-may not do worse.
+The generated inventory says which operations are driver-owned, forbidden in a
+deterministic scope, or constrained to a channel role.
 
 ---
 
-## 5. Dynamic semantics
+## 4. Total surface elaboration
 
-A store `σ` maps variables to values. Configurations are `⟨σ, e⟩`, and evaluation contexts
-are left-to-right in the obvious way.
+Elaboration is a total function `E(Psurface) = Pcore`. It runs after parsing, name/type
+resolution, overload selection, effect inference, and linear checking. A failed source
+node becomes `mark(expected-type)`; a successful checked node has exactly one row below.
 
-### Places, take and put
+`[E-PROGRAM]` Imports resolve to module ids and disappear. Modules flatten into nominal
+ids. Struct/resource/enum declarations populate `Delta`; opacity affects static access,
+not runtime layout. Functions populate `F`; tests become named roots; effects become
+nominal ids; constants populate `K` with the checker's acyclic dependency order. Generic
+calls substitute inferred/explicit type arguments and bounds before Core, so every runtime
+body is a typed instance. Derived traits become `[P-PURE]` operations. No user dispatch
+remains.
 
-```
-σ(p)              the value at p                     (defined only when it is not ⊥)
+`[E-TYPE]` A path type becomes its resolved nominal/intrinsic type; `T?` becomes
+`Option<T>`; tuples and structural functions map componentwise; a missing or rejected
+effect-typed function node becomes `Error`. Type arguments are already complete and
+direct.
 
-take(σ, p)   =   (σ[p ↦ ⊥], σ(p))
-put(σ, p, v) =   σ[p ↦ v]
-```
+`[E-PATTERN]` Missing patterns become `_`; wildcard recovery arguments elaborate then are
+discarded; resolved binding/constructor paths become `bind`/`ctor`; tuple, literal, range,
+and `or` patterns map componentwise. Labels reorder constructor fields before Core;
+`..` supplies wildcards.
 
-### The call rule
+`[E-EXPR]` Every lowered expression variant maps as follows:
 
-```
-        f = ⟨λ(x̄ ; ȳ). e, C⟩
-        (σ₁, w̄) = take*(σ, p̄)                        left to right
-        ⟨σ₁ ⊎ {x̄ ↦ v̄, ȳ ↦ w̄}, e⟩  →*  ⟨σ₂ ⊎ {x̄ ↦ _, ȳ ↦ w̄′}, u⟩
-        σ₃ = put*(σ₂, p̄, w̄′)
-  ───────────────────────────────────────────────────────────────────
-        ⟨σ, f(v̄ ; p̄)⟩  →  ⟨σ₃, u⟩
-```
-
-This is **call by value-result**, and it is the formal content of
-[ADR-0003](../decisions/0003-value-semantics-inout.md)'s `f(&x)` ≡ `x = f(x_owned)`. The
-value leaves the caller's storage for the duration of the call and is written back when it
-returns.
-
-`⊥` is observable in this rule and nowhere else. [§4](#4-exclusivity)'s condition 2 is what
-makes it unobservable *to the program*: between `take*` and `put*`, the only code running
-is the callee's body, and the callee cannot name the caller's places. The obligation this
-creates is T4 in [§8](#8-stated-properties), and it is the one an implementation is most
-likely to break, because the check is on the surface syntax and the guarantee is about the
-runtime.
-
-Note what the rule does **not** say: nothing about copying. `take` moves; whether the
-implementation copies is invisible here, which is [§3](#3-values-are-values).
-
-### Concurrency
-
-A concurrent configuration is a pool of tasks and a fuel budget:
-
-```
-Π  ::=  { ι₁ ↦ ⟨σ₁, e₁, φ₁⟩, … }                     φ ∈ ℕ, fuel
-```
-
-- `spawn e` allocates `ι` with a fresh task running `e`, and yields `task ι`.
-- A step of the pool picks a task with `φ > 0`, takes one step of it, and decrements `φ`.
-  A task at `φ = 0` is descheduled and refuelled.
-- `scope e` runs `e` and does not reduce to a value until every task spawned within it has
-  retired. On any exit — value, failure, or cancellation — it cancels its children first
-  and waits.
-- `send`/`recv` on `chan ι` are synchronous at capacity 0 and buffered above it. A value
-  sent is **moved**: `send(p, e)` takes from `p`.
-
-Fuel is what makes preemption a *semantic* object rather than a scheduler detail, and it is
-why a Wizzy program's schedule is a function of its seed. T6 in [§8](#8-stated-properties)
-is the obligation that this bounds latency, and it is the one piece of this document with
-no prior work to lean on.
-
----
-
-## 6. Marks
-
-Core has one more term, and it is what [ADR-0029](../decisions/0029-marked-core.md) is
-about:
-
-```
-e  ::=  …  |  ✗τ                                     a mark of type τ
-```
-
-`✗τ : τ ! ∅` for every `τ`. Elaboration of a surface program that does not parse, or does
-not type, produces marks where the reader wrote something unreadable — never a missing
-node, and never a failure to elaborate.
-
-```
-  (Mark) ─────────────────
-          Γ ⊢ ✗τ : τ ! ∅
-```
-
-Two consequences the surface depends on. Every parse tree elaborates, so a file with a
-syntax error still has types, completions and effects for every part of it that is
-readable. And a mark is a *leaf*: it never propagates, which is why one mistake is one
-diagnostic. Reaching `✗τ` at runtime is a panic naming the type.
-
----
-
-## 7. Modes
-
-The memory analysis is stated in mode vocabulary so that results about modes transfer
-(OxCaml, ICFP 2024; Lorenzen on Perceus and modes). Core does not *check* modes — it names
-them, so that [design/memory.md](../design/memory.md)'s analysis has something to be an
-analysis of:
-
-| Mode | Means | Used by |
-| --- | --- | --- |
-| `unique` | no other binding can observe this value | copy elision, in-place reuse |
-| `local` | does not escape the frame that made it | stack allocation, non-escaping closures |
-| `borrowed` | reachable through a place, not owned | `inout` parameters |
-
-A mode is a property of a *binding at a program point*, not of a type. `unique` is the one
-the implementation already relies on: it is the condition under which `take*` in
-[§5](#5-dynamic-semantics) can be a pointer move rather than a copy.
-
----
-
-## 8. Stated properties
-
-Obligations, in track order ([design/formal.md](../design/formal.md)). Each is
-`specified` — stated precisely enough to be proved or refuted — and none is `argued` or
-`mechanized`.
-
-- **T1 Type soundness.** A well-typed Core program does not get stuck: it steps, reaches a
-  value, or panics. Marks are values of their type, so a marked program is well-typed and
-  T1 covers it.
-- **T2 Effect soundness.** If `Γ ⊢ e : τ ! C` and `⟨σ, e⟩ →* ⟨σ′, v⟩` performing
-  capabilities `K`, then `K ⊆ C`. In particular `C = ∅` implies `K = ∅`: **a bare signature
-  performs no effect**, which is the claim [spec/13](../spec/13-effects.md) opens with.
-- **T3 Value semantics under sharing.** The COW implementation refines this semantics: for
-  every program, the implementation's observable behaviour is the calculus's. This is the
-  obligation `unique` in [§7](#7-modes) discharges.
-- **T4 Exclusivity.** No reduction sequence reads `⊥`. Equivalently: [§4](#4-exclusivity)'s
-  conditions are sufficient for the call rule's `take*`/`put*` window to be unobservable.
-- **T5 Data-race freedom.** `specified` and no more — stated here, proven nowhere,
-  including here. Well-typed programs with `spawn`/`scope`/channels have no data races. Values are values ([§3](#3-values-are-values)) and channel sends move, so the
-  proof obligation is that no two tasks hold places into the same storage — the concurrent
-  form of T4.
-- **T6 Fuel bounds.** Reduction-count preemption bounds the latency of a runnable task by a
-  function of pool size and fuel budget. No prior treatment exists; this is the piece of
-  the track that is a contribution rather than an application.
-- **T7 Scope semantics.** `scope` exit implies child quiescence on every exit path, and the
-  error selected when several children fail is a deterministic function of the schedule.
-
----
-
-## 9. Elaboration
-
-The surface elaborates into Core; the mapping is specified per chapter as each is
-implemented, and the interpreter and the calculus cross-check each other. The shape:
-
-| Surface | Core |
+| Surface/lowered form | Core result |
 | --- | --- |
-| `let` / `var` | `let` / `var`, modes `val` / `var` |
-| `f(&x)` | `f(… ; x)` — a place argument |
-| `xs.push(v)` | `push(v ; xs)` — UFCS is application; the receiver is the first parameter |
-| `try e` | `match e { Ok(x) ⇒ x ; Err(y) ⇒ return Err(y) }` |
-| `if` / `??` / `?.` | `match` |
-| `for` | recursion over the iterable, with `break`/`continue` as labelled exits |
-| `uses` clause | the capture set on the arrow |
-| interpolation | applications of `show` |
-| generics, traits | erased; bounds are checked before elaboration |
-| `resource` | a datatype at mode `lin` |
+| missing, `???` | `mark(expected-type)` |
+| integer, finite float, Boolean | the corresponding value |
+| interpolated string | left-to-right `show/format` primitive calls joined as a string |
+| resolved name | `read(place)`, constant force, function closure, builtin, or constructor |
+| field / index | `field(E(base), i)` / `index(E(base), E(index))` |
+| optional field/call | one `match` on the receiver: `None => None`, `Some(x) => Some(...)` |
+| method call | the resolved call with receiver inserted as argument zero |
+| call | `call` or `primitive`; labels/defaults reorder/fill arguments; `&` arguments become places |
+| range | `range(E(start), E(end), inclusive)` |
+| unary / ordinary binary | `unary` / `binary` with left-to-right operands |
+| `&&`, `||` | `if(left, right/true, false/right)` with one evaluation of left |
+| `??` | `match(left) { Some(x) => x, None => right }` |
+| `if`, `match` | the corresponding Core term; absent `else` is `()` |
+| block | `block` with `()` as an absent tail |
+| closure | `closure` with the exact capture list and summary |
+| `try e` | `match(E(e)) { Ok(x) => x, Err(y) => return(Err(y)) }` |
+| `return`, `break`, `continue` | the corresponding signal term; bare return carries `()` |
+| `spawn e` | `spawn(closure-thunk(E(e)))` |
+| `scope` / `scope deterministic` | `scope(ordinary/deterministic, E(body))` |
+| list, map, tuple | componentwise constructors in written order |
 
-Sugar that elaborates away is *not* in Core deliberately: a construct in the calculus is a
-construct every theorem must account for.
+`[E-STMT]` `let`/`var` become `bind`; plain/compound assignment becomes one assignment
+whose old value is read exactly once for the compound operation; an expression statement
+becomes `evaluate`; `assert c, m` becomes `if(c, (), panic(m))`, with the compiler's
+standard comparison message when absent. `for q in xs` becomes `for`; recovery-only
+lowered `While`/`Infinite` nodes become marks because accepted source has no such loop.
+
+`[E-SUGAR]` Collection literals/constructors, UFCS, constructor shorthand, bare variants,
+explicit type application, defaults, and formatting specs have no residual runtime
+choice: the checker records their resolved target/field/type/format data and elaboration
+copies that data into the Core term. A formatter change cannot affect this relation.
 
 ---
 
-## What is not here yet
+## 5. Sequential transition relation
 
-- **`Shared[τ]`** ([ADR-0032](../decisions/0032-shared-acyclic.md)) — not shipped, so not
-  specified. It is the one addition that will put a reference in the value domain, and
-  [§3](#3-values-are-values) is the part of this document it will cost.
-- **Refinements and ghost code** ([ADR-0036](../decisions/0036-verification-dial.md)) — the
-  verification dial is decided and unbuilt.
-- **Capability values as first-class records.** `Cap κ` is opaque here. The v0.3 capability
-  runtime makes a capability a record of functions, which is what
-  [spec/13](../spec/13-effects.md)'s "a user-declared effect cannot be performed" is
-  waiting for.
-- **Elaboration is a sketch.** [§9](#9-elaboration) is a table, not a function. Each row
-  becomes a definition as its chapter is revisited, and until then the interpreter is the
-  operative answer.
+Write `M -> M'` for one machine step and `t: <control, frames>` for the selected task.
+
+### 5.1 Evaluation order
+
+`[R-CONTEXT]` Evaluation contexts are left-to-right:
+
+```text
+E ::= []
+    | tuple(v*, E, e*) | ctor(d,c,v*,E,e*) | list(v*,E,e*)
+    | map((v,v)*,(E,e),(e,e)*) | map((v,v)*,(v,E),(e,e)*)
+    | unary(op,E) | binary(op,E,e) | binary(op,v,E)
+    | field(E,i) | index(E,e) | index(v,E) | range(E,e,k) | range(v,E,k)
+    | if(E,e,e) | match(E,arms)
+    | call(E,e*;p*) | call(v,v*,E,e*;p*)
+    | primitive(b,v*,E,e*;p*)
+    | return(E) | for(q,E,e) | spawn(E-thunk only at child start)
+```
+
+Blocks evaluate statements in order and then their tail. Guards run only after their
+pattern succeeds, in arm order. Short-circuit operators and `try` are already control
+terms. Place indices are evaluated when a place argument/target is reached, after all
+earlier written arguments. These contexts are the complete evaluation-order definition.
+
+`[R-LOCAL]` Replacing `E[e]` by `E[e']` performs the unique local reduction. Constructors
+become values when all children are values. `read(p)` copies its semantic value;
+`move(p)` takes it and writes the internal hole marker. Field/index/range and pure
+primitive results follow `[P-PURE]`. A primitive panic becomes `deliver(panic)`.
+
+`[R-CONTROL]` `if(true,a,b) -> a`, `if(false,a,b) -> b`. A match chooses the first arm
+whose pattern succeeds and guard evaluates true, extends the environment with its
+bindings, and evaluates the body. `return`, `break`, and `continue` become their signal.
+A `for` obtains the next item in the iterable's specified order, binds it, runs the body,
+and repeats; `continue` advances, `break` returns `()`, and `return`/panic/cancel/terminate
+propagate. An inclusive range at `Int.MAX` finishes after yielding it without incrementing.
+
+### 5.2 Calls, constants, and writeback
+
+`[R-CALL]` After callee and value arguments are values and place indices are fixed:
+
+1. take each inout place left-to-right, leaving a hole;
+2. allocate a frame with value parameters, taken inout values, locals, return site,
+   writeback places, and its static cleanup plan;
+3. evaluate the body;
+4. on ordinary `value(v)` or `return(v)`, clean remaining local linear leaves, put the
+   final inout parameters back left-to-right, pop the frame, and deliver `v`;
+5. on break/continue escaping the frame, produce a panic (static checking prevents this);
+6. on panic/cancel/terminate, do not write back: the taken values are owned by this frame
+   and its structural cleanup closes them while the caller is also unwinding.
+
+Calling a closure first installs its captured values/cells. Calling a primitive follows
+`[P-PURE]`, `[P-DRIVER]`, or the concurrency rules. Function entry consumes one fuel unit
+and is a cancellation checkpoint.
+
+`[R-CONST]` Forcing an uninitialized constant evaluates dependencies in `K` order and then
+its initializer in a scheduler-atomic root frame. The first value is cached. A first
+panic is cached and re-raised at every later force. A recursive force is impossible in a
+checked program; a recovery program raises the recorded constant-cycle panic.
+
+### 5.3 Normal structural cleanup and unwind
+
+`[R-CLEAN]` Leaving a block/frame normally computes `[S-CLEANUP-PLAN]` for each still-live
+binding in reverse declaration order. The task enters `unwind(value(v), plan)`. Each plan
+entry is an ordinary call and may consume fuel, cross the driver, spawn inside a nested
+scope, or suspend. After the plan empties, the original value continues.
+
+`[R-UNWIND]` An abrupt signal first cancels open child scopes, then builds cleanup plans
+for frames from inner to outer. `cleanup-shield` is incremented while a plan runs, so
+cancel checkpoints do not replace the active signal. A cleanup panic or termination is
+appended to the primary signal's suppressed list, its own cleanup plan is run, and the
+remaining original plan continues. Thus one failing `close` cannot skip a later one.
+When the last affected frame/scope is quiescent, the primary signal resumes propagation.
+
+`[R-DROP]` Explicit abandonment (`let _`, wildcard, overwritten value, or unvisited part
+of a consuming iterator) invokes the same plan and transition, not a separate destructor
+path.
+
+---
+
+## 6. Concurrent transition relation
+
+### 6.1 Scheduling and checkpoints
+
+`[R-SCHEDULE]` If no task is current, the machine sends the ordered runnable ids and
+`event` to `D.choose`. The reply must name a listed id; it becomes current, is removed
+from `ready`, and `event` increments. Production FIFO chooses index zero. Seeded/replay
+simulation follows `[P-DRIVER]`. A task whose fuel reaches zero is appended to `ready`,
+refuelled, and descheduled. Loop back-edges and function entries decrement fuel and check
+level-triggered cancellation.
+
+`[R-SPAWN]` In an open lexical scope, `spawn(thunk)` copies the checked capture values,
+allocates the least task id, records it in the scope's spawn-order children, appends it to
+`ready`, and returns `task(id)` immediately. The child begins by evaluating the thunk;
+the operand was not evaluated in the parent.
+
+`[R-JOIN]` Joining a retired successful task returns a semantic copy of its `Data` result.
+Otherwise the caller joins the task's waiter list and blocks. Completion wakes joiners in
+FIFO order. Joining twice is allowed. A cancelled handle has no guest-observable result;
+its owning failed scope propagates first.
+
+### 6.2 Scopes, failure, and cancellation
+
+`[R-SCOPE]` Entering a scope allocates the least scope id and pushes it on its owner's open
+scope stack. Ordinary body completion waits for every still-live child without cancelling
+it; after every child retires, the body value is delivered and the scope is freed. Abrupt
+completion follows `[R-UNWIND]` and cancels live children. A lexical task cannot outlive
+either transition.
+
+`[R-CHILD-FAIL]` The first non-cancellation child panic is stored as the scope failure,
+siblings and their descendant scopes are marked cancelled, and the owner becomes waiting.
+Because the machine takes one task step at a time and cancellation is level-triggered,
+later sibling failures arise only from shielded cleanup and are suppressed on the first.
+After every child retires, the owner unwinds with the stored failure. A child returning
+`Err` is an ordinary value and does not trigger this rule.
+
+`[R-CANCEL]` A cancelled task receives `cancel` at its next suspension or fuel checkpoint.
+It begins `[R-UNWIND]`. A checkpoint inside cleanup observes `cleanup-shield > 0` and
+continues the cleanup; cancellation is delivered again after the shield falls until the
+task retires. Cancellation alone is swallowed by the scope that requested it; its
+non-cancellation suppressed cleanup failures are attached to the scope's primary failure.
+
+### 6.3 Channels
+
+`[R-CHANNEL]` `channel(n)` panics for `n < 0`; otherwise it allocates the least channel id
+with capacity `n`, open, and empty FIFO structures.
+
+`[R-SEND]` Sending to a closed channel panics. If a receiver waits, the value transfers
+atomically to the oldest receiver and both tasks become runnable. Otherwise, when queue
+length is below capacity, append the moved value and return `()`. Otherwise enqueue the
+sender with ownership of the value and block. At capacity zero only the receiver-handoff
+case succeeds.
+
+`[R-RECEIVE]` If the queue is nonempty, remove its front value; if a sender waits, move the
+oldest sender's value into the newly free queue slot and wake it. Return `Some(value)`. If
+the queue is empty and a rendezvous sender waits, transfer and wake it. If empty and
+closed, return `None`. Otherwise enqueue the receiver and block.
+
+`[R-CLOSE-CHANNEL]` Closing marks the channel closed; closing again succeeds. It wakes all
+receivers: queued values are assigned FIFO, remaining receivers receive `None`. Waiting
+senders are woken to take the closed-channel panic. A cancellation racing a handoff is
+resolved by whichever whole machine transition occurs first, so a message is either
+fully transferred or remains owned by its sender.
+
+`[R-DEADLOCK]` If `result` is absent, no task is runnable/current, at least one nonretired
+task is blocked, and no driver reply is pending, the root receives panic
+`every task is blocked: the program cannot make progress`. Its unwind may itself unblock
+cleanup work; the machine reports only after that unwind reaches quiescence.
+
+### 6.4 Process termination
+
+`[R-TERMINATE]` The first `terminate(code)` from any task becomes `primary`. Every task is
+marked globally cancelled, including the root, except that the initiating task continues
+its active unwind. Open scopes cancel and wait; all tasks run shielded structural cleanup.
+Later termination requests and cleanup panics are suppressed on `primary`. Only when all
+tasks/scopes retire does the machine finish.
+
+`[R-MAIN]` Root `()` or `Ok(())` finishes with code 0. Root `Err(e)` displays `e` to
+stderr, records `exit(1)`, and follows `[R-TERMINATE]`. A root panic with no termination
+finishes code 1 and renders the panic. For a termination primary, code is the requested
+code except that code 0 becomes 1 when any nonsuppressed-cancellation cleanup panic is
+attached; an already nonzero code is preserved. Suppressed failures are rendered. The
+driver's `finish` check runs before the result is returned. The compiler library returns
+this result as data and never terminates its host process.
+
+---
+
+## 7. Deterministic scopes
+
+`[D-OWNERS]` The static owner of the scope body is its scope site; each lexical spawn site
+is another owner. Named helpers retain the caller owner. Concrete callbacks retain their
+known owner; a structural callback is unknown. Channel identities are allocation sites or
+external parameter identities and flow through locals, captures, parameters, returns,
+branches, and loops.
+
+`[D-CONTRACT]` For a successfully checked deterministic scope, consider any two executions
+that begin with equal guest values and equal driver worlds but whose `choose` replies are
+different legal runnable tasks. If both executions finish without panic, their scope
+result and their non-scheduler driver trace are equal. This schedule-independence
+proposition is `specified`, not `argued` or `mechanized`. Its static premises are exactly
+`[S-SCOPE]`; runtime execution is otherwise the ordinary scope relation.
+
+---
+
+## 8. Stated propositions
+
+Each statement is `specified` by the cited closed rules. None has a paper proof or proof
+artifact in this repository.
+
+- **T1 Type soundness.** A closed well-typed Core machine either steps, finishes, or
+  produces a defined panic/termination; it does not require an undefined rule.
+- **T2 Authority/capture soundness.** Every exercised primitive authority belongs to the
+  call-substituted authority projection, unless `U` is true, in which case the answer is
+  explicitly unknown rather than an under-approximation.
+- **T3 Value semantics.** Replacing semantic copies by COW sharing/reuse does not change a
+  Core observation: values contain no guest-observable mutable location.
+- **T4 Exclusivity.** A checked transition never reads the internal hole left by an
+  inout take; `[S-READS]` and `[S-OVERLAP]` exclude every concurrent read in that window.
+- **T5 Data-race freedom.** In this shipped Core (without `Shared`), two tasks never own
+  access to the same mutable guest place: spawn copies `Copy` captures and identity-owned
+  payloads require `Data`. This proposition is `specified`, not `argued` or `mechanized`.
+- **T6 Production preemption.** Under the production FIFO strategy, a continuously
+  runnable task is selected after at most one fuel slice per runnable predecessor.
+  Simulation strategies need not be fair; they are exploration strategies, not a
+  liveness promise.
+- **T7 Scope/termination quiescence.** A scope result, propagated failure, cancellation,
+  or process result is produced only after every structural child and cleanup plan it
+  owns has retired.
+
+The [rule index](core-index.md) ties each proposition and each shipped surface form to
+checker/backend fixtures. Tests are conformance evidence, not proofs of these propositions.
+
+---
+
+## 9. Deliberate boundary
+
+- Capability values and attenuation extend values, summaries, and `[P-DRIVER]` when that
+  runtime lands; current ambient primitives already exercise nominal authority.
+- Information flow is a separate per-value/program-counter relation under ADR-0084. No
+  authority result in this Core is presented as flow evidence.
+- `Shared`, actors, components, refinements, tagged strings, user trait implementations,
+  and effect rows in stored function types are not shipped and have no placeholder rule.
+  Their ADR must extend this grammar and index before implementation can claim the gate.

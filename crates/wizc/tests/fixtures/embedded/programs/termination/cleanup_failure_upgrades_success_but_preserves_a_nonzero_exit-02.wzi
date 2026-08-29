@@ -1,0 +1,17 @@
+resource Fragile {
+    name: String
+}
+
+fn close(value: Fragile) uses io {
+    match value {
+        Fragile(name: name) => {
+            print("closed {name}")
+            panic("cleanup failed")
+        }
+    }
+}
+
+fn main() uses io, proc {
+    let value = Fragile(name: "value")
+    exit(4)
+}

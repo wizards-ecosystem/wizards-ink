@@ -1,0 +1,123 @@
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+use serde::Serialize;
+use wizc::api::Session;
+use wizc::interp::ModuleUnit;
+use wizc::project;
+use wizc::runtime::ProductionDriver;
+
+#[derive(Serialize)]
+struct Report {
+    implementation: &'static str,
+    elapsed_ns: u128,
+    iterations: u64,
+    output: String,
+    counters: wizc::memory::RuntimeCounters,
+}
+
+fn run(
+    program: &wizc::vm::Program,
+    native: &wizc::native::NativeProgram,
+    session: &Session,
+    main: wizc::check::types::FnId,
+) -> Result<String, String> {
+    let mut stdout = Vec::new();
+    let mut stderr = Vec::new();
+    let mut driver = ProductionDriver::new(Vec::new(), 0, &mut stdout, &mut stderr);
+    let result = {
+        let mut vm = wizc::vm::Vm::new_native(program, &session.checked, &mut driver, native);
+        vm.call_named_fn(main)
+    };
+    if result.is_err() {
+        return Err("benchmark program trapped".to_string());
+    }
+    String::from_utf8(stdout).map_err(|error| error.to_string())
+}
+
+fn main() -> Result<(), String> {
+    let path = std::env::args_os()
+        .nth(1)
+        .map(PathBuf::from)
+        .ok_or_else(|| "usage: memory_bench <program.wzi>".to_string())?;
+    let source = std::fs::read_to_string(&path).map_err(|error| error.to_string())?;
+    let modules = vec![project::analyze_source(
+        "main",
+        &path.to_string_lossy(),
+        source,
+    )];
+    let session = Session::from_modules(modules, 0);
+    let diagnostics = session.diagnostics();
+    if !diagnostics.is_empty() {
+        return Err(format!("benchmark does not check: {diagnostics:?}"));
+    }
+    let units: Vec<ModuleUnit> = session
+        .modules
+        .iter()
+        .map(|module| ModuleUnit {
+            name: module.name.clone(),
+            path: module.path.clone(),
+            source: &module.source,
+            ast: &module.lowered.module,
+        })
+        .collect();
+    let program = wizc::vm::compile(&session.checked, &units);
+    let native = wizc::native::NativeProgram::compile(&program)?;
+    if std::env::var_os("WIZZY_BENCH_DUMP").is_some() {
+        for (body_id, body) in program.bodies.iter().enumerate() {
+            eprintln!(
+                "body {body_id} {} native={}",
+                body.name,
+                native.supports(wizc::vm::code::BodyId(body_id as u32))
+            );
+            eprintln!("scalar types: {:?}", body.scalar_types);
+            for (pc, op) in body.code.iter().enumerate() {
+                eprintln!("{pc:04} {op:?}");
+            }
+        }
+    }
+    let main = session
+        .checked
+        .main_fn()
+        .ok_or_else(|| "benchmark has no main".to_string())?;
+    let main_body = program
+        .fns
+        .get(main.0 as usize)
+        .copied()
+        .ok_or_else(|| "benchmark main has no compiled body".to_string())?;
+    native
+        .require_native_hot_paths(&program, main_body)
+        .map_err(|error| format!("benchmark hot path is not fully native: {error}"))?;
+
+    run(&program, &native, &session, main)?;
+    wizc::memory::stop_runtime_counters();
+    let started = Instant::now();
+    let mut iterations = 0;
+    let output = loop {
+        let output = run(&program, &native, &session, main)?;
+        iterations += 1;
+        if started.elapsed() >= Duration::from_millis(250) {
+            break output;
+        }
+    };
+    let elapsed_ns = started.elapsed().as_nanos() / iterations as u128;
+    wizc::memory::reset_runtime_counters();
+    let evidence = run(&program, &native, &session, main)?;
+    let counters = wizc::memory::runtime_counters();
+    wizc::memory::stop_runtime_counters();
+    if evidence != output {
+        return Err("instrumented execution changed benchmark output".to_string());
+    }
+    println!(
+        "{}",
+        serde_json::to_string(&Report {
+            implementation: "wizzy-native",
+            elapsed_ns,
+            iterations,
+            output,
+            counters,
+        })
+        .map_err(|error| error.to_string())?
+    );
+    Ok(())
+}

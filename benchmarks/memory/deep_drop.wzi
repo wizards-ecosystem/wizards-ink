@@ -1,0 +1,25 @@
+struct Node {
+    next: Node?
+}
+
+fn build(count: Int) -> Node {
+    var node = Node(next: None)
+    for _ in 0..count {
+        node = Node(next: Some(node))
+    }
+    node
+}
+
+fn discard() {
+    let node = build(1000000)
+    assert node.next != None
+}
+
+fn main() uses io {
+    discard()
+    var total = 0
+    for i in 0..100000 {
+        total += i
+    }
+    print("{total}")
+}

@@ -15,7 +15,7 @@ pub fn map<T, U>(xs: List<T>, f: fn(T) -> U) -> List<U> {
     out
 }
 
-pub fn filter<T>(xs: List<T>, keep: fn(T) -> Bool) -> List<T> {
+pub fn filter<T: Copy>(xs: List<T>, keep: fn(T) -> Bool) -> List<T> {
     var out: List<T> = []
     for x in xs {
         if keep(x) {
@@ -30,4 +30,20 @@ pub fn map<T, U>(o: T?, f: fn(T) -> U) -> U? {
         Some(x) => Some(f(x))
         None => None
     }
+}
+
+pub fn sort_by_key<T: Copy, K: Ord + Copy>(values: inout List<T>, key: fn(T) -> K) {
+    var keyed: List<(K, Int)> = []
+    var index = 0
+    for value in values {
+        keyed.push((key(value), index))
+        index = index + 1
+    }
+    keyed.sort()
+
+    var reordered: List<T> = []
+    for (_, original) in keyed {
+        reordered.push(values[original])
+    }
+    values = reordered
 }

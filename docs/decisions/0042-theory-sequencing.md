@@ -1,6 +1,7 @@
 # ADR-0042: What the Theory Track Gates
 
-- Status: accepted
+- Status: accepted; calculus completeness threshold amended by
+  [ADR-0085](0085-the-core-gate-is-an-executable-relation.md)
 - Date: 2026-08-24
 - Supersedes: [ADR-0023](0023-theory-first.md) §3's data-race-freedom gate
 - Amends: [design/formal.md](../design/formal.md)

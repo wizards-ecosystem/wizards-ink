@@ -1,6 +1,7 @@
 //! Dial-3 effects: a `uses` clause is exactly what the body does, in both
 //! directions, and nobody writes one by hand.
 
+use wizc::api::Session;
 use wizc::check::Checked;
 use wizc::project;
 
@@ -59,6 +60,46 @@ fn fixed(source: &str) -> String {
         );
     }
     out
+}
+
+#[test]
+fn the_full_capture_summary_keeps_behavior_unknown_and_provenance() {
+    let source = include_str!(
+        "fixtures/embedded/programs/effects/the_full_capture_summary_keeps_behavior_unknown_and_provenance-01.wzi"
+    );
+    let modules = vec![project::analyze_source(
+        "main",
+        "main.wzi",
+        source.to_string(),
+    )];
+    let session = Session::from_modules(modules, 0);
+    let rows = session.effects();
+    let wait = rows.iter().find(|row| row.function == "wait").unwrap();
+    assert!(wait.effects.is_empty());
+    assert_eq!(wait.behavior, ["state", "suspend"]);
+    assert!(!wait.unknown);
+    let stop = rows.iter().find(|row| row.function == "stop").unwrap();
+    assert_eq!(stop.behavior, ["terminate"]);
+    assert_eq!(stop.origins.len(), 1);
+    assert_eq!(stop.origins[0].module, "std");
+    assert_eq!(stop.origins[0].effect, "proc");
+    assert_eq!(stop.origins[0].provenance, "ambient");
+    let main = rows.iter().find(|row| row.function == "main").unwrap();
+    assert!(
+        main.origins
+            .iter()
+            .any(|origin| origin.effect == "io" && origin.provenance == "captured")
+    );
+
+    let marked = Session::from_modules(
+        vec![project::analyze_source(
+            "main",
+            "main.wzi",
+            "fn unfinished() -> Int { ??? }".to_string(),
+        )],
+        0,
+    );
+    assert!(marked.effects()[0].unknown);
 }
 
 // ---- the contract ----
@@ -446,9 +487,8 @@ fn a_late_assignment_propagates_to_every_caller() {
     );
 }
 
-/// A declared effect is never a namespace to roll up into: `uses ai.ask` must
-/// not canonicalise to `uses ai`, or a body doing `ai` could hide behind a name
-/// it invented.
+/// Equal text does not let a module's nominal effect stand in for std
+/// authority.
 #[test]
 fn a_sub_effect_cannot_impersonate_its_parent() {
     let source = include_str!(
@@ -456,9 +496,10 @@ fn a_sub_effect_cannot_impersonate_its_parent() {
     );
     let found = codes(source);
     assert!(
-        found.contains(&"duplicate-effect"),
-        "a module may not extend std's `io`: {found:?}"
+        found.contains(&"wrong-effects"),
+        "local `io.extra` must stay distinct from std `io`: {found:?}"
     );
+    assert!(!found.contains(&"duplicate-effect"), "{found:?}");
 }
 
 /// An effect belongs to the module that declared it.
@@ -490,6 +531,58 @@ fn effect_visibility_is_module_scoped() {
 }
 
 #[test]
+fn imported_effect_namespaces_expose_exactly_their_public_members() {
+    let library = wizc::project::analyze_source(
+        "lib",
+        "lib.wzi",
+        include_str!(
+            "fixtures/embedded/programs/effects/imported_effect_namespaces_expose_exactly_their_public_members-01.wzi"
+        )
+        .to_string(),
+    );
+    let user = wizc::project::analyze_source(
+        "main",
+        "main.wzi",
+        include_str!(
+            "fixtures/embedded/programs/effects/imported_effect_namespaces_expose_exactly_their_public_members-02.wzi"
+        )
+        .to_string(),
+    );
+    let checked = wizc::project::check_modules(&[library, user], 1);
+    let found: Vec<&str> = checked
+        .module_tables
+        .iter()
+        .flat_map(|table| table.diagnostics.iter().map(|diagnostic| diagnostic.code))
+        .collect();
+    assert!(found.contains(&"private-effect"), "{found:?}");
+
+    let library = wizc::project::analyze_source(
+        "lib",
+        "lib.wzi",
+        include_str!(
+            "fixtures/embedded/programs/effects/imported_effect_namespaces_expose_exactly_their_public_members-03.wzi"
+        )
+        .to_string(),
+    );
+    let user = wizc::project::analyze_source(
+        "main",
+        "main.wzi",
+        include_str!(
+            "fixtures/embedded/programs/effects/imported_effect_namespaces_expose_exactly_their_public_members-04.wzi"
+        )
+        .to_string(),
+    );
+    let checked = wizc::project::check_modules(&[library, user], 1);
+    let found: Vec<&str> = checked
+        .module_tables
+        .iter()
+        .flat_map(|table| table.diagnostics.iter().map(|diagnostic| diagnostic.code))
+        .collect();
+    assert!(!found.contains(&"private-effect"), "{found:?}");
+    assert!(!found.contains(&"unknown-effect"), "{found:?}");
+}
+
+#[test]
 fn an_effect_may_only_be_declared_once() {
     assert!(
         codes(include_str!(
@@ -497,12 +590,57 @@ fn an_effect_may_only_be_declared_once() {
         ))
         .contains(&"duplicate-effect")
     );
-    assert!(
-        codes(include_str!(
-            "fixtures/embedded/programs/effects/an_effect_may_only_be_declared_once-02.wzi"
-        ))
-        .contains(&"duplicate-effect")
+    let local_std_spelling = codes(include_str!(
+        "fixtures/embedded/programs/effects/an_effect_may_only_be_declared_once-02.wzi"
+    ));
+    assert!(!local_std_spelling.contains(&"duplicate-effect"));
+}
+
+#[test]
+fn unrelated_modules_may_own_equal_effect_paths() {
+    let first = wizc::project::analyze_source(
+        "first",
+        "first.wzi",
+        include_str!(
+            "fixtures/embedded/programs/effects/unrelated_modules_may_own_equal_effect_paths-01.wzi"
+        )
+        .to_string(),
     );
+    let second = wizc::project::analyze_source(
+        "second",
+        "second.wzi",
+        include_str!(
+            "fixtures/embedded/programs/effects/unrelated_modules_may_own_equal_effect_paths-02.wzi"
+        )
+        .to_string(),
+    );
+    let checked = wizc::project::check_modules(&[first, second], 0);
+    let found: Vec<&str> = checked
+        .module_tables
+        .iter()
+        .flat_map(|table| table.diagnostics.iter().map(|diagnostic| diagnostic.code))
+        .collect();
+    assert!(!found.contains(&"duplicate-effect"), "{found:?}");
+    let first_module = wizc::check::types::ModuleId(wizc::check::world::STD_MODULES as u32);
+    let second_module = wizc::check::types::ModuleId(first_module.0 + 1);
+    let first = checked
+        .world
+        .effects
+        .lookup_in(first_module, "cache.read")
+        .unwrap();
+    let second = checked
+        .world
+        .effects
+        .lookup_in(second_module, "cache.read")
+        .unwrap();
+    assert_ne!(first, second);
+}
+
+#[test]
+fn standard_effects_resolve_through_import_aliases() {
+    clean(include_str!(
+        "fixtures/embedded/programs/effects/standard_effects_resolve_through_import_aliases-01.wzi"
+    ));
 }
 
 /// Reassigning a function-valued `var` is ordinary code, not an escape.

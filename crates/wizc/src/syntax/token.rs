@@ -47,6 +47,7 @@ pub enum TokenKind {
     Spawn,
     Scope,
     Resource,
+    Opaque,
     // Reserved words: lexed as one kind, rejected with guidance at parse time
     Reserved,
 
@@ -133,9 +134,10 @@ pub fn keyword(text: &str) -> Option<TokenKind> {
         "spawn" => Spawn,
         "scope" => Scope,
         "resource" => Resource,
+        "opaque" => Opaque,
         "trait" | "impl" | "actor" | "shared" | "unsafe" | "extern" | "where" | "defer"
         | "while" | "do" | "loop" | "query" | "requires" | "ensures" | "spec" | "fip"
-        | "component" => Reserved,
+        | "component" | "deterministic" => Reserved,
         _ => return None,
     })
 }

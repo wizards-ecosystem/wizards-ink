@@ -5,9 +5,10 @@ Decisions: [ADR-0024](../decisions/0024-derived-traits.md),
 [ADR-0067](../decisions/0067-set-and-deque.md), and
 [ADR-0069](../decisions/0069-float-order-agrees-with-equality.md), and
 [ADR-0071](../decisions/0071-identity-payloads-require-data.md), and
-[ADR-0077](../decisions/0077-ordering-keys-are-evaluated-before-mutation.md).
+[ADR-0077](../decisions/0077-ordering-keys-are-evaluated-before-mutation.md), and
+[ADR-0082](../decisions/0082-linearity-is-structural.md).
 
-Wizzy has five traits. Nobody implements them, and there is no
+Wizzy has six traits. Nobody implements them, and there is no
 `trait` or `impl` keyword: they are **derived structurally** by the compiler, and their
 only surface syntax is a **bound** on a type parameter.
 
@@ -18,22 +19,25 @@ only surface syntax is a **bound** on a type parameter.
 | `Ord` | `< <= > >=`, `sort`, and ordering keys | `<T: Ord>` |
 | `Hash` | being a map key or set element | `<K: Hash>` |
 | `Data` | crossing into an identity-owned message or result | `<T: Data>` |
+| `Copy` | duplicating a value rather than moving it | `<T: Copy>` |
 
 ## Derivation is structural
 
 A type has a trait exactly when everything it is built from has it.
 
-| Type | `Show` | `Eq` | `Ord` | `Hash` | `Data` |
-| --- | --- | --- | --- | --- | --- |
-| `Int`, `String`, `Bool` | ✓ | ✓ | ✓ | ✓ | ✓ |
-| `Range` | ✓ | ✓ | ✓ | ✓ | ✓ |
-| `Float` | ✓ | ✓ | ✓ | **✗** | ✓ |
-| `fn(...) -> T` | ✗ | ✗ | ✗ | ✗ | ✗ |
-| `Task<T>`, `Channel<T>`, resource | ✗ | ✗ | ✗ | ✗ | ✗ |
-| `Map<K, V>` | as `K`, `V` | as `K`, `V` | **✗** | as `K`, `V` | as `K`, `V` |
-| `Set<T>` | as `T` | as `T` | **✗** | as `T` | as `T` |
-| tuple, `List<T>`, `Deque<T>`, ordinary struct, enum | as its parts | as its parts | as its parts | as its parts | as its parts |
-| `Desc<T>` | as `T` | as `T` | reverse of `T` | as `T` | as `T` |
+| Type | `Show` | `Eq` | `Ord` | `Hash` | `Data` | `Copy` |
+| --- | --- | --- | --- | --- | --- | --- |
+| `Int`, `String`, `Bool` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `Range` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `Float` | ✓ | ✓ | ✓ | **✗** | ✓ | ✓ |
+| `fn(...) -> T` | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ |
+| `Task<T>`, `Channel<T>` | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ |
+| resource | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ |
+| opaque non-resource | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ |
+| `Map<K, V>` | as `K`, `V` | as `K`, `V` | **✗** | as `K`, `V` | as `K`, `V` | as `K`, `V` |
+| `Set<T>` | as `T` | as `T` | **✗** | as `T` | as `T` | as `T` |
+| tuple, `List<T>`, `Deque<T>`, ordinary struct, enum | as its parts | as its parts | as its parts | as its parts | as its parts | as its parts |
+| `Desc<T>` | as `T` | as `T` | reverse of `T` | as `T` | as `T` | as `T` |
 
 `Float` is ordered but never hashable. Every Float is finite, so its numeric order is
 total. The two signed zeros are equal and compare equal, while `Show` preserves their
@@ -51,7 +55,8 @@ lie. Deques compare lexicographically from front to back, like lists.
 `Data` is the memory boundary, not an operator. It excludes every identity-bearing value
 and anything containing one. `Task<T>` and `Channel<T>` require `T: Data`, and the result
 of `spawn` must be `Data`; ordinary lists of task or channel handles remain legal. `Data`
-neither implies nor is implied by any of the four operation traits.
+implies `Copy`, because identity-free data is duplicable. `Copy` does not imply `Data`:
+functions and task/channel handles copy but may not cross an identity-owned payload.
 
 ## Bounds
 
@@ -66,7 +71,7 @@ fn largest<T: Ord>(xs: List<T>, fallback: T) -> T {
     best
 }
 
-fn tally<K: Hash>(keys: List<K>) -> Map<K, Int> {
+fn tally<K: Hash + Copy>(keys: List<K>) -> Map<K, Int> {
     var out = Map<K, Int>()
     for k in keys {
         out[k] = (out[k] ?? 0) + 1
@@ -82,14 +87,14 @@ struct Keyed<K: Hash, V> {
 
 - Several bounds are joined with `+`: `<T: Show + Ord>`.
 - `Ord` and `Hash` each **imply** `Eq`, so `T: Ord` never needs `+ Eq`.
-- `Data` has no implied bounds and no other bound implies it.
+- `Data` implies `Copy`; no other bound implies `Data`.
 - For every ordered value, `a == b` exactly when its derived order compares equal.
-- An unbounded parameter still supports only what every type supports
-  ([chapter 3](03-types.md)) — it can be moved, copied, stored and matched, and nothing
-  else.
-- `Map<K, V>` carries a built-in `K: Hash`, so the error lands on the type
+- An unbounded parameter supports only what every type supports
+  ([chapter 3](03-types.md)) — it can be moved once, stored, returned, and matched.
+  Duplicating it requires `T: Copy`.
+- `Map<K, V>` carries built-in `K: Hash + Copy`, so the error lands on the type
   (`Map<Float, Int>`), not on a lookup deep inside a body.
-- `Set<T>` likewise carries `T: Hash`, so `Set<Float>` and `Set<T>` in an unbounded
+- `Set<T>` likewise carries `T: Hash + Copy`, so `Set<Float>` and `Set<T>` in an unbounded
   generic signature are rejected at the type.
 
 Bounds are checked wherever a generic is used, against the resolved type arguments:
@@ -136,5 +141,5 @@ There are none yet, and when they arrive they will not be `trait`/`impl` blocks 
 has no methods to attach an impl to. The shape is a named set of function signatures
 satisfied **structurally**, the same way `x.draw()` already resolves to an in-scope
 `draw` whose first parameter fits. Nothing is built until the example corpus contains a
-program the five derived traits cannot express
+program the six derived traits cannot express
 ([ADR-0024](../decisions/0024-derived-traits.md), [ADR-0016](../decisions/0016-corpus-split-and-gates.md)).

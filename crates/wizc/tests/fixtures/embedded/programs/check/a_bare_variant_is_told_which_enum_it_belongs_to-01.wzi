@@ -1,8 +1,0 @@
-enum Color {
-    Red
-    Green
-}
-
-fn f() -> Color {
-    Red
-}

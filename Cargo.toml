@@ -17,3 +17,4 @@ clap = { version = "4", features = ["derive"] }
 # UAX #11 East Asian Width. A column is a column on a terminal, and the table
 # that says which characters take two of them is not one to keep by hand.
 unicode-width = "0.1"
+cranelift = { version = "0.135.1", features = ["jit", "module", "native"] }

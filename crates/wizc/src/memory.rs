@@ -12,6 +12,23 @@ use crate::api::{Location, Session};
 use crate::interp::ModuleUnit;
 use crate::vm::code::{Body, Callee, Op, Proj};
 
+pub use crate::interp::heap::RuntimeCounters;
+
+/// Reference-count and reuse events on the calling OS thread since the last reset.
+pub fn runtime_counters() -> RuntimeCounters {
+    crate::interp::heap::counters()
+}
+
+/// Starts a fresh counter interval without changing live objects or reuse pools.
+pub fn reset_runtime_counters() {
+    crate::interp::heap::reset_counters();
+}
+
+/// Stops event collection. Ownership and reclamation continue unchanged.
+pub fn stop_runtime_counters() {
+    crate::interp::heap::stop_counters();
+}
+
 /// One place the engine decided not to copy.
 #[derive(Clone, Serialize)]
 pub struct Decision {
@@ -65,7 +82,7 @@ pub fn explain(session: &Session) -> Vec<FnMemory> {
             .filter_map(|(at, (op, span))| {
                 let (kind, path) = match op {
                     Op::TakePlace(_, _, path) => ("threaded", *path),
-                    Op::WritePath(_, path, _) => ("written", *path),
+                    Op::WritePath(_, path, _) | Op::TakeWritePath(_, path, _) => ("written", *path),
                     _ => return None,
                 };
                 let hops = program.paths[path as usize]
@@ -101,10 +118,10 @@ pub fn render(report: &[FnMemory]) -> String {
     let mut text = String::new();
     if report.is_empty() {
         return "nothing here owns anything long enough to decide about.\n\n\
-                Reference counting with copy-on-write at the point of mutation is what\n\
-                every value gets. RC insertion and elision, drop-guided reuse, and\n\
-                deferred frees are the rest of the engine and are not built — see\n\
-                docs/design/memory.md.\n"
+                WIR-M still makes ownership explicit: it borrows read-only arguments,\n\
+                transfers last uses, releases dead registers on their exact CFG edge,\n\
+                reuses dead exact-type cells within one frame, and budgets large drops\n\
+                per green thread. See docs/design/memory.md.\n"
             .to_string();
     }
     for entry in report {
@@ -136,9 +153,11 @@ pub fn render(report: &[FnMemory]) -> String {
          place, the callee or the write mutates it in place because nothing else\n\
          holds it, and it goes back. A path costs one clone per hop that something\n\
          else really does share.\n\n\
-         Everything else is reference-counted with copy-on-write at the point of\n\
-         mutation. RC insertion and elision, drop-guided reuse, and deferred frees\n\
-         are the rest of the engine and are not built — see docs/design/memory.md.\n",
+         WIR-M borrows read-only arguments, transfers last uses, and releases dead\n\
+         registers on their exact CFG edge. Raw non-atomic headers answer uniqueness;\n\
+         dead exact-type cells may be reused only by the same active frame; large\n\
+         drops are drained by budget on their owning green thread. Runtime event\n\
+         totals are available through `wizc::memory::runtime_counters`.\n",
     );
     text
 }

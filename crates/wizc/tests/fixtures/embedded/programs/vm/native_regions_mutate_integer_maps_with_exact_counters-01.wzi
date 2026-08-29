@@ -1,0 +1,10 @@
+fn main() uses io {
+    var values: List<Int> = []
+    var table = Map<Int, Int>()
+    for i in 0..16 {
+        values.push(i + 1)
+        table[i] = i + 1
+    }
+    let found = table[15] ?? 0
+    print("{values[15] + found}")
+}

@@ -1,4 +1,4 @@
-// Traits: four of them, all derived structurally, all asked for by bound.
+// Traits are derived structurally and asked for by bound.
 
 struct Cell {
     row: Int
@@ -11,8 +11,8 @@ enum Priority {
     Low(String)
 }
 
-// `Ord` is what `sort` needs — and `Ord` implies `Eq`, so `==` comes with it.
-fn largest<T: Ord>(xs: List<T>, fallback: T) -> T {
+// This implementation replaces and returns candidates, so it also asks for `Copy`.
+fn largest<T: Ord + Copy>(xs: List<T>, fallback: T) -> T {
     var best = fallback
     for x in xs {
         if x > best {
@@ -22,8 +22,8 @@ fn largest<T: Ord>(xs: List<T>, fallback: T) -> T {
     best
 }
 
-// `Hash` is what a map key needs. Nothing else about K is known.
-fn tally<K: Hash>(keys: List<K>) -> Map<K, Int> {
+// A map key must be hashable and copyable.
+fn tally<K: Hash + Copy>(keys: List<K>) -> Map<K, Int> {
     var out = Map<K, Int>()
     for k in keys {
         out[k] = (out[k] ?? 0) + 1

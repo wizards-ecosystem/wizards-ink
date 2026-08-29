@@ -265,6 +265,15 @@ fn a_callback_may_block_because_it_runs_on_the_wizzy_stack() {
 }
 
 #[test]
+fn sort_by_key_callbacks_may_suspend() {
+    let (out, panic) = run(include_str!(
+        "fixtures/embedded/programs/concurrency/sort_by_key_callbacks_may_suspend-01.wzi"
+    ));
+    assert!(panic.is_empty(), "{panic}");
+    assert_eq!(out, "key 2 after 20\nkey 1 after 10\n[1, 2]\n");
+}
+
+#[test]
 fn no_builtin_calls_back_into_wizzy_any_more() {
     // `Option.map` was the last one. It is a prelude function now, so its
     // callback runs on the Wizzy stack and parks like anything else — the

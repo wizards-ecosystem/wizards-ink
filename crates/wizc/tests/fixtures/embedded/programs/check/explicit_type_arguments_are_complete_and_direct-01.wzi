@@ -1,0 +1,24 @@
+fn pair<A, B>(a: A, b: B) -> (A, B) {
+    (a, b)
+}
+
+fn one() -> Int {
+    1
+}
+
+fn identity<T>(value: T) -> T {
+    value
+}
+
+fn keep<T: Hash>(value: T) -> T {
+    value
+}
+
+fn f() {
+    let _ = pair<Int>(1, 2)
+    let _ = one<Int>()
+    let stored: fn(Int) -> Int = identity
+    let _ = stored<Int>(1)
+    let _ = keep<Float>(1.0)
+    let _ = identity<_>(1)
+}

@@ -68,6 +68,19 @@ fn program(name: &str) -> String {
     file.display().to_string()
 }
 
+fn project_program(name: &str) -> (String, String) {
+    let root = std::env::temp_dir().join(format!("wizzy-mcp-{name}"));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("src")).expect("temp");
+    let file = root.join("src/main.wzi");
+    std::fs::write(
+        &file,
+        "fn main() uses io {\n    let name = \"ada\"\n    print(\"hello, {name}\")\n}\n",
+    )
+    .expect("write");
+    (root.display().to_string(), file.display().to_string())
+}
+
 /// Every tool the server advertises can be called.
 ///
 /// A list and an implementation that disagree is the failure mode a generated
@@ -88,10 +101,10 @@ fn every_advertised_tool_can_be_called() {
         .clone();
     assert!(tools.len() > 10, "only {} tools", tools.len());
 
-    let file = program("every-tool");
+    let (root, file) = project_program("every-tool");
     let mut session = vec![
         rpc(1, "initialize", serde_json::json!({})),
-        call(2, "open", serde_json::json!({ "file": file })),
+        call(2, "open", serde_json::json!({ "root": root })),
     ];
     let mut id = 100;
     let mut names = Vec::new();
@@ -109,9 +122,10 @@ fn every_advertised_tool_can_be_called() {
         for key in required {
             let value = match key {
                 "file" => serde_json::json!(file),
-                "line" => serde_json::json!(2),
-                "column" => serde_json::json!(10),
+                "line" => serde_json::json!(if name == "rename" { 0 } else { 2 }),
+                "column" => serde_json::json!(if name == "rename" { 3 } else { 10 }),
                 "code" => serde_json::json!("missing-effect"),
+                "new_name" => serde_json::json!("entry"),
                 other => panic!("a required argument this test does not know: {other}"),
             };
             arguments.insert(key.to_string(), value);
@@ -137,7 +151,7 @@ fn every_advertised_tool_can_be_called() {
             "`{name}` reported a tool error: {reply}"
         );
     }
-    let _ = std::fs::remove_dir_all(std::path::Path::new(&file).parent().expect("parent"));
+    let _ = std::fs::remove_dir_all(root);
 }
 
 /// An agent gets the shapes wrong, because it is guessing from a schema it has

@@ -1,0 +1,28 @@
+enum Color {
+    Red
+}
+
+fn bad_value() -> Color {
+    Red()
+}
+
+fn bad_pattern(color: Color) -> Int {
+    match color {
+        Red() => 1
+    }
+}
+
+fn bad_qualified_value() -> Color {
+    Color.Red()
+}
+
+fn bad_qualified_pattern(color: Color) -> Int {
+    match color {
+        Color.Red() => 1
+    }
+}
+
+fn not_eta_expanded() {
+    let ctor: fn() -> Color = Red
+    let _ = ctor
+}

@@ -9,6 +9,7 @@
 pub mod code;
 mod compile;
 pub mod exec;
+pub(crate) mod memory;
 
 use std::io::Write;
 
@@ -31,19 +32,38 @@ pub fn run_main(
     seed: u64,
     out: &mut dyn Write,
 ) -> Result<(), String> {
+    let mut stderr = Vec::new();
+    let mut driver = crate::runtime::ProductionDriver::new(args, seed, out, &mut stderr);
+    let outcome = run_main_with_driver(checked, units, &mut driver);
+    match (outcome.code, outcome.failure) {
+        (0, None) => Ok(()),
+        (_, Some(failure)) => Err(failure),
+        (code, None) => Err(format!("process exited with code {code}")),
+    }
+}
+
+pub fn run_main_with_driver(
+    checked: &Checked,
+    units: &[ModuleUnit],
+    driver: &mut dyn crate::runtime::RuntimeDriver,
+) -> crate::interp::RunOutcome {
     let entry = checked.entry;
     let Some(main) = checked.main_fn() else {
-        return Err(format!(
-            "error: `{}` has no `fn main()`",
-            units[entry.0 as usize - crate::check::world::STD_MODULES].path
-        ));
+        driver.finish();
+        return crate::interp::RunOutcome {
+            code: 1,
+            failure: Some(format!(
+                "error: `{}` has no `fn main()`",
+                units[entry.0 as usize - crate::check::world::STD_MODULES].path
+            )),
+        };
     };
     let program = compile(checked, units);
-    let mut vm = Vm::new(&program, checked, args, seed, out);
-    match vm.call_named_fn(main) {
-        Ok(_) => Ok(()),
-        Err(panic) => Err(render_panic(&panic, units)),
-    }
+    let result = {
+        let mut vm = Vm::new(&program, checked, driver);
+        vm.call_named_fn(main)
+    };
+    crate::interp::main_outcome(result, checked, units, driver)
 }
 
 /// Runs the selected `test` blocks on the VM.
@@ -58,11 +78,17 @@ pub fn run_tests(
     for index in crate::interp::selected(checked, filter) {
         let name = checked.world.tests[index].name.clone();
         let mut captured = Vec::new();
-        let mut vm = Vm::new(&program, checked, Vec::new(), seed, &mut captured);
-        let failure = match vm.call_test(index) {
-            Ok(()) => None,
-            Err(panic) => Some(render_panic(&panic, units)),
+        let mut stderr = Vec::new();
+        let mut driver =
+            crate::runtime::ProductionDriver::new(Vec::new(), seed, &mut captured, &mut stderr);
+        let failure = {
+            let mut vm = Vm::new(&program, checked, &mut driver);
+            match vm.call_test(index) {
+                Ok(()) => None,
+                Err(panic) => Some(render_panic(&panic, units)),
+            }
         };
+        drop(driver);
         tests.push(crate::interp::TestRun {
             name,
             output: String::from_utf8_lossy(&captured).into_owned(),

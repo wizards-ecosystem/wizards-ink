@@ -70,6 +70,19 @@ fn what_already_has_the_type_is_offered_first() {
 }
 
 #[test]
+fn bare_variants_are_ranked_as_values_and_constructors() {
+    let source = include_str!("fixtures/embedded/programs/holes/bare_variants_are_ranked-01.wzi");
+    let holes = session(source).holes();
+    let fits: Vec<(&str, &str)> = holes[0]
+        .fits
+        .iter()
+        .map(|fit| (fit.text.as_str(), fit.kind))
+        .collect();
+    assert!(fits.contains(&("Red", "exact")), "{fits:?}");
+    assert!(fits.contains(&("Rgb(_)", "refine")), "{fits:?}");
+}
+
+#[test]
 fn a_fit_the_clause_does_not_allow_is_not_a_fit() {
     let holes = session(PROGRAM).holes();
     let pure: Vec<&str> = holes[0].fits.iter().map(|f| f.text.as_str()).collect();

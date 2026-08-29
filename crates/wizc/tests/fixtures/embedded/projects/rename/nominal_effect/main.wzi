@@ -1,0 +1,6 @@
+import alpha as alpha
+import beta as beta
+
+fn a() uses alpha.cache.read {}
+
+fn b() uses beta.cache.read {}

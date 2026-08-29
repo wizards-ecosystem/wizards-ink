@@ -1,0 +1,9 @@
+import models as models
+
+fn main() uses io {
+    let user: models.User<Int> = models.make(id: 1, name: "Ada")
+    print(models.describe(user))
+    print("{models.default_id}")
+    let choice = models.Choice.Value(3)
+    print(models.describe(choice))
+}

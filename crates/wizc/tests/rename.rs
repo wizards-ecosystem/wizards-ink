@@ -1,0 +1,353 @@
+use std::path::{Path, PathBuf};
+
+use wizc::api::{RenameFailure, Session, WorkspaceChange};
+
+fn scratch(name: &str, files: &[(&str, &str)]) -> PathBuf {
+    let root = std::env::temp_dir().join(format!(
+        "wizc-rename-{name}-{}-{}",
+        std::process::id(),
+        std::thread::current().name().unwrap_or("test")
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("src")).expect("project directory");
+    for (name, source) in files {
+        std::fs::write(root.join("src").join(name), source).expect("project source");
+    }
+    root
+}
+
+fn semantic_project() -> PathBuf {
+    scratch(
+        "semantic",
+        &[
+            (
+                "models.wzi",
+                include_str!("fixtures/embedded/projects/rename/semantic/models.wzi"),
+            ),
+            (
+                "main.wzi",
+                include_str!("fixtures/embedded/projects/rename/semantic/main.wzi"),
+            ),
+        ],
+    )
+}
+
+fn offset(session: &Session, file: &Path, needle: &str) -> u32 {
+    session
+        .source(&file.display().to_string())
+        .expect("open source")
+        .find(needle)
+        .unwrap_or_else(|| panic!("missing {needle}")) as u32
+}
+
+fn changed_source(session: &Session, change: &WorkspaceChange, file: &Path) -> String {
+    let path = file.display().to_string();
+    let source = session.source(&path).expect("open source");
+    let edits = change
+        .edits
+        .iter()
+        .find(|edits| Path::new(&edits.file) == file)
+        .map(|edits| edits.edits.as_slice())
+        .unwrap_or_default();
+    wizc::diagnostics::apply(source, edits).expect("non-overlapping workspace edits")
+}
+
+#[test]
+fn parameter_rename_expands_shorthand_and_updates_selected_labels() {
+    let root = semantic_project();
+    let models = root.join("src/models.wzi");
+    let main = root.join("src/main.wzi");
+    let session = Session::open_project(&root).expect("project opens");
+    assert!(
+        session.diagnostics().is_empty(),
+        "{:?}",
+        session.diagnostics()
+    );
+
+    let at = offset(&session, &models, "fn make<T>(id: T") + "fn make<T>(".len() as u32;
+    let change = session
+        .rename(&models.display().to_string(), at, "user_id")
+        .expect("semantic parameter rename");
+    let models = changed_source(&session, &change, &models);
+    let main = changed_source(&session, &change, &main);
+    assert!(models.contains("user_id: T"), "{models}");
+    assert!(models.contains("User(id: user_id, name)"), "{models}");
+    assert!(main.contains("make(user_id: 1, name: \"Ada\")"), "{main}");
+}
+
+#[test]
+fn field_rename_expands_construction_and_pattern_shorthand() {
+    let root = semantic_project();
+    let models_path = root.join("src/models.wzi");
+    let session = Session::open_project(&root).expect("project opens");
+    let at = offset(&session, &models_path, "id: T");
+    let change = session
+        .rename(&models_path.display().to_string(), at, "key")
+        .expect("semantic field rename");
+    let models = changed_source(&session, &change, &models_path);
+    assert!(models.contains("key: T"), "{models}");
+    assert!(models.contains("User(key: id, name)"), "{models}");
+    assert!(models.contains("User(key: id, ..)"), "{models}");
+    assert!(models.contains("user.key"), "{models}");
+}
+
+#[test]
+fn overload_rename_changes_only_calls_resolved_to_that_member() {
+    let root = semantic_project();
+    let models_path = root.join("src/models.wzi");
+    let main_path = root.join("src/main.wzi");
+    let session = Session::open_project(&root).expect("project opens");
+    let source = session.source(&models_path.display().to_string()).unwrap();
+    let first = source.find("fn describe").expect("first overload") as u32 + 3;
+    let change = session
+        .rename(&models_path.display().to_string(), first, "describe_user")
+        .expect("overload member rename");
+    let models = changed_source(&session, &change, &models_path);
+    let main = changed_source(&session, &change, &main_path);
+    assert_eq!(models.matches("fn describe_user").count(), 1, "{models}");
+    assert_eq!(models.matches("fn describe(").count(), 1, "{models}");
+    assert!(main.contains("models.describe_user(user)"), "{main}");
+    assert!(main.contains("models.describe(choice)"), "{main}");
+}
+
+#[test]
+fn types_variants_generics_and_constants_keep_their_own_identities() {
+    let root = semantic_project();
+    let models_path = root.join("src/models.wzi");
+    let main_path = root.join("src/main.wzi");
+
+    let session = Session::open_project(&root).expect("project opens");
+    let at = offset(&session, &models_path, "pub struct User") + "pub struct ".len() as u32;
+    let change = session
+        .rename(&models_path.display().to_string(), at, "Account")
+        .expect("type rename");
+    let models = changed_source(&session, &change, &models_path);
+    let main = changed_source(&session, &change, &main_path);
+    assert!(models.contains("struct Account<T>"), "{models}");
+    assert!(models.contains("Account(id, name)"), "{models}");
+    assert!(main.contains("models.Account<Int>"), "{main}");
+
+    let session = Session::open_project(&root).expect("project opens");
+    let at = offset(&session, &models_path, "Value(T)");
+    let change = session
+        .rename(&models_path.display().to_string(), at, "Present")
+        .expect("variant rename");
+    let models = changed_source(&session, &change, &models_path);
+    let main = changed_source(&session, &change, &main_path);
+    assert!(models.contains("Present(T)"), "{models}");
+    assert!(models.contains("Choice.Present(value)"), "{models}");
+    assert!(main.contains("models.Choice.Present(3)"), "{main}");
+
+    let session = Session::open_project(&root).expect("project opens");
+    let at = offset(&session, &models_path, "fn make<T>") + "fn make<".len() as u32;
+    let change = session
+        .rename(&models_path.display().to_string(), at, "Value")
+        .expect("generic rename");
+    let models = changed_source(&session, &change, &models_path);
+    assert!(models.contains("fn make<Value>(id: Value"), "{models}");
+    assert!(models.contains("-> User<Value>"), "{models}");
+    assert!(models.contains("struct User<T>"), "{models}");
+
+    let session = Session::open_project(&root).expect("project opens");
+    let at = offset(&session, &models_path, "default_id");
+    let change = session
+        .rename(&models_path.display().to_string(), at, "fallback_id")
+        .expect("constant rename");
+    let main = changed_source(&session, &change, &main_path);
+    assert!(main.contains("models.fallback_id"), "{main}");
+}
+
+#[test]
+fn effect_paths_are_renamed_by_resolved_identity() {
+    let root = scratch(
+        "effect",
+        &[(
+            "effects.wzi",
+            include_str!("fixtures/embedded/projects/rename/effect/effects.wzi"),
+        )],
+    );
+    let path = root.join("src/effects.wzi");
+    let session = Session::open_project(&root).expect("project opens");
+    assert!(
+        session
+            .diagnostics()
+            .iter()
+            .any(|entry| entry.diagnostic.code == "unperformable-effect")
+    );
+    let at = offset(&session, &path, "effect audit") + "effect ".len() as u32;
+    let change = session
+        .rename(&path.display().to_string(), at, "trace")
+        .expect("effect rename");
+    let source = changed_source(&session, &change, &path);
+    assert!(source.contains("effect trace"), "{source}");
+    assert!(source.contains("uses trace"), "{source}");
+}
+
+#[test]
+fn qualified_effect_renames_follow_nominal_owners() {
+    let root = scratch(
+        "nominal-effect",
+        &[
+            (
+                "alpha.wzi",
+                include_str!("fixtures/embedded/projects/rename/nominal_effect/alpha.wzi"),
+            ),
+            (
+                "beta.wzi",
+                include_str!("fixtures/embedded/projects/rename/nominal_effect/beta.wzi"),
+            ),
+            (
+                "main.wzi",
+                include_str!("fixtures/embedded/projects/rename/nominal_effect/main.wzi"),
+            ),
+        ],
+    );
+    let alpha_path = root.join("src/alpha.wzi");
+    let beta_path = root.join("src/beta.wzi");
+    let main_path = root.join("src/main.wzi");
+    let session = Session::open_project(&root).expect("project opens");
+    let at = offset(&session, &alpha_path, "cache.read");
+    let change = session
+        .rename(&alpha_path.display().to_string(), at, "store")
+        .expect("effect namespace rename");
+    let alpha = changed_source(&session, &change, &alpha_path);
+    let beta = changed_source(&session, &change, &beta_path);
+    let main = changed_source(&session, &change, &main_path);
+    assert!(alpha.contains("effect store.read"), "{alpha}");
+    assert!(beta.contains("effect cache.read"), "{beta}");
+    assert!(main.contains("uses alpha.store.read"), "{main}");
+    assert!(main.contains("uses beta.cache.read"), "{main}");
+}
+
+#[test]
+fn import_binding_and_module_renames_are_distinct_transactions() {
+    let root = semantic_project();
+    let models_path = root.join("src/models.wzi");
+    let main_path = root.join("src/main.wzi");
+    let session = Session::open_project(&root).expect("project opens");
+    let binding = offset(&session, &main_path, "as models") + 3;
+    let change = session
+        .rename(&main_path.display().to_string(), binding, "domain")
+        .expect("import binding rename");
+    let main = changed_source(&session, &change, &main_path);
+    assert!(main.contains("import models as domain"), "{main}");
+    assert!(main.contains("domain.make"), "{main}");
+    assert!(change.renames.is_empty());
+
+    let module_change = session
+        .rename(&models_path.display().to_string(), 0, "entities")
+        .expect("module rename");
+    let main = changed_source(&session, &module_change, &main_path);
+    assert!(main.contains("import entities as models"), "{main}");
+    assert!(main.contains("models.make"), "{main}");
+    assert_eq!(module_change.renames.len(), 1);
+    assert!(module_change.renames[0].new_file.ends_with("entities.wzi"));
+}
+
+#[test]
+fn collisions_and_incomplete_sessions_never_offer_partial_renames() {
+    let root = semantic_project();
+    let models_path = root.join("src/models.wzi");
+    let session = Session::open_project(&root).expect("project opens");
+    let at = offset(&session, &models_path, "id: T");
+    let RenameFailure { code, .. } = session
+        .rename(&models_path.display().to_string(), at, "name")
+        .expect_err("duplicate field is rejected");
+    assert_eq!(code, "rename-collision");
+
+    let loose = Session::open(&models_path).expect("loose program opens");
+    let RenameFailure { code, .. } = loose
+        .rename(&models_path.display().to_string(), at, "key")
+        .expect_err("reverse uses are not loaded");
+    assert_eq!(code, "incomplete-project");
+}
+
+#[test]
+fn canonical_migration_uses_the_same_semantic_workspace_transaction() {
+    let root = scratch(
+        "canonical",
+        &[
+            (
+                "HTTPClient.wzi",
+                include_str!("fixtures/embedded/projects/rename/canonical/HTTPClient.wzi"),
+            ),
+            (
+                "main.wzi",
+                include_str!("fixtures/embedded/projects/rename/canonical/main.wzi"),
+            ),
+        ],
+    );
+    let old_path = root.join("src/HTTPClient.wzi");
+    let main_path = root.join("src/main.wzi");
+    let session = Session::open_project(&root).expect("project opens");
+    assert!(
+        session
+            .diagnostics()
+            .iter()
+            .any(|entry| entry.diagnostic.code == "noncanonical-name")
+    );
+    let change = session
+        .canonical_name_change()
+        .expect("canonical semantic migration");
+    let module = changed_source(&session, &change, &old_path);
+    let main = changed_source(&session, &change, &main_path);
+    assert!(module.contains("struct HttpClient"), "{module}");
+    assert!(module.contains("let max_value"), "{module}");
+    assert!(module.contains("fn parse_url"), "{module}");
+    assert!(main.contains("import http_client as client_api"), "{main}");
+    assert!(main.contains("client_api.parse_url"), "{main}");
+    assert_eq!(change.renames.len(), 1);
+    assert!(change.renames[0].new_file.ends_with("http_client.wzi"));
+}
+
+#[test]
+fn a_variant_rename_updates_bare_values_constructors_and_patterns() {
+    let root = scratch(
+        "bare-variant",
+        &[(
+            "main.wzi",
+            include_str!(
+                "fixtures/embedded/programs/check/bare_variants_are_local_values_and_constructors-01.wzi"
+            ),
+        )],
+    );
+    let path = root.join("src/main.wzi");
+    let session = Session::open_project(&root).expect("project opens");
+    let at = offset(&session, &path, "Rgb(Int)");
+    let change = session
+        .rename(&path.display().to_string(), at, "Tone")
+        .expect("variant rename");
+    let changed = changed_source(&session, &change, &path);
+    assert!(changed.contains("Tone(Int)"), "{changed}");
+    assert!(changed.contains("make(Tone)"), "{changed}");
+    assert!(changed.contains("Tone(value)"), "{changed}");
+    assert!(!changed.contains("Rgb"), "{changed}");
+}
+
+#[test]
+fn an_import_binding_rename_updates_three_segment_variant_patterns() {
+    let root = scratch(
+        "imported-variant",
+        &[
+            (
+                "types.wzi",
+                include_str!("fixtures/embedded/projects/variants/imported/types.wzi"),
+            ),
+            (
+                "main.wzi",
+                include_str!("fixtures/embedded/projects/variants/imported/main.wzi"),
+            ),
+        ],
+    );
+    let path = root.join("src/main.wzi");
+    let session = Session::open_project(&root).expect("project opens");
+    let at = offset(&session, &path, "domain\n");
+    let change = session
+        .rename(&path.display().to_string(), at, "palette")
+        .expect("import binding rename");
+    let changed = changed_source(&session, &change, &path);
+    assert!(changed.contains("palette.Color.Red =>"), "{changed}");
+    assert!(changed.contains("palette.Color.Rgb(value)"), "{changed}");
+    assert!(changed.contains("code(palette.Color.Red)"), "{changed}");
+    assert!(!changed.contains("domain"), "{changed}");
+}

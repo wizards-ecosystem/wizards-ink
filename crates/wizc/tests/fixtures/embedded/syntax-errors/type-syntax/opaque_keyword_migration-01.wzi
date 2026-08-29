@@ -1,0 +1,8 @@
+fn identity(opaque: Int) -> Int {
+    opaque
+}
+
+fn main() {
+    let opaque = identity(1)
+    assert opaque == 1
+}

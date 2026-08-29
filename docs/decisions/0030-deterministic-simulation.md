@@ -1,6 +1,7 @@
 # ADR-0030: A Capability Ships With Its Simulator
 
-- Status: accepted
+- Status: accepted; runtime boundary, trace ownership, and scheduler strategy seam
+  completed by [ADR-0083](0083-one-runtime-driver.md)
 - Date: 2026-08-24
 - Extends: [ADR-0028](0028-stdlib-scope.md), [ADR-0008](0008-effects-dial-3.md)
 

@@ -1,0 +1,34 @@
+resource Waiting {
+    name: String
+    cleanup: Channel<Int>
+}
+
+fn close(value: Waiting) uses io {
+    match value {
+        Waiting(name: name, cleanup: cleanup) => {
+            scope {
+                let _ = spawn cleanup.send(1)
+                let _ = cleanup.receive()
+            }
+            print("closed {name}")
+        }
+    }
+}
+
+fn wait(ch: Channel<Int>) uses io {
+    let cleanup: Channel<Int> = channel(0)
+    let value = Waiting(name: "sibling", cleanup: cleanup)
+    let _ = ch.receive()
+}
+
+fn boom() -> Int {
+    panic("boom")
+}
+
+fn main() uses io {
+    let ch: Channel<Int> = channel(0)
+    scope {
+        let _ = spawn wait(ch)
+        let _ = spawn boom()
+    }
+}

@@ -106,6 +106,56 @@ fn a_type_is_nameable_too() {
 }
 
 #[test]
+fn bare_variants_are_symbols_with_value_and_constructor_types() {
+    let source =
+        include_str!("fixtures/embedded/programs/queries/bare_variants_are_queryable-01.wzi");
+    let session = session(source);
+    assert!(
+        session.diagnostics().is_empty(),
+        "{:?}",
+        session.diagnostics()
+    );
+
+    let symbols = session.symbols("main.wzi", nth(source, "if red", 0));
+    let red = symbols
+        .iter()
+        .find(|symbol| symbol.name == "Red")
+        .expect("Red");
+    assert!(red.kind == wizc::api::SymbolKind::Variant);
+    assert_eq!(red.ty.as_deref(), Some("Color"));
+    let rgb = symbols
+        .iter()
+        .find(|symbol| symbol.name == "Rgb")
+        .expect("Rgb");
+    assert!(rgb.kind == wizc::api::SymbolKind::Variant);
+    assert_eq!(rgb.ty.as_deref(), Some("fn(Int) -> Color"));
+
+    let red_value = nth(source, "Red", 1) + 1;
+    let hover = session.hover("main.wzi", red_value).expect("value hover");
+    assert_eq!(hover.what, "Color.Red");
+    assert_eq!(hover.ty.as_deref(), Some("Color"));
+    assert_eq!(
+        session
+            .definition("main.wzi", red_value)
+            .map(|location| location.start.line),
+        Some(0)
+    );
+
+    let red_pattern = nth(source, "Red", 2) + 1;
+    let hover = session
+        .hover("main.wzi", red_pattern)
+        .expect("pattern hover");
+    assert_eq!(hover.what, "Color.Red");
+    assert_eq!(hover.ty.as_deref(), Some("Color"));
+    assert_eq!(
+        session
+            .definition("main.wzi", red_pattern)
+            .map(|location| location.start.line),
+        Some(0)
+    );
+}
+
+#[test]
 fn a_direct_calls_callee_has_an_answer() {
     let session = session(PROGRAM);
     let at = nth(PROGRAM, "shade(true)", 0) + 1;

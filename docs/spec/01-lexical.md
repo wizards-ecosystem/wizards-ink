@@ -29,6 +29,23 @@ error: Wizzy has no block comments — a comment is `//` to the end of the line
 The text is taken as a comment regardless, so one mistake stays one diagnostic. A `/*`
 with no `*/` says so instead, because everything after it is inside it.
 
+## Identifiers and canonical names
+
+Identifiers use ASCII letters, digits, and `_`, and start with a letter or `_`. The
+lexer accepts that broad alphabet; declaration roles then require one canonical spelling
+([ADR-0075](../decisions/0075-naming-grammar-and-semantic-renames.md)):
+
+- functions, values, fields, effects, module path components and filenames, and import
+  bindings match `[a-z][a-z0-9]*(?:_[a-z][a-z0-9]*)*`;
+- local and parameter binders match the same grammar with at most one leading `_`;
+- types, enum variants, and generic type parameters match
+  `[A-Z](?:[a-z0-9]+[A-Z]?)*`.
+
+`_` alone is the wildcard. A digit belongs to its word: `http2_server` and `Http2Client`
+are canonical, while `foo_2`, `HTTPClient`, repeated underscores, and acronym runs are
+compile errors. Interop spellings are string data at component boundaries and do not
+become exceptions to Wizzy naming.
+
 ## Statement termination and line continuation
 
 Statements are **newline-terminated**. There are no semicolons.
@@ -111,13 +128,13 @@ Reserved in v0.1:
 ```
 fn let var struct enum match if else for in break continue
 return try import as pub inout true false test assert uses effect
-spawn scope resource
+spawn scope resource opaque
 ```
 
 Claimed by recorded future designs (cannot be used as identifiers now):
 
 ```
-actor shared query fip component requires ensures spec
+actor shared query fip component requires ensures spec deterministic
 ```
 
 Shut permanently and reserved only to power a direct diagnostic:

@@ -1,6 +1,7 @@
 # ADR-0034: Effect-Aware Versioning and Diff Certificates
 
-- Status: accepted
+- Status: accepted; declared ceilings and inferred captures kept distinct by
+  [ADR-0080](0080-uses-projects-nominal-captures.md)
 - Date: 2026-08-24
 - Extends: [ADR-0008](0008-effects-dial-3.md), [ADR-0009](0009-layered-authority.md)
 

@@ -1,7 +1,9 @@
 # ADR-0031: Channel Endpoints Are Resources
 
 - Status: accepted in §4; endpoint-resource surface and static liveness claims
-  superseded by [ADR-0071](0071-identity-payloads-require-data.md)
+  superseded by [ADR-0071](0071-identity-payloads-require-data.md); deterministic-scope
+  grammar and discipline amended by [ADR-0083](0083-one-runtime-driver.md); aggregate
+  resource prohibitions superseded by [ADR-0082](0082-linearity-is-structural.md)
 - Date: 2026-08-24
 - Extends: [ADR-0005](0005-colorless-concurrency.md), [ADR-0015](0015-object-model.md) §resources
 
@@ -111,7 +113,7 @@ program needs one. Nothing in the corpus does.
 
 - `Channel<T>` splits into `Sender<T>` and `Receiver<T>`, both resources. This is a
   breaking change to [spec/11](../spec/11-concurrency.md) and to
-  `examples/v0.2/03-concurrency.wzi`.
+  `examples/v0.2/concurrency.wzi`.
 - A resource may not sit inside a `List`, `Map`, tuple, struct, closure capture, `Task`
   or `Channel` ([ADR-0025](0025-resource-cleanup.md)) — so an endpoint cannot either,
   which is precisely the restriction that keeps the graph analyzable.

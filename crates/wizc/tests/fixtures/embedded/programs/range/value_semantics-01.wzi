@@ -1,4 +1,4 @@
-let DEFAULT_WINDOW = 4..=6
+let default_window = 4..=6
 
 struct Plan {
     window: Range
@@ -27,9 +27,9 @@ fn main() uses io {
 
     var labels = Map<Range, String>()
     labels[bound] = "first"
-    labels[DEFAULT_WINDOW] = "default"
-    print("{labels[stored.window] ?? "missing"} {labels[DEFAULT_WINDOW] ?? "missing"}")
+    labels[default_window] = "default"
+    print("{labels[stored.window] ?? "missing"} {labels[default_window] ?? "missing"}")
     print(
-        "{DEFAULT_WINDOW.start} {DEFAULT_WINDOW.end} {DEFAULT_WINDOW.inclusive} {windows[0]}",
+        "{default_window.start} {default_window.end} {default_window.inclusive} {windows[0]}",
     )
 }

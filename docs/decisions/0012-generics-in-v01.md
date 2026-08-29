@@ -1,6 +1,7 @@
 # ADR-0012: Restricted Generics in v0.1
 
-- Status: accepted (amended by ADR-0018)
+- Status: accepted (amended by ADR-0018); generic duplication and structural linearity
+  amended by [ADR-0082](0082-linearity-is-structural.md)
 - Date: 2026-08-23
 
 ## Problem

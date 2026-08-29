@@ -1,0 +1,5 @@
+import types as domain
+
+fn bad() -> domain.Color {
+    Red
+}

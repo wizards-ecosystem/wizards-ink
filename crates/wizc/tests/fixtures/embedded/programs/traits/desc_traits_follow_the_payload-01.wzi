@@ -1,0 +1,8 @@
+fn main() {
+    assert Desc(2) < Desc(1)
+    assert Desc(2) != Desc(1)
+
+    var names = Map<Desc<Int>, String>()
+    names[Desc(2)] = "two"
+    assert names[Desc(2)] == Some("two")
+}

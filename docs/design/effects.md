@@ -2,7 +2,8 @@
 
 Decision: [ADR-0008](../decisions/0008-effects-dial-3.md), amended by
 [ADR-0018](../decisions/0018-research-pass-refinements.md) after the adversarial
-research pass ([research/effects.md](../research/effects.md)).
+research pass ([research/effects.md](../research/effects.md)), and reconciled by
+[ADR-0080](../decisions/0080-uses-projects-nominal-captures.md).
 
 **The normative surface is [spec/13](../spec/13-effects.md).** What a clause means, what
 the compiler checks, and what is not built yet are settled there; this document is the
@@ -12,31 +13,36 @@ chapter is right and this is stale.
 
 **Status: enforced.** Set-based rank-1 inference over the call graph, both-directions
 clause checking, machine-applicable fixes behind `wzi fix`, sorted-and-rolled-up
-canonical rendering in `wzi fmt`, and `wzi effects` over the same analysis. The two
-pieces still outstanding are named where they appear below: effect *rows in types*
-(§Function types) and capability-value mocking (§Effects power determinism), both of
-which need the v0.3 capability runtime.
+canonical rendering in `wzi fmt`, and `wzi effects` over the same analysis. Nominal
+module identity, visibility, provenance, forwarding/cleanup positions, behavior facets,
+and unknown/top share one capture-summary spine. The later pieces are effect *rows in
+stored function types* (§Function types) and capability-value mocking (§Effects power
+determinism).
 
 ## The model
 
-An **effect** is a static label describing what running a function may do to the world:
-`io`, `fs.read`, `fs.write`, `net`, `proc`, `time`, `random`, `state` (touches a
-`Shared<T>`), `ambient` (uses convenience-mode default authority —
-[authority.md](authority.md)). Effects are **transitive**: a function has the union of
-its own primitive effects and those of everything it calls.
+An **effect** in source is a nominal authority kind running a function may exercise:
+`io`, `fs.read`, `fs.write`, `net`, `proc`, `time`, `random`, and `ambient`
+([authority.md](authority.md)). Authority is transitive: a function has the union of its
+own exercised kinds and those of everything it calls, including kinds reached through a
+handed capability.
 
-Suspension (`suspend` — may yield the green thread) is an accepted internal fact and is
-**never displayed** in `uses` clauses: under green threads nearly every I/O effect implies
-it, so displaying it would be a tautology that doubles diff churn and quietly re-introduces
-function coloring — the research pass's sharpest finding. It is not yet tracked by the
-compiler. Its consumer and surface await explicit resolution of ADR-0018's `@nosuspend`
-proposal against the later permanent closure of `@`.
+The compiler's full capture summary is larger. It retains nominal origin/provenance,
+higher-order capture variables, unknown/top, and `state`, `suspend`, `nondeterministic`,
+`terminate`, and `nonportable` behavior facets. `uses` is the authority projection of
+that summary; it is not another name for the whole summary.
+
+Suspension is never displayed in `uses`: under green threads nearly every I/O operation
+implies it, so displaying it would double diff churn and re-introduce function coloring.
+It is tracked in the full summary. ADR-0078 resolves the old `@nosuspend` conflict:
+non-suspension is inferred and checked at a consuming context, never asserted in source.
 
 Wizzy's rule — the strongest honest setting:
 
-1. **Every effectful function's signature shows its true, complete effects** in a `uses`
-   clause. A **bare signature is a compiler-verified proof of purity.**
-2. **Humans never maintain the clauses.** The compiler always knows the real effect set;
+1. **Every authority-exercising function's signature shows its true authority
+   projection** in a `uses` clause. A bare signature proves authority freedom, not
+   referential determinism.
+2. **Humans never maintain the clauses.** The compiler derives the conservative authority set;
    `wzi fix` and IDE integration insert and update `uses` clauses automatically. A
    missing or stale clause is a compile error whose fix is one keystroke.
 3. The clause is a **contract, checked in both directions**: claiming effects you don't
@@ -44,13 +50,13 @@ Wizzy's rule — the strongest honest setting:
    (dishonest signature).
 
 ```wzi
-fn score(user: User) -> Int { ... }              // bare = provably pure
+fn score(user: User) -> Int { ... }              // bare = authority-free
 
 fn save(r: Report) -> Result<(), fs.Error>
     uses fs.write
 { ... }
 
-fn main() uses io, fs.write, net { ... }          // the whole truth, at every level
+fn main() uses io, fs.write, net { ... }          // complete authority projection
 ```
 
 Why this beats the alternatives: fully-inferred/invisible effects mean a dependency
@@ -61,19 +67,21 @@ which is Wizzy's core thesis operating as designed.
 
 ## Effect namespacing and extensibility
 
-- Dotted hierarchy: `fs.read` and `fs.write` roll up to `fs`; `uses fs` grants both.
+- Nominal declarations display as a dotted hierarchy: `fs.read` and `fs.write` roll up to
+  `fs`; `uses fs` grants the sealed member set of the compiled module interface.
 - **The compiler has no built-in effect list.** Effects are *declared* where their
   primitives live: `std.fs` declares `fs.*`, `std.net` declares `net`. A third-party AI
   library declares `effect ai` and its `ask` primitives carry `uses ai` — the language
   never hard-codes `ai` (or anything else). New domains extend the system without
   compiler changes.
-- **An effect belongs to the module that declared it.** It may be declared once; `pub
-  effect` exports the name, and a private one is only nameable where it was written. A
-  module may not declare an effect under a namespace it does not own — otherwise
-  `effect io.extra` would let a body doing real `io` hide behind a name it invented.
-  For the same reason, **only a pure namespace rolls up**: `fs` is a namespace, so
-  `fs.read` + `fs.write` renders as `fs`, but `io` is an effect a primitive carries, so
-  a declared `io.ask` never renders as `io`.
+- **An effect belongs nominally to the module that declared it.** Equal text in unrelated
+  modules is not equal authority. It may be declared once; `pub effect` exports the name,
+  and a private one is only nameable where it was written. A local `effect io.extra`
+  creates a local nominal tree and cannot extend or impersonate standard `io`. Adding a
+  public child is an interface/authority change and never silently widens an old compiled
+  row. For the same reason, **only an effect namespace rolls up** within one owner: `fs`
+  is a standard namespace, so its `fs.read` + `fs.write` renders as `fs`; an unrelated
+  local `io.extra` never rolls up with standard `io`.
 - **One effect set has one spelling.** A clause is checked against the canonical
   rendering as written, so `uses fs.read, fs.write` is corrected to `uses fs` — which is
   what lets `wzi fmt` (which sorts) and `wzi fix` (which rolls up) agree without the
@@ -89,18 +97,20 @@ The research pass confirmed what every effect-typed language discovered: the "ne
 write effect syntax" promise must draw its honest boundary at **functions stored in
 data**. The rule (Flix's, proven livable):
 
-- A bare `fn(A) -> B` type in **parameter position** is implicitly effect-polymorphic —
+- A bare `fn(A) -> B` type in **parameter position** is implicitly capture-polymorphic —
   callbacks and HOFs never need annotation, and a bare-looking `map` signature is
-  *polymorphic*, not pure. Documented loudly.
-- A bare `fn(A) -> B` in a **struct field or return position** means **pure**. Storing
-  or returning an effectful function writes the effect into the type:
+  *polymorphic*, not authority-free. Documented loudly.
+- A bare `fn(A) -> B` in a **struct field or return position** means **authority-free**.
+  Storing or returning an authority-using function writes the authority row into the type:
   `on_click: fn() -> Unit uses net` (parenthesised when there is more than one:
   `uses (net, fs.write)`, so its comma cannot be read as a parameter separator).
   This is the only place effect syntax is ever hand-adjacent — and `wzi fix` writes
   these too. **Not yet implemented**: the row parses and is refused with a note; until
   it lands, an effectful function value may be called, bound, or passed as an argument,
-  but not stored or returned.
-- Trait method declarations may carry `uses` bounds (an effect budget impls must fit).
+  but not stored or returned. Behavior facets remain exact for a concrete value and become
+  unknown when a structural annotation erases them.
+- Trait method declarations may carry `uses` bounds (an authority budget implementations
+  must fit).
 
 ## Machine-maintenance hygiene
 
@@ -113,8 +123,8 @@ review blindness) are designed against, not hoped away:
 - CI distinguishes **effect added** (requires human acknowledgment, reviewed like a
   lockfile change) from **effect removed** (auto-cleaned silently). Annotation blindness
   is prevented by making only the dangerous direction demand attention.
-- `debug.trace(...)` is a blessed, effect-exempt intrinsic (flagged in release builds) —
-  debugging never triggers a signature-rewrite cascade.
+- There is no effect-exempt guest trace intrinsic. A future guest `debug.trace` is an
+  ordinary nominal capability/effect; compiler-host tracing is outside guest semantics.
 
 ## Panics are not effects
 
@@ -124,7 +134,7 @@ up on nearly every function and prove nothing. Recoverable failure is already vi
 
 ## Effects power determinism and testing — via capability values, not handlers
 
-Because `time`, `random`, and `net` are effects backed by capability records, `wzi test`
+Because `time`, `random`, and `net` are effects backed by opaque capability values, `wzi test`
 swaps implementations: fake clock, seeded randomness, recorded network —
 `with time = FakeClock(start: 0) { body }`. These are **tail-resumptive capability
 values** (a fake clock is just a record of functions), *not* delimited-continuation
@@ -134,26 +144,25 @@ duplicate stack references, which is poison for the non-atomic refcounting memor
 Generators, if ever wanted, arrive as green-thread coroutines instead. (**Not yet
 implemented**: it needs the capability values of v0.3.)
 
-## The core semantics: effects are capture sets
+## The core semantics: `uses` projects capture facts
 
-Committed by [ADR-0023](../decisions/0023-theory-first.md) (upgraded from a watch item):
-internally, **a function's effect is the set of capability values its body may use** —
-its capture set, the direction the 2025-26 literature converged on (Scala Capless,
-OOPSLA 2025; Rows-and-Capabilities-as-Modal-Effects, 2025). The `uses` clause is the
-surface rendering of that set; nothing about the Dial-3 experience changes. What this
-buys:
+Committed by ADR-0023 and completed by ADR-0080: internally, a function carries nominal
+capture origins, forwarded capture variables, behavior facets, and uncertainty. This is
+the capture-set direction the 2025-26 literature converged on (Scala Capless, OOPSLA
+2025; Rows-and-Capabilities-as-Modal-Effects, 2025). The `uses` clause is its authority
+projection; nothing about the Dial-3 editing experience changes. What this buys:
 
 - Effects and capabilities ([authority.md](authority.md)) are **one theory at the
   core**, not two coordinated layers — `uses fs.read` means "may use an `fs.read`-class
-  capability," and the effect-soundness theorem ([formal.md](formal.md)) is stated once.
+  capability," and the future authority-soundness theorem ([formal.md](formal.md)) is stated once.
 - Derived manifests gain a path from best-effort scopes to **soundness-backed** scopes
   via capture tracking — the exact pressure the research predicted.
 - If modal effect types mature (OCaml's line), retargeting is a core swap behind an
   unchanged surface.
 
-## What effects are not
+## Static authority is not a runtime grant
 
-Effects say what code *can do* — they are not authority. Whether code *may* do it is the
-capability layer: [authority.md](authority.md). The pairing: effects make behavior
-auditable at compile time; capabilities make authority controllable at run time; the
-`wzi capabilities` manifest is derived from effects, never hand-written.
+An effect item names an authority kind and a capture summary says what code can exercise.
+Neither mints the capability value that lets an operation run. Runtime possession and
+launch attenuation control what code may do: [authority.md](authority.md). The
+`wzi capabilities` manifest is derived from capture summaries, never hand-written.

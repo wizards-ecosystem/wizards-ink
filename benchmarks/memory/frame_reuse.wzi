@@ -1,0 +1,14 @@
+struct Cell {
+    first: Int
+    second: Int
+    third: Int
+}
+
+fn main() uses io {
+    var total = 0
+    for i in 0..1000000 {
+        let cell = Cell(first: i, second: i + 1, third: i + 2)
+        total += cell.second
+    }
+    print("{total}")
+}

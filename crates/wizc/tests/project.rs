@@ -167,3 +167,60 @@ fn two_files_cannot_be_the_same_module() {
     assert!(error.message.contains("foo"), "{}", error.message);
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn imported_variants_stay_qualified_in_expressions_and_patterns() {
+    let root = std::env::temp_dir().join("wizzy-project-imported-variants");
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("src")).expect("temp");
+    std::fs::write(
+        root.join("src/types.wzi"),
+        include_str!("fixtures/embedded/projects/variants/imported/types.wzi"),
+    )
+    .expect("types");
+    std::fs::write(
+        root.join("src/main.wzi"),
+        include_str!("fixtures/embedded/projects/variants/imported/main.wzi"),
+    )
+    .expect("main");
+
+    let (modules, entry) = project::load_project(&root).expect("project");
+    let checked = project::check_modules(&modules, entry);
+    assert!(!checked.has_errors(), "{:?}", checked.module_tables);
+    wizc::vm::run_main(
+        &checked,
+        &units(&modules),
+        vec!["main".to_string()],
+        wizc::interp::eval::TEST_SEED,
+        &mut Vec::new(),
+    )
+    .expect("qualified variants run");
+
+    std::fs::write(
+        root.join("src/main.wzi"),
+        include_str!("fixtures/embedded/projects/variants/imported/unqualified.wzi"),
+    )
+    .expect("unqualified main");
+    let (modules, entry) = project::load_project(&root).expect("project");
+    let checked = project::check_modules(&modules, entry);
+    assert!(checked.module_tables.iter().any(|table| {
+        table
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "unknown-name")
+    }));
+
+    std::fs::write(
+        root.join("src/main.wzi"),
+        include_str!("fixtures/embedded/projects/variants/imported/lowercase.wzi"),
+    )
+    .expect("lowercase main");
+    let (modules, entry) = project::load_project(&root).expect("project");
+    let checked = project::check_modules(&modules, entry);
+    assert!(checked.module_tables.iter().any(|table| {
+        table.diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == "variant-case" && diagnostic.message.contains("domain.Color.Red")
+        })
+    }));
+    let _ = std::fs::remove_dir_all(&root);
+}

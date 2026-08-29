@@ -11,6 +11,7 @@
 //! percent-encoded and has to leave that way, or a client matching documents
 //! by string drops the diagnostics on the floor.
 
+use std::collections::HashMap;
 use std::io::{BufRead, Write};
 
 use serde_json::{Value, json};
@@ -19,6 +20,7 @@ use crate::queries::Service;
 
 pub fn run(input: &mut dyn BufRead, out: &mut dyn Write) -> std::io::Result<()> {
     let mut service = Service::new();
+    let mut versions = HashMap::new();
     let mut shutting_down = false;
     loop {
         let message = match read_message(input) {
@@ -60,6 +62,7 @@ pub fn run(input: &mut dyn BufRead, out: &mut dyn Write) -> std::io::Result<()> 
                             "positionEncoding": "utf-16",
                             "hoverProvider": true,
                             "definitionProvider": true,
+                            "renameProvider": true,
                             "completionProvider": { "triggerCharacters": ["."] },
                             "documentFormattingProvider": true,
                             "codeActionProvider": true,
@@ -87,6 +90,9 @@ pub fn run(input: &mut dyn BufRead, out: &mut dyn Write) -> std::io::Result<()> 
                     params.pointer("/textDocument/text").and_then(Value::as_str),
                 ) {
                     service.open_buffer(&path, text.to_string());
+                    if let Some(version) = document_version(&params) {
+                        versions.insert(version_key(&path), version);
+                    }
                     publish(&mut service, out)?;
                 }
             }
@@ -104,6 +110,9 @@ pub fn run(input: &mut dyn BufRead, out: &mut dyn Write) -> std::io::Result<()> 
                     && let Some(text) = change.get("text").and_then(Value::as_str)
                 {
                     service.open_buffer(&path, text.to_string());
+                    if let Some(version) = document_version(&params) {
+                        versions.insert(version_key(&path), version);
+                    }
                     publish(&mut service, out)?;
                 }
             }
@@ -118,6 +127,7 @@ pub fn run(input: &mut dyn BufRead, out: &mut dyn Write) -> std::io::Result<()> 
                         json!({ "uri": to_uri(&path), "diagnostics": [] }),
                     )?;
                     service.close(&path);
+                    versions.remove(&version_key(&path));
                 }
             }
             "textDocument/hover" => {
@@ -143,6 +153,14 @@ pub fn run(input: &mut dyn BufRead, out: &mut dyn Write) -> std::io::Result<()> 
                     )?;
                 }
                 _ => reply(out, id, Value::Null)?,
+            },
+            "textDocument/rename" => match rename_at(&mut service, &params) {
+                Ok(change) => reply(out, id, workspace_edit(&service, &versions, &change))?,
+                Err(message) => {
+                    if let Some(id) = id {
+                        error(out, id, -32602, &message)?;
+                    }
+                }
             },
             "textDocument/completion" => {
                 // After a `.`, offer what can follow it; everywhere else, offer
@@ -353,6 +371,88 @@ fn at(service: &mut Service, params: &Value, method: &str) -> Result<Value, Stri
     )
 }
 
+fn rename_at(service: &mut Service, params: &Value) -> Result<Value, String> {
+    let uri = document_uri(params).ok_or("no textDocument.uri")?;
+    let path = from_uri(&uri);
+    let line = params
+        .pointer("/position/line")
+        .and_then(Value::as_u64)
+        .unwrap_or(0) as u32;
+    let character = params
+        .pointer("/position/character")
+        .and_then(Value::as_u64)
+        .unwrap_or(0) as u32;
+    let new_name = params
+        .get("newName")
+        .and_then(Value::as_str)
+        .ok_or("rename needs `newName`")?;
+    let column = service
+        .session_of(&path)
+        .and_then(|session| {
+            let offset = session.offset_of_utf16(&path, line, character)?;
+            session.at(&path, offset).map(|at| at.column)
+        })
+        .unwrap_or(character);
+    service.call(
+        "rename",
+        &json!({
+            "file": path,
+            "line": line,
+            "column": column,
+            "new_name": new_name,
+        }),
+    )
+}
+
+fn workspace_edit(service: &Service, versions: &HashMap<String, i64>, change: &Value) -> Value {
+    let mut document_changes = Vec::new();
+    for file_edits in change["edits"].as_array().into_iter().flatten() {
+        let Some(file) = file_edits["file"].as_str() else {
+            continue;
+        };
+        let Some(session) = service.session_of(file) else {
+            continue;
+        };
+        let edits: Vec<Value> = file_edits["edits"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|edit| {
+                let span = crate::span_of(edit);
+                let start = session.at_utf16(file, span.start)?;
+                let end = session.at_utf16(file, span.end)?;
+                Some(json!({
+                    "range": {
+                        "start": { "line": start.line, "character": start.column },
+                        "end": { "line": end.line, "character": end.column },
+                    },
+                    "newText": edit["replacement"],
+                }))
+            })
+            .collect();
+        document_changes.push(json!({
+            "textDocument": {
+                "uri": to_uri(file),
+                "version": versions.get(&version_key(file)),
+            },
+            "edits": edits,
+        }));
+    }
+    for rename in change["renames"].as_array().into_iter().flatten() {
+        let (Some(old_file), Some(new_file)) =
+            (rename["old_file"].as_str(), rename["new_file"].as_str())
+        else {
+            continue;
+        };
+        document_changes.push(json!({
+            "kind": "rename",
+            "oldUri": to_uri(old_file),
+            "newUri": to_uri(new_file),
+        }));
+    }
+    json!({ "documentChanges": document_changes })
+}
+
 fn publish(service: &mut Service, out: &mut dyn Write) -> std::io::Result<()> {
     let Ok(found) = service.call("diagnostics", &json!({})) else {
         return Ok(());
@@ -444,6 +544,21 @@ fn document_uri(params: &Value) -> Option<String> {
         .pointer("/textDocument/uri")
         .and_then(Value::as_str)
         .map(str::to_string)
+}
+
+fn document_version(params: &Value) -> Option<i64> {
+    params
+        .pointer("/textDocument/version")
+        .and_then(Value::as_i64)
+}
+
+fn version_key(path: &str) -> String {
+    let path = path.replace('\\', "/");
+    if cfg!(windows) {
+        path.to_ascii_lowercase()
+    } else {
+        path
+    }
 }
 
 fn root_path(params: &Value) -> Option<String> {
@@ -698,6 +813,7 @@ mod tests {
         let capabilities = &out[0]["result"]["capabilities"];
         assert_eq!(capabilities["hoverProvider"], json!(true));
         assert_eq!(capabilities["definitionProvider"], json!(true));
+        assert_eq!(capabilities["renameProvider"], json!(true));
         assert_eq!(capabilities["documentFormattingProvider"], json!(true));
         assert_eq!(capabilities["codeActionProvider"], json!(true));
         // Positions cross the wire in UTF-16, and the server says so.
@@ -705,10 +821,147 @@ mod tests {
     }
 
     #[test]
+    fn semantic_rename_uses_client_versions_for_open_documents() {
+        let root = std::env::temp_dir().join(format!(
+            "wzi-lsp-rename-{}-{}",
+            std::process::id(),
+            std::thread::current()
+                .name()
+                .unwrap_or("test")
+                .replace("::", "_")
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("src")).expect("project directory");
+        let models = root.join("src/models.wzi");
+        let main = root.join("src/main.wzi");
+        let models_source =
+            include_str!("../../wizc/tests/fixtures/embedded/projects/rename/semantic/models.wzi");
+        std::fs::write(&models, models_source).expect("models source");
+        std::fs::write(
+            &main,
+            include_str!("../../wizc/tests/fixtures/embedded/projects/rename/semantic/main.wzi"),
+        )
+        .expect("main source");
+        let document = json!({ "uri": uri(&models.display().to_string()) });
+        let out = talk(&script(&[
+            &[json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": { "rootPath": root.display().to_string() },
+            })],
+            &[json!({
+                "jsonrpc": "2.0",
+                "method": "textDocument/didOpen",
+                "params": {
+                    "textDocument": {
+                        "uri": uri(&models.display().to_string()),
+                        "version": 7,
+                        "text": models_source,
+                    },
+                },
+            })],
+            &[json!({
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "textDocument/rename",
+                "params": {
+                    "textDocument": document,
+                    "position": { "line": 18, "character": 8 },
+                    "newName": "describe_user",
+                },
+            })],
+            &bye(),
+        ]));
+        let changes = reply(&out, 2)["result"]["documentChanges"]
+            .as_array()
+            .expect("document changes")
+            .clone();
+        assert_eq!(changes.len(), 2, "{changes:?}");
+        assert!(
+            changes.iter().any(|change| {
+                change["textDocument"]["uri"]
+                    .as_str()
+                    .is_some_and(|uri| uri.ends_with("models.wzi"))
+                    && change["textDocument"]["version"] == 7
+            }),
+            "{changes:?}"
+        );
+        assert!(
+            changes.iter().any(|change| {
+                change["textDocument"]["uri"]
+                    .as_str()
+                    .is_some_and(|uri| uri.ends_with("main.wzi"))
+                    && change["textDocument"]["version"].is_null()
+            }),
+            "{changes:?}"
+        );
+        assert!(changes.iter().any(|change| {
+            change["edits"]
+                .as_array()
+                .is_some_and(|edits| edits.iter().any(|edit| edit["newText"] == "describe_user"))
+        }));
+    }
+
+    #[test]
+    fn module_rename_includes_lsp_rename_file() {
+        let root = std::env::temp_dir().join(format!(
+            "wzi-lsp-module-rename-{}-{}",
+            std::process::id(),
+            std::thread::current()
+                .name()
+                .unwrap_or("test")
+                .replace("::", "_")
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("src")).expect("project directory");
+        let models = root.join("src/models.wzi");
+        std::fs::write(
+            &models,
+            include_str!("../../wizc/tests/fixtures/embedded/projects/rename/semantic/models.wzi"),
+        )
+        .expect("models source");
+        std::fs::write(
+            root.join("src/main.wzi"),
+            include_str!("../../wizc/tests/fixtures/embedded/projects/rename/semantic/main.wzi"),
+        )
+        .expect("main source");
+        let out = talk(&script(&[
+            &[json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": { "rootPath": root.display().to_string() },
+            })],
+            &[json!({
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "textDocument/rename",
+                "params": {
+                    "textDocument": { "uri": uri(&models.display().to_string()) },
+                    "position": { "line": 0, "character": 0 },
+                    "newName": "entities",
+                },
+            })],
+            &bye(),
+        ]));
+        let changes = reply(&out, 2)["result"]["documentChanges"]
+            .as_array()
+            .expect("document changes")
+            .clone();
+        let rename = changes
+            .iter()
+            .find(|change| change["kind"] == "rename")
+            .expect("RenameFile");
+        assert!(rename["oldUri"].as_str().unwrap().ends_with("models.wzi"));
+        assert!(rename["newUri"].as_str().unwrap().ends_with("entities.wzi"));
+    }
+
+    #[test]
     fn opening_a_document_publishes_its_diagnostics() {
-        let path = scratch("lsp-open.wzi", PROGRAM);
+        let path = scratch("lsp_open.wzi", PROGRAM);
         let out = talk(&script(&[&opened(&path, BROKEN), &bye()]));
-        let found = publishes(&out, "lsp-open.wzi").expect("a publish")["params"]["diagnostics"]
+        let found = publishes(&out, "lsp_open.wzi").expect("a publish")["params"]["diagnostics"]
             .as_array()
             .expect("diagnostics")
             .clone();
@@ -719,18 +972,18 @@ mod tests {
 
     #[test]
     fn a_clean_file_publishes_an_empty_list_so_squiggles_clear() {
-        let path = scratch("lsp-clean.wzi", PROGRAM);
+        let path = scratch("lsp_clean.wzi", PROGRAM);
         let out = talk(&script(&[&opened(&path, PROGRAM), &bye()]));
         assert_eq!(
-            publishes(&out, "lsp-clean.wzi").expect("a publish")["params"]["diagnostics"],
+            publishes(&out, "lsp_clean.wzi").expect("a publish")["params"]["diagnostics"],
             json!([])
         );
     }
 
     #[test]
     fn a_second_document_does_not_evict_the_first() {
-        let first = scratch("lsp-first.wzi", BROKEN);
-        let second = scratch("lsp-second.wzi", PROGRAM);
+        let first = scratch("lsp_first.wzi", BROKEN);
+        let second = scratch("lsp_second.wzi", PROGRAM);
         let document = json!({ "uri": uri(&first) });
         let out = talk(&script(&[
             &opened(&first, BROKEN),
@@ -748,7 +1001,7 @@ mod tests {
             &bye(),
         ]));
         // The first file's diagnostics are still refreshed...
-        let found = publishes(&out, "lsp-first.wzi").expect("a publish")["params"]["diagnostics"]
+        let found = publishes(&out, "lsp_first.wzi").expect("a publish")["params"]["diagnostics"]
             .as_array()
             .expect("diagnostics")
             .clone();
@@ -759,8 +1012,8 @@ mod tests {
 
     #[test]
     fn a_buffer_with_no_file_on_disk_is_still_a_program() {
-        let out = talk(&script(&[&opened("untitled-1.wzi", BROKEN), &bye()]));
-        let found = publishes(&out, "untitled-1.wzi").expect("a publish")["params"]["diagnostics"]
+        let out = talk(&script(&[&opened("untitled1.wzi", BROKEN), &bye()]));
+        let found = publishes(&out, "untitled1.wzi").expect("a publish")["params"]["diagnostics"]
             .as_array()
             .expect("diagnostics")
             .clone();
@@ -770,7 +1023,7 @@ mod tests {
 
     #[test]
     fn a_change_with_nothing_in_it_changes_nothing() {
-        let path = scratch("lsp-nochange.wzi", PROGRAM);
+        let path = scratch("lsp_nochange.wzi", PROGRAM);
         let document = json!({ "uri": uri(&path) });
         let out = talk(&script(&[
             &opened(&path, PROGRAM),
@@ -794,7 +1047,7 @@ mod tests {
     fn a_range_change_is_ignored_rather_than_obeyed() {
         // The server advertises whole-document sync; a client sending ranges
         // must not have its buffer replaced by the fragment.
-        let path = scratch("lsp-range.wzi", PROGRAM);
+        let path = scratch("lsp_range.wzi", PROGRAM);
         let document = json!({ "uri": uri(&path) });
         let out = talk(&script(&[
             &opened(&path, PROGRAM),
@@ -828,7 +1081,7 @@ mod tests {
         // `tag` sits at UTF-16 character 26 and byte column 32: three astral
         // emoji ahead of it count two units each and four bytes each.
         let source = "fn main() uses io {\n    let tag = 1\n    let xs = [\"🎉🎉🎉\", \"{tag}\"]\n    print(\"{xs}\")\n}\n";
-        let path = scratch("lsp-wide.wzi", source);
+        let path = scratch("lsp_wide.wzi", source);
         let document = json!({ "uri": uri(&path) });
         let out = talk(&script(&[
             &opened(&path, source),
@@ -848,7 +1101,7 @@ mod tests {
 
     #[test]
     fn a_fix_it_reaches_the_editor_as_a_code_action() {
-        let path = scratch("lsp-fix.wzi", BROKEN);
+        let path = scratch("lsp_fix.wzi", BROKEN);
         let document = json!({ "uri": uri(&path) });
         let out = talk(&script(&[
             &opened(&path, BROKEN),
@@ -885,7 +1138,7 @@ mod tests {
 
     #[test]
     fn closing_a_document_clears_its_squiggles() {
-        let path = scratch("lsp-close.wzi", BROKEN);
+        let path = scratch("lsp_close.wzi", BROKEN);
         let document = json!({ "uri": uri(&path) });
         let out = talk(&script(&[
             &opened(&path, BROKEN),
@@ -896,7 +1149,7 @@ mod tests {
             &bye(),
         ]));
         assert_eq!(
-            publishes(&out, "lsp-close.wzi").expect("a publish")["params"]["diagnostics"],
+            publishes(&out, "lsp_close.wzi").expect("a publish")["params"]["diagnostics"],
             json!([])
         );
     }
@@ -955,7 +1208,7 @@ mod tests {
 
     #[test]
     fn hover_completion_and_definition_answer() {
-        let path = scratch("lsp-queries.wzi", PROGRAM);
+        let path = scratch("lsp_queries.wzi", PROGRAM);
         let document = json!({ "uri": uri(&path) });
         let out = talk(&script(&[
             &opened(&path, PROGRAM),
@@ -996,7 +1249,7 @@ mod tests {
         // and offers what already has it before anything else — and the file
         // does not have to parse for that to work.
         const HALF: &str = "fn double(n: Int) -> Int {\n    n * 2\n}\n\nfn label() -> String {\n    \"x\"\n}\n\nfn main() uses io {\n    let n = 3\n    let s = \"y\"\n    let total: Int = \n    print(\"{total}{s}{label()}\")\n}\n";
-        let path = scratch("lsp-fits.wzi", HALF);
+        let path = scratch("lsp_fits.wzi", HALF);
         let out = talk(&script(&[
             &opened(&path, HALF),
             &[json!({

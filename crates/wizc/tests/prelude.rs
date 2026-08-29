@@ -181,3 +181,40 @@ fn expected_type_never_answers_with_a_sentinel() {
         }
     }
 }
+
+#[test]
+fn ordering_keys_are_visible_to_tools() {
+    let source = include_str!(
+        "fixtures/embedded/programs/prelude/the_compilers_prelude_is_not_a_file_anyone_can_ask_about-01.wzi"
+    );
+    let session = program(&[("main", source)]);
+    let symbols = session.symbols("main.wzi", source.find("print").expect("body") as u32);
+    assert!(
+        symbols.iter().any(|symbol| {
+            symbol.name == "Desc"
+                && symbol.kind == wizc::api::SymbolKind::Variant
+                && symbol.ty.as_deref() == Some("fn(T) -> Desc<T>")
+        }),
+        "Desc constructor"
+    );
+    assert!(
+        symbols
+            .iter()
+            .any(|symbol| { symbol.name == "Desc" && symbol.kind == wizc::api::SymbolKind::Enum }),
+        "Desc type"
+    );
+    assert!(
+        symbols.iter().any(|symbol| {
+            symbol.name == "sort_by_key" && symbol.kind == wizc::api::SymbolKind::Function
+        }),
+        "sort_by_key"
+    );
+}
+
+#[test]
+fn the_documented_inventory_is_generated_from_the_compiler() {
+    assert_eq!(
+        include_str!("../../../docs/spec/prelude-inventory.md"),
+        wizc::inventory::standard_inventory_markdown()
+    );
+}

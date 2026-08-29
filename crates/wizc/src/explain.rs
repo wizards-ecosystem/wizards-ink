@@ -25,6 +25,97 @@ pub fn explained() -> Vec<&'static str> {
 
 const EXPLANATIONS: &[(&str, &str)] = &[
     (
+        "deterministic-effect",
+        "\
+A `scope deterministic` block reaches live time or random authority.
+
+A replayable driver can record those operations, but the static deterministic
+contract is stronger: the block itself may not let real time or entropy choose
+its behavior. Supply data before entering the scope, or derive it from ordinary
+values inside the scope.
+
+See docs/spec/11-concurrency.md and docs/design/concurrency.md.",
+    ),
+    (
+        "deterministic-termination",
+        "\
+A `scope deterministic` block can call `exit`.
+
+Process termination abandons the scope's remaining computation and therefore
+cannot be one of its allowed outcomes. Return a value from the block and let
+code outside it decide whether to exit.
+
+See docs/spec/11-concurrency.md.",
+    ),
+    (
+        "deterministic-unknown",
+        "\
+The compiler cannot finish the behavior summary of a deterministic scope.
+
+Marks and unresolved calls are deliberately treated as unknown, never as safe.
+Finish the marked expression or make the call target concrete so the checker
+can prove the deterministic contract.
+
+See docs/design/effects.md.",
+    ),
+    (
+        "nondeterministic-scope",
+        "\
+A `scope deterministic` block reaches an operation whose result can vary even
+with the same explicit inputs.
+
+The compiler derives this behavior independently from `uses`: an authority-free
+signature is not a determinism proof. Remove the competing state operation or
+move it outside the deterministic block.
+
+See docs/spec/11-concurrency.md and docs/design/effects.md.",
+    ),
+    (
+        "nondeterministic-driver",
+        "\
+More than one task owner in a deterministic scope crosses the runtime driver.
+
+Driver effects are ordered observations. If two tasks can issue them, scheduling
+chooses the order. Keep all driver operations in one lexical task owner and pass
+ordinary values or channel messages to the others.
+
+See docs/design/concurrency.md.",
+    ),
+    (
+        "nondeterministic-channel",
+        "\
+Two task owners perform the same role on one channel in a deterministic scope.
+
+Competing senders make message order scheduler-dependent; competing receivers
+make ownership of each message scheduler-dependent. Give each channel at most
+one sending owner and one receiving owner in the scope.
+
+See docs/spec/11-concurrency.md.",
+    ),
+    (
+        "deterministic-channel-unknown",
+        "\
+The checker cannot prove which channel a deterministic-scope operation uses.
+
+Channel identity is tracked through locals, captures, parameters, returns, and
+named helpers. Preserve one of those concrete paths instead of hiding the handle
+behind an unresolved structural value.
+
+See docs/spec/11-concurrency.md.",
+    ),
+    (
+        "deterministic-owner-unknown",
+        "\
+A call through a structural function value hides which task owner performs its
+operations.
+
+Concrete named functions and locally known closures retain exact ownership
+facts. Keep the callback concrete in the deterministic scope, or call it before
+entering the scope.
+
+See docs/design/concurrency.md and docs/design/effects.md.",
+    ),
+    (
         "missing-effect",
         "\
 A function does something its `uses` clause does not mention.
@@ -60,18 +151,14 @@ That is also the usual cause of this error. Wizzy's `sort` takes a list and noth
 
     xs.sort(fn(a, b) { a.score > b.score })    // arity: takes 1, given 2
 
-There is no comparator parameter and no `sort_by`. ADR-0048 assigns key sorting to
-`sort_by_key` and `Desc`, but that accepted API is not implemented in this compiler
-release. For now, decorate values with ordered keys and read them back after sorting:
+There is no comparator parameter and no `sort_by`. Select a lawful derived key with
+`sort_by_key`; wrap any descending component in `Desc`:
 
-    var keyed: List<(Int, String, Player)> = []
-    for p in players {
-        keyed.push((-p.score, p.name, p))
-    }
-    keyed.sort()
+    players.sort_by_key(fn(p) { (Desc(p.score), p.name) })
 
-Tuples compare left to right. This workaround cannot reverse a String key; that is the
-specific hole `Desc` will close.
+The callback runs once per element, front-to-back, before the list is rearranged. Tuples
+compare left to right, so this sorts by descending score and then ascending name without
+admitting a hand-written comparator.
 
 A missing argument is reported as `missing-arg` instead, naming the parameter.
 
@@ -241,40 +328,36 @@ See docs/spec/12-resources.md.",
     (
         "resource-not-consumed",
         "\
-A scope ended with a resource still live.
+A linear value is moved on some paths and left live on others.
 
-Resources may not be dropped silently, because the compiler cannot know which
-ending you meant: a transaction has `commit` and `rollback`, a file has `close`
-and `close_without_flush`. So it makes you say.
+Cleanup is automatic, but it still needs one ownership state at a control-flow
+join. A conditional move would make the value unavailable on one path and live
+on another:
 
     fn main() uses io {
         let l = open(\"audit\")
-    }                          // error: `l` is still live here
+        if save { archive(l) }
+        print(\"done\")
+    }                          // error: only one path moved `l`
 
-Give it to something that takes it by value. Branches have to agree: consuming
-on one arm of an `if` and not the other is the same error.
+Move it on every path or after the branches rejoin. A value that remains live at
+normal scope end is closed structurally in reverse declaration order.
 
-Early exits are different. `return`, a failing `try`, `break` and `continue`
-close what they leave behind in reverse declaration order, because abandoning a
-value has only one right answer.
-
-See docs/spec/12-resources.md and docs/decisions/0025-resource-cleanup.md.",
+See docs/spec/12-resources.md and docs/decisions/0082-linearity-is-structural.md.",
     ),
     (
-        "resource-inside",
+        "linear-constant",
         "\
-A resource ended up inside another type.
+A module-level binding has a linear value.
 
-A resource may be a binding, a parameter, a return, a field of another resource,
-or the payload of an `Option` or a `Result`. Nowhere else — a `List`, a `Map`, a
-tuple, an ordinary struct, a closure's captures, a `Task` or a `Channel` would
-all copy, drop or compare it as if it were data, and none of those mean anything
-for a thing the world holds once.
+Constants and other module-level bindings live for the whole process and can be
+read repeatedly, so their type must have `Copy`. A resource, or any tuple,
+struct, enum, `List`, `Map`, or `Deque` containing one, is linear and cannot be
+stored there.
 
-`Option` and `Result` are how absence and failure are spelled rather than
-containers, so they carry one; a value of such a type is linear too.
+Create the value inside the function that owns and eventually closes it.
 
-See docs/spec/12-resources.md.",
+See docs/spec/12-resources.md and docs/decisions/0082-linearity-is-structural.md.",
     ),
     (
         "float-literal-range",
@@ -877,23 +960,6 @@ Non-empty maps still use literals such as `[1: 1]`.
 See docs/spec/03-types.md.",
     ),
     (
-        "collection-constructor-values",
-        "\
-`List<T>()`, `Map<K, V>()`, `Set<T>()`, and `Deque<T>()` are the typed
-spellings for empty collections. They are compiler-known constructors, not
-general generic calls and not builders that take initial values.
-
-Use a literal when values are already present:
-
-    [1, 2, 3]
-    [1: 10, 2: 20]
-
-Set and Deque have no literals or iterable constructors. Construct them empty,
-then use `add` or `push_back` / `push_front` on a `var` binding.
-
-See docs/spec/03-types.md.",
-    ),
-    (
         "cannot-infer",
         "\
 There is not enough information to know this type.
@@ -957,6 +1023,26 @@ Within one module, two functions whose first parameters overlap are
 asked at a call that can see both.
 
 See docs/spec/05-functions.md.",
+    ),
+    (
+        "ambiguous-variant",
+        "\
+One bare uppercase name can refer to more than one declaration in this module.
+
+Two enum variants with that name are always ambiguous, even when an expected
+type or call arguments appear to favor one: adding another enum must turn an
+old use into an error, never silently retarget it. Write `Enum.Variant`.
+
+When one struct and one variant share the name, labels, `..`, qualification,
+and value-versus-call shape can distinguish them. A bare constructor value
+needs an already-known compatible function or enum type; otherwise qualify the
+variant or write the direct construction you mean.
+
+Imported variants are never bare candidates; use
+`binding.Enum.Variant`.
+
+See docs/spec/03-types.md, docs/spec/06-pattern-matching.md, and
+docs/decisions/0076-nullary-variants-are-values-not-calls.md.",
     ),
     (
         "private-item",
@@ -1270,17 +1356,6 @@ would make `uses` ambiguous about which is meant.
 See docs/design/effects.md.",
     ),
     (
-        "resource-discarded",
-        "\
-A `resource` value was thrown away rather than consumed.
-
-A resource is linear: it is used exactly once, and `let _ = ...` — which is how
-an ordinary unwanted value is discarded — is precisely what a resource may not
-be. Bind it and consume it; `close(it)` is the usual ending.
-
-See docs/spec/12-resources.md.",
-    ),
-    (
         "no-decrement",
         "\
 Wizzy has no `--` operator.
@@ -1302,9 +1377,8 @@ unfinished body is in progress rather than broken — the same reason `???` is
 one — and `wzi check --deny-warnings` is what makes it fatal in CI.
 
 Two exemptions, both because `_` would mean something else there: a parameter
-is the caller's contract rather than the body's choice, and a `resource`
-binding *is* the resource's lifetime, so one never mentioned again is doing its
-whole job.
+is the caller's contract rather than the body's choice, and a linear binding is
+its value's lifetime, so one never mentioned again is doing its whole job.
 
 See docs/spec/01-lexical.md.",
     ),
@@ -1420,6 +1494,36 @@ languages is allowed everywhere in Wizzy — so it could not spell anything.
 See docs/spec/03-types.md.",
     ),
     (
+        "noncanonical-name",
+        "\
+A declaration or binding does not use Wizzy's one canonical spelling.
+
+Values, fields, effects, modules, filenames, and import bindings use
+`snake_case`. Types, variants, and generic parameters use `UpperCamel`.
+Local binders may add one leading underscore. Acronyms are words, so write
+`HttpClient`, `parse_url`, and `Uuid`, not all-capital acronym runs.
+
+Changing one token is unsafe because the same text can name different locals,
+fields, overloads, or imports. A machine repair is offered only when the whole
+project can be renamed as one checked transaction.
+
+See docs/decisions/0075-naming-grammar-and-semantic-renames.md.",
+    ),
+    (
+        "variant-case",
+        "\
+A lowercase name in a pattern always introduces a binding; it never resolves
+to an enum variant from the expected type.
+
+This error appears only when the enum expected at this exact pattern position
+has the same variant ignoring case. Write the qualified `Enum.Variant` shown
+in the diagnostic. In an unrelated pattern the same lowercase name remains an
+ordinary binding.
+
+See docs/spec/06-pattern-matching.md and
+docs/decisions/0075-naming-grammar-and-semantic-renames.md.",
+    ),
+    (
         "reserved-word",
         "\
 This word is reserved by a recorded language decision.
@@ -1429,5 +1533,42 @@ or is held permanently to teach Wizzy's existing spelling. In either case it
 cannot silently become a variable name.
 
 See docs/spec/01-lexical.md.",
+    ),
+    (
+        "opaque-keyword",
+        "\
+`opaque` became Wizzy's representation-sealing modifier in ADR-0081.
+
+Code that previously used it as an identifier must rename that declaration and all of
+its semantic references. The compiler keeps parsing the old name so this one migration
+error does not cascade, but it cannot choose a collision-free project-wide replacement
+from a single syntax occurrence.
+
+See docs/decisions/0081-opaque-types-seal-construction.md and
+docs/decisions/0075-naming-grammar-and-semantic-renames.md.",
+    ),
+    (
+        "opaque-item",
+        "\
+`opaque` seals the representation of a nominal type. It may modify `struct`, `enum`, or
+`resource`, after an optional `pub`; it does not modify functions, constants, tests, or
+effects.
+
+See docs/spec/03-types.md and
+docs/decisions/0081-opaque-types-seal-construction.md.",
+    ),
+    (
+        "sealed-representation",
+        "\
+A public opaque type may cross a module boundary, but its fields, variants,
+constructors, and destructuring patterns may not. Use the public operations named by
+the diagnostic. Inside the defining module the same declaration remains fully
+transparent.
+
+Across the boundary an ordinary opaque value retains `Copy` and exposes none of
+`Show`, `Eq`, `Ord`, `Hash`, or `Data`; an opaque resource does not have `Copy` either.
+
+See docs/spec/09-modules.md and
+docs/decisions/0081-opaque-types-seal-construction.md.",
     ),
 ];

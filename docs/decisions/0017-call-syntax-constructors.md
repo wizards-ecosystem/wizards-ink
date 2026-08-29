@@ -2,6 +2,8 @@
 
 - Status: accepted (amends ADR-0014's grammar and spec/03's construction syntax)
 - Date: 2026-08-23
+- Amended by: [ADR-0079](0079-one-explicit-type-application.md) (direct constructor
+  interface versus positional structural function values)
 
 ## Problem
 The research pass ([research/syntax-tooling.md](../research/syntax-tooling.md)) found a
@@ -26,7 +28,9 @@ payloads remain positional in both construction and patterns.
 Chosen by the language owner over Rust-style brace literals + condition-position
 restriction. The ambiguity never exists anywhere (no restriction machinery to teach),
 one brace meaning aids humans, tools, and error recovery, and
-constructors-as-plain-functions is the more composable model (Swift-proven).
+constructors-as-first-class structural function values is the more composable model
+(Swift-proven). ADR-0079 later makes explicit that labels and shorthand belong to a direct
+constructor call; a value of `fn(...) -> T` has the positional interface that type states.
 
 ## Revisit if
 Not expected; this closes a grammar hole permanently.

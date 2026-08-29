@@ -5,7 +5,10 @@
 - Date: 2026-08-23
 - Amended by: [ADR-0032](0032-shared-acyclic.md) (Shared/cycle policy),
   [ADR-0057](0057-strings-count-characters.md) (String slices only), and
-  [ADR-0069](0069-float-order-agrees-with-equality.md) (`Float` equality/order law)
+  [ADR-0069](0069-float-order-agrees-with-equality.md) (`Float` equality/order law);
+  `@nosuspend` superseded by
+  [ADR-0078](0078-contracts-use-clauses-not-closed-syntax.md), and effect-exempt tracing
+  superseded by [ADR-0080](0080-uses-projects-nominal-captures.md)
 
 > The historical `Float` and canonical-NaN text below is superseded. `Float` is finite
 > under [ADR-0058](0058-float-is-total.md), and its equality and order follow
@@ -25,8 +28,9 @@ bare `fn(A) -> B` in a **parameter position** is implicitly effect-polymorphic; 
 **field or return type** means pure; `fn(A) -> B uses net` when storing/returning
 effectful functions. Trait method declarations may carry `uses` bounds. The `suspend`
 effect is tracked internally but **never displayed** in `uses` clauses (derivable;
-displaying it would recreate function coloring as churn); `@nosuspend` is the rare
-opt-in restriction. Effect mocking uses **tail-resumptive capability values**
+displaying it would recreate function coloring as churn). The historical `@nosuspend`
+restriction is superseded by ADR-0078; non-suspension is inferred and checked where a
+context requires it. Effect mocking uses **tail-resumptive capability values**
 (`with fs = FakeFs(...) { ... }`), never delimited-continuation handlers (multi-shot
 continuations are incompatible with Perceus non-atomic RC). Autofix hygiene: canonical
 clause ordering, parent-effect rollup, a semantic merge driver for `uses` lines shipped

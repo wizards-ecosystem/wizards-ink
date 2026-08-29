@@ -1,0 +1,8 @@
+fn main() uses io {
+    let values = [1]
+    var total = 0
+    for i in 0..20000 {
+        total += i
+    }
+    print("{values[0] + total + 9223372036854775807}")
+}

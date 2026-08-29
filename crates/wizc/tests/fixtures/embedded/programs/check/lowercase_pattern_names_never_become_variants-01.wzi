@@ -1,0 +1,11 @@
+enum Color {
+    Red
+    Blue
+}
+
+fn describe(color: Color) -> String {
+    match color {
+        red => "red"
+        Color.Blue => "blue"
+    }
+}

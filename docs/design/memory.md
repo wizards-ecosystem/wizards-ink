@@ -117,25 +117,38 @@ superseding ADR.
   2024; Lorenzen's work bridges Perceus and modes), so mode-system results transfer
   directly and a Perceus+modes hybrid is a core-level evolution, never a rewrite.
 
-## v0.1 interpreter placeholder
+## Implementation checkpoint
 
-The v0.1 evaluator and VM store recursive payloads in `Heap<T>` over Rust `Rc`. Last-owner
-destruction drains children through an explicit `Vec<Value>` worklist, making acyclic
-ordinary values stack-safe while remaining eager and O(n) auxiliary-space in the worst
-case. `WzList` stores shared storage plus an offset and length: slicing is O(1),
-observations see only the window, shared mutation detaches the visible window, and
-resizing normalizes it.
+The VM now stores recursive payloads behind raw `Heap<T>` nodes with a count word, runtime
+type tag, and immortal sentinel. WIR-M inserts explicit duplicates, conservative borrows,
+last-use transfers, and CFG-edge releases. Dead exact-type nodes may be retained only by
+the activation that released them; that frame owns and destroys its bounded pool. Literal
+strings use immortal nodes, while dynamic strings remain counted. Last-owner destruction
+walks payloads iteratively, and large drops move to a per-green-thread queue drained in
+256-value scheduler batches. Runtime counters cover every allocation/free, retain/release,
+COW clone, reuse, immortal hit, and deferred-queue level.
+
+`WzList` stores shared storage plus an offset and length: slicing is O(1), observations see
+only the window, shared mutation detaches the visible window, and resizing normalizes it.
 
 An unchanged narrow window can retain the original backing allocation after every other
 view is gone. That is the direct space tradeoff of unconditional O(1) slicing in the
 placeholder; it must be measured before the final collection representation chooses any
 compaction threshold.
 
-This is not the final VM engine's raw headers, dead-object pointer-reversal worklist, or
-budgeted deferred-free queue. RC insertion/elision, reuse analysis, and borrow inference
-also remain IR-level work in the VM compiler, not tree-walker prototypes.
+The worklist is currently a `Vec<Value>`, not the design's dead-object pointer reversal,
+so its worst-case auxiliary space remains O(n). MT promotion, cross-OS-thread delayed
+free, `Shared<T>`, and executable Wasm validation stay at their stated later boundaries;
+the current production scheduler deliberately uses one OS thread.
 
-## Benchmark gate (must pass before the VM commits to the engine)
+Correctness alone is not the performance gate. The first seven-workload VM comparison
+missed every 1.5× row by 26×–790× even where counters proved zero hot-loop allocation or
+near-total reuse. ADR-0086 consequently assigned the gate to general native execution.
+The five-sample Cranelift comparison now holds every row with matching checksums, exact
+counters, and mechanically verified native loop/recursion coverage. See
+[the committed result](../../benchmarks/memory/RESULTS.md).
+
+## Benchmark gate (must pass before the package boundary)
 
 Compare against Go, Nim (ARC and ORC), and Swift:
 
@@ -160,6 +173,7 @@ Wasm build) lives in [research/memory.md](../research/memory.md) §D.
 
 ## Revisit if
 
-Gate benchmarks 1–3 miss by a wide margin *after* drop-guided reuse and borrow-inference
-elision are implemented — then per-thread tracing heaps (candidate 3) get a prototype.
+Revisit the selected memory model only under ADR-0086's condition: general native lowering
+still misses the gate after profiles show dispatch and representation overhead are no
+longer dominant, and allocation or reclamation is measured as the dominant cost.
 Recorded as a superseding ADR only with those numbers in hand.

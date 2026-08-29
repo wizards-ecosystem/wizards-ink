@@ -154,6 +154,8 @@ const CANDIDATES: &[&str] = &[
     "spec",
     "fip",
     "component",
+    "opaque",
+    "deterministic",
     "value",
     "type",
     "class",

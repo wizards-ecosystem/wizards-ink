@@ -3,14 +3,14 @@ struct Point {
     y: Float
 }
 
-let ORIGIN = Point(x: 0.0, y: 0.0)
+let origin = Point(x: 0.0, y: 0.0)
 
-let MAX_RETRIES = 3
+let max_retries = 3
 
-let GREETING = "hello {MAX_RETRIES}"
+let greeting = "hello {max_retries}"
 
 fn f() uses io {
-    let _ = ORIGIN.x
-    let _ = MAX_RETRIES
-    print(GREETING)
+    let _ = origin.x
+    let _ = max_retries
+    print(greeting)
 }

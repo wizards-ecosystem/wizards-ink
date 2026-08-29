@@ -2,14 +2,17 @@
 
 Decision: [ADR-0005](../decisions/0005-colorless-concurrency.md), amended by
 [ADR-0018](../decisions/0018-research-pass-refinements.md) and
-[ADR-0071](../decisions/0071-identity-payloads-require-data.md). Design:
+[ADR-0071](../decisions/0071-identity-payloads-require-data.md),
+[ADR-0080](../decisions/0080-uses-projects-nominal-captures.md), and
+[ADR-0083](../decisions/0083-one-runtime-driver.md). Design:
 [design/concurrency.md](../design/concurrency.md).
 
 Wizzy has green threads, and no function is coloured for them. There is no `async`, no
 `await`, and no async function type: **any function may suspend**, and the ones that
 never do pay nothing for the ones that do.
 
-Two keywords, one handle type, one channel type. That is the whole surface.
+`scope`, its `deterministic` mode, `spawn`, one handle type, and one channel type are the
+whole concurrency surface.
 
 ## `scope`
 
@@ -43,7 +46,7 @@ error[spawn-outside-scope]: `spawn` needs an enclosing `scope`
 ```
 
 `spawn e` captures like an escaping closure ([chapter 5](05-functions.md)): everything it
-uses from the enclosing frame is a **copy**, taken when the task starts. A spawned task
+uses from the enclosing frame must have **`Copy`** and is copied when the task starts. A spawned task
 therefore cannot share mutable state with its parent by accident — the only channel for
 sharing is a `Channel`, and it is spelled out.
 
@@ -58,9 +61,9 @@ let value = t.join()
 Joining a task that has already finished returns its value without suspending, and
 joining twice returns it twice — `Task<T>` is a handle to a result, not a one-shot.
 
-`Task<T>` requires `T: Data` and itself has none of the five derived traits
-([chapter 10](10-traits.md)): it is not identity-free data, showable, comparable,
-orderable, or hashable. It is an ordinary value otherwise, so a `List<Task<T>>` is how
+`Task<T>` requires `T: Data`. It has `Copy` but none of `Data`, `Show`, `Eq`, `Ord`, or
+`Hash` ([chapter 10](10-traits.md)): it is a copyable handle, not identity-free data.
+It is an ordinary value otherwise, so a `List<Task<T>>` is how
 fan-out is written:
 
 ```wzi
@@ -85,12 +88,14 @@ A task that panics does not just kill itself:
    propagates outward from the `scope` expression.
 
 Cancellation is **level-triggered**: it is delivered at every suspension point *and* at
-every fuel check, so a task in a pure computational loop that never blocks is still
+every fuel check, so a task in an authority-free computational loop that never blocks is still
 cancelled. Nothing a cancelled task could do can discard the cancellation.
 
-Because cancellation is immediate, at most one child failure ever exists, so there is no
-error group to aggregate. A `Result`-returning task is a value like any other: a failing
-task in that sense returns `Err(...)` through `join()` and cancels nobody.
+Because the VM advances one task transition at a time, the first child failure is the one
+the scope propagates. A later failure can arise only from shielded cleanup and is attached
+as a suppressed reason, so there is no error-group value to aggregate. A
+`Result`-returning task is a value like any other: it returns `Err(...)` through `join()`
+and cancels nobody.
 
 ## Preemption
 
@@ -105,13 +110,41 @@ same order on every run and every machine.
 
 That is a property of *this* scheduler, and it is **not a language guarantee**. A future
 scheduler may run threads in parallel and interleave them differently, and a program that
-depends on today's order is depending on an implementation detail. The accepted but
-unimplemented `deterministic` scope design
+depends on today's order is depending on an implementation detail. The implemented
+`scope deterministic` contract
 ([ADR-0030](../decisions/0030-deterministic-simulation.md),
-[ADR-0031](../decisions/0031-liveness.md) §4) is different and stronger: it requires the
+[ADR-0083](../decisions/0083-one-runtime-driver.md)) is different and stronger: it requires the
 same result under any schedule, which is Kahn's discipline and is what makes replay and
 property testing meaningful. Schedule-determinism says the current runtime picks one
 order; schedule-independence says the order does not matter.
+
+## `scope deterministic`
+
+```wzi no-parse
+scope deterministic {
+    ...
+}
+```
+
+This is the same structured scope with a schedule-independence check. Its full capture
+summary may not contain `nondeterministic`, `terminate`, or an unknown fact, and it may not
+exercise `time` or `random`. Future `Shared`, actors, and `select` are unavailable inside.
+
+Every channel reachable in the scope has one lexical task owner for send/close and one for
+receive. The scope body and each `spawn` body are distinct owners; helper functions forward
+their parameter's send/receive roles. Two sending owners or two receiving owners are
+`nondeterministic-channel`. Blocking single-writer/single-reader edges make message order
+independent of which runnable task the driver chooses.
+
+Every operation that crosses the runtime driver also has one lexical task owner across the
+scope; helpers forward that role. This prevents two tasks from reordering stdout,
+filesystem, or other host-observable operations even when their channel edges are lawful.
+
+For non-panicking executions, the language requires the scope's result and observable
+effect sequence to be identical under every scheduler strategy. Panics retain ordinary
+structured-failure behavior and are outside this determinism contract. The checker,
+production/simulation/replay driver, and relation are implemented; the contract is
+`specified` by [Core D-CONTRACT](../formal/core.md#7-deterministic-scopes), not proved.
 
 ## `Channel<T>`
 
@@ -133,7 +166,7 @@ A capacity of `0` is a **rendezvous**: a `send` completes only once a receiver i
 waiting for the message. Sending on a closed channel is a panic; a negative capacity is a
 panic. Closing an already-closed channel is allowed.
 
-Like `Task<T>`, `Channel<T>` has none of the derived traits. Handles may still be kept in
+Like `Task<T>`, `Channel<T>` has `Copy` and none of the other five derived traits. Handles may still be kept in
 ordinary structs and collections; the `Data` restriction applies when an identity owns a
 payload, not to ordinary value storage.
 
@@ -144,21 +177,19 @@ hanging:
 panic: every task is blocked: the program cannot make progress
 ```
 
-## What is not here yet
+## Runtime boundary
 
 - **Suspending inside a builtin's callback — closed.** `map` and `filter` are prelude
   functions written in Wizzy, on `List` and on `Option` alike, so a callback that blocks
   parks like anything else. No builtin calls back into Wizzy any more, and the host-stack
   edge is gone rather than narrowed.
-- **Observable cancellation and shielded cleanup.** A cancelled task is dropped where it
-  stands. Shielding teardown needs the deferred re-entrant unwind/cleanup machinery shared
-  with panic and process exit.
-- **`deterministic` scopes and the two-driver scheduler seam.** Their semantics are
-  accepted, but their concrete scope spelling and the schedule-independence checker/runtime
-  are unresolved or unimplemented. The syntax-lock handoff records both the surface-law
-  gap and the work required to close and implement it.
+- **Cancellation delivery and shielded cleanup are implemented.** Cancellation is
+  level-triggered; one re-entrant unwind machine runs every structural cleanup plan under
+  a shield and preserves later cleanup failures as suppressed reasons.
+- **`scope deterministic` and one runtime driver are implemented.** Production,
+  simulation, replay, seeded and PCT scheduling all cross the same driver interface.
 - **Detaching a task**, `Shared<T>`, and actors are v0.3
   ([design/concurrency.md](../design/concurrency.md)).
-- **The tree-walker does not implement any of this.** It is v0.1's reference backend,
-  frozen there, and says so:
+- **The tree-walker does not implement concurrency.** Green threads are a VM facility;
+  this deliberate frontend boundary says:
   `structured concurrency needs the bytecode VM: drop `--tree-walk``.

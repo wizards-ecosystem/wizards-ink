@@ -162,6 +162,8 @@ pub struct StructDef {
     /// Declared `resource`: linear, non-copyable, must be consumed
     /// ([docs/design/resources.md]).
     pub is_resource: bool,
+    /// The representation is visible only in the defining module.
+    pub is_opaque: bool,
     pub name: Name,
     pub generics: Vec<GenericParam>,
     pub fields: Vec<Field>,
@@ -179,6 +181,8 @@ pub struct Field {
 pub struct EnumDef {
     /// The `///` lines written above it.
     pub docs: String,
+    /// The representation is visible only in the defining module.
+    pub is_opaque: bool,
     pub name: Name,
     pub generics: Vec<GenericParam>,
     pub variants: Vec<Variant>,
@@ -244,14 +248,6 @@ pub struct Expr {
     pub span: Span,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum CollectionKind {
-    List,
-    Map,
-    Set,
-    Deque,
-}
-
 #[derive(Clone, Debug)]
 pub enum ExprKind {
     Missing,
@@ -277,6 +273,7 @@ pub enum ExprKind {
     MethodCall {
         base: ExprId,
         name: Name,
+        type_args: Vec<TypeId>,
         args: Vec<Arg>,
         optional: bool,
         access_span: Option<Span>,
@@ -284,6 +281,7 @@ pub enum ExprKind {
     },
     Call {
         callee: ExprId,
+        type_args: Vec<TypeId>,
         args: Vec<Arg>,
     },
     Index {
@@ -323,11 +321,10 @@ pub enum ExprKind {
     /// `spawn e` — the operand is lowered into a no-argument closure, so it
     /// captures exactly the way any escaping closure does.
     Spawn(ExprId),
-    /// `scope { .. }` — every task spawned inside finishes before it leaves.
-    Scope(ExprId),
-    EmptyCollection {
-        kind: CollectionKind,
-        types: Vec<TypeId>,
+    /// Every task spawned inside a scope finishes before it leaves.
+    Scope {
+        body: ExprId,
+        deterministic: bool,
     },
     List(Vec<ExprId>),
     MapLit(Vec<(ExprId, ExprId)>),

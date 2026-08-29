@@ -1,0 +1,7 @@
+fn main() uses io {
+    var values = [Ledger(name: "a")]
+    match values.pop() {
+        Some(value) => close(value)
+        None => {}
+    }
+}

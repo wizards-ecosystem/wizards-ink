@@ -1,0 +1,14 @@
+fn main() uses io {
+    var values: List<Int> = []
+    for i in 0..128 {
+        values.push(i)
+    }
+    var total = 0
+    for i in 0..100 {
+        let snapshot = values
+        let at = i % 128
+        values[at] = snapshot[at] + i + 1
+        total += snapshot[(at * 17 + 3) % 128]
+    }
+    print("{total}")
+}

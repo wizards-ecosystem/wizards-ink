@@ -7,11 +7,16 @@ pub mod docgen;
 pub mod explain;
 pub mod fmt;
 pub mod interp;
+pub mod inventory;
 pub mod lower;
 pub mod memory;
 pub mod merge;
+pub mod naming;
+#[cfg(not(target_family = "wasm"))]
+pub mod native;
 pub mod project;
 pub mod repl;
+pub mod runtime;
 pub mod span;
 pub mod syntax;
 pub mod vm;

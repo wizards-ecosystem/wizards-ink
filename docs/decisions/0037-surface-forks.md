@@ -1,7 +1,8 @@
 # ADR-0037: Four Surface Forks — Channel Effects, Overloading, Tag Payloads, Effect Rows
 
 - Status: accepted; channel-identity wording amended by
-  [ADR-0071](0071-identity-payloads-require-data.md)
+  [ADR-0071](0071-identity-payloads-require-data.md), and §1's ambient-only effect model
+  superseded by [ADR-0080](0080-uses-projects-nominal-captures.md)
 - Date: 2026-08-24
 - Supersedes: [ADR-0021](0021-calls-and-constants.md) decision 2's overloading clause (§2 below)
 
@@ -10,6 +11,12 @@ decided together because three of them turn on the same question — *what is a 
 clause about* — and the fourth is what the standard library needs to exist.
 
 ## 1. Channel operations carry no effect (§6b)
+
+> **Correction — [ADR-0080](0080-uses-projects-nominal-captures.md):** channel operations
+> still add no authority to the source `uses` projection, but they carry derived `state`,
+> `suspend`, and where applicable `nondeterministic` facets. A bare signature is
+> authority-free, not proof of referential purity. The ambient-only model below is
+> historical.
 
 `ch.send(v)` and `ch.receive()` carry no effect, and that is deliberate. The rule behind
 it is the part worth writing down:

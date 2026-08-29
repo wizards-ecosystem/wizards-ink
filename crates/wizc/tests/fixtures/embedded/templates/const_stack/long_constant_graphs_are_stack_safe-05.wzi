@@ -1,5 +1,5 @@
 ]
 
 fn main() uses io {
-    print("{WIDE.len()} {C_0} {SAFE}")
+    print("{wide.len()} {c0} {safe}")
 }

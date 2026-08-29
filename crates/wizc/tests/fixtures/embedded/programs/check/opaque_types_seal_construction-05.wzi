@@ -1,0 +1,9 @@
+import vault as vault
+
+fn main() {
+    let token = vault.token(1)
+    let _ = match token {
+        vault.Token(secret: _) => 1
+        _ => 0
+    }
+}

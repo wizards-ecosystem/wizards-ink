@@ -3,12 +3,12 @@ struct Pair {
     second: Int
 }
 
-let FIRST_BAD = 1 / 0
+let first_bad = 1 / 0
 
-let SECOND_BAD = 2 / 0
+let second_bad = 2 / 0
 
-let BOTH = [Pair(first: FIRST_BAD, second: SECOND_BAD)]
+let both = [Pair(first: first_bad, second: second_bad)]
 
 fn main() uses io {
-    print("{BOTH}")
+    print("{both}")
 }

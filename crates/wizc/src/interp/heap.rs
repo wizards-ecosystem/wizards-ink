@@ -1,0 +1,1023 @@
+use std::alloc::{Layout, alloc, dealloc, handle_alloc_error};
+use std::any::TypeId;
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::fmt;
+use std::hash::{Hash, Hasher};
+use std::marker::PhantomData;
+use std::mem::ManuallyDrop;
+use std::ops::Deref;
+use std::ptr::NonNull;
+use std::rc::Rc;
+
+use serde::Serialize;
+
+use super::value::Value;
+
+const MT_BIT: usize = 1 << (usize::BITS - 1);
+const COUNT_MASK: usize = !MT_BIT;
+const IMMORTAL: usize = usize::MAX;
+
+#[repr(C)]
+struct Header {
+    word: Cell<usize>,
+    tag: TypeId,
+}
+
+#[repr(C)]
+struct Node<T> {
+    header: Header,
+    drain: fn(&mut T, &mut Vec<Value>),
+    reset: fn(&mut T, T),
+    value: ManuallyDrop<T>,
+}
+
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq, Serialize)]
+pub struct RuntimeCounters {
+    pub allocations: u64,
+    pub system_allocations: u64,
+    pub reuses: u64,
+    pub retains: u64,
+    pub releases: u64,
+    pub logical_frees: u64,
+    pub system_frees: u64,
+    pub cow_clones: u64,
+    pub immortal_allocations: u64,
+    pub immortal_hits: u64,
+    pub live: u64,
+    pub peak_live: u64,
+    pub pooled: u64,
+    pub peak_pooled: u64,
+    pub deferred: u64,
+    pub peak_deferred: u64,
+    pub deferred_enqueued: u64,
+    pub deferred_drained: u64,
+    pub deferred_turns: u64,
+    pub max_deferred_batch: u64,
+}
+
+#[derive(Clone, Copy)]
+struct FreeBlock {
+    ptr: NonNull<u8>,
+    layout: Layout,
+    drop_value: unsafe fn(NonNull<u8>),
+    initialized: bool,
+}
+
+struct FramePool {
+    limit: usize,
+    count: usize,
+    blocks: Vec<(TypeId, Vec<FreeBlock>)>,
+}
+
+impl FramePool {
+    fn new(limit: usize) -> Self {
+        Self {
+            limit,
+            count: 0,
+            blocks: Vec::new(),
+        }
+    }
+
+    fn put(&mut self, tag: TypeId, block: FreeBlock) -> Result<(), FreeBlock> {
+        if self.count == self.limit {
+            return Err(block);
+        }
+        match self
+            .blocks
+            .iter_mut()
+            .find(|(candidate, _)| *candidate == tag)
+        {
+            Some((_, blocks)) => blocks.push(block),
+            None => self.blocks.push((tag, vec![block])),
+        }
+        self.count += 1;
+        Ok(())
+    }
+
+    fn take(&mut self, tag: TypeId, layout: Layout) -> Option<FreeBlock> {
+        let (_, blocks) = self
+            .blocks
+            .iter_mut()
+            .find(|(candidate, _)| *candidate == tag)?;
+        let block = blocks.pop()?;
+        debug_assert_eq!(block.layout, layout);
+        self.count -= 1;
+        Some(block)
+    }
+}
+
+impl Drop for FramePool {
+    fn drop(&mut self) {
+        for block in self
+            .blocks
+            .iter_mut()
+            .flat_map(|(_, blocks)| blocks.drain(..))
+        {
+            unsafe {
+                if block.initialized {
+                    (block.drop_value)(block.ptr);
+                }
+                dealloc(block.ptr.as_ptr(), block.layout);
+            }
+        }
+    }
+}
+
+#[derive(Default)]
+struct DeferredQueue {
+    chunks: Vec<Vec<Value>>,
+    len: usize,
+}
+
+#[derive(Default)]
+struct Engine {
+    active_frame: Option<(u64, FramePool)>,
+    next_frame: u64,
+    frames: HashMap<u64, FramePool>,
+    active_task: Option<u64>,
+    next_task: u64,
+    tasks: HashMap<u64, DeferredQueue>,
+    live: u64,
+    counters: RuntimeCounters,
+}
+
+impl Engine {
+    fn active_frame_id(&self) -> Option<u64> {
+        self.active_frame.as_ref().map(|(id, _)| *id)
+    }
+
+    fn suspend_frame(&mut self) {
+        if let Some((id, pool)) = self.active_frame.take() {
+            assert!(self.frames.insert(id, pool).is_none());
+        }
+    }
+
+    fn activate_frame(&mut self, id: u64) {
+        if self.active_frame_id() == Some(id) {
+            return;
+        }
+        self.suspend_frame();
+        let pool = self.frames.remove(&id).expect("heap frame is registered");
+        self.active_frame = Some((id, pool));
+    }
+
+    fn has_frame(&self, id: u64) -> bool {
+        self.active_frame_id() == Some(id) || self.frames.contains_key(&id)
+    }
+
+    fn remove_frame(&mut self, id: u64) -> FramePool {
+        if self.active_frame_id() == Some(id) {
+            self.active_frame.take().expect("active heap frame").1
+        } else {
+            self.frames.remove(&id).expect("heap frame is registered")
+        }
+    }
+}
+
+thread_local! {
+    static ENGINE: RefCell<Engine> = RefCell::new(Engine::default());
+    static TRACKING: Cell<bool> = const { Cell::new(false) };
+}
+
+pub(crate) fn tracking() -> bool {
+    TRACKING.try_with(Cell::get).unwrap_or(false)
+}
+
+fn engine<R>(f: impl FnOnce(&mut Engine) -> R) -> Option<R> {
+    ENGINE
+        .try_with(|engine| {
+            engine
+                .try_borrow_mut()
+                .ok()
+                .map(|mut engine| f(&mut engine))
+        })
+        .ok()
+        .flatten()
+}
+
+pub(crate) struct FrameContext {
+    id: Option<u64>,
+    _confined: PhantomData<Rc<()>>,
+}
+
+pub(crate) struct TaskContext {
+    id: Option<u64>,
+    _confined: PhantomData<Rc<()>>,
+}
+
+impl TaskContext {
+    pub(crate) fn new(active: bool) -> Self {
+        let id = engine(|engine| {
+            let id = engine.next_task;
+            engine.next_task = engine.next_task.wrapping_add(1);
+            assert!(
+                engine.tasks.insert(id, DeferredQueue::default()).is_none(),
+                "live heap task ids are unique"
+            );
+            if active {
+                engine.active_task = Some(id);
+            }
+            id
+        })
+        .expect("heap engine is available while a VM runs");
+        Self {
+            id: Some(id),
+            _confined: PhantomData,
+        }
+    }
+
+    pub(crate) fn activate(&self) {
+        let id = self.id.expect("a live heap task can be activated");
+        engine(|engine| {
+            assert!(engine.tasks.contains_key(&id), "heap task is registered");
+            engine.active_task = Some(id);
+        })
+        .expect("heap engine is available while a VM runs");
+    }
+
+    pub(crate) fn finish(&mut self) {
+        let Some(id) = self.id.take() else {
+            return;
+        };
+        let measured = tracking();
+        let (queue, restore_task, restore_frame) = engine(|engine| {
+            let restore_task = (engine.active_task != Some(id))
+                .then_some(engine.active_task)
+                .flatten();
+            let restore_frame = restore_task.and(engine.active_frame_id());
+            engine.active_task = None;
+            engine.suspend_frame();
+            let queue = engine.tasks.remove(&id).expect("heap task is registered");
+            if measured {
+                engine.counters.deferred -= queue.len as u64;
+            }
+            (queue, restore_task, restore_frame)
+        })
+        .expect("heap engine is available while a VM runs");
+        super::value::drain_deferred_chunks(queue.chunks);
+        let _ = engine(|engine| {
+            engine.active_task = restore_task.filter(|task| engine.tasks.contains_key(task));
+            if let Some(frame) = restore_frame.filter(|frame| engine.has_frame(*frame)) {
+                engine.activate_frame(frame);
+            }
+        });
+    }
+}
+
+impl Drop for TaskContext {
+    fn drop(&mut self) {
+        self.finish();
+    }
+}
+
+impl FrameContext {
+    pub(crate) fn new(limit: usize) -> Self {
+        let id = engine(|engine| {
+            engine.suspend_frame();
+            let id = engine.next_frame;
+            engine.next_frame = engine.next_frame.wrapping_add(1);
+            engine.active_frame = Some((id, FramePool::new(limit)));
+            id
+        })
+        .expect("heap engine is available while a VM runs");
+        Self {
+            id: Some(id),
+            _confined: PhantomData,
+        }
+    }
+
+    pub(crate) fn activate(&self) {
+        let id = self.id.expect("a live heap frame can be activated");
+        engine(|engine| {
+            assert!(engine.has_frame(id), "heap frame is registered");
+            engine.activate_frame(id);
+        })
+        .expect("heap engine is available while a VM runs");
+    }
+
+    pub(crate) fn finish(&mut self) {
+        let Some(id) = self.id.take() else {
+            return;
+        };
+        let measured = tracking();
+        let pool = engine(|engine| {
+            let pool = engine.remove_frame(id);
+            if measured {
+                engine.counters.pooled -= pool.count as u64;
+                engine.counters.system_frees += pool.count as u64;
+            }
+            pool
+        })
+        .expect("heap engine is available while a VM runs");
+        drop(pool);
+    }
+}
+
+impl Drop for FrameContext {
+    fn drop(&mut self) {
+        self.finish();
+    }
+}
+
+pub(crate) fn deactivate_frame() {
+    let _ = engine(Engine::suspend_frame);
+}
+
+pub(crate) fn deactivate_task() {
+    let _ = engine(|engine| engine.active_task = None);
+}
+
+pub(crate) fn defer_values(values: Vec<Value>) -> Result<(), Vec<Value>> {
+    if values.is_empty() {
+        return Ok(());
+    }
+    let mut values = Some(values);
+    let measured = tracking();
+    let deferred = engine(|engine| {
+        let Some(queue) = engine
+            .active_task
+            .and_then(|task| engine.tasks.get_mut(&task))
+        else {
+            return false;
+        };
+        let values = values.take().expect("deferred values move once");
+        let len = values.len();
+        queue.chunks.push(values);
+        queue.len += len;
+        if measured {
+            engine.counters.deferred += len as u64;
+            engine.counters.deferred_enqueued += len as u64;
+            engine.counters.peak_deferred =
+                engine.counters.peak_deferred.max(engine.counters.deferred);
+        }
+        true
+    })
+    .unwrap_or(false);
+    if deferred {
+        Ok(())
+    } else {
+        Err(values.expect("undeferred values stay owned"))
+    }
+}
+
+pub(crate) fn take_deferred_chunk() -> Option<Vec<Value>> {
+    let measured = tracking();
+    engine(|engine| {
+        let queue = engine
+            .active_task
+            .and_then(|task| engine.tasks.get_mut(&task))?;
+        let chunk = queue.chunks.pop()?;
+        queue.len -= chunk.len();
+        if measured {
+            engine.counters.deferred -= chunk.len() as u64;
+        }
+        Some(chunk)
+    })
+    .flatten()
+}
+
+pub(crate) fn return_deferred_chunk(values: Vec<Value>) {
+    if values.is_empty() {
+        return;
+    }
+    let measured = tracking();
+    let returned = engine(|engine| {
+        let Some(queue) = engine
+            .active_task
+            .and_then(|task| engine.tasks.get_mut(&task))
+        else {
+            return false;
+        };
+        queue.len += values.len();
+        if measured {
+            engine.counters.deferred += values.len() as u64;
+        }
+        queue.chunks.push(values);
+        true
+    })
+    .unwrap_or(false);
+    assert!(returned, "deferred work belongs to an active heap task");
+}
+
+pub(crate) fn record_deferred_drained(values: usize, scheduler_turn: bool) {
+    if !tracking() {
+        return;
+    }
+    let _ = engine(|engine| {
+        engine.counters.deferred_drained += values as u64;
+        if scheduler_turn {
+            engine.counters.deferred_turns += 1;
+            engine.counters.max_deferred_batch =
+                engine.counters.max_deferred_batch.max(values as u64);
+        }
+    });
+}
+
+pub(crate) fn counters() -> RuntimeCounters {
+    engine(|engine| engine.counters).unwrap_or_default()
+}
+
+pub(crate) fn reset_counters() {
+    let _ = engine(|engine| {
+        let live = engine.live;
+        let pooled = engine
+            .frames
+            .values()
+            .map(|frame| frame.count as u64)
+            .sum::<u64>()
+            + engine
+                .active_frame
+                .as_ref()
+                .map_or(0, |(_, frame)| frame.count as u64);
+        let deferred = engine.tasks.values().map(|task| task.len as u64).sum();
+        engine.counters = RuntimeCounters {
+            live,
+            peak_live: live,
+            pooled,
+            peak_pooled: pooled,
+            deferred,
+            peak_deferred: deferred,
+            ..RuntimeCounters::default()
+        };
+    });
+    let _ = TRACKING.try_with(|tracking| tracking.set(true));
+}
+
+pub(crate) fn stop_counters() {
+    let _ = TRACKING.try_with(|tracking| tracking.set(false));
+}
+
+fn acquire(tag: TypeId, layout: Layout) -> Option<FreeBlock> {
+    let measured = tracking();
+    engine(|engine| {
+        let reused = engine
+            .active_frame
+            .as_mut()
+            .and_then(|(_, frame)| frame.take(tag, layout));
+        engine.live += 1;
+        if measured {
+            let counters = &mut engine.counters;
+            counters.allocations += 1;
+            counters.live += 1;
+            counters.peak_live = counters.peak_live.max(counters.live);
+            if reused.is_some() {
+                counters.reuses += 1;
+                counters.pooled -= 1;
+            } else {
+                counters.system_allocations += 1;
+            }
+        }
+        reused
+    })
+    .flatten()
+}
+
+fn record_retain() {
+    if !tracking() {
+        return;
+    }
+    let _ = engine(|engine| engine.counters.retains += 1);
+}
+
+fn record_release() {
+    if !tracking() {
+        return;
+    }
+    let _ = engine(|engine| engine.counters.releases += 1);
+}
+
+pub(crate) fn record_cow_clone() {
+    if !tracking() {
+        return;
+    }
+    let _ = engine(|engine| engine.counters.cow_clones += 1);
+}
+
+fn record_immortal_allocation() {
+    if !tracking() {
+        return;
+    }
+    let _ = engine(|engine| engine.counters.immortal_allocations += 1);
+}
+
+pub(crate) fn record_immortal_hit() {
+    if !tracking() {
+        return;
+    }
+    let _ = engine(|engine| engine.counters.immortal_hits += 1);
+}
+
+fn retire<T: 'static>(ptr: NonNull<Node<T>>) {
+    let block = FreeBlock {
+        ptr: ptr.cast(),
+        layout: Layout::new::<Node<T>>(),
+        drop_value: drop_value::<T>,
+        initialized: true,
+    };
+    let measured = tracking();
+    let pooled = engine(|engine| {
+        engine.live -= 1;
+        let counters = &mut engine.counters;
+        if measured {
+            counters.logical_frees += 1;
+            counters.live -= 1;
+        }
+        let Some((_, frame)) = engine.active_frame.as_mut() else {
+            if measured {
+                counters.system_frees += 1;
+            }
+            return false;
+        };
+        if frame.put(TypeId::of::<T>(), block).is_ok() {
+            if measured {
+                counters.pooled += 1;
+                counters.peak_pooled = counters.peak_pooled.max(counters.pooled);
+            }
+            true
+        } else {
+            if measured {
+                counters.system_frees += 1;
+            }
+            false
+        }
+    })
+    .unwrap_or(false);
+    if !pooled {
+        unsafe {
+            if block.initialized {
+                (block.drop_value)(block.ptr);
+            }
+            dealloc(block.ptr.as_ptr(), block.layout);
+        }
+    }
+}
+
+fn retire_taken<T: 'static>(ptr: NonNull<Node<T>>) {
+    let block = FreeBlock {
+        ptr: ptr.cast(),
+        layout: Layout::new::<Node<T>>(),
+        drop_value: drop_value::<T>,
+        initialized: false,
+    };
+    let measured = tracking();
+    let pooled = engine(|engine| {
+        engine.live -= 1;
+        let counters = &mut engine.counters;
+        if measured {
+            counters.logical_frees += 1;
+            counters.live -= 1;
+        }
+        let Some((_, frame)) = engine.active_frame.as_mut() else {
+            if measured {
+                counters.system_frees += 1;
+            }
+            return false;
+        };
+        if frame.put(TypeId::of::<T>(), block).is_ok() {
+            if measured {
+                counters.pooled += 1;
+                counters.peak_pooled = counters.peak_pooled.max(counters.pooled);
+            }
+            true
+        } else {
+            if measured {
+                counters.system_frees += 1;
+            }
+            false
+        }
+    })
+    .unwrap_or(false);
+    if !pooled {
+        unsafe { dealloc(block.ptr.as_ptr(), block.layout) };
+    }
+}
+
+unsafe fn drop_value<T>(ptr: NonNull<u8>) {
+    let mut ptr = ptr.cast::<Node<T>>();
+    unsafe { ManuallyDrop::drop(&mut ptr.as_mut().value) };
+}
+
+pub struct Heap<T: 'static> {
+    ptr: NonNull<Node<T>>,
+    _confined: PhantomData<Rc<()>>,
+}
+
+impl<T: 'static> Heap<T> {
+    pub(crate) fn new_built(
+        drain: fn(&mut T, &mut Vec<Value>),
+        reset: fn(&mut T, T),
+        build: impl FnOnce(Option<T>) -> T,
+    ) -> Self {
+        let tag = TypeId::of::<T>();
+        let layout = Layout::new::<Node<T>>();
+        let reused = acquire(tag, layout);
+        let ptr = match reused {
+            Some(block) => block.ptr.cast::<Node<T>>(),
+            None => {
+                let raw = unsafe { alloc(layout) };
+                NonNull::new(raw)
+                    .unwrap_or_else(|| handle_alloc_error(layout))
+                    .cast::<Node<T>>()
+            }
+        };
+        let previous = reused
+            .filter(|block| block.initialized)
+            .map(|_| unsafe { ManuallyDrop::take(&mut (*ptr.as_ptr()).value) });
+        let value = build(previous);
+        unsafe {
+            ptr.as_ptr().write(Node {
+                header: Header {
+                    word: Cell::new(1),
+                    tag,
+                },
+                drain,
+                reset,
+                value: ManuallyDrop::new(value),
+            });
+        }
+        Self {
+            ptr,
+            _confined: PhantomData,
+        }
+    }
+
+    pub(crate) fn new_with(
+        value: T,
+        drain: fn(&mut T, &mut Vec<Value>),
+        reset: fn(&mut T, T),
+    ) -> Self {
+        let tag = TypeId::of::<T>();
+        let layout = Layout::new::<Node<T>>();
+        let reused = acquire(tag, layout);
+        let ptr = match reused {
+            Some(block) => block.ptr.cast::<Node<T>>(),
+            None => {
+                let raw = unsafe { alloc(layout) };
+                NonNull::new(raw)
+                    .unwrap_or_else(|| handle_alloc_error(layout))
+                    .cast::<Node<T>>()
+            }
+        };
+        unsafe {
+            if reused.is_some_and(|block| block.initialized) {
+                let node = &mut *ptr.as_ptr();
+                debug_assert_eq!(node.header.tag, tag);
+                node.header.word.set(1);
+                node.drain = drain;
+                node.reset = reset;
+                reset(&mut node.value, value);
+            } else {
+                ptr.as_ptr().write(Node {
+                    header: Header {
+                        word: Cell::new(1),
+                        tag,
+                    },
+                    drain,
+                    reset,
+                    value: ManuallyDrop::new(value),
+                });
+            }
+        }
+        Self {
+            ptr,
+            _confined: PhantomData,
+        }
+    }
+
+    pub(crate) fn new_immortal_with(
+        value: T,
+        drain: fn(&mut T, &mut Vec<Value>),
+        reset: fn(&mut T, T),
+    ) -> Self {
+        let layout = Layout::new::<Node<T>>();
+        let raw = unsafe { alloc(layout) };
+        let ptr = NonNull::new(raw)
+            .unwrap_or_else(|| handle_alloc_error(layout))
+            .cast::<Node<T>>();
+        unsafe {
+            ptr.as_ptr().write(Node {
+                header: Header {
+                    word: Cell::new(IMMORTAL),
+                    tag: TypeId::of::<T>(),
+                },
+                drain,
+                reset,
+                value: ManuallyDrop::new(value),
+            });
+        }
+        record_immortal_allocation();
+        Self {
+            ptr,
+            _confined: PhantomData,
+        }
+    }
+
+    pub(crate) fn make_mut(&mut self) -> &mut T
+    where
+        T: Clone,
+    {
+        if !self.is_unique() {
+            let drain = unsafe { self.ptr.as_ref().drain };
+            let reset = unsafe { self.ptr.as_ref().reset };
+            let replacement = Self::new_with(T::clone(self), drain, reset);
+            record_cow_clone();
+            *self = replacement;
+        }
+        unsafe { &mut *(&mut (*self.ptr.as_ptr()).value as *mut ManuallyDrop<T> as *mut T) }
+    }
+
+    pub(crate) fn is_unique(&self) -> bool {
+        self.word() == 1
+    }
+
+    pub(crate) unsafe fn replace_confined_payload(&self, value: T) {
+        let payload =
+            unsafe { &mut *(&mut (*self.ptr.as_ptr()).value as *mut ManuallyDrop<T> as *mut T) };
+        *payload = value;
+    }
+
+    fn word(&self) -> usize {
+        unsafe { self.ptr.as_ref().header.word.get() }
+    }
+
+    fn strong_count(&self) -> usize {
+        let word = self.word();
+        if word == IMMORTAL {
+            IMMORTAL
+        } else {
+            word & COUNT_MASK
+        }
+    }
+
+    fn release(&self) -> bool {
+        let word = self.word();
+        if word == IMMORTAL {
+            return false;
+        }
+        assert_eq!(word & MT_BIT, 0, "atomic heap objects require Shared<T>");
+        let count = word & COUNT_MASK;
+        assert!(count > 0, "a live heap handle has a positive count");
+        unsafe { self.ptr.as_ref().header.word.set(count - 1) };
+        record_release();
+        count == 1
+    }
+
+    pub(crate) fn try_unwrap(self) -> Result<T, Self> {
+        if !self.is_unique() {
+            return Err(self);
+        }
+        let this = ManuallyDrop::new(self);
+        let ptr = this.ptr;
+        unsafe { ptr.as_ref().header.word.set(0) };
+        record_release();
+        let value = unsafe { ManuallyDrop::take(&mut (*ptr.as_ptr()).value) };
+        retire_taken(ptr);
+        Ok(value)
+    }
+
+    pub(crate) fn drain_into(self, work: &mut Vec<Value>) {
+        let this = ManuallyDrop::new(self);
+        if !this.release() {
+            return;
+        }
+        let drain = unsafe { this.ptr.as_ref().drain };
+        let value =
+            unsafe { &mut *(&mut (*this.ptr.as_ptr()).value as *mut ManuallyDrop<T> as *mut T) };
+        drain(value, work);
+        retire(this.ptr);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn ptr_eq(&self, other: &Self) -> bool {
+        self.ptr == other.ptr
+    }
+}
+
+impl<T: 'static> Clone for Heap<T> {
+    fn clone(&self) -> Self {
+        let word = self.word();
+        if word != IMMORTAL {
+            assert_eq!(word & MT_BIT, 0, "atomic heap objects require Shared<T>");
+            let count = word & COUNT_MASK;
+            assert!(count > 0 && count < COUNT_MASK, "heap count is in range");
+            unsafe { self.ptr.as_ref().header.word.set(count + 1) };
+            record_retain();
+        }
+        Self {
+            ptr: self.ptr,
+            _confined: PhantomData,
+        }
+    }
+}
+
+impl<T: fmt::Debug + 'static> fmt::Debug for Heap<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.deref().fmt(f)
+    }
+}
+
+impl<T: 'static> Deref for Heap<T> {
+    type Target = T;
+
+    fn deref(&self) -> &Self::Target {
+        assert!(
+            self.strong_count() > 0,
+            "a heap handle points at a live value"
+        );
+        unsafe { &*(&(*self.ptr.as_ptr()).value as *const ManuallyDrop<T> as *const T) }
+    }
+}
+
+impl AsRef<str> for Heap<String> {
+    fn as_ref(&self) -> &str {
+        self.as_str()
+    }
+}
+
+impl<T: fmt::Display + 'static> fmt::Display for Heap<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.deref().fmt(f)
+    }
+}
+
+impl<T: PartialEq + 'static> PartialEq for Heap<T> {
+    fn eq(&self, other: &Self) -> bool {
+        **self == **other
+    }
+}
+
+impl<T: Eq + 'static> Eq for Heap<T> {}
+
+impl<T: PartialOrd + 'static> PartialOrd for Heap<T> {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        (**self).partial_cmp(&**other)
+    }
+}
+
+impl<T: Ord + 'static> Ord for Heap<T> {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        (**self).cmp(&**other)
+    }
+}
+
+impl<T: Hash + 'static> Hash for Heap<T> {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        (**self).hash(state);
+    }
+}
+
+impl<T: 'static> Drop for Heap<T> {
+    fn drop(&mut self) {
+        if !self.release() {
+            return;
+        }
+        let drain = unsafe { self.ptr.as_ref().drain };
+        let value =
+            unsafe { &mut *(&mut (*self.ptr.as_ptr()).value as *mut ManuallyDrop<T> as *mut T) };
+        let mut work = Vec::new();
+        drain(value, &mut work);
+        retire(self.ptr);
+        super::value::drain_values(work);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn no_children<T>(_value: &mut T, _work: &mut Vec<Value>) {}
+
+    fn replace<T>(slot: &mut T, value: T) {
+        *slot = value;
+    }
+
+    fn test_heap<T: 'static>(value: T) -> Heap<T> {
+        Heap::new_with(value, no_children::<T>, replace::<T>)
+    }
+
+    #[test]
+    fn counts_and_frame_limited_reuse_are_exact() {
+        reset_counters();
+        let mut frame = FrameContext::new(1);
+        let first = test_heap(String::from("first"));
+        let address = first.ptr;
+        let shared = first.clone();
+        assert_eq!(first.strong_count(), 2);
+        drop(shared);
+        drop(first);
+
+        let second = test_heap(String::from("second"));
+        assert_eq!(second.ptr, address);
+        drop(second);
+        frame.finish();
+
+        assert_eq!(
+            counters(),
+            RuntimeCounters {
+                allocations: 2,
+                system_allocations: 1,
+                reuses: 1,
+                retains: 1,
+                releases: 3,
+                logical_frees: 2,
+                system_frees: 1,
+                cow_clones: 0,
+                immortal_allocations: 0,
+                immortal_hits: 0,
+                live: 0,
+                peak_live: 1,
+                pooled: 0,
+                peak_pooled: 1,
+                deferred: 0,
+                peak_deferred: 0,
+                deferred_enqueued: 0,
+                deferred_drained: 0,
+                deferred_turns: 0,
+                max_deferred_batch: 0,
+            }
+        );
+    }
+
+    #[test]
+    fn active_frames_do_not_share_reuse_cells() {
+        reset_counters();
+        let mut first = FrameContext::new(1);
+        drop(test_heap(1_u64));
+
+        let mut second = FrameContext::new(1);
+        let other = test_heap(2_u64);
+        assert_eq!(counters().system_allocations, 2);
+        drop(other);
+        second.finish();
+
+        first.activate();
+        let reused = test_heap(3_u64);
+        assert_eq!(counters().reuses, 1);
+        drop(reused);
+        first.finish();
+        assert_eq!(counters().pooled, 0);
+        assert_eq!(counters().system_allocations, counters().system_frees);
+    }
+
+    #[test]
+    fn reused_value_vectors_keep_their_payload_storage() {
+        let mut frame = FrameContext::new(1);
+        let first = Heap::new(vec![Value::Int(1); 8]);
+        let node = first.ptr;
+        let storage = first.as_ptr();
+        drop(first);
+
+        let second = Heap::new(vec![Value::Int(2); 2]);
+        assert_eq!(second.ptr, node);
+        assert_eq!(second.as_ptr(), storage);
+        drop(second);
+        frame.finish();
+    }
+
+    #[test]
+    fn deferred_work_is_budgeted_and_task_local() {
+        let mut first = TaskContext::new(true);
+        reset_counters();
+        let children = (0..2048)
+            .map(|_| Value::Tuple(Heap::new(Vec::new())))
+            .collect();
+        drop(Heap::new_with(
+            children,
+            super::super::value::drain_payload::<Vec<Value>>,
+            super::super::value::reset_payload::<Vec<Value>>,
+        ));
+        assert_eq!(counters().deferred, 1024);
+
+        let mut second = TaskContext::new(true);
+        super::super::value::drain_deferred(256);
+        assert_eq!(counters().deferred, 1024);
+        second.finish();
+
+        first.activate();
+        super::super::value::drain_deferred(256);
+        assert_eq!(counters().deferred, 768);
+        assert_eq!(counters().deferred_drained, 256);
+        assert_eq!(counters().deferred_turns, 1);
+        assert_eq!(counters().max_deferred_batch, 256);
+        first.finish();
+        assert_eq!(counters().deferred, 0);
+        assert_eq!(counters().deferred_drained, 1024);
+    }
+
+    #[test]
+    fn interned_strings_use_the_immortal_count_without_rc_traffic() {
+        reset_counters();
+        let first = Value::interned_str("heap-test-immortal-string");
+        let second = Value::interned_str("heap-test-immortal-string");
+        drop(first);
+        drop(second);
+
+        let counters = counters();
+        assert_eq!(counters.immortal_allocations, 1);
+        assert_eq!(counters.immortal_hits, 1);
+        assert_eq!(counters.retains, 0);
+        assert_eq!(counters.releases, 0);
+        assert_eq!(counters.live, 0);
+    }
+}

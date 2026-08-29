@@ -1,6 +1,6 @@
 # Considerations — recovery ledger and nonnormative design review
 
-- Updated: 2026-08-26
+- Updated: 2026-08-27
 - Audited baseline: `9035c2e8f78ee64fa1db2b24c3bfc2ff7a6c5e8e`
   (`Implement the nonbreaking syntax-freeze tranche`), then six commits ahead of
   `origin/main`
@@ -176,7 +176,7 @@ in the syntax-lock handoff, not hidden in this historical checkpoint.
 They are not two implementations of one data structure:
 
 - `Deque<T>` is a double-ended sequence with efficient operations at both ends.
-- Proposed `Desc<T>` is an order-transforming key wrapper: `Desc(x)` compares in the
+- `Desc<T>` is an order-transforming key wrapper: `Desc(x)` compares in the
   reverse direction, primarily for one component of a compound sort key.
 
 The naming concern was weighed before implementation, but it supplied no new program or
@@ -262,34 +262,44 @@ preserving the sign bit for rendering. ADR-0069 explicitly supersedes the confli
 clauses in ADR-0018 and ADR-0024. Scalar finite-bit-class, aggregate, stable-sort,
 first-on-tie `min`/`max`, and backend-differential law tests now hold the repair.
 
-#### F02. The effect system currently describes three different models
+#### F02. The effect system described three different models — resolved by ADR-0080
+
+ADR-0080 selects one full nominal capture summary and makes `uses` its authority
+projection. The checker now carries nominal identity, provenance, behavior facets, and an
+explicit unknown/top fact through inference, checking, explanations, determinism, and
+generated capability reports.
 
 - ADR-0023 says the internal effect is a set of **capability values** a body may use.
 - ADR-0037 says `uses` is only **ambient authority**, and handed capabilities, channels,
   and `Shared` mutation are effect-free.
 - `docs/formal/core.md` models sets of **capability kinds**.
-- The compiler implements global textual effect labels (`EffectId`), not capture
-  identities or capture-polymorphic types.
+- The audited compiler implemented global textual effect labels (`EffectId`), not capture
+  identities or full capture summaries.
 
-Consequently “bare signature = pure,” query memoizability, capability manifests, and the
-planned soundness theorem cannot all mean what the documents claim. Receiving from a
-channel may block and return different data; updating `Shared` mutates observable state;
-neither is referentially pure merely because no ambient authority was used. Resolve Q04
-before `Shared`, capability values, query functions, deterministic scopes, or effect rows.
+The old model therefore could not make “bare signature = pure,” query memoizability, and
+capability reports mean the same thing. ADR-0080 and its implementation separate ambient
+authority from state, suspension, determinism, termination, portability, provenance, and
+uncertainty. Capability values, `Shared`, query functions, and stored effect rows remain
+later features built on that one summary rather than exceptions to it.
 
-#### F03. Capability values are not expressibly unforgeable
+#### F03. Capability values were not expressibly unforgeable — resolved by ADR-0081
 
-`docs/design/authority.md` says a capability is an ordinary struct with a private
-constructor. The module/type surface does not provide a public opaque nominal type with a
-private constructor/fields: private types cannot appear in public signatures, while a
-public struct exposes construction. The proposed security layer is therefore unwritable
+`pub opaque` nominal types seal representation and construction without a capability-only
+exception. The parser, resolver, checker, formatter, project queries, and both execution
+backends enforce that boundary.
+
+At the audited checkpoint, `docs/design/authority.md` said a capability was an ordinary
+struct with a private constructor, but the module/type surface could not express a public
+nominal type with sealed construction. That made the proposed security layer unwritable
 without a compiler-only exception.
 
-Design one general abstraction mechanism—public opaque/sealed nominal types with private
-construction and generative identity—before implementing runtime capabilities. Do not mint
-one-off compiler structs.
+ADR-0081 supplies the required general abstraction mechanism. Runtime capabilities can
+therefore use ordinary opaque nominal types; one-off compiler structs remain forbidden.
 
-#### F04. `debug.trace` is a deliberate hidden effect
+#### F04. `debug.trace` was a proposed hidden effect — resolved by ADR-0080
+
+There is no effect-exempt guest intrinsic. A future guest trace is ordinary nominal
+authority; compiler-host tracing remains outside guest semantics.
 
 ADR-0018 and `docs/design/effects.md` exempt observable tracing from effects even though
 ADR-0008 says the displayed set is complete and the formal theorem says an empty set
@@ -316,17 +326,19 @@ return it inside `T`, so endpoint linearity does not close the runtime's RC grap
 This was the evidence that required ADR-0031 to be superseded; the current decision no
 longer makes the implementation or deadlock-freedom claims challenged here.
 
-#### F06. Resource composition is a list of compiler exceptions
+#### F06. Resource composition was a list of compiler exceptions — resolved by ADR-0082
 
-Generic functions reject resource arguments, while compiler-known `Some`, `Ok`, and `Err`
-alone may contain them. Ordinary tuples and collections cannot become linear from their
-contents. This contradicts the claim that `Option`/`Result` are ordinary enums and causes
-F05.
+Linearity, partial moves, `Copy`, and cleanup propagate structurally through products,
+variants, generics, collections, iteration, every exit path, cancellation, and panic. The
+runtime preserves the primary failure and records cleanup failures as suppressed details.
 
-The root mechanism is structural multiplicity/mode propagation: a product or generic
-container is linear when its contents are linear, and generic functions quantify over the
-needed mode. Q06 decides how far v0.x goes, but more named constructor exceptions are not
-acceptable.
+The audited implementation rejected resource arguments in generic functions, allowed
+them through compiler-known `Some`, `Ok`, and `Err`, and could not make ordinary tuples or
+collections linear from their contents. That contradicted the ordinary-enum model and
+helped cause F05.
+
+ADR-0082 installs the root mechanism: structural multiplicity propagation plus explicit
+`Copy` bounds. Named constructor exceptions remain unacceptable.
 
 #### F07. The immediate callback escape hole is repaired; portability remains a design axis
 
@@ -340,18 +352,17 @@ counterexamples are fixtures. That closes the reproduced path under today's clos
 A future first-class transfer/capture model still needs portability or sendability in
 addition to lifetime escape; the local repair is not evidence for every future DRF claim.
 
-#### F08. The formal core is not yet a complete calculus
+#### F08. The formal core is an executable relation — held by ADR-0085
 
-`docs/formal/core.md` and `docs/design/formal.md` disagree about whether the calculus is
-written. The core admits elaboration is a sketch and gives prose rather than transitions
-for channels, cancellation, scope exit, resources and panic cleanup. It has no complete
-lexical-capture rule, fairness premise, channel store, spawn environment-transfer rule, or
-compositional account of reads hidden in a function value. A mark `✗τ : τ ! ∅` also drops
-unknown capability use, contradicting ADR-0029's effect-mark requirement.
+The Core now gives syntax, static judgments, machine state, elaboration obligations, and
+transitions for calls, tasks, channels, cancellation, scope exit, resources, cleanup,
+panic, driver effects, and termination. `docs/formal/core-index.md` maps every definition
+and T1–T7 premise to executable evidence, and a test rejects missing rules, fixtures, or
+surface forms.
 
-Reclassify the affected results as “not yet specified.” Keep ADR-0042's calculus gate, then
-finish syntax, judgments, dynamics, errors/cancellation, linear contexts, marks and
-surface-to-core elaboration before calling any theorem specified.
+T1–T7 are therefore `specified`, not `argued` or `mechanized`. The earlier audit correctly
+withheld theorem claims while the relation was incomplete; it is not evidence of proofs
+now.
 
 #### F09. Shared acyclicity misses closure captures — resolved by ADR-0071
 
@@ -365,7 +376,10 @@ not `Data`. The checker enforces that boundary for written and inferred `Channel
 `Task<T>` shapes. A future `Shared<T>` inherits the same requirement, so this finding and
 the two shipped cycle paths are closed without capture-aware function types.
 
-#### F10. `where` and `@nosuspend` are both accepted and permanently shut
+#### F10. `where` and `@nosuspend` conflicted with the closed ledger — resolved by ADR-0078
+
+Contracts use future `requires`/`ensures` clauses; non-suspension is inferred. `where` and
+`@` remain shut.
 
 ADR-0036 commits refinement syntax using `where`; ADR-0056 permanently closes `where` and
 incorrectly attributes that closure to ADR-0024. ADR-0018 proposes `@nosuspend`; ADR-0056
@@ -382,7 +396,7 @@ error-only transition. The current checker rejects **every** `String.len()`, req
 `slice(range)` and `byte_slice(range)` replacements. `len` can acquire character semantics
 only after the recorded transition. No edition or silent reinterpretation was needed.
 
-#### F12. Constants have incompatible naming laws — law resolved, implementation open
+#### F12. Constants had incompatible naming laws — resolved and implemented
 
 ADR-0021/spec 09 require top-level `let` names in `UPPER_SNAKE_CASE` via a formatter
 warning. ADR-0047 forbids unanswerable naming warnings. ADR-0055 makes values broadly
@@ -390,8 +404,8 @@ warning. ADR-0047 forbids unanswerable naming warnings. ADR-0055 makes values br
 
 ADR-0074 supersedes the uppercase convention: top-level `let` uses ordinary value-case.
 ADR-0075 defines the exact naming grammar and project-transaction rename law. Semantic
-occurrence indexing, workspace edits, diagnostics, and corpus migration remain in the
-syntax-lock handoff.
+occurrence indexing, revision-stamped workspace edits, exact diagnostics, LSP rename,
+atomic `wzi fix` migration, and canonical corpus filenames are implemented and gated.
 
 #### F13. Pattern parameters have no stable call labels — resolved and implemented
 
@@ -403,14 +417,20 @@ ADR-0072 makes a plain-name parameter's name its optional label and makes wildca
 composite patterns positional-only. Parameter binder patterns and those label rules now
 run through the checker and both execution backends.
 
-#### F14. “Ordinary” constructor values lose constructor rules
+#### F14. “Ordinary” constructor values lost constructor rules — resolved by ADR-0079
+
+Direct resolved calls retain labels/defaults/shorthand. A stored structural function value
+is positional and exact-arity, with no hidden call-interface metadata.
 
 Constructors are described as ordinary first-class functions, yet labels and ADR-0050
 shorthand are constructor-only. If `let make = User`, the function type currently has no
 way to retain required labels or shorthand behavior. Define labeled function-type
 semantics or stop calling constructors ordinary values. This belongs with Q10/Q11.
 
-#### F15. Collection construction is four privileged generic applications
+#### F15. Collection construction is four privileged generic applications — resolved by ADR-0079
+
+General all-or-none `callee<T...>(args...)` is the one explicit application form. Its
+parser, checker, formatter, and both execution backends now use that single form.
 
 Only `List<T>()`, `Map<K,V>()`, `Set<T>()`, and `Deque<T>()` may apply explicit type
 arguments in expression position; `f<Int>()` is forbidden. This is four parser/checker
@@ -429,18 +449,18 @@ parameters. A transformed recursion that reaches `Float` is rejected for `Hash`,
 lawful growing polymorphic recursion still terminates. Any future monomorphization
 restriction remains a separate backend decision.
 
-#### F17. Effect namespaces are text-global and open-ended authority
+#### F17. Effect namespaces are text-global and open-ended authority — resolved by ADR-0080
 
-The compiler keys effects by textual paths, so unrelated packages cannot both declare a
-local `cache`. Rolling `fs.read` + `fs.write` into `fs` also makes `fs` an open grant: adding
-`fs.delete` later silently broadens old source, launch flags and public promises. ADR-0034
-versions function rows, not namespace membership.
+The compiler keys each effect by its declaring module and declaration, resolves imports
+and aliases to that nominal identity, and records exact public namespace membership.
+Unrelated modules may own equal-spelled paths without sharing authority.
 
-Use nominal `(package, module, item)` identity, aliases only for display, and sealed or
-versioned namespace membership. Adding a child to a roll-up is an authority-breaking
-change requiring manifest/semver acknowledgement.
+The audited text-global implementation made roll-ups open grants: adding a child could
+silently broaden old source, launch flags, and public promises. ADR-0080 replaces that
+model with nominal identity and exact facets. Package-level compatibility acknowledgement
+belongs to the manifest phase.
 
-#### F18. Public effect ceilings must stay distinct from actual authority
+#### F18. Public effect ceilings must stay distinct from actual authority — resolved by ADR-0080
 
 ADR-0008 requires the complete true set; ADR-0034 allows public functions to reserve
 unused effects. ADR-0034 already distinguishes that declared compatibility ceiling from
@@ -452,18 +472,21 @@ Keep the inferred/manifest capture set tight and label a declared ceiling as a c
 Inputs to `def_hash` are a separate compatibility contract and need their own finding and
 tests; they are not evidence that ADR-0034 lacks this split.
 
-#### F19. The formal mark rule can under-report authority
+#### F19. The formal mark rule can under-report authority — resolved in law by ADR-0080
 
-ADR-0029 requires a mark to retain unknown effect provenance. The formal core gives every
-mark the empty set, and per-function implementation sets contain only concrete
-`EffectId`s. The manifest implementation already mitigates unresolved calls with an
-explicit `unsound` flag; it must not be described as silently certain.
+ADR-0029 requires a mark to retain unknown effect provenance. The full capture summary and
+Core mark rule now preserve concrete nominal identities, provenance, behavior facts, and
+unknown/top. Capability reporting declines to present uncertain reachability as certain.
 
-Add an explicit unknown/top/provenance-mark element and propagate it into checking,
-explanations, formal judgments, and any summary that does not already carry uncertainty.
-Diagnostics may remain local; security summaries must decline to under-approximate.
+The audited implementation had only concrete textual `EffectId`s and an `unsound` report
+flag. That was useful evidence but not a sound summary; ADR-0080 replaces it with the one
+summary used by checking, explanations, formal judgments, and reports.
 
-#### F20. Component interop does not preserve information-flow labels automatically
+#### F20. Component interop does not preserve information-flow labels automatically — resolved by ADR-0084
+
+An uncertified component conservatively joins retained inputs, declared internal
+sources/imports, and the call's program-counter label. Narrowing requires a checked flow
+certificate.
 
 Wasm components preserve import-based authority boundaries, but WIT/Canonical ABI values
 do not carry Wizzy taint/provenance. Opaque foreign code may retain, transform, and return
@@ -473,14 +496,14 @@ Resolve Q16. Honest options are conservative output taint, certified/instrumente
 components, or an explicit IFC boundary. Sandboxing and noninterference are different
 guarantees.
 
-#### F21. Information-flow labels are public compatibility facts
+#### F21. Information-flow labels are public compatibility facts — resolved by ADR-0084
 
 ADR-0038/0040 make inferred labels hover-only and version only asserted labels. If a
 public return changes from public to secret, callers stop type-checking regardless of
 whether the producer wrote an annotation. Serialize and diff public flow summaries in
 module interfaces; source omission may remain ergonomic.
 
-#### F22. ADR-0033 conflates authority with taint and adds an unanswerable warning
+#### F22. ADR-0033 conflated authority with taint and added an unanswerable warning — resolved by ADR-0084
 
 Capability capture says what an operation can reach; it does not label each value or track
 implicit flow through the program counter. ADR-0033's coexistence warning knowingly fires
@@ -529,7 +552,7 @@ match the former bad sentence.
 
 Keys are evaluated exactly once, front-to-back, before mutation. The callback may carry
 effects and suspend. Failure leaves the list order unchanged but does not roll back
-external effects. The stable decorate-sort-undecorate implementation belongs in the Wizzy
+external effects. The stable decorate-sort-undecorate implementation is in the Wizzy
 prelude, while only `Desc`'s reversed derived order is compiler-known.
 
 #### F27. `Set`/`Deque` rendering needs usability evidence
@@ -617,7 +640,11 @@ failure. Calling every such condition a bug conflicts with input-dependent numer
 server workloads. Possibilities are checked APIs returning `Result`, a tracked panic
 facet, or explicit trusted boundaries.
 
-### Q04. What does `uses` mean, and what separately proves purity/query safety?
+### Q04. What does `uses` mean, and what separately proves purity/query safety? — answered
+
+[ADR-0080](docs/decisions/0080-uses-projects-nominal-captures.md) accepts the two-level
+model below: `uses` projects nominal authority; referential determinism and query safety
+are derived from the full capture summary.
 
 Recommended two-level model:
 
@@ -650,7 +677,11 @@ Then design endpoint composition, fan-in, transfer through spawn, select/fairnes
 cancellation atomicity and buffered ownership coherently with Q06. Do not claim an
 acyclicity theorem from endpoint linearity alone.
 
-### Q06. How far does the mode/multiplicity system go?
+### Q06. How far does the mode/multiplicity system go? — answered for pre-package work
+
+[ADR-0082](docs/decisions/0082-linearity-is-structural.md) accepts structural linearity,
+partial moves, `Copy`, and derived cleanup for ordinary products and collections. Other
+future mode axes remain separate decisions.
 
 Recommended foundation: structural modes inferred on bindings and propagated through
 generic products, with at least linearity/affinity, locality/escape, uniqueness, and
@@ -671,7 +702,12 @@ That immediate requirement is now decided by ADR-0071. The broader linear-produc
 mode-design question remains open; it is no longer needed to repair the shipped identity
 graph.
 
-### Q07. Is the punctuation/reserved ledger permanent?
+### Q07. Is the punctuation/reserved ledger permanent? — answered for the conflicts
+
+[ADR-0078](docs/decisions/0078-contracts-use-clauses-not-closed-syntax.md) keeps `where`
+and `@` shut, uses `requires`/`ensures` for contracts, and infers non-suspension without an
+annotation. The unrelated raw-string and ledger hypotheses below do not meet their
+governing ADRs' revisit clauses.
 
 Concrete conflicts already require reopening it. Decide:
 
@@ -713,7 +749,11 @@ Recommended split:
   unless every valid scientific/protocol name and foreign boundary has a clean answer;
 - do not invent suppression directives to rescue an overbroad hard rule.
 
-### Q10. Are parameter patterns part of the public call interface?
+### Q10. Are parameter patterns part of the public call interface? — answered
+
+ADR-0072 makes plain-name parameters optionally labeled and composite/wildcard parameters
+positional. ADR-0079 keeps labels/defaults on direct resolved calls only; stored structural
+function values are positional and exact-arity.
 
 Options:
 
@@ -725,7 +765,11 @@ Also decide default expressions, first-parameter UFCS, documentation names and c
 function labels. Recommendation: preserve a stable explicit external name wherever calls
 are labeled; patterns are internal binding syntax.
 
-### Q11. Do expressions support general explicit type application?
+### Q11. Do expressions support general explicit type application? — answered
+
+ADR-0079 accepts exactly the all-or-none `callee<T...>(arguments...)` form described
+below. Its implementation and direct/stored-call boundary are held by checker and
+cross-backend fixtures.
 
 Recommendation: yes—one `callee<T...>(args...)` mechanism with ordinary arity/inference
 rules. Collection constructors then cease to be compiler syntax, constructor values retain
@@ -745,7 +789,11 @@ optimize for adoption. Re-evaluate `and`/`or` as readable control-flow words whi
 `!` or choosing `not` consistently. Bitwise operations are already named functions because
 `&` and `|` have other jobs, so operator availability does not decide this.
 
-### Q14. Which construction and variant shorthand survives?
+### Q14. Which construction and variant shorthand survives? — answered
+
+ADRs 0050, 0076, and 0079 keep direct struct field shorthand, local/prelude bare variants,
+qualified imported variants, and the positional stored-function boundary. The alternative
+recommendation below is retained as audit history, not current law.
 
 `User(id, name)` looks positional although it binds fields by matching local names, which
 weakens labeled-construction readability. Module-wide bare variants can become ambiguous
@@ -765,7 +813,11 @@ Recommendation: opt-in derivation over format-neutral structural metadata/schema
 JSON codec as one consumer and explicit boundary DTOs/custom codecs. Unknown-field policy
 and external names belong to each codec/schema, not one global `as` spelling.
 
-### Q16. Is component-only interop technically sufficient?
+### Q16. Is component-only interop technically sufficient? — current decision stands
+
+ADR-0026 keeps Wasm components as the accepted boundary. ADR-0084 supplies the conservative
+information-flow rule for opaque components. No evidence here satisfies ADR-0026's revisit
+clause for a native escape.
 
 Wasm components are an excellent safe default, but a foundational systems language may
 need zero-copy native ABIs, kernels/devices, GPU APIs, SIMD libraries and platform calls.
@@ -778,7 +830,11 @@ Choose:
 
 Adoption is irrelevant; technical reach and security theorem boundaries are not.
 
-### Q17. Does Wizzy promise static information-flow control?
+### Q17. Does Wizzy promise static information-flow control? — answered by ADR-0084
+
+The language keeps a future per-value and program-counter flow analysis with robust
+declassification and conservative opaque boundaries. It makes no theorem claim before
+the normative chapter/Core rules land and ships no coexistence warning in the meantime.
 
 If yes, design value labels, program-counter flow, public summaries, declassification,
 opaque/foreign boundaries, mutable state and concurrency as an actual security type system.
@@ -913,24 +969,29 @@ Callable-field/UFCS collision testing now uses reversible, input-local candidate
 including argument types, labels, defaults, bounds, closure escape, mutable-place
 viability, recovery, and nested collisions (ADRs 0049 and 0070).
 
+ADR-0079's general explicit type application and direct/stored call-interface boundary
+are implemented and gated across syntax, formatting, checking, and both backends.
+
 Foundation review did not repeal accepted records. Implement or explicitly supersede:
 
 1. **Done:** ADR-0046/0072 parameter binder patterns and their call-label law.
-2. **Open:** ADR-0050/0076 construction shorthand and bare-variant resolution.
+2. **Done:** ADR-0050/0076 construction shorthand, bare-variant resolution, nullary value
+   semantics, imported qualification, and collision rules.
 3. **Done:** ADR-0052 mandatory import aliases with real migration diagnostics.
-4. **Open:** ADR-0055/0075 naming checks and semantic cross-file rename support.
+4. **Done:** ADR-0055/0075 exact naming checks and semantic cross-file/project rename.
 5. **Done:** ADR-0056/0073 named fixed-width Int bitwise functions.
 6. **Open:** ADR-0062 bootstrap functions, `proc` effect, and runtime simulators.
-7. **Law settled, implementation open:** ADR-0048/0077 `sort_by_key` and `Desc`.
+7. **Done:** ADR-0048/0077 `sort_by_key` and `Desc`.
 8. **Done:** ADR-0068's graded problem catalogue using the corrected complexity
    categories.
 
 Migrate affected versioned examples with each mechanism. Do not postpone all acceptance
 corpus work until after a speculative v0.3 redesign.
 
-### Stage E — reconcile contradictory foundations
+### Stage E — governing-law reconciliation held; implementation remains
 
-Build a generated/indexed matrix mapping each accepted feature to:
+[The foundation law matrix](docs/research/foundation-law-matrix.md) now maps each accepted
+feature to:
 
 - governing/current ADR;
 - superseded records;
@@ -940,11 +1001,11 @@ Build a generated/indexed matrix mapping each accepted feature to:
 - acceptance fixtures;
 - evidence class for theoretical claims.
 
-Use it to resolve the effect/capture model, capability abstraction, resource composition,
-channel guarantee, reserved-ledger conflicts, and formal evidence classifications. Do not
-silently choose the newest-looking paragraph. Redesigns of traits, imports, boolean
-operators, text, interop, `fip`, or standard-library scope first need the evidence named by
-their current ADR.
+ADRs 0078–0085 resolve the effect/capture model, capability abstraction, structural
+resources/unwind, deterministic/runtime-driver law, information flow, reserved-ledger
+conflicts, and formal evidence classification. The matrix test prevents an accepted ADR
+from disappearing. Its backend-status column is now the implementation queue; a law row
+being indexed does not make an open feature complete.
 
 ### Stage F — readiness gates
 
@@ -997,8 +1058,8 @@ git status --short
 If context is lost, the next agent should be told:
 
 > Resume Wizzy by inspecting the actual worktree and recent commits, then read `AGENTS.md`,
-> this ledger, and `docs/research/syntax-lock-handoff-2026-08-26.md`. The latter is the
-> exact dependency-ordered list of work still open after the consolidation push. Accepted
-> ADRs remain law until evidence and an explicit supersession say otherwise. Preserve
-> both-backend agreement, canonical fixtures, and the debug/release gates; do not replace
-> a recorded missing foundation with a runtime fallback.
+> this ledger, and `docs/research/foundation-law-matrix.md`. The matrix is the live indexed
+> status; `docs/research/syntax-lock-handoff-2026-08-26.md` is retained as a historical
+> checkpoint. Accepted ADRs remain law until evidence and an explicit supersession say
+> otherwise. Preserve both-backend agreement, canonical fixtures, and the debug/release
+> gates; do not replace a recorded missing foundation with a runtime fallback.

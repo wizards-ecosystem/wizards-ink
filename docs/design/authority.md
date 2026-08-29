@@ -2,10 +2,15 @@
 
 Decision: [ADR-0009](../decisions/0009-layered-authority.md), amended by
 [ADR-0018](../decisions/0018-research-pass-refinements.md) after the research pass
-([research/authority.md](../research/authority.md)).
+([research/authority.md](../research/authority.md)), and reconciled by
+[ADR-0080](../decisions/0080-uses-projects-nominal-captures.md),
+[ADR-0081](../decisions/0081-opaque-types-seal-construction.md), and
+[ADR-0083](../decisions/0083-one-runtime-driver.md).
 
-**Layers 1, 3 and 4 are built**; layer 2 — capability *values* — lands with the v0.3
-runtime, and is what turns a whole-effect grant into a scoped one.
+The compiler builds nominal capture summaries, launch attenuation, capability reporting,
+opaque representation boundaries, and the unified production/simulation/replay driver.
+Opaque capability values and scoped attenuation begin the next phase; the v0.3 capability
+runtime is not yet complete.
 
 The original draft brief had four overlapping security mechanisms (effect labels,
 capability values, in-language `allow`/`deny` blocks, hand-written package manifests)
@@ -14,17 +19,17 @@ object-capability research (E, Pony, Austral) and Scala's Caprese capture-checki
 ("effects as capabilities"), distilled to something small:
 
 ```text
-compile time   EFFECTS      what code CAN do          (proved by the compiler)
+compile time   SUMMARIES    what code CAN do          (derived by the compiler)
 run time       CAPABILITIES what code MAY do          (authority = holding a value)
 launch time    FLAGS        the outer sandbox         (shrinks the root capability)
 install time   MANIFESTS    computed evidence         (derived from effects, never written)
 ```
 
-## Layer 1 — Effects (compile time)
+## Layer 1 — Capture summaries (compile time)
 
-Static, machine-maintained labels: [effects.md](effects.md). They make behavior
-*auditable*: `wzi effects` shows exactly which functions can touch the network. They do
-not, by themselves, stop anything.
+The compiler derives the nominal authority and behavior summary in
+[effects.md](effects.md). `uses` is only its authority projection. This makes behavior
+auditable; it does not, by itself, stop anything.
 
 ## Layer 2 — Capabilities are plain values (run time)
 
@@ -43,11 +48,10 @@ fn main(caps: Caps) uses io, fs.read, net {
 }
 ```
 
-- No new syntax: capabilities are ordinary struct values, passed as arguments, narrowed
-  by ordinary methods. Code you didn't hand authority to *has none*. Each capability
-  type's constructor is private to the runtime — that is the entire unforgeability
-  story in a value-semantics language (ocap references are freely copyable; what matters
-  is that nothing *mints* one from nothing).
+- Capabilities are `pub opaque` values, passed as arguments and narrowed by ordinary
+  functions and methods. Code you did not hand authority to has none. The defining module
+  alone can see their representation or constructors; this is the general abstraction
+  rule from ADR-0081, not a runtime-only exception.
 - **Convenience mode is an effect, not a hidden global.** The friendly free functions
   (`fs.read_text(path)`) are sugar over an implicit capability parameter carried by the
   distinguished **`ambient` effect**. Cap-strict mode is simply "`ambient` is denied at
@@ -60,7 +64,7 @@ fn main(caps: Caps) uses io, fs.read, net {
 - This is the object-capability discipline: **no ambient authority (or ambient-as-
   declared-effect), attenuation by construction**. It is what makes third-party
   packages, plugins, and AI-written code safely runnable.
-- Capabilities are **copyable values by default** — unforgeability, not linearity, is
+- Capabilities have **`Copy` by default** — unforgeability, not linearity, is
   the security property. A capability is `resource`-typed
   ([resources.md](resources.md)) only when authority is fused with protocol state or
   aliasing is itself the hazard: `DbTransaction`, one-shot tokens, exclusive locks,
@@ -91,13 +95,13 @@ not include X"), two entry points. Nothing in the language.
 
 ## Layer 4 — Manifests (computed, never promised)
 
-`wzi capabilities` computes a package's requirement set from the effect system — it
-cannot lie, because it is derived, not declared. **Built**, in both halves: what running
-`fn main()` can do, and what calling the package's public API can cause, each effect
-naming the public functions it comes from. The derivation rule
+`wzi capabilities` computes a package's requirement set from inferred capture summaries.
+The command consumes nominal origins/provenance, forwarded higher-order positions,
+cleanup type positions, behavior facets, and explicit unknown marks. Scoped capability
+attenuation remains future because capability values do not exist yet. The derivation rule
 ([research/authority.md](../research/authority.md)):
 
-- **Categories are sound**: the union of the package's *ground effects* (effects of its
+- **Categories are conservative by construction**: the union of the package's *ground effects* (effects of its
   public API and init code, with effect variables excluded — a `retry(f)` middleware
   does not absorb its callers' effects).
 - **Scopes are best-effort — with a committed path to soundness**: recovered today by
@@ -105,7 +109,7 @@ naming the public functions it comes from. The derivation rule
   (`caps.net.host("api.example.com")`) and labeled as observed attenuations. Since
   effects are capability capture sets at the core ([ADR-0023](../decisions/0023-theory-first.md),
   [effects.md](effects.md)), capture tracking can graduate scopes to soundness-backed
-  claims — the manifest-soundness theorem in [formal.md](formal.md). Until then,
+  claims — the future manifest-soundness theorem in [formal.md](formal.md). Until then,
   honesty beats theater.
 - **Escape hatches are top-of-lattice**: anything reaching `unsafe.ffi`, `proc.spawn`,
   or dynamic code loading reports as **⊤ full-authority-equivalent**, never as a peer of
@@ -132,7 +136,7 @@ that gains authority is visible before any code runs.
 
 ## Why this is the whole design
 
-Each layer answers one question, and composes with the next: the compiler proves what a
+Each layer answers one question, and composes with the next: the compiler derives what a
 program can do (effects) → the program controls what its parts may do (values) → the user
 controls what the whole program may do (flags) → the ecosystem sees all of it (manifests).
 No mechanism duplicates another; deleting any one reopens a hole. Unsafe/FFI code (a

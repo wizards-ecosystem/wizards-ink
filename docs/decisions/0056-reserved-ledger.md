@@ -3,6 +3,10 @@
 - Status: accepted
 - Date: 2026-08-25
 - Amends: [ADR-0018](0018-research-pass-refinements.md)
+- Amended by: [ADR-0078](0078-contracts-use-clauses-not-closed-syntax.md), which
+  explicitly resolves the `where` and `@nosuspend` conflicts without reopening either;
+  [ADR-0081](0081-opaque-types-seal-construction.md) and
+  [ADR-0083](0083-one-runtime-driver.md), which claim `opaque` and `deterministic`
 
 ## Problem
 
@@ -29,15 +33,15 @@ headings, and nothing sits outside them.**
 
 | Reason | Words |
 | --- | --- |
-| **Claimed** — an ADR will spend it | `actor`, `shared`, `query`, `fip`, `component`, `requires`, `ensures`, `spec` |
+| **Claimed** — an ADR will spend it | `actor`, `shared`, `query`, `fip`, `component`, `requires`, `ensures`, `spec`, `opaque`, `deterministic` |
 | **Shut permanently** — held to give a good error | `while`, `do`, `loop`, `trait`, `impl`, `unsafe`, `extern`, **`where`**, **`defer`** |
 | **Unexamined** | — none |
 
-`where` and `defer` join the shut row. Each was already closed by an accepted ADR that
-never said so: `defer` by [ADR-0025](0025-resource-cleanup.md)'s scope-based cleanup, which
-makes a `resource` binding its own cleanup, and `where` by
-[ADR-0024](0024-derived-traits.md) making inline bounds the only trait syntax and by
-`match` guards already being spelled `if`.
+`where` and `defer` join the shut row. `defer` is closed by
+[ADR-0025](0025-resource-cleanup.md)'s scope-based cleanup, which makes a `resource`
+binding its own cleanup. `where` formerly conflicted with ADR-0036's refinement syntax;
+[ADR-0078](0078-contracts-use-clauses-not-closed-syntax.md) resolves that conflict in
+favour of `requires`/`ensures` clauses.
 
 `as` is spent — [ADR-0052](0052-imports-name-their-binding.md) and
 [ADR-0055](0055-naming-is-checked.md).

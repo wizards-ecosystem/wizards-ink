@@ -1,0 +1,3 @@
+import lib as lib
+
+fn main() uses lib.cache {}

@@ -52,19 +52,31 @@ pub fn collect(session: &Session, private: bool) -> Vec<Module> {
             if info.name.is_empty() || (!info.is_pub && !private) {
                 continue;
             }
-            let fields: Vec<String> = info
-                .fields
-                .iter()
-                .map(|(field, ty)| format!("    {field}: {}", show(world, ty)))
-                .collect();
+            let sealed = info.is_opaque && !private;
+            let fields: Vec<String> = if sealed {
+                Vec::new()
+            } else {
+                info.fields
+                    .iter()
+                    .map(|(field, ty)| format!("    {field}: {}", show(world, ty)))
+                    .collect()
+            };
             entries.push(Entry {
-                kind: if info.is_resource {
+                kind: if info.is_opaque && info.is_resource {
+                    "opaque resource"
+                } else if info.is_opaque {
+                    "opaque struct"
+                } else if info.is_resource {
                     "resource"
                 } else {
                     "struct"
                 },
                 name: info.name.clone(),
-                signature: format!("{{\n{}\n}}", fields.join("\n")),
+                signature: if sealed {
+                    String::new()
+                } else {
+                    format!("{{\n{}\n}}", fields.join("\n"))
+                },
                 effects: Vec::new(),
                 docs: info.docs.clone(),
             });
@@ -73,22 +85,35 @@ pub fn collect(session: &Session, private: bool) -> Vec<Module> {
             if info.name.is_empty() || (!info.is_pub && !private) {
                 continue;
             }
-            let variants: Vec<String> = info
-                .variants
-                .iter()
-                .map(|(variant, payload)| {
-                    if payload.is_empty() {
-                        format!("    {variant}")
-                    } else {
-                        let shown: Vec<String> = payload.iter().map(|ty| show(world, ty)).collect();
-                        format!("    {variant}({})", shown.join(", "))
-                    }
-                })
-                .collect();
+            let sealed = info.is_opaque && !private;
+            let variants: Vec<String> = if sealed {
+                Vec::new()
+            } else {
+                info.variants
+                    .iter()
+                    .map(|(variant, payload)| {
+                        if payload.is_empty() {
+                            format!("    {variant}")
+                        } else {
+                            let shown: Vec<String> =
+                                payload.iter().map(|ty| show(world, ty)).collect();
+                            format!("    {variant}({})", shown.join(", "))
+                        }
+                    })
+                    .collect()
+            };
             entries.push(Entry {
-                kind: "enum",
+                kind: if info.is_opaque {
+                    "opaque enum"
+                } else {
+                    "enum"
+                },
                 name: info.name.clone(),
-                signature: format!("{{\n{}\n}}", variants.join("\n")),
+                signature: if sealed {
+                    String::new()
+                } else {
+                    format!("{{\n{}\n}}", variants.join("\n"))
+                },
                 effects: Vec::new(),
                 docs: info.docs.clone(),
             });

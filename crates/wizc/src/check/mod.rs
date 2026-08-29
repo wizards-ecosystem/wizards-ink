@@ -1,3 +1,4 @@
+mod determinism;
 pub mod effect_check;
 pub mod effects;
 pub mod escape;
@@ -5,6 +6,7 @@ pub mod exhaust;
 pub mod infer;
 pub mod inhabited;
 pub mod linear;
+mod naming;
 pub mod traits;
 pub mod types;
 pub mod world;
@@ -83,9 +85,11 @@ pub struct ModuleTables {
     pub diagnostics: Vec<Diagnostic>,
     pub name_res: HashMap<ast::ExprId, NameRes>,
     pub call_res: HashMap<ast::ExprId, CallRes>,
+    pub call_type_args: HashMap<ast::ExprId, Vec<types::Ty>>,
     pub field_res: HashMap<ast::ExprId, u32>,
     pub index_kind: HashMap<ast::ExprId, IndexKind>,
     pub pat_res: HashMap<ast::PatId, PatRes>,
+    pub iter_slots: HashMap<ast::ExprId, u32>,
     pub bodies: HashMap<ast::ExprId, BodyInfo>,
     pub closures: HashMap<ast::ExprId, ClosureInfo>,
     /// For `?.` field/method exprs: the member already produces an Option, so
@@ -94,15 +98,14 @@ pub struct ModuleTables {
     /// Expressions of type `Float`. Arithmetic opcodes are chosen by static
     /// type, so a backend that compiles rather than walks needs to know.
     pub float_exprs: HashSet<ast::ExprId>,
-    /// Expressions whose type is a resource, and which resource, so the
-    /// linearity pass sees a move without re-running inference.
-    pub resource_exprs: HashMap<ast::ExprId, Option<StructId>>,
-    /// Bindings a pattern introduces that hold a resource, and which one when
-    /// the binding is the resource itself rather than an `Option`/`Result`
-    /// carrying it.
-    pub resource_pats: HashMap<ast::PatId, Option<StructId>>,
-    /// What each non-local exit closes on its way out ([linear::Drops]).
+    /// Expressions whose type lacks `Copy`.
+    pub linear_exprs: HashMap<ast::ExprId, types::Ty>,
+    /// Pattern positions whose type lacks `Copy`.
+    pub linear_pats: HashMap<ast::PatId, types::Ty>,
+    /// What each scope exit closes on its way out ([linear::Drops]).
     pub drops: linear::Drops,
+    /// What a panic at each expression leaves live in its current frame.
+    pub unwind_drops: linear::Drops,
     /// Every binding the module introduces, with the range it is visible
     /// over — what a query needs to answer "what is in scope here".
     pub bindings: Vec<Binding>,
@@ -201,6 +204,7 @@ pub enum PatRes {
 #[derive(Clone, Debug, Default)]
 pub struct BodyInfo {
     pub slots: u32,
+    pub slot_tys: Vec<types::Ty>,
     /// Slots shared with non-escaping closures live in reference cells.
     pub cells: HashSet<u32>,
 }
@@ -245,6 +249,7 @@ fn check_all(modules: &[(String, &ast::Module)], entry: usize) -> Checked {
     let mut ids = Vec::new();
 
     for ((name, module), diags) in modules.iter().zip(&mut module_diags) {
+        naming::check_module(module, diags);
         ids.push(world.register_module(name, module, diags));
     }
     let by_name: HashMap<String, ModuleId> = modules
@@ -260,8 +265,12 @@ fn check_all(modules: &[(String, &ast::Module)], entry: usize) -> Checked {
         signature_checks.push(world.lower_signatures(*id, module, diags));
     }
     world.refresh_resource_shapes();
-    for (checks, diags) in signature_checks.into_iter().zip(&mut module_diags) {
-        world.validate_signature_types(checks, diags);
+    for ((checks, module_id), diags) in signature_checks
+        .into_iter()
+        .zip(&ids)
+        .zip(&mut module_diags)
+    {
+        world.validate_signature_types(*module_id, checks, diags);
     }
     // Whether two functions under one name can be told apart is a question
     // about their first parameters, so it is asked once those exist.
@@ -313,16 +322,15 @@ fn check_all(modules: &[(String, &ast::Module)], entry: usize) -> Checked {
             &mut tables[table_index(module_id)],
         );
         const_tys[i] = ty;
-        // A module-level binding lives forever and is read as often as anyone
-        // likes, which is the opposite of what a resource is.
-        if world.holds_resource(&const_tys[i]) {
+        // A module-level binding lives forever and may be read repeatedly.
+        if world.is_linear(module_id, &const_tys[i], &[]) {
             let info = &world.consts[i];
             let (module_id, span, name) = (info.module, info.span, info.name.clone());
             tables[table_index(module_id)].diagnostics.push(
                 Diagnostic::error(
-                    "resource-inside",
+                    "linear-constant",
                     span,
-                    format!("`{name}` is a module-level binding, so it cannot hold a resource"),
+                    format!("`{name}` is a module-level binding, so its value must have `Copy`"),
                 )
                 .with_fixit(
                     "make it inside the function that consumes it",
@@ -384,6 +392,9 @@ fn check_all(modules: &[(String, &ast::Module)], entry: usize) -> Checked {
     // so on any program whose errors are not merely about a clause.
     let report = sound(&tables);
     let effects = effect_check::check(&world, modules, &mut tables, report);
+    if report {
+        determinism::check(&world, modules, &mut tables);
+    }
 
     Checked {
         world,
@@ -419,11 +430,25 @@ fn validate_main(world: &World, entry: ModuleId, tables: &mut ModuleTables) {
         return;
     };
     let info = world.fn_info(id);
-    if !info.params.is_empty() || info.generics > 0 || !info.ret.is_unit() {
+    let result_main = matches!(
+        &info.ret,
+        Ty::Enum(id, args)
+            if *id == world.result
+                && args.len() == 2
+                && args[0].is_unit()
+                && traits::holds_from(
+                    world,
+                    entry,
+                    &args[1],
+                    traits::Trait::Show,
+                    &[],
+                )
+    );
+    if !info.params.is_empty() || info.generics > 0 || !(info.ret.is_unit() || result_main) {
         tables.diagnostics.push(Diagnostic::error(
             "main-signature",
             info.span,
-            "`main` takes no parameters and returns nothing — arguments come from std.env",
+            "`main` takes no parameters and returns `()` or `Result<(), E>` where `E: Show`",
         ));
     }
 }
@@ -538,7 +563,7 @@ fn collect_const_deps(
                     pending.push(*key);
                 }
             }
-            ast::ExprKind::Call { callee, args } => {
+            ast::ExprKind::Call { callee, args, .. } => {
                 pending.extend(args.iter().rev().map(|arg| arg.value));
                 pending.push(*callee);
             }

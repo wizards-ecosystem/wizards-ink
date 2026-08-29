@@ -1050,18 +1050,16 @@ fn structural_input_recovery_is_total_and_scope_aware() {
 }
 
 #[test]
-fn illegal_resource_shapes_stay_definitive_under_potential_closure_inputs() {
+fn structural_resource_shapes_remain_overload_candidates() {
     let opened = session(include_str!(
         "fixtures/embedded/programs/overloads/illegal_resource_shapes_stay_definitive_under_potential_closure_inputs-01.wzi"
     ));
-    assert_eq!(
-        opened
-            .diagnostics()
-            .iter()
-            .filter(|diagnostic| diagnostic.diagnostic.code == "resource-inside")
-            .count(),
-        3
-    );
+    let codes: Vec<_> = opened
+        .diagnostics()
+        .iter()
+        .map(|diagnostic| diagnostic.diagnostic.code)
+        .collect();
+    assert_eq!(codes, vec!["ambiguous-call", "ambiguous-call"]);
 }
 
 #[test]

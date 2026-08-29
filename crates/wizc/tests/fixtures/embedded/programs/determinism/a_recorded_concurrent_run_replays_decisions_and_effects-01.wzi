@@ -1,0 +1,26 @@
+fn produce(ch: Channel<Int>) {
+    for n in 1..=4 {
+        ch.send(n)
+    }
+    ch.close()
+}
+
+fn main() uses io {
+    let ch: Channel<Int> = channel(1)
+    var total = 0
+    scope deterministic {
+        let producer = spawn produce(ch)
+        for {
+            match ch.receive() {
+                Some(n) => {
+                    total += n
+                }
+                None => {
+                    break
+                }
+            }
+        }
+        producer.join()
+    }
+    print("{total}")
+}

@@ -3,7 +3,7 @@ struct Flip<A, B> {
     value: A
 }
 
-fn main() {
+fn main() uses io {
     let value: Flip<Int, Ledger> = Flip(next: None, value: 1)
     let _ = value
 }

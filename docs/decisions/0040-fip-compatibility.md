@@ -1,6 +1,7 @@
 # ADR-0040: `fip` Is Backend-Independent, and Compatibility Covers Every Public Clause
 
-- Status: accepted
+- Status: accepted; public flow compatibility includes inferred summaries under
+  [ADR-0084](0084-information-flow-is-not-authority.md)
 - Date: 2026-08-24
 - Extends: [ADR-0032](0032-shared-acyclic.md), [ADR-0034](0034-effect-versioning.md)
 

@@ -1,18 +1,17 @@
 # Phase 3.5 — Syntax and Style, Before the Freeze
 
-- Status: **every entry is decided — implementation and chapter reconciliation remain**
+- Status: **historical checkpoint — every entry is decided, implemented, and reconciled**
 - Opened: 2026-08-24 · Evidence verified against `d66b995`, re-verified at `b2ecadd`
 - Decided: 2026-08-25, in [ADR-0043](../decisions/0043-try-precedence.md) through
   [ADR-0064](../decisions/0064-tag-protocol-deferred.md), with follow-on type and evidence
   decisions through [ADR-0068](../decisions/0068-leetcode-evidence.md)
-- Deleted when: the chapters here say what those records decided
+- Retained as: evidence for the completed syntax-freeze migration
 
-> **This file is no longer a live agenda.** All thirty-one entries below were decided in one
-> session on 2026-08-25 and are recorded in `docs/decisions/`. Where an entry's text below
-> disagrees with a record, **the record governs** — the text is preserved as the statement
-> of the problem each record answers, not as an open question. The affected chapters in this
-> folder still mix implemented and pre-decision language; reconciling them, completing the
-> accepted implementation queue, and deleting this file are the remaining work.
+> **This file is not a live agenda.** All thirty-one entries below were decided in one
+> session on 2026-08-25 and are recorded in `docs/decisions/`; the accepted implementation
+> and normative reconciliation are complete for the pre-package surface. Where an entry's
+> historical text below disagrees with a record, **the record governs**. The problem
+> statements are retained as evidence for the decisions and migration, not as open work.
 >
 > An audit pass over the decided set found eleven interactions no single entry had
 > considered — an interop escape that [ADR-0055](../decisions/0055-naming-is-checked.md)

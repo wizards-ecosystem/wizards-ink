@@ -5,6 +5,8 @@ audited as Wizzy rather than as escaped Rust text.
 
 - `programs/` contains complete, parseable sources. They may intentionally have
   semantic errors, but every file is in canonical `wzi fmt` form.
+- `projects/` contains multi-file semantic fixtures whose imports and cross-file
+  identities are part of the test.
 - `layout-inputs/` contains parseable sources whose noncanonical whitespace or line
   breaks are the subject of a formatter or cursor test.
 - `syntax-errors/` contains intentionally unparseable sources. Each `.wzi` has a

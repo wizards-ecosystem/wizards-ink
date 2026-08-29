@@ -1,7 +1,9 @@
 # Design: Resource Types vs. Uniqueness Inference
 
 Decision: [ADR-0015 §resources](../decisions/0015-object-model.md), refined by
-[ADR-0025](../decisions/0025-resource-cleanup.md). **Shipped in v0.2** — the normative
+[ADR-0025](../decisions/0025-resource-cleanup.md) and structurally completed by
+[ADR-0082](../decisions/0082-linearity-is-structural.md). Structural aggregates, `Copy`,
+partial moves, consuming iteration, and the unified unwind machine are held. The normative
 surface is [spec/12](../spec/12-resources.md).
 
 Wizzy has two systems that reason about uniqueness. The original draft brief never said
@@ -33,19 +35,16 @@ Guarantees:
 
 - **Non-copyable**: assignment and argument passing *move*; use-after-move is a compile
   error with a note pointing at the move.
-- **Must be consumed**: every path through a scope either moves the resource onward or
-  reaches its `close`/consuming method; forgetting one is a compile error (not a silent
-  finalizer).
-- **Deterministic cleanup**: `return`, a failing `try`, `break` and `continue` close what
-  they leave behind, in reverse declaration order — newest first. Falling off the end of
-  a scope with one still live is the compile error above, because there the compiler
-  cannot know whether you meant `commit` or `rollback`
-  ([ADR-0025](../decisions/0025-resource-cleanup.md)).
-- **Panic behavior**: if a panic unwinds a scope owning live resources, their cleanup
-  runs in reverse declaration order before the abort completes. **Not implemented in
-  v0.2**: the other four exits are program points the compiler can name, a panic is not,
-  and running guest code while the machine unwinds needs the re-entrant teardown the
-  memory engine's drop machinery introduces. It lands with that milestone.
+- **Structural linearity**: tuples, structs, enums, and collections are linear exactly
+  when one of their reachable components is linear. Pattern binding and extraction move
+  ownership by place; no wrapper or prelude type is privileged.
+- **Deterministic cleanup**: normal scope end, `return`, failing `try`, `break`,
+  `continue`, panic, cancellation, and process termination use the same explicit unwind
+  state machine. It closes live bindings newest first and recursively closes aggregate
+  components in their specified reverse order.
+- **Shielded, complete unwind**: cleanup may suspend or fail. Cancellation remains
+  shielded until cleanup finishes; later failures and termination requests are suppressed
+  under the first cause without skipping remaining cleanup.
 - `inout` borrowing of a resource is allowed (`fn read_line(f: inout FileHandle)`) — use
   without consuming, exclusivity enforced like any `inout`.
 
@@ -53,12 +52,16 @@ The keyword is deliberately *rare*: ordinary data (structs, lists, strings) neve
 ownership reasoning. If a type doesn't represent something the outside world holds
 uniquely, it isn't a `resource`.
 
-Two rules fell out of building it, both in [spec/12](../spec/12-resources.md): every
-resource type needs exactly one `fn close(r: T)` in its own module — that is what an
-abandoning path calls, and there is no sensible default — and a resource may live only as
-a binding, a parameter, a return, a field of another resource, or the payload of an
-`Option`/`Result`. Anywhere else it would be copied, dropped or compared as if it were
-data. It also has none of the five derived traits, for the same reason.
+Every nominal resource type needs exactly one `fn close(r: T)` in its own module — that is
+the linear leaf operation. Aggregates derive cleanup from their components and need no
+hand-written close. `Copy` names the generic ability to duplicate a value; resources and
+their containing aggregates do not have it, while `Data` remains the stronger identity-
+payload property and implies `Copy`.
+
+The compiler tracks live linear leaves through aggregates, branches, partial moves, and
+reassembly, then emits structural cleanup plans. The runtimes use the same re-entrant
+unwind for normal scope end, named exits, panic, cancellation, and process termination;
+cleanup failure is suppressed without skipping later leaves.
 
 ## Uniqueness inference — the optimization
 

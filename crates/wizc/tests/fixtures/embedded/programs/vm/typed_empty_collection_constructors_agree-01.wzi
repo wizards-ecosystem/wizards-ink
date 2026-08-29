@@ -1,4 +1,4 @@
-fn empty_counts<K: Hash>() -> Map<K, Int> {
+fn empty_counts<K: Hash + Copy>() -> Map<K, Int> {
     Map<K, Int>()
 }
 

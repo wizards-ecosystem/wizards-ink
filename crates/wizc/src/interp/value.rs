@@ -1,53 +1,22 @@
 use std::cell::RefCell;
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::fmt;
 use std::ops::{Deref, Range};
 use std::rc::Rc;
 
 use crate::ast::{Align, BinOp, ClosureId, FmtKind, FormatSpec, ItemId};
-use crate::check::types::{BuiltinId, EnumId, ModuleId, StructId};
+use crate::check::types::{BuiltinId, EnumId, FnId, ModuleId, StructId};
 use crate::check::world::World;
 
+pub use super::heap::Heap;
 pub use super::key::MapKey;
 use super::key::{KeyRef, KeyView};
 
 pub(crate) trait HeapPayload: Sized {
-    fn drain_into(self, work: &mut Vec<Value>);
-}
+    fn drain_into(&mut self, work: &mut Vec<Value>);
 
-struct HeapNode<T> {
-    value: Option<T>,
-    drain: fn(T),
-}
-
-impl<T> Drop for HeapNode<T> {
-    fn drop(&mut self) {
-        if let Some(value) = self.value.take() {
-            (self.drain)(value);
-        }
-    }
-}
-
-pub struct Heap<T>(Rc<HeapNode<T>>);
-
-impl<T> Clone for Heap<T> {
-    fn clone(&self) -> Self {
-        Self(Rc::clone(&self.0))
-    }
-}
-
-impl<T: fmt::Debug> fmt::Debug for Heap<T> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.deref().fmt(f)
-    }
-}
-
-impl<T> Deref for Heap<T> {
-    type Target = T;
-
-    fn deref(&self) -> &Self::Target {
-        self.0.value.as_ref().expect("live heap payload")
+    fn reset(&mut self, value: Self) {
+        *self = value;
     }
 }
 
@@ -56,38 +25,22 @@ impl<T> Heap<T> {
     where
         T: HeapPayload,
     {
-        Self(Rc::new(HeapNode {
-            value: Some(value),
-            drain: drain_payload::<T>,
-        }))
+        Self::new_with(value, drain_payload::<T>, reset_payload::<T>)
     }
+}
 
-    pub(crate) fn make_mut(&mut self) -> &mut T
-    where
-        T: Clone,
-    {
-        if Rc::strong_count(&self.0) != 1 {
-            *self = Self(Rc::new(HeapNode {
-                value: Some(T::clone(&**self)),
-                drain: self.0.drain,
-            }));
-        }
-        Rc::get_mut(&mut self.0)
-            .expect("a heap with one owner is mutable")
-            .value
-            .as_mut()
-            .expect("a unique heap node has its payload")
-    }
-
-    fn strong_count(&self) -> usize {
-        Rc::strong_count(&self.0)
-    }
-
-    fn try_unwrap(self) -> Result<T, Self> {
-        match Rc::try_unwrap(self.0) {
-            Ok(mut node) => Ok(node.value.take().expect("live heap payload")),
-            Err(shared) => Err(Self(shared)),
-        }
+impl Heap<Vec<Value>> {
+    pub(crate) fn from_values(values: impl ExactSizeIterator<Item = Value>) -> Self {
+        let len = values.len();
+        Self::new_built(
+            drain_payload::<Vec<Value>>,
+            reset_payload::<Vec<Value>>,
+            |previous| {
+                let mut storage = previous.unwrap_or_else(|| Vec::with_capacity(len));
+                storage.extend(values);
+                storage
+            },
+        )
     }
 }
 
@@ -98,11 +51,108 @@ pub struct WzList {
     len: usize,
 }
 
+#[derive(Clone)]
+pub(crate) struct NativeIntList {
+    storage: Heap<Vec<Value>>,
+    values: Rc<Vec<i64>>,
+}
+
+impl NativeIntList {
+    pub(crate) fn new() -> Self {
+        Self {
+            storage: Heap::new(Vec::new()),
+            values: Rc::new(Vec::new()),
+        }
+    }
+
+    pub(crate) fn from_list(list: WzList) -> Result<Self, WzList> {
+        if !list.is_unique() {
+            return Err(list);
+        }
+        let Some(values) = list
+            .as_slice()
+            .iter()
+            .map(|value| match value {
+                Value::Int(value) => Some(*value),
+                _ => None,
+            })
+            .collect::<Option<Vec<_>>>()
+        else {
+            return Err(list);
+        };
+        Ok(Self {
+            storage: list.storage,
+            values: Rc::new(values),
+        })
+    }
+
+    pub(crate) fn is_unique(&self) -> bool {
+        self.storage.is_unique()
+    }
+
+    pub(crate) fn values(&self) -> &[i64] {
+        &self.values
+    }
+
+    pub(crate) fn values_mut(&mut self) -> Option<&mut Vec<i64>> {
+        Rc::get_mut(&mut self.values)
+    }
+
+    pub(crate) fn write(&mut self, index: usize, value: i64) -> bool {
+        if index >= self.values.len() {
+            return false;
+        }
+        debug_assert_eq!(
+            self.storage.is_unique(),
+            Rc::strong_count(&self.values) == 1
+        );
+        if !self.storage.is_unique() {
+            self.storage = Heap::from_values(std::iter::empty());
+            super::heap::record_cow_clone();
+        }
+        Rc::make_mut(&mut self.values)[index] = value;
+        true
+    }
+
+    pub(crate) fn push(&mut self, value: i64) {
+        debug_assert_eq!(
+            self.storage.is_unique(),
+            Rc::strong_count(&self.values) == 1
+        );
+        if !self.storage.is_unique() {
+            self.storage = Heap::from_values(std::iter::empty());
+            super::heap::record_cow_clone();
+        }
+        Rc::make_mut(&mut self.values).push(value);
+    }
+
+    pub(crate) fn into_list(self) -> WzList {
+        let values: Vec<_> = self.values.iter().copied().map(Value::Int).collect();
+        let len = values.len();
+        // NativeState confines every alias until all compact values are materialized.
+        unsafe { self.storage.replace_confined_payload(values) };
+        WzList {
+            storage: self.storage,
+            start: 0,
+            len,
+        }
+    }
+}
+
 impl WzList {
     pub(crate) fn new(values: Vec<Value>) -> Self {
         let len = values.len();
         Self {
             storage: Heap::new(values),
+            start: 0,
+            len,
+        }
+    }
+
+    pub(crate) fn from_values(values: impl ExactSizeIterator<Item = Value>) -> Self {
+        let len = values.len();
+        Self {
+            storage: Heap::from_values(values),
             start: 0,
             len,
         }
@@ -118,10 +168,11 @@ impl WzList {
     }
 
     fn detach_visible_if_shared(&mut self) {
-        if self.storage.strong_count() == 1 {
+        if self.storage.is_unique() {
             return;
         }
-        self.storage = Heap::new(self.as_slice().to_vec());
+        self.storage = Heap::from_values(self.as_slice().iter().cloned());
+        super::heap::record_cow_clone();
         self.start = 0;
     }
 
@@ -137,6 +188,10 @@ impl WzList {
 
     pub(crate) fn as_slice(&self) -> &[Value] {
         &self.storage[self.start..self.start + self.len]
+    }
+
+    pub(crate) fn is_unique(&self) -> bool {
+        self.storage.is_unique()
     }
 
     pub(crate) fn as_mut_slice(&mut self) -> &mut [Value] {
@@ -202,7 +257,10 @@ fn take_window(storage: Heap<Vec<Value>>, start: usize, len: usize) -> Vec<Value
             tail.truncate(len);
             tail
         }
-        Err(storage) => storage[start..start + len].to_vec(),
+        Err(storage) => {
+            super::heap::record_cow_clone();
+            storage[start..start + len].to_vec()
+        }
     }
 }
 
@@ -211,7 +269,8 @@ pub enum Value {
     Int(i64),
     Float(f64),
     Bool(bool),
-    Str(Rc<str>),
+    Unit,
+    Str(Heap<String>),
     Tuple(Heap<Vec<Value>>),
     List(WzList),
     Map(Heap<WzMap>),
@@ -273,11 +332,102 @@ pub(crate) fn float_binary(op: BinOp, a: f64, b: f64) -> Result<f64, &'static st
 
 impl Value {
     pub fn unit() -> Value {
-        Value::Tuple(Heap::new(Vec::new()))
+        Value::Unit
     }
 
     pub fn str(s: impl AsRef<str>) -> Value {
-        Value::Str(Rc::from(s.as_ref()))
+        Value::Str(Heap::new(s.as_ref().to_string()))
+    }
+
+    pub(crate) fn interned_str(s: &str) -> Value {
+        thread_local! {
+            static STRINGS: RefCell<HashMap<String, Heap<String>>> = RefCell::new(HashMap::new());
+        }
+        STRINGS.with(|strings| {
+            let mut strings = strings.borrow_mut();
+            if let Some(text) = strings.get(s) {
+                super::heap::record_immortal_hit();
+                return Value::Str(text.clone());
+            }
+            let text = Heap::new_immortal_with(
+                s.to_string(),
+                drain_payload::<String>,
+                reset_payload::<String>,
+            );
+            strings.insert(s.to_string(), text.clone());
+            Value::Str(text)
+        })
+    }
+}
+
+/// The resource leaves abandoned by one value, in deterministic cleanup order.
+pub(crate) fn cleanup_plan(
+    value: Value,
+    world: &World,
+    moved: &[Vec<u32>],
+) -> VecDeque<(FnId, Value)> {
+    if moved.iter().any(Vec::is_empty) {
+        return VecDeque::new();
+    }
+    let mut leaves = VecDeque::new();
+    let mut work = vec![(value, moved.to_vec())];
+    while let Some((value, moved)) = work.pop() {
+        match value {
+            Value::Tuple(values) => push_children(&mut work, values.iter(), &moved),
+            Value::List(values) => push_children(&mut work, values.iter(), &[]),
+            Value::Map(map) => {
+                for (key, value) in map.iter() {
+                    work.push((key.to_value(), Vec::new()));
+                    work.push((value.clone(), Vec::new()));
+                }
+            }
+            Value::Deque(values) => push_children(&mut work, values.iter(), &[]),
+            Value::Struct { id, fields } => {
+                let info = world.struct_info(id);
+                if info.is_resource {
+                    leaves.push_back((
+                        info.close.expect("checked resource close"),
+                        Value::Struct { id, fields },
+                    ));
+                } else {
+                    push_children(&mut work, fields.iter(), &moved);
+                }
+            }
+            Value::Enum { payload, .. } => push_children(&mut work, payload.iter(), &moved),
+            Value::Int(_)
+            | Value::Float(_)
+            | Value::Bool(_)
+            | Value::Unit
+            | Value::Str(_)
+            | Value::Set(_)
+            | Value::Fn(_)
+            | Value::Builtin(_)
+            | Value::StructCtor(_)
+            | Value::VariantCtor(_, _)
+            | Value::Closure(_)
+            | Value::Task(_)
+            | Value::Chan(_) => {}
+        }
+    }
+    leaves
+}
+
+fn push_children<'a>(
+    work: &mut Vec<(Value, Vec<Vec<u32>>)>,
+    values: impl Iterator<Item = &'a Value>,
+    moved: &[Vec<u32>],
+) {
+    for (index, value) in values.enumerate() {
+        let index = index as u32;
+        if moved.iter().any(|path| path.as_slice() == [index]) {
+            continue;
+        }
+        let below = moved
+            .iter()
+            .filter(|path| path.first() == Some(&index) && path.len() > 1)
+            .map(|path| path[1..].to_vec())
+            .collect();
+        work.push((value.clone(), below));
     }
 }
 
@@ -403,8 +553,9 @@ impl Capture {
 
 /// The total order `Ord` supplies: numeric for `Int` and finite `Float`, byte order
 /// for `String`, lexicographic for products, and declaration order for enum
-/// variants. Maps have no order — the checker rejects them.
-pub fn compare_values(a: &Value, b: &Value) -> Ordering {
+/// variants. `Desc` reverses its payload's order. Maps have no order — the checker
+/// rejects them.
+pub fn compare_values(desc: EnumId, a: &Value, b: &Value) -> Ordering {
     // Depth-first, left to right, first difference wins — the same order the
     // recursive form had, on an explicit stack so a deep value cannot end the
     // process. `Lengths` is what `compare_all` did after its loop: two
@@ -433,6 +584,7 @@ pub fn compare_values(a: &Value, b: &Value) -> Ordering {
                     .partial_cmp(y)
                     .expect("non-finite Float reached derived order"),
                 (Value::Bool(x), Value::Bool(y)) => x.cmp(y),
+                (Value::Unit, Value::Unit) => Ordering::Equal,
                 (Value::Str(x), Value::Str(y)) => x.as_ref().cmp(y.as_ref()),
                 (Value::Tuple(x), Value::Tuple(y))
                 | (Value::Struct { fields: x, .. }, Value::Struct { fields: y, .. }) => {
@@ -452,19 +604,23 @@ pub fn compare_values(a: &Value, b: &Value) -> Ordering {
                 }
                 (
                     Value::Enum {
+                        id: xid,
                         variant: xv,
                         payload: xp,
-                        ..
                     },
                     Value::Enum {
+                        id: yid,
                         variant: yv,
                         payload: yp,
-                        ..
                     },
                 ) => {
                     let by_variant = xv.cmp(yv);
                     if by_variant == Ordering::Equal {
-                        push_sequence(&mut work, xp, yp);
+                        if *xid == desc && *yid == desc {
+                            push_sequence(&mut work, yp, xp);
+                        } else {
+                            push_sequence(&mut work, xp, yp);
+                        }
                     }
                     by_variant
                 }
@@ -534,6 +690,67 @@ impl WzMap {
     pub fn iter(&self) -> impl DoubleEndedIterator<Item = &(MapKey, Value)> {
         self.entries.iter()
     }
+
+    fn take_value_at(&mut self, at: usize) -> (MapKey, Value) {
+        let (key, value) = &mut self.entries[at];
+        (key.clone(), std::mem::replace(value, Value::unit()))
+    }
+}
+
+pub(crate) fn iter_len(value: &Value) -> usize {
+    match value {
+        Value::List(items) => items.len(),
+        Value::Map(map) => map.len(),
+        Value::Set(set) => set.len(),
+        Value::Deque(items) => items.len(),
+        other => unreachable!("iterating {other:?} survived checking"),
+    }
+}
+
+pub(crate) fn iter_element(value: &Value, at: usize) -> Value {
+    match value {
+        Value::List(items) => items[at].clone(),
+        Value::Map(map) => {
+            let (key, value) = map.iter().nth(at).expect("in range");
+            Value::Tuple(Heap::new(vec![key.to_value(), value.clone()]))
+        }
+        Value::Set(set) => set.iter().nth(at).expect("in range").to_value(),
+        Value::Deque(items) => items[at].clone(),
+        other => unreachable!("iterating {other:?} survived checking"),
+    }
+}
+
+pub(crate) fn take_iter_element(value: &mut Value, at: usize) -> Value {
+    match value {
+        Value::List(items) => std::mem::replace(&mut items.as_mut_slice()[at], Value::unit()),
+        Value::Map(map) => {
+            let (key, value) = map.make_mut().take_value_at(at);
+            Value::Tuple(Heap::new(vec![key.to_value(), value]))
+        }
+        Value::Deque(items) => std::mem::replace(&mut items.make_mut()[at], Value::unit()),
+        Value::Set(_) => iter_element(value, at),
+        other => unreachable!("iterating {other:?} survived checking"),
+    }
+}
+
+pub(crate) fn take_field(value: Value, at: usize) -> Value {
+    fn from_values(values: Heap<Vec<Value>>, at: usize) -> Value {
+        match values.try_unwrap() {
+            Ok(mut values) => std::mem::replace(&mut values[at], Value::unit()),
+            Err(values) => values[at].clone(),
+        }
+    }
+
+    match value {
+        Value::Struct { fields, .. } => from_values(fields, at),
+        Value::Tuple(values) => from_values(values, at),
+        Value::List(values) => match values.storage.try_unwrap() {
+            Ok(mut storage) => std::mem::replace(&mut storage[values.start + at], Value::unit()),
+            Err(storage) => storage[values.start + at].clone(),
+        },
+        Value::Enum { payload, .. } => from_values(payload, at),
+        other => unreachable!("projecting field {at} from {other:?} survived checking"),
+    }
 }
 
 /// Insertion-ordered hash set. Removing and reinserting an element moves it
@@ -583,99 +800,193 @@ impl WzSet {
     }
 }
 
-fn drain_payload<T: HeapPayload>(payload: T) {
-    let mut work = Vec::new();
-    payload.drain_into(&mut work);
-    drain_values(work);
+pub(crate) fn drain_payload<T: HeapPayload>(payload: &mut T, work: &mut Vec<Value>) {
+    payload.drain_into(work);
+}
+
+pub(crate) fn reset_payload<T: HeapPayload>(payload: &mut T, value: T) {
+    payload.reset(value);
 }
 
 fn drain_heap<T: HeapPayload>(heap: Heap<T>, work: &mut Vec<Value>) {
-    if let Ok(payload) = heap.try_unwrap() {
-        payload.drain_into(work);
+    heap.drain_into(work);
+}
+
+pub(crate) fn drain_values(mut work: Vec<Value>) {
+    drain_values_for(&mut work, 1024);
+    if work.is_empty() {
+        return;
+    }
+    if let Err(mut work) = super::heap::defer_values(work) {
+        drain_values_for(&mut work, usize::MAX);
     }
 }
 
-fn drain_values(mut work: Vec<Value>) {
+fn drain_values_for(work: &mut Vec<Value>, budget: usize) -> usize {
+    let mut drained = 0;
     while let Some(value) = work.pop() {
         match value {
             Value::Int(_)
             | Value::Float(_)
             | Value::Bool(_)
-            | Value::Str(_)
+            | Value::Unit
             | Value::Fn(_)
             | Value::Builtin(_)
             | Value::StructCtor(_)
             | Value::VariantCtor(_, _) => {}
-            Value::Tuple(values) => drain_heap(values, &mut work),
-            Value::List(list) => drain_heap(list.storage, &mut work),
-            Value::Map(map) => drain_heap(map, &mut work),
-            Value::Set(set) => drain_heap(set, &mut work),
-            Value::Deque(values) => drain_heap(values, &mut work),
-            Value::Struct { fields, .. } => drain_heap(fields, &mut work),
-            Value::Enum { payload, .. } => drain_heap(payload, &mut work),
-            Value::Closure(closure) => drain_heap(closure, &mut work),
-            Value::Task(task) => drain_heap(task, &mut work),
-            Value::Chan(channel) => drain_heap(channel, &mut work),
+            value => {
+                if drained == budget {
+                    work.push(value);
+                    break;
+                }
+                drained += 1;
+                match value {
+                    Value::Str(_) => {}
+                    Value::Tuple(values) => drain_heap(values, work),
+                    Value::List(list) => drain_heap(list.storage, work),
+                    Value::Map(map) => drain_heap(map, work),
+                    Value::Set(set) => drain_heap(set, work),
+                    Value::Deque(values) => drain_heap(values, work),
+                    Value::Struct { fields, .. } => drain_heap(fields, work),
+                    Value::Enum { payload, .. } => drain_heap(payload, work),
+                    Value::Closure(closure) => drain_heap(closure, work),
+                    Value::Task(task) => drain_heap(task, work),
+                    Value::Chan(channel) => drain_heap(channel, work),
+                    Value::Int(_)
+                    | Value::Float(_)
+                    | Value::Bool(_)
+                    | Value::Unit
+                    | Value::Fn(_)
+                    | Value::Builtin(_)
+                    | Value::StructCtor(_)
+                    | Value::VariantCtor(_, _) => unreachable!(),
+                }
+            }
         }
+    }
+    drained
+}
+
+pub(crate) fn drain_deferred(budget: usize) {
+    let Some(mut work) = super::heap::take_deferred_chunk() else {
+        return;
+    };
+    let drained = drain_values_for(&mut work, budget);
+    super::heap::record_deferred_drained(drained, true);
+    super::heap::return_deferred_chunk(work);
+}
+
+pub(crate) fn drain_deferred_chunks(chunks: Vec<Vec<Value>>) {
+    for mut work in chunks {
+        let drained = drain_values_for(&mut work, usize::MAX);
+        super::heap::record_deferred_drained(drained, false);
     }
 }
 
 impl HeapPayload for Value {
-    fn drain_into(self, work: &mut Vec<Value>) {
-        work.push(self);
+    fn drain_into(&mut self, work: &mut Vec<Value>) {
+        work.push(std::mem::replace(self, Value::Unit));
+    }
+}
+
+impl HeapPayload for String {
+    fn drain_into(&mut self, _work: &mut Vec<Value>) {
+        self.clear();
     }
 }
 
 impl HeapPayload for Vec<Value> {
-    fn drain_into(mut self, work: &mut Vec<Value>) {
-        work.append(&mut self);
+    fn drain_into(&mut self, work: &mut Vec<Value>) {
+        work.append(self);
+    }
+
+    fn reset(&mut self, value: Self) {
+        self.extend(value);
     }
 }
 
 impl HeapPayload for VecDeque<Value> {
-    fn drain_into(self, work: &mut Vec<Value>) {
-        work.extend(self);
+    fn drain_into(&mut self, work: &mut Vec<Value>) {
+        work.extend(self.drain(..));
+    }
+
+    fn reset(&mut self, value: Self) {
+        self.extend(value);
     }
 }
 
 impl HeapPayload for WzMap {
-    fn drain_into(self, work: &mut Vec<Value>) {
-        work.extend(self.entries.into_iter().map(|(_, value)| value));
+    fn drain_into(&mut self, work: &mut Vec<Value>) {
+        work.extend(self.entries.drain(..).map(|(_, value)| value));
+        self.index.clear();
+    }
+
+    fn reset(&mut self, mut value: Self) {
+        self.entries.append(&mut value.entries);
+        self.index.extend(value.index);
     }
 }
 
 impl HeapPayload for WzSet {
-    fn drain_into(self, _work: &mut Vec<Value>) {}
+    fn drain_into(&mut self, _work: &mut Vec<Value>) {
+        self.entries.clear();
+        self.index.clear();
+    }
+
+    fn reset(&mut self, mut value: Self) {
+        self.entries.append(&mut value.entries);
+        self.index.extend(value.index);
+    }
 }
 
 impl HeapPayload for ClosureValue {
-    fn drain_into(self, work: &mut Vec<Value>) {
-        for capture in self.captures {
+    fn drain_into(&mut self, work: &mut Vec<Value>) {
+        for capture in self.captures.drain(..) {
             match capture {
                 Capture::Cell(cell) => drain_heap(cell, work),
                 Capture::Snapshot(value) => work.push(value),
             }
         }
     }
+
+    fn reset(&mut self, mut value: Self) {
+        self.module = value.module;
+        self.site = value.site;
+        self.captures.append(&mut value.captures);
+    }
 }
 
 impl HeapPayload for TaskResult {
-    fn drain_into(self, work: &mut Vec<Value>) {
-        if let TaskResult::Done(value) = self {
+    fn drain_into(&mut self, work: &mut Vec<Value>) {
+        if let TaskResult::Done(value) = std::mem::replace(self, TaskResult::Cancelled) {
             work.push(value);
         }
     }
 }
 
 impl HeapPayload for ChanState {
-    fn drain_into(self, work: &mut Vec<Value>) {
-        work.extend(self.queue);
+    fn drain_into(&mut self, work: &mut Vec<Value>) {
+        work.extend(self.queue.drain(..));
+        self.senders.clear();
+        self.receivers.clear();
+    }
+
+    fn reset(&mut self, mut value: Self) {
+        self.capacity = value.capacity;
+        self.closed = value.closed;
+        self.queue.append(&mut value.queue);
+        self.senders.append(&mut value.senders);
+        self.receivers.append(&mut value.receivers);
     }
 }
 
 impl<T: HeapPayload> HeapPayload for RefCell<T> {
-    fn drain_into(self, work: &mut Vec<Value>) {
-        self.into_inner().drain_into(work);
+    fn drain_into(&mut self, work: &mut Vec<Value>) {
+        self.get_mut().drain_into(work);
+    }
+
+    fn reset(&mut self, value: Self) {
+        self.get_mut().reset(value.into_inner());
     }
 }
 
@@ -693,6 +1004,7 @@ pub fn values_equal(a: &Value, b: &Value) -> bool {
             (Value::Int(x), Value::Int(y)) => x == y,
             (Value::Float(x), Value::Float(y)) => x == y,
             (Value::Bool(x), Value::Bool(y)) => x == y,
+            (Value::Unit, Value::Unit) => true,
             (Value::Str(x), Value::Str(y)) => x == y,
             (Value::Tuple(x), Value::Tuple(y)) => {
                 x.len() == y.len() && {
@@ -887,6 +1199,7 @@ pub fn render_debug(value: &Value, world: &World) -> String {
             Value::Int(n) => out.push_str(&n.to_string()),
             Value::Float(f) => out.push_str(&render_float(*f)),
             Value::Bool(b) => out.push_str(&b.to_string()),
+            Value::Unit => out.push_str("()"),
             Value::Str(s) => out.push_str(&format!("{:?}", s.as_ref())),
             Value::Tuple(elems) => {
                 work.push(Piece::Text(")"));
@@ -1365,17 +1678,18 @@ mod tests {
 
     #[test]
     fn list_windows_share_then_detach_only_the_visible_value() {
+        super::super::heap::reset_counters();
         let mut source = WzList::new((0..5).map(Value::Int).collect());
         let mut slice = source.slice(1, 4);
         let nested = slice.slice(1, 2);
 
-        assert!(Rc::ptr_eq(&source.storage.0, &slice.storage.0));
-        assert!(Rc::ptr_eq(&slice.storage.0, &nested.storage.0));
+        assert!(source.storage.ptr_eq(&slice.storage));
+        assert!(slice.storage.ptr_eq(&nested.storage));
         assert_eq!(slice.start, 1);
         assert_eq!(nested.start, 2);
 
         source.as_mut_slice()[2] = Value::Int(20);
-        assert!(!Rc::ptr_eq(&source.storage.0, &slice.storage.0));
+        assert!(!source.storage.ptr_eq(&slice.storage));
         assert!(values_equal(
             &Value::List(slice.clone()),
             &Value::List(WzList::new(vec![
@@ -1386,7 +1700,8 @@ mod tests {
         ));
 
         slice.as_mut_slice()[0] = Value::Int(10);
-        assert!(!Rc::ptr_eq(&slice.storage.0, &nested.storage.0));
+        assert!(!slice.storage.ptr_eq(&nested.storage));
+        assert_eq!(super::super::heap::counters().cow_clones, 2);
         assert_eq!(slice.storage.len(), slice.len());
         assert!(matches!(nested[0], Value::Int(2)));
 
@@ -1408,10 +1723,14 @@ mod tests {
         let plain = WzList::new(vec![Value::Int(1), Value::Int(2)]);
         let window_value = Value::List(window.clone());
         let plain_value = Value::List(plain);
+        let world = World::new();
 
         assert!(values_equal(&window_value, &plain_value));
-        assert_eq!(compare_values(&window_value, &plain_value), Ordering::Equal);
-        assert_eq!(render_debug(&window_value, &World::new()), "[1, 2]");
+        assert_eq!(
+            compare_values(world.desc, &window_value, &plain_value),
+            Ordering::Equal
+        );
+        assert_eq!(render_debug(&window_value, &world), "[1, 2]");
         let window_key = key(window_value);
         assert_eq!(window_key, key(plain_value.clone()));
         assert!(values_equal(&window_key.to_value(), &plain_value));
@@ -1443,6 +1762,7 @@ mod tests {
                 .collect()
         }
 
+        let desc = World::new().desc;
         for source_len in 0..=6 {
             for start in 0..=source_len {
                 for end in start..=source_len {
@@ -1470,7 +1790,7 @@ mod tests {
                         actual.swap(0, last);
                         model.swap(0, last);
                     }
-                    actual.sort_by(compare_values);
+                    actual.sort_by(|left, right| compare_values(desc, left, right));
                     model.sort();
                     assert_eq!(values(&actual), model);
 
@@ -1493,10 +1813,9 @@ mod tests {
             .stack_size(512 * 1024)
             .spawn(|| {
                 const DEPTH: usize = 120_000;
+                super::super::heap::reset_counters();
                 let map_key = key(Value::Int(0));
-                let leaf: Rc<str> = Rc::from("reclaimed");
-                let reclaimed = Rc::downgrade(&leaf);
-                let mut value = Value::Str(leaf);
+                let mut value = Value::str("reclaimed");
                 for depth in 0..DEPTH {
                     value = match depth % 10 {
                         0 => Value::List(WzList::new(vec![value])),
@@ -1539,10 +1858,9 @@ mod tests {
 
                 let shared = value.clone();
                 drop(Value::Tuple(Heap::new(vec![value, shared])));
-                assert!(
-                    reclaimed.upgrade().is_none(),
-                    "the deep graph was leaked instead of reclaimed"
-                );
+                let counters = super::super::heap::counters();
+                assert_eq!(counters.live, 0, "the deep graph was leaked");
+                assert_eq!(counters.allocations, counters.logical_frees);
             })
             .expect("a small-stack recursive-value test thread")
             .join()
@@ -1611,19 +1929,20 @@ mod tests {
             1.0,
             f64::MAX,
         ];
+        let desc = World::new().desc;
 
         for &left in &values {
             assert!(checked_float(left).is_ok());
             for &right in &values {
                 let left = Value::Float(left);
                 let right = Value::Float(right);
-                let order = compare_values(&left, &right);
+                let order = compare_values(desc, &left, &right);
                 assert_eq!(
                     order == Ordering::Equal,
                     values_equal(&left, &right),
                     "{left:?} versus {right:?}"
                 );
-                assert_eq!(order, compare_values(&right, &left).reverse());
+                assert_eq!(order, compare_values(desc, &right, &left).reverse());
             }
         }
     }

@@ -2,8 +2,8 @@
 
 Every accepted design decision in Wizzy is recorded here. Format and rules:
 [CONTRIBUTING.md](../../CONTRIBUTING.md). A decision is revisited only by a superseding
-ADR citing new evidence. Known conflicts that still require that process are indexed in
-the [syntax-lock handoff](../research/syntax-lock-handoff-2026-08-26.md); neither a newer
+ADR citing new evidence. The [foundation matrix](../research/foundation-law-matrix.md)
+indexes every current/superseded edge and its implementation evidence; neither a newer
 date nor untracked prose silently wins.
 
 | ADR | Decision |
@@ -85,6 +85,15 @@ date nor untracked prose silently wins.
 | [0075](0075-naming-grammar-and-semantic-renames.md) | Exact name grammar; renames are semantic project transactions |
 | [0076](0076-nullary-variants-are-values-not-calls.md) | Nullary variants are values, never zero-argument calls |
 | [0077](0077-ordering-keys-are-evaluated-before-mutation.md) | Key sorting evaluates front-to-back before mutation |
+| [0078](0078-contracts-use-clauses-not-closed-syntax.md) | Contracts use `requires`/`ensures`; `where` and `@` stay shut |
+| [0079](0079-one-explicit-type-application.md) | One explicit `callee<T...>(args...)` form; structural function values are positional |
+| [0080](0080-uses-projects-nominal-captures.md) | `uses` is the authority projection of nominal capture facts |
+| [0081](0081-opaque-types-seal-construction.md) | `opaque` nominal types expose a name and operations, not construction or representation |
+| [0082](0082-linearity-is-structural.md) | Resources make aggregates linear; `Copy` and cleanup derive structurally |
+| [0083](0083-one-runtime-driver.md) | One production/simulation driver; deterministic scopes and process exit are explicit |
+| [0084](0084-information-flow-is-not-authority.md) | Per-value information flow is separate from authority; exact flows replace heuristics |
+| [0085](0085-the-core-gate-is-an-executable-relation.md) | The Core gate requires complete executable rules and rule-to-fixture traceability |
+| [0086](0086-native-execution-holds-the-performance-gate.md) | Native execution holds the performance gate; optimized RC remains the memory model |
 
 ## Researched and not taken
 

@@ -4,6 +4,7 @@
 - Date: 2026-08-25
 - Amends: [ADR-0017](0017-call-syntax-constructors.md)
 - Amended by: [ADR-0076](0076-nullary-variants-are-values-not-calls.md)
+  and [ADR-0079](0079-one-explicit-type-application.md)
 
 ## Problem
 

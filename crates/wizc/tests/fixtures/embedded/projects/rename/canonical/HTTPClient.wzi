@@ -1,0 +1,9 @@
+pub struct HTTPClient {
+    foo_2: Int
+}
+
+pub let MAX_VALUE = 7
+
+pub fn parseURL(fooBar: Int) -> HTTPClient {
+    HTTPClient(foo_2: fooBar + MAX_VALUE)
+}

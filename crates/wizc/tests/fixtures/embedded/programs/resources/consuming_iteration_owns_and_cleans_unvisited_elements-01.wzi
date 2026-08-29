@@ -1,0 +1,6 @@
+fn main() uses io {
+    let values = [Ledger(name: "first"), Ledger(name: "second"), Ledger(name: "third")]
+    for value in values {
+        break
+    }
+}

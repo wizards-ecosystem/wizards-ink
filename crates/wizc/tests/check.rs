@@ -56,6 +56,30 @@ fn parameter_binders_are_irrefutable_and_inout_is_a_plain_name() {
 }
 
 #[test]
+fn naming_grammar_is_checked_exactly() {
+    assert_clean(include_str!(
+        "fixtures/embedded/programs/check/naming_grammar_is_checked_exactly-01.wzi"
+    ));
+    assert_code(
+        include_str!("fixtures/embedded/programs/check/naming_grammar_is_checked_exactly-02.wzi"),
+        "noncanonical-name",
+    );
+}
+
+#[test]
+fn lowercase_pattern_names_never_silently_become_variants() {
+    let source = include_str!(
+        "fixtures/embedded/programs/check/lowercase_pattern_names_never_become_variants-01.wzi"
+    );
+    assert_code(source, "variant-case");
+    assert!(
+        check_messages(source)
+            .iter()
+            .any(|message| message.contains("Color.Red"))
+    );
+}
+
+#[test]
 fn labelled_first_arguments_resolve_only_plain_name_overloads() {
     assert_clean(include_str!(
         "fixtures/embedded/templates/parameter_patterns/labelled_overloads-01.wzi"
@@ -119,21 +143,55 @@ fn assigning_unknown_name_suggests() {
     }
 }
 
-/// A bare variant name is the mistake this language invites: patterns take one,
-/// and `Some`, `None`, `Ok` and `Err` are written bare because the prelude
-/// exports them. Edit distance answered with whatever was spelled nearest — a
-/// bare `Red` was told to try the prelude's `get` — which points away from the
-/// fix rather than at it.
 #[test]
-fn a_bare_variant_is_told_which_enum_it_belongs_to() {
-    let messages = check_messages(include_str!(
-        "fixtures/embedded/programs/check/a_bare_variant_is_told_which_enum_it_belongs_to-01.wzi"
+fn bare_variants_are_local_values_and_constructors() {
+    assert_clean(include_str!(
+        "fixtures/embedded/programs/check/bare_variants_are_local_values_and_constructors-01.wzi"
     ));
-    assert!(
+}
+
+#[test]
+fn two_bare_variants_are_always_ambiguous() {
+    let source = include_str!(
+        "fixtures/embedded/programs/check/two_bare_variants_are_always_ambiguous-01.wzi"
+    );
+    let codes = check_codes(source);
+    assert_eq!(
+        codes
+            .iter()
+            .filter(|code| code.as_str() == "ambiguous-variant")
+            .count(),
+        5,
+        "{codes:?}"
+    );
+}
+
+#[test]
+fn nullary_variants_are_never_called() {
+    let source =
+        include_str!("fixtures/embedded/programs/check/nullary_variants_are_never_called-01.wzi");
+    let messages = check_messages(source);
+    assert_eq!(
         messages
             .iter()
-            .any(|m| m.contains("did you mean `Color.Red`")),
+            .filter(|message| message.contains("without `()`"))
+            .count(),
+        4,
         "{messages:?}"
+    );
+    assert_code(source, "type-mismatch");
+}
+
+#[test]
+fn struct_variant_collisions_follow_written_shape_and_expected_type() {
+    assert_clean(include_str!(
+        "fixtures/embedded/programs/check/struct_variant_collisions_follow_written_shape-01.wzi"
+    ));
+    assert_code(
+        include_str!(
+            "fixtures/embedded/programs/check/a_bare_struct_variant_value_needs_a_constraint-01.wzi"
+        ),
+        "ambiguous-variant",
     );
 }
 
@@ -481,6 +539,40 @@ fn generics_infer() {
     assert_clean(include_str!(
         "fixtures/embedded/programs/check/generics_infer-01.wzi"
     ));
+}
+
+#[test]
+fn explicit_type_arguments_apply_to_every_direct_generic_callable() {
+    assert_clean(include_str!(
+        "fixtures/embedded/programs/check/explicit_type_arguments_apply_to_every_direct_generic_callable-01.wzi"
+    ));
+}
+
+#[test]
+fn explicit_type_arguments_are_complete_and_direct() {
+    let source = include_str!(
+        "fixtures/embedded/programs/check/explicit_type_arguments_are_complete_and_direct-01.wzi"
+    );
+    for code in [
+        "type-arity",
+        "type-application-value",
+        "missing-bound",
+        "unknown-type",
+    ] {
+        assert_code(source, code);
+    }
+}
+
+#[test]
+fn stored_callables_have_only_their_structural_interface() {
+    assert_clean(include_str!(
+        "fixtures/embedded/programs/check/stored_callables_have_only_their_structural_interface-01.wzi"
+    ));
+    let diagnostics = include_str!(
+        "fixtures/embedded/programs/check/stored_callables_have_only_their_structural_interface-02.wzi"
+    );
+    assert_code(diagnostics, "unexpected-label");
+    assert_code(diagnostics, "arity");
 }
 
 // ---- match ----
@@ -937,6 +1029,110 @@ fn project_modules_respect_pub() {
 }
 
 #[test]
+fn opaque_types_are_transparent_only_to_their_defining_module() {
+    let vault =
+        include_str!("fixtures/embedded/programs/check/opaque_types_seal_construction-01.wzi");
+    let check = |main: &str| {
+        let build = |name: &str, source: &str| {
+            let lexed = lexer::lex(source);
+            assert!(
+                lexed.diagnostics.is_empty(),
+                "{name}: {:?}",
+                lexed.diagnostics
+            );
+            let parsed = parser::parse(source, &lexed);
+            assert!(
+                parsed.diagnostics.is_empty(),
+                "{name}: {:?}",
+                parsed.diagnostics
+            );
+            let lowered = wizc::lower::lower(source, &lexed, &parsed.tree);
+            assert!(
+                lowered.diagnostics.is_empty(),
+                "{name}: {:?}",
+                lowered.diagnostics
+            );
+            lowered.module
+        };
+        let vault_module = build("vault", vault);
+        let main_module = build("main", main);
+        let checked = wizc::check::check_program(
+            &[
+                ("vault".to_string(), &vault_module),
+                ("main".to_string(), &main_module),
+            ],
+            1,
+        );
+        checked
+            .module_tables
+            .iter()
+            .flat_map(|table| &table.diagnostics)
+            .map(|diagnostic| (diagnostic.code.to_string(), diagnostic.message.clone()))
+            .collect::<Vec<_>>()
+    };
+
+    let clean =
+        include_str!("fixtures/embedded/programs/check/opaque_types_seal_construction-02.wzi");
+    assert!(check(clean).is_empty(), "{:?}", check(clean));
+
+    let value_access = check(include_str!(
+        "fixtures/embedded/programs/check/opaque_types_seal_construction-03.wzi"
+    ));
+    assert!(
+        value_access
+            .iter()
+            .filter(|(code, _)| code == "sealed-representation")
+            .count()
+            >= 2,
+        "{value_access:?}"
+    );
+    for code in ["missing-bound", "not-displayable", "map-key-type"] {
+        assert!(
+            value_access.iter().any(|(found, _)| found == code),
+            "{code}: {value_access:?}"
+        );
+    }
+    assert!(
+        value_access.iter().any(|(code, message)| {
+            code == "sealed-representation" && message.contains("`vault.token`")
+        }),
+        "{value_access:?}"
+    );
+
+    for source in [
+        include_str!("fixtures/embedded/programs/check/opaque_types_seal_construction-04.wzi"),
+        include_str!("fixtures/embedded/programs/check/opaque_types_seal_construction-05.wzi"),
+    ] {
+        let found = check(source);
+        assert!(
+            found
+                .iter()
+                .any(|(code, _)| code == "sealed-representation"),
+            "{found:?}"
+        );
+    }
+
+    let resource = check(include_str!(
+        "fixtures/embedded/programs/check/opaque_types_seal_construction-06.wzi"
+    ));
+    assert!(
+        resource.iter().any(|(code, _)| code == "missing-bound"),
+        "{resource:?}"
+    );
+
+    let formatted = wizc::fmt::format(vault).expect("opaque declarations format");
+    assert!(formatted.contains("pub opaque struct Token"), "{formatted}");
+    assert!(
+        formatted.contains("pub opaque enum Decision"),
+        "{formatted}"
+    );
+    assert!(
+        formatted.contains("pub opaque resource Permit"),
+        "{formatted}"
+    );
+}
+
+#[test]
 fn main_signature_validated() {
     assert_code(
         include_str!("fixtures/embedded/programs/check/main_signature_validated-01.wzi"),
@@ -1364,10 +1560,10 @@ fn optional_suffix_is_the_option_type() {
 
 #[test]
 fn collection_constructor_arity_is_checked() {
-    assert_code(
-        include_str!("fixtures/embedded/programs/check/collection_constructor_type_arity-01.wzi"),
-        "type-arity",
-    );
+    let source =
+        include_str!("fixtures/embedded/programs/check/collection_constructor_type_arity-01.wzi");
+    assert_code(source, "type-arity");
+    assert_code(source, "arity");
 }
 
 /// `pub` means nothing if a public signature can hand out a private type.

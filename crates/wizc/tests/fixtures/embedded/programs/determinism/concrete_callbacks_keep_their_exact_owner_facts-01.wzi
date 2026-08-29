@@ -1,0 +1,10 @@
+fn invoke(callback: fn()) {
+    callback()
+}
+
+fn main() uses io {
+    scope deterministic {
+        let emit = fn() { print("inside") }
+        invoke(emit)
+    }
+}

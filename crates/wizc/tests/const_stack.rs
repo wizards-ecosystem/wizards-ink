@@ -368,7 +368,7 @@ fn an_acyclic_dependent_is_not_blamed_for_a_constant_cycle() {
         .filter(|diagnostic| diagnostic.code == "const-cycle")
         .collect();
     assert_eq!(cycles.len(), 1, "{cycles:?}");
-    assert!(cycles[0].message.starts_with("`LOOP_A` depends on itself"));
+    assert!(cycles[0].message.starts_with("`loop_a` depends on itself"));
 }
 
 #[test]

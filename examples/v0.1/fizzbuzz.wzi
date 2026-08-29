@@ -1,7 +1,7 @@
 // FizzBuzz — match as an expression, tuple patterns, ranges, interpolation,
 // and a top-level constant.
 
-let LIMIT = 100
+let limit = 100
 
 fn fizzbuzz(n: Int) -> String {
     match (n % 3, n % 5) {
@@ -13,7 +13,7 @@ fn fizzbuzz(n: Int) -> String {
 }
 
 fn main() uses io {
-    for i in 1..=LIMIT {
+    for i in 1..=limit {
         print(fizzbuzz(i))
     }
 }

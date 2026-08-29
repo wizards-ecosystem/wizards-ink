@@ -1,0 +1,5 @@
+fn sink<T>(_value: T) {}
+
+fn main() uses io {
+    sink(Ledger(name: "generic"))
+}

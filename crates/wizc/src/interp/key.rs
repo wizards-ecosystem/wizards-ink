@@ -11,7 +11,7 @@ use super::value::{Heap, Value, WzList, WzMap, WzSet};
 #[derive(Debug)]
 enum KeyNode {
     Int(i64),
-    Str(Rc<str>),
+    Str(Heap<String>),
     Bool(bool),
     Tuple(Vec<usize>),
     List(Vec<usize>),
@@ -84,6 +84,7 @@ impl MapKey {
                     Value::Int(value) => add(&mut nodes, &mut roots, KeyNode::Int(*value)),
                     Value::Str(value) => add(&mut nodes, &mut roots, KeyNode::Str(value.clone())),
                     Value::Bool(value) => add(&mut nodes, &mut roots, KeyNode::Bool(*value)),
+                    Value::Unit => add(&mut nodes, &mut roots, KeyNode::Tuple(Vec::new())),
                     Value::Tuple(values) => {
                         work.push(Step::Finish(Shape::Tuple(values.len())));
                         for value in values.iter().rev() {

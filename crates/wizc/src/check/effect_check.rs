@@ -16,7 +16,7 @@
 use std::collections::{BTreeSet, HashMap};
 
 use crate::ast::{self, ExprId, ExprKind, StmtKind};
-use crate::check::effects::EffectSet;
+use crate::check::effects::{EffectId, EffectSet};
 use crate::check::types::{FnId, ModuleId};
 use crate::check::world::{self, World};
 use crate::check::{CallTarget, ModuleTables, NameRes, PatRes};
@@ -31,24 +31,95 @@ fn has_hole(tables: &ModuleTables, info: &world::FnInfo) -> bool {
         .any(|hole| info.span.start <= hole.span.start && hole.span.end <= info.span.end)
 }
 
-/// What one function does: ground effects, plus the parameters it forwards.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub enum BehaviorFacet {
+    State,
+    Suspend,
+    Nondeterministic,
+    Terminate,
+    Nonportable,
+}
+
+impl BehaviorFacet {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::State => "state",
+            Self::Suspend => "suspend",
+            Self::Nondeterministic => "nondeterministic",
+            Self::Terminate => "terminate",
+            Self::Nonportable => "nonportable",
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub enum CaptureProvenance {
+    Ambient,
+    Captured,
+    Supplied,
+}
+
+impl CaptureProvenance {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Ambient => "ambient",
+            Self::Captured => "captured",
+            Self::Supplied => "supplied",
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub struct CaptureOrigin {
+    pub effect: EffectId,
+    pub provenance: CaptureProvenance,
+}
+
+/// The full capture summary. `ground` is the authority projection retained for
+/// source clauses and existing consumers.
 
 #[derive(Clone, Default, PartialEq, Eq, Debug)]
 pub struct FnEffects {
     pub ground: EffectSet,
+    pub origins: BTreeSet<CaptureOrigin>,
     pub params: BTreeSet<u32>,
+    pub cleanup_params: BTreeSet<u32>,
+    pub facets: BTreeSet<BehaviorFacet>,
+    pub unknown: bool,
 }
 
 impl FnEffects {
     fn is_empty(&self) -> bool {
-        self.ground.is_empty() && self.params.is_empty()
+        self.ground.is_empty()
+            && self.params.is_empty()
+            && self.cleanup_params.is_empty()
+            && self.facets.is_empty()
+            && !self.unknown
+    }
+
+    fn is_authority_free(&self) -> bool {
+        self.ground.is_empty() && self.params.is_empty() && self.cleanup_params.is_empty()
     }
 
     fn absorb(&mut self, other: &FnEffects) -> bool {
-        let changed = self.ground.extend(&other.ground);
+        let mut changed = self.ground.extend(&other.ground);
+        let origins_before = self.origins.len();
+        self.origins.extend(other.origins.iter().copied());
+        changed |= self.origins.len() != origins_before;
         let before = self.params.len();
         self.params.extend(other.params.iter().copied());
-        changed || self.params.len() != before
+        let cleanup_before = self.cleanup_params.len();
+        self.cleanup_params
+            .extend(other.cleanup_params.iter().copied());
+        let facets_before = self.facets.len();
+        self.facets.extend(other.facets.iter().copied());
+        let learned_unknown = !self.unknown && other.unknown;
+        self.unknown |= other.unknown;
+        changed
+            || self.params.len() != before
+            || self.cleanup_params.len() != cleanup_before
+            || self.facets.len() != facets_before
+            || learned_unknown
     }
 }
 
@@ -56,7 +127,7 @@ impl FnEffects {
 #[derive(Default, Debug)]
 pub struct EffectAnalysis {
     pub fns: Vec<FnEffects>,
-    pub tests: Vec<EffectSet>,
+    pub tests: Vec<FnEffects>,
 }
 
 /// Infers effects across the whole program, and — when `report` — verifies
@@ -76,7 +147,7 @@ pub fn check(
 ) -> EffectAnalysis {
     let mut analysis = EffectAnalysis {
         fns: vec![FnEffects::default(); world.fns.len()],
-        tests: vec![EffectSet::new(); world.tests.len()],
+        tests: vec![FnEffects::default(); world.tests.len()],
     };
 
     // A worklist over the call graph, re-walking only what a change can reach —
@@ -173,7 +244,7 @@ pub fn check(
             diagnostics = walker.take_diagnostics();
             effects_erased |= walker.erased;
             let outcome = walker.finish();
-            analysis.tests[index] = outcome.effects.ground.clone();
+            analysis.tests[index] = outcome.effects;
             carried = outcome.slots;
             if !outcome.slots_grew {
                 break;
@@ -492,6 +563,16 @@ impl<'a> Walker<'a> {
         match &self.ast().expr(expr).kind {
             ExprKind::Closure { body, .. } => self.closure_effects(expr, *body),
             ExprKind::Name(_) => self.name_effects(expr),
+            _ if matches!(
+                self.tables.expr_tys.get(&expr),
+                Some(crate::check::types::Ty::Fn(..))
+            ) =>
+            {
+                FnEffects {
+                    unknown: true,
+                    ..FnEffects::default()
+                }
+            }
             _ => FnEffects::default(),
         }
     }
@@ -510,34 +591,46 @@ impl<'a> Walker<'a> {
                 // audit found laundering `fs.read` past `wzi capabilities`.
                 self.calls.insert(id);
                 let found = self.analysis.fns[id.0 as usize].clone();
-                if !found.params.is_empty() {
+                if !found.params.is_empty() || !found.cleanup_params.is_empty() {
                     let name = &self.world.fn_info(id).name;
                     self.diagnostics.push(Diagnostic::error(
                         "effect-polymorphic-value",
                         self.ast().expr(expr).span,
                         format!(
-                            "`{name}` forwards the effects of a function parameter, so it cannot \
+                            "`{name}` forwards parameter-dependent effects, so it cannot \
                              be used as a value — call it directly, or wrap it in a closure"
                         ),
                     ));
                 }
                 FnEffects {
                     ground: found.ground,
+                    origins: found.origins,
                     params: BTreeSet::new(),
+                    cleanup_params: BTreeSet::new(),
+                    facets: found.facets,
+                    unknown: found.unknown,
                 }
             }
             NameRes::Builtin(id) => {
                 let kind = self.world.builtin(id).kind;
-                FnEffects {
-                    ground: self.primitive(kind),
-                    params: BTreeSet::new(),
-                }
+                self.primitive_summary(kind)
             }
             NameRes::Local(slot) => self.slot_effects(self.scopes.len() - 1, slot),
             NameRes::Capture(index) => {
                 let depth = self.scopes.len() - 1;
                 match self.resolve_capture(depth, index) {
-                    Some((scope, slot)) => self.slot_effects(scope, slot),
+                    Some((scope, slot)) => {
+                        let mut found = self.slot_effects(scope, slot);
+                        found.origins = found
+                            .origins
+                            .into_iter()
+                            .map(|origin| CaptureOrigin {
+                                effect: origin.effect,
+                                provenance: CaptureProvenance::Captured,
+                            })
+                            .collect();
+                        found
+                    }
                     None => FnEffects::default(),
                 }
             }
@@ -568,7 +661,11 @@ impl<'a> Walker<'a> {
         {
             return FnEffects {
                 ground: EffectSet::new(),
+                origins: BTreeSet::new(),
                 params: BTreeSet::from([slot]),
+                cleanup_params: BTreeSet::new(),
+                facets: BTreeSet::new(),
+                unknown: false,
             };
         }
         self.slots
@@ -587,18 +684,74 @@ impl<'a> Walker<'a> {
         set
     }
 
+    fn primitive_summary(&self, kind: world::Builtin) -> FnEffects {
+        let ground = self.primitive(kind);
+        let origins = ground
+            .iter()
+            .map(|effect| CaptureOrigin {
+                effect,
+                provenance: CaptureProvenance::Ambient,
+            })
+            .collect();
+        let behavior = world::builtin_behavior(kind);
+        let mut facets = BTreeSet::new();
+        if behavior.state {
+            facets.insert(BehaviorFacet::State);
+        }
+        if behavior.suspend {
+            facets.insert(BehaviorFacet::Suspend);
+        }
+        if behavior.nondeterministic {
+            facets.insert(BehaviorFacet::Nondeterministic);
+        }
+        if behavior.terminate {
+            facets.insert(BehaviorFacet::Terminate);
+        }
+        if behavior.nonportable {
+            facets.insert(BehaviorFacet::Nonportable);
+        }
+        FnEffects {
+            ground,
+            origins,
+            facets,
+            ..FnEffects::default()
+        }
+    }
+
     /// Computes a closure's effects in a nested scope, without adding them to
     /// the enclosing function: creating a closure does nothing, calling it does.
     /// The implicit `close` calls a path leaving here makes.
     fn abandon(&mut self, at: Span) {
-        let Some(drops) = self.tables.drops.get(&at).cloned() else {
-            return;
-        };
-        for (_, close) in drops {
-            self.calls.insert(close);
-            let ground = self.analysis.fns[close.0 as usize].ground.clone();
-            self.effects.ground.extend(&ground);
+        let drops = self
+            .tables
+            .drops
+            .get(&at)
+            .into_iter()
+            .chain(self.tables.unwind_drops.get(&at))
+            .flatten()
+            .cloned()
+            .collect::<Vec<_>>();
+        for drop in drops {
+            self.absorb_cleanup(&drop.ty);
         }
+    }
+
+    fn absorb_cleanup(&mut self, ty: &crate::check::types::Ty) {
+        self.effects
+            .cleanup_params
+            .extend(self.world.cleanup_params(ty));
+        for close in self.world.cleanup_fns(ty) {
+            self.calls.insert(close);
+            let found = self.analysis.fns[close.0 as usize].clone();
+            self.absorb_direct(&found);
+        }
+    }
+
+    fn absorb_direct(&mut self, found: &FnEffects) {
+        self.effects.ground.extend(&found.ground);
+        self.effects.origins.extend(found.origins.iter().copied());
+        self.effects.facets.extend(found.facets.iter().copied());
+        self.effects.unknown |= found.unknown;
     }
 
     fn closure_effects(&mut self, expr: ExprId, body: ExprId) -> FnEffects {
@@ -627,27 +780,35 @@ impl<'a> Walker<'a> {
             ExprKind::Closure { body, .. } => {
                 let found = self.closure_effects(expr, *body);
                 self.place_fn_value(expr, position, found);
+                self.abandon(self.ast().expr(expr).span);
                 return;
             }
             ExprKind::Name(_) => {
                 let found = self.name_effects(expr);
                 self.place_fn_value(expr, position, found);
+                self.abandon(self.ast().expr(expr).span);
                 return;
             }
             _ => {}
         }
 
         match &kind {
-            ExprKind::Call { callee, args } => {
+            ExprKind::Call { callee, args, .. } => {
                 self.call(expr, Some(*callee), args, None);
+                self.place_structural_fn(expr, position);
             }
             ExprKind::MethodCall { base, args, .. } => {
                 self.call(expr, None, args, Some(*base));
+                self.place_structural_fn(expr, position);
             }
-            ExprKind::Field { base, .. } => self.expr(*base, Position::Value),
+            ExprKind::Field { base, .. } => {
+                self.expr(*base, Position::Value);
+                self.place_structural_fn(expr, position);
+            }
             ExprKind::Index { base, index } => {
                 self.expr(*base, Position::Value);
                 self.expr(*index, Position::Value);
+                self.place_structural_fn(expr, position);
             }
             ExprKind::Range { start, end, .. } => {
                 self.expr(*start, Position::Value);
@@ -664,9 +825,9 @@ impl<'a> Walker<'a> {
                 else_branch,
             } => {
                 self.expr(*cond, Position::Value);
-                self.expr(*then_branch, Position::Value);
+                self.expr(*then_branch, position);
                 if let Some(other) = else_branch {
-                    self.expr(*other, Position::Value);
+                    self.expr(*other, position);
                 }
             }
             ExprKind::Match { scrutinee, arms } => {
@@ -675,7 +836,7 @@ impl<'a> Walker<'a> {
                     if let Some(guard) = arm.guard {
                         self.expr(guard, Position::Value);
                     }
-                    self.expr(arm.body, Position::Value);
+                    self.expr(arm.body, position);
                 }
             }
             ExprKind::Block(block) => {
@@ -683,11 +844,10 @@ impl<'a> Walker<'a> {
                     self.stmt(stmt);
                 }
                 if let Some(tail) = block.tail {
-                    self.expr(tail, Position::Value);
+                    self.expr(tail, position);
                 }
             }
-            // A hole does nothing yet, so it claims nothing yet.
-            ExprKind::Hole => {}
+            ExprKind::Hole | ExprKind::Missing => self.effects.unknown = true,
             ExprKind::Break | ExprKind::Continue => self.abandon(self.ast().expr(expr).span),
             ExprKind::Return(value) => {
                 if let Some(value) = value {
@@ -696,7 +856,7 @@ impl<'a> Walker<'a> {
                 self.abandon(self.ast().expr(expr).span);
             }
             ExprKind::Try(inner) => {
-                self.expr(*inner, Position::Value);
+                self.expr(*inner, position);
                 // A failing `try` closes whatever it leaves behind, and a
                 // `close` is a call like any other.
                 self.abandon(self.ast().expr(expr).span);
@@ -710,7 +870,20 @@ impl<'a> Walker<'a> {
                 let found = self.closure_effects(*thunk, *body);
                 self.effects.absorb(&found);
             }
-            ExprKind::Scope(body) => self.expr(*body, Position::Value),
+            ExprKind::Scope {
+                body,
+                deterministic,
+            } => {
+                if *deterministic {
+                    let outer = std::mem::take(&mut self.effects);
+                    self.expr(*body, Position::Value);
+                    let found = std::mem::replace(&mut self.effects, outer);
+                    self.check_deterministic_scope(expr, &found);
+                    self.effects.absorb(&found);
+                } else {
+                    self.expr(*body, Position::Value);
+                }
+            }
             ExprKind::List(elems) | ExprKind::Tuple(elems) => {
                 for &elem in elems {
                     self.expr(elem, Position::Value);
@@ -729,14 +902,13 @@ impl<'a> Walker<'a> {
                     }
                 }
             }
-            ExprKind::Missing
-            | ExprKind::EmptyCollection { .. }
-            | ExprKind::Int(_)
+            ExprKind::Int(_)
             | ExprKind::Float(_)
             | ExprKind::Bool(_)
             | ExprKind::Name(_)
             | ExprKind::Closure { .. } => {}
         }
+        self.abandon(self.ast().expr(expr).span);
     }
 
     /// A function value has landed somewhere. Only three landing places may
@@ -754,6 +926,9 @@ impl<'a> Walker<'a> {
                 self.slots_grew |= self.slots.entry(key).or_default().absorb(&found);
             }
             Position::Value => {
+                if found.is_authority_free() {
+                    return;
+                }
                 let clause = self.world.effects.render(&found.ground);
                 let what = if clause.is_empty() {
                     "forwards a parameter's effects".to_string()
@@ -766,10 +941,67 @@ impl<'a> Walker<'a> {
                     self.ast().expr(expr).span,
                     format!(
                         "this function value {what}, so it cannot be stored or returned — a bare \
-                         `fn` type in data means pure, and effect rows in types arrive in v0.3"
+                         `fn` type in data means authority-free, and effect rows in types arrive in v0.3"
                     ),
                 ));
             }
+        }
+    }
+
+    fn place_structural_fn(&mut self, expr: ExprId, position: Position) {
+        if matches!(
+            self.tables.expr_tys.get(&expr),
+            Some(crate::check::types::Ty::Fn(..))
+        ) {
+            self.place_fn_value(
+                expr,
+                position,
+                FnEffects {
+                    unknown: true,
+                    ..FnEffects::default()
+                },
+            );
+        }
+    }
+
+    fn check_deterministic_scope(&mut self, expr: ExprId, found: &FnEffects) {
+        let span = self.ast().expr(expr).span;
+        if found.unknown {
+            self.diagnostics.push(Diagnostic::error(
+                "deterministic-unknown",
+                span,
+                "this deterministic scope reaches behavior the compiler cannot resolve",
+            ));
+        }
+        if found.facets.contains(&BehaviorFacet::Terminate) {
+            self.diagnostics.push(Diagnostic::error(
+                "deterministic-termination",
+                span,
+                "a deterministic scope cannot terminate the process",
+            ));
+        }
+        if found.facets.contains(&BehaviorFacet::Nondeterministic) {
+            self.diagnostics.push(Diagnostic::error(
+                "nondeterministic-scope",
+                span,
+                "this scope reaches nondeterministic behavior",
+            ));
+        }
+        let forbidden: Vec<&str> = found
+            .ground
+            .iter()
+            .map(|effect| self.world.effects.path(effect))
+            .filter(|path| matches!(*path, "time" | "random"))
+            .collect();
+        if !forbidden.is_empty() {
+            self.diagnostics.push(Diagnostic::error(
+                "deterministic-effect",
+                span,
+                format!(
+                    "a deterministic scope cannot exercise {} authority",
+                    forbidden.join(" or ")
+                ),
+            ));
         }
     }
 
@@ -831,6 +1063,9 @@ impl<'a> Walker<'a> {
         receiver: Option<ExprId>,
     ) {
         let resolved = self.tables.call_res.get(&expr).cloned();
+        if resolved.is_none() {
+            self.effects.unknown = true;
+        }
         let poly: Vec<u32> = match &resolved {
             Some(res) => match res.target {
                 CallTarget::Fn(id) => self.analysis.fns[id.0 as usize]
@@ -901,17 +1136,30 @@ impl<'a> Walker<'a> {
         match resolved.as_ref().map(|r| r.target) {
             Some(CallTarget::Fn(id)) => {
                 self.calls.insert(id);
-                let ground = self.analysis.fns[id.0 as usize].ground.clone();
-                self.effects.ground.extend(&ground);
+                let found = self.analysis.fns[id.0 as usize].clone();
+                self.absorb_direct(&found);
+                let actual = self
+                    .tables
+                    .call_type_args
+                    .get(&expr)
+                    .cloned()
+                    .unwrap_or_default();
+                for param in found.cleanup_params {
+                    if let Some(ty) = actual.get(param as usize) {
+                        self.absorb_cleanup(ty);
+                    }
+                }
             }
             Some(CallTarget::Builtin(id)) => {
                 let kind = self.world.builtin(id).kind;
-                let ground = self.primitive(kind);
-                self.effects.ground.extend(&ground);
+                let found = self.primitive_summary(kind);
+                self.absorb_direct(&found);
             }
             Some(CallTarget::Value) | None => {
                 if let Some(callee) = callee {
                     self.expr(callee, Position::Callee);
+                } else {
+                    self.effects.unknown = true;
                 }
             }
             _ => {}

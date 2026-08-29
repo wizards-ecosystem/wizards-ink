@@ -2,13 +2,15 @@
 
 Decision: [ADR-0008](../decisions/0008-effects-dial-3.md), with
 [ADR-0034](../decisions/0034-effect-versioning.md) on versioning and
-[ADR-0038](../decisions/0038-signature-disclosure.md) on what gets written into source.
+[ADR-0038](../decisions/0038-signature-disclosure.md) on what gets written into source,
+and [ADR-0080](../decisions/0080-uses-projects-nominal-captures.md) on the full capture
+summary and its authority projection.
 Design and rationale: [design/effects.md](../design/effects.md).
 
-An **effect** is a static label for something a function may do to the world outside its
-own values: `io`, `fs.read`, `fs.write`, `net`, `env`, `time`, `random`. A function's
-`uses` clause names its effects, and the clause is a **promise** — which is the whole of
-why it is written down at all.
+An **effect** in source is a nominal authority kind a function may exercise: `io`,
+`fs.read`, `fs.write`, `net`, `env`, `time`, `random`. A function's `uses` clause names
+the authority projection of its full capture summary, and the clause is a **promise** —
+which is the whole of why it is written down at all.
 
 ```wzi
 fn score(user: User) -> Int {
@@ -20,8 +22,10 @@ fn shout(message: String) uses io {
 }
 ```
 
-`score` has no clause, and that is not an omission: **a bare signature is a promise of
-purity**, and the compiler holds the function to it. There is no third state.
+`score` has no clause, and that is not an omission: **a bare signature is a promise that
+the function exercises no authority**. It is not by itself a proof of referential
+determinism: channel state, suspension, termination, and unknown recovery are separate
+derived facts.
 
 ## The clause is checked in both directions
 
@@ -39,14 +43,28 @@ fn dead(n: Int) -> Int uses io { // error[dead-effect]: claims io but never uses
 }
 ```
 
-Effects are **transitive**: a function has the union of what it does itself and what
-everything it calls does. The compiler computes that across the whole call graph,
-including through recursion, and holds the clause to exactly it.
+Authority is **transitive**: a function has the union of what it exercises itself and what
+everything it calls exercises. The compiler computes that across the whole call graph,
+including through recursion, and holds a non-public clause to exactly it.
+
+## The full capture summary
+
+The same analysis retains facts that do not belong in source syntax: nominal origin and
+whether authority was ambient, captured, or supplied through a parameter; higher-order
+capture variables; `state`, `suspend`, `nondeterministic`, `terminate`, and `nonportable`
+facets; and an unknown/top bit for unresolved marks and calls. Hover, `wzi effects`,
+function-value checking, deterministic scopes, query eligibility, launch attenuation, and
+manifests consume that summary.
+
+`uses` projects only nominal authority kinds, including authority exercised through a
+handed capability. A channel operation adds behavior facets but no authority kind. A
+security or compatibility query that reaches unknown reports an incomplete answer and
+never silently under-approximates.
 
 ## Nobody writes these by hand
 
 `wzi fix` inserts a missing clause, deletes a dead one, and rewrites one that is spelled
-uncanonically. The compiler always knows the true set, so the diagnostic for a wrong
+uncanonically. The compiler always knows the inferred authority projection, so the diagnostic for a wrong
 clause is one keystroke from correct.
 
 That is what makes a promise cheap enough to be everywhere. It is not what makes it a
@@ -58,8 +76,9 @@ by hand is how a fact becomes a promise, and then the compiler holds you to it.
 
 ## One set has one spelling
 
-Effects are a dotted hierarchy. `fs.read` and `fs.write` roll up to `fs`, and `uses fs`
-grants both:
+Effect declarations are nominal module items displayed through a dotted hierarchy.
+`fs.read` and `fs.write` roll up to `fs`, and `uses fs` grants both members of the sealed
+module interface:
 
 ```wzi
 fn both(path: String) uses fs {       // not `uses fs.read, fs.write`
@@ -74,9 +93,12 @@ effect under a namespace applies. Writing `uses fs.write, fs.read` is
 sorts, and `wzi fix`, which rolls up, agree without the formatter knowing anything about
 effects — and it is why a `uses` line never produces a merge conflict that means nothing.
 
-Only a *namespace* rolls up. `fs` is a namespace, so `fs.read` and `fs.write` render as
-`fs`; `io` is an effect a primitive carries, so a hypothetical `io.ask` would never render
-as `io` — otherwise a body doing real `io` could hide behind a name it invented.
+Only a *namespace* rolls up. Membership is sealed by the compiled module interface; adding
+a public child is an authority/interface change rather than a silent widening of old
+source. Equal text declared by unrelated modules is not equal authority. `fs` is a
+namespace, so `fs.read` and `fs.write` render as `fs`; `io` is an effect a primitive
+carries, so a hypothetical `io.ask` would never render as `io` — otherwise a body doing
+real `io` could hide behind a name it invented.
 
 ## Function parameters are effect-polymorphic
 
@@ -93,14 +115,18 @@ fn main() uses io {
 }
 ```
 
-`wzi effects` says so directly: `run — pure + whatever f does`. Adding `uses io` to `run`
+`wzi effects` says so directly: `run — authority-free + whatever f does`. Adding `uses io` to `run`
 is `dead-effect`, because `run` does no `io` — its argument does, at each call site that
 passes one.
 
-A bare `fn(A) -> B` in **data** — a struct field, a return type — means **pure**. Storing
+A bare `fn(A) -> B` in **data** — a struct field, a return type — means authority-free. Storing
 or returning an effectful function is `escaping-effectful-fn`. This is the one place the
 promise "you never write effect syntax" draws a boundary, and it is drawn where every
 effect-typed language has drawn it.
+
+Behavior facets remain exact while a concrete value is flow-sensitive. Erasing one behind
+a structural annotation makes its facets unknown; a deterministic or query-safe context
+then rejects the unknown rather than assuming the value cannot suspend or observe state.
 
 ## `pub` may reserve headroom
 
@@ -115,10 +141,10 @@ pub fn later(n: Int) -> Int uses io {
 ```
 
 This is not `dead-effect`, and it is not silent either: `wzi effects` renders it
-`later — pure (reserves io)`. Reservation is only for `pub`; inside a module, a dead
+`later — authority-free (reserves io)`. Reservation is only for `pub`; inside a module, a dead
 clause is a dead clause.
 
-## What is not an effect
+## What is not an authority effect
 
 **Panics are not effects.** A panic is a bug — overflow, an index out of bounds, a failed
 `assert` — and a `panics` clause would end up on nearly every function and prove nothing.
@@ -128,9 +154,10 @@ Recoverable failure is already visible in the type, as `Result`
 **Suspension is not displayed.** The accepted model reserves an internal `suspend` fact
 for functions that may yield the green thread, never a public `uses` label: under green
 threads nearly every I/O effect implies it, so showing it would be a tautology that
-doubles diff churn and quietly re-introduces function colouring. The current compiler does
-not yet track that fact, and the rejected `@nosuspend` spelling leaves its consumer and
-surface awaiting the explicit supersession recorded in the syntax-lock handoff.
+doubles diff churn and quietly re-introduces function colouring. The compiler tracks it
+in the full summary. [ADR-0078](../decisions/0078-contracts-use-clauses-not-closed-syntax.md)
+supersedes `@nosuspend`: non-suspension is inferred and checked at contexts that require
+it, with no source annotation.
 
 **A `test` block needs no clause.** A test may do anything; it is not something another
 function calls.
@@ -143,9 +170,10 @@ The compiler hard-codes no effect list. An effect belongs to the module that dec
 pub effect ai
 ```
 
-It may be declared once, `pub` exports the name, and a module may not declare an effect
-under a namespace it does not own. This is what lets a third-party library extend the
-system without a compiler change.
+It may be declared once per owning module, and `pub` exports the name. A dotted declaration
+creates prefixes in that module's nominal effect tree; it does not extend an equal-spelled
+tree from `std` or another module. This lets a third-party library extend the system
+without impersonating another module's authority or requiring a compiler change.
 
 ## What is not here yet
 

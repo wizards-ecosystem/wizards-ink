@@ -1,0 +1,38 @@
+struct Boxed<T> {
+    value: T
+}
+
+enum Choice<T> {
+    Value(T)
+    Empty
+}
+
+fn identity<T>(value: T) -> T {
+    value
+}
+
+fn main() uses io {
+    let boxed = Boxed<String>(value: identity<String>("direct"))
+    let choice = Choice.Value<Int>(42)
+    let number = match choice {
+        Choice.Value(value) => value
+        Choice.Empty => 0
+    }
+
+    let make: fn(String) -> Boxed<String> = Boxed
+    let stored_box = make("stored")
+    let stored_identity: fn(Int) -> Int = identity
+
+    var values = List<Int>()
+    values.push(stored_identity(number))
+    var counts = Map<String, Int>()
+    counts[boxed.value] = values[0]
+    var seen = Set<Int>()
+    seen.add(values[0])
+    var pending = Deque<Int>()
+    pending.push_back(values[0])
+
+    print(
+        "{stored_box.value} {counts["direct"] ?? 0} {seen.contains(42)} {pending.pop_front() ?? 0}",
+    )
+}

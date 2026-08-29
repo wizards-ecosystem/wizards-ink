@@ -1,6 +1,7 @@
 # ADR-0039: Ambient Authority Stops at a Package Boundary
 
-- Status: accepted
+- Status: accepted; capability representation completed by
+  [ADR-0081](0081-opaque-types-seal-construction.md)
 - Date: 2026-08-24
 - Extends: [ADR-0009](0009-layered-authority.md), [ADR-0018](0018-research-pass-refinements.md)'s `ambient` effect
 

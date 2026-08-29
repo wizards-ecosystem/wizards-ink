@@ -1,0 +1,45 @@
+struct Secret {
+    raw: Int
+}
+
+pub opaque struct Token {
+    secret: Secret
+}
+
+pub opaque enum Decision {
+    Keep(Secret)
+    Drop
+}
+
+pub opaque resource Permit {
+    id: Int
+}
+
+pub fn close(Permit(id: _): Permit) {}
+
+pub fn token(raw: Int) -> Token {
+    Token(secret: Secret(raw: raw))
+}
+
+pub fn reveal(token: Token) -> Int {
+    token.secret.raw
+}
+
+pub fn compare(left: Token, right: Token) -> Bool {
+    left == right
+}
+
+pub fn keep(raw: Int) -> Decision {
+    Decision.Keep(Secret(raw: raw))
+}
+
+pub fn amount(decision: Decision) -> Int {
+    match decision {
+        Decision.Keep(secret) => secret.raw
+        Decision.Drop => 0
+    }
+}
+
+pub fn permit() -> Permit {
+    Permit(id: 1)
+}

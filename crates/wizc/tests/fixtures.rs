@@ -12,9 +12,6 @@ const STANDALONE_NUMERIC_DOT: &str = include_str!(
 const REMOVED_EMPTY_MAP: &str = include_str!(
     "fixtures/embedded/syntax-errors/type-syntax/empty_map_literal_was_removed-01.wzi"
 );
-const NONEMPTY_COLLECTION_CTOR: &str = include_str!(
-    "fixtures/embedded/syntax-errors/type-syntax/collection_constructors_are_empty-01.wzi"
-);
 const TRIPLE_QUOTED_LAYOUT: &str =
     include_str!("fixtures/embedded/layout-inputs/strings/triple_quoted_blank_lines-01.wzi");
 const INLINE_TRIPLE_QUOTE: &str = include_str!(
@@ -204,6 +201,7 @@ fn every_fixture_is_referenced_and_classified() {
         "README.md",
         "layout-inputs",
         "programs",
+        "projects",
         "syntax-errors",
         "templates",
     ];
@@ -272,10 +270,6 @@ fn a_standalone_numeric_dot_is_an_int_followed_by_a_missing_field() {
 #[test]
 fn removed_collection_forms_name_their_replacements() {
     assert_eq!(syntax_codes(REMOVED_EMPTY_MAP), vec!["empty-map-literal"]);
-    assert_eq!(
-        syntax_codes(NONEMPTY_COLLECTION_CTOR),
-        vec!["collection-constructor-values"]
-    );
 }
 
 #[test]

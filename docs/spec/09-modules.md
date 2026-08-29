@@ -1,5 +1,9 @@
 # Wizzy v0.1 Spec — 9. Modules, Projects, and Testing
 
+Decisions: [ADR-0052](../decisions/0052-imports-name-their-binding.md),
+[ADR-0075](../decisions/0075-naming-grammar-and-semantic-renames.md), and
+[ADR-0081](../decisions/0081-opaque-types-seal-construction.md).
+
 ## Project layout
 
 ```text
@@ -41,6 +45,10 @@ import geometry as shapes          // project-local module (src/geometry.wzi)
   use `environment.args()`.
 - A bare import is `missing-import-alias` with a machine-applicable insertion of the last
   path segment. There are no glob or selective imports.
+- Project module path components and their real `.wzi` filename stems are canonical
+  `snake_case`. Renaming a module changes the path, filename, and every resolved import
+  as one project transaction; an import binding rename changes only its `as` name and
+  qualified uses.
 
 ## Visibility and module-level constants
 
@@ -63,6 +71,32 @@ undoes is not privacy. Either mark the type `pub`, or keep the item off the modu
 surface — and the author hears about it at the signature, which is where the decision was
 made, rather than at somebody else's use.
 
+### Opaque public types
+
+`opaque` seals a nominal type's representation while keeping the type itself public:
+
+```wzi
+pub opaque struct ReadCap {
+    root: String
+}
+```
+
+It may modify a `struct`, `enum`, or `resource` declaration after optional `pub`. Inside
+the defining module the declaration is transparent. Outside it, fields, variants,
+constructors, shorthand, and structural patterns are inaccessible; values can still be
+bound, passed, returned, stored where their mode permits, and used through public
+operations from the defining module. `pub opaque` may appear in a public signature even
+when its hidden representation names private types.
+
+Opaque declarations are nominal and generative. Across the boundary they derive none of
+`Show`, `Eq`, `Ord`, `Hash`, or `Data`; an opaque non-resource retains `Copy`, while an
+opaque resource does not. Construction or pattern access outside the module is
+`sealed-representation`, with the declaration and visible producer operations named.
+
+The compiler enforces this boundary in checking, construction, patterns, trait
+availability, and cross-module diagnostics. The capability runtime can therefore reuse
+the ordinary `pub opaque` mechanism rather than receiving a privileged representation.
+
 Constants are **top-level `let`** ([ADR-0021](../decisions/0021-calls-and-constants.md))
 — restricted to compile-time-evaluable expressions, so no initialization order exists;
 naming is `snake_case`, like every value binding
@@ -77,29 +111,23 @@ let origin = Point(x: 0.0, y: 0.0)
 let t = now()      // error: top-level let must be compile-time evaluable
 ```
 
-## v0.1 standard library inventory
+## Standard surface inventory
 
-Small on purpose. Available without import (prelude): `Option`, `Result`, `Some`, `None`,
-`Ok`, `Err`, `List`, `Map`, `print`, `panic`, `sqrt`, `abs`, `min`, `max`, `Float()`,
-`Int()`.
+The authoritative [prelude and primitive inventory](prelude-inventory.md) is generated
+from the compiler's builtin tables, checked-in Wizzy prelude, standard modules, effect
+origins, behavior facets, and deterministic-scope requirements. A snapshot test rejects
+any unreviewed signature or behavior drift. It includes every overload and type, not a
+hand-maintained subset.
 
-Some of the prelude is **written in Wizzy** rather than built into the compiler —
-`map` and `filter` are ordinary generic functions, which is why a callback they take may
-block ([chapter 11](11-concurrency.md)) and why their effects are inferred rather than
-declared. Nothing marks a prelude function as special: it is in scope everywhere and
-dot-callable like any other function whose first parameter fits.
+`map`, `filter`, `slice`, and `sort_by_key` are ordinary Wizzy functions in the prelude;
+callbacks therefore run on the guest stack and may suspend. Bootstrap operations include
+sorted `fs.list_dir`, exact non-newline `io.eprint`, and structured `exit`. An entry point
+is either `fn main()` or `fn main() -> Result<(), E>` where `E: Show`; `Err` writes the
+shown error to stderr and requests exit code 1.
 
-| Module | Contents | Declares |
-| --- | --- | --- |
-| `std.fs` | `read_text(path) -> Result<String, fs.Error>`, `write_text(path, text) -> Result<(), fs.Error>`, `exists(path) -> Bool` | `fs.read`, `fs.write` |
-| `std.env` | `args() -> List<String>`, `var(name) -> String?` | `env` |
-| `std.io` | `read_line() -> String?` (stdin) | `io` |
-| `std.time` | `now_ms() -> Int`, `sleep_ms(ms)` | `time` |
-| `std.random` | `int(low, high) -> Int`, `float() -> Float` | `random` |
-
-`print` is in the prelude and carries `io`. Each module *declares* the effect namespace
-its primitives carry — the compiler has no built-in effect list
-([chapter 5](05-functions.md)).
+Each standard module declares the nominal effect identities its primitives carry. The
+compiler has builtin primitive descriptors but no closed list of user-declarable effect
+names ([chapter 13](13-effects.md)).
 
 `std.http`, `std.json`, `std.net`, `std.process` are later — their sketches live in
 [examples/future/](../../examples/future/), and each arrives together with its effect

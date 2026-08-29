@@ -151,7 +151,7 @@ impl<'s> Parser<'s> {
         // word that plainly is one, so say which word and why — and take it,
         // so the field or parameter still has a name and the rest of the
         // construct parses instead of resynchronising around it.
-        if kind == T::Ident && self.at(T::Reserved) {
+        if kind == T::Ident && matches!(self.nth(0), T::Reserved | T::Opaque) {
             let diagnostic = self.reserved_diagnostic();
             self.diagnostics.push(diagnostic);
             self.advance();
@@ -342,6 +342,11 @@ impl<'s> Parser<'s> {
                 span,
                 "Wizzy has no `unsafe` escape hatch — foreign authority belongs behind a component boundary",
             ),
+            "opaque" => Diagnostic::error(
+                "opaque-keyword",
+                span,
+                "`opaque` is now the representation-sealing modifier — rename this identifier before compiling",
+            ),
             // A word reserved for a decided feature says which one, and where
             // the decision is written. "Reserved" alone is a dead end; this is
             // a pointer at the ADR that will deliver it.
@@ -483,11 +488,17 @@ impl<'s> Parser<'s> {
     }
 
     fn item(&mut self) {
-        let kind = if self.at(T::Pub) {
-            self.nth(1)
-        } else {
-            self.nth(0)
-        };
+        let after_pub = usize::from(self.at(T::Pub));
+        let has_opaque = self.nth(after_pub) == T::Opaque;
+        let kind = self.nth(after_pub + usize::from(has_opaque));
+        if has_opaque && !matches!(kind, T::Struct | T::Resource | T::Enum) {
+            self.err_here(
+                "opaque-item",
+                "`opaque` seals a `struct`, `enum`, or `resource` representation",
+            );
+            self.sync_to_newline();
+            return;
+        }
         match kind {
             T::Import => self.import_item(),
             T::Struct | T::Resource => self.struct_item(),
@@ -544,6 +555,7 @@ impl<'s> Parser<'s> {
     fn struct_item(&mut self) {
         let m = self.open();
         self.eat(T::Pub);
+        self.eat(T::Opaque);
         if !self.eat(T::Resource) {
             self.expect(T::Struct);
         }
@@ -576,6 +588,7 @@ impl<'s> Parser<'s> {
     fn enum_item(&mut self) {
         let m = self.open();
         self.eat(T::Pub);
+        self.eat(T::Opaque);
         self.expect(T::Enum);
         self.expect(T::Ident);
         if self.at(T::Lt) {
@@ -1010,13 +1023,13 @@ impl<'s> Parser<'s> {
                     if refused.is_some() {
                         self.advance();
                         self.skip_newlines();
-                        self.expect(T::Ident);
+                        self.member_name();
                     } else {
                         self.depth += 1;
                         let m = self.open_before(lhs);
                         self.advance();
                         self.skip_newlines();
-                        self.expect(T::Ident);
+                        self.member_name();
                         lhs = self.close(m, FieldExpr);
                     }
                     lhs_is_cmp = false;
@@ -1027,6 +1040,19 @@ impl<'s> Parser<'s> {
                     } else {
                         self.depth += 1;
                         let m = self.open_before(lhs);
+                        self.arg_list();
+                        lhs = self.close(m, CallExpr);
+                    }
+                    lhs_is_cmp = false;
+                }
+                T::Lt if POSTFIX_BP >= min_bp && self.type_application_ahead() => {
+                    if refused.is_some() {
+                        self.type_arg_list();
+                        self.arg_list();
+                    } else {
+                        self.depth += 1;
+                        let m = self.open_before(lhs);
+                        self.type_arg_list();
                         self.arg_list();
                         lhs = self.close(m, CallExpr);
                     }
@@ -1140,12 +1166,6 @@ impl<'s> Parser<'s> {
                 self.advance();
                 self.close(m, LiteralExpr)
             }
-            T::Ident
-                if matches!(self.cur_text(), "List" | "Map" | "Set" | "Deque")
-                    && self.nth(1) == T::Lt =>
-            {
-                self.empty_collection()
-            }
             T::Ident => {
                 let m = self.open();
                 self.advance();
@@ -1189,7 +1209,7 @@ impl<'s> Parser<'s> {
             // single expression instead of splitting into two statements and
             // three more diagnostics. A loop keyword is nobody's variable, so
             // it stays an error tree.
-            T::Reserved => {
+            T::Reserved | T::Opaque => {
                 let text = self.cur_text().to_string();
                 let is_loop = matches!(text.as_str(), "while" | "loop" | "do");
                 let diagnostic = self.reserved_diagnostic();
@@ -1237,6 +1257,14 @@ impl<'s> Parser<'s> {
         self.expect(T::RParen);
         self.restore_nl(saved);
         self.close(m, if is_tuple { TupleExpr } else { ParenExpr })
+    }
+
+    fn member_name(&mut self) {
+        if self.at(T::Var) {
+            self.advance();
+        } else {
+            self.expect(T::Ident);
+        }
     }
 
     fn list_or_map(&mut self) -> MarkClosed {
@@ -1298,38 +1326,6 @@ impl<'s> Parser<'s> {
         self.close(m, ListExpr)
     }
 
-    fn empty_collection(&mut self) -> MarkClosed {
-        let m = self.open();
-        let collection = self.cur_text().to_string();
-        self.advance();
-        self.type_arg_list();
-        self.expect(T::LParen);
-        let saved = self.set_nl(false);
-        self.skip_newlines();
-        if !self.at(T::RParen) {
-            self.err_here(
-                "collection-constructor-values",
-                format!(
-                    "`{collection}<...>()` constructs an empty collection — use a literal for values"
-                ),
-            );
-            loop {
-                self.expr(0);
-                self.skip_newlines();
-                if !self.eat(T::Comma) {
-                    break;
-                }
-                self.skip_newlines();
-                if self.at(T::RParen) {
-                    break;
-                }
-            }
-        }
-        self.expect(T::RParen);
-        self.restore_nl(saved);
-        self.close(m, EmptyCollectionExpr)
-    }
-
     fn arg_list(&mut self) {
         let m = self.open();
         self.expect(T::LParen);
@@ -1343,8 +1339,9 @@ impl<'s> Parser<'s> {
             // A label is a name, so a reserved word in that position is the
             // same mistake as one in a field declaration and gets the same
             // answer rather than being parsed as an expression.
-            if matches!(self.nth(0), T::Ident | T::Reserved) && self.nth(1) == T::Colon {
-                if self.at(T::Reserved) {
+            if matches!(self.nth(0), T::Ident | T::Reserved | T::Opaque) && self.nth(1) == T::Colon
+            {
+                if matches!(self.nth(0), T::Reserved | T::Opaque) {
                     let diagnostic = self.reserved_diagnostic();
                     self.diagnostics.push(diagnostic);
                 }
@@ -1556,10 +1553,13 @@ impl<'s> Parser<'s> {
         self.close(m, SpawnExpr)
     }
 
-    /// `scope { .. }` — no task spawned inside outlives the block.
+    /// A structured scope, optionally checked for schedule independence.
     fn scope_expr(&mut self) -> MarkClosed {
         let m = self.open();
         self.expect(T::Scope);
+        if self.at(T::Reserved) && self.cur_text() == "deterministic" {
+            self.advance();
+        }
         self.block();
         self.close(m, ScopeExpr)
     }
@@ -1702,7 +1702,7 @@ impl<'s> Parser<'s> {
             // A reserved word binds, like the name it plainly is. As an
             // error tree it vanished from the pattern instead, so
             // `for (spec, b) in pairs` destructured a one-element tuple.
-            T::Reserved => {
+            T::Reserved | T::Opaque => {
                 let diagnostic = self.reserved_diagnostic();
                 self.diagnostics.push(diagnostic);
                 let m = self.open();
@@ -1728,8 +1728,10 @@ impl<'s> Parser<'s> {
                 self.close(r, RestPat);
             } else {
                 let a = self.open();
-                if matches!(self.nth(0), T::Ident | T::Reserved) && self.nth(1) == T::Colon {
-                    if self.at(T::Reserved) {
+                if matches!(self.nth(0), T::Ident | T::Reserved | T::Opaque)
+                    && self.nth(1) == T::Colon
+                {
+                    if matches!(self.nth(0), T::Reserved | T::Opaque) {
                         let diagnostic = self.reserved_diagnostic();
                         self.diagnostics.push(diagnostic);
                     }
@@ -1818,7 +1820,7 @@ impl<'s> Parser<'s> {
                 }
                 self.close(m, PathType)
             }
-            T::Reserved => self.reserved_error(),
+            T::Reserved | T::Opaque => self.reserved_error(),
             _ => self.advance_with_error("expected-type", "expected a type"),
         };
         while self.eat(T::Question) {
@@ -1833,6 +1835,38 @@ impl<'s> Parser<'s> {
             self.advance();
         }
         ty
+    }
+
+    /// Whether the current `<...>(` is the call suffix rather than comparison.
+    ///
+    /// The speculative read uses the type parser itself, so expression and type
+    /// application cannot grow subtly different grammars. Every parser mutation is
+    /// restored before the real parse.
+    fn type_application_ahead(&mut self) -> bool {
+        if !self.at(T::Lt) {
+            return false;
+        }
+        let pos = self.pos;
+        let events = self.events.len();
+        let diagnostics = self.diagnostics.len();
+        let nl_significant = self.nl_significant;
+        let depth = self.depth;
+        let depth_refusals = self.depth_refusals;
+        let reported_too_deep = self.reported_too_deep;
+
+        self.type_arg_list();
+        let valid = self.diagnostics.len() == diagnostics
+            && self.depth_refusals == depth_refusals
+            && self.at(T::LParen);
+
+        self.pos = pos;
+        self.events.truncate(events);
+        self.diagnostics.truncate(diagnostics);
+        self.nl_significant = nl_significant;
+        self.depth = depth;
+        self.depth_refusals = depth_refusals;
+        self.reported_too_deep = reported_too_deep;
+        valid
     }
 
     fn type_arg_list(&mut self) -> MarkClosed {
@@ -1971,6 +2005,7 @@ fn token_name(kind: TokenKind) -> &'static str {
         T::As => "`as`",
         T::Struct => "`struct`",
         T::Resource => "`resource`",
+        T::Opaque => "`opaque`",
         T::Enum => "`enum`",
         T::Match => "`match`",
         T::Test => "`test`",
@@ -2136,6 +2171,31 @@ mod tests {
     }
 
     #[test]
+    fn the_claimed_opaque_word_names_its_migration() {
+        let source = include_str!(
+            "../../tests/fixtures/embedded/syntax-errors/type-syntax/opaque_keyword_migration-01.wzi"
+        );
+        let lexed = lex(source);
+        let parsed = parse(source, &lexed);
+        assert!(!parsed.diagnostics.is_empty());
+        assert!(
+            parsed
+                .diagnostics
+                .iter()
+                .all(|diagnostic| diagnostic.code == "opaque-keyword"),
+            "{:?}",
+            parsed.diagnostics
+        );
+        assert!(parsed.diagnostics.iter().all(|diagnostic| {
+            diagnostic
+                .message
+                .contains("representation-sealing modifier")
+                && diagnostic.message.contains("rename this identifier")
+        }));
+        assert_eq!(parsed.tree.reconstruct(&lexed, source), source);
+    }
+
+    #[test]
     fn nesting_is_bounded_and_the_file_survives_it() {
         let deep = format!(
             "fn main() {{\n    let xs = {}1{}\n}}\n\nfn later() {{\n}}\n",
@@ -2244,6 +2304,28 @@ mod tests {
     }
 
     #[test]
+    fn type_application_is_a_call_suffix_and_not_a_spacing_rule() {
+        for source in [
+            "fn f() {\n    let _ = identity<Int>(1)\n}\n",
+            "fn f() {\n    let _ = identity < List<Int> > ([])\n}\n",
+            "fn f() {\n    let _ = Choice.Value<Map<String, Int>>(Map<String, Int>())\n}\n",
+            "fn f() {\n    let _ = apply<fn(Int) -> Int>(identity)\n}\n",
+        ] {
+            parse_ok(source);
+        }
+
+        for source in [
+            "fn f() {\n    let _ = left < right\n}\n",
+            "fn f() {\n    let _ = left < right && high > low\n}\n",
+            "fn f() {\n    let _ = (left < right) == (high > low)\n}\n",
+        ] {
+            parse_ok(source);
+        }
+
+        assert!(!parse_codes("fn f() {\n    let _ = identity<Int>\n}\n").is_empty());
+    }
+
+    #[test]
     fn match_forms() {
         parse_ok(
             "fn f(n: Int) -> String {\n    match (n % 3, n % 5) {\n        (0, 0) => \"FizzBuzz\"\n        (0, _) => \"Fizz\"\n        _ => \"{n}\"\n    }\n}\n",
@@ -2291,6 +2373,19 @@ mod tests {
         assert!(
             parse_codes("fn f() {\n    let x = try\n        parse(y)\n}\n")
                 .contains(&"try-newline")
+        );
+    }
+
+    #[test]
+    fn deterministic_is_a_keyword_only_after_scope() {
+        assert!(parse_codes("fn f() {\n    scope deterministic {\n    }\n}\n").is_empty());
+        assert_eq!(
+            parse_codes("fn f() {\n    let deterministic = 1\n}\n"),
+            vec!["reserved-word"]
+        );
+        assert!(
+            parse_codes("fn f() {\n    scope\n    deterministic {\n    }\n}\n")
+                .contains(&"expected")
         );
     }
 

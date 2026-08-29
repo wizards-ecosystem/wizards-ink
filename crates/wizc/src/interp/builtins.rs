@@ -4,8 +4,6 @@
 //! so the tree-walker and the bytecode VM run byte-for-byte the same `print`,
 //! the same `parse_int`, and the same collection operations.
 
-use std::io::Write;
-
 use crate::check::types::ModuleId;
 use crate::check::world::{Builtin, World};
 use crate::interp::Panic;
@@ -18,9 +16,7 @@ use crate::span::Span;
 /// What a builtin needs from whichever machine is running it.
 pub trait Host {
     fn world(&self) -> &World;
-    fn out(&mut self) -> &mut dyn Write;
-    fn cli_args(&self) -> &[String];
-    fn next_random(&mut self) -> u64;
+    fn driver(&mut self) -> &mut dyn crate::runtime::RuntimeDriver;
     fn raise(&self, module: ModuleId, span: Span, message: String) -> Box<Panic>;
 }
 
@@ -44,11 +40,20 @@ impl dyn Host + '_ {
 
         let plain = |value: Value| Ok((value, None));
         match kind {
+            B::ListNew => plain(Value::List(WzList::new(Vec::new()))),
+            B::MapNew => plain(Value::Map(
+                Heap::new(crate::interp::value::WzMap::default()),
+            )),
+            B::SetNew => plain(Value::Set(
+                Heap::new(crate::interp::value::WzSet::default()),
+            )),
+            B::DequeNew => plain(Value::Deque(Heap::new(std::collections::VecDeque::new()))),
             B::Print => {
                 let Value::Str(s) = &args[0] else {
                     unreachable!()
                 };
-                writeln!(self.out(), "{s}")
+                self.driver()
+                    .stdout(&format!("{s}\n"))
                     .map_err(|e| self.panic_at(module, span, format!("stdout failed: {e}")))?;
                 plain(Value::unit())
             }
@@ -101,7 +106,7 @@ impl dyn Host + '_ {
                 let (Value::Float(a), Value::Float(b)) = (&args[0], &args[1]) else {
                     unreachable!()
                 };
-                let v = match (kind, compare_values(&args[0], &args[1])) {
+                let v = match (kind, compare_values(self.world().desc, &args[0], &args[1])) {
                     (B::MinFloat, std::cmp::Ordering::Greater)
                     | (B::MaxFloat, std::cmp::Ordering::Less) => *b,
                     _ => *a,
@@ -210,7 +215,8 @@ impl dyn Host + '_ {
                 let Value::List(mut items) = args.swap_remove(0) else {
                     unreachable!()
                 };
-                items.sort_by(compare_values);
+                let desc = self.world().desc;
+                items.sort_by(|left, right| compare_values(desc, left, right));
                 Ok((Value::unit(), Some(Value::List(items))))
             }
             B::ListSwap => {
@@ -599,7 +605,7 @@ impl dyn Host + '_ {
                 let Value::Str(path) = &args[0] else {
                     unreachable!()
                 };
-                plain(match std::fs::read_to_string(path.as_ref()) {
+                plain(match self.driver().fs_read_text(path.as_ref()) {
                     Ok(text) => self.ok_value(Value::str(text)),
                     Err(e) => self.err_value(self.fs_error(&e, path)),
                 })
@@ -608,36 +614,46 @@ impl dyn Host + '_ {
                 let (Value::Str(path), Value::Str(text)) = (&args[0], &args[1]) else {
                     unreachable!()
                 };
-                plain(match std::fs::write(path.as_ref(), text.as_ref()) {
-                    Ok(()) => self.ok_value(Value::unit()),
-                    Err(e) => self.err_value(self.fs_error(&e, path)),
-                })
+                plain(
+                    match self.driver().fs_write_text(path.as_ref(), text.as_ref()) {
+                        Ok(()) => self.ok_value(Value::unit()),
+                        Err(e) => self.err_value(self.fs_error(&e, path)),
+                    },
+                )
             }
             B::FsExists => {
                 let Value::Str(path) = &args[0] else {
                     unreachable!()
                 };
-                plain(Value::Bool(std::path::Path::new(path.as_ref()).exists()))
+                plain(Value::Bool(self.driver().fs_exists(path.as_ref())))
             }
-            B::EnvArgs => plain(Value::List(WzList::new(
-                self.cli_args().iter().map(Value::str).collect(),
-            ))),
+            B::FsListDir => {
+                let Value::Str(path) = &args[0] else {
+                    unreachable!()
+                };
+                plain(match self.driver().fs_list_dir(path.as_ref()) {
+                    Ok(names) => self.ok_value(Value::List(WzList::new(
+                        names.into_iter().map(Value::str).collect(),
+                    ))),
+                    Err(error) => self.err_value(self.fs_error(&error, path)),
+                })
+            }
+            B::EnvArgs => {
+                let args = self.driver().args().to_vec();
+                plain(Value::List(WzList::new(
+                    args.iter().map(Value::str).collect(),
+                )))
+            }
             B::EnvVar => {
                 let Value::Str(name) = &args[0] else {
                     unreachable!()
                 };
-                match std::env::var(name.as_ref()) {
-                    Ok(value) => plain(self.some_value(Value::str(value))),
-                    Err(_) => plain(self.builtin_none()),
+                match self.driver().env_var(name.as_ref()) {
+                    Some(value) => plain(self.some_value(Value::str(value))),
+                    None => plain(self.builtin_none()),
                 }
             }
-            B::TimeNowMs => {
-                let now = std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map(|d| d.as_millis() as i64)
-                    .unwrap_or(0);
-                plain(Value::Int(now))
-            }
+            B::TimeNowMs => plain(Value::Int(self.driver().now_ms())),
             B::TimeSleepMs => {
                 let Value::Int(ms) = args[0] else {
                     unreachable!()
@@ -645,7 +661,7 @@ impl dyn Host + '_ {
                 if ms < 0 {
                     return Err(self.panic_at(module, span, "sleep_ms needs a duration >= 0"));
                 }
-                std::thread::sleep(std::time::Duration::from_millis(ms as u64));
+                self.driver().sleep_ms(ms as u64);
                 plain(Value::unit())
             }
             B::RandomInt => {
@@ -660,7 +676,7 @@ impl dyn Host + '_ {
                     ));
                 }
                 let span_len = (*high as i128 - *low as i128 + 1) as u128;
-                let draw = (self.next_random() as u128) % span_len;
+                let draw = (self.driver().entropy() as u128) % span_len;
                 plain(Value::Int((*low as i128 + draw as i128) as i64))
             }
             // Scheduling lives in the machine, not in a host call: only the VM
@@ -670,27 +686,37 @@ impl dyn Host + '_ {
             }
             B::RandomFloat => {
                 // 53 bits of mantissa, the widest draw that stays exact in f64.
-                let bits = self.next_random() >> 11;
+                let bits = self.driver().entropy() >> 11;
                 plain(Value::Float(
                     checked_float(bits as f64 / (1u64 << 53) as f64)
                         .expect("random.float constructs a value in [0, 1)"),
                 ))
             }
-            B::IoReadLine => {
-                let mut line = String::new();
-                match std::io::stdin().read_line(&mut line) {
-                    Ok(0) => plain(self.builtin_none()),
-                    Ok(_) => {
-                        if line.ends_with('\n') {
-                            line.pop();
-                            if line.ends_with('\r') {
-                                line.pop();
-                            }
-                        }
-                        plain(self.some_value(Value::str(line)))
-                    }
-                    Err(e) => Err(self.panic_at(module, span, format!("stdin failed: {e}"))),
-                }
+            B::IoReadLine => match self.driver().read_line() {
+                Ok(None) => plain(self.builtin_none()),
+                Ok(Some(line)) => plain(self.some_value(Value::str(line))),
+                Err(e) => Err(self.panic_at(module, span, format!("stdin failed: {e}"))),
+            },
+            B::IoEprint => {
+                let Value::Str(text) = &args[0] else {
+                    unreachable!()
+                };
+                self.driver().stderr(text).map_err(|error| {
+                    self.panic_at(module, span, format!("stderr failed: {error}"))
+                })?;
+                plain(Value::unit())
+            }
+            B::Exit => {
+                let Value::Int(code) = args[0] else {
+                    unreachable!()
+                };
+                let code = u8::try_from(code).map_err(|_| {
+                    self.panic_at(module, span, format!("invalid exit code {code}"))
+                })?;
+                self.driver().request_exit(code);
+                let mut reason = self.panic_at(module, span, format!("exit({code})"));
+                reason.termination = Some(code);
+                Err(reason)
             }
         }
     }

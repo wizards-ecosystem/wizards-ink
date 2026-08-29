@@ -32,6 +32,14 @@ fn canonical_spacing() {
 }
 
 #[test]
+fn deterministic_scope_keeps_its_one_spelling() {
+    assert_eq!(
+        idempotent("fn f(){\nscope   deterministic{\n}\n}\n"),
+        "fn f() {\n    scope deterministic {}\n}\n"
+    );
+}
+
+#[test]
 fn parameter_patterns_round_trip() {
     assert_eq!(
         idempotent("fn f((x,y):(Int,Int),Pair(left:a,right:_):Pair) {\nx\n}\n"),
@@ -160,6 +168,16 @@ fn strings_keep_their_holes_and_escapes() {
 fn empty_collection_constructors_and_contextual_lists() {
     let source = "fn f() {\n    var a = Map<String, Int>()\n    var b: List<Int> = []\n    var c = List<Int>()\n}\n";
     assert_eq!(idempotent(source), source);
+}
+
+#[test]
+fn explicit_type_application_formats_as_one_call_suffix() {
+    assert_eq!(
+        idempotent(
+            "fn f() {\n    let value=choose < List < Int > , Map < String , Int > > ([])\n}\n"
+        ),
+        "fn f() {\n    let value = choose<List<Int>, Map<String, Int>>([])\n}\n"
+    );
 }
 
 #[test]

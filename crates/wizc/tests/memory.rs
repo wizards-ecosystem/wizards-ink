@@ -17,6 +17,83 @@ fn session(source: &str) -> Session {
 
 const PROGRAM: &str = include_str!("fixtures/embedded/programs/memory/session-01.wzi");
 
+fn execute_vm(source: &str) -> (Result<(), String>, wizc::memory::RuntimeCounters) {
+    let session = session(source);
+    let units = session
+        .modules
+        .iter()
+        .map(|module| wizc::interp::ModuleUnit {
+            name: module.name.clone(),
+            path: module.path.clone(),
+            source: &module.source,
+            ast: &module.lowered.module,
+        })
+        .collect::<Vec<_>>();
+    let mut output = Vec::new();
+    wizc::memory::reset_runtime_counters();
+    let result = wizc::vm::run_main(
+        &session.checked,
+        &units,
+        vec!["main.wzi".to_string()],
+        wizc::interp::eval::TEST_SEED,
+        &mut output,
+    );
+    (result, wizc::memory::runtime_counters())
+}
+
+fn run_vm(source: &str) -> wizc::memory::RuntimeCounters {
+    let (result, counters) = execute_vm(source);
+    result.expect("memory probe runs");
+    counters
+}
+
+#[test]
+fn vm_frames_bound_reuse_and_release_every_heap_cell() {
+    let counters = run_vm(include_str!(
+        "fixtures/embedded/programs/memory/vm_frames_bound_reuse_and_release_every_heap_cell-01.wzi"
+    ));
+    assert!(counters.reuses > 0, "{counters:?}");
+    assert!(
+        counters.system_allocations < counters.allocations,
+        "{counters:?}"
+    );
+    assert_eq!(counters.live, 0, "{counters:?}");
+    assert_eq!(counters.pooled, 0, "{counters:?}");
+    assert_eq!(counters.allocations, counters.logical_frees);
+    assert_eq!(counters.system_allocations, counters.system_frees);
+}
+
+#[test]
+fn deep_drops_are_deferred_and_fully_reclaimed() {
+    let counters = run_vm(include_str!(
+        "fixtures/embedded/programs/memory/deep_drops_are_deferred_and_fully_reclaimed-01.wzi"
+    ));
+    assert!(counters.deferred_enqueued > 0, "{counters:?}");
+    assert_eq!(counters.deferred, 0, "{counters:?}");
+    assert!(
+        counters.deferred_drained >= counters.deferred_enqueued,
+        "{counters:?}"
+    );
+    assert!(counters.deferred_turns > 0, "{counters:?}");
+    assert!(counters.max_deferred_batch <= 256, "{counters:?}");
+    assert_eq!(counters.live, 0, "{counters:?}");
+    assert_eq!(counters.allocations, counters.logical_frees);
+    assert_eq!(counters.system_allocations, counters.system_frees);
+}
+
+#[test]
+fn cancelled_tasks_reclaim_deferred_drops() {
+    let (result, counters) = execute_vm(include_str!(
+        "fixtures/embedded/programs/memory/cancelled_tasks_reclaim_deferred_drops-01.wzi"
+    ));
+    assert!(result.is_err(), "the sibling failure must escape");
+    assert!(counters.deferred_enqueued > 0, "{counters:?}");
+    assert_eq!(counters.deferred, 0, "{counters:?}");
+    assert_eq!(counters.live, 0, "{counters:?}");
+    assert_eq!(counters.allocations, counters.logical_frees);
+    assert_eq!(counters.system_allocations, counters.system_frees);
+}
+
 #[test]
 fn every_inout_argument_is_threaded_rather_than_copied() {
     let report = wizc::memory::explain(&session(PROGRAM));
@@ -71,18 +148,18 @@ fn the_prelude_is_not_a_decision_anyone_asked_about() {
 }
 
 #[test]
-fn the_report_says_what_is_not_decided_yet() {
-    // A claim about memory the compiler cannot back is worse than no claim,
-    // so the rendering names what the engine does not do yet.
+fn the_report_names_the_engine_that_backed_its_decisions() {
     let text = wizc::memory::render(&wizc::memory::explain(&session(PROGRAM)));
     assert!(
         text.contains("moved out and put back around `push`"),
         "{text}"
     );
     assert!(
-        text.contains("are the rest of the engine and are not built"),
+        text.contains("releases dead\nregisters on their exact CFG edge"),
         "{text}"
     );
+    assert!(text.contains("same active frame"), "{text}");
+    assert!(text.contains("owning green thread"), "{text}");
 }
 
 #[test]

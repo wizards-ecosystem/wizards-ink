@@ -1,0 +1,347 @@
+//! Compiler-derived inventory of the implicit prelude and standard primitives.
+
+use std::collections::{BTreeSet, HashMap};
+
+use crate::check::traits::Trait;
+use crate::check::types::{BuiltinId, Ty, WithParams, display};
+use crate::check::world::{
+    self, BuiltinBehavior, DeterminismRequirement, ValueDef, builtin_behavior, builtin_determinism,
+    builtin_effects,
+};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InventoryEntry {
+    pub scope: String,
+    pub name: String,
+    pub signature: String,
+    pub implementation: &'static str,
+    pub authority: String,
+    pub behavior: String,
+    pub deterministic_scope: &'static str,
+}
+
+pub fn standard_inventory() -> Vec<InventoryEntry> {
+    let modules = crate::project::with_prelude(vec![crate::project::analyze_source(
+        "inventory",
+        "inventory.wzi",
+        String::new(),
+    )]);
+    let checked = crate::project::check_modules(&modules, 0);
+    let world = &checked.world;
+
+    let mut builtin_scopes = HashMap::new();
+    for module in 1..world::STD_MODULES {
+        for definition in world
+            .module(crate::check::types::ModuleId(module as u32))
+            .values
+            .values()
+        {
+            if let ValueDef::Builtins(ids) = definition {
+                for id in ids {
+                    builtin_scopes.insert(*id, format!("std.{}", world.modules[module].name));
+                }
+            }
+        }
+    }
+
+    let mut entries = Vec::new();
+    for name in world::PRELUDE_TYPE_NAMES {
+        entries.push(InventoryEntry {
+            scope: "prelude".to_string(),
+            name: (*name).to_string(),
+            signature: type_signature(name).to_string(),
+            implementation: "type",
+            authority: "—".to_string(),
+            behavior: "—".to_string(),
+            deterministic_scope: "allowed",
+        });
+    }
+    entries.push(InventoryEntry {
+        scope: "std.fs".to_string(),
+        name: "Error".to_string(),
+        signature: "type Error".to_string(),
+        implementation: "type",
+        authority: "—".to_string(),
+        behavior: "—".to_string(),
+        deterministic_scope: "allowed",
+    });
+
+    for (index, builtin) in world.builtins.iter().enumerate() {
+        let id = BuiltinId(index as u32);
+        let scope = builtin_scopes
+            .get(&id)
+            .cloned()
+            .unwrap_or_else(|| "prelude".to_string());
+        entries.push(InventoryEntry {
+            scope,
+            name: builtin.name.to_string(),
+            signature: builtin_signature(world, builtin),
+            implementation: "primitive",
+            authority: list(builtin_effects(builtin.kind).iter().copied()),
+            behavior: behavior(builtin_behavior(builtin.kind)),
+            deterministic_scope: determinism(builtin_determinism(builtin.kind)),
+        });
+    }
+
+    for (name, definition) in &world.prelude_values {
+        let ValueDef::Variant(id, variant) = definition else {
+            continue;
+        };
+        let info = world.enum_info(*id);
+        let generic_names = (0..info.generics).map(type_parameter).collect::<Vec<_>>();
+        let names = WithParams {
+            names: world,
+            params: &generic_names,
+        };
+        let result = Ty::Enum(*id, (0..info.generics).map(Ty::Param).collect::<Vec<_>>());
+        let payload = &info.variants[*variant as usize].1;
+        let prefix = if generic_names.is_empty() {
+            String::new()
+        } else {
+            format!("<{}>", generic_names.join(", "))
+        };
+        let signature = if payload.is_empty() {
+            format!("{name}{prefix}: {}", display(&result, &names))
+        } else {
+            format!(
+                "fn {name}{prefix}({}) -> {}",
+                payload
+                    .iter()
+                    .map(|ty| display(ty, &names))
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                display(&result, &names)
+            )
+        };
+        entries.push(InventoryEntry {
+            scope: "prelude".to_string(),
+            name: name.clone(),
+            signature,
+            implementation: "variant",
+            authority: "—".to_string(),
+            behavior: "—".to_string(),
+            deterministic_scope: "allowed",
+        });
+    }
+
+    for ids in world.prelude_fns.values() {
+        for id in ids {
+            let info = world.fn_info(*id);
+            let found = &checked.effects.fns[id.0 as usize];
+            let names = WithParams {
+                names: world,
+                params: &info.generic_names,
+            };
+            let params = info
+                .params
+                .iter()
+                .map(|param| {
+                    let prefix = if param.inout { "inout " } else { "" };
+                    format!("{prefix}{}", display(&param.ty, &names))
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            let signature = format!(
+                "fn {}{}({params}) -> {}",
+                info.name,
+                generics(&info.generic_names, &info.bounds),
+                display(&info.ret, &names)
+            );
+            let authority = world.effects.render(&found.ground);
+            let mut facts: Vec<&str> = found.facets.iter().map(|facet| facet.name()).collect();
+            if !found.params.is_empty() {
+                facts.push("forwards callback");
+            }
+            if found.unknown {
+                facts.push("unknown");
+            }
+            facts.sort_unstable();
+            entries.push(InventoryEntry {
+                scope: "prelude".to_string(),
+                name: info.name.clone(),
+                signature,
+                implementation: "Wizzy",
+                authority: shown(authority),
+                behavior: shown(facts.join(", ")),
+                deterministic_scope: if found.unknown {
+                    "rejected while unknown"
+                } else if !found.params.is_empty() {
+                    "checked with the concrete callback"
+                } else {
+                    "allowed"
+                },
+            });
+        }
+    }
+
+    entries.sort_by(|left, right| {
+        (&left.scope, &left.name, &left.signature).cmp(&(
+            &right.scope,
+            &right.name,
+            &right.signature,
+        ))
+    });
+    entries
+}
+
+pub fn standard_inventory_markdown() -> String {
+    let mut out = String::from(
+        "<!-- Generated by wizc::inventory::standard_inventory_markdown. -->\n\
+         # Prelude and primitive inventory\n\n\
+         This snapshot is derived from the compiler tables and checked-in prelude. The test\n\
+         suite rejects any surface, signature, authority, behavior, or deterministic-scope\n\
+         change until this file is regenerated and reviewed.\n\n\
+         | Scope | Name | Signature | Implementation | Authority | Behavior | `scope deterministic` |\n\
+         | --- | --- | --- | --- | --- | --- | --- |\n",
+    );
+    for entry in standard_inventory() {
+        out.push_str(&format!(
+            "| `{}` | `{}` | `{}` | {} | {} | {} | {} |\n",
+            entry.scope,
+            entry.name,
+            entry.signature,
+            entry.implementation,
+            entry.authority,
+            entry.behavior,
+            entry.deterministic_scope,
+        ));
+    }
+    out
+}
+
+fn builtin_signature(world: &world::World, builtin: &world::BuiltinSig) -> String {
+    let names = (0..builtin.generics)
+        .map(type_parameter)
+        .collect::<Vec<_>>();
+    let mut bounds = vec![BTreeSet::new(); builtin.generics as usize];
+    for (parameter, bound) in world::builtin_bounds(builtin.kind) {
+        bounds[*parameter as usize].insert(*bound);
+    }
+    let names_with_types = WithParams {
+        names: world,
+        params: &names,
+    };
+    let params = builtin
+        .params
+        .iter()
+        .enumerate()
+        .map(|(index, ty)| {
+            let prefix = if index == 0 && builtin.first_inout {
+                "inout "
+            } else {
+                ""
+            };
+            format!("{prefix}{}", display(ty, &names_with_types))
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!(
+        "fn {}{}({params}) -> {}",
+        builtin.name,
+        generics(&names, &bounds),
+        display(&builtin.ret, &names_with_types)
+    )
+}
+
+fn type_signature(name: &str) -> &'static str {
+    match name {
+        "Int" => "type Int",
+        "Float" => "type Float",
+        "Bool" => "type Bool",
+        "String" => "type String",
+        "Range" => "type Range",
+        "List" => "type List<T>",
+        "Map" => "type Map<K: Hash + Copy, V>",
+        "Set" => "type Set<T: Hash + Copy>",
+        "Deque" => "type Deque<T>",
+        "Option" => "type Option<T>",
+        "Result" => "type Result<T, E>",
+        "ParseError" => "type ParseError",
+        "Desc" => "type Desc<T>",
+        "Task" => "type Task<T: Data>",
+        "Channel" => "type Channel<T: Data>",
+        _ => unreachable!("the prelude type inventory is closed"),
+    }
+}
+
+fn generics(names: &[String], bounds: &[BTreeSet<Trait>]) -> String {
+    if names.is_empty() {
+        return String::new();
+    }
+    let rendered = names
+        .iter()
+        .enumerate()
+        .map(|(index, name)| {
+            let mut written = bounds.get(index).cloned().unwrap_or_default();
+            let implied: BTreeSet<Trait> = written
+                .iter()
+                .flat_map(|bound| bound.implied().iter().copied())
+                .collect();
+            written.retain(|bound| !implied.contains(bound));
+            if written.is_empty() {
+                name.clone()
+            } else {
+                format!(
+                    "{name}: {}",
+                    written
+                        .iter()
+                        .map(|bound| bound.name())
+                        .collect::<Vec<_>>()
+                        .join(" + ")
+                )
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!("<{rendered}>")
+}
+
+fn type_parameter(index: u32) -> String {
+    const NAMES: [&str; 7] = ["T", "U", "V", "W", "X", "Y", "Z"];
+    NAMES
+        .get(index as usize)
+        .map_or_else(|| format!("T{index}"), |name| (*name).to_string())
+}
+
+fn behavior(facts: BuiltinBehavior) -> String {
+    let mut names = Vec::new();
+    if facts.state {
+        names.push("state");
+    }
+    if facts.suspend {
+        names.push("suspend");
+    }
+    if facts.nondeterministic {
+        names.push("nondeterministic");
+    }
+    if facts.terminate {
+        names.push("terminate");
+    }
+    if facts.nonportable {
+        names.push("nonportable");
+    }
+    shown(names.join(", "))
+}
+
+fn determinism(requirement: DeterminismRequirement) -> &'static str {
+    match requirement {
+        DeterminismRequirement::Allowed => "allowed",
+        DeterminismRequirement::OneDriverOwner => "one runtime-driver owner",
+        DeterminismRequirement::OneChannelSender => "one sender/close owner per channel",
+        DeterminismRequirement::OneChannelReceiver => "one receiver owner per channel",
+        DeterminismRequirement::Forbidden => "forbidden",
+    }
+}
+
+fn list<'a>(values: impl IntoIterator<Item = &'a str>) -> String {
+    shown(values.into_iter().collect::<Vec<_>>().join(", "))
+}
+
+fn shown(value: impl Into<String>) -> String {
+    let value = value.into();
+    if value.is_empty() {
+        "—".to_string()
+    } else {
+        value
+    }
+}

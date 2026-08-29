@@ -1,0 +1,15 @@
+resource Token {
+    value: Int
+}
+
+fn close(token: Token) {
+    match token {
+        Token(value: _) => {}
+    }
+}
+
+fn illegal(value: Desc<Token>) {
+    match value {
+        Desc(token) => close(token)
+    }
+}

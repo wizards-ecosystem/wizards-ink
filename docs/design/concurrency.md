@@ -3,19 +3,21 @@
 Decision: [ADR-0005](../decisions/0005-colorless-concurrency.md), amended by
 [ADR-0018](../decisions/0018-research-pass-refinements.md) after the research pass
 ([research/runtime.md](../research/runtime.md)) and by
-[ADR-0071](../decisions/0071-identity-payloads-require-data.md). Tasks **shipped in
-v0.2** — the normative surface is [spec/11](../spec/11-concurrency.md); actors and
-`Shared<T>` are v0.3.
+[ADR-0071](../decisions/0071-identity-payloads-require-data.md). Suspension, cleanup,
+capture facts, deterministic scopes, and the runtime boundary are completed by
+[ADRs 0078, 0080, 0082, and 0083](../decisions/README.md). Basic tasks shipped in v0.2;
+the unified unwind/driver and deterministic-scope discipline are now held. The normative
+surface is [spec/11](../spec/11-concurrency.md); actors and `Shared<T>` are later work.
 
 ## No function coloring
 
 There is no `async` keyword, no `await`, and no async function type. **Any function may
 suspend** (network, disk, sleep, channel receive); the runtime schedules green threads
-Go/BEAM-style — hundreds of thousands of them are cheap. The accepted design gives the
-compiler an inferred internal `suspend` fact ([effects.md](effects.md)) that never appears
-in `uses` clauses. The current compiler does not yet track it, and the proposed
-`@nosuspend` consumer conflicts with the later permanent closure of `@`; the syntax-lock
-handoff requires explicit supersession before either surface or tracking lands.
+Go/BEAM-style. The compiler infers an internal `suspend` fact ([effects.md](effects.md))
+that never appears in `uses` clauses and retains it in the full capture summary.
+ADR-0078 supersedes the
+historical `@nosuspend` proposal: non-suspension is inferred and checked only where a
+consumer requires it, with no assertion syntax.
 
 ## Preemption: fuel, not signals
 
@@ -25,8 +27,8 @@ exhaustion yields to the scheduler. Straight-line code between back-edges is fin
 latency is bounded without per-instruction cost — and *every* Wizzy loop is preemptible,
 with no Go-style async-signal machinery. Builtins declare a cost; FFI calls run "dirty"
 on native stacks (unpreemptible, counted against a dirty budget, BEAM's answer). The
-v0.1 tree-walker implements the same counter at the same points so scheduling-visible
-behavior never changes between backends.
+VM implements those checkpoints. The tree-walker is a sequential reference backend and
+does not expose the concurrency surface.
 
 ## Structured tasks: `spawn` + `scope`
 
@@ -53,57 +55,63 @@ fn dashboard(id: Int) -> Page uses net {
 ### Failure and cancellation semantics (Trio's, made exact)
 
 - **First unhandled child failure** cancels all siblings, the scope waits for *every*
-  child to finish, then: one non-cancelled error re-raises; several aggregate into an
-  `ErrorGroup` ordered by **spawn order** (deterministic — completion order is racy).
-  `Cancelled` results of siblings are swallowed by the scope that cancelled them.
+  child to finish, then re-raises that first failure. Later failures can arise only from
+  shielded cleanup and are attached as suppressed reasons in cleanup order. `Cancelled`
+  results of siblings are swallowed by the scope that cancelled them.
 - **Cancellation is level-triggered**, delivered at every suspension point *and* every
-  fuel check — so even a pure spinning loop is cancellable (the trap Swift and Kotlin
+  fuel check — so even an authority-free spinning loop is cancellable (the trap Swift and Kotlin
   cannot escape). Once a scope is cancelled, every subsequent checkpoint re-delivers
   until it exits. User code may observe cancellation (for cleanup) but cannot discard
   it: it propagates on scope exit unless the cancelling scope is the one exiting.
-- **Cleanup is shielded**: on cancellation, a task's cleanup (resource close,
-  `defer`-style teardown) runs in deterministic reverse-declaration order inside a
-  cancellation-shielded region with its own fuel — a cancelled task can still flush and
-  close; a nested timeout may bound it.
+- **Cleanup is shielded**: on cancellation, structural resource cleanup runs in
+  deterministic reverse order inside a cancellation-shielded region with ordinary fuel.
+  A cancelled task can still flush and close; an all-blocked cleanup remains an
+  all-blocked runtime error rather than acquiring a hidden timeout.
 - **Channel handoff is atomic**: a send/receive interrupted by cancellation either fully
   transfers the message or leaves it with the sender — cancellation can never corrupt a
   channel.
 - FFI calls are not cancellation points; a task blocked in FFI sees cancellation on
   return.
 
-### What v0.2 actually implements, and what it does not
+### Implemented runtime
 
-The scheduler is **single-threaded with a FIFO ready queue**, which makes every
-interleaving deterministic — concurrent programs have golden output, and the differential
-gate can hold the VM to it. Three consequences follow, and they are consequences rather
-than compromises:
+The production scheduler is **single-threaded with a FIFO ready queue**, so concurrent
+programs have reproducible output. Simulation and replay replace only driver choices;
+they use the same VM transitions, fuel checkpoints, host-result mapping, and unwind
+machine.
 
-- **`ErrorGroup` is unreachable, so it does not exist yet.** Cancellation of siblings is
-  instantaneous (nothing else is running to fail in the meantime), so a scope can only
-  ever hold one failure. The aggregation rule stays written down here for the day a
-  multi-threaded scheduler makes two simultaneous failures possible.
-- **Cancellation is not observable and cleanup is not shielded.** A cancelled task is
-  dropped where it stands. Resource types now exist, but shielded cleanup still needs the
-  deferred re-entrant unwind/cleanup machinery shared with panic and process exit.
-- **The VM host-stack edge is closed.** `xs.map(f)` used to run `f` on Rust's stack, so an
-  `f` that blocked could not be parked. `map` and `filter` are Wizzy source in the
-  prelude now — on `List` and on `Option`, one name resolved on its first parameter
-  ([ADR-0037](../decisions/0037-surface-forks.md) §2) — so their callbacks run on the
-  Wizzy stack, park like anything else, and their effect rows fall out of ordinary
-  inference with nothing written. **No builtin calls back into Wizzy.** Constant
-  initializers also use ordinary VM data frames; they remain scheduler-atomic without a
-  nested host run. The tree-walker evaluates their checked dependency plan iteratively.
+- First child failure is primary. Sibling cancellation is level-triggered, and cleanup
+  runs under a shield until all structural plans retire.
+- The VM host-stack edge is closed. `map`, `filter`, and `sort_by_key` are Wizzy prelude
+  functions, so callbacks run on the guest stack and may suspend. No builtin calls back
+  into Wizzy.
+- Constant initializers use VM data frames and remain scheduler-atomic. The tree-walker
+  evaluates their checked dependency plan iteratively.
+- Driver effects, scheduler choices, and host faults share indexed traces. Simulation is
+  seeded, PCT scheduling is available for exploration, and replay rejects the first
+  byte-visible divergence.
 
-The internally tracked `suspend` effect is likewise not built: nothing consumes it yet.
-ADR-0018's proposed `@nosuspend` conflicts with ADR-0056's permanent closure of `@`; the
-syntax-lock handoff requires an explicit supersession before any suspension contract or
-surface lands.
+## Schedule-independent scopes
+
+`scope deterministic { ... }` is the one schedule-independence surface. Its full capture
+summary rejects time, randomness, termination, nondeterminism, and unknown facts. Each
+reachable channel has one lexical sending owner and one lexical receiving owner across
+the scope task and its spawned task bodies; role facts forward through helper parameters.
+All runtime-driver operations likewise have one lexical task owner for the entire scope,
+so independently lawful channel processes cannot reorder host-observable operations. The
+discipline excludes future `Shared`, actors, and `select` inside the scope.
+
+This is stronger than the FIFO scheduler's reproducible schedule: in non-panicking
+executions, a checked result and observable effect sequence must be independent of the
+driver strategy. Ordinary panics are bugs outside that determinism contract. The property
+is `specified` by the closed Core relation, not `argued` or `mechanized`. Syntax, checking,
+production, seeded/PCT simulation, replay, and differential observations are implemented
+through ADR-0083's runtime-driver boundary. Future DPOR is another driver strategy.
 
 ## What keeps tasks from racing
 
-The design intends data-race freedom to be structural, and that is **not yet
-`specified`**: the calculus such a theorem would be stated in is not written, so nothing
-below has been proven and no document may say otherwise
+Data-race freedom for the shipped Core without `Shared` is `specified` as T5. It is not
+`argued` or `mechanized`; conformance tests are not a proof
 ([ADR-0042](../decisions/0042-theory-sequencing.md)).
 
 Value semantics does the heavy lifting: values crossing task boundaries are semantically

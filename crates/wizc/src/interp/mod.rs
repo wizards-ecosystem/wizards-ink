@@ -2,6 +2,7 @@ pub mod builtins;
 pub mod eval;
 pub mod value;
 
+pub(crate) mod heap;
 mod key;
 
 use std::io::Write;
@@ -30,6 +31,11 @@ pub struct Panic {
     pub module: ModuleId,
     pub span: Span,
     pub stack: Vec<StackEntry>,
+    pub suppressed: Vec<Panic>,
+    pub(crate) unwind_module: ModuleId,
+    pub(crate) unwind_span: Span,
+    pub(crate) cancellation: bool,
+    pub(crate) termination: Option<u8>,
 }
 
 #[derive(Clone)]
@@ -42,6 +48,12 @@ pub struct StackEntry {
 pub struct TestOutcome {
     /// Every test, in the order they were written.
     pub tests: Vec<TestRun>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RunOutcome {
+    pub code: u8,
+    pub failure: Option<String>,
 }
 
 impl TestOutcome {
@@ -81,21 +93,90 @@ pub fn run_main(
     seed: u64,
     out: &mut dyn Write,
 ) -> Result<(), String> {
+    let mut stderr = Vec::new();
+    let mut driver = crate::runtime::ProductionDriver::new(args, seed, out, &mut stderr);
+    let outcome = run_main_with_driver(checked, units, &mut driver);
+    match (outcome.code, outcome.failure) {
+        (0, None) => Ok(()),
+        (_, Some(failure)) => Err(failure),
+        (code, None) => Err(format!("process exited with code {code}")),
+    }
+}
+
+pub fn run_main_with_driver(
+    checked: &Checked,
+    units: &[ModuleUnit],
+    driver: &mut dyn crate::runtime::RuntimeDriver,
+) -> RunOutcome {
     let entry = checked.entry;
     let Some(main) = checked.main_fn() else {
-        return Err(format!(
-            "error: `{}` has no `fn main()`",
-            unit_of(units, entry).path
-        ));
+        driver.finish();
+        return RunOutcome {
+            code: 1,
+            failure: Some(format!(
+                "error: `{}` has no `fn main()`",
+                unit_of(units, entry).path
+            )),
+        };
     };
-    let mut interp = Interp::new(checked, units, args, seed, out);
-    match interp.call_named_fn(main) {
-        Ok(_) => Ok(()),
-        Err(signal) => match *signal {
-            Signal::Panic(panic) => Err(render_panic(&panic, units)),
-            _ => unreachable!("only panics escape a top-level call"),
-        },
+    let result = {
+        let mut interp = Interp::new(checked, units, driver);
+        interp.call_named_fn(main)
     }
+    .map_err(|signal| match *signal {
+        Signal::Panic(panic) => Box::new(panic),
+        _ => unreachable!("only panics escape a top-level call"),
+    });
+    main_outcome(result, checked, units, driver)
+}
+
+pub(crate) fn main_outcome(
+    result: Result<value::Value, Box<Panic>>,
+    checked: &Checked,
+    units: &[ModuleUnit],
+    driver: &mut dyn crate::runtime::RuntimeDriver,
+) -> RunOutcome {
+    let outcome = match result {
+        Ok(value::Value::Enum {
+            id,
+            variant: 1,
+            payload,
+        }) if id == checked.world.result => {
+            let text = value::render_display(&payload[0], &checked.world);
+            let failure = driver
+                .stderr(&text)
+                .err()
+                .map(|error| format!("stderr failed: {error}"));
+            driver.request_exit(1);
+            RunOutcome { code: 1, failure }
+        }
+        Ok(_) => RunOutcome {
+            code: 0,
+            failure: None,
+        },
+        Err(panic) => match panic.termination {
+            Some(requested) => {
+                let cleanup_failed = panic
+                    .suppressed
+                    .iter()
+                    .any(|failure| failure.termination.is_none() && !failure.cancellation);
+                let has_suppressed = panic.suppressed.iter().any(|failure| !failure.cancellation);
+                let code = if requested == 0 && cleanup_failed {
+                    1
+                } else {
+                    requested
+                };
+                let failure = has_suppressed.then(|| render_suppressed(&panic, units));
+                RunOutcome { code, failure }
+            }
+            None => RunOutcome {
+                code: 1,
+                failure: Some(render_panic(&panic, units)),
+            },
+        },
+    };
+    driver.finish();
+    outcome
 }
 
 /// The test blocks a filter selects, in the order they were written. `None`
@@ -123,7 +204,10 @@ pub fn run_tests(
     for index in selected(checked, filter) {
         let name = checked.world.tests[index].name.clone();
         let mut captured = Vec::new();
-        let mut interp = Interp::new(checked, units, Vec::new(), seed, &mut captured);
+        let mut stderr = Vec::new();
+        let mut driver =
+            crate::runtime::ProductionDriver::new(Vec::new(), seed, &mut captured, &mut stderr);
+        let mut interp = Interp::new(checked, units, &mut driver);
         let failure = match interp.call_test(index) {
             Ok(()) => None,
             Err(signal) => match *signal {
@@ -180,6 +264,32 @@ pub fn render_panic(panic: &Panic, units: &[ModuleUnit]) -> String {
         ));
         for entry in &frames[frames.len() - TRACE_ENDS..] {
             frame(entry, &mut out);
+        }
+    }
+    for suppressed in &panic.suppressed {
+        out.push_str(&format!(
+            "suppressed panic: {}\n  --> {}\n",
+            suppressed.message,
+            locate(units, suppressed.module, suppressed.span)
+        ));
+    }
+    out
+}
+
+fn render_suppressed(panic: &Panic, units: &[ModuleUnit]) -> String {
+    let mut out = String::new();
+    for suppressed in &panic.suppressed {
+        if let Some(code) = suppressed.termination {
+            out.push_str(&format!(
+                "suppressed exit({code})\n  --> {}\n",
+                locate(units, suppressed.module, suppressed.span)
+            ));
+        } else if !suppressed.cancellation {
+            out.push_str(&format!(
+                "suppressed panic: {}\n  --> {}\n",
+                suppressed.message,
+                locate(units, suppressed.module, suppressed.span)
+            ));
         }
     }
     out

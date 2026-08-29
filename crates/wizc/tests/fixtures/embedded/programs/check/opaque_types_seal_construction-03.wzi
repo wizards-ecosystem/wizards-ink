@@ -1,0 +1,10 @@
+import vault as vault
+
+fn main() {
+    let token = vault.token(1)
+    let _ = token.secret
+    let _ = vault.Token(secret: ???)
+    let _ = token == token
+    let _ = "{token}"
+    let _ = Map<vault.Token, Int>()
+}

@@ -55,6 +55,15 @@ impl From<project::LoadError> for Failure {
     }
 }
 
+impl From<wizc::api::RenameFailure> for Failure {
+    fn from(error: wizc::api::RenameFailure) -> Failure {
+        Failure {
+            code: error.code,
+            message: error.message,
+        }
+    }
+}
+
 fn unreadable(path: &Path, error: &std::io::Error) -> Failure {
     Failure {
         code: "cannot-read",
@@ -553,17 +562,6 @@ fn explain(code: Option<&str>, list: bool, json: bool) -> ExitCode {
     }
 }
 
-/// Loads either one entry file and its imports, or the whole project.
-/// An entry file, a project directory, or the project in the working
-/// directory when there is neither.
-fn load(file: Option<&Path>) -> Result<(Vec<ModuleData>, usize), project::LoadError> {
-    match file {
-        Some(path) if path.is_dir() => project::load_project(path),
-        Some(path) => project::load_program(path).map(|modules| (modules, 0)),
-        None => project::load_project(Path::new(".")),
-    }
-}
-
 struct Analyzed {
     modules: Vec<ModuleData>,
     checked: Checked,
@@ -852,23 +850,25 @@ fn run(
     let mut program_args = vec![what];
     program_args.extend(args);
     let units = units(&analyzed.modules);
-    let mut stdout = std::io::stdout();
-    let result = if tree_walk {
-        interp::run_main(&analyzed.checked, &units, program_args, seed, &mut stdout)
-    } else {
-        wizc::vm::run_main(&analyzed.checked, &units, program_args, seed, &mut stdout)
+    let outcome = {
+        let mut stdout = std::io::stdout();
+        let mut stderr = std::io::stderr();
+        let mut driver =
+            wizc::runtime::ProductionDriver::new(program_args, seed, &mut stdout, &mut stderr);
+        if tree_walk {
+            interp::run_main_with_driver(&analyzed.checked, &units, &mut driver)
+        } else {
+            wizc::vm::run_main_with_driver(&analyzed.checked, &units, &mut driver)
+        }
     };
-    match result {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(panic) => {
-            eprint!("{panic}");
-            // A failure you cannot reproduce is a failure you cannot fix.
-            if uses_random(&analyzed) {
-                eprintln!("  reproduce with --seed {seed}");
-            }
-            ExitCode::from(101)
+    if let Some(failure) = outcome.failure {
+        eprint!("{failure}");
+        // A failure you cannot reproduce is a failure you cannot fix.
+        if uses_random(&analyzed) {
+            eprintln!("  reproduce with --seed {seed}");
         }
     }
+    ExitCode::from(outcome.code)
 }
 
 /// Whether anything this program can reach draws from `std.random`.
@@ -1027,34 +1027,47 @@ fn test(
     }
 }
 
-/// How many times `wzi fix` will go round before deciding it is not
-/// converging. Fixing one file uncovers diagnostics another fix was masking, so
-/// a few rounds are ordinary; not settling at all means two fixes are undoing
-/// each other, which is a bug worth hearing about.
+/// How many in-memory rounds `wzi fix` allows before deciding it is not
+/// converging.
 const FIX_ROUNDS: usize = 8;
 
 /// Applies every `MachineApplicable` fix-it, then re-formats what changed.
 /// Anything less certain is left for a human — that is what applicability is for.
 fn fix(file: Option<&Path>, check_only: bool, json: bool) -> ExitCode {
-    let mut changed: Vec<String> = Vec::new();
-    // Fixing one file can uncover a diagnostic another fix was masking, so this
-    // runs to a fixpoint rather than once. The bound is a backstop against a
-    // pair of fixes that undo each other; reaching it means the fixpoint was
-    // not reached, and that is worth saying rather than stopping quietly.
+    let format = Format::of(json);
+    let complete_project = file.is_none_or(Path::is_dir);
+    let session = match open_session(file, format) {
+        Ok(session) => session,
+        Err(code) => return code,
+    };
+    let canonical = if complete_project {
+        match session.canonical_name_change() {
+            Ok(change) => Some(change),
+            Err(error) => return fail(format, error),
+        }
+    } else {
+        None
+    };
+    let entry = session.entry;
+    let mut modules = session.modules;
+    let originals: Vec<Option<(String, String)>> = modules
+        .iter()
+        .map(|module| (!module.is_prelude()).then(|| (module.path.clone(), module.source.clone())))
+        .collect();
+    if let Some(change) = canonical
+        && let Err(error) = apply_workspace_change(&mut modules, &change)
+    {
+        return fail(format, error);
+    }
+
     let mut settled = false;
     for _ in 0..FIX_ROUNDS {
-        let (modules, entry) = match load(file) {
-            Ok(loaded) => loaded,
-            Err(error) => return fail(Format::of(json), error),
-        };
         let checked = project::check_modules(&modules, entry);
         let mut edited = false;
-        for (index, module) in modules.iter().enumerate() {
-            // A file that does not parse is fixed one layer at a time: its
-            // syntax edits first, and the semantic ones on the next pass, once
-            // they come from a tree that says what the file says. `while` is
-            // the case that matters — a wrong word, a right loop, and a fix
-            // that used to be printed and never applied.
+        for (index, module) in modules.iter_mut().enumerate() {
+            if module.is_prelude() {
+                continue;
+            }
             let syntax = module.syntax_diagnostics();
             let reported = if syntax.is_empty() {
                 checked.module_tables[index].diagnostics.clone()
@@ -1072,7 +1085,7 @@ fn fix(file: Option<&Path>, check_only: bool, json: bool) -> ExitCode {
             }
             let Some(patched) = wizc::diagnostics::apply(&module.source, &edits) else {
                 return fail(
-                    Format::of(json),
+                    format,
                     Failure {
                         code: "overlapping-fixes",
                         message: format!("overlapping fixes in {}", module.path),
@@ -1093,7 +1106,7 @@ fn fix(file: Option<&Path>, check_only: bool, json: bool) -> ExitCode {
                 Ok(formatted) => formatted,
                 Err(_) if wizc::fmt::format(&module.source).is_ok() => {
                     return fail(
-                        Format::of(json),
+                        format,
                         Failure {
                             code: "fix-broke-the-file",
                             message: format!(
@@ -1110,29 +1123,85 @@ fn fix(file: Option<&Path>, check_only: bool, json: bool) -> ExitCode {
                 continue;
             }
             edited = true;
-            if !changed.contains(&module.path) {
-                changed.push(module.path.clone());
-            }
-            if !check_only && let Err(err) = std::fs::write(&module.path, &patched) {
-                return fail(Format::of(json), unwritable(Path::new(&module.path), &err));
-            }
+            *module = project::analyze_source(&module.name, &module.path, patched);
         }
-        if !edited || check_only {
+        if !edited {
             settled = true;
             break;
         }
     }
     if !settled {
         return fail(
-            Format::of(json),
+            format,
             Failure {
                 code: "fixes-do-not-settle",
                 message: format!(
                     "still finding fixes after {FIX_ROUNDS} rounds — two of them may be \
-                     undoing each other. The files written so far are on disk."
+                     undoing each other. Nothing was written."
                 ),
             },
         );
+    }
+
+    for (index, module) in modules.iter_mut().enumerate() {
+        let Some((old_path, old_source)) = &originals[index] else {
+            continue;
+        };
+        if (module.path != *old_path || module.source != *old_source)
+            && let Ok(formatted) = wizc::fmt::format(&module.source)
+            && formatted != module.source
+        {
+            *module = project::analyze_source(&module.name, &module.path, formatted);
+        }
+    }
+
+    let rechecked = project::check_modules(&modules, entry);
+    let formatting_reintroduced_a_fix = modules.iter().enumerate().any(|(index, module)| {
+        if module.is_prelude() {
+            return false;
+        }
+        let syntax = module.syntax_diagnostics();
+        let diagnostics = if syntax.is_empty() {
+            &rechecked.module_tables[index].diagnostics
+        } else {
+            &syntax
+        };
+        diagnostics
+            .iter()
+            .flat_map(|diagnostic| &diagnostic.fixits)
+            .any(|fix| fix.applicability == wizc::diagnostics::Applicability::MachineApplicable)
+    });
+    if formatting_reintroduced_a_fix {
+        return fail(
+            format,
+            Failure {
+                code: "fixes-do-not-settle",
+                message: "formatting reintroduced a machine-applicable fix; nothing was written"
+                    .to_string(),
+            },
+        );
+    }
+
+    let changes: Vec<CommitChange> = modules
+        .iter()
+        .enumerate()
+        .filter_map(|(index, module)| {
+            let (old_path, old_source) = originals[index].as_ref()?;
+            (module.path != *old_path || module.source != *old_source).then(|| CommitChange {
+                old_path: PathBuf::from(old_path),
+                new_path: PathBuf::from(&module.path),
+                original: old_source.clone(),
+                source: module.source.clone(),
+            })
+        })
+        .collect();
+    let changed: Vec<String> = changes
+        .iter()
+        .map(|change| change.new_path.display().to_string())
+        .collect();
+
+    if !check_only && let Err(error) = commit_fix(&changes) {
+        return fail(format, error);
     }
 
     if json {
@@ -1169,6 +1238,241 @@ fn fix(file: Option<&Path>, check_only: bool, json: bool) -> ExitCode {
         );
     }
     ExitCode::SUCCESS
+}
+
+fn apply_workspace_change(
+    modules: &mut [ModuleData],
+    change: &wizc::api::WorkspaceChange,
+) -> Result<(), Failure> {
+    for file_edits in &change.edits {
+        let Some(index) = modules.iter().position(|module| {
+            !module.is_prelude() && same_path(Path::new(&module.path), Path::new(&file_edits.file))
+        }) else {
+            return Err(Failure {
+                code: "unknown-file",
+                message: format!("rename produced edits for unknown file {}", file_edits.file),
+            });
+        };
+        let module = &modules[index];
+        let Some(source) = wizc::diagnostics::apply(&module.source, &file_edits.edits) else {
+            return Err(Failure {
+                code: "overlapping-renames",
+                message: format!("rename produced overlapping edits in {}", module.path),
+            });
+        };
+        modules[index] = project::analyze_source(&module.name, &module.path, source);
+    }
+    for rename in &change.renames {
+        let Some(index) = modules.iter().position(|module| {
+            !module.is_prelude() && same_path(Path::new(&module.path), Path::new(&rename.old_file))
+        }) else {
+            return Err(Failure {
+                code: "unknown-file",
+                message: format!("rename refers to unknown file {}", rename.old_file),
+            });
+        };
+        let module = &modules[index];
+        let name = Path::new(&rename.new_file)
+            .file_stem()
+            .map(|stem| stem.to_string_lossy().to_string())
+            .unwrap_or_else(|| module.name.clone());
+        modules[index] = project::analyze_source(&name, &rename.new_file, module.source.clone());
+    }
+    Ok(())
+}
+
+struct CommitChange {
+    old_path: PathBuf,
+    new_path: PathBuf,
+    original: String,
+    source: String,
+}
+
+struct StagedChange<'a> {
+    change: &'a CommitChange,
+    staged: PathBuf,
+    backup: PathBuf,
+    installed: bool,
+    backed_up: bool,
+}
+
+fn commit_fix(changes: &[CommitChange]) -> Result<(), Failure> {
+    use std::io::Write;
+
+    let mut staged = Vec::with_capacity(changes.len());
+    for (index, change) in changes.iter().enumerate() {
+        let staged_path = unused_sibling(&change.new_path, "wzi-stage", index);
+        let backup = unused_sibling(&change.old_path, "wzi-backup", index);
+        let mut file = match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&staged_path)
+        {
+            Ok(file) => file,
+            Err(error) => {
+                cleanup_staged(&staged);
+                return Err(unwritable(&staged_path, &error));
+            }
+        };
+        let result = file
+            .write_all(change.source.as_bytes())
+            .and_then(|()| file.sync_all());
+        if let Err(error) = result {
+            let _ = std::fs::remove_file(&staged_path);
+            cleanup_staged(&staged);
+            return Err(unwritable(&staged_path, &error));
+        }
+        if let Ok(metadata) = std::fs::metadata(&change.old_path)
+            && let Err(error) = std::fs::set_permissions(&staged_path, metadata.permissions())
+        {
+            let _ = std::fs::remove_file(&staged_path);
+            cleanup_staged(&staged);
+            return Err(unwritable(&staged_path, &error));
+        }
+        staged.push(StagedChange {
+            change,
+            staged: staged_path,
+            backup,
+            installed: false,
+            backed_up: false,
+        });
+    }
+
+    for index in 0..staged.len() {
+        let item = &mut staged[index];
+        if let Err(error) = std::fs::rename(&item.change.old_path, &item.backup) {
+            let path = item.change.old_path.clone();
+            let rollback = rollback_fix(&mut staged);
+            return Err(commit_failure(&path, error, rollback));
+        }
+        item.backed_up = true;
+        match std::fs::read(&item.backup) {
+            Ok(source) if source == item.change.original.as_bytes() => {}
+            Ok(_) => {
+                let path = item.change.old_path.clone();
+                let rollback = rollback_fix(&mut staged);
+                return Err(Failure {
+                    code: "stale-source",
+                    message: format!(
+                        "{} changed while fixes were being prepared; {}; no fixes were committed",
+                        path.display(),
+                        rollback_summary(&rollback)
+                    ),
+                });
+            }
+            Err(error) => {
+                let path = item.backup.clone();
+                let rollback = rollback_fix(&mut staged);
+                return Err(commit_failure(&path, error, rollback));
+            }
+        }
+    }
+    for index in 0..staged.len() {
+        let item = &mut staged[index];
+        if let Err(error) = std::fs::hard_link(&item.staged, &item.change.new_path) {
+            let path = item.change.new_path.clone();
+            let rollback = rollback_fix(&mut staged);
+            return Err(commit_failure(&path, error, rollback));
+        }
+        item.installed = true;
+        if let Err(error) = std::fs::remove_file(&item.staged) {
+            let path = item.staged.clone();
+            let rollback = rollback_fix(&mut staged);
+            return Err(commit_failure(&path, error, rollback));
+        }
+    }
+    for item in &staged {
+        if let Err(error) = std::fs::remove_file(&item.backup) {
+            return Err(Failure {
+                code: "cannot-clean-backup",
+                message: format!(
+                    "fixes were committed, but backup {} could not be removed: {error}",
+                    item.backup.display()
+                ),
+            });
+        }
+    }
+    Ok(())
+}
+
+fn rollback_fix(staged: &mut [StagedChange<'_>]) -> Vec<String> {
+    let mut failures = Vec::new();
+    for item in staged.iter().rev() {
+        if item.installed
+            && let Err(error) = std::fs::remove_file(&item.change.new_path)
+        {
+            failures.push(format!(
+                "remove {}: {error}",
+                item.change.new_path.display()
+            ));
+        }
+    }
+    for item in staged.iter_mut().rev() {
+        if item.backed_up {
+            match std::fs::rename(&item.backup, &item.change.old_path) {
+                Ok(()) => item.backed_up = false,
+                Err(error) => failures.push(format!(
+                    "restore {}: {error}",
+                    item.change.old_path.display()
+                )),
+            }
+        }
+    }
+    cleanup_staged(staged);
+    failures
+}
+
+fn cleanup_staged(staged: &[StagedChange<'_>]) {
+    for item in staged {
+        if !item.installed {
+            let _ = std::fs::remove_file(&item.staged);
+        }
+    }
+}
+
+fn commit_failure(path: &Path, error: std::io::Error, rollback: Vec<String>) -> Failure {
+    let rollback = rollback_summary(&rollback);
+    Failure {
+        code: "cannot-commit-fixes",
+        message: format!(
+            "cannot commit fixes at {}: {error}; {rollback}",
+            path.display()
+        ),
+    }
+}
+
+fn rollback_summary(failures: &[String]) -> String {
+    if failures.is_empty() {
+        "original files were restored".to_string()
+    } else {
+        format!("rollback also failed: {}", failures.join("; "))
+    }
+}
+
+fn unused_sibling(path: &Path, purpose: &str, index: usize) -> PathBuf {
+    let parent = path.parent().unwrap_or_else(|| Path::new("."));
+    let name = path
+        .file_name()
+        .map(|name| name.to_string_lossy())
+        .unwrap_or_default();
+    let process = std::process::id();
+    for nonce in 0_u32.. {
+        let candidate = parent.join(format!(".{name}.{purpose}-{process}-{index}-{nonce}"));
+        if !candidate.exists() {
+            return candidate;
+        }
+    }
+    unreachable!()
+}
+
+fn same_path(left: &Path, right: &Path) -> bool {
+    let left = left.to_string_lossy().replace('\\', "/");
+    let right = right.to_string_lossy().replace('\\', "/");
+    if cfg!(windows) {
+        left.eq_ignore_ascii_case(&right)
+    } else {
+        left == right
+    }
 }
 
 /// Applies non-overlapping edits back-to-front. `None` if any two overlap.
@@ -1220,6 +1524,12 @@ fn effects(file: Option<&Path>, json: bool) -> ExitCode {
         };
         if !row.forwards.is_empty() {
             shown.push_str(&format!(" + whatever {} does", row.forwards.join(", ")));
+        }
+        if !row.cleanup_forwards.is_empty() {
+            shown.push_str(&format!(
+                " + whatever cleanup of {} does",
+                row.cleanup_forwards.join(", ")
+            ));
         }
         if !row.reserved.is_empty() {
             shown.push_str(&format!(" (reserves {})", row.reserved.join(", ")));
@@ -1445,4 +1755,98 @@ fn span_of(value: &serde_json::Value) -> wizc::span::Span {
         .map(|end| end as u32)
         .unwrap_or(start);
     wizc::span::Span::new(start, end)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{CommitChange, commit_fix};
+
+    #[test]
+    fn a_failed_staged_fix_restores_every_original() {
+        let unique = format!(
+            "wizzy-fix-rollback-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
+        );
+        let root = std::env::temp_dir().join(unique);
+        std::fs::create_dir(&root).expect("scratch");
+        let first = root.join("first.wzi");
+        let second = root.join("second.wzi");
+        let occupied = root.join("occupied.wzi");
+        std::fs::write(&first, "first before").expect("first");
+        std::fs::write(&second, "second before").expect("second");
+        std::fs::write(&occupied, "occupied").expect("occupied");
+
+        let changes = [
+            CommitChange {
+                old_path: first.clone(),
+                new_path: first.clone(),
+                original: "first before".to_string(),
+                source: "first after".to_string(),
+            },
+            CommitChange {
+                old_path: second.clone(),
+                new_path: occupied.clone(),
+                original: "second before".to_string(),
+                source: "second after".to_string(),
+            },
+        ];
+        assert!(commit_fix(&changes).is_err());
+        assert_eq!(
+            std::fs::read_to_string(&first).expect("first"),
+            "first before"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&second).expect("second"),
+            "second before"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&occupied).expect("occupied"),
+            "occupied"
+        );
+        let mut names: Vec<_> = std::fs::read_dir(&root)
+            .expect("directory")
+            .map(|entry| entry.expect("entry").file_name())
+            .collect();
+        names.sort();
+        assert_eq!(names, ["first.wzi", "occupied.wzi", "second.wzi"]);
+        std::fs::remove_dir_all(&root).expect("cleanup");
+    }
+
+    #[test]
+    fn a_stale_source_is_restored_and_never_overwritten() {
+        let unique = format!(
+            "wizzy-fix-stale-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
+        );
+        let root = std::env::temp_dir().join(unique);
+        std::fs::create_dir(&root).expect("scratch");
+        let path = root.join("main.wzi");
+        std::fs::write(&path, "edited after analysis").expect("source");
+        let error = commit_fix(&[CommitChange {
+            old_path: path.clone(),
+            new_path: path.clone(),
+            original: "analyzed source".to_string(),
+            source: "fixed source".to_string(),
+        }])
+        .expect_err("stale source must fail");
+        assert_eq!(error.code, "stale-source");
+        assert_eq!(
+            std::fs::read_to_string(&path).expect("source"),
+            "edited after analysis"
+        );
+        let names: Vec<_> = std::fs::read_dir(&root)
+            .expect("directory")
+            .map(|entry| entry.expect("entry").file_name())
+            .collect();
+        assert_eq!(names, ["main.wzi"]);
+        std::fs::remove_dir_all(&root).expect("cleanup");
+    }
 }

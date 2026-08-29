@@ -1,0 +1,62 @@
+# Pre-package foundation handoff — 2026-08-29
+
+This checkpoint closes the work before capability values, packaging/self-packaging, and
+the outer library ring. ADRs and normative design remain authoritative; this report
+records the implementation and validation state at the boundary.
+
+## Outcome
+
+The semantic and performance foundations are held. General Cranelift regions cover the
+committed loop workloads, direct native calls cover recursive aggregate work, scheduler
+fuel and traps remain VM-owned observations, and deep values fall back to VM frames once
+the bounded native machine stack is exhausted. Native/VM differential fixtures cover
+recursive aggregate construction and projection, suspension across recursive calls, and
+safe machine-depth fallback with exact memory counters.
+
+The benchmark runner now checks its own eligibility claim. Before warming or timing, a
+general control-flow/call-graph verifier rejects any reachable loop containing a generic
+VM operation and any recursive cycle without complete direct native lowering. Positive
+and negative unit tests hold that verifier independently of the benchmark corpus.
+
+## Performance evidence
+
+The final five-sample Windows comparison passed every 1.5× Go row with matching checksums:
+
+| Workload | Ratio to Go |
+| --- | ---: |
+| recursive allocation churn | 1.275× |
+| unique COW mutation | 1.264× |
+| shared COW mutation | 0.371× |
+| 100k green-thread fan-out | 1.450× |
+| one-million-node deep drop | 0.288× |
+| same-frame reuse | 0.948× |
+| list/map churn | 1.436× |
+
+The exact medians, environment, counter evidence, and Go-runner provenance are in the
+[benchmark result](../../benchmarks/memory/RESULTS.md).
+
+## Validation
+
+All of these completed successfully in an isolated `CARGO_TARGET_DIR`:
+
+- `cargo fmt --all -- --check`
+- `cargo clippy --all-targets -- -D warnings`
+- `cargo test --all-targets`
+- `cargo test --doc`
+- `cargo test --release --all-targets`
+- `cargo build --release`
+- `cargo doc --workspace --no-deps`
+- release-CLI warning checks and canonical-format checks over `examples/v0.1` and
+  `examples/v0.2`
+- the ignored release soak: 20,000 generated programs, including 10,569 trapping cases,
+  agreed across both semantic backends and survived formatting
+- the five-sample native/Go memory gate with native hot-path verification enabled
+
+No benchmark probe, generated-code dump hook, or validation process remains active.
+
+## Boundary
+
+The next work is the v0.3 authority/package boundary: capability values, package
+manifests and approval flow, self-packaging, WebAssembly/component output, and the outer
+library ring in their roadmap order. None of that later surface is claimed by this
+checkpoint.

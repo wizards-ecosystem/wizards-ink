@@ -53,8 +53,13 @@ its exact current implementation status are indexed by the syntax-lock handoff):
   (`&xs[i]`, `&p.x`) and O(1) shared-window, value-semantic List slices (`xs[a..b]`)
 - `Int` (64-bit, overflow traps), finite `Float` (f64; non-finite results trap), `Bool`,
   `String`
-- Structs (call-syntax construction, ADR-0017), enums, **restricted generics** (no trait
-  bounds, type-erased execution), `Option`, `Result`
+- Structs (call-syntax construction, ADR-0017), enums, **restricted generics** with derived
+  operation-trait bounds and type-erased execution, all-or-none explicit
+  `callee<T...>(...)` application, `Option`, `Result`
+- Exact `snake_case`/`UpperCamel` naming, semantic cross-file/LSP rename, module filename
+  migration, and struct construction shorthand, all shared through compiler queries
+- Bare local/prelude enum variants with qualification-stable ambiguity and nullary
+  value semantics; imported variants remain explicitly module-bound
 - Control flow: `if`/`else` and `match` as expressions, one unified `for` loop with `break`/`continue` (ADR-0019)
 - **UFCS**: an ordinary `a.f(b)` is `f(a, b)` when that is its sole viable interpretation;
   callable fields add ADR-0049's explicit ambiguity rule. There is no separate method
@@ -94,10 +99,21 @@ insertion/elision, and reuse remain v0.2 VM-engine work.
   memory-engine work. Gate held by a **differential test**: every corpus program,
   every test block, and eighteen semantics probes must produce byte-identical output
   on both backends — including the text and stack trace of every panic.
-- **Memory engine**: reference counting with **drop-guided, frame-limited reuse**
-  (see [docs/design/memory.md](docs/design/memory.md)) — committed only after the
-  benchmark gate passes
-- **Effects enforced (Dial 3) — done**: rank-1 set-based inference over the call graph
+- **Memory engine and native performance tier — done**: WIR-M owns
+  explicit duplicate, borrow, transfer, and CFG-edge release operations; raw non-atomic
+  headers, immortal literal strings, COW uniqueness, exact-type same-frame reuse, and
+  budgeted per-green-thread deferred destruction are implemented and counter-tested.
+  Miri holds the raw allocator paths. Representation-specialized slots, borrowed
+  projections, typed loop/immediate operations, reusable payload storage, active-frame
+  pooling, and heap-object-only deferred budgets materially reduce the first measurements,
+  while the historical allocation-free bytecode baseline still missed native Go by
+  hundreds of times. ADR-0086 kept optimized RC and brought the general Cranelift tier
+  forward. General native loops and direct recursive calls now preserve scheduler turns,
+  traps, fallback, and exact tracked-memory behavior. The five-sample seven-workload
+  comparison holds every 1.5× Go row, and the runner mechanically refuses any reachable
+  loop or recursive hot path that would cross the generic VM boundary
+  ([benchmark result](benchmarks/memory/RESULTS.md)).
+- **Dial-3 authority and full capture model — done**: rank-1 inference over the call graph
   (transitive, fixpointed through recursion, implicitly polymorphic in `fn`-typed
   parameters); `uses` clauses checked in both directions with machine-applicable fixes;
   `effect <path>` declarations, so the compiler hard-codes no effect list; canonical
@@ -105,19 +121,23 @@ insertion/elision, and reuse remain v0.2 VM-engine work.
   `std.time` and `std.random` added with their namespaces. The `uses`-line **merge
   driver** ships too (`wzi merge`): it resolves a conflict only when the two sides differ
   nowhere but their clauses, and resolves it to the union, so the worst case is a
-  `dead-effect` error with a machine-applicable fix rather than a silent lie. Still open
-  here: capability-value mocking (`with time = FakeClock(...)`), which needs the v0.3
-  capability runtime.
-- **Traits — done** ([ADR-0024](docs/decisions/0024-derived-traits.md),
+  `dead-effect` error with a machine-applicable fix rather than a silent lie. Nominal
+  module-owned identities, visibility, provenance, forwarding positions, cleanup type
+  positions, behavior facets, and unknown/top now form one summary spine. Stored
+  structural callables deliberately lose authority precision; effect rows in stored
+  function types and capability values belong to the next language phase.
+- **Six operation traits and ordering keys — done** ([ADR-0024](docs/decisions/0024-derived-traits.md),
   [ADR-0071](docs/decisions/0071-identity-payloads-require-data.md),
   [ADR-0069](docs/decisions/0069-float-order-agrees-with-equality.md),
-  [spec/10](docs/spec/10-traits.md)): `Show`, `Eq`, `Ord`, `Hash`, and `Data` derived
+  [spec/10](docs/spec/10-traits.md)): `Show`, `Eq`, `Ord`, `Hash`, `Data`, and `Copy` are derived
   structurally and never written by hand; bounds (`<T: Ord>`, `<K: Hash, V>`,
   `<T: Show + Eq>`) are the only trait syntax, checked wherever a generic is used;
   interpolation is `Show`-checked; map keys widen to any `Hash` type; `sort` joins the
-  `List` surface with finite numeric order on `Float`. User-defined traits are deferred
-  until the corpus needs them, and will not be `trait`/`impl` blocks.
-- **Structured concurrency — done** ([ADR-0005](docs/decisions/0005-colorless-concurrency.md),
+  `List` surface with finite numeric order on `Float`; `Desc` and stable `sort_by_key`
+  implement ADR-0077's reversed-key and exactly-once callback law. `Copy` supplies the
+  structural move/capture boundary from ADR-0082. User-defined traits are deferred until
+  the corpus needs them, and will not be `trait`/`impl` blocks.
+- **Structured concurrency and runtime law — done on the VM** ([ADR-0005](docs/decisions/0005-colorless-concurrency.md),
   [spec/11](docs/spec/11-concurrency.md)): green threads on the VM with **fuel-based
   preemption** counted at call entries and loop back-edges; `spawn` + `scope` where a
   scope waits for every task it started on every exit path — end of block, `return`,
@@ -134,19 +154,21 @@ insertion/elision, and reuse remain v0.2 VM-engine work.
   their effect rows fall out of ordinary inference. No builtin calls back into Wizzy.
   Identity-owned messages and task results require `Data`, so the shared `Channel<T>`
   surface cannot close an RC cycle
-  ([ADR-0071](docs/decisions/0071-identity-payloads-require-data.md)). Still open here:
-  observable cancellation with shielded cleanup. Deadlock remains a runtime all-blocked
-  error; the language offers no static liveness guarantee.
-- **`resource` types — done** ([ADR-0015](docs/decisions/0015-object-model.md) §resources,
-  [ADR-0025](docs/decisions/0025-resource-cleanup.md), [spec/12](docs/spec/12-resources.md)):
-  linear and non-copyable, using one by value moves it, use-after-move is a compile error
-  with a note at the move, and a scope may not end with one still live; `inout` borrows
-  without consuming; branches must agree; a resource may not sit inside a `List`, `Map`,
-  tuple, ordinary struct, closure capture, `Task` or `Channel`, though `Option` and
-  `Result` carry one; a resource has none of the five shipped derived traits. `return`, a failing
-  `try`, `break` and `continue` close what they leave behind in reverse declaration order,
-  and the implicit call's effects join the caller's clause. Still open here: cleanup while
-  a **panic** unwinds, which needs the drop machinery the memory engine introduces below.
+  ([ADR-0071](docs/decisions/0071-identity-payloads-require-data.md)). Observable
+  cancellation, structural shielded cleanup, suspension/termination facets,
+  `scope deterministic`, and production/simulation/replay driver strategies are held.
+  Tree-walker concurrency remains deliberately absent: concurrency is a VM facility,
+  while both backends share the driver and sequential host-effect mapping. Deadlock is a
+  runtime all-blocked error; the language offers no static liveness guarantee.
+- **Structural resource ownership and one unwind — done**
+  ([ADR-0015](docs/decisions/0015-object-model.md) §resources,
+  [ADR-0082](docs/decisions/0082-linearity-is-structural.md),
+  [spec/12](docs/spec/12-resources.md)): structural moves, use-after-move diagnostics,
+  branch agreement, `inout` borrowing, partial moves/reassembly, consuming iteration,
+  derived reverse-order cleanup, normal-end cleanup, and the shared
+  panic/cancellation/termination unwind machine ship. Cleanup failures are suppressed
+  without skipping later cleanup. `Task` and `Channel` payloads require `Data`; no
+  `Option`/`Result` checker exceptions exist in the language law.
 - **Compiler query API — done** ([design/compiler-architecture.md](docs/design/compiler-architecture.md),
   [design/tooling.md](docs/design/tooling.md)): `wizc::api::Session` answers
   `diagnostics`, `typeAt`, `expectedType`, `allowedEffects`, `symbols`, `hover`,
@@ -168,8 +190,8 @@ insertion/elision, and reuse remain v0.2 VM-engine work.
 plus the concurrency/resource examples from `examples/future/` promoted and passing.
 
 The promotion half is **done**: the concurrency and resource sketches left
-`examples/future/` for [examples/v0.2/03-concurrency.wzi](examples/v0.2/03-concurrency.wzi)
-and [examples/v0.2/04-resources.wzi](examples/v0.2/04-resources.wzi), which run, format,
+`examples/future/` for [examples/v0.2/concurrency.wzi](examples/v0.2/concurrency.wzi)
+and [examples/v0.2/resources.wzi](examples/v0.2/resources.wzi), which run, format,
 check, pass their test blocks, and match golden output.
 
 The churn half is where the engine's first piece landed. What
@@ -197,30 +219,41 @@ copy-on-write behaviour memory.md asks this placeholder to make real from day on
 not real at all. 200k pushes went from 3m0.6s to 0.26s, and the differential gate, which
 runs every corpus program on both backends, is no longer the slowest thing in the suite.
 
-What the gate still asks for is the **comparison**: ~1.5x of Go on the churn suite, and
-Nim, Swift and the remaining six benchmarks beside it. That needs those toolchains, and
-the numbers have to be measured rather than assumed. The engine's later pieces — RC
-insertion and elision in WIR-M, drop-guided reuse, deferred frees — are what the
-comparison is for.
+The first comparison failed honestly: the published VM medians were 26×–790× Go even
+where counters proved no hot-loop allocation or near-total reuse. That evidence moved
+the already-designed Cranelift backend before packaging in ADR-0086. The resulting native
+tier now holds all seven rows in a five-sample comparison: 0.288×–1.450× Go, with matching
+checksums, balanced counters, and a general control-flow/call-graph verifier rejecting
+generic VM operations inside reachable loops or recursive cycles. Exact commands,
+environment, counters, and medians live in
+[benchmarks/memory](benchmarks/memory/README.md). This closes the v0.2 churn half without
+starting packaging or the outer library ring.
 
 `wzi explain-memory` is **shipped**, and reports what the engine decides today rather
 than what it will decide: every place that is ownership-threaded instead of copied, what
-it was handed to, and how many hops of a path a write uniquifies. What is not decided yet
-is printed at the end of the report, because a claim about memory the compiler cannot
-back is worse than no claim.
+it was handed to, and how many hops of a path a write uniquifies. Its engine footer names
+the emitted last-use releases, raw headers, same-frame reuse, and green-thread deferred
+drain; dynamic totals are exposed by `wizc::memory::runtime_counters`.
 
-## v0.3 — Authority + reach
+## v0.3 — Authority + reach (package boundary)
 
-- **Capability runtime**: root capability handed to `main`, attenuation API. The
-  **launch flags are built early** — `wzi run --allow io --allow fs.read` and
+- **Pre-package foundation — held**: ADR-0081/0082 opaque representation, structural
+  `Copy`/linearity, and one unwind; ADR-0080 nominal capture summaries; ADR-0083's shared
+  production/simulation/replay driver and deterministic scopes; ADR-0085's closed Core
+  relation and executable rule index. The generated prelude inventory is the exact
+  compiler-owned standard surface. This is the completed boundary before packaging and
+  the outer library ring begin.
+- **Capability runtime — next**: root capability handed to `main`, attenuation API. The
+  **launch flags are already built** — `wzi run --allow io --allow fs.read` and
   `--deny-all` shrink what a program may do, checked before `main` runs and exhaustive
-  because effects are proved; a *scoped* grant is refused rather than widened, because
+  because effects are checked; a *scoped* grant is refused rather than widened, because
   narrowing to one target is a capability value (see
   [docs/design/authority.md](docs/design/authority.md))
-- **Package manifests auto-derived from effects** — `wzi capabilities` is **built**, in
+- **Package manifests auto-derived from capture summaries** — `wzi capabilities` is built in
   both halves (what running it can do, what its public API can cause, each effect naming
   where it comes from), with full-authority-equivalent effects called out rather than
-  listed as peers. Install-time approval diffs wait for a package system.
+  listed as peers. Its compiler inputs are now nominal and complete. Install-time
+  approval diffs and self-packaging start at the package-system phase.
 - **WebAssembly backend** (Wasm smoke-tested since v0.2 per the memory benchmark gate)
 - **AI compiler API — mostly done, early** ([spec/04](docs/spec/04-expressions-and-control-flow.md),
   [design/compiler-architecture.md](docs/design/compiler-architecture.md)): typed holes
@@ -243,18 +276,16 @@ back is worse than no claim.
 - Tagged strings (`sql"..."`, `html"..."`) — library protocol over `{}` interpolation
 
 **Exit gate:** a sandboxed third-party package can be installed, capability-audited, and
-run with attenuated authority end-to-end — **and Wizzy Core is written** — [done](docs/formal/core.md), covering the surface that has
-shipped ([ADR-0042](docs/decisions/0042-theory-sequencing.md)). It was the first gate on
-this roadmap that is not a program that must run, and the one the first success criterion
-rests on.
+run with attenuated authority end-to-end. The prerequisite Core half already satisfies
+[ADR-0085](docs/decisions/0085-the-core-gate-is-an-executable-relation.md); capability
+values and packaging remain the unheld half of the v0.3 gate.
 
-## v0.4+ — Self-hosting and native
+## v0.4+ — Self-hosting and reproducibility
 
 - Self-hosted lexer → parser → full compiler (`wzi build compiler.wzi`; A builds B builds
   C, B ≡ C). **Gated on both the memory model and syntax being closed and stable through
   one full version**, not on a calendar — a compiler written on shifting aliasing or syntax
   rules gets rewritten.
-- Cranelift native backend (after Wasm; LLVM explicitly not planned initially)
 - Reproducible builds
 - Deferred until here or later: sized/unsigned integer types (FFI milestone), C FFI,
   refinement/contract checking, and metaprogramming (typed derives first). Regions are the
@@ -264,29 +295,29 @@ rests on.
 ## Theory track (parallel to all versions — ADR-0023, sequenced by ADR-0042)
 
 **The calculus is the gate; no theorem is** ([ADR-0042](docs/decisions/0042-theory-sequencing.md),
+[ADR-0085](docs/decisions/0085-the-core-gate-is-an-executable-relation.md),
 [docs/design/formal.md](docs/design/formal.md)). The old rule — each theorem lands before
 or with its feature — is superseded, because it was unmeetable as written: a theorem is
-about an artifact, and the artifact did not exist. **It does now**
-([docs/formal/core.md](docs/formal/core.md)), covering the shipped surface, so every
-theorem below is `specified` — a definition, not a result. Nothing is `argued` and nothing
-is `mechanized`.
+about an artifact, and the artifact did not exist. The closed relation and executable
+index now exist ([docs/formal/core.md](docs/formal/core.md)). T1–T7 are `specified`;
+nothing is `argued` or `mechanized`.
 
-- **Gates v0.3: Wizzy Core, written — done** ([docs/formal/core.md](docs/formal/core.md)).
+- **Gates v0.3: Wizzy Core executable relation — held**
+  ([docs/formal/core.md](docs/formal/core.md)).
   Syntax, typing with capture-set effects, call-by-value-result for `inout`, exclusivity,
   linearity for resources, a fuel-metered concurrent semantics, marks, and the mode
-  vocabulary — covering what has *shipped*. No proof assistant required, and it was the
-  cheapest item on the track
-- **Then, in track order, gating nothing**: type soundness; effect soundness;
-  exclusivity/COW aliasing; **data-race freedom** for inout + COW values + green threads
-  (template: DRF-à-la-Mode, POPL 2025), whose gate did not hold and is not reinstated;
-  scope and cancellation semantics
+  vocabulary — covering what has *shipped*. No proof assistant was required
+- **Then, in track order, gating nothing**: proofs of T1 type soundness, T2
+  authority/capture soundness, T3/T4 value semantics and exclusivity, T5 race freedom,
+  T6 production preemption, and T7 scope/termination quiescence. All six rows are
+  `specified`; none is `argued` or `mechanized`
 - **Every guarantee names its evidence class where it is claimed** — `specified`,
   `argued`, `mechanized`, `assumed`. This is the check that replaces the release gate: it
   fires on every sentence rather than once a version, and `mechanized` can be verified
   against the repository in one command
-- **No academic treatment to lean on**: fuel-scheduling latency/starvation bounds, the
-  clearest contribution on the track and still unwritten
-- **v0.3**: manifest-soundness theorem (derived capability categories are sound
+- **Fuel scheduling**: the production FIFO bound is `specified` as T6; a proof and broader
+  latency/starvation analysis remain unwritten
+- **v0.3**: manifest-soundness theorem (derived capability categories are conservative
   over-approximations; capture tracking graduates scopes)
 - Imported, not re-proven: Perceus garbage-freedom, drop-guided reuse, TRMC (the Koka
   line's published proofs cover the algorithms we specified)
@@ -305,7 +336,7 @@ an unqualified first carries the search that justifies it.
 
 | Theorem | Why it is open | Decided in |
 | --- | --- | --- |
-| **Noninterference** over the capture-set core | EPFL has the calculus and the benchmark and concedes no proof — treated as a **race**, and the one place theory competes with shipping | [ADR-0033](docs/decisions/0033-information-flow.md) |
+| **Information-flow theorem** over the labeled-value core | authority capture is separate from value/PC labels; the theorem remains track work and is not yet `specified` | [ADR-0084](docs/decisions/0084-information-flow-is-not-authority.md) |
 | **Totality**: marking succeeds on every parse tree | the recipe is mechanized (Hazel, POPL 2024); nobody has applied it to *effects* | [ADR-0029](docs/decisions/0029-marked-core.md) |
 | **Incremental ≡ batch** for the query spine | no language has proved this about a production incremental checker | [ADR-0029](docs/decisions/0029-marked-core.md) |
 | **Nursery semantics** — quiescence, error groups, shielded cleanup | Trio-style structured concurrency has *never* been formalized by anyone | [ADR-0031](docs/decisions/0031-liveness.md) |
@@ -326,14 +357,24 @@ reservations for `query`, `where`, `requires`, `ensures`, `spec`, `fip` and `com
 ([ADR-0029](docs/decisions/0029-marked-core.md)); and **`context_for(hole)`**, which
 answers with the expected type, the scope, and the semantically related definitions.
 
-**v0.2 remainder**
+**Pre-package foundation — held**
 
-- The lethal-trifecta lint — a capture set holding a secret source, untrusted input and a
-  sink ([ADR-0033](docs/decisions/0033-information-flow.md)); days of work, no new theory
-- The cursor-as-hole probe through the Salsa spine rather than a full re-check
-- `deterministic` scopes, and the two-driver scheduler seam
-  ([ADR-0030](docs/decisions/0030-deterministic-simulation.md))
-- The standard library's determinism discipline, as spec-level requirements
+- `scope deterministic`, full capture/role checking, and one production/simulation/replay
+  runtime driver ([ADR-0083](docs/decisions/0083-one-runtime-driver.md))
+- `Copy`, structural linearity, and one re-entrant unwind protocol
+  ([ADR-0082](docs/decisions/0082-linearity-is-structural.md))
+- Exact standard-library determinism requirements and a generated prelude inventory
+- A closed executable Core relation and rule/surface/property index
+
+**Pre-package performance foundation — held**
+
+- General Cranelift lowering over the same WIR-M, VM/native differential coverage, and
+  the committed 1.5× Go churn gate
+  ([ADR-0086](docs/decisions/0086-native-execution-holds-the-performance-gate.md))
+
+The cursor-as-hole Salsa routing remains a tooling optimization, not language foundation.
+Per-value information-flow inference waits for its normative chapter and for capability
+sources/sinks; ADR-0084 explicitly forbids treating authority as flow evidence.
 
 **What the 2026-08-24 corpus review added** ([docs/review-2026-08-24.md](docs/research/review-2026-08-24.md))
 

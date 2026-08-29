@@ -134,7 +134,7 @@ impl Repl {
         match self.add(&[entry.to_string()]) {
             Answer::Rejected(why) if why.code == Some("unused-result") => {
                 self.values += 1;
-                let name = format!("_{}", self.values);
+                let name = format!("_result{}", self.values);
                 let bind = format!("let {name} = {entry}");
                 match self.add(&[bind.clone(), format!("print(\"{{{name}}}\")")]) {
                     // No text form: keep the binding, which is still worth
@@ -196,7 +196,7 @@ impl Repl {
         Some(built)
     }
 
-    /// A name like `x_1` that the session does not already use anywhere.
+    /// A name like `x1` that the session does not already use anywhere.
     fn fresh_name(&self, name: &str) -> String {
         let source = self.render_with(&self.items, &self.statements, "");
         let lexed = crate::syntax::lexer::lex(&source);
@@ -208,7 +208,7 @@ impl Repl {
             .collect();
         let mut n = 1;
         loop {
-            let candidate = format!("{name}_{n}");
+            let candidate = format!("{name}{n}");
             if !used.contains(&candidate.as_str()) {
                 return candidate;
             }
@@ -261,16 +261,19 @@ impl Repl {
         };
 
         let mut out = Vec::new();
-        let mut machine = vm::Vm::new(
-            &program,
-            &checked,
-            vec!["repl".to_string()],
-            self.seed,
-            &mut out,
-        );
-        // Hydration gives the entry its own runtime cells: a failed one leaves
-        // the session exactly as it was, bindings included.
-        let outcome = machine.resume_main(main, from, &self.state);
+        let outcome = {
+            let mut stderr = Vec::new();
+            let mut driver = crate::runtime::ProductionDriver::new(
+                vec!["repl".to_string()],
+                self.seed,
+                &mut out,
+                &mut stderr,
+            );
+            let mut machine = vm::Vm::new(&program, &checked, &mut driver);
+            // Hydration gives the entry its own runtime cells: a failed one leaves
+            // the session exactly as it was, bindings included.
+            machine.resume_main(main, from, &self.state)
+        };
         let printed = String::from_utf8_lossy(&out).into_owned();
         match outcome {
             Ok(state) => {
@@ -551,7 +554,7 @@ pub fn incomplete(text: &str) -> bool {
     let head = kinds.iter().find(|k| **k != T::Pub).copied();
     if matches!(
         head,
-        Some(T::Fn | T::Test | T::Struct | T::Enum | T::Resource)
+        Some(T::Fn | T::Test | T::Struct | T::Enum | T::Resource | T::Opaque)
     ) {
         return !kinds.contains(&T::RBrace);
     }
@@ -567,6 +570,7 @@ fn is_item(entry: &str) -> bool {
         "struct ",
         "enum ",
         "resource ",
+        "opaque ",
         "import ",
         "effect ",
         "test ",
@@ -973,6 +977,18 @@ mod tests {
     }
 
     #[test]
+    fn a_failed_sort_by_key_leaves_the_list_in_its_original_order() {
+        let mut repl = Repl::new();
+        printed(&mut repl, "var values = [3, 1, 2]");
+        let report = panicked(
+            &mut repl,
+            "values.sort_by_key(fn(value) { if value == 1 { panic(\"stop\") } else { value } })",
+        );
+        assert!(report.contains("stop"), "{report}");
+        assert_eq!(printed(&mut repl, "values"), "[3, 1, 2]\n");
+    }
+
+    #[test]
     fn a_diagnostic_is_the_compilers_own_words() {
         let mut repl = Repl::new();
         let report = rejected(&mut repl, "\"a\" + 1");
@@ -1058,8 +1074,8 @@ mod tests {
         assert_eq!(printed(&mut repl, "x"), "2\n");
 
         let source = repl.source();
-        assert!(source.contains("let x_1 = 1"), "{source}");
-        assert!(source.contains("print(\"first {x_1}\")"), "{source}");
+        assert!(source.contains("let x1 = 1"), "{source}");
+        assert!(source.contains("print(\"first {x1}\")"), "{source}");
         assert!(source.contains("let x = 2"), "{source}");
         let modules = crate::project::with_prelude(vec![crate::project::analyze_source(
             "s", "s.wzi", source,
@@ -1077,7 +1093,7 @@ mod tests {
         printed(&mut repl, "print(\"the letter x is {x}\")");
         printed(&mut repl, "let x = 2");
         let source = repl.source();
-        assert!(source.contains("\"the letter x is {x_1}\""), "{source}");
+        assert!(source.contains("\"the letter x is {x1}\""), "{source}");
     }
 
     /// A rename that does not make the session compile is not an answer: the

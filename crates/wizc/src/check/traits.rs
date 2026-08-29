@@ -1,7 +1,7 @@
 //! The compiler-derived structural traits.
 //!
 //! Wizzy's operators never run user code ([ADR-0021]), so `Show`, `Eq`, `Ord`
-//! `Hash`, and `Data` are supplied by the compiler and derived **structurally**: a type
+//! `Hash`, `Data`, and `Copy` are supplied by the compiler and derived **structurally**: a type
 //! has one exactly when everything it is made of has it. There is nothing to
 //! write and nothing to forget — and because derivation is structural, the
 //! answer is the same on every backend.
@@ -11,7 +11,7 @@
 
 use std::collections::BTreeSet;
 
-use crate::check::types::Ty;
+use crate::check::types::{ModuleId, Ty};
 use crate::check::world::World;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
@@ -26,9 +26,18 @@ pub enum Trait {
     Hash,
     /// Contains no language identity, so an identity may own it.
     Data,
+    /// Can be used again after a value is read from it.
+    Copy,
 }
 
-pub const ALL: [Trait; 5] = [Trait::Show, Trait::Eq, Trait::Ord, Trait::Hash, Trait::Data];
+pub const ALL: [Trait; 6] = [
+    Trait::Show,
+    Trait::Eq,
+    Trait::Ord,
+    Trait::Hash,
+    Trait::Data,
+    Trait::Copy,
+];
 
 impl Trait {
     pub fn name(self) -> &'static str {
@@ -38,6 +47,7 @@ impl Trait {
             Trait::Ord => "Ord",
             Trait::Hash => "Hash",
             Trait::Data => "Data",
+            Trait::Copy => "Copy",
         }
     }
 
@@ -50,6 +60,7 @@ impl Trait {
     pub fn implied(self) -> &'static [Trait] {
         match self {
             Trait::Ord | Trait::Hash => &[Trait::Eq],
+            Trait::Data => &[Trait::Copy],
             _ => &[],
         }
     }
@@ -62,6 +73,7 @@ impl Trait {
             Trait::Ord => "be ordered",
             Trait::Hash => "be a map key",
             Trait::Data => "contain only identity-free data",
+            Trait::Copy => "be copied",
         }
     }
 }
@@ -80,21 +92,28 @@ pub fn close(bounds: impl IntoIterator<Item = Trait>) -> BTreeSet<Trait> {
 
 /// Whether `ty` has `wanted`. `param_bounds` gives the bounds of the type
 /// parameters in scope, which is the only thing that is not structural.
-pub fn holds(world: &World, ty: &Ty, wanted: Trait, param_bounds: &[BTreeSet<Trait>]) -> bool {
-    Table::solve(world, wanted)
+pub fn holds_from(
+    world: &World,
+    from: ModuleId,
+    ty: &Ty,
+    wanted: Trait,
+    param_bounds: &[BTreeSet<Trait>],
+) -> bool {
+    Table::solve(world, wanted, from)
         .of(ty)
         .holds(wanted, param_bounds)
 }
 
 /// The first component of `ty` that lacks `wanted` — what a diagnostic should
 /// point at when a whole struct is rejected because one field is a `Float`.
-pub fn blame(
+pub fn blame_from(
     world: &World,
+    from: ModuleId,
     ty: &Ty,
     wanted: Trait,
     param_bounds: &[BTreeSet<Trait>],
 ) -> Option<Ty> {
-    let table = Table::solve(world, wanted);
+    let table = Table::solve(world, wanted, from);
     if table.of(ty).holds(wanted, param_bounds) {
         return None;
     }
@@ -111,6 +130,16 @@ pub fn blame(
             BlameDescent::Leaf(ty) => return Some(ty),
         }
     }
+}
+
+#[cfg(test)]
+fn holds(world: &World, ty: &Ty, wanted: Trait, bounds: &[BTreeSet<Trait>]) -> bool {
+    holds_from(world, ModuleId(u32::MAX), ty, wanted, bounds)
+}
+
+#[cfg(test)]
+fn blame(world: &World, ty: &Ty, wanted: Trait, bounds: &[BTreeSet<Trait>]) -> Option<Ty> {
+    blame_from(world, ModuleId(u32::MAX), ty, wanted, bounds)
 }
 
 enum BlameNode<'a> {
@@ -173,21 +202,31 @@ impl<'a> BlameNode<'a> {
                         .iter()
                         .find(|part| fails(part))
                         .map(BlameNode::Borrowed),
-                    Ty::Struct(id, args) => world
-                        .struct_info(*id)
-                        .fields
-                        .iter()
-                        .map(|(_, field)| field.instantiate(args))
-                        .find(|field| fails(field))
-                        .map(BlameNode::Owned),
-                    Ty::Enum(id, args) => world
-                        .enum_info(*id)
-                        .variants
-                        .iter()
-                        .flat_map(|(_, payload)| payload)
-                        .map(|payload| payload.instantiate(args))
-                        .find(|payload| fails(payload))
-                        .map(BlameNode::Owned),
+                    Ty::Struct(id, args) => {
+                        let info = world.struct_info(*id);
+                        (!info.is_opaque || info.module == table.from)
+                            .then(|| {
+                                info.fields
+                                    .iter()
+                                    .map(|(_, field)| field.instantiate(args))
+                                    .find(|field| fails(field))
+                            })
+                            .flatten()
+                            .map(BlameNode::Owned)
+                    }
+                    Ty::Enum(id, args) => {
+                        let info = world.enum_info(*id);
+                        (!info.is_opaque || info.module == table.from)
+                            .then(|| {
+                                info.variants
+                                    .iter()
+                                    .flat_map(|(_, payload)| payload)
+                                    .map(|payload| payload.instantiate(args))
+                                    .find(|payload| fails(payload))
+                            })
+                            .flatten()
+                            .map(BlameNode::Owned)
+                    }
                     _ => None,
                 };
                 next.map_or_else(|| BlameDescent::Leaf(ty.clone()), BlameDescent::Next)
@@ -219,8 +258,11 @@ impl<'a> BlameNode<'a> {
                     }
                 }
                 Ty::Struct(id, args) => {
-                    let next = world
-                        .struct_info(id)
+                    let info = world.struct_info(id);
+                    if info.is_opaque && info.module != table.from {
+                        return BlameDescent::Leaf(Ty::Struct(id, args));
+                    }
+                    let next = info
                         .fields
                         .iter()
                         .map(|(_, field)| field.instantiate(&args))
@@ -231,8 +273,11 @@ impl<'a> BlameNode<'a> {
                     )
                 }
                 Ty::Enum(id, args) => {
-                    let next = world
-                        .enum_info(id)
+                    let info = world.enum_info(id);
+                    if info.is_opaque && info.module != table.from {
+                        return BlameDescent::Leaf(Ty::Enum(id, args));
+                    }
+                    let next = info
                         .variants
                         .iter()
                         .flat_map(|(_, payload)| payload)
@@ -294,6 +339,7 @@ impl Formula {
 
 struct Table {
     wanted: Trait,
+    from: ModuleId,
     structs: Vec<Formula>,
     enums: Vec<Formula>,
 }
@@ -306,9 +352,10 @@ enum FormulaStep<'a> {
 impl Table {
     /// The greatest fixed point. From `always`, each finite formula can only
     /// gain requirements or become `never`, including under polymorphic recursion.
-    fn solve(world: &World, wanted: Trait) -> Table {
+    fn solve(world: &World, wanted: Trait, from: ModuleId) -> Table {
         let mut table = Table {
             wanted,
+            from,
             structs: vec![Formula::always(); world.structs.len()],
             enums: vec![Formula::always(); world.enums.len()],
         };
@@ -316,7 +363,13 @@ impl Table {
             let mut changed = false;
             for index in 0..table.structs.len() {
                 let info = &world.structs[index];
-                let next = if info.is_resource {
+                let next = if info.is_opaque && info.module != from {
+                    if wanted == Trait::Copy && !info.is_resource {
+                        Formula::always()
+                    } else {
+                        Formula::never()
+                    }
+                } else if info.is_resource {
                     Formula::never()
                 } else {
                     info.fields
@@ -328,11 +381,19 @@ impl Table {
                 changed |= replace(&mut table.structs[index], next);
             }
             for index in 0..table.enums.len() {
-                let next = world.enums[index]
-                    .variants
-                    .iter()
-                    .flat_map(|(_, payload)| payload)
-                    .fold(Formula::always(), |result, ty| result.and(table.of(ty)));
+                let info = &world.enums[index];
+                let next = if info.is_opaque && info.module != from {
+                    if wanted == Trait::Copy {
+                        Formula::always()
+                    } else {
+                        Formula::never()
+                    }
+                } else {
+                    info.variants
+                        .iter()
+                        .flat_map(|(_, payload)| payload)
+                        .fold(Formula::always(), |result, ty| result.and(table.of(ty)))
+                };
                 changed |= replace(&mut table.enums[index], next);
             }
             if !changed {
@@ -366,6 +427,9 @@ impl Table {
                     Ty::Float => values.push(Formula::always()),
                     // Runtime identities support none of the structural operation traits,
                     // and are never identity-free Data.
+                    Ty::Fn(..) | Ty::Task(_) | Ty::Chan(_) if self.wanted == Trait::Copy => {
+                        values.push(Formula::always())
+                    }
                     Ty::Fn(..) | Ty::Task(_) | Ty::Chan(_) => values.push(Formula::never()),
                     // Map and Set equality/hashing ignore insertion order; neither has a
                     // language order worth guaranteeing.
@@ -456,12 +520,13 @@ mod tests {
     }
 
     #[test]
-    fn functions_have_none_of_them() {
+    fn functions_have_only_copy() {
         let world = world();
         let f = Ty::Fn(vec![Ty::Int], Box::new(Ty::Int));
-        for t in ALL {
+        for t in ALL.into_iter().filter(|trait_| *trait_ != Trait::Copy) {
             assert!(!holds(&world, &f, t, &[]));
         }
+        assert!(holds(&world, &f, Trait::Copy, &[]));
     }
 
     #[test]
@@ -473,10 +538,22 @@ mod tests {
             Trait::Data,
             &[]
         ));
+        assert!(holds(
+            &world,
+            &Ty::Task(Box::new(Ty::Int)),
+            Trait::Copy,
+            &[]
+        ));
         assert!(!holds(
             &world,
             &Ty::Chan(Box::new(Ty::Int)),
             Trait::Data,
+            &[]
+        ));
+        assert!(holds(
+            &world,
+            &Ty::Chan(Box::new(Ty::Int)),
+            Trait::Copy,
             &[]
         ));
         assert!(holds(
@@ -505,6 +582,10 @@ mod tests {
         assert!(!holds(&world, &Ty::Param(0), Trait::Hash, &bounds));
         assert!(!holds(&world, &Ty::Param(0), Trait::Show, &bounds));
         assert!(!holds(&world, &Ty::Param(0), Trait::Data, &bounds));
+        assert!(!holds(&world, &Ty::Param(0), Trait::Copy, &bounds));
+
+        let data = [close([Trait::Data])];
+        assert!(holds(&world, &Ty::Param(0), Trait::Copy, &data));
     }
 
     #[test]
@@ -515,6 +596,26 @@ mod tests {
         assert!(!holds(&world, &opt_float, Trait::Hash, &[]));
         let opt_int = Ty::Enum(world.option, vec![Ty::Int]);
         assert!(holds(&world, &opt_int, Trait::Hash, &[]));
+    }
+
+    #[test]
+    fn desc_has_exactly_its_payloads_traits() {
+        let world = world();
+        let desc_int = Ty::Enum(world.desc, vec![Ty::Int]);
+        for derived in ALL {
+            assert!(holds(&world, &desc_int, derived, &[]), "{derived:?}");
+        }
+
+        let desc_float = Ty::Enum(world.desc, vec![Ty::Float]);
+        assert!(holds(&world, &desc_float, Trait::Ord, &[]));
+        assert!(!holds(&world, &desc_float, Trait::Hash, &[]));
+
+        let function = Ty::Fn(vec![Ty::Int], Box::new(Ty::Int));
+        let desc_function = Ty::Enum(world.desc, vec![function]);
+        for derived in ALL.into_iter().filter(|trait_| *trait_ != Trait::Copy) {
+            assert!(!holds(&world, &desc_function, derived, &[]), "{derived:?}");
+        }
+        assert!(holds(&world, &desc_function, Trait::Copy, &[]));
     }
 
     #[test]
@@ -559,5 +660,30 @@ mod tests {
             .expect("small-stack trait worker starts")
             .join()
             .expect("trait solving stays off the host stack");
+    }
+
+    #[test]
+    fn opacity_replaces_structural_traits_with_the_public_copy_contract() {
+        let mut world = world();
+        let desc = world.desc;
+        world.enums[desc.0 as usize].is_opaque = true;
+        let ty = Ty::Enum(desc, vec![Ty::Int]);
+
+        for trait_ in ALL.into_iter().filter(|trait_| *trait_ != Trait::Copy) {
+            assert!(!holds(&world, &ty, trait_, &[]), "{trait_:?}");
+        }
+        assert!(holds(&world, &ty, Trait::Copy, &[]));
+        assert_eq!(blame(&world, &ty, Trait::Show, &[]), Some(ty.clone()));
+
+        let owner = world.enum_info(desc).module;
+        for trait_ in ALL {
+            assert!(holds_from(&world, owner, &ty, trait_, &[]), "{trait_:?}");
+        }
+
+        let range = world.range;
+        world.structs[range.0 as usize].is_opaque = true;
+        world.structs[range.0 as usize].is_resource = true;
+        let resource = Ty::Struct(range, Vec::new());
+        assert!(!holds(&world, &resource, Trait::Copy, &[]));
     }
 }

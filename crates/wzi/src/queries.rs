@@ -116,6 +116,16 @@ pub const QUERIES: &[Query] = &[
         ],
     },
     Query {
+        name: "rename",
+        summary: "A revision-stamped semantic workspace rename, including file renames.",
+        params: &[
+            ("file", true, "path"),
+            ("line", true, "zero-based line"),
+            ("column", true, "zero-based column"),
+            ("new_name", true, "the canonical replacement name"),
+        ],
+    },
+    Query {
         name: "holes",
         summary: "Every `???` in the program: the type that belongs there, what a \
                   function here may do, what is in scope, and ranked ways to fill it.",
@@ -321,6 +331,18 @@ impl Service {
                 let (file, offset) = self.position(params)?;
                 let session = self.for_file(&file)?;
                 Ok(json!(session.definition(&file, offset)))
+            }
+            "rename" => {
+                let (file, offset) = self.position(params)?;
+                let new_name = text(
+                    params.get("new_name").ok_or("rename needs `new_name`")?,
+                    "new_name",
+                )?;
+                let session = self.for_file(&file)?;
+                session
+                    .rename(&file, offset, new_name)
+                    .map(|change| json!(change))
+                    .map_err(|failure| format!("{}: {}", failure.code, failure.message))
             }
             "holes" => {
                 self.any_open()?;

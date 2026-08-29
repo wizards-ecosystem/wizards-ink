@@ -149,7 +149,7 @@ impl Walk<'_> {
             ExprKind::Name(_) => self.mention(expr),
             // The one position that is not escape. The callee itself is not
             // visited: calling a function value cannot outlive the call.
-            ExprKind::Call { callee, args } => {
+            ExprKind::Call { callee, args, .. } => {
                 let direct = matches!(
                     self.module.expr(callee).kind,
                     ExprKind::Name(ref n) if n == self.name
@@ -172,7 +172,6 @@ impl Walk<'_> {
                 }
             }
             ExprKind::Missing
-            | ExprKind::EmptyCollection { .. }
             | ExprKind::Hole
             | ExprKind::Break
             | ExprKind::Continue
@@ -243,7 +242,7 @@ impl Walk<'_> {
                 self.expr(inner);
                 self.crosses_boundary = previous;
             }
-            ExprKind::Try(inner) | ExprKind::Scope(inner) => self.expr(inner),
+            ExprKind::Try(inner) | ExprKind::Scope { body: inner, .. } => self.expr(inner),
             ExprKind::List(items) | ExprKind::Tuple(items) => {
                 for &item in &items {
                     self.expr(item);

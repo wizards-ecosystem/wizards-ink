@@ -6,17 +6,19 @@
 //! will work without any assembly ([docs/design/concurrency.md]).
 
 use std::cell::RefCell;
-use std::collections::{HashSet, VecDeque};
-use std::io::Write;
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::rc::Rc;
 
 use crate::ast::BinOp;
 use crate::check::types::{ConstId, FnId, ModuleId};
 use crate::check::{Checked, world};
 use crate::interp::builtins::Host;
+use crate::interp::heap::{self, FrameContext, TaskContext};
 use crate::interp::value::{
     Capture, ChanState, ClosureValue, Heap, MapKey, TaskResult, Value, WzList, WzMap, WzSet,
-    checked_float, compare_values, float_binary, format_value, range_slice_bounds, render_display,
-    slice_list, values_equal,
+    checked_float, cleanup_plan, compare_values, drain_deferred, float_binary, format_value,
+    iter_element, iter_len, range_slice_bounds, render_display, slice_list, take_field,
+    take_iter_element, values_equal,
 };
 use crate::interp::{Panic, StackEntry};
 use crate::span::Span;
@@ -27,6 +29,7 @@ use crate::vm::code::*;
 /// between them is finite, so latency is bounded without a per-opcode cost
 /// ([docs/design/concurrency.md]).
 const FUEL: u32 = 4000;
+const DEFERRED_DROP_BUDGET: usize = 256;
 
 const DEADLOCK: &str = "every task is blocked: the program cannot make progress";
 
@@ -77,8 +80,27 @@ struct Ret {
 
 enum Slot {
     Uninit,
+    Int(i64),
+    Float(f64),
+    Bool(bool),
+    Unit,
     Direct(Value),
+    #[cfg(not(target_family = "wasm"))]
+    Native(crate::native::NativeObject),
     Cell(Heap<RefCell<Value>>),
+    Borrowed(usize),
+}
+
+impl Slot {
+    fn from_value(value: Value) -> Self {
+        match value {
+            Value::Int(value) => Slot::Int(value),
+            Value::Float(value) => Slot::Float(value),
+            Value::Bool(value) => Slot::Bool(value),
+            Value::Unit => Slot::Unit,
+            value => Slot::Direct(value),
+        }
+    }
 }
 
 /// The logical locals left by one completed REPL entry.
@@ -93,6 +115,7 @@ pub(crate) struct MainState {
 }
 
 struct Frame {
+    heap: FrameContext,
     body: BodyId,
     base: usize,
     pc: usize,
@@ -109,6 +132,49 @@ struct Frame {
     cache_const: Option<ConstId>,
     /// How many logical locals a resumed REPL `main` preserves on return.
     persistent_slots: Option<usize>,
+    cleanup: Option<Cleanup>,
+    deferred: Option<Box<Panic>>,
+    call_site: Site,
+    #[cfg(not(target_family = "wasm"))]
+    native: Option<crate::native::NativeState>,
+    #[cfg(not(target_family = "wasm"))]
+    native_resident: bool,
+    #[cfg(not(target_family = "wasm"))]
+    native_suppressed_pc: Option<usize>,
+}
+
+struct Cleanup {
+    pc: usize,
+    leaves: VecDeque<(FnId, Value)>,
+    shield_depth: usize,
+}
+
+struct Unwind {
+    primary: Box<Panic>,
+    contexts: Vec<UnwindContext>,
+    waiting: Option<usize>,
+    shield_depth: usize,
+}
+
+struct UnwindContext {
+    target_depth: usize,
+    resume: UnwindResume,
+    cursor: FrameUnwind,
+}
+
+#[derive(Clone, Copy)]
+enum UnwindResume {
+    Escape,
+    CleanupOp,
+    Cursor,
+}
+
+struct FrameUnwind {
+    site: Site,
+    drops: Vec<crate::check::linear::Drop>,
+    next: usize,
+    leaves: VecDeque<(FnId, Value)>,
+    arg: u32,
 }
 
 /// Everything a parked green thread has to remember. A context switch is three
@@ -116,20 +182,47 @@ struct Frame {
 struct Saved {
     frames: Vec<Frame>,
     regs: Vec<Slot>,
-    stack: Vec<StackEntry>,
+    stack: Rc<Vec<StackEntry>>,
     fuel: u32,
+    unwind: Option<Unwind>,
+}
+
+struct PendingTask {
+    body: BodyId,
+    captures: Vec<Capture>,
+    site: Site,
+    stack: Rc<Vec<StackEntry>>,
+}
+
+#[cfg(not(target_family = "wasm"))]
+struct PendingNativeTask {
+    body: BodyId,
+    captures: Vec<crate::native::NativeValue>,
+    site: Site,
+    stack: Rc<Vec<StackEntry>>,
 }
 
 /// Where a live scheduler slot is. A finished thread has no slot at all —
 /// its answer moved into the handle callers hold.
 enum TaskState {
     Running,
+    ReadyStart(PendingTask),
+    #[cfg(not(target_family = "wasm"))]
+    ReadyNative(PendingNativeTask),
     Ready(Saved),
     Blocked(Saved),
-    Cancelled,
+    Waiting(Saved),
+    Exiting(TaskExit),
+}
+
+enum TaskExit {
+    Root(Box<Panic>),
+    GlobalRoot,
+    Child,
 }
 
 struct Task {
+    heap: Option<TaskContext>,
     state: TaskState,
     /// The scope that waits for it. `main` is the one task without one.
     scope: Option<usize>,
@@ -139,7 +232,47 @@ struct Task {
     joiners: Vec<u32>,
     /// The handle callers hold. It outlives this slot, which is why the slot
     /// can be recycled the moment the thread retires.
-    handle: Heap<RefCell<TaskResult>>,
+    handle: SchedulerTaskHandle,
+    cancelling: bool,
+    global_cancel: bool,
+}
+
+enum SchedulerTaskHandle {
+    Heap(Heap<RefCell<TaskResult>>),
+    #[cfg(not(target_family = "wasm"))]
+    Compact(crate::native::NativeScalarTask),
+}
+
+impl SchedulerTaskHandle {
+    fn set_running(&self, id: u32) {
+        match self {
+            Self::Heap(handle) => *handle.borrow_mut() = TaskResult::Running(id),
+            #[cfg(not(target_family = "wasm"))]
+            Self::Compact(handle) => handle.set_running(id),
+        }
+    }
+
+    fn set_done(&self, value: Value) {
+        match self {
+            Self::Heap(handle) => *handle.borrow_mut() = TaskResult::Done(value),
+            #[cfg(not(target_family = "wasm"))]
+            Self::Compact(handle) => handle.set_done(match value {
+                Value::Int(value) => crate::native::NativeValue::Int(value),
+                Value::Float(value) => crate::native::NativeValue::Float(value),
+                Value::Bool(value) => crate::native::NativeValue::Bool(value),
+                Value::Unit => crate::native::NativeValue::Unit,
+                value => unreachable!("a compact scalar task returned {value:?}"),
+            }),
+        }
+    }
+
+    fn set_cancelled(&self) {
+        match self {
+            Self::Heap(handle) => *handle.borrow_mut() = TaskResult::Cancelled,
+            #[cfg(not(target_family = "wasm"))]
+            Self::Compact(handle) => handle.set_cancelled(),
+        }
+    }
 }
 
 /// One `scope { }` block: the tasks it started, and the failure that killed it.
@@ -153,13 +286,11 @@ struct Scope {
 pub struct Vm<'a> {
     program: &'a Program,
     checked: &'a Checked,
-    args: Vec<String>,
-    out: &'a mut dyn Write,
+    driver: &'a mut dyn crate::runtime::RuntimeDriver,
     consts: Vec<Option<Value>>,
-    stack: Vec<StackEntry>,
+    stack: Rc<Vec<StackEntry>>,
     frames: Vec<Frame>,
     regs: Vec<Slot>,
-    rng: u64,
     /// Scheduler slots. A retired thread's slot is emptied and reused, so a
     /// program that spawns forever does not grow forever.
     tasks: Vec<Option<Task>>,
@@ -168,56 +299,104 @@ pub struct Vm<'a> {
     free_scopes: Vec<usize>,
     current: usize,
     ready: VecDeque<usize>,
+    ready_queued: Vec<bool>,
+    schedule_event: u64,
     fuel: u32,
     /// Constant evaluation stays atomic even though its frames are data.
     const_frames: usize,
     /// The logical locals an outermost resumed frame left behind.
     saved_main: Option<MainState>,
+    unwind: Option<Unwind>,
+    root_failure: Option<Box<Panic>>,
+    terminating: bool,
+    termination_owner: Option<usize>,
+    global_exit: Option<Box<Panic>>,
+    global_suppressed: Vec<Panic>,
+    #[cfg(not(target_family = "wasm"))]
+    native: Option<&'a crate::native::NativeProgram>,
+    #[cfg(not(target_family = "wasm"))]
+    native_task_states: HashMap<BodyId, crate::native::NativeState>,
+}
+
+impl Drop for Vm<'_> {
+    fn drop(&mut self) {
+        heap::deactivate_frame();
+        heap::deactivate_task();
+        for task in self.tasks.iter_mut().flatten() {
+            if let Some(heap) = &mut task.heap {
+                heap.finish();
+            }
+        }
+    }
 }
 
 impl<'a> Vm<'a> {
     pub fn new(
         program: &'a Program,
         checked: &'a Checked,
-        args: Vec<String>,
-        seed: u64,
-        out: &'a mut dyn Write,
+        driver: &'a mut dyn crate::runtime::RuntimeDriver,
     ) -> Self {
+        let root_heap = TaskContext::new(true);
         Vm {
             program,
             checked,
-            args,
-            out,
+            driver,
             consts: vec![None; checked.world.consts.len()],
-            stack: Vec::new(),
+            stack: Rc::new(Vec::new()),
             frames: Vec::new(),
             regs: Vec::new(),
-            rng: seed,
             tasks: vec![Some(Task {
+                heap: Some(root_heap),
                 state: TaskState::Running,
                 scope: None,
                 open: Vec::new(),
                 joiners: Vec::new(),
-                handle: Heap::new(RefCell::new(TaskResult::Running(0))),
+                handle: SchedulerTaskHandle::Heap(Heap::new(RefCell::new(TaskResult::Running(0)))),
+                cancelling: false,
+                global_cancel: false,
             })],
             free_tasks: Vec::new(),
             scopes: Vec::new(),
             free_scopes: Vec::new(),
             current: 0,
             ready: VecDeque::new(),
+            ready_queued: vec![false],
+            schedule_event: 0,
             fuel: FUEL,
             const_frames: 0,
             saved_main: None,
+            unwind: None,
+            root_failure: None,
+            terminating: false,
+            termination_owner: None,
+            global_exit: None,
+            global_suppressed: Vec::new(),
+            #[cfg(not(target_family = "wasm"))]
+            native: None,
+            #[cfg(not(target_family = "wasm"))]
+            native_task_states: HashMap::new(),
         }
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    pub fn new_native(
+        program: &'a Program,
+        checked: &'a Checked,
+        driver: &'a mut dyn crate::runtime::RuntimeDriver,
+        native: &'a crate::native::NativeProgram,
+    ) -> Self {
+        let mut vm = Self::new(program, checked, driver);
+        vm.native = Some(native);
+        vm
     }
 
     pub fn call_named_fn(&mut self, id: FnId) -> Trap<Value> {
         let info = self.checked.world.fn_info(id);
         let (module, span, name) = (info.module, info.span, info.name.clone());
         let body = self.program.fns[id.0 as usize];
-        self.stack.push(StackEntry { name, module, span });
+        Rc::make_mut(&mut self.stack).push(StackEntry { name, module, span });
         let result = self.run_root(body);
-        self.stack.pop();
+        Rc::make_mut(&mut self.stack).pop();
         result
     }
 
@@ -244,13 +423,13 @@ impl<'a> Vm<'a> {
             state.slots.len() <= slots,
             "a resumed main cannot lose locals while its source only grows"
         );
-        self.stack.push(StackEntry { name, module, span });
+        Rc::make_mut(&mut self.stack).push(StackEntry { name, module, span });
 
         self.regs = state
             .slots
             .iter()
             .map(|slot| match slot {
-                Some(value) => Slot::Direct(value.clone()),
+                Some(value) => Slot::from_value(value.clone()),
                 None => Slot::Uninit,
             })
             .collect();
@@ -263,12 +442,22 @@ impl<'a> Vm<'a> {
             }
             let held = std::mem::replace(&mut self.regs[slot], Slot::Uninit);
             self.regs[slot] = match held {
+                Slot::Int(value) => Slot::Cell(Heap::new(RefCell::new(Value::Int(value)))),
+                Slot::Float(value) => Slot::Cell(Heap::new(RefCell::new(Value::Float(value)))),
+                Slot::Bool(value) => Slot::Cell(Heap::new(RefCell::new(Value::Bool(value)))),
+                Slot::Unit => Slot::Cell(Heap::new(RefCell::new(Value::Unit))),
                 Slot::Direct(value) => Slot::Cell(Heap::new(RefCell::new(value))),
+                #[cfg(not(target_family = "wasm"))]
+                Slot::Native(value) => Slot::Cell(Heap::new(RefCell::new(value.into_value()))),
                 Slot::Uninit => Slot::Uninit,
                 Slot::Cell(_) => unreachable!("session state stores values, not runtime cells"),
+                Slot::Borrowed(_) => {
+                    unreachable!("session state stores values, not runtime borrows")
+                }
             };
         }
         self.frames.push(Frame {
+            heap: FrameContext::new(self.program.body(body).reuse_capacity as usize),
             body,
             base: 0,
             pc: from,
@@ -280,6 +469,15 @@ impl<'a> Vm<'a> {
             persistent_slots: Some(slots),
             captures: Vec::new(),
             cells,
+            cleanup: None,
+            deferred: None,
+            call_site: Site { module, span },
+            #[cfg(not(target_family = "wasm"))]
+            native: None,
+            #[cfg(not(target_family = "wasm"))]
+            native_resident: false,
+            #[cfg(not(target_family = "wasm"))]
+            native_suppressed_pc: None,
         });
         loop {
             match self.step() {
@@ -287,12 +485,12 @@ impl<'a> Vm<'a> {
                 Ok(_) => {}
                 Err(panic) => {
                     self.unwind_frames();
-                    self.stack.pop();
+                    Rc::make_mut(&mut self.stack).pop();
                     return Err(panic);
                 }
             }
         }
-        self.stack.pop();
+        Rc::make_mut(&mut self.stack).pop();
         Ok(self
             .saved_main
             .take()
@@ -304,9 +502,9 @@ impl<'a> Vm<'a> {
         let (module, span) = (info.module, info.span);
         let name = format!("test \"{}\"", info.name);
         let body = self.program.tests[index];
-        self.stack.push(StackEntry { name, module, span });
+        Rc::make_mut(&mut self.stack).push(StackEntry { name, module, span });
         self.run_root(body)?;
-        self.stack.pop();
+        Rc::make_mut(&mut self.stack).pop();
         Ok(())
     }
 
@@ -316,6 +514,18 @@ impl<'a> Vm<'a> {
         &mut self,
         body: BodyId,
         args: Vec<Value>,
+        captures: Vec<Capture>,
+        ret: Ret,
+        site: Site,
+    ) -> Trap<()> {
+        let args = args.into_iter().map(Slot::from_value).collect();
+        self.push_frame_slots(body, args, captures, ret, site)
+    }
+
+    fn push_frame_slots(
+        &mut self,
+        body: BodyId,
+        args: Vec<Slot>,
         captures: Vec<Capture>,
         ret: Ret,
         site: Site,
@@ -345,6 +555,7 @@ impl<'a> Vm<'a> {
             self.const_frames += 1;
         }
         self.frames.push(Frame {
+            heap: FrameContext::new(info.reuse_capacity as usize),
             body,
             base,
             pc: 0,
@@ -356,31 +567,196 @@ impl<'a> Vm<'a> {
             named,
             cache_const,
             persistent_slots: None,
+            cleanup: None,
+            deferred: None,
+            call_site: site,
+            #[cfg(not(target_family = "wasm"))]
+            native: None,
+            #[cfg(not(target_family = "wasm"))]
+            native_resident: false,
+            #[cfg(not(target_family = "wasm"))]
+            native_suppressed_pc: None,
         });
-        for (index, value) in args.into_iter().enumerate() {
-            self.write_slot(base, index as u32, value);
+        for (index, slot) in args.into_iter().enumerate() {
+            let index = index as u32;
+            if self
+                .frames
+                .last()
+                .expect("new frame")
+                .cells
+                .contains(&index)
+            {
+                let value = self.materialize(slot);
+                self.write_slot(base, index, value);
+            } else {
+                self.regs[base + index as usize] = slot;
+            }
         }
         Ok(())
     }
 
     fn write_slot(&mut self, base: usize, slot: u32, value: Value) {
+        self.write_slot_slot(base, slot, Slot::from_value(value));
+    }
+
+    fn write_slot_slot(&mut self, base: usize, slot: u32, held: Slot) {
         let is_cell = self
             .frames
             .last()
             .is_some_and(|frame| frame.base == base && frame.cells.contains(&slot));
-        let entry = &mut self.regs[base + slot as usize];
-        match entry {
-            Slot::Cell(cell) => *cell.borrow_mut() = value,
-            _ if is_cell => *entry = Slot::Cell(Heap::new(RefCell::new(value))),
-            _ => *entry = Slot::Direct(value),
+        if is_cell {
+            let value = self.materialize(held);
+            let entry = &mut self.regs[base + slot as usize];
+            match entry {
+                Slot::Cell(cell) => *cell.borrow_mut() = value,
+                _ => *entry = Slot::Cell(Heap::new(RefCell::new(value))),
+            }
+            return;
         }
+        let entry = &mut self.regs[base + slot as usize];
+        *entry = held;
     }
 
     fn read_reg(&self, base: usize, reg: Reg) -> Value {
-        match &self.regs[base + reg as usize] {
-            Slot::Direct(value) => value.clone(),
-            Slot::Cell(cell) => cell.borrow().clone(),
+        self.read_absolute(base + reg as usize)
+    }
+
+    fn clone_absolute_slot(&self, slot: usize) -> Slot {
+        match &self.regs[slot] {
+            Slot::Int(value) => Slot::Int(*value),
+            Slot::Float(value) => Slot::Float(*value),
+            Slot::Bool(value) => Slot::Bool(*value),
+            Slot::Unit => Slot::Unit,
+            Slot::Direct(value) => Slot::Direct(value.clone()),
+            #[cfg(not(target_family = "wasm"))]
+            Slot::Native(value) => Slot::Native(value.clone()),
+            Slot::Cell(cell) => Slot::from_value(cell.borrow().clone()),
+            Slot::Borrowed(owner) => self.clone_absolute_slot(*owner),
             Slot::Uninit => unreachable!("the checker guarantees definite assignment"),
+        }
+    }
+
+    fn read_absolute(&self, slot: usize) -> Value {
+        match &self.regs[slot] {
+            Slot::Int(value) => Value::Int(*value),
+            Slot::Float(value) => Value::Float(*value),
+            Slot::Bool(value) => Value::Bool(*value),
+            Slot::Unit => Value::Unit,
+            Slot::Direct(value) => value.clone(),
+            #[cfg(not(target_family = "wasm"))]
+            Slot::Native(value) => value.clone().into_value(),
+            Slot::Cell(cell) => cell.borrow().clone(),
+            Slot::Borrowed(owner) => self.read_absolute(*owner),
+            Slot::Uninit => unreachable!("the checker guarantees definite assignment"),
+        }
+    }
+
+    fn read_int(&self, base: usize, reg: Reg) -> i64 {
+        self.read_absolute_int(base + reg as usize)
+    }
+
+    fn read_absolute_int(&self, slot: usize) -> i64 {
+        match &self.regs[slot] {
+            Slot::Int(value) => *value,
+            Slot::Direct(Value::Int(value)) => *value,
+            Slot::Cell(cell) => match &*cell.borrow() {
+                Value::Int(value) => *value,
+                _ => unreachable!("an Int register survived checking with another value"),
+            },
+            Slot::Borrowed(owner) => self.read_absolute_int(*owner),
+            _ => unreachable!("an Int register survived checking with another slot kind"),
+        }
+    }
+
+    fn read_float(&self, base: usize, reg: Reg) -> f64 {
+        self.read_absolute_float(base + reg as usize)
+    }
+
+    fn read_absolute_float(&self, slot: usize) -> f64 {
+        match &self.regs[slot] {
+            Slot::Float(value) => *value,
+            Slot::Direct(Value::Float(value)) => *value,
+            Slot::Cell(cell) => match &*cell.borrow() {
+                Value::Float(value) => *value,
+                _ => unreachable!("a Float register survived checking with another value"),
+            },
+            Slot::Borrowed(owner) => self.read_absolute_float(*owner),
+            _ => unreachable!("a Float register survived checking with another slot kind"),
+        }
+    }
+
+    fn read_bool(&self, base: usize, reg: Reg) -> bool {
+        self.read_absolute_bool(base + reg as usize)
+    }
+
+    fn read_absolute_bool(&self, slot: usize) -> bool {
+        match &self.regs[slot] {
+            Slot::Bool(value) => *value,
+            Slot::Direct(Value::Bool(value)) => *value,
+            Slot::Cell(cell) => match &*cell.borrow() {
+                Value::Bool(value) => *value,
+                _ => unreachable!("a Bool register survived checking with another value"),
+            },
+            Slot::Borrowed(owner) => self.read_absolute_bool(*owner),
+            _ => unreachable!("a Bool register survived checking with another slot kind"),
+        }
+    }
+
+    fn resolved_slot(&self, mut slot: usize) -> &Slot {
+        loop {
+            match &self.regs[slot] {
+                Slot::Borrowed(owner) => slot = *owner,
+                value => return value,
+            }
+        }
+    }
+
+    fn scalar_equal(&self, base: usize, a: Reg, b: Reg) -> Option<bool> {
+        match (
+            self.resolved_slot(base + a as usize),
+            self.resolved_slot(base + b as usize),
+        ) {
+            (Slot::Int(a), Slot::Int(b)) => Some(a == b),
+            (Slot::Float(a), Slot::Float(b)) => Some(a == b),
+            (Slot::Bool(a), Slot::Bool(b)) => Some(a == b),
+            (Slot::Unit, Slot::Unit) => Some(true),
+            _ => None,
+        }
+    }
+
+    fn native_variant_difference(&self, base: usize, a: Reg, b: Reg) -> Option<bool> {
+        #[cfg(not(target_family = "wasm"))]
+        fn tag(slot: &Slot) -> Option<(crate::check::types::EnumId, u32)> {
+            match slot {
+                Slot::Native(value) => value.enum_tag(),
+                Slot::Direct(Value::Enum { id, variant, .. }) => Some((*id, *variant)),
+                _ => None,
+            }
+        }
+
+        #[cfg(not(target_family = "wasm"))]
+        {
+            let a = tag(self.resolved_slot(base + a as usize))?;
+            let b = tag(self.resolved_slot(base + b as usize))?;
+            (a != b).then_some(false)
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            let _ = (base, a, b);
+            None
+        }
+    }
+
+    fn scalar_ordering(&self, base: usize, a: Reg, b: Reg) -> Option<std::cmp::Ordering> {
+        match (
+            self.resolved_slot(base + a as usize),
+            self.resolved_slot(base + b as usize),
+        ) {
+            (Slot::Int(a), Slot::Int(b)) => Some(a.cmp(b)),
+            (Slot::Float(a), Slot::Float(b)) => a.partial_cmp(b),
+            (Slot::Bool(a), Slot::Bool(b)) => Some(a.cmp(b)),
+            (Slot::Unit, Slot::Unit) => Some(std::cmp::Ordering::Equal),
+            _ => None,
         }
     }
 
@@ -388,7 +764,74 @@ impl<'a> Vm<'a> {
         let entry = &mut self.regs[base + reg as usize];
         match entry {
             Slot::Cell(cell) => *cell.borrow_mut() = value,
-            _ => *entry = Slot::Direct(value),
+            _ => *entry = Slot::from_value(value),
+        }
+    }
+
+    fn set_slot(&mut self, base: usize, reg: Reg, slot: Slot) {
+        let at = base + reg as usize;
+        if matches!(self.regs[at], Slot::Cell(_)) {
+            let value = self.materialize(slot);
+            let Slot::Cell(cell) = &self.regs[at] else {
+                unreachable!()
+            };
+            *cell.borrow_mut() = value;
+        } else {
+            self.regs[at] = slot;
+        }
+    }
+
+    fn set_int(&mut self, base: usize, reg: Reg, value: i64) {
+        self.set_slot(base, reg, Slot::Int(value));
+    }
+
+    fn set_float(&mut self, base: usize, reg: Reg, value: f64) {
+        self.set_slot(base, reg, Slot::Float(value));
+    }
+
+    fn set_bool(&mut self, base: usize, reg: Reg, value: bool) {
+        self.set_slot(base, reg, Slot::Bool(value));
+    }
+
+    fn materialize(&self, slot: Slot) -> Value {
+        match slot {
+            Slot::Int(value) => Value::Int(value),
+            Slot::Float(value) => Value::Float(value),
+            Slot::Bool(value) => Value::Bool(value),
+            Slot::Unit => Value::Unit,
+            Slot::Direct(value) => value,
+            #[cfg(not(target_family = "wasm"))]
+            Slot::Native(value) => value.into_value(),
+            Slot::Cell(cell) => cell.borrow().clone(),
+            Slot::Borrowed(owner) => self.read_absolute(owner),
+            Slot::Uninit => unreachable!("an initialized slot is materialized"),
+        }
+    }
+
+    fn slot_value(&self, slot: &Slot) -> Value {
+        match slot {
+            Slot::Int(value) => Value::Int(*value),
+            Slot::Float(value) => Value::Float(*value),
+            Slot::Bool(value) => Value::Bool(*value),
+            Slot::Unit => Value::Unit,
+            Slot::Direct(value) => value.clone(),
+            #[cfg(not(target_family = "wasm"))]
+            Slot::Native(value) => value.clone().into_value(),
+            Slot::Cell(cell) => cell.borrow().clone(),
+            Slot::Borrowed(owner) => self.read_absolute(*owner),
+            Slot::Uninit => unreachable!("an initialized slot is read"),
+        }
+    }
+
+    fn move_reg(&mut self, base: usize, reg: Reg) -> Slot {
+        let at = base + reg as usize;
+        match std::mem::replace(&mut self.regs[at], Slot::Uninit) {
+            Slot::Cell(cell) => {
+                let value = cell.borrow().clone();
+                self.regs[at] = Slot::Cell(cell);
+                Slot::from_value(value)
+            }
+            slot => slot,
         }
     }
 
@@ -397,42 +840,54 @@ impl<'a> Vm<'a> {
     /// Only for a register the compiler knows is dead: an argument window
     /// after the call reads it, a place after ownership passes to the callee.
     fn take_reg(&mut self, base: usize, reg: Reg) -> Value {
-        match &mut self.regs[base + reg as usize] {
-            Slot::Direct(value) => std::mem::replace(value, Value::unit()),
-            Slot::Cell(cell) => std::mem::replace(&mut *cell.borrow_mut(), Value::unit()),
-            Slot::Uninit => unreachable!("the checker guarantees definite assignment"),
-        }
+        let slot = self.move_reg(base, reg);
+        self.materialize(slot)
     }
 
     fn take_root(&mut self, frame: usize, root: Root) -> Value {
+        let slot = self.take_root_slot(frame, root);
+        self.materialize(slot)
+    }
+
+    fn take_root_slot(&mut self, frame: usize, root: Root) -> Slot {
         let f = &self.frames[frame];
         match root {
             Root::Local(slot) => {
                 let base = f.base;
-                self.take_reg(base, slot)
+                self.move_reg(base, slot)
             }
             Root::Capture(index) => match &f.captures[index as usize] {
-                Capture::Cell(cell) => std::mem::replace(&mut *cell.borrow_mut(), Value::unit()),
-                Capture::Snapshot(value) => value.clone(),
+                Capture::Cell(cell) => {
+                    Slot::from_value(std::mem::replace(&mut *cell.borrow_mut(), Value::unit()))
+                }
+                Capture::Snapshot(value) => Slot::from_value(value.clone()),
             },
         }
     }
 
     fn read_root(&self, frame: usize, root: Root) -> Value {
+        self.materialize(self.read_root_slot(frame, root))
+    }
+
+    fn read_root_slot(&self, frame: usize, root: Root) -> Slot {
         let f = &self.frames[frame];
         match root {
-            Root::Local(slot) => self.read_reg(f.base, slot),
-            Root::Capture(index) => f.captures[index as usize].read(),
+            Root::Local(slot) => self.clone_absolute_slot(f.base + slot as usize),
+            Root::Capture(index) => Slot::from_value(f.captures[index as usize].read()),
         }
     }
 
     fn write_root(&mut self, root: Root, value: Value) {
+        self.write_root_slot(root, Slot::from_value(value));
+    }
+
+    fn write_root_slot(&mut self, root: Root, slot: Slot) {
         let index = self.frames.len() - 1;
         let base = self.frames[index].base;
         match root {
-            Root::Local(slot) => self.write_slot(base, slot, value),
+            Root::Local(root) => self.write_slot_slot(base, root, slot),
             Root::Capture(capture) => match &self.frames[index].captures[capture as usize] {
-                Capture::Cell(cell) => *cell.borrow_mut() = value,
+                Capture::Cell(cell) => *cell.borrow_mut() = self.materialize(slot),
                 Capture::Snapshot(_) => unreachable!("the checker rejects snapshot mutation"),
             },
         }
@@ -459,28 +914,61 @@ impl<'a> Vm<'a> {
             Site { module, span },
         )?;
         loop {
+            if let Some(panic) = self.root_failure.take() {
+                return Err(panic);
+            }
             match self.step() {
                 Ok(Some(value)) if self.frames.is_empty() => {
                     if self.current == 0 {
                         return Ok(value);
                     }
                     let site = Site { module, span };
-                    self.finish_task(value, site)?;
+                    if self.task(self.current).cancelling {
+                        let panic = self.cancellation(site);
+                        self.fail_task(panic)?;
+                    } else {
+                        self.finish_task(value, site)?;
+                    }
                 }
                 Ok(_) => {}
                 Err(panic) => {
-                    if self.current == 0 {
-                        self.unwind_frames();
-                        return Err(panic);
+                    let site = Site {
+                        module: panic.module,
+                        span: panic.span,
+                    };
+                    if panic.termination.is_some() && self.termination_owner == Some(self.current) {
+                        self.start_global_exit(panic);
+                        if let Some(panic) = self.root_failure.take() {
+                            return Err(panic);
+                        }
+                        self.schedule(site)?;
+                    } else if self.task(self.current).global_cancel {
+                        self.absorb_global_signal(*panic);
+                        if self.current == 0 {
+                            self.start_exit(0, TaskExit::GlobalRoot);
+                        } else {
+                            self.start_exit(self.current, TaskExit::Child);
+                        }
+                        if let Some(panic) = self.root_failure.take() {
+                            return Err(panic);
+                        }
+                        self.schedule(site)?;
+                    } else if self.current == 0 {
+                        self.start_exit(0, TaskExit::Root(panic));
+                        if let Some(panic) = self.root_failure.take() {
+                            return Err(panic);
+                        }
+                        self.schedule(site)?;
+                    } else {
+                        self.fail_task(panic)?;
                     }
-                    self.fail_task(panic)?;
                 }
             }
         }
     }
 
     fn pop_frame(&mut self) -> Frame {
-        let frame = self.frames.pop().expect("a frame");
+        let mut frame = self.frames.pop().expect("a frame");
         if frame.cache_const.is_some() {
             self.const_frames -= 1;
         }
@@ -494,15 +982,28 @@ impl<'a> Vm<'a> {
                 .iter()
                 .map(|slot| match slot {
                     Slot::Uninit => None,
+                    Slot::Int(value) => Some(Value::Int(*value)),
+                    Slot::Float(value) => Some(Value::Float(*value)),
+                    Slot::Bool(value) => Some(Value::Bool(*value)),
+                    Slot::Unit => Some(Value::Unit),
                     Slot::Direct(value) => Some(value.clone()),
+                    #[cfg(not(target_family = "wasm"))]
+                    Slot::Native(value) => Some(value.clone().into_value()),
                     Slot::Cell(cell) => Some(cell.borrow().clone()),
+                    Slot::Borrowed(owner) => Some(self.read_absolute(*owner)),
                 })
                 .collect();
             self.saved_main = Some(MainState { slots });
         }
         self.regs.truncate(frame.base);
+        frame.heap.finish();
+        if let Some(caller) = self.frames.last() {
+            caller.heap.activate();
+        } else {
+            heap::deactivate_frame();
+        }
         if frame.named {
-            self.stack.pop();
+            Rc::make_mut(&mut self.stack).pop();
         }
         frame
     }
@@ -513,47 +1014,304 @@ impl<'a> Vm<'a> {
         }
     }
 
-    /// Executes one instruction. `Some(value)` means a frame returned.
+    fn begin_unwind(&mut self, panic: Box<Panic>) {
+        if panic.termination.is_some() && !self.terminating {
+            self.terminating = true;
+            self.termination_owner = Some(self.current);
+            self.cancel_machine(self.current);
+        }
+        self.cancel_open_children(self.current);
+        let site = Site {
+            module: panic.module,
+            span: panic.span,
+        };
+        let cleanup_owner = self
+            .frames
+            .iter()
+            .rposition(|frame| frame.cleanup.is_some())
+            .map(|index| index + 1);
+        let (primary, target_depth, resume) = match cleanup_owner {
+            Some(depth) => {
+                let owner = &mut self.frames[depth - 1];
+                let primary = match owner.deferred.take() {
+                    Some(mut primary) => {
+                        primary.suppressed.push(*panic);
+                        primary
+                    }
+                    None => panic,
+                };
+                (primary, depth, UnwindResume::CleanupOp)
+            }
+            None => (panic, 0, UnwindResume::Escape),
+        };
+        let cursor = self.unwind_cursor(site);
+        self.unwind = Some(Unwind {
+            primary,
+            contexts: vec![UnwindContext {
+                target_depth,
+                resume,
+                cursor,
+            }],
+            waiting: None,
+            shield_depth: self.task(self.current).open.len(),
+        });
+    }
+
+    fn unwind_cursor(&self, site: Site) -> FrameUnwind {
+        let drops = self
+            .checked
+            .tables(site.module)
+            .unwind_drops
+            .get(&site.span)
+            .cloned()
+            .unwrap_or_default();
+        FrameUnwind {
+            site,
+            drops,
+            next: 0,
+            leaves: VecDeque::new(),
+            arg: 0,
+        }
+    }
+
+    fn suppress_unwind(&mut self, failure: Panic, target_depth: usize) {
+        let site = Site {
+            module: failure.module,
+            span: failure.span,
+        };
+        self.unwind
+            .as_mut()
+            .expect("active unwind")
+            .primary
+            .suppressed
+            .push(failure);
+        let cursor = self.unwind_cursor(site);
+        let unwind = self.unwind.as_mut().expect("active unwind");
+        unwind.contexts.push(UnwindContext {
+            target_depth,
+            resume: UnwindResume::Cursor,
+            cursor,
+        });
+        unwind.waiting = None;
+    }
+
+    fn drive_unwind(&mut self) -> Trap<Option<Value>> {
+        loop {
+            let waiting = self.unwind.as_ref().and_then(|unwind| unwind.waiting);
+            if let Some(owner_depth) = waiting {
+                if self.frames.len() == owner_depth {
+                    self.unwind.as_mut().expect("active unwind").waiting = None;
+                    continue;
+                }
+                return match self.step_instruction() {
+                    Ok(_) => Ok(None),
+                    Err(failure) => {
+                        self.suppress_unwind(*failure, owner_depth);
+                        Ok(None)
+                    }
+                };
+            }
+
+            let leaf = self
+                .unwind
+                .as_mut()
+                .expect("active unwind")
+                .contexts
+                .last_mut()
+                .expect("unwind context")
+                .cursor
+                .leaves
+                .pop_front();
+            if let Some((close, value)) = leaf {
+                let context = self
+                    .unwind
+                    .as_ref()
+                    .expect("active unwind")
+                    .contexts
+                    .last()
+                    .expect("unwind context");
+                let arg = context.cursor.arg;
+                let site = context.cursor.site;
+                let owner = self.frames.len();
+                let frame = owner - 1;
+                let base = self.frames[frame].base;
+                self.set_reg(base, arg, value);
+                self.unwind.as_mut().expect("active unwind").waiting = Some(owner);
+                match self.call(
+                    frame,
+                    base,
+                    Invocation {
+                        dst: arg,
+                        callee: Callee::Fn(close),
+                        start: arg,
+                        count: 1,
+                        writebacks: 0,
+                    },
+                    site,
+                ) {
+                    Ok(_) => return Ok(None),
+                    Err(failure) => {
+                        self.unwind.as_mut().expect("active unwind").waiting = None;
+                        self.unwind
+                            .as_mut()
+                            .expect("active unwind")
+                            .primary
+                            .suppressed
+                            .push(*failure);
+                        continue;
+                    }
+                }
+            }
+
+            let drop = {
+                let cursor = &mut self
+                    .unwind
+                    .as_mut()
+                    .expect("active unwind")
+                    .contexts
+                    .last_mut()
+                    .expect("unwind context")
+                    .cursor;
+                let drop = cursor.drops.get(cursor.next).cloned();
+                if let Some(drop) = &drop {
+                    cursor.next += 1;
+                    cursor.arg = drop.slot;
+                }
+                drop
+            };
+            if let Some(drop) = drop {
+                let frame = self.frames.last().expect("frame being unwound");
+                let value = self.read_reg(frame.base, drop.slot);
+                let leaves = cleanup_plan(value, &self.checked.world, &drop.moved);
+                self.unwind
+                    .as_mut()
+                    .expect("active unwind")
+                    .contexts
+                    .last_mut()
+                    .expect("unwind context")
+                    .cursor
+                    .leaves = leaves;
+                continue;
+            }
+
+            let (target_depth, resume) = {
+                let context = self
+                    .unwind
+                    .as_ref()
+                    .expect("active unwind")
+                    .contexts
+                    .last()
+                    .expect("unwind context");
+                (context.target_depth, context.resume)
+            };
+            let frame = self.pop_frame();
+            if self.frames.len() > target_depth {
+                let cursor = self.unwind_cursor(frame.call_site);
+                self.unwind
+                    .as_mut()
+                    .expect("active unwind")
+                    .contexts
+                    .last_mut()
+                    .expect("unwind context")
+                    .cursor = cursor;
+                continue;
+            }
+            self.unwind.as_mut().expect("active unwind").contexts.pop();
+            match resume {
+                UnwindResume::Cursor => continue,
+                UnwindResume::CleanupOp => {
+                    let unwind = self.unwind.take().expect("active unwind");
+                    self.frames.last_mut().expect("cleanup owner").deferred = Some(unwind.primary);
+                    return Ok(None);
+                }
+                UnwindResume::Escape => {
+                    let unwind = self.unwind.take().expect("active unwind");
+                    return Err(unwind.primary);
+                }
+            }
+        }
+    }
+
     fn step(&mut self) -> Trap<Option<Value>> {
+        if self.unwind.is_some() {
+            return self.drive_unwind();
+        }
+        match self.step_instruction() {
+            Ok(value) => Ok(value),
+            Err(panic) => {
+                self.begin_unwind(panic);
+                self.drive_unwind()
+            }
+        }
+    }
+
+    /// Executes one instruction. `Some(value)` means a frame returned.
+    fn step_instruction(&mut self) -> Trap<Option<Value>> {
         let index = self.frames.len() - 1;
         let (body, base, pc) = {
             let frame = &self.frames[index];
             (frame.body, frame.base, frame.pc)
         };
         let info = self.program.body(body);
-        let op = info.code[pc];
-        let span = info.spans[pc];
+        let span = info.spans.get(pc).copied().unwrap_or(info.span);
         let module = info.module;
         if self.fuel == 0 {
             self.fuel = FUEL;
             // The scheduler's turn, and the point where a scope that lost a
             // child delivers that failure to its owner.
             if self.const_frames == 0 {
-                if let Some(panic) = self.pending_failure() {
+                if let Some(panic) = self.pending_failure(Site { module, span }) {
                     return Err(panic);
                 }
                 self.park(false, Site { module, span })?;
                 return Ok(None);
             }
         }
+        #[cfg(not(target_family = "wasm"))]
+        if let Some(native) = self.native {
+            let suppressed = self.frames[index].native_suppressed_pc.take() == Some(pc);
+            let supported = native.supports_region(body, pc);
+            if self.frames[index].native_resident && !supported {
+                self.export_native(index);
+            }
+            if supported && !suppressed {
+                if !self.frames[index].native_resident {
+                    self.import_native(index);
+                }
+                return self.step_native(index);
+            }
+        }
+        let op = info.code[pc];
         self.frames[index].pc += 1;
 
         match op {
-            Op::Int(dst, n) => self.set_reg(base, dst, Value::Int(n)),
-            Op::Float(dst, f) => self.set_reg(
+            Op::Int(dst, n) => self.set_int(base, dst, n),
+            Op::Float(dst, f) => self.set_float(
                 base,
                 dst,
-                Value::Float(checked_float(f).expect("lowering admits only finite Float literals")),
+                checked_float(f).expect("lowering admits only finite Float literals"),
             ),
-            Op::Bool(dst, b) => self.set_reg(base, dst, Value::Bool(b)),
+            Op::Bool(dst, b) => self.set_bool(base, dst, b),
             Op::Str(dst, index) => {
-                let text = Value::str(&self.program.strings[index as usize]);
+                let text = Value::interned_str(&self.program.strings[index as usize]);
                 self.set_reg(base, dst, text);
             }
-            Op::Unit(dst) => self.set_reg(base, dst, Value::unit()),
+            Op::Unit(dst) => self.set_slot(base, dst, Slot::Unit),
+            Op::Dup(dst, src) => {
+                let slot = self.clone_absolute_slot(base + src as usize);
+                self.set_slot(base, dst, slot);
+            }
             Op::Move(dst, src) => {
-                let value = self.read_reg(base, src);
-                self.set_reg(base, dst, value);
+                let value = self.move_reg(base, src);
+                self.set_slot(base, dst, value);
+            }
+            Op::Release(reg) => {
+                let persistent = self.frames[index]
+                    .persistent_slots
+                    .is_some_and(|count| (reg as usize) < count);
+                if !persistent && !matches!(self.regs[base + reg as usize], Slot::Cell(_)) {
+                    self.regs[base + reg as usize] = Slot::Uninit;
+                }
             }
             Op::FnRef(dst, id) => {
                 let info = self.checked.world.fn_info(id);
@@ -611,12 +1369,37 @@ impl<'a> Vm<'a> {
                 }
             }
             Op::Load(dst, root) => {
+                let slot = self.read_root_slot(index, root);
+                self.set_slot(base, dst, slot);
+            }
+            Op::Borrow(dst, Root::Local(slot)) => {
+                self.set_slot(base, dst, Slot::Borrowed(base + slot as usize));
+            }
+            Op::Borrow(dst, root) => {
                 let value = self.read_root(index, root);
                 self.set_reg(base, dst, value);
             }
+            Op::TakeLoad(dst, root) => {
+                let preserves = match root {
+                    Root::Local(slot) => self.frames[index]
+                        .persistent_slots
+                        .is_some_and(|count| (slot as usize) < count),
+                    Root::Capture(_) => false,
+                };
+                let slot = if preserves {
+                    self.read_root_slot(index, root)
+                } else {
+                    self.take_root_slot(index, root)
+                };
+                self.set_slot(base, dst, slot);
+            }
             Op::Store(root, src) => {
-                let value = self.read_reg(base, src);
-                self.write_root(root, value);
+                let slot = self.clone_absolute_slot(base + src as usize);
+                self.write_root_slot(root, slot);
+            }
+            Op::TakeStore(root, src) => {
+                let slot = self.move_reg(base, src);
+                self.write_root_slot(root, slot);
             }
 
             Op::AddInt(dst, a, b) => self.int_op(
@@ -649,12 +1432,40 @@ impl<'a> Vm<'a> {
             Op::RemInt(dst, a, b) => {
                 self.int_div(base, dst, (a, b), Site { module, span }, true)?
             }
+            Op::AddIntImm(dst, src, value) => self.int_imm(
+                base,
+                dst,
+                (src, value),
+                Site { module, span },
+                "+",
+                i64::checked_add,
+            )?,
+            Op::SubIntImm(dst, src, value) => self.int_imm(
+                base,
+                dst,
+                (src, value),
+                Site { module, span },
+                "-",
+                i64::checked_sub,
+            )?,
+            Op::MulIntImm(dst, src, value) => self.int_imm(
+                base,
+                dst,
+                (src, value),
+                Site { module, span },
+                "*",
+                i64::checked_mul,
+            )?,
+            Op::DivIntImm(dst, src, value) => {
+                self.int_div_imm(base, dst, src, value, Site { module, span }, false)?
+            }
+            Op::RemIntImm(dst, src, value) => {
+                self.int_div_imm(base, dst, src, value, Site { module, span }, true)?
+            }
             Op::NegInt(dst, src) => {
-                let Value::Int(n) = self.read_reg(base, src) else {
-                    unreachable!()
-                };
+                let n = self.read_int(base, src);
                 match n.checked_neg() {
-                    Some(v) => self.set_reg(base, dst, Value::Int(v)),
+                    Some(v) => self.set_int(base, dst, v),
                     None => {
                         return Err(self.raise_boxed(
                             module,
@@ -680,28 +1491,30 @@ impl<'a> Vm<'a> {
                 self.float_op(base, dst, a, b, BinOp::Rem, Site { module, span })?
             }
             Op::NegFloat(dst, src) => {
-                let Value::Float(f) = self.read_reg(base, src) else {
-                    unreachable!()
-                };
-                self.set_reg(
-                    base,
-                    dst,
-                    Value::Float(checked_float(-f).expect("negation stays finite")),
-                );
+                let f = self.read_float(base, src);
+                self.set_float(base, dst, checked_float(-f).expect("negation stays finite"));
             }
             Op::Not(dst, src) => {
-                let Value::Bool(b) = self.read_reg(base, src) else {
-                    unreachable!()
-                };
-                self.set_reg(base, dst, Value::Bool(!b));
+                let b = self.read_bool(base, src);
+                self.set_bool(base, dst, !b);
             }
             Op::Eq(dst, a, b) => {
-                let same = values_equal(&self.read_reg(base, a), &self.read_reg(base, b));
-                self.set_reg(base, dst, Value::Bool(same));
+                let same = self
+                    .scalar_equal(base, a, b)
+                    .or_else(|| self.native_variant_difference(base, a, b))
+                    .unwrap_or_else(|| {
+                        values_equal(&self.read_reg(base, a), &self.read_reg(base, b))
+                    });
+                self.set_bool(base, dst, same);
             }
             Op::Ne(dst, a, b) => {
-                let same = values_equal(&self.read_reg(base, a), &self.read_reg(base, b));
-                self.set_reg(base, dst, Value::Bool(!same));
+                let same = self
+                    .scalar_equal(base, a, b)
+                    .or_else(|| self.native_variant_difference(base, a, b))
+                    .unwrap_or_else(|| {
+                        values_equal(&self.read_reg(base, a), &self.read_reg(base, b))
+                    });
+                self.set_bool(base, dst, !same);
             }
             Op::Lt(dst, a, b) => self.compare(base, dst, a, b, |o| o.is_lt()),
             Op::Le(dst, a, b) => self.compare(base, dst, a, b, |o| o.is_le()),
@@ -715,27 +1528,94 @@ impl<'a> Vm<'a> {
                 self.frames[index].pc = target as usize;
             }
             Op::JumpIfFalse(cond, target) => {
-                if !matches!(self.read_reg(base, cond), Value::Bool(true)) {
+                if !self.read_bool(base, cond) {
                     self.frames[index].pc = target as usize;
                 }
             }
             Op::JumpIfTrue(cond, target) => {
-                if matches!(self.read_reg(base, cond), Value::Bool(true)) {
+                if self.read_bool(base, cond) {
                     self.frames[index].pc = target as usize;
                 }
             }
+            Op::JumpIfIntGe(value, limit, target) => {
+                if self.read_int(base, value) >= self.read_int(base, limit) {
+                    self.frames[index].pc = target as usize;
+                }
+            }
+            Op::IncrementInt(reg, target) => {
+                let Some(value) = self.read_int(base, reg).checked_add(1) else {
+                    return Err(self.raise_boxed(module, span, "Int overflow in `+`".to_string()));
+                };
+                self.set_int(base, reg, value);
+                self.fuel = self.fuel.saturating_sub(1);
+                self.frames[index].pc = target as usize;
+            }
             Op::Return(src) => {
-                let value = self.read_reg(base, src);
-                return Ok(Some(self.finish_frame(value)?));
+                let writebacks = self.frames[index].writebacks;
+                let is_writeback = self.program.writebacks[writebacks as usize]
+                    .iter()
+                    .any(|writeback| writeback.param == src);
+                let value = if is_writeback {
+                    self.clone_absolute_slot(base + src as usize)
+                } else {
+                    self.move_reg(base, src)
+                };
+                return Ok(Some(self.finish_frame_slot(value)?));
+            }
+            Op::Cleanup(src, cleanup) => {
+                let starts = self.frames[index]
+                    .cleanup
+                    .as_ref()
+                    .is_none_or(|state| state.pc != pc);
+                if starts {
+                    let mut leaves = VecDeque::new();
+                    for drop in &self.program.cleanups[cleanup as usize] {
+                        let value = self.read_reg(base, drop.slot);
+                        leaves.extend(cleanup_plan(value, &self.checked.world, &drop.moved));
+                    }
+                    let shield_depth = self.task(self.current).open.len();
+                    self.frames[index].cleanup = Some(Cleanup {
+                        pc,
+                        leaves,
+                        shield_depth,
+                    });
+                }
+                let leaf = self.frames[index]
+                    .cleanup
+                    .as_mut()
+                    .expect("cleanup state")
+                    .leaves
+                    .pop_front();
+                if let Some((close, value)) = leaf {
+                    self.frames[index].pc = pc;
+                    self.set_reg(base, src, value);
+                    return self.call(
+                        index,
+                        base,
+                        Invocation {
+                            dst: src,
+                            callee: Callee::Fn(close),
+                            start: src,
+                            count: 1,
+                            writebacks: 0,
+                        },
+                        Site { module, span },
+                    );
+                }
+                self.frames[index].cleanup = None;
+                if let Some(panic) = self.frames[index].deferred.take() {
+                    return Err(panic);
+                }
             }
 
             Op::List(dst, start, count) => {
-                let items = self.collect(base, start, count, false);
-                self.set_reg(base, dst, Value::List(WzList::new(items)));
+                let items = (0..count).map(|offset| self.take_reg(base, start + offset));
+                let list = WzList::from_values(items);
+                self.set_reg(base, dst, Value::List(list));
             }
             Op::Tuple(dst, start, count) => {
-                let items = self.collect(base, start, count, false);
-                self.set_reg(base, dst, Value::Tuple(Heap::new(items)));
+                let items = self.collect_heap(base, start, count);
+                self.set_reg(base, dst, Value::Tuple(items));
             }
             Op::Set(dst) => {
                 self.set_reg(base, dst, Value::Set(Heap::new(WzSet::default())));
@@ -746,8 +1626,8 @@ impl<'a> Vm<'a> {
             Op::MapLit(dst, start, pairs) => {
                 let mut map = WzMap::default();
                 for pair in 0..pairs {
-                    let key = self.read_reg(base, start + pair * 2);
-                    let value = self.read_reg(base, start + pair * 2 + 1);
+                    let key = self.take_reg(base, start + pair * 2);
+                    let value = self.take_reg(base, start + pair * 2 + 1);
                     let key = MapKey::of(&key).expect("the checker proved this key hashes");
                     map.insert(key, value);
                 }
@@ -759,18 +1639,27 @@ impl<'a> Vm<'a> {
             }
 
             Op::ReadPath(dst, src, path) => {
-                let value = self.read_reg(base, src);
-                let value = self.project(value, path, base, Site { module, span }, false)?;
+                let value = self.project_slot(src, path, base, Site { module, span }, false)?;
+                self.set_reg(base, dst, value);
+            }
+            Op::TakeReadPath(dst, src, path) => {
+                let value = if matches!(self.regs[base + src as usize], Slot::Borrowed(_)) {
+                    self.project_slot(src, path, base, Site { module, span }, false)?
+                } else {
+                    let value = self.take_reg(base, src);
+                    self.project(value, path, base, Site { module, span }, false)?
+                };
                 self.set_reg(base, dst, value);
             }
             Op::ReadPlace(dst, src, path) => {
-                let value = self.read_reg(base, src);
-                let value = self.project(value, path, base, Site { module, span }, true)?;
+                let value = self.project_slot(src, path, base, Site { module, span }, true)?;
                 self.set_reg(base, dst, value);
             }
             Op::CheckPlace(root, path) => {
-                let value = self.read_root(index, root);
-                self.project(value, path, base, Site { module, span }, true)?;
+                if !self.program.paths[path as usize].is_empty() {
+                    let value = self.read_root(index, root);
+                    self.project(value, path, base, Site { module, span }, true)?;
+                }
             }
             Op::TakePlace(dst, root, path) => {
                 let mut target = self.take_root(index, root);
@@ -783,6 +1672,10 @@ impl<'a> Vm<'a> {
                 let new = self.read_reg(base, src);
                 self.write_place(index, root, path, new, base, Site { module, span })?;
             }
+            Op::TakeWritePath(root, path, src) => {
+                let new = self.take_reg(base, src);
+                self.write_place(index, root, path, new, base, Site { module, span })?;
+            }
             Op::Project(dst, src, field) => {
                 let value = match self.read_reg(base, src) {
                     Value::Struct { fields, .. } => fields[field as usize].clone(),
@@ -792,6 +1685,40 @@ impl<'a> Vm<'a> {
                     other => unreachable!("projection of {other:?} survived checking"),
                 };
                 self.set_reg(base, dst, value);
+            }
+            Op::TakeProject(dst, src, field) => {
+                let value = self.move_reg(base, src);
+                #[cfg(not(target_family = "wasm"))]
+                let value = match value {
+                    Slot::Native(value) => {
+                        let value = value
+                            .take_project(field as usize)
+                            .expect("native projection survived checking");
+                        let value = match value {
+                            crate::native::NativeOwned::Scalar(
+                                crate::native::NativeValue::Int(value),
+                            ) => Slot::Int(value),
+                            crate::native::NativeOwned::Scalar(
+                                crate::native::NativeValue::Float(value),
+                            ) => Slot::Float(value),
+                            crate::native::NativeOwned::Scalar(
+                                crate::native::NativeValue::Bool(value),
+                            ) => Slot::Bool(value),
+                            crate::native::NativeOwned::Scalar(
+                                crate::native::NativeValue::Unit,
+                            ) => Slot::Unit,
+                            crate::native::NativeOwned::Object(value) => Slot::Native(value),
+                        };
+                        self.set_slot(base, dst, value);
+                        return Ok(None);
+                    }
+                    value => value,
+                };
+                self.set_reg(
+                    base,
+                    dst,
+                    take_field(self.materialize(value), field as usize),
+                );
             }
 
             Op::Spawn(dst, src) => {
@@ -856,14 +1783,39 @@ impl<'a> Vm<'a> {
             }
 
             Op::IsVariant(dst, src, enm, variant) => {
+                #[cfg(not(target_family = "wasm"))]
+                let native = match self.resolved_slot(base + src as usize) {
+                    Slot::Native(value) => value.enum_tag(),
+                    _ => None,
+                };
+                #[cfg(not(target_family = "wasm"))]
+                let hit = native.map_or_else(
+                    || {
+                        matches!(
+                            self.read_reg(base, src),
+                            Value::Enum { id, variant: v, .. } if id == enm && v == variant
+                        )
+                    },
+                    |(id, actual)| id == enm && actual == variant,
+                );
+                #[cfg(target_family = "wasm")]
                 let hit = matches!(
                     self.read_reg(base, src),
                     Value::Enum { id, variant: v, .. } if id == enm && v == variant
                 );
-                self.set_reg(base, dst, Value::Bool(hit));
+                self.set_bool(base, dst, hit);
             }
             Op::Some(dst, src) => {
                 let inner = self.read_reg(base, src);
+                let value = Value::Enum {
+                    id: self.checked.world.option,
+                    variant: 0,
+                    payload: Heap::new(vec![inner]),
+                };
+                self.set_reg(base, dst, value);
+            }
+            Op::TakeSome(dst, src) => {
+                let inner = self.take_reg(base, src);
                 let value = Value::Enum {
                     id: self.checked.world.option,
                     variant: 0,
@@ -880,28 +1832,33 @@ impl<'a> Vm<'a> {
                 self.set_reg(base, dst, value);
             }
             Op::IterLen(dst, src) => {
-                let len = match self.read_reg(base, src) {
-                    Value::List(items) => items.len(),
-                    Value::Map(map) => map.len(),
-                    Value::Set(set) => set.len(),
-                    Value::Deque(deque) => deque.len(),
-                    other => unreachable!("iterating {other:?} survived checking"),
-                };
-                self.set_reg(base, dst, Value::Int(len as i64));
+                let len = iter_len(&self.read_reg(base, src));
+                self.set_int(base, dst, len as i64);
             }
             Op::IterElem(dst, src, at) => {
-                let Value::Int(at) = self.read_reg(base, at) else {
-                    unreachable!()
-                };
-                let value = match self.read_reg(base, src) {
-                    Value::List(items) => items[at as usize].clone(),
-                    Value::Map(map) => {
-                        let (key, value) = map.iter().nth(at as usize).expect("in range");
-                        Value::Tuple(Heap::new(vec![key.to_value(), value.clone()]))
+                let at = self.read_int(base, at);
+                let value = iter_element(&self.read_reg(base, src), at as usize);
+                self.set_reg(base, dst, value);
+            }
+            Op::IterTake(dst, src, at) => {
+                let at = self.read_int(base, at);
+                #[cfg(not(target_family = "wasm"))]
+                if matches!(self.regs[base + src as usize], Slot::Native(_)) {
+                    let slot = self.move_reg(base, src);
+                    self.regs[base + src as usize] = Slot::Direct(self.materialize(slot));
+                }
+                let value = match &mut self.regs[base + src as usize] {
+                    Slot::Direct(value) => take_iter_element(value, at as usize),
+                    Slot::Cell(cell) => take_iter_element(&mut cell.borrow_mut(), at as usize),
+                    Slot::Borrowed(_) => {
+                        unreachable!("a consuming iterator cannot borrow its collection")
                     }
-                    Value::Set(set) => set.iter().nth(at as usize).expect("in range").to_value(),
-                    Value::Deque(deque) => deque[at as usize].clone(),
-                    other => unreachable!("iterating {other:?} survived checking"),
+                    Slot::Int(_) | Slot::Float(_) | Slot::Bool(_) | Slot::Unit => {
+                        unreachable!("an iterable survived checking as a scalar")
+                    }
+                    #[cfg(not(target_family = "wasm"))]
+                    Slot::Native(_) => unreachable!("native iterables are materialized"),
+                    Slot::Uninit => unreachable!("the iterator binding is initialized"),
                 };
                 self.set_reg(base, dst, value);
             }
@@ -915,9 +1872,237 @@ impl<'a> Vm<'a> {
         Ok(None)
     }
 
+    #[cfg(not(target_family = "wasm"))]
+    fn step_native(&mut self, index: usize) -> Trap<Option<Value>> {
+        use crate::native::{NativeChunk, NativeValue};
+
+        let mut state = self.frames[index]
+            .native
+            .take()
+            .expect("a native frame has resumable state");
+        let (chunk, fuel) = self
+            .native
+            .expect("a native frame requires a native program")
+            .run_chunk(&mut state, self.fuel)
+            .expect("native eligibility and saved state agree");
+        self.fuel = fuel;
+        if let Err(panic) = self.flush_native_tasks(&mut state) {
+            let frame = &mut self.frames[index];
+            frame.pc = state.pc() as usize;
+            frame.native = Some(state);
+            frame.native_resident = true;
+            return Err(panic);
+        }
+        match chunk {
+            NativeChunk::Yielded => {
+                let frame = &mut self.frames[index];
+                frame.pc = state.pc() as usize;
+                frame.native = Some(state);
+                frame.native_resident = true;
+                Ok(None)
+            }
+            NativeChunk::VmFallback => {
+                let pc = state.pc() as usize;
+                let frame = &mut self.frames[index];
+                frame.pc = pc;
+                frame.native = Some(state);
+                frame.native_resident = true;
+                self.export_native(index);
+                self.frames[index].native_suppressed_pc = Some(pc);
+                Ok(None)
+            }
+            NativeChunk::Returned(value) => {
+                let value = match value {
+                    NativeValue::Int(value) => Value::Int(value),
+                    NativeValue::Float(value) => Value::Float(value),
+                    NativeValue::Bool(value) => Value::Bool(value),
+                    NativeValue::Unit => Value::Unit,
+                };
+                Ok(Some(self.finish_frame(value)?))
+            }
+            NativeChunk::Trapped(trap) => {
+                let stack_depth = self.stack.len();
+                for frame in state.take_trap_frames() {
+                    let callee = self.program.body(frame.body);
+                    let caller = self.program.body(frame.caller);
+                    Rc::make_mut(&mut self.stack).push(StackEntry {
+                        name: callee.name.clone(),
+                        module: caller.module,
+                        span: caller.spans[frame.call_pc as usize],
+                    });
+                }
+                let body = self.program.body(trap.body);
+                let panic = self.raise_boxed(
+                    body.module,
+                    body.spans[trap.pc as usize],
+                    trap.kind.message().to_string(),
+                );
+                Rc::make_mut(&mut self.stack).truncate(stack_depth);
+                Err(panic)
+            }
+        }
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    fn flush_native_tasks(&mut self, state: &mut crate::native::NativeState) -> Trap<()> {
+        let body = self.program.body(state.root_body());
+        for task in state.take_pending_tasks() {
+            let site = Site {
+                module: body.module,
+                span: body.spans[task.pc as usize],
+            };
+            self.register_native_task(task.body, task.captures, task.handle, site)?;
+        }
+        Ok(())
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    fn import_native(&mut self, index: usize) {
+        use crate::native::NativeValue;
+
+        let (body, base, pc) = {
+            let frame = &self.frames[index];
+            (frame.body, frame.base, frame.pc)
+        };
+        let mut state = self.frames[index].native.take().unwrap_or_else(|| {
+            self.native
+                .expect("a native region requires a native program")
+                .start_region(body)
+                .expect("a supported native region has compiled state")
+        });
+        state.set_pc(pc);
+        state.clear_all();
+        let registers = self.program.body(body).registers as usize;
+        for reg in 0..registers {
+            let at = base + reg;
+            if matches!(self.regs[at], Slot::Native(_)) {
+                let Slot::Native(value) = std::mem::replace(&mut self.regs[at], Slot::Uninit)
+                else {
+                    unreachable!()
+                };
+                state.write_native_object(reg as Reg, value);
+                continue;
+            }
+            if matches!(&self.regs[at], Slot::Direct(value) if crate::native::NativeState::can_own(value))
+            {
+                let Slot::Direct(value) = std::mem::replace(&mut self.regs[at], Slot::Uninit)
+                else {
+                    unreachable!()
+                };
+                state.write_owned(reg as Reg, value);
+                continue;
+            }
+            let value = match &self.regs[at] {
+                Slot::Int(value) => Some(NativeValue::Int(*value)),
+                Slot::Float(value) => Some(NativeValue::Float(*value)),
+                Slot::Bool(value) => Some(NativeValue::Bool(*value)),
+                Slot::Unit => Some(NativeValue::Unit),
+                Slot::Native(_) => unreachable!("native slots were imported first"),
+                Slot::Borrowed(_) => continue,
+                Slot::Direct(_) | Slot::Cell(_) => {
+                    state.mark_opaque(reg as Reg);
+                    None
+                }
+                Slot::Uninit => None,
+            };
+            if let Some(value) = value {
+                state.write(reg as Reg, value);
+            }
+        }
+        for reg in 0..registers {
+            let owner = match &self.regs[base + reg] {
+                Slot::Borrowed(owner) => *owner,
+                _ => continue,
+            };
+            let value = if (base..base + registers).contains(&owner) {
+                let owner = (owner - base) as Reg;
+                if state.write_borrowed(reg as Reg, owner) {
+                    None
+                } else {
+                    state.read(owner)
+                }
+            } else {
+                match self.read_absolute(owner) {
+                    Value::Int(value) => Some(NativeValue::Int(value)),
+                    Value::Float(value) => Some(NativeValue::Float(value)),
+                    Value::Bool(value) => Some(NativeValue::Bool(value)),
+                    Value::Unit => Some(NativeValue::Unit),
+                    _ => None,
+                }
+            };
+            match value {
+                Some(value) => state.write(reg as Reg, value),
+                None if !state.borrowed(reg as Reg) => state.mark_opaque(reg as Reg),
+                None => {}
+            }
+        }
+        let frame = &mut self.frames[index];
+        frame.native = Some(state);
+        frame.native_resident = true;
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    fn export_native(&mut self, index: usize) {
+        let (body, base) = {
+            let frame = &self.frames[index];
+            (frame.body, frame.base)
+        };
+        let registers = self.program.body(body).registers as usize;
+        self.regs.resize_with(base + registers, || Slot::Uninit);
+        let borrow_owners: Vec<_> = {
+            let state = self.frames[index]
+                .native
+                .as_ref()
+                .expect("resident native registers have state");
+            (0..registers)
+                .map(|reg| {
+                    state
+                        .borrowed(reg as Reg)
+                        .then(|| state.borrow_owner(reg as Reg))
+                        .flatten()
+                })
+                .collect()
+        };
+        for reg in 0..registers {
+            let reg = reg as Reg;
+            let state = self.frames[index]
+                .native
+                .as_mut()
+                .expect("resident native registers have state");
+            if state.opaque(reg) {
+                continue;
+            }
+            self.regs[base + reg as usize] = if state.borrowed(reg) {
+                Slot::Borrowed(
+                    base + borrow_owners[reg as usize].expect("a native borrow keeps its owner")
+                        as usize,
+                )
+            } else if state.owned(reg) {
+                Slot::Native(
+                    state
+                        .take_native_object(reg)
+                        .expect("a native object register owns its arena value"),
+                )
+            } else {
+                match state.read(reg) {
+                    Some(crate::native::NativeValue::Int(value)) => Slot::Int(value),
+                    Some(crate::native::NativeValue::Float(value)) => Slot::Float(value),
+                    Some(crate::native::NativeValue::Bool(value)) => Slot::Bool(value),
+                    Some(crate::native::NativeValue::Unit) => Slot::Unit,
+                    None => Slot::Uninit,
+                }
+            };
+        }
+        self.frames[index].native_resident = false;
+    }
+
     /// Pops the returning frame, copies inout parameters back, and hands the
     /// value to the caller.
     fn finish_frame(&mut self, value: Value) -> Trap<Value> {
+        self.finish_frame_slot(Slot::from_value(value))
+    }
+
+    fn finish_frame_slot(&mut self, value: Slot) -> Trap<Value> {
         let frame = self.frames.last().expect("a frame");
         let (base, dst, caller_base, writebacks, cache_const) = (
             frame.base,
@@ -932,10 +2117,10 @@ impl<'a> Vm<'a> {
             .collect();
         self.pop_frame();
         if let Some(id) = cache_const {
-            self.consts[id.0 as usize] = Some(value.clone());
+            self.consts[id.0 as usize] = Some(self.slot_value(&value));
         }
         if caller_base == usize::MAX {
-            return Ok(value);
+            return Ok(self.materialize(value));
         }
         for (root, path, at, final_value) in finals {
             let frame = self.frames.len() - 1;
@@ -954,8 +2139,8 @@ impl<'a> Vm<'a> {
                 Site { module, span: at },
             )?;
         }
-        self.set_reg(caller_base, dst, value.clone());
-        Ok(value)
+        self.set_slot(caller_base, dst, value);
+        Ok(Value::Unit)
     }
 
     /// Empties the argument window into the call.
@@ -977,6 +2162,16 @@ impl<'a> Vm<'a> {
             .collect()
     }
 
+    fn collect_slots(&mut self, base: usize, start: Reg, count: u32) -> Vec<Slot> {
+        (0..count)
+            .map(|offset| self.move_reg(base, start + offset))
+            .collect()
+    }
+
+    fn collect_heap(&mut self, base: usize, start: Reg, count: u32) -> Heap<Vec<Value>> {
+        Heap::from_values((0..count).map(|offset| self.take_reg(base, start + offset)))
+    }
+
     fn compare(
         &mut self,
         base: usize,
@@ -985,8 +2180,14 @@ impl<'a> Vm<'a> {
         b: Reg,
         test: fn(std::cmp::Ordering) -> bool,
     ) {
-        let ordering = compare_values(&self.read_reg(base, a), &self.read_reg(base, b));
-        self.set_reg(base, dst, Value::Bool(test(ordering)));
+        let ordering = self.scalar_ordering(base, a, b).unwrap_or_else(|| {
+            compare_values(
+                self.world().desc,
+                &self.read_reg(base, a),
+                &self.read_reg(base, b),
+            )
+        });
+        self.set_bool(base, dst, test(ordering));
     }
 
     fn int_op(
@@ -1000,13 +2201,10 @@ impl<'a> Vm<'a> {
     ) -> Trap<()> {
         let (a, b) = operands;
         let (Site { module, span }, _) = (site, ());
-        let (Value::Int(x), Value::Int(y)) = (self.read_reg(base, a), self.read_reg(base, b))
-        else {
-            unreachable!("Int operands survived checking")
-        };
+        let (x, y) = (self.read_int(base, a), self.read_int(base, b));
         match op(x, y) {
             Some(value) => {
-                self.set_reg(base, dst, Value::Int(value));
+                self.set_int(base, dst, value);
                 Ok(())
             }
             None => Err(self.raise_boxed(module, span, format!("Int overflow in `{symbol}`"))),
@@ -1023,10 +2221,7 @@ impl<'a> Vm<'a> {
     ) -> Trap<()> {
         let (a, b) = operands;
         let Site { module, span } = site;
-        let (Value::Int(x), Value::Int(y)) = (self.read_reg(base, a), self.read_reg(base, b))
-        else {
-            unreachable!("Int operands survived checking")
-        };
+        let (x, y) = (self.read_int(base, a), self.read_int(base, b));
         if y == 0 {
             let what = if remainder { "modulo" } else { "division" };
             return Err(self.raise_boxed(module, span, format!("{what} by zero")));
@@ -1042,12 +2237,67 @@ impl<'a> Vm<'a> {
         };
         match value {
             Some(value) => {
-                self.set_reg(base, dst, Value::Int(value));
+                self.set_int(base, dst, value);
                 Ok(())
             }
             None => {
                 let what = if remainder { "%" } else { "/" };
                 Err(self.raise_boxed(module, span, format!("Int overflow in `{what}`")))
+            }
+        }
+    }
+
+    fn int_imm(
+        &mut self,
+        base: usize,
+        dst: Reg,
+        operand: (Reg, i64),
+        site: Site,
+        symbol: &str,
+        op: fn(i64, i64) -> Option<i64>,
+    ) -> Trap<()> {
+        let (src, value) = operand;
+        let lhs = self.read_int(base, src);
+        match op(lhs, value) {
+            Some(result) => {
+                self.set_int(base, dst, result);
+                Ok(())
+            }
+            None => Err(self.raise_boxed(
+                site.module,
+                site.span,
+                format!("Int overflow in `{symbol}`"),
+            )),
+        }
+    }
+
+    fn int_div_imm(
+        &mut self,
+        base: usize,
+        dst: Reg,
+        src: Reg,
+        value: i64,
+        site: Site,
+        remainder: bool,
+    ) -> Trap<()> {
+        let lhs = self.read_int(base, src);
+        if value == 0 {
+            let what = if remainder { "modulo" } else { "division" };
+            return Err(self.raise_boxed(site.module, site.span, format!("{what} by zero")));
+        }
+        let result = if remainder {
+            Some(lhs.wrapping_rem(value))
+        } else {
+            lhs.checked_div(value)
+        };
+        match result {
+            Some(result) => {
+                self.set_int(base, dst, result);
+                Ok(())
+            }
+            None => {
+                let what = if remainder { "%" } else { "/" };
+                Err(self.raise_boxed(site.module, site.span, format!("Int overflow in `{what}`")))
             }
         }
     }
@@ -1061,13 +2311,10 @@ impl<'a> Vm<'a> {
         op: BinOp,
         site: Site,
     ) -> Trap<()> {
-        let (Value::Float(x), Value::Float(y)) = (self.read_reg(base, a), self.read_reg(base, b))
-        else {
-            unreachable!("Float operands survived checking")
-        };
+        let (x, y) = (self.read_float(base, a), self.read_float(base, b));
         let value = float_binary(op, x, y)
             .map_err(|message| self.raise_boxed(site.module, site.span, message.into()))?;
-        self.set_reg(base, dst, Value::Float(value));
+        self.set_float(base, dst, value);
         Ok(())
     }
 
@@ -1087,6 +2334,7 @@ impl<'a> Vm<'a> {
                     Capture::Cell(Heap::new(RefCell::new(self.read_reg(base, *slot))))
                 }
                 CaptureSrc::LocalCopy(slot) => Capture::Snapshot(self.read_reg(base, *slot)),
+                CaptureSrc::LocalMove(slot) => Capture::Snapshot(self.take_reg(base, *slot)),
                 CaptureSrc::CaptureShared(index) => {
                     match &self.frames[frame].captures[*index as usize] {
                         Capture::Cell(cell) => Capture::Cell(cell.clone()),
@@ -1099,6 +2347,14 @@ impl<'a> Vm<'a> {
                 CaptureSrc::CaptureCopy(index) => {
                     Capture::Snapshot(self.frames[frame].captures[*index as usize].read())
                 }
+                CaptureSrc::CaptureMove(index) => {
+                    match &mut self.frames[frame].captures[*index as usize] {
+                        Capture::Cell(cell) => Capture::Snapshot(cell.borrow().clone()),
+                        Capture::Snapshot(value) => {
+                            Capture::Snapshot(std::mem::replace(value, Value::unit()))
+                        }
+                    }
+                }
             })
             .collect();
         Value::Closure(Heap::new(ClosureValue {
@@ -1109,6 +2365,105 @@ impl<'a> Vm<'a> {
     }
 
     // ---- projection ----
+
+    fn project_slot(
+        &self,
+        src: Reg,
+        path: u32,
+        base: usize,
+        site: Site,
+        as_place: bool,
+    ) -> Trap<Value> {
+        let projs = &self.program.paths[path as usize];
+        if projs.is_empty() {
+            return Ok(self.read_reg(base, src));
+        }
+        match self.resolved_slot(base + src as usize) {
+            Slot::Direct(value) => self.project_ref(value, projs, base, site, as_place),
+            #[cfg(not(target_family = "wasm"))]
+            Slot::Native(value) => {
+                self.project_ref(&value.clone().into_value(), projs, base, site, as_place)
+            }
+            Slot::Cell(cell) => self.project_ref(&cell.borrow(), projs, base, site, as_place),
+            Slot::Int(_) | Slot::Float(_) | Slot::Bool(_) | Slot::Unit => {
+                unreachable!("a projected value survived checking as a scalar")
+            }
+            Slot::Borrowed(_) => unreachable!("resolved slots are not borrowed"),
+            Slot::Uninit => unreachable!("a projected register is initialized"),
+        }
+    }
+
+    fn project_ref(
+        &self,
+        value: &Value,
+        projs: &[Proj],
+        base: usize,
+        site: Site,
+        as_place: bool,
+    ) -> Trap<Value> {
+        let Some((proj, rest)) = projs.split_first() else {
+            return Ok(value.clone());
+        };
+        let Site { module, span } = site;
+        match (proj, value) {
+            (Proj::Field(index), Value::Struct { fields, .. }) => {
+                self.project_ref(&fields[*index as usize], rest, base, site, as_place)
+            }
+            (Proj::Field(index), Value::Tuple(items)) => {
+                self.project_ref(&items[*index as usize], rest, base, site, as_place)
+            }
+            (Proj::Field(index), Value::List(items)) => {
+                self.project_ref(&items[*index as usize], rest, base, site, as_place)
+            }
+            (Proj::Field(index), Value::Enum { payload, .. }) => {
+                self.project_ref(&payload[*index as usize], rest, base, site, as_place)
+            }
+            (Proj::Index(reg), Value::List(items)) => {
+                let at = self.read_int(base, *reg);
+                match usize::try_from(at).ok().filter(|i| *i < items.len()) {
+                    Some(index) => self.project_ref(&items[index], rest, base, site, as_place),
+                    None => Err(self.raise_boxed(
+                        module,
+                        span,
+                        format!("index {at} is out of bounds (length {})", items.len()),
+                    )),
+                }
+            }
+            (Proj::Key(reg), Value::Map(map)) => {
+                let key = self.read_reg(base, *reg);
+                let key = MapKey::of(&key).expect("the checker proved this key hashes");
+                match (map.get(&key), as_place) {
+                    (Some(found), true) => self.project_ref(found, rest, base, site, as_place),
+                    (Some(found), false) => {
+                        let option = Value::Enum {
+                            id: self.checked.world.option,
+                            variant: 0,
+                            payload: Heap::new(vec![found.clone()]),
+                        };
+                        self.project_ref(&option, rest, base, site, as_place)
+                    }
+                    (None, true) => {
+                        Err(self.raise_boxed(module, span, "no value for this key".to_string()))
+                    }
+                    (None, false) => {
+                        let option = Value::Enum {
+                            id: self.checked.world.option,
+                            variant: 1,
+                            payload: Heap::new(Vec::new()),
+                        };
+                        self.project_ref(&option, rest, base, site, as_place)
+                    }
+                }
+            }
+            (Proj::Slice(range), value) => {
+                let range = self.read_reg(base, *range);
+                let sliced = slice_list(value, &range, self.checked.world.range)
+                    .map_err(|message| self.raise_boxed(module, span, message))?;
+                self.project_ref(&sliced, rest, base, site, as_place)
+            }
+            (proj, other) => unreachable!("{proj:?} of {other:?} survived checking"),
+        }
+    }
 
     fn project(
         &mut self,
@@ -1126,9 +2481,7 @@ impl<'a> Vm<'a> {
                     fields[*index as usize].clone()
                 }
                 (Proj::Index(reg), Value::List(items)) => {
-                    let Value::Int(at) = self.read_reg(base, *reg) else {
-                        unreachable!()
-                    };
+                    let at = self.read_int(base, *reg);
                     match usize::try_from(at).ok().filter(|i| *i < items.len()) {
                         Some(index) => items[index].clone(),
                         None => {
@@ -1233,9 +2586,7 @@ impl<'a> Vm<'a> {
                 self.take_projected(&mut fields[*index as usize], rest, base, site)
             }
             (Proj::Index(reg), Value::List(items)) => {
-                let Value::Int(at) = self.read_reg(base, *reg) else {
-                    unreachable!()
-                };
+                let at = self.read_int(base, *reg);
                 let len = items.len();
                 match usize::try_from(at).ok().filter(|i| *i < len) {
                     Some(index) => {
@@ -1308,9 +2659,7 @@ impl<'a> Vm<'a> {
                 self.write_projected(&mut fields[*index as usize], rest, new, base, site)
             }
             (Proj::Index(reg), Value::List(items)) => {
-                let Value::Int(at) = self.read_reg(base, *reg) else {
-                    unreachable!()
-                };
+                let at = self.read_int(base, *reg);
                 let len = items.len();
                 match usize::try_from(at).ok().filter(|i| *i < len) {
                     Some(index) => {
@@ -1383,17 +2732,18 @@ impl<'a> Vm<'a> {
             count,
             writebacks,
         } = call;
-        let restartable = match callee {
-            Callee::Builtin(id) => blocking(self.checked.world.builtin(id).kind),
-            _ => false,
-        };
-        let args = self.collect(base, start, count, restartable);
         match callee {
             Callee::Fn(id) => {
                 let body = self.program.fns[id.0 as usize];
                 let name = self.checked.world.fn_info(id).name.clone();
-                self.stack.push(StackEntry { name, module, span });
-                self.push_frame(
+                #[cfg(not(target_family = "wasm"))]
+                if writebacks == 0 && self.native.is_some_and(|native| native.supports(body)) {
+                    let args = self.collect_slots(base, start, count);
+                    return self.call_native(body, args, dst, base, site, name);
+                }
+                let args = self.collect_slots(base, start, count);
+                Rc::make_mut(&mut self.stack).push(StackEntry { name, module, span });
+                self.push_frame_slots(
                     body,
                     args,
                     Vec::new(),
@@ -1410,8 +2760,15 @@ impl<'a> Vm<'a> {
             }
             Callee::Builtin(id) => {
                 let kind = self.checked.world.builtin(id).kind;
+                let args = self.collect(base, start, count, blocking(kind));
                 if let Some(outcome) = self.concurrency(kind, &args, site) {
                     if let Some(value) = outcome? {
+                        for offset in 0..count {
+                            let at = base + (start + offset) as usize;
+                            if !matches!(self.regs[at], Slot::Cell(_)) {
+                                self.regs[at] = Slot::Uninit;
+                            }
+                        }
                         self.set_reg(base, dst, value);
                     }
                     return Ok(None);
@@ -1430,29 +2787,25 @@ impl<'a> Vm<'a> {
                 Ok(None)
             }
             Callee::Struct(id) => {
-                self.set_reg(
-                    base,
-                    dst,
-                    Value::Struct {
-                        id,
-                        fields: Heap::new(args),
-                    },
-                );
+                let fields = self.collect_heap(base, start, count);
+                self.set_reg(base, dst, Value::Struct { id, fields });
                 Ok(None)
             }
             Callee::Variant(enm, variant) => {
+                let payload = self.collect_heap(base, start, count);
                 self.set_reg(
                     base,
                     dst,
                     Value::Enum {
                         id: enm,
                         variant,
-                        payload: Heap::new(args),
+                        payload,
                     },
                 );
                 Ok(None)
             }
             Callee::Value(reg) => {
+                let args = self.collect(base, start, count, false);
                 let value = self.read_reg(base, reg);
                 if let Some(result) = self.enter_value(value, args, dst, base, site)? {
                     self.set_reg(base, dst, result);
@@ -1460,6 +2813,70 @@ impl<'a> Vm<'a> {
                 Ok(None)
             }
         }
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    fn call_native(
+        &mut self,
+        body: BodyId,
+        args: Vec<Slot>,
+        dst: Reg,
+        base: usize,
+        site: Site,
+        name: String,
+    ) -> Trap<Option<Value>> {
+        use crate::native::NativeValue;
+
+        let args: Vec<_> = args
+            .into_iter()
+            .map(|slot| match self.materialize(slot) {
+                Value::Int(value) => NativeValue::Int(value),
+                Value::Float(value) => NativeValue::Float(value),
+                Value::Bool(value) => NativeValue::Bool(value),
+                Value::Unit => NativeValue::Unit,
+                value => unreachable!("a native scalar parameter received {value:?}"),
+            })
+            .collect();
+        if self.stack.len() > crate::interp::eval::MAX_CALL_DEPTH {
+            return Err(self.raise_boxed(
+                site.module,
+                site.span,
+                "call depth limit reached".to_string(),
+            ));
+        }
+        let state = self
+            .native
+            .expect("native call requires a native program")
+            .start(body, &args)
+            .expect("native eligibility and checked arguments agree");
+        self.fuel = self.fuel.saturating_sub(1);
+        Rc::make_mut(&mut self.stack).push(StackEntry {
+            name,
+            module: site.module,
+            span: site.span,
+        });
+        let info = self.program.body(body);
+        self.frames.push(Frame {
+            heap: FrameContext::new(info.reuse_capacity as usize),
+            body,
+            base: self.regs.len(),
+            pc: state.pc() as usize,
+            dst,
+            caller_base: base,
+            captures: Vec::new(),
+            cells: HashSet::new(),
+            writebacks: 0,
+            named: true,
+            cache_const: None,
+            persistent_slots: None,
+            cleanup: None,
+            deferred: None,
+            call_site: site,
+            native: Some(state),
+            native_resident: true,
+            native_suppressed_pc: None,
+        });
+        Ok(None)
     }
 
     /// Calls whatever a function value turns out to be. `Some(value)` means it
@@ -1479,7 +2896,7 @@ impl<'a> Vm<'a> {
                 let id = self.checked.world.fn_id(value.module, value.site);
                 let body = self.program.fns[id.0 as usize];
                 let name = self.checked.world.fn_info(id).name.clone();
-                self.stack.push(StackEntry { name, module, span });
+                Rc::make_mut(&mut self.stack).push(StackEntry { name, module, span });
                 self.push_frame(
                     body,
                     args,
@@ -1498,7 +2915,7 @@ impl<'a> Vm<'a> {
             Value::Closure(closure) => {
                 let key = (closure.module.0, closure.site);
                 let body = self.program.closure_bodies[&key];
-                self.stack.push(StackEntry {
+                Rc::make_mut(&mut self.stack).push(StackEntry {
                     name: "fn(..)".to_string(),
                     module,
                     span,
@@ -1560,19 +2977,31 @@ impl<'a> Vm<'a> {
 
     fn take_state(&mut self) -> Saved {
         debug_assert_eq!(self.const_frames, 0);
+        heap::deactivate_frame();
+        heap::deactivate_task();
         Saved {
             frames: std::mem::take(&mut self.frames),
             regs: std::mem::take(&mut self.regs),
             stack: std::mem::take(&mut self.stack),
             fuel: self.fuel,
+            unwind: self.unwind.take(),
         }
     }
 
     fn install(&mut self, saved: Saved) {
+        if let Some(heap) = &self.task(self.current).heap {
+            heap.activate();
+        }
         self.frames = saved.frames;
         self.regs = saved.regs;
         self.stack = saved.stack;
         self.fuel = saved.fuel;
+        self.unwind = saved.unwind;
+        if let Some(frame) = self.frames.last() {
+            frame.heap.activate();
+        } else {
+            heap::deactivate_frame();
+        }
     }
 
     /// Re-runs the current instruction when this thread wakes. Every blocking
@@ -1583,11 +3012,26 @@ impl<'a> Vm<'a> {
     }
 
     fn runnable(&self) -> bool {
-        self.ready.iter().any(|id| {
-            self.tasks[*id]
-                .as_ref()
-                .is_some_and(|task| matches!(task.state, TaskState::Ready(_)))
-        })
+        !self.ready.is_empty()
+    }
+
+    fn enqueue_ready(&mut self, id: usize) {
+        if std::mem::replace(&mut self.ready_queued[id], true) {
+            return;
+        }
+        self.ready.push_back(id);
+    }
+
+    fn remove_ready(&mut self, id: usize) {
+        if !std::mem::replace(&mut self.ready_queued[id], false) {
+            return;
+        }
+        let at = self
+            .ready
+            .iter()
+            .position(|candidate| *candidate == id)
+            .expect("a queued task is present");
+        self.ready.remove(at);
     }
 
     /// Whether any of these slots still holds a thread that could act.
@@ -1599,31 +3043,116 @@ impl<'a> Vm<'a> {
         if blocked && !self.runnable() {
             return Err(self.raise_boxed(site.module, site.span, DEADLOCK.to_string()));
         }
+        drain_deferred(DEFERRED_DROP_BUDGET);
         let saved = self.take_state();
         let current = self.current;
         self.task_mut(current).state = if blocked {
             TaskState::Blocked(saved)
         } else {
-            self.ready.push_back(current);
+            self.enqueue_ready(current);
             TaskState::Ready(saved)
         };
         self.schedule(site)
     }
 
     fn schedule(&mut self, site: Site) -> Trap<()> {
-        while let Some(id) = self.ready.pop_front() {
-            let Some(task) = self.tasks[id].as_mut() else {
-                continue;
-            };
-            if !matches!(task.state, TaskState::Ready(_)) {
-                continue;
+        loop {
+            if self.ready.is_empty() {
+                break;
             }
-            let TaskState::Ready(saved) = std::mem::replace(&mut task.state, TaskState::Running)
-            else {
-                unreachable!("just matched")
+            let choice = self
+                .driver
+                .choose_queued_task(&self.ready, self.schedule_event);
+            self.schedule_event += 1;
+            let at = choice.min(self.ready.len() - 1);
+            let id = self.ready.remove(at).expect("the ready queue is nonempty");
+            self.ready_queued[id] = false;
+            let Some(task) = self.tasks[id].as_mut() else {
+                unreachable!("the ready queue contains only live tasks")
             };
-            self.install(saved);
+            let cancelling = task.cancelling;
+            let task_state = std::mem::replace(&mut task.state, TaskState::Running);
             self.current = id;
+            match task_state {
+                TaskState::Ready(saved) => self.install(saved),
+                TaskState::ReadyStart(pending) => {
+                    self.task(id)
+                        .heap
+                        .as_ref()
+                        .expect("a VM task has a heap context")
+                        .activate();
+                    self.stack = pending.stack;
+                    self.fuel = FUEL;
+                    self.enter_task(pending.body, pending.captures, pending.site)?;
+                }
+                #[cfg(not(target_family = "wasm"))]
+                TaskState::ReadyNative(pending) => {
+                    if let Some(heap) = &self.task(id).heap {
+                        heap.activate();
+                    }
+                    self.stack = pending.stack;
+                    self.fuel = FUEL;
+                    let native = self
+                        .native
+                        .expect("a native task requires a native program");
+                    if !cancelling && native.supports_closure(pending.body, &pending.captures) {
+                        let mut state = self
+                            .native_task_states
+                            .remove(&pending.body)
+                            .unwrap_or_else(|| {
+                                native
+                                    .start_closure_state(pending.body)
+                                    .expect("a supported native closure has state")
+                            });
+                        let outcome = native
+                            .run_closure_state(&mut state, pending.captures)
+                            .expect("native closure eligibility and execution agree");
+                        self.native_task_states.insert(pending.body, state);
+                        match outcome {
+                            crate::native::NativeOutcome::Returned(value) => {
+                                let value = match value {
+                                    crate::native::NativeValue::Int(value) => Value::Int(value),
+                                    crate::native::NativeValue::Float(value) => Value::Float(value),
+                                    crate::native::NativeValue::Bool(value) => Value::Bool(value),
+                                    crate::native::NativeValue::Unit => Value::Unit,
+                                };
+                                self.complete_task(value);
+                                continue;
+                            }
+                            crate::native::NativeOutcome::Trapped(trap) => {
+                                let body = self.program.body(trap.body);
+                                let panic = self.raise_boxed(
+                                    body.module,
+                                    body.spans[trap.pc as usize],
+                                    trap.kind.message().to_string(),
+                                );
+                                return self.fail_task(panic);
+                            }
+                        }
+                    }
+                    let captures = pending
+                        .captures
+                        .into_iter()
+                        .map(|value| {
+                            Capture::Snapshot(match value {
+                                crate::native::NativeValue::Int(value) => Value::Int(value),
+                                crate::native::NativeValue::Float(value) => Value::Float(value),
+                                crate::native::NativeValue::Bool(value) => Value::Bool(value),
+                                crate::native::NativeValue::Unit => Value::Unit,
+                            })
+                        })
+                        .collect();
+                    self.enter_task(pending.body, captures, pending.site)?;
+                }
+                _ => unreachable!("the ready queue contains only ready tasks"),
+            }
+            if cancelling && !self.cleanup_shielded() {
+                let site = self.current_site(site);
+                self.begin_unwind(self.cancellation(site));
+            }
+            return Ok(());
+        }
+        if self.root_failure.is_some() {
             return Ok(());
         }
         Err(self.raise_boxed(site.module, site.span, DEADLOCK.to_string()))
@@ -1633,15 +3162,16 @@ impl<'a> Vm<'a> {
         let Some(task) = self.tasks[id].as_mut() else {
             return;
         };
-        if !matches!(task.state, TaskState::Blocked(_)) {
+        if !matches!(task.state, TaskState::Blocked(_) | TaskState::Waiting(_)) {
             return;
         }
-        let TaskState::Blocked(saved) = std::mem::replace(&mut task.state, TaskState::Running)
-        else {
-            unreachable!("just matched")
+        let state = std::mem::replace(&mut task.state, TaskState::Running);
+        let saved = match state {
+            TaskState::Blocked(saved) | TaskState::Waiting(saved) => saved,
+            _ => unreachable!("just matched"),
         };
         task.state = TaskState::Ready(saved);
-        self.ready.push_back(id);
+        self.enqueue_ready(id);
     }
 
     fn wake_all(&mut self, ids: Vec<u32>) {
@@ -1650,58 +3180,131 @@ impl<'a> Vm<'a> {
         }
     }
 
+    fn cleanup_shielded(&self) -> bool {
+        self.unwind.is_some() || self.frames.iter().any(|frame| frame.cleanup.is_some())
+    }
+
+    fn current_site(&self, fallback: Site) -> Site {
+        let Some(frame) = self.frames.last() else {
+            return fallback;
+        };
+        let body = self.program.body(frame.body);
+        Site {
+            module: body.module,
+            span: body.spans.get(frame.pc).copied().unwrap_or(body.span),
+        }
+    }
+
     fn start_task(&mut self, thunk: Value, site: Site) -> Trap<Value> {
+        let handle = Heap::new(RefCell::new(TaskResult::Cancelled));
+        let Value::Closure(closure) = thunk else {
+            unreachable!("`spawn` always lowers to a closure")
+        };
+        let key = (closure.module.0, closure.site);
+        let body = self.program.closure_bodies[&key];
+        let captures = closure.captures.clone();
+        self.register_task(body, captures, handle.clone(), site)?;
+        Ok(Value::Task(handle))
+    }
+
+    fn register_task(
+        &mut self,
+        body: BodyId,
+        captures: Vec<Capture>,
+        handle: Heap<RefCell<TaskResult>>,
+        site: Site,
+    ) -> Trap<()> {
+        let state = TaskState::ReadyStart(PendingTask {
+            body,
+            captures,
+            site,
+            stack: self.stack.clone(),
+        });
+        self.register_task_state(state, SchedulerTaskHandle::Heap(handle), site, true)
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    fn register_native_task(
+        &mut self,
+        body: BodyId,
+        captures: Vec<crate::native::NativeValue>,
+        handle: crate::native::NativePendingHandle,
+        site: Site,
+    ) -> Trap<()> {
+        let state = TaskState::ReadyNative(PendingNativeTask {
+            body,
+            captures,
+            site,
+            stack: self.stack.clone(),
+        });
+        let needs_heap = !self
+            .native
+            .expect("a native task requires a native program")
+            .supports_closure(
+                body,
+                match &state {
+                    TaskState::ReadyNative(pending) => &pending.captures,
+                    _ => unreachable!(),
+                },
+            );
+        let handle = match handle {
+            crate::native::NativePendingHandle::Heap(handle) => SchedulerTaskHandle::Heap(handle),
+            crate::native::NativePendingHandle::Compact(handle) => {
+                SchedulerTaskHandle::Compact(handle)
+            }
+        };
+        self.register_task_state(state, handle, site, needs_heap)
+    }
+
+    fn register_task_state(
+        &mut self,
+        state: TaskState,
+        handle: SchedulerTaskHandle,
+        site: Site,
+        needs_heap: bool,
+    ) -> Trap<()> {
+        if self.stack.len() > crate::interp::eval::MAX_CALL_DEPTH {
+            return Err(self.raise_boxed(
+                site.module,
+                site.span,
+                "call depth limit reached".to_string(),
+            ));
+        }
         let parent = self.current;
         let scope = *self
             .task(parent)
             .open
             .last()
             .expect("the checker requires an enclosing scope");
-        let handle = Heap::new(RefCell::new(TaskResult::Cancelled));
         let id = match self.free_tasks.pop() {
             Some(id) => id,
             None => {
                 self.tasks.push(None);
+                self.ready_queued.push(false);
                 self.tasks.len() - 1
             }
         };
-        *handle.borrow_mut() = TaskResult::Running(id as u32);
+        handle.set_running(id as u32);
         self.tasks[id] = Some(Task {
-            state: TaskState::Running,
+            heap: needs_heap.then(|| TaskContext::new(false)),
+            state,
             scope: Some(scope),
             open: Vec::new(),
             joiners: Vec::new(),
-            handle: handle.clone(),
+            handle,
+            cancelling: false,
+            global_cancel: false,
         });
         let s = self.scope_mut(scope);
         s.children.push(id);
         s.live += 1;
-
-        let saved = self.take_state();
-        self.frames = Vec::new();
-        self.regs = Vec::new();
-        // The child inherits the spawn site's trace, so a panic inside it
-        // reads as one story.
-        self.stack = saved.stack.clone();
-        self.fuel = FUEL;
-        self.current = id;
-        let entered = self.enter_task(thunk, site);
-        let child = self.take_state();
-        self.install(saved);
-        self.current = parent;
-        if let Err(panic) = entered {
-            // The scope must not keep waiting for a task that never started.
-            self.retire(id);
-            self.free_task(id);
-            return Err(panic);
-        }
-        self.task_mut(id).state = TaskState::Ready(child);
-        self.ready.push_back(id);
-        Ok(Value::Task(handle))
+        debug_assert_eq!(self.current, parent);
+        self.enqueue_ready(id);
+        Ok(())
     }
 
     /// Pushes a spawned thunk's frame as the root of a fresh green thread.
-    fn enter_task(&mut self, thunk: Value, site: Site) -> Trap<()> {
+    fn enter_task(&mut self, body: BodyId, captures: Vec<Capture>, site: Site) -> Trap<()> {
         let ret = Ret {
             dst: 0,
             caller_base: usize::MAX,
@@ -1709,14 +3312,7 @@ impl<'a> Vm<'a> {
             named: false,
             cache_const: None,
         };
-        match thunk {
-            Value::Closure(closure) => {
-                let key = (closure.module.0, closure.site);
-                let body = self.program.closure_bodies[&key];
-                self.push_frame(body, Vec::new(), closure.captures.clone(), ret, site)
-            }
-            other => unreachable!("`spawn` always lowers to a closure, found {other:?}"),
-        }
+        self.push_frame(body, Vec::new(), captures, ret, site)
     }
 
     fn open_scope(&mut self) {
@@ -1745,14 +3341,18 @@ impl<'a> Vm<'a> {
     }
 
     fn free_task(&mut self, id: usize) {
-        self.tasks[id] = None;
+        debug_assert!(!self.ready_queued[id]);
+        let mut task = self.tasks[id].take().expect("a live task");
+        if let Some(heap) = &mut task.heap {
+            heap.finish();
+        }
         self.free_tasks.push(id);
     }
 
     /// Leaves the innermost scope, once every task it started has finished.
     /// `false` means the thread parked and the op will run again.
     fn close_scope(&mut self, site: Site) -> Trap<bool> {
-        if let Some(panic) = self.pending_failure() {
+        if let Some(panic) = self.pending_failure(site) {
             return Err(panic);
         }
         let current = self.current;
@@ -1767,19 +3367,40 @@ impl<'a> Vm<'a> {
         Ok(true)
     }
 
+    fn cleanup_floor(&self) -> usize {
+        self.unwind
+            .as_ref()
+            .map(|unwind| unwind.shield_depth)
+            .or_else(|| {
+                self.frames
+                    .iter()
+                    .rev()
+                    .find_map(|frame| frame.cleanup.as_ref().map(|cleanup| cleanup.shield_depth))
+            })
+            .unwrap_or(0)
+    }
+
     /// Cancellation is level-triggered: a scope whose child failed raises in
     /// its owner at the owner's *next* checkpoint, not only at scope exit, so
     /// a thread parked somewhere else still learns about it.
-    fn pending_failure(&mut self) -> Option<Box<Panic>> {
+    fn pending_failure(&mut self, site: Site) -> Option<Box<Panic>> {
+        if self.task(self.current).cancelling && !self.cleanup_shielded() {
+            return Some(self.cancellation(site));
+        }
         let open = self.task(self.current).open.clone();
-        let hit = open
+        let floor = self.cleanup_floor().min(open.len());
+        let hit = open[floor..]
             .iter()
             .position(|scope| self.scope(*scope).failure.is_some())?;
+        let hit = floor + hit;
         // Leaving through a failed scope abandons everything nested in it.
         for scope in &open[hit..] {
             for child in self.scope(*scope).children.clone() {
                 self.cancel_task(child);
             }
+        }
+        if open[hit..].iter().any(|scope| self.scope(*scope).live > 0) {
+            return None;
         }
         let current = self.current;
         self.task_mut(current).open.truncate(hit);
@@ -1799,20 +3420,28 @@ impl<'a> Vm<'a> {
         let entry = self.scope_mut(scope);
         entry.live -= 1;
         entry.children.retain(|child| *child != id);
+        let empty = entry.live == 0;
         let owner = self.scope(scope).owner;
-        self.wake(owner);
+        if empty {
+            self.wake(owner);
+            self.try_finish_exit(owner);
+        }
     }
 
     fn finish_task(&mut self, value: Value, site: Site) -> Trap<()> {
+        self.complete_task(value);
+        self.schedule(site)
+    }
+
+    fn complete_task(&mut self, value: Value) {
         let id = self.current;
         self.regs.clear();
-        self.stack.clear();
-        *self.task(id).handle.borrow_mut() = TaskResult::Done(value);
+        self.stack = Rc::new(Vec::new());
+        self.task(id).handle.set_done(value);
         let joiners = std::mem::take(&mut self.task_mut(id).joiners);
         self.wake_all(joiners);
         self.retire(id);
         self.free_task(id);
-        self.schedule(site)
     }
 
     fn fail_task(&mut self, panic: Box<Panic>) -> Trap<()> {
@@ -1823,47 +3452,182 @@ impl<'a> Vm<'a> {
         };
         self.unwind_frames();
         self.regs.clear();
-        self.stack.clear();
+        self.stack = Rc::new(Vec::new());
         let scope = self.task(id).scope.expect("a spawned task has a scope");
-        self.end_task(id);
-        // The first failure owns the scope; siblings are cancelled at once, so
-        // there is never a second one to aggregate with.
-        if self.scope(scope).failure.is_none() {
-            self.scope_mut(scope).failure = Some(panic);
+        if panic.cancellation {
+            for failure in panic.suppressed {
+                Self::append_failure(&mut self.scope_mut(scope).failure, Box::new(failure));
+            }
+        } else {
+            Self::append_failure(&mut self.scope_mut(scope).failure, panic);
         }
         for child in self.scope(scope).children.clone() {
-            self.cancel_task(child);
+            if child != id {
+                self.cancel_task(child);
+            }
         }
         let owner = self.scope(scope).owner;
-        self.wake(owner);
+        self.wait_for_failure(owner);
+        self.start_exit(id, TaskExit::Child);
         self.schedule(site)
     }
 
-    fn cancel_task(&mut self, id: usize) {
-        let Some(task) = self.tasks[id].as_ref() else {
+    fn wait_for_failure(&mut self, id: usize) {
+        let Some(task) = self.tasks.get_mut(id).and_then(Option::as_mut) else {
             return;
         };
-        if !matches!(task.state, TaskState::Ready(_) | TaskState::Blocked(_)) {
-            return;
+        let state = std::mem::replace(&mut task.state, TaskState::Running);
+        let was_ready = matches!(state, TaskState::Ready(_));
+        task.state = match state {
+            TaskState::Ready(saved) | TaskState::Blocked(saved) => TaskState::Waiting(saved),
+            other => other,
+        };
+        if was_ready {
+            self.remove_ready(id);
         }
-        self.end_task(id);
     }
 
-    /// Ends a thread that will never produce a value: its own scopes go with
-    /// it, so nothing it started outlives the frame that started it.
-    fn end_task(&mut self, id: usize) {
-        *self.task(id).handle.borrow_mut() = TaskResult::Cancelled;
-        self.task_mut(id).state = TaskState::Cancelled;
-        for scope in std::mem::take(&mut self.task_mut(id).open) {
+    fn cancel_task(&mut self, id: usize) {
+        let Some(task) = self.tasks.get(id).and_then(Option::as_ref) else {
+            return;
+        };
+        if matches!(task.state, TaskState::Exiting(_)) || task.cancelling {
+            return;
+        }
+        let scopes = task.open.clone();
+        self.task_mut(id).cancelling = true;
+        self.wake(id);
+        for scope in scopes {
             for child in self.scope(scope).children.clone() {
                 self.cancel_task(child);
             }
+        }
+    }
+
+    fn cancel_machine(&mut self, initiator: usize) {
+        let tasks: Vec<usize> = self
+            .tasks
+            .iter()
+            .enumerate()
+            .filter_map(|(id, task)| task.as_ref().map(|_| id))
+            .collect();
+        for id in tasks {
+            self.task_mut(id).global_cancel = true;
+            if id != initiator {
+                self.cancel_task(id);
+            }
+        }
+    }
+
+    fn suppress_global(&mut self, failure: Panic) {
+        if let Some(primary) = &mut self.global_exit {
+            primary.suppressed.push(failure);
+        } else {
+            self.global_suppressed.push(failure);
+        }
+    }
+
+    fn absorb_global_signal(&mut self, panic: Panic) {
+        if panic.cancellation {
+            for failure in panic.suppressed {
+                self.suppress_global(failure);
+            }
+        } else {
+            self.suppress_global(panic);
+        }
+    }
+
+    fn start_global_exit(&mut self, mut primary: Box<Panic>) {
+        primary.suppressed.append(&mut self.global_suppressed);
+        self.global_exit = Some(primary);
+        let id = self.current;
+        if id == 0 {
+            self.start_exit(id, TaskExit::GlobalRoot);
+        } else {
+            self.start_exit(id, TaskExit::Child);
+        }
+    }
+
+    fn cancel_open_children(&mut self, id: usize) {
+        let Some(task) = self.tasks.get(id).and_then(Option::as_ref) else {
+            return;
+        };
+        for scope in task.open.clone() {
+            for child in self.scope(scope).children.clone() {
+                self.cancel_task(child);
+            }
+        }
+    }
+
+    fn start_exit(&mut self, id: usize, exit: TaskExit) {
+        self.cancel_open_children(id);
+        self.task_mut(id).state = TaskState::Exiting(exit);
+        self.try_finish_exit(id);
+    }
+
+    fn try_finish_exit(&mut self, id: usize) {
+        let Some(task) = self.tasks.get(id).and_then(Option::as_ref) else {
+            return;
+        };
+        if !matches!(task.state, TaskState::Exiting(_))
+            || task.open.iter().any(|scope| self.scope(*scope).live > 0)
+        {
+            return;
+        }
+
+        let scopes = std::mem::take(&mut self.task_mut(id).open);
+        let mut failures = Vec::new();
+        for scope in scopes.into_iter().rev() {
+            if let Some(failure) = self.scope_mut(scope).failure.take() {
+                failures.push(failure);
+            }
             self.free_scope(scope);
         }
-        let joiners = std::mem::take(&mut self.task_mut(id).joiners);
-        self.wake_all(joiners);
-        self.retire(id);
-        self.free_task(id);
+        let state = std::mem::replace(&mut self.task_mut(id).state, TaskState::Running);
+        let TaskState::Exiting(exit) = state else {
+            unreachable!("an exiting task stays exiting until its children retire")
+        };
+        let global_cancel = self.task(id).global_cancel;
+        match exit {
+            TaskExit::Root(mut primary) => {
+                for failure in failures {
+                    primary.suppressed.push(*failure);
+                }
+                self.root_failure = Some(primary);
+            }
+            TaskExit::GlobalRoot => {
+                for failure in failures {
+                    self.suppress_global(*failure);
+                }
+                let mut primary = self.global_exit.take().expect("a primary exit request");
+                primary.suppressed.append(&mut self.global_suppressed);
+                self.root_failure = Some(primary);
+            }
+            TaskExit::Child => {
+                let parent = self.task(id).scope.expect("a spawned task has a scope");
+                if global_cancel {
+                    for failure in failures {
+                        self.suppress_global(*failure);
+                    }
+                } else {
+                    for failure in failures {
+                        Self::append_failure(&mut self.scope_mut(parent).failure, failure);
+                    }
+                }
+                self.task(id).handle.set_cancelled();
+                let joiners = std::mem::take(&mut self.task_mut(id).joiners);
+                self.wake_all(joiners);
+                self.retire(id);
+                self.free_task(id);
+            }
+        }
+    }
+
+    fn append_failure(primary: &mut Option<Box<Panic>>, failure: Box<Panic>) {
+        match primary {
+            Some(primary) => primary.suppressed.push(*failure),
+            None => *primary = Some(failure),
+        }
     }
 
     // ---- the scheduling builtins ----
@@ -1881,7 +3645,7 @@ impl<'a> Vm<'a> {
             return None;
         }
         use world::Builtin as B;
-        if let Some(panic) = self.pending_failure() {
+        if let Some(panic) = self.pending_failure(site) {
             return Some(Err(panic));
         }
         match kind {
@@ -2042,8 +3806,19 @@ impl<'a> Vm<'a> {
             message,
             module,
             span,
-            stack: self.stack.clone(),
+            stack: self.stack.as_ref().clone(),
+            suppressed: Vec::new(),
+            unwind_module: module,
+            unwind_span: span,
+            cancellation: false,
+            termination: None,
         })
+    }
+
+    fn cancellation(&self, site: Site) -> Box<Panic> {
+        let mut panic = self.raise_boxed(site.module, site.span, "task cancelled".to_string());
+        panic.cancellation = true;
+        panic
     }
 }
 
@@ -2052,20 +3827,8 @@ impl<'a> Host for Vm<'a> {
         &self.checked.world
     }
 
-    fn out(&mut self) -> &mut dyn Write {
-        self.out
-    }
-
-    fn cli_args(&self) -> &[String] {
-        &self.args
-    }
-
-    fn next_random(&mut self) -> u64 {
-        self.rng = self.rng.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut z = self.rng;
-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        z ^ (z >> 31)
+    fn driver(&mut self) -> &mut dyn crate::runtime::RuntimeDriver {
+        self.driver
     }
 
     fn raise(&self, module: ModuleId, span: Span, message: String) -> Box<Panic> {
@@ -2120,13 +3883,14 @@ mod tests {
             Some(def) if def.sole_fn().is_some() => def.sole_fn().expect("checked"),
             _ => unreachable!("a main"),
         };
-        let mut vm = Vm::new(
-            &program,
-            &checked,
+        let mut stderr = Vec::new();
+        let mut driver = crate::runtime::ProductionDriver::new(
             Vec::new(),
             crate::interp::eval::TEST_SEED,
             &mut out,
+            &mut stderr,
         );
+        let mut vm = Vm::new(&program, &checked, &mut driver);
         assert!(vm.call_named_fn(main).is_ok(), "the program panicked");
         (vm.tasks.len(), vm.scopes.len())
     }

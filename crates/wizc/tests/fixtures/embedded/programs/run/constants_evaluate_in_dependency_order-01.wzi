@@ -1,9 +1,9 @@
-let AREA = WIDTH * HEIGHT
+let area = width * height
 
-let WIDTH = 6
+let width = 6
 
-let HEIGHT = 7
+let height = 7
 
 fn main() uses io {
-    print("{AREA}")
+    print("{area}")
 }

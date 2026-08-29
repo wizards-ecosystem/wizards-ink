@@ -1,6 +1,7 @@
 # ADR-0062: The Bootstrap Subset and the Standard Library It Needs
 
-- Status: accepted
+- Status: accepted; driver boundary, portable exit law, and whole-machine termination
+  completed by [ADR-0083](0083-one-runtime-driver.md)
 - Date: 2026-08-25
 - Amends: [ADR-0028](0028-stdlib-scope.md)
 

@@ -130,7 +130,7 @@ pub fn manifest(session: &Session) -> Manifest {
     let mut in_tests = EffectSet::new();
     let mut by_test: Vec<(String, EffectSet)> = Vec::new();
     for (index, info) in world.tests.iter().enumerate() {
-        let effects = session.checked.effects.tests[index].clone();
+        let effects = session.checked.effects.tests[index].ground.clone();
         if effects.is_empty() {
             continue;
         }

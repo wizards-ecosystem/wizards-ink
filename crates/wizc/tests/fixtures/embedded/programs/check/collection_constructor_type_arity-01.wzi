@@ -1,3 +1,4 @@
 fn main() {
     let values = List<Int, String>()
+    let other = List<Int>(1)
 }

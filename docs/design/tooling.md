@@ -20,7 +20,7 @@ Bikeshedding is spent once, here, never again.
 
 | Command | Does |
 | --- | --- |
-| `wzi fix` | Apply compiler fix-its — most importantly, insert/update Dial-3 `uses` clauses. **Shipped.** |
+| `wzi fix` | Apply compiler fix-its and semantic canonical-name migrations as one project transaction. **Shipped.** |
 | `wzi effects [path]` | Effect tree of a module/function. **Shipped.** |
 | `wzi explain <code>` | Long-form explanation + examples for a diagnostic. **Shipped.** |
 | `wzi serve` | The query service over stdio: one JSON object per line. **Shipped.** |
@@ -118,3 +118,10 @@ fuzzing.
    clause that is too big is a `dead-effect` error with a machine-applicable fix while
    one that is too small would be a silent lie); CI treats effect-*added* as a
    human-ack change (like a lockfile) and effect-*removed* as auto-clean.
+
+   Canonical-name migration is compiler-owned semantic rename, not a collection of text
+   fix-its. `wzi fix` computes every cross-file edit and module filename change in memory,
+   runs syntax and semantic fixes to a fixed point, formats parseable outputs, and rechecks
+   before staging any file. It verifies the backed-up originals still match the analyzed
+   revisions, then installs every staged output or restores every original. `--check`
+   executes the identical virtual transaction without touching the filesystem.

@@ -1,0 +1,14 @@
+fn main() uses io {
+    var total = 0
+    for round in 0..1000 {
+        var values: List<Int> = []
+        var table = Map<Int, Int>()
+        for i in 0..256 {
+            let value = round + i
+            values.push(value)
+            table[i] = value
+        }
+        total += values[255] + (table[255] ?? 0)
+    }
+    print("{total}")
+}

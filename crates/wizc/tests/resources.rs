@@ -1,8 +1,4 @@
-//! The `resource` contract: linear, non-copyable, must be consumed.
-//!
-//! Everything here is a compile-time property except the last block, which
-//! checks that the implicit cleanup a non-local exit owes actually runs — and
-//! runs the same on both backends.
+//! Structural linearity and deterministic cleanup on both backends.
 
 use wizc::interp::{self, ModuleUnit};
 use wizc::project::{self, ModuleData};
@@ -57,27 +53,33 @@ fn parameter_patterns_transfer_resource_ownership_to_their_bindings() {
         codes(include_str!(
             "fixtures/embedded/templates/parameter_patterns/resource_wildcard-01.wzi"
         ))
-        .contains(&"resource-discarded".to_string())
+        .contains(&"missing-effect".to_string())
     );
-    let closure_codes = codes(include_str!(
+    clean(include_str!(
         "fixtures/embedded/templates/parameter_patterns/closure_resource-01.wzi"
     ));
-    assert_eq!(closure_codes, vec!["resource-inside"]);
     let signature_codes = codes(include_str!(
         "fixtures/embedded/templates/parameter_patterns/illegal_signature_resources-01.wzi"
     ));
     assert_eq!(
         signature_codes
             .iter()
-            .filter(|code| code.as_str() == "resource-inside")
+            .filter(|code| code.as_str() == "missing-effect")
             .count(),
-        4
+        1
     );
+}
+
+#[test]
+fn desc_is_structural_like_every_other_enum() {
+    clean(include_str!(
+        "fixtures/embedded/programs/resources/desc_cannot_hide_a_resource-01.wzi"
+    ));
 }
 
 /// Runs a program on both backends and returns what they printed, having
 /// checked they agree.
-fn output(body: &str) -> String {
+fn run_both(body: &str) -> (String, String) {
     let source = format!("{LEDGER}{body}");
     let modules = project::with_prelude(vec![project::analyze_source("main", "main.wzi", source)]);
     let checked = project::check_modules(&modules, 0);
@@ -111,8 +113,35 @@ fn output(body: &str) -> String {
     let compiled = String::from_utf8(compiled).expect("utf-8");
     assert_eq!(walked, compiled, "the backends disagreed");
     assert_eq!(walk_panic, vm_panic, "the backends disagreed on the panic");
-    assert!(walk_panic.is_empty(), "{walk_panic}");
-    walked
+    (walked, walk_panic)
+}
+
+fn output(body: &str) -> String {
+    let (out, panic) = run_both(body);
+    assert!(panic.is_empty(), "{panic}");
+    out
+}
+
+fn run_vm(body: &str) -> (String, String) {
+    let source = format!("{LEDGER}{body}");
+    let modules = project::with_prelude(vec![project::analyze_source("main", "main.wzi", source)]);
+    let checked = project::check_modules(&modules, 0);
+    assert!(
+        checked.module_tables[0].diagnostics.is_empty(),
+        "{:?}",
+        checked.module_tables[0].diagnostics
+    );
+    let mut out = Vec::new();
+    let panic = vm::run_main(
+        &checked,
+        &units(&modules),
+        vec!["main.wzi".to_string()],
+        wizc::interp::eval::TEST_SEED,
+        &mut out,
+    )
+    .err()
+    .unwrap_or_default();
+    (String::from_utf8(out).expect("utf-8"), panic)
 }
 
 #[test]
@@ -126,12 +155,12 @@ fn a_resource_moves_on_use() {
 }
 
 #[test]
-fn a_scope_may_not_end_with_one_live() {
+fn natural_scope_end_closes_live_resources() {
     assert_eq!(
-        codes(include_str!(
+        output(include_str!(
             "fixtures/embedded/programs/resources/a_scope_may_not_end_with_one_live-01.wzi"
         )),
-        vec!["resource-not-consumed".to_string()]
+        "closed a\n"
     );
 }
 
@@ -197,7 +226,7 @@ fn a_resource_may_not_be_captured() {
 }
 
 #[test]
-fn a_resource_may_not_sit_inside_another_type() {
+fn structural_aggregates_may_contain_resources() {
     for body in [
         include_str!(
             "fixtures/embedded/programs/resources/a_resource_may_not_sit_inside_another_type-01.wzi"
@@ -208,25 +237,106 @@ fn a_resource_may_not_sit_inside_another_type() {
         include_str!(
             "fixtures/embedded/programs/resources/a_resource_may_not_sit_inside_another_type-03.wzi"
         ),
-        include_str!(
-            "fixtures/embedded/programs/resources/a_transformed_recursive_argument_cannot_hide_a_resource-01.wzi"
-        ),
     ] {
-        assert!(
-            codes(body).contains(&"resource-inside".to_string()),
-            "{body}"
-        );
+        assert_eq!(output(body), "closed a\n", "{body}");
     }
+    clean(include_str!(
+        "fixtures/embedded/programs/resources/a_transformed_recursive_argument_cannot_hide_a_resource-01.wzi"
+    ));
 }
 
 #[test]
-fn closure_arguments_cannot_hide_illegal_resource_shapes() {
+fn every_structural_container_cleans_in_reverse_order() {
+    let out = output(include_str!(
+        "fixtures/embedded/programs/resources/every_structural_container_cleans_in_reverse_order-01.wzi"
+    ));
+    assert_eq!(
+        out,
+        concat!(
+            "closed map-b\nclosed map-a\n",
+            "closed deque-b\nclosed deque-a\n",
+            "closed list-b\nclosed list-a\n",
+            "closed optional\n",
+            "closed tuple-b\nclosed tuple-a\n"
+        )
+    );
+}
+
+#[test]
+fn partial_moves_skip_only_the_moved_path_and_can_be_reassembled() {
+    let out = output(include_str!(
+        "fixtures/embedded/programs/resources/partial_moves_skip_only_the_moved_path_and_can_be_reassembled-01.wzi"
+    ));
+    assert_eq!(out, "closed second\nclosed replacement\nclosed first\n");
+}
+
+#[test]
+fn unbounded_generics_move_once_and_copy_is_an_explicit_bound() {
     assert_eq!(
         codes(include_str!(
-            "fixtures/embedded/programs/resources/closure_arguments_cannot_hide_illegal_resource_shapes-01.wzi"
+            "fixtures/embedded/programs/resources/unbounded_generics_move_once_and_copy_is_an_explicit_bound-01.wzi"
         )),
-        vec!["resource-inside", "resource-inside"]
+        vec!["use-after-move"]
     );
+    clean(include_str!(
+        "fixtures/embedded/programs/resources/unbounded_generics_move_once_and_copy_is_an_explicit_bound-02.wzi"
+    ));
+    assert_eq!(
+        output(include_str!(
+            "fixtures/embedded/programs/resources/unbounded_generics_move_once_and_copy_is_an_explicit_bound-03.wzi"
+        )),
+        "closed generic\n"
+    );
+}
+
+#[test]
+fn linear_collection_queries_require_consuming_operations() {
+    assert!(
+        codes(include_str!(
+            "fixtures/embedded/programs/resources/linear_collection_queries_require_consuming_operations-01.wzi"
+        ))
+        .contains(&"linear-element-copy".to_string())
+    );
+    assert_eq!(
+        output(include_str!(
+            "fixtures/embedded/programs/resources/linear_collection_queries_require_consuming_operations-02.wzi"
+        )),
+        "closed a\n"
+    );
+}
+
+#[test]
+fn consuming_iteration_owns_and_cleans_unvisited_elements() {
+    let body = include_str!(
+        "fixtures/embedded/programs/resources/consuming_iteration_owns_and_cleans_unvisited_elements-01.wzi"
+    );
+    assert_eq!(output(body), "closed first\nclosed third\nclosed second\n");
+}
+
+#[test]
+fn panic_cleanup_keeps_the_primary_and_suppresses_close_failures() {
+    let (out, panic) = run_both(include_str!(
+        "fixtures/embedded/programs/resources/panic_cleanup_keeps_the_primary_and_suppresses_close_failures-01.wzi"
+    ));
+    assert_eq!(out, "closing second\nclosing first\n");
+    assert!(panic.starts_with("panic: boom\n"), "{panic}");
+    assert!(panic.contains("suppressed panic: close failed"), "{panic}");
+}
+
+#[test]
+fn cancellation_runs_shielded_cleanup_that_may_suspend() {
+    let (out, panic) = run_vm(include_str!(
+        "fixtures/embedded/programs/resources/cancellation_runs_shielded_cleanup_that_may_suspend-01.wzi"
+    ));
+    assert_eq!(out, "closed sibling\n");
+    assert!(panic.starts_with("panic: boom\n"), "{panic}");
+}
+
+#[test]
+fn function_signatures_may_carry_structural_linear_types() {
+    clean(include_str!(
+        "fixtures/embedded/programs/resources/closure_arguments_cannot_hide_illegal_resource_shapes-01.wzi"
+    ));
 }
 
 #[test]
@@ -237,10 +347,12 @@ fn option_and_result_may_carry_one() {
 }
 
 #[test]
-fn a_wrapped_resource_left_live_at_an_exit_is_an_error() {
-    assert!(
-        codes(include_str!("fixtures/embedded/programs/resources/a_wrapped_resource_left_live_at_an_exit_is_an_error-01.wzi"))
-            .contains(&"resource-not-consumed".to_string())
+fn a_wrapped_resource_is_cleaned_at_an_exit() {
+    assert_eq!(
+        output(include_str!(
+            "fixtures/embedded/programs/resources/a_wrapped_resource_left_live_at_an_exit_is_an_error-01.wzi"
+        )),
+        "closed b\nclosed a\nOk(0)\n"
     );
 }
 
@@ -341,8 +453,7 @@ fn an_implicit_close_carries_its_effects() {
     );
 }
 
-/// Every way an adversarial audit found to use a resource twice, or lose one,
-/// without a compile error. None of them may come back.
+/// The ownership violations from the original adversarial audit remain errors.
 #[test]
 fn audited_soundness_holes_stay_closed() {
     let cases = [
@@ -361,20 +472,6 @@ fn audited_soundness_holes_stay_closed() {
             ),
         ),
         (
-            "`let _ =` cannot throw a resource away",
-            "resource-discarded",
-            include_str!(
-                "fixtures/embedded/programs/resources/audited_soundness_holes_stay_closed-03.wzi"
-            ),
-        ),
-        (
-            "a `_` arm cannot throw away what it matched",
-            "resource-discarded",
-            include_str!(
-                "fixtures/embedded/programs/resources/audited_soundness_holes_stay_closed-04.wzi"
-            ),
-        ),
-        (
             "a guard cannot move: it runs on arms that are not taken",
             "resource-moved-in-guard",
             include_str!(
@@ -382,15 +479,8 @@ fn audited_soundness_holes_stay_closed() {
             ),
         ),
         (
-            "a generic parameter accepts any type, so not a resource",
-            "resource-as-any",
-            include_str!(
-                "fixtures/embedded/programs/resources/audited_soundness_holes_stay_closed-06.wzi"
-            ),
-        ),
-        (
-            "nor through a generic with an inout out-parameter",
-            "resource-as-any",
+            "an inout generic cannot overwrite a possibly live linear value",
+            "resource-overwritten",
             include_str!(
                 "fixtures/embedded/programs/resources/audited_soundness_holes_stay_closed-07.wzi"
             ),
@@ -403,14 +493,14 @@ fn audited_soundness_holes_stay_closed() {
             ),
         ),
         (
-            "nor the right side of `??`",
+            "the right side of `??` may never run",
             "resource-not-consumed",
             include_str!(
                 "fixtures/embedded/programs/resources/audited_soundness_holes_stay_closed-09.wzi"
             ),
         ),
         (
-            "nor an assert message, which only a failure builds",
+            "an assert message may never be built",
             "resource-not-consumed",
             include_str!(
                 "fixtures/embedded/programs/resources/audited_soundness_holes_stay_closed-10.wzi"
@@ -418,7 +508,7 @@ fn audited_soundness_holes_stay_closed() {
         ),
         (
             "a module-level binding cannot hold a resource",
-            "resource-inside",
+            "linear-constant",
             include_str!(
                 "fixtures/embedded/programs/resources/audited_soundness_holes_stay_closed-11.wzi"
             ),
@@ -430,13 +520,6 @@ fn audited_soundness_holes_stay_closed() {
                 "fixtures/embedded/programs/resources/audited_soundness_holes_stay_closed-12.wzi"
             ),
         ),
-        (
-            "a closure's slots mean nothing to the body around it",
-            "resource-not-consumed",
-            include_str!(
-                "fixtures/embedded/programs/resources/audited_soundness_holes_stay_closed-13.wzi"
-            ),
-        ),
     ];
     for (label, code, body) in cases {
         let found = codes(body);
@@ -445,6 +528,34 @@ fn audited_soundness_holes_stay_closed() {
             "{label}: expected {code}, found {found:?}"
         );
     }
+}
+
+#[test]
+fn deliberate_abandonment_and_generic_transfer_cleanup() {
+    assert_eq!(
+        output(include_str!(
+            "fixtures/embedded/programs/resources/audited_soundness_holes_stay_closed-03.wzi"
+        )),
+        "closed a\n"
+    );
+    assert_eq!(
+        output(include_str!(
+            "fixtures/embedded/programs/resources/audited_soundness_holes_stay_closed-04.wzi"
+        )),
+        "got one\nclosed a\n"
+    );
+    assert_eq!(
+        output(include_str!(
+            "fixtures/embedded/programs/resources/audited_soundness_holes_stay_closed-06.wzi"
+        )),
+        "closed a\n0\n"
+    );
+    assert_eq!(
+        output(include_str!(
+            "fixtures/embedded/programs/resources/audited_soundness_holes_stay_closed-13.wzi"
+        )),
+        "closed inner\nErr(\"empty\") 0\n"
+    );
 }
 
 #[test]

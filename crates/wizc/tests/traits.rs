@@ -203,6 +203,17 @@ fn floats_sort_stably_by_numeric_order() {
     );
 }
 
+#[test]
+fn desc_traits_follow_the_payload() {
+    clean(include_str!(
+        "fixtures/embedded/programs/traits/desc_traits_follow_the_payload-01.wzi"
+    ));
+    rejects(
+        include_str!("fixtures/embedded/programs/traits/desc_traits_follow_the_payload-02.wzi"),
+        "map-key-type",
+    );
+}
+
 // ---- Hash ----
 
 #[test]

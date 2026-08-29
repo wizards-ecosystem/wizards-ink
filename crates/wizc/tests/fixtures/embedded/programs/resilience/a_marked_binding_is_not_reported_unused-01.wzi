@@ -4,7 +4,7 @@ enum Color {
 }
 
 fn main() uses io {
-    let c = Red
+    let c = Missing
     match c {
         Red => print("r")
         Blue => print("b")

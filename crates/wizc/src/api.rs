@@ -16,16 +16,22 @@ use serde::Serialize;
 use crate::ast::{self, ExprId};
 use crate::check::types::{FnId, StructId, Ty, display};
 use crate::check::world::ValueDef;
-use crate::check::{CallTarget, Checked, NameRes};
+use crate::check::{CallTarget, Checked, NameRes, PatRes};
 use crate::diagnostics::Diagnostic;
 use crate::project::{self, ModuleData};
 use crate::span::Span;
+
+mod rename;
+
+pub use rename::{FileRename, RenameFailure, WorkspaceChange, WorkspaceEdits};
 
 /// One open program: its sources, and everything the checker learned.
 pub struct Session {
     pub modules: Vec<ModuleData>,
     pub checked: Checked,
     pub entry: usize,
+    revisions: Vec<u64>,
+    complete_project: bool,
 }
 
 /// A point in a file, as an editor thinks of it.
@@ -96,6 +102,14 @@ pub struct FnEffects {
     pub is_pub: bool,
     /// What the compiler proved it does.
     pub effects: Vec<String>,
+    /// The written authority ceiling, when the source has one.
+    pub declared: Option<Vec<String>>,
+    /// Derived behavior facts, separate from authority syntax.
+    pub behavior: Vec<String>,
+    /// Whether unresolved code makes the behavior summary incomplete.
+    pub unknown: bool,
+    /// Nominal authority origins with their provenance.
+    pub origins: Vec<CaptureOrigin>,
     /// What its signature claims, when that is *more* than it does.
     ///
     /// A `pub` clause is a promise about what a function may ever do, so
@@ -106,6 +120,15 @@ pub struct FnEffects {
     pub reserved: Vec<String>,
     /// Parameters this function forwards its callers' effects through.
     pub forwards: Vec<String>,
+    /// Type parameters whose structural cleanup this function may run.
+    pub cleanup_forwards: Vec<String>,
+}
+
+#[derive(Clone, Serialize)]
+pub struct CaptureOrigin {
+    pub module: String,
+    pub effect: String,
+    pub provenance: String,
 }
 
 /// One way to fill a hole, ranked.
@@ -220,22 +243,29 @@ impl Session {
     /// Opens an entry file and everything it imports.
     pub fn open(entry: &Path) -> Result<Session, project::LoadError> {
         let modules = project::load_program(entry)?;
-        Ok(Session::from_modules(modules, 0))
+        Ok(Session::assemble(modules, 0, false))
     }
 
     /// Opens a whole project directory.
     pub fn open_project(root: &Path) -> Result<Session, project::LoadError> {
         let (modules, entry) = project::load_project(root)?;
-        Ok(Session::from_modules(modules, entry))
+        Ok(Session::assemble(modules, entry, true))
     }
 
     pub fn from_modules(modules: Vec<ModuleData>, entry: usize) -> Session {
+        Session::assemble(modules, entry, false)
+    }
+
+    fn assemble(modules: Vec<ModuleData>, entry: usize, complete_project: bool) -> Session {
         let modules = project::with_prelude(modules);
         let checked = project::check_modules(&modules, entry);
+        let revisions = vec![0; modules.len()];
         Session {
             modules,
             checked,
             entry,
+            revisions,
+            complete_project,
         }
     }
 
@@ -248,6 +278,7 @@ impl Session {
         };
         let module = &self.modules[index];
         self.modules[index] = project::analyze_source(&module.name, &module.path, source);
+        self.revisions[index] = self.revisions[index].saturating_add(1);
         self.checked = project::check_modules(&self.modules, self.entry);
         true
     }
@@ -742,7 +773,36 @@ impl Session {
             }
             out.push(self.value_symbol(name, def));
         }
+        let mut variant_names: Vec<String> = info.variants.keys().cloned().collect();
+        variant_names.extend(
+            self.checked
+                .world
+                .prelude_values
+                .iter()
+                .filter(|(_, def)| matches!(def, ValueDef::Variant(_, _)))
+                .map(|(name, _)| name.clone()),
+        );
+        variant_names.sort();
+        variant_names.dedup();
+        for name in variant_names {
+            let candidates = self.checked.world.bare_variants(module_id, &name);
+            let symbol = match candidates.as_slice() {
+                [(enm, variant)] => self.variant_symbol(&name, *enm, *variant),
+                _ => Symbol {
+                    name,
+                    kind: SymbolKind::Variant,
+                    ty: None,
+                    assignable: false,
+                    effects: Vec::new(),
+                    declared_at: None,
+                },
+            };
+            out.push(symbol);
+        }
         for (name, def) in &self.checked.world.prelude_values {
+            if matches!(def, ValueDef::Variant(_, _)) {
+                continue;
+            }
             out.push(self.value_symbol(name, def));
         }
         // The prelude keeps its builtins and its Wizzy-written functions on
@@ -763,7 +823,11 @@ impl Session {
         for name in crate::check::world::RESERVED_TYPE_NAMES {
             out.push(Symbol {
                 name: (*name).to_string(),
-                kind: SymbolKind::Struct,
+                kind: if matches!(*name, "Option" | "Result" | "ParseError" | "Desc") {
+                    SymbolKind::Enum
+                } else {
+                    SymbolKind::Struct
+                },
                 ty: None,
                 assignable: false,
                 effects: Vec::new(),
@@ -809,11 +873,9 @@ impl Session {
                 Some(self.show(&self.checked.const_tys[id.0 as usize])),
                 Vec::new(),
             ),
-            ValueDef::Variant(id, _) => (
-                SymbolKind::Variant,
-                Some(world.enum_info(*id).name.clone()),
-                Vec::new(),
-            ),
+            ValueDef::Variant(id, variant) => {
+                return self.variant_symbol(name, *id, *variant);
+            }
             ValueDef::Builtins(ids) => {
                 let shown = ids.first().map(|id| {
                     let sig = world.builtin(*id);
@@ -829,6 +891,26 @@ impl Session {
             assignable: false,
             effects,
             declared_at: None,
+        }
+    }
+
+    fn variant_symbol(&self, name: &str, id: crate::check::types::EnumId, variant: u32) -> Symbol {
+        let info = self.checked.world.enum_info(id);
+        let args: Vec<Ty> = (0..info.generics).map(Ty::Param).collect();
+        let result = Ty::Enum(id, args);
+        let payload = &info.variants[variant as usize].1;
+        let ty = if payload.is_empty() {
+            result
+        } else {
+            Ty::Fn(payload.clone(), Box::new(result))
+        };
+        Symbol {
+            name: name.to_string(),
+            kind: SymbolKind::Variant,
+            ty: Some(self.show(&ty)),
+            assignable: false,
+            effects: Vec::new(),
+            declared_at: self.openable(info.module, info.name_span),
         }
     }
 
@@ -898,15 +980,18 @@ impl Session {
 
         let mut out = Vec::new();
         if let Ty::Struct(id, args) = ty {
-            for (name, field) in &self.checked.world.struct_info(*id).fields {
-                out.push(Symbol {
-                    name: name.clone(),
-                    kind: SymbolKind::Binding,
-                    ty: Some(self.show(&field.instantiate(args))),
-                    assignable: false,
-                    effects: Vec::new(),
-                    declared_at: None,
-                });
+            let info = self.checked.world.struct_info(*id);
+            if !info.is_opaque || info.module == module_id(index) {
+                for (name, field) in &info.fields {
+                    out.push(Symbol {
+                        name: name.clone(),
+                        kind: SymbolKind::Binding,
+                        ty: Some(self.show(&field.instantiate(args))),
+                        assignable: false,
+                        effects: Vec::new(),
+                        declared_at: None,
+                    });
+                }
             }
         }
         for symbol in self.symbols(file, offset) {
@@ -993,8 +1078,24 @@ impl Session {
         {
             return Some(location);
         }
-        let expr = self.expr_at(index, offset)?;
         let tables = &self.checked.module_tables[index];
+        if let Some(pat) = self.pat_at(index, offset) {
+            let (module, span) = match tables.pat_res.get(&pat) {
+                Some(PatRes::Variant { enm, .. }) => {
+                    let info = self.checked.world.enum_info(*enm);
+                    (info.module, info.name_span)
+                }
+                Some(PatRes::Struct { id, .. }) => {
+                    let info = self.checked.world.struct_info(*id);
+                    (info.module, info.name_span)
+                }
+                _ => return None,
+            };
+            return self
+                .module_index(module)
+                .map(|module| self.locate(module, span));
+        }
+        let expr = self.expr_at(index, offset)?;
         match tables.name_res.get(&expr)? {
             NameRes::Local(_) => {
                 let name = match &self.modules[index].lowered.module.expr(expr).kind {
@@ -1096,12 +1197,35 @@ impl Session {
                 .expr_at(index, offset)
                 .is_none_or(|expr| narrower(module.pat(pat).span, module.expr(expr).span))
         {
+            let (what, docs, span) = match tables.pat_res.get(&pat) {
+                Some(PatRes::Variant { enm, variant }) => {
+                    let info = self.checked.world.enum_info(*enm);
+                    (
+                        format!("{}.{}", info.name, info.variants[*variant as usize].0),
+                        info.docs.clone(),
+                        self.openable(info.module, info.name_span),
+                    )
+                }
+                Some(PatRes::Struct { id, .. }) => {
+                    let info = self.checked.world.struct_info(*id);
+                    (
+                        format!("struct {}", info.name),
+                        info.docs.clone(),
+                        self.openable(info.module, info.name_span),
+                    )
+                }
+                _ => (
+                    "binding".to_string(),
+                    String::new(),
+                    Some(self.locate(index, module.pat(pat).span)),
+                ),
+            };
             return Some(Hover {
-                what: "binding".to_string(),
+                what,
                 ty: Some(self.show(ty)),
                 effects: Vec::new(),
-                docs: String::new(),
-                span: Some(self.locate(index, module.pat(pat).span)),
+                docs,
+                span,
             });
         }
         let expr = self.expr_at(index, offset)?;
@@ -1139,6 +1263,14 @@ impl Session {
             Some(NameRes::StructCtor(id)) => {
                 let info = self.checked.world.struct_info(*id);
                 (info.name.clone(), Vec::new(), info.docs.clone())
+            }
+            Some(NameRes::Variant(id, variant)) => {
+                let info = self.checked.world.enum_info(*id);
+                (
+                    format!("{}.{}", info.name, info.variants[*variant as usize].0),
+                    Vec::new(),
+                    info.docs.clone(),
+                )
             }
             _ => ("expression".to_string(), Vec::new(), String::new()),
         };
@@ -1205,7 +1337,7 @@ impl Session {
         // The type that belongs here, and the types its fields are built from
         // — a reader needs the shape, not the whole graph.
         for id in referenced_types(&ty) {
-            self.push_type(id, &mut related, &mut seen_types);
+            self.push_type(module_id(index), id, &mut related, &mut seen_types);
         }
         // And whatever could fill it: a candidate is no use without its shape.
         let mut seen: BTreeSet<String> = related.iter().map(|def| def.what.clone()).collect();
@@ -1237,6 +1369,7 @@ impl Session {
 
     fn push_type(
         &self,
+        observer: crate::check::types::ModuleId,
         id: crate::check::types::StructId,
         out: &mut Vec<Definition>,
         seen: &mut BTreeSet<u32>,
@@ -1247,8 +1380,10 @@ impl Session {
                 continue;
             }
             let info = self.checked.world.struct_info(id);
+            let sealed = info.is_opaque && info.module != observer;
             let what = format!(
-                "{} {}",
+                "{}{} {}",
+                if info.is_opaque { "opaque " } else { "" },
                 if info.is_resource {
                     "resource"
                 } else {
@@ -1256,19 +1391,29 @@ impl Session {
                 },
                 info.name
             );
-            let fields: Vec<String> = info
-                .fields
-                .iter()
-                .map(|(name, ty)| format!("    {name}: {}", self.show(ty)))
-                .collect();
-            let nested: Vec<StructId> = info
-                .fields
-                .iter()
-                .flat_map(|(_, ty)| referenced_types(ty))
-                .collect();
+            let fields: Vec<String> = if sealed {
+                Vec::new()
+            } else {
+                info.fields
+                    .iter()
+                    .map(|(name, ty)| format!("    {name}: {}", self.show(ty)))
+                    .collect()
+            };
+            let nested: Vec<StructId> = if sealed {
+                Vec::new()
+            } else {
+                info.fields
+                    .iter()
+                    .flat_map(|(_, ty)| referenced_types(ty))
+                    .collect()
+            };
             out.push(Definition {
                 what,
-                signature: format!("{{\n{}\n}}", fields.join("\n")),
+                signature: if sealed {
+                    String::new()
+                } else {
+                    format!("{{\n{}\n}}", fields.join("\n"))
+                },
                 docs: info.docs.clone(),
                 at: self.openable(info.module, info.name_span),
             });
@@ -1297,7 +1442,13 @@ impl Session {
         HoleAt {
             at: self.locate(index, hole.span),
             expected: self.show(&hole.ty),
-            fits: self.rank_fits(&hole.ty, &in_scope, &allowed, self.fn_at(index, offset)),
+            fits: self.rank_fits(
+                index,
+                &hole.ty,
+                &in_scope,
+                &allowed,
+                self.fn_at(index, offset),
+            ),
             allowed_effects: allowed,
             in_scope,
         }
@@ -1307,6 +1458,7 @@ impl Session {
     /// enclosing clause does not allow is not a fit, however well it types.
     fn rank_fits(
         &self,
+        index: usize,
         expected: &Ty,
         in_scope: &[Symbol],
         allowed: &[String],
@@ -1329,7 +1481,7 @@ impl Session {
             {
                 continue;
             }
-            let Some(ty) = self.lookup_ty(symbol) else {
+            let Some(ty) = self.lookup_ty(index, symbol) else {
                 continue;
             };
             if matches(&ty, expected) {
@@ -1372,7 +1524,7 @@ impl Session {
 
     /// The type behind a symbol, as the checker knows it rather than as it was
     /// rendered.
-    fn lookup_ty(&self, symbol: &Symbol) -> Option<Ty> {
+    fn lookup_ty(&self, index: usize, symbol: &Symbol) -> Option<Ty> {
         let world = &self.checked.world;
         match symbol.kind {
             SymbolKind::Binding | SymbolKind::Parameter => {
@@ -1395,6 +1547,21 @@ impl Session {
                 .iter()
                 .position(|c| c.name == symbol.name)
                 .map(|index| self.checked.const_tys[index].clone()),
+            SymbolKind::Variant => {
+                let candidates = world.bare_variants(module_id(index), &symbol.name);
+                let [(enm, variant)] = candidates.as_slice() else {
+                    return None;
+                };
+                let info = world.enum_info(*enm);
+                let args: Vec<Ty> = (0..info.generics).map(Ty::Param).collect();
+                let result = Ty::Enum(*enm, args);
+                let payload = &info.variants[*variant as usize].1;
+                Some(if payload.is_empty() {
+                    result
+                } else {
+                    Ty::Fn(payload.clone(), Box::new(result))
+                })
+            }
             _ => None,
         }
     }
@@ -1411,6 +1578,32 @@ impl Session {
                 let found = &self.checked.effects.fns[index];
                 let effects = self.render_effects(&world.effects.canonical(&found.ground));
                 let declared = self.render_effects(&info.declared_effects);
+                let mut behavior: Vec<String> = found
+                    .facets
+                    .iter()
+                    .map(|facet| facet.name().to_string())
+                    .collect();
+                behavior.sort();
+                let mut origins: Vec<CaptureOrigin> = found
+                    .origins
+                    .iter()
+                    .map(|origin| CaptureOrigin {
+                        module: world
+                            .effects
+                            .owner(origin.effect)
+                            .map(|owner| world.module(owner).name.clone())
+                            .unwrap_or_else(|| "std".to_string()),
+                        effect: world.effects.path(origin.effect).to_string(),
+                        provenance: origin.provenance.name().to_string(),
+                    })
+                    .collect();
+                origins.sort_by(|a, b| {
+                    (&a.module, &a.effect, &a.provenance).cmp(&(
+                        &b.module,
+                        &b.effect,
+                        &b.provenance,
+                    ))
+                });
                 FnEffects {
                     module: world.module(info.module).name.clone(),
                     function: info.name.clone(),
@@ -1420,11 +1613,20 @@ impl Session {
                         .filter(|effect| !effects.contains(effect))
                         .cloned()
                         .collect(),
+                    declared: info.uses_span.map(|_| declared),
+                    behavior,
+                    unknown: found.unknown,
+                    origins,
                     effects,
                     forwards: found
                         .params
                         .iter()
                         .filter_map(|p| info.params.get(*p as usize).and_then(|s| s.label.clone()))
+                        .collect(),
+                    cleanup_forwards: found
+                        .cleanup_params
+                        .iter()
+                        .filter_map(|param| info.generic_names.get(*param as usize).cloned())
                         .collect(),
                 }
             })

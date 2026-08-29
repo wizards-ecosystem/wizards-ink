@@ -53,7 +53,6 @@ fn is_expr_kind(kind: NodeKind) -> bool {
             | N::TupleExpr
             | N::ListExpr
             | N::MapExpr
-            | N::EmptyCollectionExpr
             | N::UnaryExpr
             | N::BinaryExpr
             | N::CallExpr
@@ -166,7 +165,7 @@ impl<'s> Lowerer<'s> {
     fn idents(&self, node: NodeId) -> Vec<Name> {
         self.tree
             .tokens(self.lexed, node)
-            .filter(|t| matches!(t.kind, T::Ident | T::Reserved))
+            .filter(|t| matches!(t.kind, T::Ident | T::Reserved | T::Opaque))
             .map(|t| Name {
                 text: t.span.text(self.source).to_string(),
                 span: t.span,
@@ -183,7 +182,12 @@ impl<'s> Lowerer<'s> {
     /// registered and checked and nothing can refer to it
     /// ([ADR-0029](../../../docs/decisions/0029-marked-core.md)).
     fn item_name(&self, node: NodeId) -> Name {
-        self.first_ident(node).unwrap_or_else(|| Name {
+        let mut names = self.idents(node).into_iter();
+        if matches!(self.tree.kind(node), N::StructItem | N::EnumItem) && self.has(node, T::Opaque)
+        {
+            names.next();
+        }
+        names.next().unwrap_or_else(|| Name {
             text: String::new(),
             span: Span::new(self.span(node).start, self.span(node).start),
         })
@@ -191,6 +195,16 @@ impl<'s> Lowerer<'s> {
 
     fn first_ident(&self, node: NodeId) -> Option<Name> {
         self.idents(node).into_iter().next()
+    }
+
+    fn member_name(&self, node: NodeId) -> Option<Name> {
+        self.tree
+            .tokens(self.lexed, node)
+            .find(|token| matches!(token.kind, T::Ident | T::Reserved | T::Opaque | T::Var))
+            .map(|token| Name {
+                text: token.span.text(self.source).to_string(),
+                span: token.span,
+            })
     }
 
     fn has(&self, node: NodeId, kind: TokenKind) -> bool {
@@ -420,6 +434,7 @@ impl<'s> Lowerer<'s> {
         self.module.items.push(Item::Struct(StructDef {
             docs: self.docs(node),
             is_resource: self.has(node, T::Resource),
+            is_opaque: self.has(node, T::Opaque),
             name,
             generics,
             fields,
@@ -453,6 +468,7 @@ impl<'s> Lowerer<'s> {
         let span = self.span(node);
         self.module.items.push(Item::Enum(EnumDef {
             docs: self.docs(node),
+            is_opaque: self.has(node, T::Opaque),
             name,
             generics,
             variants,
@@ -791,30 +807,6 @@ impl<'s> Lowerer<'s> {
                     .map(|e| self.lower_expr(e))
                     .collect(),
             ),
-            N::EmptyCollectionExpr => {
-                let kind = match self
-                    .first_ident(node)
-                    .as_ref()
-                    .map(|name| name.text.as_str())
-                {
-                    Some("List") => CollectionKind::List,
-                    Some("Map") => CollectionKind::Map,
-                    Some("Set") => CollectionKind::Set,
-                    Some("Deque") => CollectionKind::Deque,
-                    _ => return self.missing_expr(span),
-                };
-                let types = self
-                    .tree
-                    .node_of(node, N::TypeArgList)
-                    .into_iter()
-                    .flat_map(|args| self.tree.child_nodes(args))
-                    .filter(|child| is_type_kind(self.tree.kind(*child)))
-                    .collect::<Vec<_>>()
-                    .into_iter()
-                    .map(|ty| self.lower_type(ty))
-                    .collect();
-                ExprKind::EmptyCollection { kind, types }
-            }
             N::MapExpr => {
                 let mut entries = Vec::new();
                 for entry in self.tree.nodes_of(node, N::MapEntry).collect::<Vec<_>>() {
@@ -863,7 +855,7 @@ impl<'s> Lowerer<'s> {
             N::FieldExpr => {
                 let base = self.lower_expr_opt(self.expr_children(node).first().copied(), span);
                 let optional = self.has(node, T::QuestionDot);
-                match self.first_ident(node) {
+                match self.member_name(node) {
                     Some(name) => ExprKind::Field {
                         base,
                         name,
@@ -874,6 +866,16 @@ impl<'s> Lowerer<'s> {
             }
             N::CallExpr => {
                 let callee_node = self.expr_children(node).first().copied();
+                let type_args = self
+                    .tree
+                    .node_of(node, N::TypeArgList)
+                    .into_iter()
+                    .flat_map(|args| self.tree.child_nodes(args))
+                    .filter(|child| is_type_kind(self.tree.kind(*child)))
+                    .collect::<Vec<_>>()
+                    .into_iter()
+                    .map(|ty| self.lower_type(ty))
+                    .collect();
                 let arg_list = self.tree.node_of(node, N::ArgList);
                 let args = arg_list
                     .map(|list| self.lower_args(list))
@@ -894,10 +896,11 @@ impl<'s> Lowerer<'s> {
                         let open_paren_span = arg_list
                             .and_then(|list| self.tree.token_of(self.lexed, list, T::LParen))
                             .map(|token| token.span);
-                        match self.first_ident(callee) {
+                        match self.member_name(callee) {
                             Some(name) => ExprKind::MethodCall {
                                 base,
                                 name,
+                                type_args,
                                 args,
                                 optional,
                                 access_span,
@@ -908,7 +911,11 @@ impl<'s> Lowerer<'s> {
                     }
                     _ => {
                         let callee = self.lower_expr_opt(callee_node, span);
-                        ExprKind::Call { callee, args }
+                        ExprKind::Call {
+                            callee,
+                            type_args,
+                            args,
+                        }
                     }
                 }
             }
@@ -995,7 +1002,14 @@ impl<'s> Lowerer<'s> {
             }
             N::ScopeExpr => {
                 let body = self.lower_expr_opt(self.expr_children(node).first().copied(), span);
-                ExprKind::Scope(body)
+                let deterministic = self
+                    .tree
+                    .tokens(self.lexed, node)
+                    .any(|token| token.span.text(self.source) == "deterministic");
+                ExprKind::Scope {
+                    body,
+                    deterministic,
+                }
             }
             N::ClosureExpr => {
                 let params = self

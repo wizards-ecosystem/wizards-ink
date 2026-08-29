@@ -1,6 +1,7 @@
 # ADR-0026: The Foreign Boundary Is a Capability Boundary
 
-- Status: accepted
+- Status: accepted; information-flow behavior at opaque components amended by
+  [ADR-0084](0084-information-flow-is-not-authority.md)
 - Date: 2026-08-24
 - Extends: [ADR-0009](0009-layered-authority.md)
 

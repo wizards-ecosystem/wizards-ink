@@ -5,10 +5,11 @@ compiler deep knowledge of effects, resources, authority, and concurrency — so
 write simple code and machines write code safely. The best of Go, Rust, and Python,
 readable by humans *and* AI.
 
-Wizzy is in early development. Its executable v0.1 checkpoint is substantial, while later
-accepted records and known law conflicts still require reconciliation before syntax lock;
-see [Status](#status) and the
-[current handoff](docs/research/syntax-lock-handoff-2026-08-26.md).
+Wizzy is in early development. Its executable language, runtime, and pre-package
+foundation are substantial; capability values, packaging, and the outer library ring are
+the next boundary. See [Status](#status), the
+[foundation matrix](docs/research/foundation-law-matrix.md), and the historical
+[syntax-lock handoff](docs/research/syntax-lock-handoff-2026-08-26.md).
 
 ```wzi
 import std.fs as fs
@@ -73,20 +74,23 @@ semantics, insertion-ordered maps, trapping `Int` arithmetic and Wizzy-level sta
 and `wzi fmt` — one canonical style, no options. Programs import project-local modules and
 `std.fs` / `std.env` / `std.io` / `std.time` / `std.random`. The v0.1 spec
 ([docs/spec/](docs/spec/)) and acceptance corpus ([examples/v0.1/](examples/v0.1/)) run
-clean, but later accepted syntax and migration work remains explicitly queued in the
-syntax-lock handoff.
+clean. Later accepted syntax and migration work is incorporated; the syntax-lock handoff
+is retained as historical evidence.
 
-**v0.2 is most of the way there.**
+**The v0.2 semantic and performance foundations and the pre-package tranche are held.**
+The package boundary is the next work, not part of this checkpoint.
 
-- **Effects are enforced.** `uses` clauses are inferred across the call graph, checked in
-  both directions, and written for you by `wzi fix`; a bare signature is a
-  compiler-verified proof of purity; higher-order functions are effect-polymorphic with
-  nothing to write; effects are declared (`effect ai`), never built in. `wzi effects`
-  shows the tree, and `wzi merge` resolves the merge conflicts machine-written clauses
-  would otherwise cause.
-- **Traits are derived.** `Show`, `Eq`, `Ord` and `Hash` come structurally from the shape
+- **Authority is enforced.** `uses` clauses are inferred across the call graph, checked in
+  both directions, and written for you by `wzi fix`; a bare signature proves authority
+  freedom, while the compiler separately derives state, suspension, determinism,
+  termination, portability, and uncertainty facts. Higher-order functions forward those
+  facts with nothing to write. Authority kinds are nominal declarations (`effect ai`),
+  never a compiler-owned list. `wzi effects` shows the tree, and `wzi merge` resolves the
+  merge conflicts machine-written clauses would otherwise cause.
+- **Traits are derived.** `Show`, `Eq`, `Ord`, `Hash`, `Data`, and `Copy` come structurally from the shape
   of a type, bounds (`<T: Ord>`) are the only trait syntax, map keys widen to any hashable
-  type, and `xs.sort()` works on anything ordered.
+  type, and lists sort stably either by their own order or by an exactly-once key callback.
+  `Desc(key)` reverses one component without reversing equal-key ties.
 - **The bytecode VM is the default backend** — register-based, type-specialised opcodes,
   guest frames as data — held to the tree-walker's exact behaviour by a differential gate,
   down to the text of every panic.
@@ -94,13 +98,13 @@ syntax-lock handoff.
   `scope` where no task outlives the scope that started it, `Task<T>.join()`, and
   `Channel<T>` with rendezvous and buffered sends. Failure follows Trio: the first child
   panic cancels its siblings, and cancellation reaches even a thread that never blocks.
-  Scheduling is deterministic, so a concurrent program prints the same lines in the same
-  order every time.
-- **Resources are linear.** `resource` makes uniqueness part of a type's public API:
-  non-copyable, moves on use, use-after-move is a compile error with a note at the move,
-  and a scope may not end with one still live. `return`, a failing `try`, `break` and
-  `continue` close what they leave behind, newest first — and that implicit call's effects
-  join the caller's clause.
+  Production scheduling is reproducible, while `scope deterministic` statically checks
+  schedule independence across production, seeded/PCT simulation, and replay choices.
+- **Resources are structurally linear.** `resource` makes uniqueness part of a type's
+  public API; aggregates inherit it, partial moves and reassembly are tracked, and
+  consuming iteration owns every element. Normal end, named exits, panic, cancellation,
+  and process termination share one shielded re-entrant unwind. Cleanup is reverse-order
+  and later failures are suppressed without skipping leaves.
 - **The compiler is a service.** `wzi serve` answers queries over stdio, `wzi lsp` speaks
   the Language Server Protocol, and `wzi mcp` speaks the Model Context Protocol — three
   frontends over one dispatch table, so none can answer a question the others cannot. Ask
@@ -109,16 +113,27 @@ syntax-lock handoff.
   a diagnostic, `wzi check --format sarif` feeds CI, `wzi doc` renders a program's `pub`
   `///` documentation (which the LSP also shows on hover), and `wzi repl` is a session
   that is just a program that keeps growing.
+- **Rename is semantic and project-wide.** Exact `snake_case`/`UpperCamel` grammar is a
+  compile-time rule. The query API and LSP rename resolved declarations across files,
+  labels, shorthand, overloads, imports, and module filenames; `wzi fix` uses the same
+  validated transaction for canonical migration and commits every staged file or none.
 - **`???` is a typed hole**, which arrived early because the queries are what make it worth
   having. It checks as the type that belongs there, warns rather than errors, never
   cascades, and traps with that type if a running program reaches it. Ask `fits` and the
   compiler ranks what would fill it — dropping anything whose effects the enclosing `uses`
   clause would not allow. A cursor is a hole too: ask what belongs at a position and the
   answer comes back whether or not a `???` is written there.
-- **Part of the prelude is Wizzy.** `map` and `filter` are ordinary generic functions in
+- **Part of the prelude is Wizzy.** `map`, `filter`, and `sort_by_key` are ordinary generic functions in
   a prelude module compiled with every program, not builtins with a hole cut in the
   compiler for them. Their effects are inferred like anything else, and a callback they
   take runs on the Wizzy stack — so it may block, which a builtin's callback could not.
+- **The host boundary is one driver.** Both backends use the same production/simulation
+  mapping for I/O, environment, filesystem, time, randomness, traces, and process exit.
+  The compiler generates and snapshots the exact prelude/primitive inventory, including
+  `fs.list_dir`, `io.eprint`, `exit`, and deterministic-scope requirements.
+- **Wizzy Core is closed for the shipped language.** Its static/dynamic relation, total
+  elaboration, and rule/surface/property index make T1–T7 `specified`; none is claimed
+  `argued` or `mechanized`.
 - **`inout` costs nothing.** `f(&x)` moves the value out of its place and the writeback
   puts it back, so what a callee mutates is held nowhere else and mutating it in place is
   not a copy. Writing through a place threads the same way, uniquifying one hop at a time
@@ -127,7 +142,7 @@ syntax-lock handoff.
   [memory.md](docs/design/memory.md) specifies it. `wzi explain-memory` says what the
   engine decided and, at the end of every report, what it does not decide yet.
 - **Authority is computed, not promised.** `wzi capabilities` derives what a program can do
-  from its proved effects — what running it can do, what calling its public API can cause,
+  from its inferred capture summaries — what running it can do, what calling its public API can cause,
   and where each effect comes from — and `wzi run --allow io --allow fs.read` shrinks that
   before `main` starts.
 
@@ -141,8 +156,10 @@ tested the way it is used: a scaffolded project, every command against it three 
 (inside it, by path, and on a single file), and the messages it gives when a file is
 missing, has no `main`, or does not check.
 
-**Next.** The rest of the memory engine — RC insertion and elision in WIR-M, drop-guided
-reuse — and the benchmark comparison v0.2's exit gate measures.
+**Next.** General Cranelift lowering now holds v0.2's seven-workload 1.5× Go gate with
+matching output, exact memory counters, and a mechanical check that every reachable loop
+and recursive hot path is native ([results](benchmarks/memory/RESULTS.md)). Capability
+values, packaging, and the outer library ring are the next boundary.
 See [ROADMAP.md](ROADMAP.md) for the path from v0.1 through self-hosting.
 
 ## Getting started
@@ -156,19 +173,19 @@ cargo build
 cargo test
 
 # What works today:
-cargo run -p wzi -- run examples/v0.1/02-fizzbuzz.wzi
-cargo run -p wzi -- test examples/v0.1/13-tests.wzi
-cargo run -p wzi -- check examples/v0.1/07-errors.wzi --json
+cargo run -p wzi -- run examples/v0.1/fizzbuzz.wzi
+cargo run -p wzi -- test examples/v0.1/tests.wzi
+cargo run -p wzi -- check examples/v0.1/errors.wzi --json
 cargo run -p wzi -- new my-project
 cargo run -p wzi -- fmt --check examples/v0.1
-cargo run -p wzi -- effects examples/v0.1/11-read-file.wzi
-cargo run -p wzi -- fix examples/v0.1/12-word-count.wzi
+cargo run -p wzi -- effects examples/v0.1/read_file.wzi
+cargo run -p wzi -- fix examples/v0.1/word_count.wzi
 cargo run -p wzi -- explain missing-effect
-cargo run -p wzi -- capabilities examples/v0.1/12-word-count.wzi
-cargo run -p wzi -- run examples/v0.2/03-concurrency.wzi
-cargo run -p wzi -- run examples/v0.2/04-resources.wzi
-cargo run -p wzi -- doc --private examples/v0.2/01-traits.wzi -o traits.html
-cargo run -p wzi -- explain-memory examples/v0.1/12-word-count.wzi
+cargo run -p wzi -- capabilities examples/v0.1/word_count.wzi
+cargo run -p wzi -- run examples/v0.2/concurrency.wzi
+cargo run -p wzi -- run examples/v0.2/resources.wzi
+cargo run -p wzi -- doc --private examples/v0.2/traits.wzi -o traits.html
+cargo run -p wzi -- explain-memory examples/v0.1/word_count.wzi
 cargo run -p wzi -- repl
 ```
 

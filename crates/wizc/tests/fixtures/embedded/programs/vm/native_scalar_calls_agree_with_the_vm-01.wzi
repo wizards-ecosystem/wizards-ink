@@ -1,0 +1,7 @@
+fn add(a: Int, b: Int) -> Int {
+    a + b
+}
+
+fn main() uses io {
+    print("{add(20, 22)}")
+}

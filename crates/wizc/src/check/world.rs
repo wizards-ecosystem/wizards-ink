@@ -35,30 +35,35 @@ pub struct World {
     pub result: EnumId,
     pub parse_error: EnumId,
     pub fs_error: EnumId,
+    pub desc: EnumId,
     resource_shapes: ResourceShapes,
 }
 
-#[derive(Clone, PartialEq, Eq, Debug)]
-enum ResourceFormula {
-    Never,
-    Always,
-    Params(BTreeSet<u32>),
+#[derive(Clone, Default, PartialEq, Eq, Debug)]
+struct ResourceFormula {
+    always: bool,
+    params: BTreeSet<u32>,
 }
 
 impl ResourceFormula {
     fn param(index: u32) -> ResourceFormula {
-        ResourceFormula::Params(BTreeSet::from([index]))
+        ResourceFormula {
+            always: false,
+            params: BTreeSet::from([index]),
+        }
     }
 
-    fn or(self, other: ResourceFormula) -> ResourceFormula {
-        match (self, other) {
-            (ResourceFormula::Always, _) | (_, ResourceFormula::Always) => ResourceFormula::Always,
-            (ResourceFormula::Never, other) | (other, ResourceFormula::Never) => other,
-            (ResourceFormula::Params(mut left), ResourceFormula::Params(right)) => {
-                left.extend(right);
-                ResourceFormula::Params(left)
-            }
+    fn always() -> ResourceFormula {
+        ResourceFormula {
+            always: true,
+            params: BTreeSet::new(),
         }
+    }
+
+    fn or(mut self, other: ResourceFormula) -> ResourceFormula {
+        self.always |= other.always;
+        self.params.extend(other.params);
+        self
     }
 }
 
@@ -76,19 +81,19 @@ enum ResourceStep<'a> {
 impl ResourceShapes {
     fn solve(world: &World) -> ResourceShapes {
         let mut shapes = ResourceShapes {
-            structs: vec![ResourceFormula::Never; world.structs.len()],
-            enums: vec![ResourceFormula::Never; world.enums.len()],
+            structs: vec![ResourceFormula::default(); world.structs.len()],
+            enums: vec![ResourceFormula::default(); world.enums.len()],
         };
         loop {
             let mut changed = false;
             for index in 0..shapes.structs.len() {
                 let info = &world.structs[index];
                 let next = if info.is_resource {
-                    ResourceFormula::Always
+                    ResourceFormula::always()
                 } else {
                     info.fields
                         .iter()
-                        .fold(ResourceFormula::Never, |result, (_, ty)| {
+                        .fold(ResourceFormula::default(), |result, (_, ty)| {
                             result.or(shapes.of(world, ty))
                         })
                 };
@@ -102,7 +107,7 @@ impl ResourceShapes {
                     .variants
                     .iter()
                     .flat_map(|(_, payload)| payload)
-                    .fold(ResourceFormula::Never, |result, ty| {
+                    .fold(ResourceFormula::default(), |result, ty| {
                         result.or(shapes.of(world, ty))
                     });
                 if shapes.enums[index] != next {
@@ -126,7 +131,7 @@ impl ResourceShapes {
                     let merged = values
                         .split_off(start)
                         .into_iter()
-                        .fold(ResourceFormula::Never, ResourceFormula::or);
+                        .fold(ResourceFormula::default(), ResourceFormula::or);
                     values.push(merged);
                 }
                 ResourceStep::Visit(ty) => match ty {
@@ -136,13 +141,14 @@ impl ResourceShapes {
                     | Ty::Float
                     | Ty::Bool
                     | Ty::Str
-                    | Ty::Var(_) => values.push(ResourceFormula::Never),
+                    | Ty::Var(_) => values.push(ResourceFormula::default()),
                     Ty::Param(index) => values.push(ResourceFormula::param(*index)),
-                    Ty::List(inner)
-                    | Ty::Set(inner)
-                    | Ty::Deque(inner)
-                    | Ty::Task(inner)
-                    | Ty::Chan(inner) => steps.push(ResourceStep::Visit(inner)),
+                    Ty::List(inner) | Ty::Set(inner) | Ty::Deque(inner) => {
+                        steps.push(ResourceStep::Visit(inner))
+                    }
+                    Ty::Task(_) | Ty::Chan(_) | Ty::Fn(..) => {
+                        values.push(ResourceFormula::default())
+                    }
                     Ty::Map(key, value) => {
                         steps.push(ResourceStep::Merge(2));
                         steps.push(ResourceStep::Visit(value));
@@ -152,14 +158,9 @@ impl ResourceShapes {
                         steps.push(ResourceStep::Merge(parts.len()));
                         steps.extend(parts.iter().rev().map(ResourceStep::Visit));
                     }
-                    Ty::Fn(params, ret) => {
-                        steps.push(ResourceStep::Merge(params.len() + 1));
-                        steps.push(ResourceStep::Visit(ret));
-                        steps.extend(params.iter().rev().map(ResourceStep::Visit));
-                    }
                     Ty::Struct(id, args) => {
                         if world.struct_info(*id).is_resource {
-                            values.push(ResourceFormula::Always);
+                            values.push(ResourceFormula::always());
                             continue;
                         }
                         self.expand(&self.structs[id.0 as usize], args, &mut steps, &mut values);
@@ -170,7 +171,7 @@ impl ResourceShapes {
                 },
             }
         }
-        values.pop().unwrap_or(ResourceFormula::Never)
+        values.pop().unwrap_or_default()
     }
 
     fn expand<'a>(
@@ -180,17 +181,16 @@ impl ResourceShapes {
         steps: &mut Vec<ResourceStep<'a>>,
         values: &mut Vec<ResourceFormula>,
     ) {
-        match formula {
-            ResourceFormula::Never => values.push(ResourceFormula::Never),
-            ResourceFormula::Always => values.push(ResourceFormula::Always),
-            ResourceFormula::Params(params) => {
-                let selected: Vec<&Ty> = params
-                    .iter()
-                    .filter_map(|index| args.get(*index as usize))
-                    .collect();
-                steps.push(ResourceStep::Merge(selected.len()));
-                steps.extend(selected.into_iter().rev().map(ResourceStep::Visit));
-            }
+        let selected: Vec<&Ty> = formula
+            .params
+            .iter()
+            .filter_map(|index| args.get(*index as usize))
+            .collect();
+        let direct = usize::from(formula.always);
+        steps.push(ResourceStep::Merge(selected.len() + direct));
+        steps.extend(selected.into_iter().rev().map(ResourceStep::Visit));
+        if formula.always {
+            values.push(ResourceFormula::always());
         }
     }
 }
@@ -200,6 +200,7 @@ pub struct ModuleInfo {
     pub name: String,
     pub types: HashMap<String, TypeDef>,
     pub values: HashMap<String, ValueDef>,
+    pub variants: HashMap<String, Vec<(EnumId, u32)>>,
     pub imports: HashMap<String, ModuleId>,
 }
 
@@ -253,6 +254,7 @@ pub struct StructInfo {
     pub bounds: Vec<BTreeSet<Trait>>,
     pub fields: Vec<(String, Ty)>,
     pub is_pub: bool,
+    pub is_opaque: bool,
     /// Declared `resource`: linear, non-copyable, must be consumed
     /// ([crate::check::linear]).
     pub is_resource: bool,
@@ -274,6 +276,7 @@ pub struct EnumInfo {
     pub bounds: Vec<BTreeSet<Trait>>,
     pub variants: Vec<(String, Vec<Ty>)>,
     pub is_pub: bool,
+    pub is_opaque: bool,
     pub span: Span,
 }
 
@@ -371,10 +374,6 @@ pub(crate) enum SignatureTypeCheck {
         owner: String,
         span: Span,
     },
-    ResourceShape {
-        ty: Ty,
-        span: Span,
-    },
 }
 
 enum TypeCheckMode<'a> {
@@ -387,6 +386,12 @@ struct TypeLoweringScope<'a> {
     module_id: ModuleId,
     module: &'a ast::Module,
     generics: &'a [String],
+    bounds: &'a [BTreeSet<Trait>],
+}
+
+#[derive(Clone, Copy)]
+struct TypeBoundScope<'a> {
+    module_id: ModuleId,
     bounds: &'a [BTreeSet<Trait>],
 }
 
@@ -403,6 +408,10 @@ pub struct BuiltinSig {
 /// Interpreter dispatch tag — one per builtin implementation.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Builtin {
+    ListNew,
+    MapNew,
+    SetNew,
+    DequeNew,
     Print,
     Panic,
     Sqrt,
@@ -474,13 +483,16 @@ pub enum Builtin {
     FsReadText,
     FsWriteText,
     FsExists,
+    FsListDir,
     EnvArgs,
     EnvVar,
     IoReadLine,
+    IoEprint,
     TimeNowMs,
     TimeSleepMs,
     RandomInt,
     RandomFloat,
+    Exit,
     TaskJoin,
     ChanNew,
     ChanSend,
@@ -488,19 +500,217 @@ pub enum Builtin {
     ChanClose,
 }
 
-/// The primitive effects a builtin performs. The std modules own these names;
-/// the compiler hard-codes no effect list (docs/design/effects.md).
-pub fn builtin_effects(kind: Builtin) -> &'static [&'static str] {
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub struct BuiltinBehavior {
+    pub state: bool,
+    pub suspend: bool,
+    pub nondeterministic: bool,
+    pub terminate: bool,
+    pub nonportable: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum DeterminismRequirement {
+    Allowed,
+    OneDriverOwner,
+    OneChannelSender,
+    OneChannelReceiver,
+    Forbidden,
+}
+
+#[derive(Clone, Copy)]
+struct BuiltinMetadata {
+    behavior: BuiltinBehavior,
+    determinism: DeterminismRequirement,
+    crosses_driver: bool,
+    effects: &'static [&'static str],
+    bounds: &'static [(u32, Trait)],
+}
+
+fn builtin_metadata(kind: Builtin) -> BuiltinMetadata {
     use Builtin as B;
+    use DeterminismRequirement as D;
+
+    let pure = |bounds| BuiltinMetadata {
+        behavior: BuiltinBehavior::default(),
+        determinism: D::Allowed,
+        crosses_driver: false,
+        effects: &[],
+        bounds,
+    };
+    let driver = |effects, behavior, determinism| BuiltinMetadata {
+        behavior,
+        determinism,
+        crosses_driver: true,
+        effects,
+        bounds: &[],
+    };
+    let state = BuiltinBehavior {
+        state: true,
+        ..BuiltinBehavior::default()
+    };
+    let state_suspend = BuiltinBehavior {
+        state: true,
+        suspend: true,
+        ..BuiltinBehavior::default()
+    };
+    let state_nonportable = BuiltinBehavior {
+        state: true,
+        nonportable: true,
+        ..BuiltinBehavior::default()
+    };
+
     match kind {
-        B::Print | B::IoReadLine => &["io"],
-        B::FsReadText | B::FsExists => &["fs.read"],
-        B::FsWriteText => &["fs.write"],
-        B::EnvArgs | B::EnvVar => &["env"],
-        B::TimeNowMs | B::TimeSleepMs => &["time"],
-        B::RandomInt | B::RandomFloat => &["random"],
-        _ => &[],
+        B::Print => driver(&["io"], state, D::OneDriverOwner),
+        B::FsReadText | B::FsExists | B::FsListDir => {
+            driver(&["fs.read"], state_nonportable, D::OneDriverOwner)
+        }
+        B::FsWriteText => driver(&["fs.write"], state_nonportable, D::OneDriverOwner),
+        B::EnvArgs | B::EnvVar => driver(&["env"], state_nonportable, D::OneDriverOwner),
+        B::IoReadLine => driver(&["io"], state_suspend, D::OneDriverOwner),
+        B::IoEprint => driver(&["io"], state, D::OneDriverOwner),
+        B::TimeNowMs => driver(&["time"], state, D::Forbidden),
+        B::TimeSleepMs => driver(&["time"], state_suspend, D::Forbidden),
+        B::RandomInt | B::RandomFloat => driver(
+            &["random"],
+            BuiltinBehavior {
+                state: true,
+                nondeterministic: true,
+                ..BuiltinBehavior::default()
+            },
+            D::Forbidden,
+        ),
+        B::Exit => driver(
+            &["proc"],
+            BuiltinBehavior {
+                terminate: true,
+                ..BuiltinBehavior::default()
+            },
+            D::Forbidden,
+        ),
+        B::TaskJoin => BuiltinMetadata {
+            behavior: BuiltinBehavior {
+                suspend: true,
+                ..BuiltinBehavior::default()
+            },
+            determinism: D::Allowed,
+            crosses_driver: false,
+            effects: &[],
+            bounds: &[],
+        },
+        B::ChanNew => BuiltinMetadata {
+            behavior: state,
+            determinism: D::Allowed,
+            crosses_driver: false,
+            effects: &[],
+            bounds: &[(0, Trait::Data)],
+        },
+        B::ChanSend => BuiltinMetadata {
+            behavior: state_suspend,
+            determinism: D::OneChannelSender,
+            crosses_driver: false,
+            effects: &[],
+            bounds: &[],
+        },
+        B::ChanReceive => BuiltinMetadata {
+            behavior: state_suspend,
+            determinism: D::OneChannelReceiver,
+            crosses_driver: false,
+            effects: &[],
+            bounds: &[],
+        },
+        B::ChanClose => BuiltinMetadata {
+            behavior: state,
+            determinism: D::OneChannelSender,
+            crosses_driver: false,
+            effects: &[],
+            bounds: &[],
+        },
+        B::ListSort => pure(&[(0, Trait::Ord)]),
+        B::ListGet | B::DequeFront | B::DequeBack => pure(&[(0, Trait::Copy)]),
+        B::ListContains => pure(&[(0, Trait::Eq)]),
+        B::MapNew | B::MapLen | B::MapContainsKey | B::MapRemove | B::MapKeys => {
+            pure(&[(0, Trait::Hash), (0, Trait::Copy)])
+        }
+        B::MapValues => pure(&[(0, Trait::Hash), (0, Trait::Copy), (1, Trait::Copy)]),
+        B::SetNew
+        | B::SetAdd
+        | B::SetRemove
+        | B::SetLen
+        | B::SetContains
+        | B::SetUnion
+        | B::SetIntersect
+        | B::SetDifference => pure(&[(0, Trait::Hash), (0, Trait::Copy)]),
+        B::ListNew
+        | B::DequeNew
+        | B::Panic
+        | B::Sqrt
+        | B::AbsInt
+        | B::AbsFloat
+        | B::MinInt
+        | B::MinFloat
+        | B::MaxInt
+        | B::MaxFloat
+        | B::FloatOf
+        | B::IntOf
+        | B::BitAnd
+        | B::BitOr
+        | B::BitXor
+        | B::BitNot
+        | B::Shl
+        | B::Shr
+        | B::ListPush
+        | B::ListPop
+        | B::ListLen
+        | B::ListSwap
+        | B::ListJoin
+        | B::DequePushFront
+        | B::DequePushBack
+        | B::DequePopFront
+        | B::DequePopBack
+        | B::DequeLen
+        | B::StrLen
+        | B::StrByteCount
+        | B::StrSlice
+        | B::StrByteSlice
+        | B::StrChars
+        | B::StrLines
+        | B::StrSplit
+        | B::StrTrim
+        | B::StrContains
+        | B::StrStartsWith
+        | B::StrEndsWith
+        | B::StrReplace
+        | B::StrToUpper
+        | B::StrToLower
+        | B::StrParseInt
+        | B::StrParseFloat
+        | B::OptUnwrap
+        | B::OptUnwrapOr
+        | B::OptIsSome
+        | B::OptIsNone
+        | B::ResUnwrap
+        | B::ResUnwrapOr
+        | B::ResIsOk
+        | B::ResIsErr => pure(&[]),
     }
+}
+
+pub fn builtin_behavior(kind: Builtin) -> BuiltinBehavior {
+    builtin_metadata(kind).behavior
+}
+
+pub fn builtin_determinism(kind: Builtin) -> DeterminismRequirement {
+    builtin_metadata(kind).determinism
+}
+
+pub fn builtin_crosses_driver(kind: Builtin) -> bool {
+    builtin_metadata(kind).crosses_driver
+}
+
+/// The primitive effects a builtin performs. Standard modules own these names.
+pub fn builtin_effects(kind: Builtin) -> &'static [&'static str] {
+    builtin_metadata(kind).effects
 }
 
 /// Every effect some primitive can actually perform.
@@ -526,28 +736,12 @@ impl World {
 /// Bounds a builtin's type parameters carry: `sort` needs an order, `contains`
 /// needs equality. Everything else is what every type supports.
 pub fn builtin_bounds(kind: Builtin) -> &'static [(u32, Trait)] {
-    use Builtin as B;
-    match kind {
-        B::ListSort => &[(0, Trait::Ord)],
-        B::ListContains => &[(0, Trait::Eq)],
-        B::MapLen | B::MapContainsKey | B::MapRemove | B::MapKeys | B::MapValues => {
-            &[(0, Trait::Hash)]
-        }
-        B::SetAdd
-        | B::SetRemove
-        | B::SetLen
-        | B::SetContains
-        | B::SetUnion
-        | B::SetIntersect
-        | B::SetDifference => &[(0, Trait::Hash)],
-        B::ChanNew => &[(0, Trait::Data)],
-        _ => &[],
-    }
+    builtin_metadata(kind).bounds
 }
 
 /// Every effect the standard library declares, so that a program that imports
 /// nothing still sees a complete effect forest.
-pub const STD_EFFECTS: &[&str] = &["env", "fs.read", "fs.write", "io", "random", "time"];
+pub const STD_EFFECTS: &[&str] = &["env", "fs.read", "fs.write", "io", "proc", "random", "time"];
 
 /// `std`, then one entry per std module. User modules are numbered after these.
 pub const STD_MODULES: usize = 6;
@@ -564,10 +758,29 @@ pub const RESERVED_TYPE_NAMES: &[&str] = &[
     "Option",
     "Result",
     "ParseError",
+    "Desc",
     "Task",
     "Channel",
     "Range",
     "Never",
+];
+
+pub const PRELUDE_TYPE_NAMES: &[&str] = &[
+    "Int",
+    "Float",
+    "Bool",
+    "String",
+    "Range",
+    "List",
+    "Map",
+    "Set",
+    "Deque",
+    "Option",
+    "Result",
+    "ParseError",
+    "Desc",
+    "Task",
+    "Channel",
 ];
 
 impl TypeNames for World {
@@ -610,38 +823,68 @@ impl World {
     /// value is spelled, not containers that could duplicate it — so a value
     /// of such a type is linear too.
     pub fn holds_resource(&self, ty: &Ty) -> bool {
-        let mut pending = vec![ty];
-        while let Some(ty) = pending.pop() {
-            if self.is_resource(ty) {
-                return true;
-            }
-            if let Ty::Enum(id, args) = ty
-                && (*id == self.option || *id == self.result)
-            {
-                pending.extend(args);
-            }
-        }
-        false
+        self.resource_shapes.of(self, ty) != ResourceFormula::default()
     }
 
-    /// A resource reached through anything other than `Option`/`Result`: it
-    /// would be copied, dropped, or compared as if it were data, and none of
-    /// those mean anything for a thing the world holds once.
-    pub fn illegal_resource(&self, ty: &Ty) -> bool {
-        let mut pending = vec![ty];
-        while let Some(ty) = pending.pop() {
-            if let Ty::Enum(id, args) = ty
-                && (*id == self.option || *id == self.result)
-            {
-                pending.extend(args);
-                continue;
-            }
-            if !self.is_resource(ty) && self.resource_shapes.of(self, ty) == ResourceFormula::Always
-            {
-                return true;
+    pub fn is_linear(&self, from: ModuleId, ty: &Ty, bounds: &[BTreeSet<Trait>]) -> bool {
+        !traits::holds_from(self, from, ty, Trait::Copy, bounds)
+    }
+
+    /// Every nominal resource leaf a value of this type may contain.
+    pub fn cleanup_fns(&self, ty: &Ty) -> Vec<FnId> {
+        let mut found = BTreeSet::new();
+        let mut seen_structs = HashSet::new();
+        let mut seen_enums = HashSet::new();
+        let mut work = vec![ty.clone()];
+        while let Some(ty) = work.pop() {
+            match ty {
+                Ty::Tuple(parts) => work.extend(parts),
+                Ty::List(inner) | Ty::Set(inner) | Ty::Deque(inner) => work.push(*inner),
+                Ty::Map(key, value) => {
+                    work.push(*key);
+                    work.push(*value);
+                }
+                Ty::Struct(id, args) => {
+                    work.extend(args.iter().cloned());
+                    let info = self.struct_info(id);
+                    if info.is_resource {
+                        if let Some(close) = info.close {
+                            found.insert(close);
+                        }
+                    } else if seen_structs.insert(id) {
+                        work.extend(info.fields.iter().map(|(_, ty)| ty.instantiate(&args)));
+                    }
+                }
+                Ty::Enum(id, args) => {
+                    work.extend(args.iter().cloned());
+                    if seen_enums.insert(id) {
+                        work.extend(
+                            self.enum_info(id)
+                                .variants
+                                .iter()
+                                .flat_map(|(_, payload)| payload)
+                                .map(|ty| ty.instantiate(&args)),
+                        );
+                    }
+                }
+                Ty::Int
+                | Ty::Float
+                | Ty::Bool
+                | Ty::Str
+                | Ty::Never
+                | Ty::Error
+                | Ty::Fn(..)
+                | Ty::Task(_)
+                | Ty::Chan(_)
+                | Ty::Param(_)
+                | Ty::Var(_) => {}
             }
         }
-        false
+        found.into_iter().collect()
+    }
+
+    pub fn cleanup_params(&self, ty: &Ty) -> BTreeSet<u32> {
+        self.resource_shapes.of(self, ty).params
     }
 
     pub fn struct_info(&self, id: StructId) -> &StructInfo {
@@ -672,6 +915,28 @@ impl World {
         &self.modules[id.0 as usize]
     }
 
+    pub fn bare_variants(&self, module: ModuleId, name: &str) -> Vec<(EnumId, u32)> {
+        let mut found = self.modules[module.0 as usize]
+            .variants
+            .get(name)
+            .cloned()
+            .unwrap_or_default();
+        if let Some(ValueDef::Variant(enm, variant)) = self.prelude_values.get(name) {
+            let info = self.enum_info(*enm);
+            if !info.is_opaque || info.module == module {
+                found.push((*enm, *variant));
+            }
+        }
+        found.sort_by(|(left_enum, left_variant), (right_enum, right_variant)| {
+            self.enum_info(*left_enum)
+                .name
+                .cmp(&self.enum_info(*right_enum).name)
+                .then_with(|| left_variant.cmp(right_variant))
+        });
+        found.dedup();
+        found
+    }
+
     pub fn option_of(&self, ty: Ty) -> Ty {
         Ty::Enum(self.option, vec![ty])
     }
@@ -694,6 +959,7 @@ impl World {
         let result = EnumId(1);
         let parse_error = EnumId(2);
         let fs_error = EnumId(3);
+        let desc = EnumId(4);
         let range = StructId(0);
         let opt = |t: Ty| Ty::Enum(option, vec![t]);
         let task = |t: Ty| Ty::Task(Box::new(t));
@@ -713,6 +979,7 @@ impl World {
                 ("inclusive".into(), Bool),
             ],
             is_pub: true,
+            is_opaque: false,
             is_resource: false,
             close: None,
             span: Span::new(0, 0),
@@ -729,6 +996,7 @@ impl World {
                 span: Span::new(0, 0),
                 variants: vec![("Some".into(), vec![Param(0)]), ("None".into(), vec![])],
                 is_pub: true,
+                is_opaque: false,
             },
             EnumInfo {
                 module: ModuleId(0),
@@ -743,6 +1011,7 @@ impl World {
                     ("Err".into(), vec![Param(1)]),
                 ],
                 is_pub: true,
+                is_opaque: false,
             },
             EnumInfo {
                 module: ModuleId(0),
@@ -754,6 +1023,7 @@ impl World {
                 span: Span::new(0, 0),
                 variants: vec![("Invalid".into(), vec![Str])],
                 is_pub: true,
+                is_opaque: false,
             },
             EnumInfo {
                 module: ModuleId(1),
@@ -769,6 +1039,19 @@ impl World {
                     ("Other".into(), vec![Str]),
                 ],
                 is_pub: true,
+                is_opaque: false,
+            },
+            EnumInfo {
+                module: ModuleId(0),
+                name: "Desc".into(),
+                name_span: Span::new(0, 0),
+                docs: "An ordering key whose derived order is reversed.".into(),
+                generics: 1,
+                bounds: vec![BTreeSet::new()],
+                span: Span::new(0, 0),
+                variants: vec![("Desc".into(), vec![Param(0)])],
+                is_pub: true,
+                is_opaque: false,
             },
         ];
 
@@ -792,6 +1075,10 @@ impl World {
             };
 
         let builtins = vec![
+            sig("List", 1, vec![], list(Param(0)), B::ListNew),
+            sig("Map", 2, vec![], map(Param(0), Param(1)), B::MapNew),
+            sig("Set", 1, vec![], set(Param(0)), B::SetNew),
+            sig("Deque", 1, vec![], deque(Param(0)), B::DequeNew),
             sig("print", 0, vec![Str], unit.clone(), B::Print),
             sig("panic", 0, vec![Str], Ty::Never, B::Panic),
             sig("sqrt", 0, vec![Float], Float, B::Sqrt),
@@ -1043,13 +1330,22 @@ impl World {
                 B::FsWriteText,
             ),
             sig("exists", 0, vec![Str], Bool, B::FsExists),
+            sig(
+                "list_dir",
+                0,
+                vec![Str],
+                res(list(Str), Ty::Enum(fs_error, vec![])),
+                B::FsListDir,
+            ),
             sig("args", 0, vec![], list(Str), B::EnvArgs),
             sig("var", 0, vec![Str], opt(Str), B::EnvVar),
             sig("read_line", 0, vec![], opt(Str), B::IoReadLine),
+            sig("eprint", 0, vec![Str], unit.clone(), B::IoEprint),
             sig("now_ms", 0, vec![], Int, B::TimeNowMs),
             sig("sleep_ms", 0, vec![Int], unit.clone(), B::TimeSleepMs),
             sig("int", 0, vec![Int, Int], Int, B::RandomInt),
             sig("float", 0, vec![], Float, B::RandomFloat),
+            sig("exit", 0, vec![Int], Ty::Never, B::Exit),
             sig("join", 1, vec![task(Param(0))], Param(0), B::TaskJoin),
             sig("channel", 1, vec![Int], chan(Param(0)), B::ChanNew),
             sig(
@@ -1089,6 +1385,10 @@ impl World {
         let mut prelude_values: HashMap<String, ValueDef> = HashMap::new();
         for name in [
             "print",
+            "List",
+            "Map",
+            "Set",
+            "Deque",
             "panic",
             "sqrt",
             "abs",
@@ -1150,6 +1450,7 @@ impl World {
             "send",
             "receive",
             "close",
+            "exit",
         ] {
             // A name whose builtins have all moved into the Wizzy prelude is
             // not a builtin name any more.
@@ -1162,6 +1463,7 @@ impl World {
         prelude_values.insert("None".to_string(), ValueDef::Variant(option, 1));
         prelude_values.insert("Ok".to_string(), ValueDef::Variant(result, 0));
         prelude_values.insert("Err".to_string(), ValueDef::Variant(result, 1));
+        prelude_values.insert("Desc".to_string(), ValueDef::Variant(desc, 0));
 
         let std_module = |name: &str, fns: &[B], types: &[(&str, TypeDef)]| ModuleInfo {
             name: name.to_string(),
@@ -1176,6 +1478,7 @@ impl World {
                     )
                 })
                 .collect(),
+            variants: HashMap::new(),
             imports: HashMap::new(),
         };
 
@@ -1184,15 +1487,16 @@ impl World {
                 name: "std".into(),
                 types: HashMap::new(),
                 values: HashMap::new(),
+                variants: HashMap::new(),
                 imports: HashMap::new(),
             },
             std_module(
                 "fs",
-                &[B::FsReadText, B::FsWriteText, B::FsExists],
+                &[B::FsReadText, B::FsWriteText, B::FsExists, B::FsListDir],
                 &[("Error", TypeDef::Enum(fs_error))],
             ),
             std_module("env", &[B::EnvArgs, B::EnvVar], &[]),
-            std_module("io", &[B::IoReadLine], &[]),
+            std_module("io", &[B::IoReadLine, B::IoEprint], &[]),
             std_module("time", &[B::TimeNowMs, B::TimeSleepMs], &[]),
             std_module("random", &[B::RandomInt, B::RandomFloat], &[]),
         ];
@@ -1221,6 +1525,7 @@ impl World {
             result,
             parse_error,
             fs_error,
+            desc,
             resource_shapes: ResourceShapes::default(),
         };
         world.refresh_resource_shapes();
@@ -1246,6 +1551,7 @@ impl World {
             name: name.to_string(),
             types: HashMap::new(),
             values: HashMap::new(),
+            variants: HashMap::new(),
             imports: HashMap::new(),
         };
 
@@ -1265,6 +1571,7 @@ impl World {
                         bounds: resolve_bounds(&def.generics, diagnostics),
                         fields: Vec::new(),
                         is_pub: def.is_pub,
+                        is_opaque: def.is_opaque,
                         is_resource: def.is_resource,
                         close: None,
                         span: def.span,
@@ -1285,6 +1592,7 @@ impl World {
                         bounds: resolve_bounds(&def.generics, diagnostics),
                         variants: Vec::new(),
                         is_pub: def.is_pub,
+                        is_opaque: def.is_opaque,
                         span: def.span,
                     });
                     info.types.insert(key_of(&def.name), TypeDef::Enum(id));
@@ -1371,10 +1679,6 @@ impl World {
                             effects::DeclareError::Duplicate => {
                                 format!("effect `{path}` is already declared")
                             }
-                            effects::DeclareError::ForeignNamespace => format!(
-                                "`{path}` would extend an effect namespace this module does not \
-                                 own — a module may only add effects under its own"
-                            ),
                         };
                         diagnostics.push(Diagnostic::error("duplicate-effect", def.span, message));
                     }
@@ -1652,7 +1956,7 @@ impl World {
             match *def {
                 TypeDef::Struct(id) => {
                     let info = self.struct_info(id);
-                    if !info.is_pub {
+                    if !info.is_pub || info.is_opaque {
                         continue;
                     }
                     let what = format!("the fields of `pub struct {}`", info.name);
@@ -1662,7 +1966,7 @@ impl World {
                 }
                 TypeDef::Enum(id) => {
                     let info = self.enum_info(id);
-                    if !info.is_pub {
+                    if !info.is_pub || info.is_opaque {
                         continue;
                     }
                     let what = format!("the payloads of `pub enum {}`", info.name);
@@ -1890,6 +2194,13 @@ impl World {
                             .collect();
                         variants.push((variant.name.text.clone(), payload));
                     }
+                    for (index, (name, _)) in variants.iter().enumerate() {
+                        self.modules[module_id.0 as usize]
+                            .variants
+                            .entry(name.clone())
+                            .or_default()
+                            .push((id, index as u32));
+                    }
                     self.enums[id.0 as usize].variants = variants;
                 }
                 ast::Item::Fn(def) => {
@@ -1990,10 +2301,10 @@ impl World {
 
     pub(crate) fn validate_signature_types(
         &self,
+        module_id: ModuleId,
         checks: Vec<SignatureTypeCheck>,
         diagnostics: &mut Vec<Diagnostic>,
     ) {
-        let mut resource_shapes = HashSet::new();
         for check in checks {
             match check {
                 SignatureTypeCheck::MapKey {
@@ -2001,34 +2312,37 @@ impl World {
                     bounds,
                     names,
                     span,
-                } => self.require_hashable_key(&key, &bounds, &names, span, diagnostics),
+                } => self.require_hashable_key(module_id, &key, &bounds, &names, span, diagnostics),
                 SignatureTypeCheck::SetElement {
                     element,
                     bounds,
                     names,
                     span,
-                } => {
-                    self.require_hashable_set_element(&element, &bounds, &names, span, diagnostics)
-                }
+                } => self.require_hashable_set_element(
+                    module_id,
+                    &element,
+                    &bounds,
+                    &names,
+                    span,
+                    diagnostics,
+                ),
                 SignatureTypeCheck::Bound {
                     arg,
                     wanted,
                     outer,
                     owner,
                     span,
-                } => self.require_type_bound(&arg, wanted, &outer, &owner, span, diagnostics),
-                SignatureTypeCheck::ResourceShape { ty, span } => {
-                    let shown = display(&ty, self);
-                    if self.illegal_resource(&ty) && resource_shapes.insert(shown.clone()) {
-                        diagnostics.push(Diagnostic::error(
-                            "resource-inside",
-                            span,
-                            format!(
-                                "`{shown}` puts a resource inside another type — a resource can be a binding, a parameter, a return, a field of another resource, or the payload of an `Option` or `Result`, and nothing else"
-                            ),
-                        ));
-                    }
-                }
+                } => self.require_type_bound(
+                    TypeBoundScope {
+                        module_id,
+                        bounds: &outer,
+                    },
+                    &arg,
+                    wanted,
+                    &owner,
+                    span,
+                    diagnostics,
+                ),
             }
         }
     }
@@ -2036,16 +2350,21 @@ impl World {
     /// A map key must hash; ADR-0024 excludes `Float` and anything holding one.
     pub fn require_hashable_key(
         &self,
+        from: ModuleId,
         key: &Ty,
         bounds: &[BTreeSet<Trait>],
         names: &[String],
         span: Span,
         diagnostics: &mut Vec<Diagnostic>,
     ) {
-        if traits::holds(self, key, Trait::Hash, bounds) {
+        let missing = [Trait::Hash, Trait::Copy]
+            .into_iter()
+            .find(|wanted| !traits::holds_from(self, from, key, *wanted, bounds));
+        let Some(missing) = missing else {
             return;
-        }
-        let culprit = traits::blame(self, key, Trait::Hash, bounds).unwrap_or_else(|| key.clone());
+        };
+        let culprit =
+            traits::blame_from(self, from, key, missing, bounds).unwrap_or_else(|| key.clone());
         // A type parameter is an index in the IR and a name in the source; the
         // author has to be able to recognise the one being complained about.
         let named = crate::check::types::WithParams {
@@ -2055,7 +2374,7 @@ impl World {
         let shown = display(key, &named);
         let blamed = display(&culprit, &named);
         let detail = if matches!(culprit, Ty::Param(_)) {
-            format!("`{blamed}` needs a `Hash` bound")
+            format!("`{blamed}` needs a `{}` bound", missing.name())
         } else if matches!(culprit, Ty::Float) {
             "`Float` is deliberately not hashable; choose an Int or String key".to_string()
         } else {
@@ -2068,19 +2387,23 @@ impl World {
         ));
     }
 
-    fn require_hashable_set_element(
+    pub fn require_hashable_set_element(
         &self,
+        from: ModuleId,
         element: &Ty,
         bounds: &[BTreeSet<Trait>],
         names: &[String],
         span: Span,
         diagnostics: &mut Vec<Diagnostic>,
     ) {
-        if traits::holds(self, element, Trait::Hash, bounds) {
+        let missing = [Trait::Hash, Trait::Copy]
+            .into_iter()
+            .find(|wanted| !traits::holds_from(self, from, element, *wanted, bounds));
+        let Some(missing) = missing else {
             return;
-        }
-        let culprit =
-            traits::blame(self, element, Trait::Hash, bounds).unwrap_or_else(|| element.clone());
+        };
+        let culprit = traits::blame_from(self, from, element, missing, bounds)
+            .unwrap_or_else(|| element.clone());
         let named = crate::check::types::WithParams {
             names: self,
             params: names,
@@ -2088,7 +2411,7 @@ impl World {
         let shown = display(element, &named);
         let blamed = display(&culprit, &named);
         let detail = if matches!(culprit, Ty::Param(_)) {
-            format!("`{blamed}` needs a `Hash` bound")
+            format!("`{blamed}` needs a `{}` bound", missing.name())
         } else if matches!(culprit, Ty::Float) {
             "`Float` is deliberately not hashable; choose an Int or String element".to_string()
         } else {
@@ -2112,19 +2435,25 @@ impl World {
         let Some(clause) = clause else { return set };
         for path in &clause.effects {
             let text = path.text();
-            match self.effects.lookup(&text) {
+            let segments: Vec<String> = path
+                .segments
+                .iter()
+                .map(|segment| segment.text.clone())
+                .collect();
+            match self.resolve_effect(module_id, &segments) {
                 Some(id) if !self.effects.visible_to(id, module_id) => {
                     let owner = self
                         .effects
                         .owner(id)
                         .map(|m| self.module(m).name.clone())
                         .unwrap_or_default();
+                    let declared_path = self.effects.path(id);
                     diagnostics.push(Diagnostic::error(
                         "private-effect",
                         path.span,
                         format!(
                             "effect `{text}` is private to module `{owner}` — mark it \
-                             `pub effect {text}` to use it here"
+                             `pub effect {declared_path}` there to use it here"
                         ),
                     ));
                 }
@@ -2142,6 +2471,31 @@ impl World {
             }
         }
         set
+    }
+
+    pub fn resolve_effect(
+        &self,
+        module: ModuleId,
+        segments: &[String],
+    ) -> Option<effects::EffectId> {
+        let text = segments.join(".");
+        if let Some(local) = self.effects.lookup_in(module, &text) {
+            return Some(local);
+        }
+        if let Some((binding, rest)) = segments.split_first()
+            && !rest.is_empty()
+            && let Some(target) = self.module(module).imports.get(binding)
+        {
+            if target.0 < STD_MODULES as u32 {
+                let std_path = format!("{}.{}", self.module(*target).name, rest.join("."));
+                if let Some(effect) = self.effects.lookup(&std_path) {
+                    return Some(effect);
+                }
+            } else if let Some(effect) = self.effects.lookup_in(*target, &rest.join(".")) {
+                return Some(effect);
+            }
+        }
+        self.effects.lookup(&text)
     }
 
     /// TypeRef to Ty within a module and a generic scope.
@@ -2174,13 +2528,7 @@ impl World {
         diagnostics: &mut Vec<Diagnostic>,
         checks: &mut Vec<SignatureTypeCheck>,
     ) -> Ty {
-        let lowered =
-            self.lower_type_with(scope, ty, diagnostics, &mut TypeCheckMode::Deferred(checks));
-        checks.push(SignatureTypeCheck::ResourceShape {
-            ty: lowered.clone(),
-            span: scope.module.ty(ty).span,
-        });
-        lowered
+        self.lower_type_with(scope, ty, diagnostics, &mut TypeCheckMode::Deferred(checks))
     }
 
     fn lower_type_with(
@@ -2300,9 +2648,14 @@ impl World {
                         let mut it = args.into_iter();
                         let key = it.next().unwrap();
                         match checks {
-                            TypeCheckMode::Immediate => {
-                                self.require_hashable_key(&key, bounds, generics, span, diagnostics)
-                            }
+                            TypeCheckMode::Immediate => self.require_hashable_key(
+                                module_id,
+                                &key,
+                                bounds,
+                                generics,
+                                span,
+                                diagnostics,
+                            ),
                             TypeCheckMode::Deferred(checks) => {
                                 checks.push(SignatureTypeCheck::MapKey {
                                     key: key.clone(),
@@ -2321,6 +2674,7 @@ impl World {
                         let elem = args.into_iter().next().unwrap();
                         match checks {
                             TypeCheckMode::Immediate => self.require_hashable_set_element(
+                                module_id,
                                 &elem,
                                 bounds,
                                 generics,
@@ -2362,6 +2716,12 @@ impl World {
                         }
                         return Ty::Enum(self.parse_error, vec![]);
                     }
+                    "Desc" => {
+                        if !arity(1, "Desc", diagnostics) {
+                            return Ty::Error;
+                        }
+                        return Ty::Enum(self.desc, args);
+                    }
                     "Task" => {
                         if !arity(1, "Task", diagnostics) {
                             return Ty::Error;
@@ -2369,9 +2729,9 @@ impl World {
                         let payload = args.into_iter().next().unwrap();
                         match checks {
                             TypeCheckMode::Immediate => self.require_type_bound(
+                                TypeBoundScope { module_id, bounds },
                                 &payload,
                                 Trait::Data,
-                                bounds,
                                 "Task",
                                 span,
                                 diagnostics,
@@ -2395,9 +2755,9 @@ impl World {
                         let payload = args.into_iter().next().unwrap();
                         match checks {
                             TypeCheckMode::Immediate => self.require_type_bound(
+                                TypeBoundScope { module_id, bounds },
                                 &payload,
                                 Trait::Data,
-                                bounds,
                                 "Channel",
                                 span,
                                 diagnostics,
@@ -2417,9 +2777,14 @@ impl World {
                     _ => {}
                 }
                 match self.module(module_id).types.get(name) {
-                    Some(def) => {
-                        self.check_def_arity(*def, args, bounds, span, diagnostics, checks)
-                    }
+                    Some(def) => self.check_def_arity(
+                        TypeBoundScope { module_id, bounds },
+                        *def,
+                        args,
+                        span,
+                        diagnostics,
+                        checks,
+                    ),
                     None => {
                         diagnostics.push(Diagnostic::error(
                             "unknown-type",
@@ -2455,7 +2820,14 @@ impl World {
                                 ),
                             ));
                         }
-                        self.check_def_arity(*def, args, bounds, span, diagnostics, checks)
+                        self.check_def_arity(
+                            TypeBoundScope { module_id, bounds },
+                            *def,
+                            args,
+                            span,
+                            diagnostics,
+                            checks,
+                        )
                     }
                     None => {
                         diagnostics.push(Diagnostic::error(
@@ -2480,9 +2852,9 @@ impl World {
 
     fn check_def_arity(
         &self,
+        scope: TypeBoundScope<'_>,
         def: TypeDef,
         args: Vec<Ty>,
-        outer: &[BTreeSet<Trait>],
         span: Span,
         diagnostics: &mut Vec<Diagnostic>,
         checks: &mut TypeCheckMode<'_>,
@@ -2501,13 +2873,13 @@ impl World {
             for &t in wanted {
                 match checks {
                     TypeCheckMode::Immediate => {
-                        self.require_type_bound(arg, t, outer, &name, span, diagnostics);
+                        self.require_type_bound(scope, arg, t, &name, span, diagnostics);
                     }
                     TypeCheckMode::Deferred(checks) => {
                         checks.push(SignatureTypeCheck::Bound {
                             arg: arg.clone(),
                             wanted: t,
-                            outer: outer.to_vec(),
+                            outer: scope.bounds.to_vec(),
                             owner: name.clone(),
                             span,
                         });
@@ -2535,14 +2907,14 @@ impl World {
 
     fn require_type_bound(
         &self,
+        scope: TypeBoundScope<'_>,
         arg: &Ty,
         wanted: Trait,
-        outer: &[BTreeSet<Trait>],
         owner: &str,
         span: Span,
         diagnostics: &mut Vec<Diagnostic>,
     ) {
-        if traits::holds(self, arg, wanted, outer) {
+        if traits::holds_from(self, scope.module_id, arg, wanted, scope.bounds) {
             return;
         }
         let shown = display(arg, self);
@@ -2563,8 +2935,10 @@ fn is_std_builtin(kind: Builtin) -> bool {
         Builtin::FsReadText
             | Builtin::FsWriteText
             | Builtin::FsExists
+            | Builtin::FsListDir
             | Builtin::EnvArgs
             | Builtin::IoReadLine
+            | Builtin::IoEprint
     )
 }
 
@@ -2722,7 +3096,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn deeply_nested_resource_shapes_fit_a_small_host_stack() {
+    fn deeply_nested_linear_shapes_fit_a_small_host_stack() {
         std::thread::Builder::new()
             .stack_size(1024 * 1024)
             .spawn(|| {
@@ -2736,7 +3110,6 @@ mod tests {
                     wrapped = Ty::Enum(world.option, vec![wrapped]);
                 }
                 assert!(world.holds_resource(&wrapped));
-                assert!(!world.illegal_resource(&wrapped));
                 while let Ty::Enum(_, mut args) = wrapped {
                     wrapped = args.pop().expect("the test builds unary Options");
                 }
@@ -2745,8 +3118,7 @@ mod tests {
                 for _ in 0..100_000 {
                     buried = Ty::List(Box::new(buried));
                 }
-                assert!(!world.holds_resource(&buried));
-                assert!(world.illegal_resource(&buried));
+                assert!(world.holds_resource(&buried));
                 while let Ty::List(inner) = buried {
                     buried = *inner;
                 }

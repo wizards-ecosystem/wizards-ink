@@ -39,12 +39,9 @@ match found {
 
 Bare uppercase variants resolve against enums declared in the current module plus the
 prelude. When two such enums declare the same name, the pattern is ambiguous and must be
-qualified; a scrutinee type does not silently choose between them. Imported variants
-remain qualified through their import binding. Thus `Circle(r)` may match a locally
-declared `Shape.Circle`, and `Shape.Circle(r)` always names it explicitly.
-
-Implementation status: this accepted bare-variant rule is not yet in the compiler; it is
-tracked in the syntax-lock handoff.
+qualified; a scrutinee type does not silently choose between them. Imported variants use
+`binding.Enum.Variant`, through their explicit import binding. Thus `Circle(r)` may match
+a locally declared `Shape.Circle`, and `Shape.Circle(r)` always names it explicitly.
 
 A struct pattern is written with the same parentheses as a call-syntax constructor
 ([ADR-0017](../decisions/0017-call-syntax-constructors.md)) and is **not** the same

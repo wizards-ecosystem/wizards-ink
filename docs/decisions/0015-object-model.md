@@ -1,6 +1,8 @@
 # ADR-0015: Object Model — Structs + Traits + ADTs; `resource` as Contract
 
-- Status: accepted
+- Status: accepted; opaque nominal declarations added by
+  [ADR-0081](0081-opaque-types-seal-construction.md), and resource containment/cleanup
+  amended by [ADR-0082](0082-linearity-is-structural.md)
 - Date: 2026-08-23
 
 ## Problem

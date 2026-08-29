@@ -1,0 +1,20 @@
+import std.env as env
+import std.fs as fs
+import std.io as io
+import std.time as time
+
+fn main() uses env, fs, io, time {
+    print("{env.args()}")
+    let mode = env.var("MODE")
+    print("{mode}")
+    let input = fs.read_text("/work/input").unwrap()
+    print("{input}")
+    let _ = fs.write_text("/work/output", "saved")
+    let names = fs.list_dir("/work").unwrap()
+    print("{names}")
+    io.eprint("warning")
+    print("{io.read_line()}")
+    print("{time.now_ms()}")
+    time.sleep_ms(5)
+    print("{time.now_ms()}")
+}

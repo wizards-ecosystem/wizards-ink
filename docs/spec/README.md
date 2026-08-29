@@ -3,12 +3,10 @@
 Thirteen short chapters, each meant to be read in a sitting. Every `wzi` fence is governed
 by the build: it is syntax-checked unless `wzi no-parse` marks a deliberately invalid or
 non-program fragment. That is the one opt-out. The stronger invariant is that every sample
-follows every accepted [decision record](../decisions/), but reconciliation of the later
-records is still in progress. Current exceptions and the implementation queue are tracked
-in the [syntax-lock handoff](../research/syntax-lock-handoff-2026-08-26.md); the earlier
-[foundation audit](../research/audit-2026-08-26-foundations.md) is historical evidence,
-not the live queue. This index must not be read as a stronger completion claim than the
-handoff supports.
+follows every accepted [decision record](../decisions/). The live implementation and
+evidence status is the [foundation matrix](../research/foundation-law-matrix.md); the
+[syntax-lock handoff](../research/syntax-lock-handoff-2026-08-26.md) and earlier
+[foundation audit](../research/audit-2026-08-26-foundations.md) are historical evidence.
 
 | Chapter | What it settles |
 | --- | --- |
@@ -23,14 +21,13 @@ handoff supports.
 | [09 — Modules](09-modules.md) | `import`, `pub`, projects, `fn main()` |
 | [10 — Traits](10-traits.md) | `Show` / `Eq` / `Ord` / `Hash` / `Data` derived structurally; bounds are the only trait syntax |
 | [11 — Concurrency](11-concurrency.md) | `spawn` and `scope`, `Task<T>`, `Channel<T>`, cancellation, preemption |
-| [12 — Resources](12-resources.md) | `resource`: linear, non-copyable, must be consumed, cleaned up on the way out |
+| [12 — Resources](12-resources.md) | `resource`: structural linearity, `Copy`, moves, and one cleanup/unwind protocol |
 | [13 — Effects](13-effects.md) | `uses` clauses checked both ways, canonical spelling, effect-polymorphic parameters, `pub` headroom |
 
 Chapters 1–9 began as the v0.1 surface; chapters 10–13 add v0.2. Later accepted records
-change both sets, and not every chapter, example, or **What is not here yet** inventory has
-been reconciled. The project standard remains that every unbuilt promise is named rather
-than implied; the syntax-lock handoff is the temporary cross-chapter ledger until that
-invariant is enforced and this qualification can be removed.
+amend both sets. Every unbuilt promise remains named where it belongs; capability values,
+stored function effect rows, `Shared`, components, information flow, packages, and the
+outer library ring are future chapters rather than hidden exceptions to this surface.
 
 Beyond the language itself:
 

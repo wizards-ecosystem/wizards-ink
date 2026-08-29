@@ -1,17 +1,17 @@
 use std::cell::RefCell;
 use std::collections::{HashSet, VecDeque};
-use std::io::Write;
 
 use crate::ast::{self, BinOp, ExprId, PatId, StrPart, UnOp};
+use crate::check::linear::Drop;
 use crate::check::types::{ConstId, FnId, ModuleId, Ty};
 use crate::check::{
     ArgSource, CallRes, CallTarget, CaptureSource, Checked, IndexKind, ModuleTables, NameRes,
     PatRes,
 };
 use crate::interp::value::{
-    Capture, ClosureValue, Heap, MapKey, Value, WzList, WzMap, WzSet, checked_float,
-    compare_values, float_binary, format_value, range_slice_bounds, render_display, slice_list,
-    values_equal,
+    Capture, ClosureValue, Heap, MapKey, Value, WzList, WzMap, checked_float, cleanup_plan,
+    compare_values, float_binary, format_value, iter_element, iter_len, range_slice_bounds,
+    render_display, slice_list, take_iter_element, values_equal,
 };
 use crate::interp::{ModuleUnit, Panic, StackEntry};
 use crate::span::Span;
@@ -33,13 +33,11 @@ pub const MAX_CALL_DEPTH: usize = 4000;
 pub struct Interp<'a> {
     checked: &'a Checked,
     units: &'a [ModuleUnit<'a>],
-    args: Vec<String>,
     consts: Vec<Option<Value>>,
     const_failures: Vec<Option<ConstFailure>>,
     driving_const: bool,
     stack: Vec<StackEntry>,
-    rng: u64,
-    pub(crate) out: &'a mut dyn Write,
+    driver: &'a mut dyn crate::runtime::RuntimeDriver,
 }
 
 #[derive(Clone)]
@@ -80,34 +78,21 @@ impl<'a> Interp<'a> {
     pub fn new(
         checked: &'a Checked,
         units: &'a [ModuleUnit<'a>],
-        args: Vec<String>,
-        seed: u64,
-        out: &'a mut dyn Write,
+        driver: &'a mut dyn crate::runtime::RuntimeDriver,
     ) -> Self {
         Interp {
             checked,
             units,
-            args,
             consts: vec![None; checked.world.consts.len()],
             const_failures: vec![None; checked.world.consts.len()],
             driving_const: false,
             stack: Vec::new(),
-            rng: seed,
-            out,
+            driver,
         }
     }
 
     pub(crate) fn world(&self) -> &'a crate::check::world::World {
         &self.checked.world
-    }
-
-    /// splitmix64 — small, fast, and good enough for `std.random`.
-    pub(crate) fn next_random(&mut self) -> u64 {
-        self.rng = self.rng.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut z = self.rng;
-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        z ^ (z >> 31)
     }
 
     fn ast(&self, module: ModuleId) -> &'a ast::Module {
@@ -142,6 +127,11 @@ impl<'a> Interp<'a> {
             module,
             span,
             stack: self.stack.clone(),
+            suppressed: Vec::new(),
+            unwind_module: module,
+            unwind_span: span,
+            cancellation: false,
+            termination: None,
         }))
     }
 
@@ -251,6 +241,11 @@ impl<'a> Interp<'a> {
                 } else {
                     self.stack.clone()
                 },
+                suppressed: Vec::new(),
+                unwind_module: failure.module,
+                unwind_span: failure.span,
+                cancellation: false,
+                termination: None,
             })));
         }
         if self.driving_const {
@@ -291,6 +286,11 @@ impl<'a> Interp<'a> {
                                 module: failure.module,
                                 span: failure.span,
                                 stack: self.stack.clone(),
+                                suppressed: Vec::new(),
+                                unwind_module: failure.module,
+                                unwind_span: failure.span,
+                                cancellation: false,
+                                termination: None,
                             };
                             self.const_failures[current.0 as usize] = Some(failure);
                             return Err(Box::new(Signal::Panic(surfaced)));
@@ -565,7 +565,7 @@ impl<'a> Interp<'a> {
             }
             // Every other ordered type uses the one derived order.
             (Lt | Le | Gt | Ge, a, b) => {
-                let ordering = compare_values(a, b);
+                let ordering = compare_values(self.world().desc, a, b);
                 Value::Bool(match op {
                     Lt => ordering.is_lt(),
                     Le => ordering.is_le(),
@@ -592,10 +592,40 @@ impl<'a> Interp<'a> {
 
     // ---- patterns ----
 
+    fn initialize_wildcards(&mut self, frame: &mut Frame, pat: PatId) {
+        let module = frame.module;
+        match self.ast(module).pat(pat).kind.clone() {
+            ast::PatKind::Wildcard(_) => {
+                if let Some(PatRes::Binding(slot)) = self.tables(module).pat_res.get(&pat) {
+                    self.write_slot(frame, *slot, Value::unit());
+                }
+            }
+            ast::PatKind::Tuple(parts) | ast::PatKind::Or(parts) => {
+                for part in parts {
+                    self.initialize_wildcards(frame, part);
+                }
+            }
+            ast::PatKind::Path {
+                args: Some(args), ..
+            } => {
+                for arg in args.args {
+                    self.initialize_wildcards(frame, arg.pat);
+                }
+            }
+            _ => {}
+        }
+    }
+
     fn match_pattern(&mut self, frame: &mut Frame, pat: PatId, value: &Value) -> bool {
         let module = frame.module;
         match self.ast(module).pat(pat).kind.clone() {
-            ast::PatKind::Missing | ast::PatKind::Wildcard(_) => true,
+            ast::PatKind::Missing => true,
+            ast::PatKind::Wildcard(_) => {
+                if let Some(PatRes::Binding(slot)) = self.tables(module).pat_res.get(&pat) {
+                    self.write_slot(frame, *slot, value.clone());
+                }
+                true
+            }
             ast::PatKind::LitInt(n) => matches!(value, Value::Int(v) if *v == n),
             ast::PatKind::LitBool(b) => matches!(value, Value::Bool(v) if *v == b),
             ast::PatKind::LitStr(s) => matches!(value, Value::Str(v) if v.as_ref() == s),
@@ -649,7 +679,12 @@ impl<'a> Interp<'a> {
     fn bind_irrefutable(&mut self, frame: &mut Frame, pat: PatId, value: Value) {
         let module = frame.module;
         match self.ast(module).pat(pat).kind.clone() {
-            ast::PatKind::Wildcard(_) | ast::PatKind::Missing => {}
+            ast::PatKind::Wildcard(_) => {
+                if let Some(PatRes::Binding(slot)) = self.tables(module).pat_res.get(&pat) {
+                    self.write_slot(frame, *slot, value);
+                }
+            }
+            ast::PatKind::Missing => {}
             ast::PatKind::Tuple(elems) => {
                 let Value::Tuple(values) = value else {
                     unreachable!("tuple binding type survived checking")
@@ -910,16 +945,8 @@ impl<'a> crate::interp::builtins::Host for Interp<'a> {
         &self.checked.world
     }
 
-    fn out(&mut self) -> &mut dyn Write {
-        self.out
-    }
-
-    fn cli_args(&self) -> &[String] {
-        &self.args
-    }
-
-    fn next_random(&mut self) -> u64 {
-        Interp::next_random(self)
+    fn driver(&mut self) -> &mut dyn crate::runtime::RuntimeDriver {
+        self.driver
     }
 
     fn raise(&self, module: ModuleId, span: Span, message: String) -> Box<Panic> {
@@ -928,6 +955,11 @@ impl<'a> crate::interp::builtins::Host for Interp<'a> {
             module,
             span,
             stack: self.stack.clone(),
+            suppressed: Vec::new(),
+            unwind_module: module,
+            unwind_span: span,
+            cancellation: false,
+            termination: None,
         })
     }
 }

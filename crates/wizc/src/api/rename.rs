@@ -1,0 +1,1175 @@
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::{Path, PathBuf};
+
+use serde::Serialize;
+
+use super::Session;
+use crate::ast::{self, ExprId, PatId, TypeId};
+use crate::check::effects::EffectId;
+use crate::check::types::{ConstId, EnumId, FnId, ModuleId, StructId, Ty};
+use crate::check::world::TypeDef;
+use crate::check::{ArgSource, CallTarget, NameRes, PatRes};
+use crate::diagnostics::{Severity, TextEdit};
+use crate::naming::{NameClass, canonicalize, is_canonical};
+use crate::project;
+use crate::span::Span;
+
+#[derive(Clone, Debug, Serialize)]
+pub struct WorkspaceEdits {
+    pub file: String,
+    pub revision: u64,
+    pub edits: Vec<TextEdit>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct FileRename {
+    pub old_file: String,
+    pub new_file: String,
+    pub revision: u64,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct WorkspaceChange {
+    pub edits: Vec<WorkspaceEdits>,
+    pub renames: Vec<FileRename>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct RenameFailure {
+    pub code: &'static str,
+    pub message: String,
+}
+
+impl std::fmt::Display for RenameFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+enum Identity {
+    Module(usize),
+    ImportBinding(usize, Span),
+    Function(FnId),
+    Constant(ConstId),
+    Struct(StructId),
+    Enum(EnumId),
+    Variant(EnumId, u32),
+    Field(StructId, u32),
+    Generic(usize, Span),
+    Binding(usize, Span),
+    Effect(EffectId),
+}
+
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+enum Role {
+    Token,
+    ShorthandExplicit { field: String },
+    ShorthandField { explicit: String },
+}
+
+#[derive(Clone, Debug)]
+struct Occurrence {
+    identity: Identity,
+    module: usize,
+    span: Span,
+    role: Role,
+    declaration: bool,
+}
+
+impl Session {
+    pub fn rename(
+        &self,
+        file: &str,
+        offset: u32,
+        new_name: &str,
+    ) -> Result<WorkspaceChange, RenameFailure> {
+        self.require_complete_project()?;
+        let index = self
+            .index_of(file)
+            .ok_or_else(|| failure("unknown-file", file))?;
+        let occurrences = self.semantic_occurrences();
+        let identity = target_at(&occurrences, index, offset)
+            .or_else(|| (offset == 0).then_some(Identity::Module(index)))
+            .ok_or_else(|| {
+                failure(
+                    "not-renamable",
+                    "there is no renamable name at that position",
+                )
+            })?;
+        self.build_change(
+            &occurrences,
+            HashMap::from([(identity, new_name.to_string())]),
+        )
+    }
+
+    pub fn canonical_name_change(&self) -> Result<WorkspaceChange, RenameFailure> {
+        self.require_complete_project()?;
+        let occurrences = self.semantic_occurrences();
+        let mut changes = HashMap::new();
+        for occurrence in occurrences
+            .iter()
+            .filter(|occurrence| occurrence.declaration)
+        {
+            if changes.contains_key(&occurrence.identity) {
+                continue;
+            }
+            let Some((name, class)) = self.identity_name(occurrence.identity) else {
+                continue;
+            };
+            if !is_canonical(&name, class)
+                && let Some(canonical) = canonicalize(&name, class)
+            {
+                changes.insert(occurrence.identity, canonical);
+            }
+        }
+        for (index, module) in self.modules.iter().enumerate() {
+            if module.is_prelude() {
+                continue;
+            }
+            let Some(stem) = Path::new(&module.path).file_stem().and_then(|s| s.to_str()) else {
+                continue;
+            };
+            if !is_canonical(stem, NameClass::Snake)
+                && let Some(canonical) = canonicalize(stem, NameClass::Snake)
+            {
+                changes.insert(Identity::Module(index), canonical);
+            }
+        }
+        if changes.is_empty() {
+            return Ok(WorkspaceChange {
+                edits: Vec::new(),
+                renames: Vec::new(),
+            });
+        }
+        self.build_change(&occurrences, changes)
+    }
+
+    fn require_complete_project(&self) -> Result<(), RenameFailure> {
+        if self.complete_project {
+            Ok(())
+        } else {
+            Err(failure(
+                "incomplete-project",
+                "semantic rename needs the complete project, including files that may contain reverse uses",
+            ))
+        }
+    }
+
+    fn build_change(
+        &self,
+        occurrences: &[Occurrence],
+        changes: HashMap<Identity, String>,
+    ) -> Result<WorkspaceChange, RenameFailure> {
+        for (identity, new_name) in &changes {
+            let (_, class) = self.identity_name(*identity).ok_or_else(|| {
+                failure(
+                    "not-renamable",
+                    "the selected name has no writable declaration",
+                )
+            })?;
+            if !is_canonical(new_name, class) || crate::syntax::token::keyword(new_name).is_some() {
+                return Err(failure(
+                    "invalid-rename",
+                    &format!(
+                        "`{new_name}` is not a canonical, unreserved name for this declaration"
+                    ),
+                ));
+            }
+        }
+
+        let mut selected: BTreeMap<(usize, u32, u32), Vec<&Occurrence>> = BTreeMap::new();
+        for occurrence in occurrences {
+            if changes.contains_key(&occurrence.identity) {
+                selected
+                    .entry((
+                        occurrence.module,
+                        occurrence.span.start,
+                        occurrence.span.end,
+                    ))
+                    .or_default()
+                    .push(occurrence);
+            }
+        }
+
+        let mut by_module: BTreeMap<usize, Vec<TextEdit>> = BTreeMap::new();
+        for ((module, start, end), occurrences) in selected {
+            let has_shorthand = occurrences
+                .iter()
+                .any(|occurrence| occurrence.role != Role::Token);
+            let mut replacements = HashSet::new();
+            for occurrence in occurrences {
+                if has_shorthand && occurrence.role == Role::Token {
+                    continue;
+                }
+                let new_name = &changes[&occurrence.identity];
+                let replacement = match &occurrence.role {
+                    Role::Token => new_name.clone(),
+                    Role::ShorthandExplicit { field } => format!("{field}: {new_name}"),
+                    Role::ShorthandField { explicit } => format!("{new_name}: {explicit}"),
+                };
+                replacements.insert(replacement);
+            }
+            if replacements.len() != 1 {
+                return Err(failure(
+                    "overlapping-renames",
+                    "two semantic renames require different text at the same token",
+                ));
+            }
+            by_module.entry(module).or_default().push(TextEdit {
+                span: Span::new(start, end),
+                replacement: replacements.into_iter().next().unwrap_or_default(),
+            });
+        }
+
+        let mut renames = Vec::new();
+        for (identity, new_name) in &changes {
+            let Identity::Module(index) = identity else {
+                continue;
+            };
+            let old = PathBuf::from(&self.modules[*index].path);
+            let mut new = old.clone();
+            new.set_file_name(format!("{new_name}.wzi"));
+            if new == old {
+                continue;
+            }
+            if self
+                .modules
+                .iter()
+                .enumerate()
+                .any(|(other, module)| other != *index && same_path(Path::new(&module.path), &new))
+                || new.exists() && !same_path(&old, &new)
+            {
+                return Err(failure(
+                    "rename-destination-exists",
+                    &format!(
+                        "cannot rename {} to {} because the destination exists",
+                        old.display(),
+                        new.display()
+                    ),
+                ));
+            }
+            renames.push(FileRename {
+                old_file: self.modules[*index].path.clone(),
+                new_file: new.display().to_string(),
+                revision: self.revisions[*index],
+            });
+        }
+
+        self.validate_virtual(&by_module, &renames, &changes)?;
+
+        let edits = by_module
+            .into_iter()
+            .map(|(module, mut edits)| {
+                edits.sort_by_key(|edit| (edit.span.start, edit.span.end));
+                WorkspaceEdits {
+                    file: self.modules[module].path.clone(),
+                    revision: self.revisions[module],
+                    edits,
+                }
+            })
+            .collect();
+        renames.sort_by(|left, right| left.old_file.cmp(&right.old_file));
+        Ok(WorkspaceChange { edits, renames })
+    }
+
+    fn validate_virtual(
+        &self,
+        edits: &BTreeMap<usize, Vec<TextEdit>>,
+        renames: &[FileRename],
+        changes: &HashMap<Identity, String>,
+    ) -> Result<(), RenameFailure> {
+        let mut modules = Vec::with_capacity(self.modules.len());
+        for (index, module) in self.modules.iter().enumerate() {
+            let source = match edits.get(&index) {
+                Some(edits) => crate::diagnostics::apply(&module.source, edits)
+                    .ok_or_else(|| failure("overlapping-renames", "the workspace edits overlap"))?,
+                None => module.source.clone(),
+            };
+            let mut name = module.name.clone();
+            if let Some(new_name) = changes.get(&Identity::Module(index)) {
+                name = new_name.clone();
+            }
+            let path = renames
+                .iter()
+                .find(|rename| same_path(Path::new(&rename.old_file), Path::new(&module.path)))
+                .map(|rename| rename.new_file.as_str())
+                .unwrap_or(&module.path);
+            modules.push(project::analyze_source(&name, path, source));
+        }
+        let checked = project::check_modules(&modules, self.entry);
+        let before = error_counts(&self.checked);
+        let after = error_counts(&checked);
+        for (code, count) in after {
+            if count > before.get(code).copied().unwrap_or(0) {
+                let detail = checked
+                    .module_tables
+                    .iter()
+                    .enumerate()
+                    .flat_map(|(index, tables)| {
+                        tables
+                            .diagnostics
+                            .iter()
+                            .map(move |diagnostic| (index, diagnostic))
+                    })
+                    .find(|(_, diagnostic)| diagnostic.code == code)
+                    .map(|(index, diagnostic)| {
+                        format!(
+                            "{} at byte {} `{}`",
+                            diagnostic.message,
+                            diagnostic.span.start,
+                            diagnostic.span.text(&modules[index].source)
+                        )
+                    })
+                    .unwrap_or_else(|| {
+                        "the renamed program no longer resolves the same way".to_string()
+                    });
+                return Err(failure(
+                    "rename-collision",
+                    &format!(
+                        "the rename would introduce `{code}` ({detail}); the project was left unchanged"
+                    ),
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    fn semantic_occurrences(&self) -> Vec<Occurrence> {
+        let mut out = Vec::new();
+        for index in 0..self.modules.len() {
+            if self.modules[index].is_prelude() {
+                continue;
+            }
+            self.collect_module_occurrences(index, &mut out);
+        }
+        let mut seen = HashSet::new();
+        out.retain(|occurrence| {
+            seen.insert((
+                occurrence.identity,
+                occurrence.module,
+                occurrence.span,
+                occurrence.role.clone(),
+                occurrence.declaration,
+            ))
+        });
+        out
+    }
+
+    fn collect_module_occurrences(&self, index: usize, out: &mut Vec<Occurrence>) {
+        let module_id = module_id(index);
+        let module = &self.modules[index].lowered.module;
+        let world = &self.checked.world;
+        let tables = &self.checked.module_tables[index];
+
+        for binding in &tables.bindings {
+            push(
+                out,
+                Identity::Binding(index, binding.decl),
+                index,
+                binding.decl,
+                Role::Token,
+                true,
+            );
+        }
+
+        for item in &module.items {
+            match item {
+                ast::Item::Import(import) => {
+                    if let Some(binding) = &import.binding {
+                        let identity = Identity::ImportBinding(index, binding.span);
+                        push(out, identity, index, binding.span, Role::Token, true);
+                        if let Some(target) = world.module(module_id).imports.get(&binding.text)
+                            && let Some(target) = self.module_index(*target)
+                            && let Some(segment) = import.path.last()
+                        {
+                            push(
+                                out,
+                                Identity::Module(target),
+                                index,
+                                segment.span,
+                                Role::Token,
+                                false,
+                            );
+                        }
+                    }
+                }
+                ast::Item::Struct(def) => {
+                    if let Some(id) = self.struct_id(module_id, def.name.span) {
+                        push(
+                            out,
+                            Identity::Struct(id),
+                            index,
+                            def.name.span,
+                            Role::Token,
+                            true,
+                        );
+                        for (field, declared) in def.fields.iter().enumerate() {
+                            push(
+                                out,
+                                Identity::Field(id, field as u32),
+                                index,
+                                declared.name.span,
+                                Role::Token,
+                                true,
+                            );
+                        }
+                    }
+                    self.collect_generic_declarations(index, def.span, &def.generics, out);
+                }
+                ast::Item::Enum(def) => {
+                    if let Some(id) = self.enum_id(module_id, def.name.span) {
+                        push(
+                            out,
+                            Identity::Enum(id),
+                            index,
+                            def.name.span,
+                            Role::Token,
+                            true,
+                        );
+                        for (variant, declared) in def.variants.iter().enumerate() {
+                            push(
+                                out,
+                                Identity::Variant(id, variant as u32),
+                                index,
+                                declared.name.span,
+                                Role::Token,
+                                true,
+                            );
+                        }
+                    }
+                    self.collect_generic_declarations(index, def.span, &def.generics, out);
+                }
+                ast::Item::Fn(def) => {
+                    let id = world.fn_id(module_id, def.site);
+                    push(
+                        out,
+                        Identity::Function(id),
+                        index,
+                        def.name.span,
+                        Role::Token,
+                        true,
+                    );
+                    self.collect_generic_declarations(index, def.span, &def.generics, out);
+                    if let Some(uses) = &def.uses {
+                        self.collect_uses(index, uses, out);
+                    }
+                }
+                ast::Item::Const(def) => {
+                    if let Some(id) = self.const_id(module_id, def.name.span) {
+                        push(
+                            out,
+                            Identity::Constant(id),
+                            index,
+                            def.name.span,
+                            Role::Token,
+                            true,
+                        );
+                    }
+                }
+                ast::Item::Effect(def) => {
+                    self.collect_effect_paths(index, &def.path, true, out);
+                }
+                ast::Item::Test(_) => {}
+            }
+        }
+
+        for ty in 0..module.types.len() {
+            self.collect_type(index, TypeId(ty as u32), out);
+        }
+        for pat in 0..module.pats.len() {
+            self.collect_pattern(index, PatId(pat as u32), out);
+        }
+        for expr in 0..module.exprs.len() {
+            self.collect_expr(index, ExprId(expr as u32), out);
+        }
+    }
+
+    fn collect_generic_declarations(
+        &self,
+        index: usize,
+        _owner: Span,
+        generics: &[ast::GenericParam],
+        out: &mut Vec<Occurrence>,
+    ) {
+        for generic in generics {
+            push(
+                out,
+                Identity::Generic(index, generic.name.span),
+                index,
+                generic.name.span,
+                Role::Token,
+                true,
+            );
+        }
+    }
+
+    fn collect_type(&self, index: usize, id: TypeId, out: &mut Vec<Occurrence>) {
+        let module = &self.modules[index].lowered.module;
+        let ast::TypeRefKind::Path { segments, .. } = &module.ty(id).kind else {
+            if let ast::TypeRefKind::Fn {
+                uses: Some(uses), ..
+            } = &module.ty(id).kind
+            {
+                self.collect_uses(index, uses, out);
+            }
+            return;
+        };
+        match segments.as_slice() {
+            [name] => {
+                if let Some(generic) = self.generic_identity(index, &name.text, name.span.start) {
+                    push(out, generic, index, name.span, Role::Token, false);
+                } else if let Some(identity) = self.local_type_identity(index, &name.text) {
+                    push(out, identity, index, name.span, Role::Token, false);
+                }
+            }
+            [binding, name] => {
+                if let Some(import) = self.import_identity(index, &binding.text) {
+                    push(out, import, index, binding.span, Role::Token, false);
+                    if let Some(target) = self.import_target(index, &binding.text)
+                        && let Some(identity) = self.module_type_identity(target, &name.text)
+                    {
+                        push(out, identity, index, name.span, Role::Token, false);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn collect_pattern(&self, index: usize, id: PatId, out: &mut Vec<Occurrence>) {
+        let module = &self.modules[index].lowered.module;
+        let tables = &self.checked.module_tables[index];
+        let ast::PatKind::Path { segments, args } = &module.pat(id).kind else {
+            return;
+        };
+        let Some(resolution) = tables.pat_res.get(&id) else {
+            return;
+        };
+        match resolution {
+            PatRes::Binding(_) => {
+                if let [name] = segments.as_slice()
+                    && let Some(identity) =
+                        self.binding_identity(index, &name.text, name.span.start)
+                {
+                    push(out, identity, index, name.span, Role::Token, false);
+                }
+            }
+            PatRes::Variant { enm, variant } => {
+                if segments.len() == 3
+                    && let Some(identity) = self.import_identity(index, &segments[0].text)
+                {
+                    push(out, identity, index, segments[0].span, Role::Token, false);
+                }
+                if segments.len() > 1 {
+                    push(
+                        out,
+                        Identity::Enum(*enm),
+                        index,
+                        segments[segments.len() - 2].span,
+                        Role::Token,
+                        false,
+                    );
+                }
+                if let Some(name) = segments.last() {
+                    push(
+                        out,
+                        Identity::Variant(*enm, *variant),
+                        index,
+                        name.span,
+                        Role::Token,
+                        false,
+                    );
+                }
+            }
+            PatRes::Struct {
+                id: structure,
+                fields,
+            } => {
+                if let Some(name) = segments.last() {
+                    push(
+                        out,
+                        Identity::Struct(*structure),
+                        index,
+                        name.span,
+                        Role::Token,
+                        false,
+                    );
+                }
+                let Some(args) = args else { return };
+                for (field, pattern) in fields {
+                    let Some(argument) = args.args.iter().find(|argument| argument.pat == *pattern)
+                    else {
+                        continue;
+                    };
+                    let field_name = self.checked.world.struct_info(*structure).fields
+                        [*field as usize]
+                        .0
+                        .clone();
+                    if let Some(label) = &argument.label {
+                        push(
+                            out,
+                            Identity::Field(*structure, *field),
+                            index,
+                            label.span,
+                            Role::Token,
+                            false,
+                        );
+                    } else if let ast::PatKind::Path {
+                        segments,
+                        args: None,
+                    } = &module.pat(*pattern).kind
+                        && let [explicit] = segments.as_slice()
+                    {
+                        let binding = self
+                            .binding_identity(index, &explicit.text, explicit.span.start)
+                            .unwrap_or(Identity::Binding(index, explicit.span));
+                        push(
+                            out,
+                            binding,
+                            index,
+                            explicit.span,
+                            Role::ShorthandExplicit { field: field_name },
+                            false,
+                        );
+                        push(
+                            out,
+                            Identity::Field(*structure, *field),
+                            index,
+                            explicit.span,
+                            Role::ShorthandField {
+                                explicit: explicit.text.clone(),
+                            },
+                            false,
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    fn collect_expr(&self, index: usize, id: ExprId, out: &mut Vec<Occurrence>) {
+        let module = &self.modules[index].lowered.module;
+        let tables = &self.checked.module_tables[index];
+        let expr = module.expr(id);
+        if let Some(resolution) = tables.name_res.get(&id).copied()
+            && let Some(identity) = self.name_identity(index, resolution, expr.span.start)
+        {
+            let span = terminal_name_span(expr).unwrap_or(expr.span);
+            push(out, identity, index, span, Role::Token, false);
+        }
+        match &expr.kind {
+            ast::ExprKind::Field { base, name, .. } => {
+                if let Some(field) = tables.field_res.get(&id).copied()
+                    && let Some(structure) = self.receiver_struct(index, *base)
+                {
+                    push(
+                        out,
+                        Identity::Field(structure, field),
+                        index,
+                        name.span,
+                        Role::Token,
+                        false,
+                    );
+                }
+                self.collect_import_base(index, *base, out);
+            }
+            ast::ExprKind::MethodCall {
+                base, name, args, ..
+            } => {
+                if let Some(call) = tables.call_res.get(&id) {
+                    if let Some(identity) = target_identity(call.target) {
+                        push(out, identity, index, name.span, Role::Token, false);
+                    }
+                    self.collect_call_arguments(index, call.target, &call.args, args, out);
+                }
+                if let Some(field) = tables.field_res.get(&id).copied()
+                    && let Some(structure) = self.receiver_struct(index, *base)
+                {
+                    push(
+                        out,
+                        Identity::Field(structure, field),
+                        index,
+                        name.span,
+                        Role::Token,
+                        false,
+                    );
+                }
+                self.collect_import_base(index, *base, out);
+            }
+            ast::ExprKind::Call { callee, args, .. } => {
+                if let Some(call) = tables.call_res.get(&id) {
+                    if let Some(identity) = target_identity(call.target) {
+                        let span = terminal_name_span(module.expr(*callee))
+                            .unwrap_or(module.expr(*callee).span);
+                        push(out, identity, index, span, Role::Token, false);
+                    }
+                    self.collect_call_arguments(index, call.target, &call.args, args, out);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn collect_call_arguments(
+        &self,
+        index: usize,
+        target: CallTarget,
+        sources: &[ArgSource],
+        args: &[ast::Arg],
+        out: &mut Vec<Occurrence>,
+    ) {
+        for (parameter, source) in sources.iter().enumerate() {
+            let ArgSource::Given(argument) = source else {
+                continue;
+            };
+            let Some(argument) = args.get(*argument as usize) else {
+                continue;
+            };
+            match target {
+                CallTarget::Fn(function) => {
+                    if let Some(label) = &argument.label
+                        && let Some(identity) = self.parameter_identity(function, parameter)
+                    {
+                        push(out, identity, index, label.span, Role::Token, false);
+                    }
+                }
+                CallTarget::StructCtor(structure) => {
+                    let field = parameter as u32;
+                    if let Some(label) = &argument.label {
+                        push(
+                            out,
+                            Identity::Field(structure, field),
+                            index,
+                            label.span,
+                            Role::Token,
+                            false,
+                        );
+                    } else if let ast::ExprKind::Name(explicit) =
+                        &self.modules[index].lowered.module.expr(argument.value).kind
+                    {
+                        let span = self.modules[index].lowered.module.expr(argument.value).span;
+                        if let Some(resolution) = self.checked.module_tables[index]
+                            .name_res
+                            .get(&argument.value)
+                            .copied()
+                            && let Some(identity) =
+                                self.name_identity(index, resolution, span.start)
+                        {
+                            let field_name = self.checked.world.struct_info(structure).fields
+                                [field as usize]
+                                .0
+                                .clone();
+                            push(
+                                out,
+                                identity,
+                                index,
+                                span,
+                                Role::ShorthandExplicit { field: field_name },
+                                false,
+                            );
+                            push(
+                                out,
+                                Identity::Field(structure, field),
+                                index,
+                                span,
+                                Role::ShorthandField {
+                                    explicit: explicit.clone(),
+                                },
+                                false,
+                            );
+                        }
+                    }
+                }
+                CallTarget::Builtin(_) | CallTarget::Variant(_, _) | CallTarget::Value => {}
+            }
+        }
+    }
+
+    fn collect_import_base(&self, index: usize, base: ExprId, out: &mut Vec<Occurrence>) {
+        let module = &self.modules[index].lowered.module;
+        let ast::ExprKind::Name(name) = &module.expr(base).kind else {
+            return;
+        };
+        if self.checked.module_tables[index]
+            .name_res
+            .contains_key(&base)
+        {
+            return;
+        }
+        if let Some(identity) = self.import_identity(index, name) {
+            push(
+                out,
+                identity,
+                index,
+                module.expr(base).span,
+                Role::Token,
+                false,
+            );
+        }
+    }
+
+    fn collect_uses(&self, index: usize, uses: &ast::UsesClause, out: &mut Vec<Occurrence>) {
+        for effect in &uses.effects {
+            self.collect_effect_paths(index, &effect.segments, false, out);
+        }
+    }
+
+    fn collect_effect_paths(
+        &self,
+        index: usize,
+        segments: &[ast::Name],
+        declaration: bool,
+        out: &mut Vec<Occurrence>,
+    ) {
+        let module = module_id(index);
+        if !declaration
+            && let Some(first) = segments.first()
+            && let Some(target) = self.import_target(index, &first.text)
+        {
+            if let Some(identity) = self.import_identity(index, &first.text) {
+                push(out, identity, index, first.span, Role::Token, false);
+            }
+            let standard = target.0 < crate::check::world::STD_MODULES as u32;
+            for end in 2..=segments.len() {
+                let relative = segments[1..end]
+                    .iter()
+                    .map(|segment| segment.text.as_str())
+                    .collect::<Vec<_>>()
+                    .join(".");
+                let id = if standard {
+                    self.checked.world.effects.lookup(&format!(
+                        "{}.{}",
+                        self.checked.world.module(target).name,
+                        relative
+                    ))
+                } else {
+                    self.checked.world.effects.lookup_in(target, &relative)
+                };
+                if let Some(id) = id {
+                    push(
+                        out,
+                        Identity::Effect(id),
+                        index,
+                        segments[end - 1].span,
+                        Role::Token,
+                        false,
+                    );
+                }
+            }
+            return;
+        }
+
+        let mut path = String::new();
+        for segment in segments {
+            if !path.is_empty() {
+                path.push('.');
+            }
+            path.push_str(&segment.text);
+            let id = if declaration {
+                self.checked.world.effects.lookup_in(module, &path)
+            } else {
+                let parts = path.split('.').map(str::to_string).collect::<Vec<_>>();
+                self.checked.world.resolve_effect(module, &parts)
+            };
+            if let Some(id) = id {
+                push(
+                    out,
+                    Identity::Effect(id),
+                    index,
+                    segment.span,
+                    Role::Token,
+                    declaration,
+                );
+            }
+        }
+    }
+
+    fn identity_name(&self, identity: Identity) -> Option<(String, NameClass)> {
+        let world = &self.checked.world;
+        match identity {
+            Identity::Module(index) => {
+                Some((self.modules.get(index)?.name.clone(), NameClass::Snake))
+            }
+            Identity::ImportBinding(index, span) => Some((
+                span.text(&self.modules[index].source).to_string(),
+                NameClass::Snake,
+            )),
+            Identity::Function(id) => Some((world.fn_info(id).name.clone(), NameClass::Snake)),
+            Identity::Constant(id) => Some((world.const_info(id).name.clone(), NameClass::Snake)),
+            Identity::Struct(id) => {
+                Some((world.struct_info(id).name.clone(), NameClass::UpperCamel))
+            }
+            Identity::Enum(id) => Some((world.enum_info(id).name.clone(), NameClass::UpperCamel)),
+            Identity::Variant(id, variant) => Some((
+                world
+                    .enum_info(id)
+                    .variants
+                    .get(variant as usize)?
+                    .0
+                    .clone(),
+                NameClass::UpperCamel,
+            )),
+            Identity::Field(id, field) => Some((
+                world.struct_info(id).fields.get(field as usize)?.0.clone(),
+                NameClass::Snake,
+            )),
+            Identity::Generic(index, span) => Some((
+                span.text(&self.modules[index].source).to_string(),
+                NameClass::UpperCamel,
+            )),
+            Identity::Binding(index, span) => Some((
+                span.text(&self.modules[index].source).to_string(),
+                NameClass::Binder,
+            )),
+            Identity::Effect(id) => Some((
+                world.effects.path(id).rsplit('.').next()?.to_string(),
+                NameClass::Snake,
+            )),
+        }
+    }
+
+    fn name_identity(&self, index: usize, resolution: NameRes, offset: u32) -> Option<Identity> {
+        match resolution {
+            NameRes::Local(_) | NameRes::Capture(_) => {
+                let expr = self.expr_at(index, offset)?;
+                let ast::ExprKind::Name(name) = &self.modules[index].lowered.module.expr(expr).kind
+                else {
+                    return None;
+                };
+                self.binding_identity(index, name, offset)
+            }
+            NameRes::Const(id) => Some(Identity::Constant(id)),
+            NameRes::Fn(id) => Some(Identity::Function(id)),
+            NameRes::Variant(id, variant) => Some(Identity::Variant(id, variant)),
+            NameRes::StructCtor(id) => Some(Identity::Struct(id)),
+            NameRes::Builtin(_) => None,
+        }
+    }
+
+    fn binding_identity(&self, index: usize, name: &str, offset: u32) -> Option<Identity> {
+        self.checked.module_tables[index]
+            .bindings
+            .iter()
+            .filter(|binding| {
+                binding.name == name
+                    && binding.over.start <= offset
+                    && offset <= binding.over.end
+                    && (binding.decl == Span::new(offset, offset + name.len() as u32)
+                        || binding.visible_from <= offset)
+            })
+            .min_by_key(|binding| (binding.over.len(), u32::MAX - binding.decl.start))
+            .map(|binding| Identity::Binding(index, binding.decl))
+    }
+
+    fn generic_identity(&self, index: usize, name: &str, offset: u32) -> Option<Identity> {
+        let module = &self.modules[index].lowered.module;
+        module
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                ast::Item::Struct(def) if def.span.start <= offset && offset <= def.span.end => {
+                    Some((def.span, &def.generics))
+                }
+                ast::Item::Enum(def) if def.span.start <= offset && offset <= def.span.end => {
+                    Some((def.span, &def.generics))
+                }
+                ast::Item::Fn(def) if def.span.start <= offset && offset <= def.span.end => {
+                    Some((def.span, &def.generics))
+                }
+                _ => None,
+            })
+            .min_by_key(|(span, _)| span.len())
+            .and_then(|(_, generics)| generics.iter().find(|generic| generic.name.text == name))
+            .map(|generic| Identity::Generic(index, generic.name.span))
+    }
+
+    fn local_type_identity(&self, index: usize, name: &str) -> Option<Identity> {
+        match self
+            .checked
+            .world
+            .module(module_id(index))
+            .types
+            .get(name)?
+        {
+            TypeDef::Struct(id) => Some(Identity::Struct(*id)),
+            TypeDef::Enum(id) => Some(Identity::Enum(*id)),
+        }
+    }
+
+    fn module_type_identity(&self, module: ModuleId, name: &str) -> Option<Identity> {
+        match self.checked.world.module(module).types.get(name)? {
+            TypeDef::Struct(id) => Some(Identity::Struct(*id)),
+            TypeDef::Enum(id) => Some(Identity::Enum(*id)),
+        }
+    }
+
+    fn import_identity(&self, index: usize, name: &str) -> Option<Identity> {
+        self.modules[index]
+            .lowered
+            .module
+            .items
+            .iter()
+            .find_map(|item| match item {
+                ast::Item::Import(import)
+                    if import
+                        .bound_name()
+                        .is_some_and(|binding| binding.text == name) =>
+                {
+                    import
+                        .bound_name()
+                        .map(|binding| Identity::ImportBinding(index, binding.span))
+                }
+                _ => None,
+            })
+    }
+
+    fn import_target(&self, index: usize, name: &str) -> Option<ModuleId> {
+        self.checked
+            .world
+            .module(module_id(index))
+            .imports
+            .get(name)
+            .copied()
+    }
+
+    fn parameter_identity(&self, function: FnId, parameter: usize) -> Option<Identity> {
+        let info = self.checked.world.fn_info(function);
+        let index = self.module_index(info.module)?;
+        let pat = info.params.get(parameter)?.pattern;
+        let ast::PatKind::Path {
+            segments,
+            args: None,
+        } = &self.modules[index].lowered.module.pat(pat).kind
+        else {
+            return None;
+        };
+        let [name] = segments.as_slice() else {
+            return None;
+        };
+        Some(Identity::Binding(index, name.span))
+    }
+
+    fn receiver_struct(&self, index: usize, expr: ExprId) -> Option<StructId> {
+        match self.checked.module_tables[index].expr_tys.get(&expr)? {
+            Ty::Struct(id, _) => Some(*id),
+            Ty::Enum(id, args) if *id == self.checked.world.option => match args.first()? {
+                Ty::Struct(id, _) => Some(*id),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    fn struct_id(&self, module: ModuleId, span: Span) -> Option<StructId> {
+        self.checked
+            .world
+            .structs
+            .iter()
+            .position(|info| info.module == module && info.name_span == span)
+            .map(|id| StructId(id as u32))
+    }
+
+    fn enum_id(&self, module: ModuleId, span: Span) -> Option<EnumId> {
+        self.checked
+            .world
+            .enums
+            .iter()
+            .position(|info| info.module == module && info.name_span == span)
+            .map(|id| EnumId(id as u32))
+    }
+
+    fn const_id(&self, module: ModuleId, span: Span) -> Option<ConstId> {
+        self.checked
+            .world
+            .consts
+            .iter()
+            .position(|info| info.module == module && info.name_span == span)
+            .map(|id| ConstId(id as u32))
+    }
+}
+
+fn target_at(occurrences: &[Occurrence], module: usize, offset: u32) -> Option<Identity> {
+    occurrences
+        .iter()
+        .filter(|occurrence| {
+            occurrence.module == module
+                && occurrence.span.start <= offset
+                && offset <= occurrence.span.end
+        })
+        .min_by_key(|occurrence| {
+            let implicit = matches!(occurrence.role, Role::ShorthandField { .. });
+            (occurrence.span.len(), implicit, !occurrence.declaration)
+        })
+        .map(|occurrence| occurrence.identity)
+}
+
+fn target_identity(target: CallTarget) -> Option<Identity> {
+    match target {
+        CallTarget::Fn(id) => Some(Identity::Function(id)),
+        CallTarget::StructCtor(id) => Some(Identity::Struct(id)),
+        CallTarget::Variant(id, variant) => Some(Identity::Variant(id, variant)),
+        CallTarget::Builtin(_) | CallTarget::Value => None,
+    }
+}
+
+fn terminal_name_span(expr: &ast::Expr) -> Option<Span> {
+    match &expr.kind {
+        ast::ExprKind::Name(_) => Some(expr.span),
+        ast::ExprKind::Field { name, .. } | ast::ExprKind::MethodCall { name, .. } => {
+            Some(name.span)
+        }
+        _ => None,
+    }
+}
+
+fn push(
+    out: &mut Vec<Occurrence>,
+    identity: Identity,
+    module: usize,
+    span: Span,
+    role: Role,
+    declaration: bool,
+) {
+    out.push(Occurrence {
+        identity,
+        module,
+        span,
+        role,
+        declaration,
+    });
+}
+
+fn module_id(index: usize) -> ModuleId {
+    ModuleId((index + crate::check::world::STD_MODULES) as u32)
+}
+
+fn error_counts(checked: &crate::check::Checked) -> HashMap<&'static str, usize> {
+    let mut counts = HashMap::new();
+    for diagnostic in checked
+        .module_tables
+        .iter()
+        .flat_map(|tables| &tables.diagnostics)
+        .filter(|diagnostic| diagnostic.severity == Severity::Error)
+    {
+        *counts.entry(diagnostic.code).or_insert(0) += 1;
+    }
+    counts
+}
+
+fn same_path(left: &Path, right: &Path) -> bool {
+    let left = left.to_string_lossy().replace('\\', "/");
+    let right = right.to_string_lossy().replace('\\', "/");
+    if cfg!(windows) {
+        left.eq_ignore_ascii_case(&right)
+    } else {
+        left == right
+    }
+}
+
+fn failure(code: &'static str, message: &str) -> RenameFailure {
+    RenameFailure {
+        code,
+        message: message.to_string(),
+    }
+}

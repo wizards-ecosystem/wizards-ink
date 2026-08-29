@@ -6,12 +6,12 @@
 //! a deterministic test mode *without* a static guarantee and it silently
 //! rotted for four years while scheduler paths read real clocks.
 //!
-//! What is checked here is the part that is true today. What is not built yet
-//! — simulated capabilities, the strategy-driven test driver — is named in the
-//! ADR rather than pretended at.
+//! Production, simulation, replay, and static owner checking cross one driver
+//! boundary; capability-valued sources remain the next phase.
 
 use wizc::interp::{self, ModuleUnit};
 use wizc::project::{self, ModuleData};
+use wizc::runtime::{RuntimeDriver, ScheduleStrategy, ScriptedFault, SimulationDriver};
 
 fn on_big_stack<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
     std::thread::Builder::new()
@@ -59,6 +59,229 @@ fn run_with(source: &str, seed: u64) -> String {
 
 fn run(source: &str) -> String {
     run_with(source, interp::eval::TEST_SEED)
+}
+
+fn codes(source: &str) -> Vec<&'static str> {
+    let modules = project::with_prelude(vec![project::analyze_source(
+        "main",
+        "main.wzi",
+        source.to_string(),
+    )]);
+    assert!(
+        modules[0].syntax_diagnostics().is_empty(),
+        "{:?}",
+        modules[0].syntax_diagnostics()
+    );
+    project::check_modules(&modules, 0)
+        .module_tables
+        .iter()
+        .flat_map(|tables| tables.diagnostics.iter().map(|diagnostic| diagnostic.code))
+        .collect()
+}
+
+#[test]
+fn a_deterministic_scope_accepts_one_sender_and_one_receiver_owner() {
+    let source = include_str!(
+        "fixtures/embedded/programs/determinism/a_deterministic_scope_accepts_one_sender_and_one_receiver_owner-01.wzi"
+    );
+    assert!(codes(source).is_empty(), "{:?}", codes(source));
+}
+
+#[test]
+fn channel_roles_flow_through_helpers_and_name_both_task_owners() {
+    let source = include_str!(
+        "fixtures/embedded/programs/determinism/channel_roles_flow_through_helpers_and_name_both_task_owners-01.wzi"
+    );
+    assert!(codes(source).contains(&"nondeterministic-channel"));
+}
+
+#[test]
+fn runtime_driver_operations_have_one_task_owner() {
+    let source = include_str!(
+        "fixtures/embedded/programs/determinism/runtime_driver_operations_have_one_task_owner-01.wzi"
+    );
+    assert!(codes(source).contains(&"nondeterministic-driver"));
+
+    let one_owner = include_str!(
+        "fixtures/embedded/programs/determinism/runtime_driver_operations_have_one_task_owner-02.wzi"
+    );
+    assert!(codes(one_owner).is_empty(), "{:?}", codes(one_owner));
+}
+
+#[test]
+fn concrete_callbacks_keep_their_exact_owner_facts() {
+    let source = include_str!(
+        "fixtures/embedded/programs/determinism/concrete_callbacks_keep_their_exact_owner_facts-01.wzi"
+    );
+    assert!(codes(source).is_empty(), "{:?}", codes(source));
+}
+
+#[test]
+fn forbidden_behavior_cannot_enter_a_deterministic_scope() {
+    let random = include_str!(
+        "fixtures/embedded/programs/determinism/forbidden_behavior_cannot_enter_a_deterministic_scope-01.wzi"
+    );
+    let found = codes(random);
+    assert!(found.contains(&"deterministic-effect"), "{found:?}");
+
+    let terminate = include_str!(
+        "fixtures/embedded/programs/determinism/forbidden_behavior_cannot_enter_a_deterministic_scope-02.wzi"
+    );
+    assert!(codes(terminate).contains(&"deterministic-termination"));
+}
+
+#[test]
+fn both_backends_observe_the_same_simulated_host_world() {
+    let source = include_str!(
+        "fixtures/embedded/programs/determinism/both_backends_observe_the_same_simulated_host_world-01.wzi"
+    );
+    let modules = project::with_prelude(vec![project::analyze_source(
+        "main",
+        "main.wzi",
+        source.to_string(),
+    )]);
+    let checked = project::check_modules(&modules, 0);
+    assert!(
+        modules[0].syntax_diagnostics().is_empty(),
+        "{:?}",
+        modules[0].syntax_diagnostics()
+    );
+    assert!(
+        !checked.has_errors(),
+        "{:?}",
+        checked.module_tables[0].diagnostics
+    );
+    let units = units(&modules);
+
+    let configured = || {
+        let mut driver = SimulationDriver::new(55);
+        driver.args = vec!["main".to_string(), "one".to_string()];
+        driver.env.insert("MODE".to_string(), "sim".to_string());
+        driver.directories.insert("/work".to_string());
+        driver
+            .files
+            .insert("/work/input".to_string(), "loaded".to_string());
+        driver.stdin.push_back("answer\r\n".to_string());
+        driver.now_ms = 100;
+        driver
+    };
+
+    let mut tree = configured();
+    let tree_outcome = interp::run_main_with_driver(&checked, &units, &mut tree);
+    let mut vm = configured();
+    let vm_outcome = wizc::vm::run_main_with_driver(&checked, &units, &mut vm);
+    assert_eq!(tree_outcome.code, 0);
+    assert_eq!(vm_outcome.code, 0);
+    assert_eq!(tree.stdout, vm.stdout);
+    assert_eq!(tree.stderr, "warning");
+    assert_eq!(tree.stderr, vm.stderr);
+    assert_eq!(tree.files, vm.files);
+    assert_eq!(tree.now_ms, 105);
+    assert_eq!(tree.now_ms, vm.now_ms);
+    let tree_effects: Vec<&str> = tree
+        .effect_trace()
+        .iter()
+        .map(|event| event.operation.as_str())
+        .filter(|operation| !operation.starts_with("schedule:"))
+        .collect();
+    let vm_effects: Vec<&str> = vm
+        .effect_trace()
+        .iter()
+        .map(|event| event.operation.as_str())
+        .filter(|operation| !operation.starts_with("schedule:"))
+        .collect();
+    assert_eq!(tree_effects, vm_effects);
+}
+
+#[test]
+fn scripted_host_faults_map_to_guest_results_on_both_backends() {
+    let source = include_str!(
+        "fixtures/embedded/programs/determinism/scripted_host_faults_map_to_guest_results_on_both_backends-01.wzi"
+    );
+    let modules = project::with_prelude(vec![project::analyze_source(
+        "main",
+        "main.wzi",
+        source.to_string(),
+    )]);
+    let checked = project::check_modules(&modules, 0);
+    assert!(
+        !checked.has_errors(),
+        "{:?}",
+        checked.module_tables[0].diagnostics
+    );
+    let units = units(&modules);
+    let configured = || {
+        let mut driver = SimulationDriver::new(3);
+        driver
+            .files
+            .insert("/input".to_string(), "loaded".to_string());
+        driver.script_fault(ScriptedFault::new(
+            "fs.read",
+            1,
+            std::io::ErrorKind::PermissionDenied,
+            "denied",
+        ));
+        driver
+    };
+
+    let mut tree = configured();
+    let tree_outcome = interp::run_main_with_driver(&checked, &units, &mut tree);
+    let mut vm = configured();
+    let vm_outcome = wizc::vm::run_main_with_driver(&checked, &units, &mut vm);
+    assert_eq!(tree_outcome, vm_outcome);
+    assert_eq!(tree_outcome.code, 0);
+    assert_eq!(tree.stdout, "true\nloaded\n");
+    assert_eq!(tree.stdout, vm.stdout);
+    let tree_effects: Vec<&str> = tree
+        .effect_trace()
+        .iter()
+        .map(|event| event.operation.as_str())
+        .filter(|operation| !operation.starts_with("schedule:"))
+        .collect();
+    let vm_effects: Vec<&str> = vm
+        .effect_trace()
+        .iter()
+        .map(|event| event.operation.as_str())
+        .filter(|operation| !operation.starts_with("schedule:"))
+        .collect();
+    assert_eq!(tree_effects, vm_effects);
+}
+
+#[test]
+fn a_recorded_concurrent_run_replays_decisions_and_effects() {
+    let source = include_str!(
+        "fixtures/embedded/programs/determinism/a_recorded_concurrent_run_replays_decisions_and_effects-01.wzi"
+    );
+    let modules = project::with_prelude(vec![project::analyze_source(
+        "main",
+        "main.wzi",
+        source.to_string(),
+    )]);
+    let checked = project::check_modules(&modules, 0);
+    assert!(
+        !checked.has_errors(),
+        "{:?}",
+        checked.module_tables[0].diagnostics
+    );
+    let units = units(&modules);
+
+    let mut seeded = SimulationDriver::new(1234);
+    let outcome = wizc::vm::run_main_with_driver(&checked, &units, &mut seeded);
+    assert_eq!(outcome.code, 0);
+    let recording = seeded.recording();
+    assert!(!recording.decisions.is_empty());
+
+    let mut replay = SimulationDriver::replay(recording);
+    let replayed = wizc::vm::run_main_with_driver(&checked, &units, &mut replay);
+    assert_eq!(replayed.code, 0);
+    assert_eq!(seeded.stdout, replay.stdout);
+    assert_eq!(replay.divergence(), None);
+
+    let mut fifo = SimulationDriver::new(0);
+    fifo.strategy = ScheduleStrategy::Fifo;
+    let fifo_outcome = wizc::vm::run_main_with_driver(&checked, &units, &mut fifo);
+    assert_eq!(fifo_outcome.code, 0);
+    assert_eq!(fifo.stdout, seeded.stdout);
 }
 
 #[test]

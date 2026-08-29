@@ -1,6 +1,8 @@
 # ADR-0008: Effects Always Visible, Machine-Maintained ("Dial 3")
 
-- Status: accepted (amended by ADR-0018)
+- Status: accepted (amended by ADR-0018); the surface row is the authority projection
+  of the full capture summary under
+  [ADR-0080](0080-uses-projects-nominal-captures.md)
 - Date: 2026-08-23
 
 ## Problem
@@ -10,6 +12,12 @@ no human-visible signal. It also hard-coded an effect list including `ai`, contr
 its own "AI is a library, not a language dependency" section.
 
 ## Decision
+
+> **Correction — [ADR-0080](0080-uses-projects-nominal-captures.md):** "effects" below
+> means the nominal authority projection. A bare signature proves authority freedom, not
+> referential purity, and the full capture summary may also contain behavior facets and
+> unknown/top.
+
 Every effectful function's signature carries a compiler-verified `uses` clause showing
 its true, complete effects; a bare signature is a proof of purity. Humans never maintain
 the clauses — `wzi fix`/IDE insert and update them; stale or dishonest clauses are

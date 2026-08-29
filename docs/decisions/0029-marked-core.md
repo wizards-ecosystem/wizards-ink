@@ -1,6 +1,7 @@
 # ADR-0029: Wizzy Core Is a Marked Calculus
 
-- Status: accepted
+- Status: accepted; mark summaries amended by
+  [ADR-0080](0080-uses-projects-nominal-captures.md) to retain unknown capture provenance
 - Date: 2026-08-24
 - Extends: [ADR-0023](0023-theory-first.md) §3
 

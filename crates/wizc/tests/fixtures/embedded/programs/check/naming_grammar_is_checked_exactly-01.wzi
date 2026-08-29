@@ -1,0 +1,14 @@
+struct Http2Client<T> {
+    sha256: T
+}
+
+enum E9 {
+    HttpClient
+}
+
+let http2_server = 2
+
+fn parse_url<T>(value: T) -> T {
+    let _deliberately_unused = http2_server
+    value
+}

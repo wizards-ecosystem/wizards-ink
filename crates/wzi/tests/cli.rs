@@ -177,6 +177,75 @@ fn fix_check_reports_a_syntax_fix_without_writing_it() {
     let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
 }
 
+#[test]
+fn fix_applies_canonical_names_and_module_renames_as_one_project_change() {
+    let root = project("fix-names");
+    let old_module = root.join("src/HTTPClient.wzi");
+    let new_module = root.join("src/http_client.wzi");
+    let main = root.join("src/main.wzi");
+    std::fs::write(
+        &old_module,
+        "pub struct HTTPClient {\n    foo_2: Int\n}\n\npub let MAX_VALUE = 7\n\npub fn parseURL(fooBar: Int) -> HTTPClient {\n    HTTPClient(foo_2: fooBar + MAX_VALUE)\n}\n",
+    )
+    .expect("write module");
+    std::fs::write(
+        &main,
+        "import HTTPClient as clientAPI\n\nfn main() {\n    let value = clientAPI.parseURL(fooBar: 1)\n    let _ = value.foo_2\n}\n",
+    )
+    .expect("write main");
+
+    let output = wzi(&root, &["fix"]);
+    assert!(output.status.success(), "{}", out(&output));
+    assert!(!old_module.exists());
+    let module = std::fs::read_to_string(&new_module).expect("renamed module");
+    let main = std::fs::read_to_string(&main).expect("main");
+    assert!(module.contains("struct HttpClient"), "{module}");
+    assert!(module.contains("let max_value"), "{module}");
+    assert!(module.contains("fn parse_url(foo_bar: Int)"), "{module}");
+    assert!(main.contains("import http_client as client_api"), "{main}");
+    assert!(main.contains("client_api.parse_url(foo_bar: 1)"), "{main}");
+
+    let checked = wzi(&root, &["check"]);
+    assert!(checked.status.success(), "{}", out(&checked));
+    let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
+}
+
+#[test]
+fn fix_check_computes_the_whole_name_migration_without_writing_any_of_it() {
+    let root = project("fix-names-check");
+    let old_module = root.join("src/HTTPClient.wzi");
+    let main = root.join("src/main.wzi");
+    let module_before = "pub fn parseURL(fooBar: Int) -> Int {\n    fooBar\n}\n";
+    let main_before = "import HTTPClient as clientAPI\n\nfn main() {\n    let _ = clientAPI.parseURL(fooBar: 1)\n}\n";
+    std::fs::write(&old_module, module_before).expect("write module");
+    std::fs::write(&main, main_before).expect("write main");
+
+    let output = wzi(&root, &["fix", "--check"]);
+    assert_eq!(output.status.code(), Some(1), "{}", out(&output));
+    assert_eq!(
+        std::fs::read_to_string(&old_module).expect("module"),
+        module_before
+    );
+    assert_eq!(std::fs::read_to_string(&main).expect("main"), main_before);
+    assert!(!root.join("src/http_client.wzi").exists());
+    let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
+}
+
+#[test]
+fn a_name_collision_rejects_the_entire_fix_transaction() {
+    let root = project("fix-name-collision");
+    let module = root.join("src/HTTPClient.wzi");
+    let before = "pub fn parseURL() -> Int {\n    1\n}\n\npub fn parse_url() -> Int {\n    2\n}\n";
+    std::fs::write(&module, before).expect("write module");
+
+    let output = wzi(&root, &["fix"]);
+    assert_eq!(output.status.code(), Some(1), "{}", out(&output));
+    assert!(out(&output).contains("left unchanged"), "{}", out(&output));
+    assert_eq!(std::fs::read_to_string(&module).expect("module"), before);
+    assert!(!root.join("src/http_client.wzi").exists());
+    let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
+}
+
 /// A caller that asked for JSON gets JSON when the tool fails.
 ///
 /// It used to get prose on stderr and an empty stdout, so the only way to learn

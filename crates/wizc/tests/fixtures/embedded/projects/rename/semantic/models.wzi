@@ -1,0 +1,34 @@
+pub effect audit
+
+pub struct User<T> {
+    id: T
+    name: String
+}
+
+pub enum Choice<T> {
+    Value(T)
+    Empty
+}
+
+pub let default_id = 7
+
+pub fn make<T>(id: T, name: String) -> User<T> {
+    User(id, name)
+}
+
+pub fn describe(user: User<Int>) -> String {
+    "{user.id}:{user.name}"
+}
+
+pub fn describe(choice: Choice<Int>) -> String {
+    match choice {
+        Choice.Value(value) => "{value}"
+        Choice.Empty => "empty"
+    }
+}
+
+pub fn user_id(user: User<Int>) -> Int {
+    match user {
+        User(id, ..) => id
+    }
+}

@@ -1,0 +1,799 @@
+use std::borrow::Cow;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::io::{self, Write};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EffectEvent {
+    pub index: u64,
+    pub operation: EffectOperation,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EffectOperation(Cow<'static, str>);
+
+impl EffectOperation {
+    pub fn as_str(&self) -> &str {
+        self.0.as_ref()
+    }
+}
+
+impl std::fmt::Display for EffectOperation {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(self.as_str())
+    }
+}
+
+impl From<String> for EffectOperation {
+    fn from(value: String) -> Self {
+        Self(Cow::Owned(value))
+    }
+}
+
+impl From<&'static str> for EffectOperation {
+    fn from(value: &'static str) -> Self {
+        Self(Cow::Borrowed(value))
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Recording {
+    pub seed: u64,
+    pub decisions: Vec<usize>,
+    pub effects: Vec<EffectEvent>,
+}
+
+#[derive(Clone, Debug)]
+pub struct ScriptedFault {
+    pub operation: String,
+    pub occurrence: u64,
+    pub kind: io::ErrorKind,
+    pub message: String,
+    fired: bool,
+}
+
+impl ScriptedFault {
+    pub fn new(
+        operation: impl Into<String>,
+        occurrence: u64,
+        kind: io::ErrorKind,
+        message: impl Into<String>,
+    ) -> Self {
+        assert!(occurrence > 0, "a fault occurrence is one-based");
+        Self {
+            operation: operation.into(),
+            occurrence,
+            kind,
+            message: message.into(),
+            fired: false,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub enum ScheduleStrategy {
+    Fifo,
+    Seeded,
+    Replay(Vec<usize>),
+}
+
+pub trait RuntimeDriver {
+    fn stdout(&mut self, text: &str) -> io::Result<()>;
+    fn stderr(&mut self, text: &str) -> io::Result<()>;
+    fn read_line(&mut self) -> io::Result<Option<String>>;
+    fn args(&mut self) -> &[String];
+    fn env_var(&mut self, name: &str) -> Option<String>;
+    fn fs_read_text(&mut self, path: &str) -> io::Result<String>;
+    fn fs_write_text(&mut self, path: &str, text: &str) -> io::Result<()>;
+    fn fs_exists(&mut self, path: &str) -> bool;
+    fn fs_list_dir(&mut self, path: &str) -> io::Result<Vec<String>>;
+    fn now_ms(&mut self) -> i64;
+    fn sleep_ms(&mut self, ms: u64);
+    fn entropy(&mut self) -> u64;
+    fn request_exit(&mut self, code: u8);
+    fn choose_task(&mut self, runnable: &[usize], event: u64) -> usize;
+    fn choose_queued_task(&mut self, runnable: &VecDeque<usize>, event: u64) -> usize {
+        let runnable: Vec<_> = runnable.iter().copied().collect();
+        self.choose_task(&runnable, event)
+    }
+    fn effect_trace(&self) -> &[EffectEvent];
+    fn requested_exits(&self) -> &[u8];
+    fn finish(&mut self) {}
+}
+
+pub struct ProductionDriver<'a> {
+    args: Vec<String>,
+    stdout: &'a mut dyn Write,
+    stderr: &'a mut dyn Write,
+    rng: u64,
+    trace: Vec<EffectEvent>,
+    exits: Vec<u8>,
+}
+
+impl<'a> ProductionDriver<'a> {
+    pub fn new(
+        args: Vec<String>,
+        seed: u64,
+        stdout: &'a mut dyn Write,
+        stderr: &'a mut dyn Write,
+    ) -> Self {
+        Self {
+            args,
+            stdout,
+            stderr,
+            rng: seed,
+            trace: Vec::new(),
+            exits: Vec::new(),
+        }
+    }
+
+    fn event(&mut self, operation: impl Into<EffectOperation>) {
+        self.trace.push(EffectEvent {
+            index: self.trace.len() as u64,
+            operation: operation.into(),
+        });
+    }
+
+    fn draw(&mut self) -> u64 {
+        self.rng = self.rng.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = self.rng;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    }
+}
+
+impl RuntimeDriver for ProductionDriver<'_> {
+    fn stdout(&mut self, text: &str) -> io::Result<()> {
+        let result = self.stdout.write_all(text.as_bytes());
+        self.event(format!("stdout:{text:?}=>{}", io_result(&result)));
+        result
+    }
+
+    fn stderr(&mut self, text: &str) -> io::Result<()> {
+        let result = self.stderr.write_all(text.as_bytes());
+        self.event(format!("stderr:{text:?}=>{}", io_result(&result)));
+        result
+    }
+
+    fn read_line(&mut self) -> io::Result<Option<String>> {
+        let mut line = String::new();
+        let result = std::io::stdin()
+            .read_line(&mut line)
+            .map(|read| match read {
+                0 => None,
+                _ => Some(trim_line_end(line)),
+            });
+        self.event(format!("stdin.read_line=>{}", io_result(&result)));
+        result
+    }
+
+    fn args(&mut self) -> &[String] {
+        self.event(format!("env.args=>{:?}", self.args));
+        &self.args
+    }
+
+    fn env_var(&mut self, name: &str) -> Option<String> {
+        let value = std::env::var(name).ok();
+        self.event(format!("env:{name:?}=>{value:?}"));
+        value
+    }
+
+    fn fs_read_text(&mut self, path: &str) -> io::Result<String> {
+        let result = std::fs::read_to_string(path);
+        self.event(format!("fs.read:{path:?}=>{}", io_result(&result)));
+        result
+    }
+
+    fn fs_write_text(&mut self, path: &str, text: &str) -> io::Result<()> {
+        let result = std::fs::write(path, text);
+        self.event(format!(
+            "fs.write:{path:?}:{text:?}=>{}",
+            io_result(&result)
+        ));
+        result
+    }
+
+    fn fs_exists(&mut self, path: &str) -> bool {
+        let exists = std::path::Path::new(path).exists();
+        self.event(format!("fs.exists:{path:?}=>{exists}"));
+        exists
+    }
+
+    fn fs_list_dir(&mut self, path: &str) -> io::Result<Vec<String>> {
+        let result = (|| {
+            let mut names = Vec::new();
+            for entry in std::fs::read_dir(path)? {
+                names.push(entry?.file_name().to_string_lossy().into_owned());
+            }
+            names.sort();
+            Ok(names)
+        })();
+        self.event(format!("fs.list_dir:{path:?}=>{}", io_result(&result)));
+        result
+    }
+
+    fn now_ms(&mut self) -> i64 {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|duration| duration.as_millis() as i64)
+            .unwrap_or(0);
+        self.event(format!("time.now_ms=>{now}"));
+        now
+    }
+
+    fn sleep_ms(&mut self, ms: u64) {
+        std::thread::sleep(std::time::Duration::from_millis(ms));
+        self.event(format!("time.sleep_ms:{ms}=>Ok"));
+    }
+
+    fn entropy(&mut self) -> u64 {
+        let value = self.draw();
+        self.event(format!("random.draw=>{value}"));
+        value
+    }
+
+    fn request_exit(&mut self, code: u8) {
+        self.exits.push(code);
+        self.event(format!("proc.exit:{code}=>Ok"));
+    }
+
+    fn choose_task(&mut self, runnable: &[usize], _event: u64) -> usize {
+        let _ = runnable;
+        self.event("schedule");
+        0
+    }
+
+    fn choose_queued_task(&mut self, runnable: &VecDeque<usize>, _event: u64) -> usize {
+        let _ = runnable;
+        self.event("schedule");
+        0
+    }
+
+    fn effect_trace(&self) -> &[EffectEvent] {
+        &self.trace
+    }
+
+    fn requested_exits(&self) -> &[u8] {
+        &self.exits
+    }
+}
+
+pub struct SimulationDriver {
+    pub args: Vec<String>,
+    pub env: BTreeMap<String, String>,
+    pub files: BTreeMap<String, String>,
+    pub directories: BTreeSet<String>,
+    pub stdin: VecDeque<String>,
+    pub stdout: String,
+    pub stderr: String,
+    pub now_ms: i64,
+    pub strategy: ScheduleStrategy,
+    seed: u64,
+    entropy_rng: u64,
+    schedule_rng: u64,
+    trace: Vec<EffectEvent>,
+    exits: Vec<u8>,
+    decisions: Vec<usize>,
+    replay_at: usize,
+    expected_effects: Option<Vec<EffectEvent>>,
+    divergence: Option<String>,
+    faults: Vec<ScriptedFault>,
+    fault_counts: BTreeMap<String, u64>,
+    task_priorities: BTreeMap<usize, u64>,
+    pct_changes: BTreeSet<u64>,
+    last_task: Option<usize>,
+    lowest_priority: u64,
+}
+
+impl SimulationDriver {
+    pub fn new(seed: u64) -> Self {
+        Self {
+            args: Vec::new(),
+            env: BTreeMap::new(),
+            files: BTreeMap::new(),
+            directories: BTreeSet::new(),
+            stdin: VecDeque::new(),
+            stdout: String::new(),
+            stderr: String::new(),
+            now_ms: 0,
+            strategy: ScheduleStrategy::Seeded,
+            seed,
+            entropy_rng: seed ^ 0xA076_1D64_78BD_642F,
+            schedule_rng: seed ^ 0xE703_7ED1_A0B4_28DB,
+            trace: Vec::new(),
+            exits: Vec::new(),
+            decisions: Vec::new(),
+            replay_at: 0,
+            expected_effects: None,
+            divergence: None,
+            faults: Vec::new(),
+            fault_counts: BTreeMap::new(),
+            task_priorities: BTreeMap::new(),
+            pct_changes: BTreeSet::new(),
+            last_task: None,
+            lowest_priority: u64::MAX,
+        }
+    }
+
+    pub fn replay(recording: Recording) -> Self {
+        let mut driver = Self::new(recording.seed);
+        driver.strategy = ScheduleStrategy::Replay(recording.decisions);
+        driver.expected_effects = Some(recording.effects);
+        driver
+    }
+
+    pub fn recording(&self) -> Recording {
+        Recording {
+            seed: self.seed,
+            decisions: self.decisions.clone(),
+            effects: self.trace.clone(),
+        }
+    }
+
+    pub fn script_fault(&mut self, fault: ScriptedFault) {
+        self.faults.push(fault);
+    }
+
+    pub fn decisions(&self) -> &[usize] {
+        &self.decisions
+    }
+
+    pub fn divergence(&self) -> Option<&str> {
+        self.divergence.as_deref()
+    }
+
+    fn event(&mut self, operation: impl Into<EffectOperation>) {
+        let event = EffectEvent {
+            index: self.trace.len() as u64,
+            operation: operation.into(),
+        };
+        if let Some(expected) = &self.expected_effects {
+            match expected.get(event.index as usize) {
+                Some(wanted) if wanted == &event => {}
+                Some(wanted) => {
+                    self.divergence.get_or_insert_with(|| {
+                        format!(
+                            "effect replay diverged at event {}: expected {:?}, got {:?}",
+                            event.index, wanted.operation, event.operation
+                        )
+                    });
+                }
+                None => {
+                    self.divergence.get_or_insert_with(|| {
+                        format!(
+                            "effect replay ended before event {} ({:?})",
+                            event.index, event.operation
+                        )
+                    });
+                }
+            }
+        }
+        self.trace.push(event);
+    }
+
+    fn draw_entropy(&mut self) -> u64 {
+        Self::draw(&mut self.entropy_rng)
+    }
+
+    fn draw_schedule(&mut self) -> u64 {
+        Self::draw(&mut self.schedule_rng)
+    }
+
+    fn draw(state: &mut u64) -> u64 {
+        *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = *state;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    }
+
+    fn fault(&mut self, operation: &str) -> Option<io::Error> {
+        let matching: Vec<usize> = self
+            .faults
+            .iter()
+            .enumerate()
+            .filter(|(_, fault)| {
+                !fault.fired
+                    && (operation == fault.operation
+                        || operation
+                            .strip_prefix(&fault.operation)
+                            .is_some_and(|rest| rest.starts_with(':')))
+            })
+            .map(|(index, _)| index)
+            .collect();
+        if matching.is_empty() {
+            return None;
+        }
+        let keys: BTreeSet<String> = matching
+            .iter()
+            .map(|index| self.faults[*index].operation.clone())
+            .collect();
+        for key in keys {
+            let count = self.fault_counts.entry(key).or_default();
+            *count += 1;
+        }
+        for index in matching {
+            let count = self.fault_counts[&self.faults[index].operation];
+            if count == self.faults[index].occurrence {
+                self.faults[index].fired = true;
+                return Some(io::Error::new(
+                    self.faults[index].kind,
+                    self.faults[index].message.clone(),
+                ));
+            }
+        }
+        None
+    }
+
+    fn path(path: &str) -> String {
+        let normalized = path.replace('\\', "/");
+        let trimmed = normalized.trim_end_matches('/');
+        if trimmed.is_empty() {
+            "/".to_string()
+        } else {
+            trimmed.to_string()
+        }
+    }
+}
+
+impl RuntimeDriver for SimulationDriver {
+    fn stdout(&mut self, text: &str) -> io::Result<()> {
+        let request = format!("stdout:{text:?}");
+        let result = match self.fault(&request) {
+            Some(error) => Err(error),
+            None => {
+                self.stdout.push_str(text);
+                Ok(())
+            }
+        };
+        self.event(format!("{request}=>{}", io_result(&result)));
+        result
+    }
+
+    fn stderr(&mut self, text: &str) -> io::Result<()> {
+        let request = format!("stderr:{text:?}");
+        let result = match self.fault(&request) {
+            Some(error) => Err(error),
+            None => {
+                self.stderr.push_str(text);
+                Ok(())
+            }
+        };
+        self.event(format!("{request}=>{}", io_result(&result)));
+        result
+    }
+
+    fn read_line(&mut self) -> io::Result<Option<String>> {
+        let result = match self.fault("stdin.read_line") {
+            Some(error) => Err(error),
+            None => Ok(self.stdin.pop_front().map(trim_line_end)),
+        };
+        self.event(format!("stdin.read_line=>{}", io_result(&result)));
+        result
+    }
+
+    fn args(&mut self) -> &[String] {
+        self.event(format!("env.args=>{:?}", self.args));
+        &self.args
+    }
+
+    fn env_var(&mut self, name: &str) -> Option<String> {
+        let value = self.env.get(name).cloned();
+        self.event(format!("env:{name:?}=>{value:?}"));
+        value
+    }
+
+    fn fs_read_text(&mut self, path: &str) -> io::Result<String> {
+        let path = Self::path(path);
+        let request = format!("fs.read:{path:?}");
+        let result = match self.fault(&request) {
+            Some(error) => Err(error),
+            None => self
+                .files
+                .get(&path)
+                .cloned()
+                .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, path)),
+        };
+        self.event(format!("{request}=>{}", io_result(&result)));
+        result
+    }
+
+    fn fs_write_text(&mut self, path: &str, text: &str) -> io::Result<()> {
+        let path = Self::path(path);
+        let request = format!("fs.write:{path:?}:{text:?}");
+        let result = match self.fault(&request) {
+            Some(error) => Err(error),
+            None => {
+                self.files.insert(path, text.to_string());
+                Ok(())
+            }
+        };
+        self.event(format!("{request}=>{}", io_result(&result)));
+        result
+    }
+
+    fn fs_exists(&mut self, path: &str) -> bool {
+        let path = Self::path(path);
+        let exists = self.files.contains_key(&path) || self.directories.contains(&path);
+        self.event(format!("fs.exists:{path:?}=>{exists}"));
+        exists
+    }
+
+    fn fs_list_dir(&mut self, path: &str) -> io::Result<Vec<String>> {
+        let path = Self::path(path);
+        let request = format!("fs.list_dir:{path:?}");
+        let result = match self.fault(&request) {
+            Some(error) => Err(error),
+            None => (|| {
+                if path != "/" && !self.directories.contains(&path) {
+                    return Err(io::Error::new(io::ErrorKind::NotFound, path.clone()));
+                }
+                let prefix = if path == "/" {
+                    "/".to_string()
+                } else {
+                    format!("{path}/")
+                };
+                let mut names = BTreeSet::new();
+                for candidate in self.files.keys().chain(self.directories.iter()) {
+                    if let Some(rest) = candidate.strip_prefix(&prefix)
+                        && let Some(name) = rest.split('/').next()
+                        && !name.is_empty()
+                    {
+                        names.insert(name.to_string());
+                    }
+                }
+                Ok(names.into_iter().collect())
+            })(),
+        };
+        self.event(format!("{request}=>{}", io_result(&result)));
+        result
+    }
+
+    fn now_ms(&mut self) -> i64 {
+        let now = self.now_ms;
+        self.event(format!("time.now_ms=>{now}"));
+        now
+    }
+
+    fn sleep_ms(&mut self, ms: u64) {
+        self.now_ms = self.now_ms.saturating_add(ms as i64);
+        self.event(format!("time.sleep_ms:{ms}=>Ok"));
+    }
+
+    fn entropy(&mut self) -> u64 {
+        let value = self.draw_entropy();
+        self.event(format!("random.draw=>{value}"));
+        value
+    }
+
+    fn request_exit(&mut self, code: u8) {
+        self.exits.push(code);
+        self.event(format!("proc.exit:{code}=>Ok"));
+    }
+
+    fn choose_task(&mut self, runnable: &[usize], event: u64) -> usize {
+        let index = match &self.strategy {
+            ScheduleStrategy::Fifo => 0,
+            ScheduleStrategy::Seeded => {
+                if self.pct_changes.is_empty() {
+                    for _ in 0..2 {
+                        let point = 1 + self.draw_schedule() % 10_000;
+                        self.pct_changes.insert(point);
+                    }
+                }
+                for task in runnable {
+                    if !self.task_priorities.contains_key(task) {
+                        let priority = self.draw_schedule();
+                        self.lowest_priority = self.lowest_priority.min(priority);
+                        self.task_priorities.insert(*task, priority);
+                    }
+                }
+                if self.pct_changes.contains(&event)
+                    && let Some(task) = self.last_task
+                {
+                    self.lowest_priority = self.lowest_priority.saturating_sub(1);
+                    self.task_priorities.insert(task, self.lowest_priority);
+                }
+                runnable
+                    .iter()
+                    .enumerate()
+                    .max_by_key(|(_, task)| (self.task_priorities[task], std::cmp::Reverse(**task)))
+                    .map(|(index, _)| index)
+                    .unwrap_or(0)
+            }
+            ScheduleStrategy::Replay(expected) => {
+                let Some(&task) = expected.get(self.replay_at) else {
+                    self.divergence
+                        .get_or_insert_with(|| format!("replay ended at decision {event}"));
+                    self.replay_at += 1;
+                    self.decisions.push(runnable[0]);
+                    self.event("schedule");
+                    return 0;
+                };
+                match runnable.iter().position(|candidate| *candidate == task) {
+                    Some(index) => index,
+                    None => {
+                        self.divergence.get_or_insert_with(|| {
+                            format!(
+                                "replay diverged at decision {event}: task {task} is not runnable"
+                            )
+                        });
+                        0
+                    }
+                }
+            }
+        };
+        self.replay_at += 1;
+        let task = runnable[index];
+        self.last_task = Some(task);
+        self.decisions.push(task);
+        self.event("schedule");
+        index
+    }
+
+    fn effect_trace(&self) -> &[EffectEvent] {
+        &self.trace
+    }
+
+    fn requested_exits(&self) -> &[u8] {
+        &self.exits
+    }
+
+    fn finish(&mut self) {
+        if self.divergence.is_some() {
+            return;
+        }
+        if let Some(expected) = &self.expected_effects
+            && self.trace.len() < expected.len()
+        {
+            self.divergence = Some(format!(
+                "effect replay ended at event {}; {} recorded event(s) remain",
+                self.trace.len(),
+                expected.len() - self.trace.len()
+            ));
+            return;
+        }
+        if let ScheduleStrategy::Replay(expected) = &self.strategy
+            && self.replay_at < expected.len()
+        {
+            self.divergence = Some(format!(
+                "schedule replay ended at decision {}; {} recorded decision(s) remain",
+                self.replay_at,
+                expected.len() - self.replay_at
+            ));
+        }
+    }
+}
+
+fn io_result<T: std::fmt::Debug>(result: &io::Result<T>) -> String {
+    match result {
+        Ok(value) => format!("Ok({value:?})"),
+        Err(error) => format!("Err({:?}, {:?})", error.kind(), error.to_string()),
+    }
+}
+
+fn trim_line_end(mut line: String) -> String {
+    if line.ends_with('\n') {
+        line.pop();
+        if line.ends_with('\r') {
+            line.pop();
+        }
+    }
+    line
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn simulated_directories_are_immediate_and_sorted() {
+        let mut driver = SimulationDriver::new(1);
+        driver
+            .directories
+            .extend(["/work".to_string(), "/work/nested".to_string()]);
+        driver.files.extend([
+            ("/work/zeta".to_string(), String::new()),
+            ("/work/alpha".to_string(), String::new()),
+            ("/work/nested/hidden".to_string(), String::new()),
+        ]);
+        assert_eq!(
+            driver.fs_list_dir("\\work\\").expect("directory"),
+            ["alpha", "nested", "zeta"]
+        );
+    }
+
+    #[test]
+    fn a_scripted_fault_fires_once_at_its_exact_occurrence() {
+        let mut driver = SimulationDriver::new(1);
+        driver.script_fault(ScriptedFault::new(
+            "fs.write",
+            2,
+            io::ErrorKind::PermissionDenied,
+            "disk is read-only",
+        ));
+        driver.fs_write_text("/first", "one").expect("first write");
+        let error = driver
+            .fs_write_text("/second", "two")
+            .expect_err("scripted failure");
+        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+        assert!(!driver.files.contains_key("/second"));
+        driver
+            .fs_write_text("/second", "three")
+            .expect("the one-shot fault retired");
+        assert_eq!(driver.files["/second"], "three");
+    }
+
+    #[test]
+    fn replay_checks_effect_results_and_finishes_the_whole_recording() {
+        let mut recorded = SimulationDriver::new(42);
+        recorded.args = vec!["app".to_string()];
+        recorded.env.insert("MODE".to_string(), "test".to_string());
+        recorded
+            .files
+            .insert("/input".to_string(), "hello".to_string());
+        let _ = recorded.args();
+        let _ = recorded.env_var("MODE");
+        let _ = recorded.fs_read_text("/input");
+        let _ = recorded.entropy();
+        let _ = recorded.choose_task(&[2, 7], 0);
+        recorded.finish();
+        let recording = recorded.recording();
+
+        let mut replay = SimulationDriver::replay(recording.clone());
+        replay.args = vec!["app".to_string()];
+        replay.env.insert("MODE".to_string(), "test".to_string());
+        replay
+            .files
+            .insert("/input".to_string(), "hello".to_string());
+        let _ = replay.args();
+        let _ = replay.env_var("MODE");
+        let _ = replay.fs_read_text("/input");
+        let _ = replay.entropy();
+        let _ = replay.choose_task(&[2, 7], 0);
+        replay.finish();
+        assert_eq!(replay.divergence(), None);
+
+        let mut changed = SimulationDriver::replay(recording);
+        changed.args = vec!["app".to_string()];
+        changed
+            .env
+            .insert("MODE".to_string(), "changed".to_string());
+        changed
+            .files
+            .insert("/input".to_string(), "hello".to_string());
+        let _ = changed.args();
+        let _ = changed.env_var("MODE");
+        assert!(
+            changed
+                .divergence()
+                .is_some_and(|message| message.contains("event 1"))
+        );
+    }
+
+    #[test]
+    fn scheduling_never_changes_the_guest_entropy_stream() {
+        let mut quiet = SimulationDriver::new(99);
+        let mut scheduled = SimulationDriver::new(99);
+        for event in 0..20 {
+            let _ = scheduled.choose_task(&[1, 2, 3], event);
+        }
+        assert_eq!(quiet.entropy(), scheduled.entropy());
+        assert_eq!(quiet.entropy(), scheduled.entropy());
+    }
+
+    #[test]
+    fn ending_before_the_recording_reports_the_first_missing_event() {
+        let mut recorded = SimulationDriver::new(7);
+        let _ = recorded.env_var("ONE");
+        let _ = recorded.env_var("TWO");
+        let mut replay = SimulationDriver::replay(recorded.recording());
+        let _ = replay.env_var("ONE");
+        replay.finish();
+        assert!(
+            replay
+                .divergence()
+                .is_some_and(|message| message.contains("event 1"))
+        );
+    }
+}

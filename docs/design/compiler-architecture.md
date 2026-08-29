@@ -1,7 +1,8 @@
 # Design: Compiler Architecture — IRs, Backends, and the AI-Facing Compiler
 
 Decision: [ADR-0011](../decisions/0011-interpreter-before-vm.md),
-[ADR-0001](../decisions/0001-rust-stage0.md).
+[ADR-0001](../decisions/0001-rust-stage0.md),
+[ADR-0086](../decisions/0086-native-execution-holds-the-performance-gate.md).
 
 ## Pipeline and IR levels
 
@@ -22,8 +23,8 @@ WIR-L   low-level: bytecode / Wasm / Cranelift input
 MLIR's lesson, applied: **don't erase semantic information prematurely** — diagnostics,
 security audits (`wzi effects`, `wzi capabilities`), `wzi explain-memory`, and AI tooling
 all read WIR-H. Backend order: tree-walking interpreter over typed AST (v0.1) → bytecode
-VM (v0.2, **shipped**) → WebAssembly (v0.3) → Cranelift native (v0.4+; LLVM not
-planned). **Semantics never depend on the backend** — the spec plus decided designs
+VM (v0.2, **shipped**) → Cranelift native (pre-package gate, **shipped**) → WebAssembly
+(v0.3; LLVM not planned). **Semantics never depend on the backend** — the spec plus decided designs
 define one meaning; backends only change speed. That is enforced, not promised: a
 differential test runs every corpus program and every semantics probe on both live
 backends and requires byte-identical output, panic text and stack trace included.

@@ -1,6 +1,7 @@
 # ADR-0036: The Verification Dial Is Solver-Free by Default
 
-- Status: accepted
+- Status: accepted; decision 1's `where` refinement syntax superseded by
+  [ADR-0078](0078-contracts-use-clauses-not-closed-syntax.md)
 - Date: 2026-08-24
 - Extends: [ADR-0023](0023-theory-first.md)
 
@@ -29,9 +30,11 @@ make it worse. A build that fails on Tuesday and passes on Wednesday is not a bu
 
 **A dial with four notches, and the default notch has no solver in it.**
 
-**1. The surface.** `where` refinements on types, `requires`/`ensures` on functions, and
-`spec` functions for ghost code. No macros needed — keyword-level ghost code is proven
-out. Explicitly excluded from v0.x: quantifiers, and Dafny-class proof authoring.
+**1. The surface.** The `where` form below is historical and is superseded by
+[ADR-0078](0078-contracts-use-clauses-not-closed-syntax.md): input obligations use
+`requires`, results use `ensures`, and v0.x has no refinement-type syntax. `spec`
+functions remain the ghost-code form. Explicitly excluded from v0.x: quantifiers, and
+Dafny-class proof authoring.
 
 ```wzi
 fn get(xs: List<Int>, i: Int where i >= 0 and i < xs.len()) -> Int

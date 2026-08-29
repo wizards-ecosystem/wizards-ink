@@ -115,7 +115,10 @@ enum LoopState {
     Items {
         pat: PatId,
         body: ExprId,
-        items: VecDeque<Value>,
+        slot: u32,
+        next: usize,
+        len: usize,
+        linear: bool,
     },
     Range {
         pat: PatId,
@@ -134,16 +137,24 @@ enum LoopState {
 }
 
 struct Abandon {
-    drops: Vec<(u32, FnId)>,
+    drops: Vec<Drop>,
     next: usize,
+    leaves: VecDeque<(FnId, Value)>,
     module: ModuleId,
     span: Span,
-    signal: Signal,
+    after: AfterCleanup,
+}
+
+enum AfterCleanup {
+    Signal(Signal),
+    Value(Value),
 }
 
 struct CallBoundary {
     params: usize,
     writebacks: Vec<(usize, Place)>,
+    module: ModuleId,
+    span: Span,
 }
 
 enum Cont {
@@ -217,7 +228,9 @@ enum Cont {
     Block {
         block: ast::Block,
         next: usize,
+        span: Span,
     },
+    ScopeEnd(Span),
     Let(PatId),
     Discard,
     AssignPlace {
@@ -262,6 +275,8 @@ enum Cont {
     IterStart {
         pat: PatId,
         body: ExprId,
+        slot: u32,
+        linear: bool,
     },
     WhileCond(LoopState),
     LoopBody(LoopState),
@@ -282,6 +297,7 @@ enum Cont {
     },
     Call(CallBoundary),
     Abandon(Abandon),
+    UnwindFrame(Option<CallBoundary>),
 }
 
 struct Machine<'i, 'a> {
@@ -300,7 +316,7 @@ impl<'i, 'a> Machine<'i, 'a> {
     }
 
     fn run(mut self, expr: ExprId) -> (Flow<Value>, Frame) {
-        let mut action = Action::Eval(expr);
+        let mut action = self.scoped_expr(expr);
         let result = loop {
             action = match action {
                 Action::Eval(expr) => self.eval(expr),
@@ -412,7 +428,7 @@ impl Machine<'_, '_> {
                     ))
                 }
             }
-            ast::ExprKind::Call { callee, args } => {
+            ast::ExprKind::Call { callee, args, .. } => {
                 let res = self.interp.tables(module).call_res.get(&expr).cloned();
                 if let Some(res) = res
                     && !matches!(res.target, CallTarget::Value)
@@ -468,7 +484,7 @@ impl Machine<'_, '_> {
                 self.conts.push(Cont::Match(arms));
                 Action::Eval(scrutinee)
             }
-            ast::ExprKind::Block(block) => self.next_block(block, 0),
+            ast::ExprKind::Block(block) => self.next_block(block, 0, span),
             ast::ExprKind::Closure { .. } => {
                 let frame = self.frames.last().expect("active frame");
                 Action::Value(self.interp.make_closure(frame, expr))
@@ -481,7 +497,7 @@ impl Machine<'_, '_> {
                     hole_message(self.interp.world(), expected.as_ref()),
                 ))
             }
-            ast::ExprKind::Spawn(_) | ast::ExprKind::Scope(_) => {
+            ast::ExprKind::Spawn(_) | ast::ExprKind::Scope { .. } => {
                 Action::Signal(*self.interp.panic_at(module, span, crate::interp::VM_ONLY))
             }
             ast::ExprKind::Break => self.start_abandon(span, Signal::Break),
@@ -498,12 +514,6 @@ impl Machine<'_, '_> {
                 Action::Eval(operand)
             }
             ast::ExprKind::List(elems) => self.start_aggregate(elems, AggregateKind::List),
-            ast::ExprKind::EmptyCollection { kind, .. } => Action::Value(match kind {
-                ast::CollectionKind::List => Value::List(WzList::new(Vec::new())),
-                ast::CollectionKind::Map => Value::Map(Heap::new(WzMap::default())),
-                ast::CollectionKind::Set => Value::Set(Heap::new(WzSet::default())),
-                ast::CollectionKind::Deque => Value::Deque(Heap::new(VecDeque::new())),
-            }),
             ast::ExprKind::MapLit(entries) => self.next_map(MapState {
                 map: WzMap::default(),
                 entries,
@@ -628,10 +638,13 @@ impl Machine<'_, '_> {
         }
     }
 
-    fn unwind(&mut self, signal: Signal) -> Result<Action, Signal> {
-        let signal = signal;
+    fn unwind(&mut self, mut signal: Signal) -> Result<Action, Signal> {
         loop {
             let Some(cont) = self.conts.pop() else {
+                if matches!(signal, Signal::Panic(_)) {
+                    self.conts.push(Cont::UnwindFrame(None));
+                    return Ok(self.start_unwind_cleanup(signal));
+                }
                 return Err(signal);
             };
             match cont {
@@ -646,6 +659,33 @@ impl Machine<'_, '_> {
                             unreachable!()
                         };
                         return Ok(self.finish_call(call, value));
+                    }
+                    if matches!(signal, Signal::Panic(_)) {
+                        self.conts.push(Cont::UnwindFrame(Some(call)));
+                        return Ok(self.start_unwind_cleanup(signal));
+                    }
+                }
+                Cont::UnwindFrame(boundary) => {
+                    let Signal::Panic(panic) = &mut signal else {
+                        unreachable!("only a panic unwinds a frame")
+                    };
+                    let Some(boundary) = boundary else {
+                        return Err(signal);
+                    };
+                    self.frames.pop().expect("panicking frame");
+                    self.interp.stack.pop().expect("panicking stack entry");
+                    panic.unwind_module = boundary.module;
+                    panic.unwind_span = boundary.span;
+                }
+                Cont::Abandon(mut state) => {
+                    if let Signal::Panic(failure) = signal {
+                        match &mut state.after {
+                            AfterCleanup::Signal(Signal::Panic(primary)) => {
+                                primary.suppressed.push(failure);
+                            }
+                            _ => state.after = AfterCleanup::Signal(Signal::Panic(failure)),
+                        }
+                        return Ok(self.next_abandon(state));
                     }
                 }
                 Cont::DefaultFrame(_) => {
@@ -803,7 +843,7 @@ impl Machine<'_, '_> {
                 body,
             } => {
                 if matches!(value, Value::Bool(true)) {
-                    Action::Eval(body)
+                    self.scoped_expr(body)
                 } else {
                     self.next_match(matched, arms, next)
                 }
@@ -880,7 +920,8 @@ impl Machine<'_, '_> {
                     ]),
                 })
             }
-            Cont::Block { block, next } => self.next_block(block, next),
+            Cont::Block { block, next, span } => self.next_block(block, next, span),
+            Cont::ScopeEnd(span) => self.start_cleanup(span, AfterCleanup::Value(value)),
             Cont::Let(pattern) => {
                 let frame = self.frames.last_mut().expect("active frame");
                 self.interp.bind_irrefutable(frame, pattern, value);
@@ -985,7 +1026,12 @@ impl Machine<'_, '_> {
                 };
                 self.assertion_failed(module, span, message.to_string())
             }
-            Cont::IterStart { pat, body } => self.start_iter(value, pat, body),
+            Cont::IterStart {
+                pat,
+                body,
+                slot,
+                linear,
+            } => self.start_iter(value, pat, body, slot, linear),
             Cont::WhileCond(state) => {
                 if matches!(value, Value::Bool(true)) {
                     let LoopState::While { body, .. } = &state else {
@@ -993,7 +1039,7 @@ impl Machine<'_, '_> {
                     };
                     let body = *body;
                     self.conts.push(Cont::LoopBody(state));
-                    Action::Eval(body)
+                    self.scoped_expr(body)
                 } else {
                     Action::Value(Value::unit())
                 }
@@ -1079,6 +1125,7 @@ impl Machine<'_, '_> {
             }
             Cont::Call(call) => self.finish_call(call, value),
             Cont::Abandon(state) => self.next_abandon(state),
+            Cont::UnwindFrame(_) => unreachable!("frame unwind received a value"),
             Cont::AssignPlace { .. }
             | Cont::TupleAssignPlace { .. }
             | Cont::ReceiverPlace(_)
@@ -1089,6 +1136,10 @@ impl Machine<'_, '_> {
 
 impl Machine<'_, '_> {
     fn start_abandon(&mut self, span: Span, signal: Signal) -> Action {
+        self.start_cleanup(span, AfterCleanup::Signal(signal))
+    }
+
+    fn start_cleanup(&mut self, span: Span, after: AfterCleanup) -> Action {
         let module = self.module();
         let drops = self
             .interp
@@ -1100,26 +1151,57 @@ impl Machine<'_, '_> {
         self.next_abandon(Abandon {
             drops,
             next: 0,
+            leaves: VecDeque::new(),
             module,
             span,
-            signal,
+            after,
+        })
+    }
+
+    fn start_unwind_cleanup(&mut self, signal: Signal) -> Action {
+        let Signal::Panic(panic) = &signal else {
+            unreachable!("only panics unwind frames")
+        };
+        let module = self.module();
+        let drops = self
+            .interp
+            .tables(module)
+            .unwind_drops
+            .get(&panic.unwind_span)
+            .cloned()
+            .unwrap_or_default();
+        self.next_abandon(Abandon {
+            drops,
+            next: 0,
+            leaves: VecDeque::new(),
+            module,
+            span: panic.unwind_span,
+            after: AfterCleanup::Signal(signal),
         })
     }
 
     fn next_abandon(&mut self, mut state: Abandon) -> Action {
-        if state.next == state.drops.len() {
-            return Action::Signal(state.signal);
+        loop {
+            if let Some((close, value)) = state.leaves.pop_front() {
+                let module = state.module;
+                let span = state.span;
+                self.conts.push(Cont::Abandon(state));
+                return self.enter_named(close, vec![value], Vec::new(), module, span);
+            }
+            if state.next == state.drops.len() {
+                return match state.after {
+                    AfterCleanup::Signal(signal) => Action::Signal(signal),
+                    AfterCleanup::Value(value) => Action::Value(value),
+                };
+            }
+            let drop = &state.drops[state.next];
+            state.next += 1;
+            let value = {
+                let frame = self.frames.last().expect("owner frame");
+                self.interp.read_slot(frame, drop.slot)
+            };
+            state.leaves = cleanup_plan(value, self.interp.world(), &drop.moved);
         }
-        let (slot, close) = state.drops[state.next];
-        state.next += 1;
-        let value = {
-            let frame = self.frames.last().expect("owner frame");
-            self.interp.read_slot(frame, slot)
-        };
-        let module = state.module;
-        let span = state.span;
-        self.conts.push(Cont::Abandon(state));
-        self.enter_named(close, vec![value], Vec::new(), module, span)
     }
 
     fn next_match(&mut self, value: Value, arms: Vec<ast::MatchArm>, mut next: usize) -> Action {
@@ -1128,6 +1210,7 @@ impl Machine<'_, '_> {
             next += 1;
             let matches = {
                 let frame = self.frames.last_mut().expect("active frame");
+                self.interp.initialize_wildcards(frame, arm.pat);
                 self.interp.match_pattern(frame, arm.pat, &value)
             };
             if !matches {
@@ -1142,12 +1225,31 @@ impl Machine<'_, '_> {
                 });
                 return Action::Eval(guard);
             }
-            return Action::Eval(arm.body);
+            return self.scoped_expr(arm.body);
         }
         unreachable!("exhaustiveness was proven at check time")
     }
 
-    fn start_iter(&mut self, value: Value, pat: PatId, body: ExprId) -> Action {
+    fn scoped_expr(&mut self, expr: ExprId) -> Action {
+        if !matches!(
+            self.interp.ast(self.module()).expr(expr).kind,
+            ast::ExprKind::Block(_)
+        ) {
+            self.conts.push(Cont::ScopeEnd(
+                self.interp.ast(self.module()).expr(expr).span,
+            ));
+        }
+        Action::Eval(expr)
+    }
+
+    fn start_iter(
+        &mut self,
+        value: Value,
+        pat: PatId,
+        body: ExprId,
+        slot: u32,
+        linear: bool,
+    ) -> Action {
         if let Value::Struct { id, fields } = &value
             && *id == self.interp.world().range
         {
@@ -1164,17 +1266,17 @@ impl Machine<'_, '_> {
                 inclusive: *inclusive,
             });
         }
-        let items = match value {
-            Value::List(items) => VecDeque::from(items.to_vec()),
-            Value::Map(map) => map
-                .iter()
-                .map(|(key, value)| Value::Tuple(Heap::new(vec![key.to_value(), value.clone()])))
-                .collect(),
-            Value::Set(set) => set.iter().map(MapKey::to_value).collect(),
-            Value::Deque(items) => items.iter().cloned().collect(),
-            _ => unreachable!("iterable type survived checking"),
-        };
-        self.next_loop(LoopState::Items { pat, body, items })
+        let len = iter_len(&value);
+        let frame = self.frames.last_mut().expect("active frame");
+        self.interp.write_slot(frame, slot, value);
+        self.next_loop(LoopState::Items {
+            pat,
+            body,
+            slot,
+            next: 0,
+            len,
+            linear,
+        })
     }
 
     fn assertion_failed(&self, module: ModuleId, span: Span, text: impl Into<String>) -> Action {
@@ -1415,9 +1517,13 @@ impl Machine<'_, '_> {
             self.interp.bind_irrefutable(&mut frame, pattern, value);
         }
         self.frames.push(frame);
-        self.conts
-            .push(Cont::Call(CallBoundary { params, writebacks }));
-        Action::Eval(body)
+        self.conts.push(Cont::Call(CallBoundary {
+            params,
+            writebacks,
+            module: caller_module,
+            span,
+        }));
+        self.scoped_expr(body)
     }
 
     fn enter_closure(
@@ -1459,8 +1565,10 @@ impl Machine<'_, '_> {
         self.conts.push(Cont::Call(CallBoundary {
             params: 0,
             writebacks: Vec::new(),
+            module: caller_module,
+            span,
         }));
-        Action::Eval(body)
+        self.scoped_expr(body)
     }
 
     fn finish_call(&mut self, call: CallBoundary, value: Value) -> Action {
@@ -1484,18 +1592,22 @@ impl Machine<'_, '_> {
 }
 
 impl Machine<'_, '_> {
-    fn next_block(&mut self, block: ast::Block, next: usize) -> Action {
+    fn next_block(&mut self, block: ast::Block, next: usize, span: Span) -> Action {
         if next < block.stmts.len() {
             let stmt = block.stmts[next].clone();
             self.conts.push(Cont::Block {
                 block,
                 next: next + 1,
+                span,
             });
             return self.start_stmt(stmt);
         }
         match block.tail {
-            Some(tail) => Action::Eval(tail),
-            None => Action::Value(Value::unit()),
+            Some(tail) => {
+                self.conts.push(Cont::ScopeEnd(span));
+                Action::Eval(tail)
+            }
+            None => self.start_cleanup(span, AfterCleanup::Value(Value::unit())),
         }
     }
 
@@ -1532,7 +1644,18 @@ impl Machine<'_, '_> {
                     iterable,
                     body,
                 } => {
-                    self.conts.push(Cont::IterStart { pat, body });
+                    let slot = self.interp.tables(module).iter_slots[&iterable];
+                    let linear = self
+                        .interp
+                        .tables(module)
+                        .linear_exprs
+                        .contains_key(&iterable);
+                    self.conts.push(Cont::IterStart {
+                        pat,
+                        body,
+                        slot,
+                        linear,
+                    });
                     Action::Eval(iterable)
                 }
                 ast::ForLoop::While { cond, body } => {
@@ -1571,16 +1694,31 @@ impl Machine<'_, '_> {
 
     fn next_loop(&mut self, mut state: LoopState) -> Action {
         match &mut state {
-            LoopState::Items { pat, body, items } => match items.pop_front() {
-                Some(value) => {
-                    let (pat, body) = (*pat, *body);
-                    let frame = self.frames.last_mut().expect("active frame");
-                    self.interp.bind_irrefutable(frame, pat, value);
-                    self.conts.push(Cont::LoopBody(state));
-                    Action::Eval(body)
+            LoopState::Items {
+                pat,
+                body,
+                slot,
+                next,
+                len,
+                linear,
+            } => {
+                if *next == *len {
+                    return Action::Value(Value::unit());
                 }
-                None => Action::Value(Value::unit()),
-            },
+                let (pat, body, slot, at, linear) = (*pat, *body, *slot, *next, *linear);
+                *next += 1;
+                let frame = self.frames.last_mut().expect("active frame");
+                let value = match &mut frame.slots[slot as usize] {
+                    Slot::Direct(value) if linear => take_iter_element(value, at),
+                    Slot::Direct(value) => iter_element(value, at),
+                    Slot::Cell(cell) if linear => take_iter_element(&mut cell.borrow_mut(), at),
+                    Slot::Cell(cell) => iter_element(&cell.borrow(), at),
+                    Slot::Uninit => unreachable!("the iterator binding is initialized"),
+                };
+                self.interp.bind_irrefutable(frame, pat, value);
+                self.conts.push(Cont::LoopBody(state));
+                self.scoped_expr(body)
+            }
             LoopState::Range {
                 pat,
                 body,
@@ -1608,7 +1746,7 @@ impl Machine<'_, '_> {
                 let frame = self.frames.last_mut().expect("active frame");
                 self.interp.bind_irrefutable(frame, pat, Value::Int(value));
                 self.conts.push(Cont::LoopBody(state));
-                Action::Eval(body)
+                self.scoped_expr(body)
             }
             LoopState::While { cond, .. } => {
                 let cond = *cond;
@@ -1618,7 +1756,7 @@ impl Machine<'_, '_> {
             LoopState::Infinite { body } => {
                 let body = *body;
                 self.conts.push(Cont::LoopBody(state));
-                Action::Eval(body)
+                self.scoped_expr(body)
             }
         }
     }

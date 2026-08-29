@@ -1,0 +1,5 @@
+fn main() uses proc {
+    scope deterministic {
+        exit(2)
+    }
+}

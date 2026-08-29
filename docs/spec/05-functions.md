@@ -42,6 +42,16 @@ themselves. A wrong label is a compile error with a did-you-mean. Struct constru
 ([ADR-0017](../decisions/0017-call-syntax-constructors.md)) is simply a call where
 labels are required.
 
+Labels and defaults are part of a direct resolved declaration's call interface, not of a
+structural `fn(...) -> T` type
+([ADR-0079](../decisions/0079-one-explicit-type-application.md)). A call through a function
+value is positional and exact-arity. Storing a named function or constructor therefore
+does not hide labels, defaults, or shorthand in two values with the same function type.
+
+A generic call may supply every type argument explicitly as
+`callee<T1, ..., Tn>(arguments...)`. It supplies all or none, and the following call is
+required; Wizzy has no partially specialized function value.
+
 Parameters may carry **default values**, restricted to compile-time-constant
 expressions. This includes tuple and struct parameter patterns; their default supplies the
 whole positional value before the binder destructures it:
@@ -225,12 +235,13 @@ compiler's in-place reuse makes it as fast as mutation.
 
 ### Function types and effects
 
-A bare `fn` type in **parameter position** is implicitly effect-polymorphic — `map`,
-`filter`, and `retry` accept pure and effectful functions alike, and have whatever
-effects their argument has. A bare `fn` type in a **struct field or return position**
-means *pure*; storing or returning an effectful function requires the effect in the
-type: `fn() -> Response uses net`. (Enforced from v0.2 with the rest of the effect
-system — [chapter 13](13-effects.md).)
+A bare `fn` type in **parameter position** is implicitly capture-polymorphic — `map`,
+`filter`, and `retry` accept authority-free and authority-using functions alike, and
+forward their argument's full capture summary. A bare `fn` type in a **struct field or
+return position** means authority-free; storing or returning a function that exercises
+authority requires the row in its type: `fn() -> Response uses net`. Behavior facets
+remain flow-sensitive while concrete and become unknown when a structural annotation
+erases them ([chapter 13](13-effects.md)).
 
 ## Effect clauses (`uses`) — enforced
 
@@ -245,10 +256,10 @@ moves it to its own indented line — with the opening brace below it — when i
 Effects inside a clause are always sorted, and a namespace is rolled up (`uses fs`) when
 every effect under it is present.
 
-The clause is a contract checked in **both** directions: an effect the body reaches and
-the clause omits is an error, and an effect the clause claims and the body never reaches
-is an error too. **A bare signature is a compiler-verified proof of purity.** Nobody
-writes a clause by hand — every such error carries a machine-applicable fix, and
+The clause is an authority contract checked in **both** directions: an authority kind the
+body reaches and the clause omits is an error, and one the clause claims and the body never
+reaches is an error too. **A bare signature is a compiler-verified proof of authority
+freedom, not referential purity.** Nobody writes a clause by hand — every such error carries a machine-applicable fix, and
 `wzi fix` applies them all. The whole of it is [chapter 13](13-effects.md); decision:
 [ADR-0008](../decisions/0008-effects-dial-3.md).
 
@@ -262,7 +273,7 @@ effect ai                   // and `pub effect ai` to export the name
 `std.io` declares `io`, `std.fs` declares `fs.read` and `fs.write`, `std.env` declares
 `env`, `std.time` declares `time`, `std.random` declares `random`. Declaring `fs.read`
 also declares the namespace `fs`, which is what makes `uses fs` mean "everything under
-`fs`" — and only a *pure* namespace rolls up that way, so a declared `ai.ask` never
+`fs`" — and only an effect namespace rolls up that way, so a declared `ai.ask` never
 renders as `ai`.
 
 An effect belongs to the module that declared it: it may be declared once, `pub effect`
@@ -282,20 +293,22 @@ fine).
 
 Higher-order functions are effect-polymorphic with nothing written: a bare `fn` type in
 **parameter** position forwards whatever its argument does, so `map`'s bare-looking
-signature is *polymorphic*, not a claim of purity. Anywhere else — a struct field, a
-return type, a list element — a bare `fn` type means **pure**, and the compiler enforces
-it: a function value carrying effects may be called, bound to a local, or passed to a
+signature is *polymorphic*, not a claim of authority freedom. Anywhere else — a struct
+field, a return type, a list element — a bare `fn` type means **authority-free**, and the
+compiler enforces it: a function value exercising authority may be called, bound to a local, or passed to a
 parameter the callee only *calls* — but not stored or returned. That rule follows the
 value: a parameter the callee stores or returns escapes too, and a bare `fn` nested
 inside a parameter's type (`List<fn() -> Int>`) is a data position, not a parameter.
-Writing the effect into the type
+Writing the authority row into the type
 (`fn() -> Response uses net`) parses today and is refused with a note; it arrives with
 the capability runtime in v0.3.
 
 ## Entry point
 
-`fn main()` (unit return, no parameters in v0.1) — and it carries an effect clause like
-any other function, so a `main` that prints is `fn main() uses io`
+`fn main()` or `fn main() -> Result<(), E>` where `E: Show`, with no parameters until the
+capability runtime lands. It carries an authority clause like any other function, so a
+`main` that prints is `fn main() uses io`
 ([chapter 13](13-effects.md)). Command-line arguments come from `std.env`
-([chapter 9](09-modules.md)). In v0.3+, `main` is also where the root capability
+([chapter 9](09-modules.md)). An `Err` writes its displayed value to stderr and enters
+structured termination with code 1. In v0.3+, `main` is also where the root capability
 arrives ([design/authority.md](../design/authority.md)).

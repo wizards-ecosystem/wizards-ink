@@ -1,6 +1,8 @@
 # ADR-0033: Information Flow on the Capture-Set Core
 
-- Status: accepted
+- Status: accepted in its fixed lattice and declassification direction; capture-set
+  labels, the heuristic warning, and component claim superseded by
+  [ADR-0084](0084-information-flow-is-not-authority.md)
 - Date: 2026-08-24
 - Extends: [ADR-0023](0023-theory-first.md) §2, [ADR-0009](0009-layered-authority.md)
 

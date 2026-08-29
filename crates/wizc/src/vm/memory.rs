@@ -1,0 +1,822 @@
+//! WIR-M ownership insertion.
+//!
+//! Bytecode is first emitted with explicit duplicates. This pass solves
+//! register liveness over the finished control-flow graph and turns the last
+//! use of an owned value into a transfer. The runtime therefore sees the
+//! precise dup/drop boundary instead of guessing from an `Rc` count.
+
+use super::code::{Body, Callee, CaptureSrc, Op, Program, Proj, Reg, Root};
+
+#[derive(Default)]
+struct Flow {
+    uses: Vec<Reg>,
+    defs: Vec<Reg>,
+}
+
+pub(crate) fn live_in(program: &Program, body: &Body) -> Vec<Vec<bool>> {
+    let flows: Vec<_> = body
+        .code
+        .iter()
+        .map(|op| {
+            flow(
+                op,
+                &program.paths,
+                &program.captures,
+                &program.cleanups,
+                &program.writebacks,
+            )
+        })
+        .collect();
+    solve_liveness(&body.code, &flows, body.registers as usize).0
+}
+
+pub(crate) fn optimize(program: &mut Program) {
+    let paths = &program.paths;
+    let captures = &program.captures;
+    let cleanups = &program.cleanups;
+    let writebacks = &program.writebacks;
+
+    for body in &mut program.bodies {
+        let flows: Vec<Flow> = body
+            .code
+            .iter()
+            .map(|op| flow(op, paths, captures, cleanups, writebacks))
+            .collect();
+        let (_, live_out) = solve_liveness(&body.code, &flows, body.registers as usize);
+        let cells = &body.cells;
+        let cleanup_slots: Vec<Reg> = body
+            .code
+            .iter()
+            .filter_map(|op| match op {
+                Op::Cleanup(_, cleanup) => Some(&cleanups[*cleanup as usize]),
+                _ => None,
+            })
+            .flatten()
+            .map(|drop| drop.slot)
+            .collect();
+
+        for (pc, op) in body.code.iter_mut().enumerate() {
+            let live = &live_out[pc];
+            *op = match *op {
+                Op::Dup(dst, src) if !live[src as usize] => Op::Move(dst, src),
+                Op::Load(dst, Root::Local(slot)) | Op::Borrow(dst, Root::Local(slot))
+                    if !live[slot as usize]
+                        && slot >= body.params
+                        && !cells.contains(&slot)
+                        && !cleanup_slots.contains(&slot) =>
+                {
+                    Op::TakeLoad(dst, Root::Local(slot))
+                }
+                Op::Store(root, src) if !live[src as usize] && root_local(root) != Some(src) => {
+                    Op::TakeStore(root, src)
+                }
+                Op::ReadPath(dst, src, path) if !live[src as usize] => {
+                    Op::TakeReadPath(dst, src, path)
+                }
+                Op::WritePath(root, path, src) if !live[src as usize] => {
+                    Op::TakeWritePath(root, path, src)
+                }
+                Op::Project(dst, src, field) if !live[src as usize] => {
+                    Op::TakeProject(dst, src, field)
+                }
+                Op::Some(dst, src) if !live[src as usize] => Op::TakeSome(dst, src),
+                other => other,
+            };
+        }
+
+        borrow_projection_bases(body, paths, captures, cleanups, writebacks);
+        insert_releases(body, paths, captures, cleanups, writebacks);
+    }
+}
+
+fn borrow_projection_bases(
+    body: &mut Body,
+    paths: &[Vec<Proj>],
+    captures: &[Vec<CaptureSrc>],
+    cleanups: &[Vec<super::code::CleanupDrop>],
+    writebacks: &[Vec<super::code::Writeback>],
+) {
+    let flows: Vec<Flow> = body
+        .code
+        .iter()
+        .map(|op| flow(op, paths, captures, cleanups, writebacks))
+        .collect();
+    for load in 0..body.code.len() {
+        let Op::Load(value, Root::Local(owner)) = body.code[load] else {
+            continue;
+        };
+        if body.cells.contains(&owner) {
+            continue;
+        }
+        for (consumer, flow) in flows.iter().enumerate().skip(load + 1) {
+            if matches!(
+                body.code[consumer],
+                Op::Jump(_)
+                    | Op::JumpIfFalse(_, _)
+                    | Op::JumpIfTrue(_, _)
+                    | Op::JumpIfIntGe(_, _, _)
+                    | Op::IncrementInt(_, _)
+                    | Op::Return(_)
+            ) || flow.defs.contains(&owner)
+                || flow.defs.contains(&value)
+            {
+                break;
+            }
+            if !flow.uses.contains(&value) {
+                continue;
+            }
+            if matches!(
+                body.code[consumer],
+                Op::ReadPath(_, src, _)
+                    | Op::TakeReadPath(_, src, _)
+                    | Op::ReadPlace(_, src, _)
+                    if src == value
+            ) {
+                body.code[load] = Op::Borrow(value, Root::Local(owner));
+            }
+            break;
+        }
+    }
+}
+
+fn insert_releases(
+    body: &mut Body,
+    paths: &[Vec<Proj>],
+    captures: &[Vec<CaptureSrc>],
+    cleanups: &[Vec<super::code::CleanupDrop>],
+    writebacks: &[Vec<super::code::Writeback>],
+) {
+    if body.code.is_empty() {
+        return;
+    }
+    let flows: Vec<Flow> = body
+        .code
+        .iter()
+        .map(|op| flow(op, paths, captures, cleanups, writebacks))
+        .collect();
+    let (live_in, live_out) = solve_liveness(&body.code, &flows, body.registers as usize);
+    let mut pinned = vec![false; body.registers as usize];
+    for reg in 0..body.params {
+        pinned[reg as usize] = true;
+    }
+    for &reg in &body.cells {
+        pinned[reg as usize] = true;
+    }
+    for (reg, &scalar) in body.scalar.iter().enumerate() {
+        if scalar {
+            pinned[reg] = true;
+        }
+    }
+    for op in &body.code {
+        if let Op::Borrow(_, Root::Local(reg)) = *op {
+            pinned[reg as usize] = true;
+        }
+    }
+
+    let mut after = vec![Vec::new(); body.code.len()];
+    let mut target_edges = vec![Vec::new(); body.code.len()];
+    for pc in 0..body.code.len() {
+        match body.code[pc] {
+            Op::JumpIfFalse(condition, target) | Op::JumpIfTrue(condition, target) => {
+                after[pc] = edge_releases(
+                    &[condition],
+                    &live_out[pc],
+                    live_in.get(pc + 1).map(Vec::as_slice),
+                    &pinned,
+                );
+                target_edges[pc] = edge_releases(
+                    &[condition],
+                    &live_out[pc],
+                    live_in.get(target as usize).map(Vec::as_slice),
+                    &pinned,
+                );
+            }
+            Op::JumpIfIntGe(a, b, target) => {
+                after[pc] = edge_releases(
+                    &[a, b],
+                    &live_out[pc],
+                    live_in.get(pc + 1).map(Vec::as_slice),
+                    &pinned,
+                );
+                target_edges[pc] = edge_releases(
+                    &[a, b],
+                    &live_out[pc],
+                    live_in.get(target as usize).map(Vec::as_slice),
+                    &pinned,
+                );
+            }
+            Op::Jump(_)
+            | Op::IncrementInt(_, _)
+            | Op::Return(_)
+            | Op::Panic(_)
+            | Op::Release(_) => {}
+            _ => {
+                for &reg in &flows[pc].uses {
+                    if !live_out[pc][reg as usize]
+                        && !pinned[reg as usize]
+                        && !flows[pc].defs.contains(&reg)
+                        && !consumes(body.code[pc], reg, captures)
+                        && !after[pc].contains(&reg)
+                    {
+                        after[pc].push(reg);
+                    }
+                }
+                for &reg in &flows[pc].defs {
+                    if !live_out[pc][reg as usize]
+                        && !pinned[reg as usize]
+                        && !clears(body.code[pc], reg)
+                        && !after[pc].contains(&reg)
+                    {
+                        after[pc].push(reg);
+                    }
+                }
+            }
+        }
+    }
+
+    let mut mapping = vec![0_u32; body.code.len()];
+    let mut next = 0_u32;
+    for pc in 0..body.code.len() {
+        mapping[pc] = next;
+        next += 1 + after[pc].len() as u32;
+    }
+    let mut edge_at = vec![None; body.code.len()];
+    for pc in 0..body.code.len() {
+        if !target_edges[pc].is_empty() {
+            edge_at[pc] = Some(next);
+            next += target_edges[pc].len() as u32 + 1;
+        }
+    }
+    let end = next;
+
+    let old_code = std::mem::take(&mut body.code);
+    let old_spans = std::mem::take(&mut body.spans);
+    debug_assert_eq!(old_code.len(), old_spans.len());
+    body.code.reserve(end as usize);
+    body.spans.reserve(end as usize);
+    for (pc, (op, span)) in old_code
+        .iter()
+        .copied()
+        .zip(old_spans.iter().copied())
+        .enumerate()
+    {
+        body.code.push(remap_op(op, &mapping, edge_at[pc], end));
+        body.spans.push(span);
+        for &reg in &after[pc] {
+            body.code.push(Op::Release(reg));
+            body.spans.push(span);
+        }
+    }
+    for pc in 0..old_code.len() {
+        if target_edges[pc].is_empty() {
+            continue;
+        }
+        let span = old_spans[pc];
+        for &reg in &target_edges[pc] {
+            body.code.push(Op::Release(reg));
+            body.spans.push(span);
+        }
+        let target = match old_code[pc] {
+            Op::JumpIfFalse(_, target)
+            | Op::JumpIfTrue(_, target)
+            | Op::JumpIfIntGe(_, _, target) => target,
+            _ => unreachable!("only a conditional has a split target edge"),
+        };
+        body.code
+            .push(Op::Jump(remap_target(target, &mapping, end)));
+        body.spans.push(span);
+    }
+    debug_assert_eq!(body.code.len(), body.spans.len());
+    debug_assert_eq!(body.code.len(), end as usize);
+}
+
+fn edge_releases(
+    conditions: &[Reg],
+    live_out: &[bool],
+    successor: Option<&[bool]>,
+    pinned: &[bool],
+) -> Vec<Reg> {
+    let mut releases = Vec::new();
+    for reg in 0..live_out.len() {
+        let needed = successor.is_some_and(|live| live[reg]);
+        if (live_out[reg] || conditions.contains(&(reg as Reg))) && !needed && !pinned[reg] {
+            releases.push(reg as Reg);
+        }
+    }
+    releases
+}
+
+fn consumes(op: Op, reg: Reg, captures: &[Vec<CaptureSrc>]) -> bool {
+    match op {
+        Op::Move(_, src)
+        | Op::TakeStore(_, src)
+        | Op::TakeReadPath(_, src, _)
+        | Op::TakeWritePath(_, _, src)
+        | Op::TakeProject(_, src, _)
+        | Op::TakeSome(_, src) => src == reg,
+        Op::TakeLoad(_, Root::Local(src)) => src == reg,
+        Op::List(_, start, count) | Op::Tuple(_, start, count) => in_range(reg, start, count),
+        Op::MapLit(_, start, count) => in_range(reg, start, count * 2),
+        Op::Closure(_, _, capture) => captures[capture as usize]
+            .iter()
+            .any(|source| matches!(source, CaptureSrc::LocalMove(source) if *source == reg)),
+        Op::Call(_, _, start, count, _) => in_range(reg, start, count),
+        _ => false,
+    }
+}
+
+fn clears(op: Op, reg: Reg) -> bool {
+    match op {
+        Op::TakeLoad(dst, Root::Local(src)) => src == reg && dst != reg,
+        Op::Release(cleared) => cleared == reg,
+        _ => false,
+    }
+}
+
+fn in_range(reg: Reg, start: Reg, count: u32) -> bool {
+    reg >= start && reg < start + count
+}
+
+fn remap_op(op: Op, mapping: &[u32], edge: Option<u32>, end: u32) -> Op {
+    match op {
+        Op::Jump(target) => Op::Jump(remap_target(target, mapping, end)),
+        Op::JumpIfFalse(reg, target) => Op::JumpIfFalse(
+            reg,
+            edge.unwrap_or_else(|| remap_target(target, mapping, end)),
+        ),
+        Op::JumpIfTrue(reg, target) => Op::JumpIfTrue(
+            reg,
+            edge.unwrap_or_else(|| remap_target(target, mapping, end)),
+        ),
+        Op::JumpIfIntGe(a, b, target) => Op::JumpIfIntGe(
+            a,
+            b,
+            edge.unwrap_or_else(|| remap_target(target, mapping, end)),
+        ),
+        Op::IncrementInt(reg, target) => Op::IncrementInt(reg, remap_target(target, mapping, end)),
+        other => {
+            debug_assert!(edge.is_none(), "only a conditional has a split target edge");
+            other
+        }
+    }
+}
+
+fn remap_target(target: u32, mapping: &[u32], end: u32) -> u32 {
+    if target as usize == mapping.len() {
+        end
+    } else {
+        mapping[target as usize]
+    }
+}
+
+fn solve_liveness(
+    code: &[Op],
+    flows: &[Flow],
+    registers: usize,
+) -> (Vec<Vec<bool>>, Vec<Vec<bool>>) {
+    let mut live_in = vec![vec![false; registers]; code.len()];
+    let mut live_out = live_in.clone();
+
+    loop {
+        let mut changed = false;
+        for pc in (0..code.len()).rev() {
+            let mut out = vec![false; registers];
+            for successor in successors(code, pc) {
+                if successor < code.len() {
+                    union(&mut out, &live_in[successor]);
+                }
+            }
+
+            let mut input = out.clone();
+            for &reg in &flows[pc].defs {
+                input[reg as usize] = false;
+            }
+            for &reg in &flows[pc].uses {
+                input[reg as usize] = true;
+            }
+
+            if live_out[pc] != out {
+                live_out[pc] = out;
+                changed = true;
+            }
+            if live_in[pc] != input {
+                live_in[pc] = input;
+                changed = true;
+            }
+        }
+        if !changed {
+            return (live_in, live_out);
+        }
+    }
+}
+
+fn union(into: &mut [bool], from: &[bool]) {
+    for (into, from) in into.iter_mut().zip(from) {
+        *into |= *from;
+    }
+}
+
+fn successors(code: &[Op], pc: usize) -> Vec<usize> {
+    match code[pc] {
+        Op::Jump(target) | Op::IncrementInt(_, target) => vec![target as usize],
+        Op::JumpIfFalse(_, target) | Op::JumpIfTrue(_, target) | Op::JumpIfIntGe(_, _, target) => {
+            vec![pc + 1, target as usize]
+        }
+        Op::Return(_) | Op::Panic(_) => Vec::new(),
+        _ => vec![pc + 1],
+    }
+}
+
+fn flow(
+    op: &Op,
+    paths: &[Vec<Proj>],
+    captures: &[Vec<CaptureSrc>],
+    cleanups: &[Vec<super::code::CleanupDrop>],
+    writebacks: &[Vec<super::code::Writeback>],
+) -> Flow {
+    let mut flow = Flow::default();
+    let mut use_reg = |reg| push_once(&mut flow.uses, reg);
+    let mut def_reg = |reg| push_once(&mut flow.defs, reg);
+
+    match *op {
+        Op::Int(dst, _)
+        | Op::Float(dst, _)
+        | Op::Bool(dst, _)
+        | Op::Str(dst, _)
+        | Op::Unit(dst)
+        | Op::FnRef(dst, _)
+        | Op::BuiltinRef(dst, _)
+        | Op::StructCtorRef(dst, _)
+        | Op::VariantRef(dst, _, _)
+        | Op::ConstRef(dst, _)
+        | Op::Set(dst)
+        | Op::Deque(dst)
+        | Op::None(dst)
+        | Op::CallDefault(dst, _) => def_reg(dst),
+
+        Op::Release(reg) => def_reg(reg),
+
+        Op::Dup(dst, src)
+        | Op::Move(dst, src)
+        | Op::NegInt(dst, src)
+        | Op::NegFloat(dst, src)
+        | Op::Not(dst, src)
+        | Op::Format(dst, src, _)
+        | Op::Some(dst, src)
+        | Op::TakeSome(dst, src)
+        | Op::IterLen(dst, src) => {
+            use_reg(src);
+            def_reg(dst);
+        }
+
+        Op::Load(dst, root) | Op::Borrow(dst, root) | Op::TakeLoad(dst, root) => {
+            use_root(&mut flow.uses, root);
+            if matches!(op, Op::TakeLoad(_, _))
+                && let Some(reg) = root_local(root)
+            {
+                def_reg(reg);
+            }
+            def_reg(dst);
+        }
+        Op::Store(root, src) | Op::TakeStore(root, src) => {
+            use_reg(src);
+            def_root(&mut flow.defs, root);
+        }
+
+        Op::AddInt(dst, a, b)
+        | Op::SubInt(dst, a, b)
+        | Op::MulInt(dst, a, b)
+        | Op::DivInt(dst, a, b)
+        | Op::RemInt(dst, a, b)
+        | Op::AddFloat(dst, a, b)
+        | Op::SubFloat(dst, a, b)
+        | Op::MulFloat(dst, a, b)
+        | Op::DivFloat(dst, a, b)
+        | Op::RemFloat(dst, a, b)
+        | Op::Eq(dst, a, b)
+        | Op::Ne(dst, a, b)
+        | Op::Lt(dst, a, b)
+        | Op::Le(dst, a, b)
+        | Op::Gt(dst, a, b)
+        | Op::Ge(dst, a, b) => {
+            use_reg(a);
+            use_reg(b);
+            def_reg(dst);
+        }
+
+        Op::AddIntImm(dst, src, _)
+        | Op::SubIntImm(dst, src, _)
+        | Op::MulIntImm(dst, src, _)
+        | Op::DivIntImm(dst, src, _)
+        | Op::RemIntImm(dst, src, _) => {
+            use_reg(src);
+            def_reg(dst);
+        }
+
+        Op::Jump(_) | Op::ScopeEnter | Op::ScopeExit => {}
+        Op::IncrementInt(reg, _) => {
+            use_reg(reg);
+            def_reg(reg);
+        }
+        Op::JumpIfIntGe(a, b, _) => {
+            use_reg(a);
+            use_reg(b);
+        }
+        Op::JumpIfFalse(reg, _) | Op::JumpIfTrue(reg, _) | Op::Return(reg) | Op::Panic(reg) => {
+            use_reg(reg);
+        }
+        Op::Cleanup(reg, cleanup) => {
+            use_reg(reg);
+            def_reg(reg);
+            for drop in &cleanups[cleanup as usize] {
+                use_reg(drop.slot);
+            }
+        }
+
+        Op::List(dst, start, count) | Op::Tuple(dst, start, count) => {
+            for reg in start..start + count {
+                use_reg(reg);
+            }
+            def_reg(dst);
+        }
+        Op::MapLit(dst, start, count) => {
+            use_range(&mut flow.uses, start, count * 2);
+            def_reg(dst);
+        }
+        Op::Concat(dst, start, count) => {
+            use_range(&mut flow.uses, start, count);
+            def_reg(dst);
+        }
+        Op::Closure(dst, _, capture) => {
+            for source in &captures[capture as usize] {
+                match source {
+                    CaptureSrc::LocalShared(reg)
+                    | CaptureSrc::LocalBoxed(reg)
+                    | CaptureSrc::LocalCopy(reg)
+                    | CaptureSrc::LocalMove(reg) => use_reg(*reg),
+                    CaptureSrc::CaptureShared(_)
+                    | CaptureSrc::CaptureBoxed(_)
+                    | CaptureSrc::CaptureCopy(_)
+                    | CaptureSrc::CaptureMove(_) => {}
+                }
+            }
+            def_reg(dst);
+        }
+
+        Op::ReadPath(dst, src, path)
+        | Op::TakeReadPath(dst, src, path)
+        | Op::ReadPlace(dst, src, path) => {
+            use_reg(src);
+            use_path(&mut flow.uses, &paths[path as usize]);
+            def_reg(dst);
+        }
+        Op::WritePath(root, path, src) | Op::TakeWritePath(root, path, src) => {
+            if let Some(reg) = root_local(root) {
+                use_reg(reg);
+            }
+            for proj in &paths[path as usize] {
+                match proj {
+                    Proj::Index(reg) | Proj::Key(reg) | Proj::Slice(reg) => use_reg(*reg),
+                    Proj::Field(_) => {}
+                }
+            }
+            use_reg(src);
+            def_root(&mut flow.defs, root);
+        }
+        Op::CheckPlace(root, path) => {
+            use_root(&mut flow.uses, root);
+            use_path(&mut flow.uses, &paths[path as usize]);
+        }
+        Op::TakePlace(dst, root, path) => {
+            use_root(&mut flow.uses, root);
+            use_path(&mut flow.uses, &paths[path as usize]);
+            if let Some(reg) = root_local(root) {
+                def_reg(reg);
+            }
+            def_reg(dst);
+        }
+        Op::Project(dst, src, _field) | Op::TakeProject(dst, src, _field) => {
+            use_reg(src);
+            def_reg(dst);
+        }
+
+        Op::Call(dst, callee, start, count, writeback) => {
+            if let Callee::Value(reg) = callee {
+                use_reg(reg);
+            }
+            for reg in start..start + count {
+                use_reg(reg);
+            }
+            for writeback in &writebacks[writeback as usize] {
+                if let Some(reg) = root_local(writeback.root) {
+                    use_reg(reg);
+                    def_reg(reg);
+                }
+                for proj in &paths[writeback.path as usize] {
+                    match proj {
+                        Proj::Index(reg) | Proj::Key(reg) | Proj::Slice(reg) => use_reg(*reg),
+                        Proj::Field(_) => {}
+                    }
+                }
+            }
+            def_reg(dst);
+        }
+
+        Op::IsVariant(dst, src, _, _) => {
+            use_reg(src);
+            def_reg(dst);
+        }
+        Op::IterElem(dst, src, at) | Op::IterTake(dst, src, at) => {
+            use_reg(src);
+            use_reg(at);
+            def_reg(dst);
+        }
+        Op::Spawn(dst, src) => {
+            use_reg(src);
+            def_reg(dst);
+        }
+    }
+    flow
+}
+
+fn push_once(registers: &mut Vec<Reg>, reg: Reg) {
+    if !registers.contains(&reg) {
+        registers.push(reg);
+    }
+}
+
+fn use_range(registers: &mut Vec<Reg>, start: Reg, count: u32) {
+    for reg in start..start + count {
+        push_once(registers, reg);
+    }
+}
+
+fn use_path(registers: &mut Vec<Reg>, path: &[Proj]) {
+    for proj in path {
+        match proj {
+            Proj::Index(reg) | Proj::Key(reg) | Proj::Slice(reg) => push_once(registers, *reg),
+            Proj::Field(_) => {}
+        }
+    }
+}
+
+fn use_root(registers: &mut Vec<Reg>, root: Root) {
+    if let Some(reg) = root_local(root) {
+        push_once(registers, reg);
+    }
+}
+
+fn def_root(registers: &mut Vec<Reg>, root: Root) {
+    if let Some(reg) = root_local(root) {
+        push_once(registers, reg);
+    }
+}
+
+fn root_local(root: Root) -> Option<Reg> {
+    match root {
+        Root::Local(reg) => Some(reg),
+        Root::Capture(_) => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::check::types::ModuleId;
+    use crate::span::Span;
+    use crate::vm::code::Body;
+
+    fn body(registers: u32, code: Vec<Op>) -> Body {
+        Body {
+            name: "f".into(),
+            module: ModuleId(0),
+            span: Span::new(0, 0),
+            site: None,
+            params: 0,
+            registers,
+            scalar: vec![false; registers as usize],
+            scalar_types: vec![None; registers as usize],
+            reuse_capacity: code.len() as u32,
+            cells: Vec::new(),
+            spans: vec![Span::new(0, 0); code.len()],
+            code,
+        }
+    }
+
+    #[test]
+    fn only_the_last_use_moves() {
+        let mut program = Program {
+            bodies: vec![body(
+                3,
+                vec![Op::Load(1, Root::Local(0)), Op::Dup(2, 1), Op::Return(2)],
+            )],
+            ..Program::default()
+        };
+        optimize(&mut program);
+
+        assert!(matches!(program.bodies[0].code[0], Op::TakeLoad(1, _)));
+        assert!(matches!(program.bodies[0].code[1], Op::Move(2, 1)));
+    }
+
+    #[test]
+    fn a_dead_non_consuming_use_is_released_immediately() {
+        let mut program = Program {
+            bodies: vec![body(
+                2,
+                vec![Op::Str(0, 0), Op::Format(1, 0, 0), Op::Return(1)],
+            )],
+            ..Program::default()
+        };
+
+        optimize(&mut program);
+
+        assert_eq!(
+            program.bodies[0].code,
+            vec![
+                Op::Str(0, 0),
+                Op::Format(1, 0, 0),
+                Op::Release(0),
+                Op::Return(1),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_projection_borrows_a_stable_local_base() {
+        let mut program = Program {
+            bodies: vec![body(
+                4,
+                vec![
+                    Op::Load(1, Root::Local(0)),
+                    Op::Int(2, 0),
+                    Op::ReadPath(3, 1, 0),
+                    Op::Return(3),
+                ],
+            )],
+            paths: vec![vec![Proj::Index(2)]],
+            ..Program::default()
+        };
+        program.bodies[0].params = 1;
+
+        optimize(&mut program);
+
+        assert!(matches!(
+            program.bodies[0].code[0],
+            Op::Borrow(1, Root::Local(0))
+        ));
+    }
+
+    #[test]
+    fn immediate_scalar_registers_need_no_release() {
+        let mut program = Program {
+            bodies: vec![body(
+                2,
+                vec![Op::Int(0, 7), Op::Format(1, 0, 0), Op::Return(1)],
+            )],
+            ..Program::default()
+        };
+        program.bodies[0].scalar[0] = true;
+
+        optimize(&mut program);
+
+        assert!(
+            !program.bodies[0]
+                .code
+                .iter()
+                .any(|op| matches!(op, Op::Release(0)))
+        );
+    }
+
+    #[test]
+    fn conditional_edges_release_only_the_values_dead_on_that_edge() {
+        let mut program = Program {
+            bodies: vec![body(
+                4,
+                vec![
+                    Op::Bool(0, true),
+                    Op::Str(1, 0),
+                    Op::JumpIfFalse(0, 5),
+                    Op::Format(2, 1, 0),
+                    Op::Return(2),
+                    Op::Unit(3),
+                    Op::Return(3),
+                ],
+            )],
+            ..Program::default()
+        };
+
+        optimize(&mut program);
+
+        let code = &program.bodies[0].code;
+        let Op::JumpIfFalse(_, target) = code[2] else {
+            panic!("the conditional remains a conditional")
+        };
+        assert!(matches!(code[3], Op::Release(0)));
+        assert!(matches!(code[target as usize], Op::Release(0)));
+        assert!(matches!(code[target as usize + 1], Op::Release(1)));
+        let Op::Jump(target) = code[target as usize + 2] else {
+            panic!("the split edge rejoins the original target")
+        };
+        assert!(matches!(code[target as usize], Op::Unit(3)));
+    }
+}

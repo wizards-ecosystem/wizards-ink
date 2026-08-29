@@ -14,5 +14,8 @@ fn main() uses io {
     let n = build(50000)
     let m = build(50000)
     print("{n == m} {n < m}")
+    var ordered = [n, m]
+    ordered.sort_by_key(Desc)
+    print("{ordered[0] == ordered[1]}")
     print("{"{n}".byte_count()}")
 }

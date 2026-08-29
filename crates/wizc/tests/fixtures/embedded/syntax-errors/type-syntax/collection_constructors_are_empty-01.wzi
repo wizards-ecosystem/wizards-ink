@@ -1,3 +1,0 @@
-fn main() {
-    let values = List<Int>(1)
-}

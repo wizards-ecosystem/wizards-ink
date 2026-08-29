@@ -127,6 +127,375 @@ fn agree(label: &str, source: &str) -> String {
     walked.0
 }
 
+#[cfg(not(target_family = "wasm"))]
+fn native_run(source: &str, native_body: &str, complete: bool) -> (String, String) {
+    native_run_counted(source, native_body, complete).0
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn native_run_counted(
+    source: &str,
+    native_body: &str,
+    complete: bool,
+) -> ((String, String), wizc::memory::RuntimeCounters) {
+    let modules = project::with_prelude(vec![project::analyze_source(
+        "main",
+        "main.wzi",
+        source.to_string(),
+    )]);
+    let checked = project::check_modules(&modules, 0);
+    assert!(
+        checked
+            .module_tables
+            .iter()
+            .all(|tables| tables.diagnostics.is_empty()),
+        "native fixture must check"
+    );
+    let units = units(&modules);
+    let program = vm::compile(&checked, &units);
+    let body = program
+        .bodies
+        .iter()
+        .position(|body| body.name == native_body)
+        .map(|index| vm::code::BodyId(index as u32))
+        .expect("named native fixture body");
+    let native = wizc::native::NativeProgram::compile(&program).expect("compile native program");
+    let body_info = program.body(body);
+    if complete {
+        assert!(
+            native.supports(body),
+            "{native_body} must lower completely: {:?}\nscalar types: {:?}",
+            body_info.code,
+            body_info.scalar_types
+        );
+    } else {
+        assert!(
+            body_info
+                .code
+                .iter()
+                .enumerate()
+                .any(|(pc, _)| native.supports_region(body, pc)),
+            "{native_body} must contain a native region"
+        );
+        assert!(
+            !native.supports(body),
+            "the region fixture must exercise VM exits"
+        );
+    }
+
+    let mut stdout = Vec::new();
+    let mut stderr = Vec::new();
+    let mut driver = wizc::runtime::ProductionDriver::new(
+        Vec::new(),
+        wizc::interp::eval::TEST_SEED,
+        &mut stdout,
+        &mut stderr,
+    );
+    wizc::memory::reset_runtime_counters();
+    let main = checked.main_fn().expect("fixture main");
+    let panic = {
+        let mut machine = vm::Vm::new_native(&program, &checked, &mut driver, &native);
+        machine
+            .call_named_fn(main)
+            .err()
+            .map(|panic| interp::render_panic(&panic, &units))
+            .unwrap_or_default()
+    };
+    let counters = wizc::memory::runtime_counters();
+    wizc::memory::stop_runtime_counters();
+    drop(driver);
+    ((String::from_utf8(stdout).expect("utf-8"), panic), counters)
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn vm_run_counted(source: &str) -> ((String, String), wizc::memory::RuntimeCounters) {
+    let source = source.to_string();
+    on_big_stack(move || {
+        let modules =
+            project::with_prelude(vec![project::analyze_source("main", "main.wzi", source)]);
+        let checked = project::check_modules(&modules, 0);
+        assert!(
+            checked
+                .module_tables
+                .iter()
+                .all(|tables| tables.diagnostics.is_empty()),
+            "counter fixture must check"
+        );
+        let units = units(&modules);
+        let program = vm::compile(&checked, &units);
+        let mut stdout = Vec::new();
+        let mut stderr = Vec::new();
+        let mut driver = wizc::runtime::ProductionDriver::new(
+            Vec::new(),
+            wizc::interp::eval::TEST_SEED,
+            &mut stdout,
+            &mut stderr,
+        );
+        wizc::memory::reset_runtime_counters();
+        let main = checked.main_fn().expect("fixture main");
+        let panic = {
+            let mut machine = vm::Vm::new(&program, &checked, &mut driver);
+            machine
+                .call_named_fn(main)
+                .err()
+                .map(|panic| interp::render_panic(&panic, &units))
+                .unwrap_or_default()
+        };
+        let counters = wizc::memory::runtime_counters();
+        wizc::memory::stop_runtime_counters();
+        drop(driver);
+        ((String::from_utf8(stdout).expect("utf-8"), panic), counters)
+    })
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn native_call(source: &str, native_body: &str) -> (String, String) {
+    native_run(source, native_body, true)
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn native_regions(source: &str, native_body: &str) -> (String, String) {
+    native_run(source, native_body, false)
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[test]
+fn native_scalar_calls_agree_with_the_vm() {
+    let source =
+        include_str!("fixtures/embedded/programs/vm/native_scalar_calls_agree_with_the_vm-01.wzi");
+    assert_eq!(
+        native_call(source, "add"),
+        only_vm(vec![("main".to_string(), source.to_string())], Vec::new(),)
+    );
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[test]
+fn native_scalar_regions_cross_generic_vm_boundaries() {
+    let source = include_str!(
+        "fixtures/embedded/programs/vm/native_scalar_regions_cross_generic_vm_boundaries-01.wzi"
+    );
+    let native = native_run_counted(source, "main", false);
+    let vm = vm_run_counted(source);
+    assert_eq!(native.0, vm.0);
+    assert_eq!(native.1, vm.1);
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[test]
+fn native_regions_construct_and_consume_scalar_structs() {
+    let source = include_str!(
+        "fixtures/embedded/programs/vm/native_regions_construct_and_consume_scalar_structs-01.wzi"
+    );
+    let native = native_run_counted(source, "main", false);
+    let vm = vm_run_counted(source);
+    assert_eq!(native.0, vm.0);
+    assert_eq!(native.1, vm.1);
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[test]
+fn native_regions_build_unary_aggregate_chains_with_exact_counters() {
+    let source = include_str!(
+        "fixtures/embedded/programs/vm/native_regions_build_unary_aggregate_chains_with_exact_counters-01.wzi"
+    );
+    let native = native_run_counted(source, "build", false);
+    let vm = vm_run_counted(source);
+    assert_eq!(native.0, vm.0);
+    assert_eq!(native.1, vm.1);
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[test]
+fn native_recursive_aggregate_calls_match_vm_and_counters() {
+    let source = include_str!(
+        "fixtures/embedded/programs/vm/native_recursive_aggregate_calls_match_vm_and_counters-01.wzi"
+    );
+    let native = native_run_counted(source, "build", false);
+    let vm = vm_run_counted(source);
+    assert_eq!(native.0, vm.0);
+    assert_eq!(native.1, vm.1);
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[test]
+fn native_recursive_calls_preserve_scheduler_turns() {
+    let source = include_str!(
+        "fixtures/embedded/programs/vm/native_recursive_calls_preserve_scheduler_turns-01.wzi"
+    );
+    assert_eq!(
+        native_call(source, "fib"),
+        only_vm(vec![("main".to_string(), source.to_string())], Vec::new())
+    );
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[test]
+fn native_recursive_calls_fall_back_safely_at_machine_depth() {
+    let source = include_str!(
+        "fixtures/embedded/programs/vm/native_recursive_calls_fall_back_safely_at_machine_depth-01.wzi"
+    );
+    assert_eq!(
+        native_call(source, "descend"),
+        only_vm(vec![("main".to_string(), source.to_string())], Vec::new())
+    );
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[test]
+fn native_regions_mutate_unique_integer_lists_with_exact_counters() {
+    let source = include_str!(
+        "fixtures/embedded/programs/vm/native_regions_mutate_unique_integer_lists_with_exact_counters-01.wzi"
+    );
+    let native = native_run_counted(source, "main", false);
+    let vm = vm_run_counted(source);
+    assert_eq!(native.0, vm.0);
+    assert_eq!(native.1, vm.1);
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[test]
+fn native_regions_mutate_integer_maps_with_exact_counters() {
+    let source = include_str!(
+        "fixtures/embedded/programs/vm/native_regions_mutate_integer_maps_with_exact_counters-01.wzi"
+    );
+    let native = native_run_counted(source, "main", false);
+    let vm = vm_run_counted(source);
+    assert_eq!(native.0, vm.0);
+    assert_eq!(native.1, vm.1);
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[test]
+fn native_scalar_tasks_preserve_scheduler_and_memory_counters() {
+    let source = include_str!(
+        "fixtures/embedded/programs/vm/native_scalar_tasks_preserve_scheduler_and_memory_counters-01.wzi"
+    );
+    let native = native_run_counted(source, "main", false);
+    let vm = vm_run_counted(source);
+    assert_eq!(native.0, vm.0);
+    assert_eq!(native.1, vm.1);
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[test]
+fn native_object_copies_preserve_shared_list_cow_across_vm_exits() {
+    let source = include_str!(
+        "fixtures/embedded/programs/vm/native_object_copies_preserve_shared_list_cow_across_vm_exits-01.wzi"
+    );
+    let native = native_run_counted(source, "main", false);
+    let vm = vm_run_counted(source);
+    assert_eq!(native.0, vm.0);
+    assert_eq!(native.1, vm.1);
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[test]
+fn native_region_traps_keep_the_vm_site_and_stack() {
+    let source = include_str!(
+        "fixtures/embedded/programs/vm/native_region_traps_keep_the_vm_site_and_stack-01.wzi"
+    );
+    assert_eq!(
+        native_regions(source, "main"),
+        only_vm(vec![("main".to_string(), source.to_string())], Vec::new())
+    );
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[test]
+fn native_regions_preserve_scheduler_turns_across_vm_exits() {
+    let source = include_str!(
+        "fixtures/embedded/programs/vm/native_regions_preserve_scheduler_turns_across_vm_exits-01.wzi"
+    );
+    assert_eq!(
+        native_regions(source, "spin"),
+        only_vm(vec![("main".to_string(), source.to_string())], Vec::new())
+    );
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[test]
+fn native_float_calls_agree_with_the_vm() {
+    let source =
+        include_str!("fixtures/embedded/programs/vm/native_float_calls_agree_with_the_vm-01.wzi");
+    assert_eq!(
+        native_call(source, "half"),
+        only_vm(vec![("main".to_string(), source.to_string())], Vec::new(),)
+    );
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[test]
+fn native_scalar_traps_keep_the_vm_site_and_stack() {
+    let source = include_str!(
+        "fixtures/embedded/programs/vm/native_scalar_traps_keep_the_vm_site_and_stack-01.wzi"
+    );
+    assert_eq!(
+        native_call(source, "overflow"),
+        only_vm(vec![("main".to_string(), source.to_string())], Vec::new(),)
+    );
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[test]
+fn native_scalar_loops_resume_and_agree_with_the_vm() {
+    let source = include_str!(
+        "fixtures/embedded/programs/vm/native_scalar_loops_resume_and_agree_with_the_vm-01.wzi"
+    );
+    assert_eq!(
+        native_call(source, "sum"),
+        only_vm(vec![("main".to_string(), source.to_string())], Vec::new())
+    );
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[test]
+fn native_traps_after_resumption_keep_the_vm_site_and_stack() {
+    let source = include_str!(
+        "fixtures/embedded/programs/vm/native_traps_after_resumption_keep_the_vm_site_and_stack-01.wzi"
+    );
+    assert_eq!(
+        native_call(source, "overflow_after"),
+        only_vm(vec![("main".to_string(), source.to_string())], Vec::new())
+    );
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[test]
+fn native_scalar_loops_preserve_scheduler_turns() {
+    let source = include_str!(
+        "fixtures/embedded/programs/vm/native_scalar_loops_preserve_scheduler_turns-01.wzi"
+    );
+    assert_eq!(
+        native_call(source, "sum"),
+        only_vm(vec![("main".to_string(), source.to_string())], Vec::new())
+    );
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[test]
+fn native_scalar_loops_deliver_pending_scope_failures() {
+    let source = include_str!(
+        "fixtures/embedded/programs/vm/native_scalar_loops_deliver_pending_scope_failures-01.wzi"
+    );
+    assert_eq!(
+        native_call(source, "sum"),
+        only_vm(vec![("main".to_string(), source.to_string())], Vec::new())
+    );
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[test]
+fn cancellation_unwinds_a_suspended_native_scalar_loop() {
+    let source = include_str!(
+        "fixtures/embedded/programs/vm/cancellation_unwinds_a_suspended_native_scalar_loop-01.wzi"
+    );
+    assert_eq!(
+        native_call(source, "sum"),
+        only_vm(vec![("main".to_string(), source.to_string())], Vec::new())
+    );
+}
+
 #[test]
 fn parameter_and_local_struct_binders_agree() {
     let source = include_str!(
@@ -230,6 +599,35 @@ fn typed_empty_collection_constructors_agree() {
         "fixtures/embedded/programs/vm/typed_empty_collection_constructors_agree-01.wzi"
     );
     assert_eq!(agree("typed empty collection constructors", source), "");
+}
+
+#[test]
+fn explicit_type_application_agrees() {
+    let source =
+        include_str!("fixtures/embedded/programs/vm/explicit_type_application_agrees-01.wzi");
+    assert_eq!(
+        agree("explicit type application", source),
+        "stored 42 true 42\n"
+    );
+}
+
+#[test]
+fn qualified_explicit_type_application_agrees() {
+    let generic = include_str!(
+        "fixtures/embedded/programs/vm/qualified_explicit_type_application_agrees-01.wzi"
+    );
+    let main = include_str!(
+        "fixtures/embedded/programs/vm/qualified_explicit_type_application_agrees-02.wzi"
+    );
+    let (walked, compiled) = both(
+        vec![
+            ("main".to_string(), main.to_string()),
+            ("generic".to_string(), generic.to_string()),
+        ],
+        vec!["main".to_string()],
+    );
+    assert_eq!(walked, compiled);
+    assert_eq!(walked, ("qualified 7\n".to_string(), String::new()));
 }
 
 #[test]
@@ -549,6 +947,17 @@ fn patterns_agree() {
 }
 
 #[test]
+fn bare_variants_and_struct_collisions_agree() {
+    let out = agree(
+        "bare variants and struct collisions",
+        include_str!(
+            "fixtures/embedded/programs/vm/bare_variants_and_struct_collisions_agree-01.wzi"
+        ),
+    );
+    assert_eq!(out, "red\nshade 4\nshade 5\nstruct 6\nstruct 7\n");
+}
+
+#[test]
 fn try_propagation_agrees() {
     let out = agree(
         "try",
@@ -839,6 +1248,18 @@ fn one_order_for_the_whole_language() {
     );
 }
 
+#[test]
+fn sort_by_key_and_desc_agree() {
+    let out = agree(
+        "sort_by_key and Desc",
+        include_str!("fixtures/embedded/programs/vm/sort_by_key_and_desc_agree-01.wzi"),
+    );
+    assert_eq!(
+        out,
+        "key Ada\nkey Lin\nkey Bea\n[Player(name: \"Lin\", score: 12), Player(name: \"Bea\", score: 12), Player(name: \"Ada\", score: 9)]\n[Player(name: \"Bea\", score: 12), Player(name: \"Lin\", score: 12), Player(name: \"Ada\", score: 9)]\n[\"c\", \"b\", \"a\"]\n[(1, 3), (1, 2), (0, 9)]\n[1, 2, 3]\nordinary enum\none\nnegative\npositive\n[1, 2]\n"
+    );
+}
+
 /// A value nests as deep as the program that built it, and nothing bounds
 /// that. Comparing, ordering or printing a deep one walked the Rust stack off
 /// its end — a process abort, no Wizzy panic, no diagnostic — while *building*
@@ -853,7 +1274,10 @@ fn a_deeply_nested_value_can_be_compared_and_printed() {
         vec![("main".to_string(), source.to_string())],
         vec!["main.wzi".to_string()],
     );
-    assert_eq!(walked.0, "true false\n750013\n", "tree-walker: {walked:?}");
+    assert_eq!(
+        walked.0, "true false\ntrue\n750013\n",
+        "tree-walker: {walked:?}"
+    );
     assert_eq!(vm, walked, "the backends disagree");
 }
 

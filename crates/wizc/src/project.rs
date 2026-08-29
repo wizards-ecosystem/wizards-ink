@@ -224,7 +224,35 @@ pub fn check_modules(modules: &[ModuleData], entry: usize) -> Checked {
         .iter()
         .map(|m| (m.name.clone(), &m.lowered.module))
         .collect();
-    check::check_program(&refs, entry)
+    let mut checked = check::check_program(&refs, entry);
+    for (index, module) in modules.iter().enumerate() {
+        if module.is_prelude() {
+            continue;
+        }
+        let stem = Path::new(&module.path)
+            .file_stem()
+            .map(|stem| stem.to_string_lossy());
+        let Some(stem) = stem else {
+            continue;
+        };
+        if crate::naming::is_canonical(&stem, crate::naming::NameClass::Snake) {
+            continue;
+        }
+        let message = match crate::naming::canonicalize(&stem, crate::naming::NameClass::Snake) {
+            Some(canonical) => format!(
+                "`{stem}` is not a canonical module filename; use `{canonical}.wzi` (snake_case)"
+            ),
+            None => format!("`{stem}` is not a canonical module filename (snake_case)"),
+        };
+        checked.module_tables[index]
+            .diagnostics
+            .push(Diagnostic::error(
+                "noncanonical-name",
+                crate::span::Span::new(0, 0),
+                message,
+            ));
+    }
+    checked
 }
 
 fn module_name(path: &Path) -> String {

@@ -6,9 +6,12 @@ Decisions: [ADR-0012 (generics in v0.1)](../decisions/0012-generics-in-v01.md),
 [ADR-0058 (Float is total)](../decisions/0058-float-is-total.md), and
 [ADR-0065 (type syntax)](../decisions/0065-type-syntax.md), and
 [ADR-0067 (`Set` and `Deque`)](../decisions/0067-set-and-deque.md), and
-[ADR-0069 (Float order)](../decisions/0069-float-order-agrees-with-equality.md), and
+[ADR-0069 (Float order)](../decisions/0069-float-order-agrees-with-equality.md),
 [ADR-0073 (bitwise `Int`)](../decisions/0073-bitwise-int-uses-the-fixed-width-pattern.md),
-and [ADR-0077 (ordering keys)](../decisions/0077-ordering-keys-are-evaluated-before-mutation.md).
+[ADR-0077 (ordering keys)](../decisions/0077-ordering-keys-are-evaluated-before-mutation.md),
+[ADR-0079 (explicit type application)](../decisions/0079-one-explicit-type-application.md),
+[ADR-0081 (opaque types)](../decisions/0081-opaque-types-seal-construction.md), and
+[ADR-0082 (structural linearity)](../decisions/0082-linearity-is-structural.md).
 
 ## Built-in scalar types
 
@@ -43,7 +46,7 @@ return their first argument on a tie.
 panics with `Float overflow`; `sqrt` panics when its argument is negative. None of
 these operations constructs a non-finite Float first.
 
-`Int` exposes its fixed 64-bit two's-complement pattern through the pure named functions
+`Int` exposes its fixed 64-bit two's-complement pattern through the authority-free named functions
 `bit_and`, `bit_or`, `bit_xor`, `bit_not`, `shl`, and `shr`. Left shift discards bits that
 leave the pattern; right shift sign-extends. A shift count outside `0..63` panics. These are
 bit operations, not arithmetic operators: multiplication remains checked for overflow, and
@@ -69,13 +72,19 @@ print(u.name)
 Construction is **labeled call syntax** ([ADR-0017](../decisions/0017-call-syntax-constructors.md),
 [ADR-0050](../decisions/0050-construction-and-patterns.md)). Every field must be supplied,
 and an explicit label must match its field. A bare value name is shorthand for the same
-field label: `User(id, name)` means `User(id: id, name: name)`. The constructor is an
-ordinary function value (`xs.map(Wrap)` works). Declarations keep braces; braces in
+field label: `User(id, name)` means `User(id: id, name: name)`. The constructor is a
+first-class structural function value (`xs.map(Wrap)` works). A call through a stored
+`fn(...) -> User` value is positional and exact-arity; required labels and shorthand
+belong to a direct constructor call ([ADR-0079](../decisions/0079-one-explicit-type-application.md)).
+Declarations keep braces; braces in
 expressions mean exactly one thing — blocks — so `if p { }` is never ambiguous. Field
 access is `.`. Structs are values ([chapter 2](02-bindings-and-mutation.md)).
 
-Implementation status: construction shorthand is accepted language law but is not yet in
-the compiler; it is tracked in the syntax-lock handoff.
+An `opaque` modifier on a struct, enum, or resource seals its construction and
+representation outside the defining module while leaving a `pub opaque` type usable in
+public signatures. The defining module retains the transparent operations. See
+[chapter 9](09-modules.md). The compiler enforces the sealed construction, pattern,
+visibility, and public trait boundary.
 
 ## Enums (sum types)
 
@@ -97,9 +106,12 @@ value and is never called: `Empty`, not `Empty()`
 [ADR-0076](../decisions/0076-nullary-variants-are-values-not-calls.md)). Qualification such
 as `Shape.Circle(2.0)` always works.
 
-Implementation status: general bare-variant resolution and the nullary value/call
-distinction are accepted language law but are not yet in the compiler; they are tracked in
-the syntax-lock handoff.
+Two local/prelude enums that expose the same bare variant make every bare use
+`ambiguous-variant`, even under an expected type; qualification is the only selection.
+When one struct and one variant share a name, explicit field labels or shorthand select
+the struct, qualification selects the variant, `Name()` selects a zero-field struct, and
+a positional payload call selects the variant when the struct shape rejects it. A bare
+constructor value needs an already-known compatible type when both meanings remain.
 
 ## Recursive types
 
@@ -144,7 +156,7 @@ holding one — is a deliberate thing and is left alone.
 ## Generics (restricted)
 
 Structs, enums, and functions may take type parameters. An **unbounded** parameter
-supports only what every type supports (being moved, copied, matched, stored); a bound
+supports only what every type supports (being moved once, matched, and stored); a bound
 asks for more: `<T: Ord>`, `<K: Hash, V>`, `<T: Show + Eq>` ([chapter 10](10-traits.md)).
 
 ```wzi
@@ -158,11 +170,17 @@ fn swap_pair<A, B>(p: Pair<A, B>) -> Pair<B, A> {
 }
 ```
 
-Type arguments are inferred at ordinary call sites; explicit annotation is via the type
-position (`let p: Pair<Int, String> = ...`). The compiler-known empty collection
-constructors are the one value syntax that carries type arguments: `List<T>()`,
-`Map<K, V>()`, `Set<T>()`, and `Deque<T>()`. This is not general explicit type
-application; `f<Int>()` does not exist.
+Type arguments are inferred at ordinary call sites. When inference has no answer, a call
+may supply all of them explicitly: `callee<T1, ..., Tn>(arguments...)`
+([ADR-0079](../decisions/0079-one-explicit-type-application.md)). This is one call form for
+generic functions, struct and payload-variant constructors, and compiler-provided generic
+callables. It is never a partially specialized value, and supplying only some arguments is
+an error. `List<T>()`, `Map<K, V>()`, `Set<T>()`, and `Deque<T>()` are ordinary
+zero-argument uses of that form.
+
+The parser, formatter, checker, tree walker, and VM implement this one call form. The four
+collection names are ordinary generic builtins; the expression grammar does not recognize
+them specially.
 
 ## `T?`, `Option`, and `Result`
 

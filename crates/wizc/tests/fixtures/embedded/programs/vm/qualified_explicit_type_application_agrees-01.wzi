@@ -1,0 +1,19 @@
+pub struct Boxed<T> {
+    value: T
+}
+
+pub enum Choice<T> {
+    Value(T)
+    Empty
+}
+
+pub fn identity<T>(value: T) -> T {
+    value
+}
+
+pub fn unwrap_or<T: Copy>(choice: Choice<T>, fallback: T) -> T {
+    match choice {
+        Choice.Value(value) => value
+        Choice.Empty => fallback
+    }
+}

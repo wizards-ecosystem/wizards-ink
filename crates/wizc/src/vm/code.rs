@@ -12,6 +12,7 @@
 
 use crate::ast::{ClosureId, FormatSpec};
 use crate::check::types::{BuiltinId, ConstId, EnumId, FnId, ModuleId, StructId};
+use crate::check::world::Builtin;
 use crate::span::Span;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -19,6 +20,14 @@ pub struct BodyId(pub u32);
 
 /// A register: an index into the current frame's window.
 pub type Reg = u32;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ScalarType {
+    Int,
+    Float,
+    Bool,
+    Unit,
+}
 
 /// Where a place is rooted. Every assignable path starts at a binding.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -49,6 +58,12 @@ pub struct Writeback {
     pub span: Span,
 }
 
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct CleanupDrop {
+    pub slot: u32,
+    pub moved: Vec<Vec<u32>>,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Callee {
     Fn(FnId),
@@ -68,7 +83,12 @@ pub enum Op {
     /// `dst`, index into the string pool.
     Str(Reg, u32),
     Unit(Reg),
+    /// `dst`, `src` — duplicates a value whose source remains live.
+    Dup(Reg, Reg),
+    /// `dst`, `src` — transfers the last use without changing its refcount.
     Move(Reg, Reg),
+    /// Ends one register's ownership at its CFG-proven last use.
+    Release(Reg),
     FnRef(Reg, FnId),
     BuiltinRef(Reg, BuiltinId),
     StructCtorRef(Reg, StructId),
@@ -78,8 +98,15 @@ pub enum Op {
     // ---- bindings ----
     /// Reads a binding, following a cell or a capture.
     Load(Reg, Root),
+    /// Borrows a local across one direct call. Materialization happens only
+    /// if the callee makes the value escape.
+    Borrow(Reg, Root),
+    /// Moves the last use of a binding into a register.
+    TakeLoad(Reg, Root),
     /// Writes a binding, through a cell when the slot has one.
     Store(Root, Reg),
+    /// Stores the last use of a register without a refcount pair.
+    TakeStore(Root, Reg),
 
     // ---- arithmetic, chosen by static type ----
     AddInt(Reg, Reg, Reg),
@@ -87,6 +114,11 @@ pub enum Op {
     MulInt(Reg, Reg, Reg),
     DivInt(Reg, Reg, Reg),
     RemInt(Reg, Reg, Reg),
+    AddIntImm(Reg, Reg, i64),
+    SubIntImm(Reg, Reg, i64),
+    MulIntImm(Reg, Reg, i64),
+    DivIntImm(Reg, Reg, i64),
+    RemIntImm(Reg, Reg, i64),
     NegInt(Reg, Reg),
     AddFloat(Reg, Reg, Reg),
     SubFloat(Reg, Reg, Reg),
@@ -106,7 +138,13 @@ pub enum Op {
     Jump(u32),
     JumpIfFalse(Reg, u32),
     JumpIfTrue(Reg, u32),
+    /// Branches when an exclusive integer range has reached its limit.
+    JumpIfIntGe(Reg, Reg, u32),
+    /// Increments a proven-exclusive integer range index and jumps back.
+    IncrementInt(Reg, u32),
     Return(Reg),
+    /// Structurally closes one reverse-lexical scope plan.
+    Cleanup(Reg, u32),
 
     // ---- aggregates ----
     /// `dst`, first register of the run, how many.
@@ -123,11 +161,15 @@ pub enum Op {
     /// `dst`, base register, index into the path table. A missing map key
     /// reads as `None` — this is `m[k]` as an expression.
     ReadPath(Reg, Reg, u32),
+    /// Projects from the last use of the base and moves through unique hops.
+    TakeReadPath(Reg, Reg, u32),
     /// The same walk, but as a *place*: `&m[k]` reads the value itself, and a
     /// missing key is a trap rather than a `None`.
     ReadPlace(Reg, Reg, u32),
     /// Root, path, value — rewrites the binding through the path.
     WritePath(Root, u32, Reg),
+    /// Writes the last use of the new value.
+    TakeWritePath(Root, u32, Reg),
     /// Root, path — walks a place for its trap alone. A place is checked
     /// where it is written and taken from only once the call is ready to run,
     /// so nothing can run in between and read the hole.
@@ -140,6 +182,8 @@ pub enum Op {
     /// A constant index into a tuple, struct, or enum payload. Never traps:
     /// the checker already proved the shape.
     Project(Reg, Reg, u32),
+    /// Takes a field from the last use of an aggregate when it is unique.
+    TakeProject(Reg, Reg, u32),
 
     // ---- calls ----
     /// `dst`, callee, first argument register, count, index into the
@@ -158,11 +202,13 @@ pub enum Op {
     /// `dst` is true when `src` is that variant.
     IsVariant(Reg, Reg, EnumId, u32),
     Some(Reg, Reg),
+    TakeSome(Reg, Reg),
     None(Reg),
     /// The number of elements a `for` will visit.
     IterLen(Reg, Reg),
     /// The element at an index: a list item, or a `(key, value)` pair.
     IterElem(Reg, Reg, Reg),
+    IterTake(Reg, Reg, Reg),
     Panic(Reg),
 
     // ---- structured concurrency ----
@@ -186,6 +232,13 @@ pub struct Body {
     pub site: Option<(ModuleId, ClosureId)>,
     pub params: u32,
     pub registers: u32,
+    /// Registers proven to contain only immediate scalar values.
+    pub scalar: Vec<bool>,
+    /// The one scalar representation a register has for its whole lifetime.
+    /// Reused temporaries with different scalar types remain `None`.
+    pub scalar_types: Vec<Option<ScalarType>>,
+    /// Maximum dead heap cells this activation may retain for same-frame reuse.
+    pub reuse_capacity: u32,
     /// Slots that a non-escaping closure shares, so they live in cells.
     pub cells: Vec<u32>,
     pub code: Vec<Op>,
@@ -196,6 +249,7 @@ pub struct Body {
 #[derive(Default, Debug)]
 pub struct Program {
     pub bodies: Vec<Body>,
+    pub builtins: Vec<Builtin>,
     pub fns: Vec<BodyId>,
     pub tests: Vec<BodyId>,
     pub consts: Vec<BodyId>,
@@ -204,6 +258,7 @@ pub struct Program {
     pub paths: Vec<Vec<Proj>>,
     pub captures: Vec<Vec<CaptureSrc>>,
     pub writebacks: Vec<Vec<Writeback>>,
+    pub cleanups: Vec<Vec<CleanupDrop>>,
     /// Closure site → body, so calling a closure value finds its code.
     pub closure_bodies: std::collections::HashMap<(u32, ClosureId), BodyId>,
 }
@@ -218,9 +273,11 @@ pub enum CaptureSrc {
     LocalBoxed(u32),
     /// An immutable copy taken at creation — the ordinary escaping case.
     LocalCopy(u32),
+    LocalMove(u32),
     CaptureShared(u32),
     CaptureBoxed(u32),
     CaptureCopy(u32),
+    CaptureMove(u32),
 }
 
 impl Program {
@@ -260,5 +317,13 @@ impl Program {
         }
         self.writebacks.push(writebacks);
         self.writebacks.len() as u32 - 1
+    }
+
+    pub fn intern_cleanup(&mut self, cleanup: Vec<CleanupDrop>) -> u32 {
+        if let Some(index) = self.cleanups.iter().position(|entry| *entry == cleanup) {
+            return index as u32;
+        }
+        self.cleanups.push(cleanup);
+        self.cleanups.len() as u32 - 1
     }
 }

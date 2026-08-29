@@ -2,13 +2,15 @@
 
 - Status: accepted; amended by [ADR-0071](0071-identity-payloads-require-data.md), and
   decision 1's `Float` order superseded by
-  [ADR-0069](0069-float-order-agrees-with-equality.md)
+  [ADR-0069](0069-float-order-agrees-with-equality.md); opaque types amended by
+  [ADR-0081](0081-opaque-types-seal-construction.md), and `Copy` added by
+  [ADR-0082](0082-linearity-is-structural.md)
 - Date: 2026-08-24
 - Amended by: [ADR-0069](0069-float-order-agrees-with-equality.md) (`Float` order)
 
 > The historical IEEE/NaN rationale below predates finite `Float`. ADR-0058 excludes
 > NaN and Infinity, and ADR-0069 supersedes the `totalOrder` rule with numeric order.
-> ADR-0071 later adds `Data`, a fifth derived structural trait with no implication to or
+> ADR-0071 later adds `Data`, and ADR-0082 adds `Copy`, derived structural traits with no implication to or
 > from the four operation traits decided here.
 
 ## Problem

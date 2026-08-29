@@ -7,6 +7,8 @@
 - Amends: [ADR-0024](0024-derived-traits.md),
   [ADR-0027](0027-serialization.md), [ADR-0032](0032-shared-acyclic.md), and
   [ADR-0037](0037-surface-forks.md) §1
+- Amended by: [ADR-0082](0082-linearity-is-structural.md), which propagates resource
+  linearity structurally while retaining `Data` at identity-owned payloads
 
 ## Problem
 

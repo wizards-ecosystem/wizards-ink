@@ -1,0 +1,6 @@
+import HTTPClient as clientAPI
+
+fn main() {
+    let value = clientAPI.parseURL(fooBar: 1)
+    let _ = value.foo_2
+}

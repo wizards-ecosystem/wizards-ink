@@ -627,7 +627,7 @@ impl<'a> Builder<'a> {
                     // Separator commas belong to the members; leaving them
                     // unconsumed keeps the cursor moving forward only.
                     T::Comma => {}
-                    T::Pub | T::Struct | T::Enum | T::Resource => {
+                    T::Pub | T::Opaque | T::Struct | T::Enum | T::Resource => {
                         let doc = self.tok(index);
                         head.push(doc);
                         let space = self.arena.text(" ");
@@ -1232,7 +1232,6 @@ impl<'a> Builder<'a> {
             | K::IfExpr
             | K::ListExpr
             | K::MapExpr
-            | K::EmptyCollectionExpr
             | K::TupleExpr
             | K::ParenExpr
             | K::CallExpr
@@ -1381,7 +1380,6 @@ impl<'a> Builder<'a> {
             K::TupleExpr => self.tuple_expr(node),
             K::ListExpr => self.list_expr(node),
             K::MapExpr => self.map_expr(node),
-            K::EmptyCollectionExpr => self.empty_collection_expr(node),
             K::UnaryExpr => self.unary_expr(node),
             K::RefExpr => self.unary_expr(node),
             K::BinaryExpr => self.binary_expr(node),
@@ -1471,19 +1469,9 @@ impl<'a> Builder<'a> {
         self.comma_list(Delims::brackets(open, close), &elements, Self::expr_value)
     }
 
-    fn empty_collection_expr(&mut self, node: NodeId) -> DocId {
-        let mut parts = Vec::new();
-        for kid in self.kids(node) {
-            match kid {
-                Kid::Tok(index) => parts.push(self.tok(index)),
-                Kid::Node(args) => {
-                    let (open, close, types) = self.split_delimited(args);
-                    let list = self.comma_list(Delims::angles(open, close), &types, Self::type_ref);
-                    parts.push(list);
-                }
-            }
-        }
-        self.arena.concat(parts)
+    fn type_arg_list_expr(&mut self, node: NodeId) -> DocId {
+        let (open, close, types) = self.split_delimited(node);
+        self.comma_list(Delims::angles(open, close), &types, Self::type_ref)
     }
 
     fn map_expr(&mut self, node: NodeId) -> DocId {
@@ -1647,6 +1635,7 @@ impl<'a> Builder<'a> {
                         }
                         let doc = match self.tree.kind(n) {
                             K::ArgList => self.arg_list(n),
+                            K::TypeArgList => self.type_arg_list_expr(n),
                             _ => self.expr(n, false),
                         };
                         parts.push(doc);

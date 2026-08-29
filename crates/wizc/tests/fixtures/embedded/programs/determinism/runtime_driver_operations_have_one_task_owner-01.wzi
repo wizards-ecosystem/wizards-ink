@@ -1,0 +1,7 @@
+fn main() uses io {
+    scope deterministic {
+        print("parent")
+        let child = spawn print("child")
+        child.join()
+    }
+}

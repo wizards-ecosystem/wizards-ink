@@ -1,6 +1,7 @@
 # ADR-0038: A Clause Is Written When It Is a Promise
 
-- Status: accepted
+- Status: accepted; inferred public flow summaries are compatibility data under
+  [ADR-0084](0084-information-flow-is-not-authority.md)
 - Date: 2026-08-24
 - Extends: [ADR-0008](0008-effects-dial-3.md), generalizes [ADR-0018](0018-research-pass-refinements.md)'s `suspend` rule
 - Closes: the signature-rendering question raised by [ADR-0033](0033-information-flow.md) and [ADR-0036](0036-verification-dial.md)
@@ -91,7 +92,8 @@ proposed, which is what stops this recurring.
   and `fip`" and [ADR-0036](0036-verification-dial.md)'s "a fourth machine-maintained
   signature layer" are both answered: two of the four are written, and the count stops
   being the problem.
-- The lethal-trifecta lint is unaffected. It reads capture sets, not rendered text.
+- The historical lethal-trifecta lint is superseded by ADR-0084. Flow inference reports
+  actual forbidden source-to-sink paths; it does not warn because authorities coexist.
 
 ## Revisit if
 

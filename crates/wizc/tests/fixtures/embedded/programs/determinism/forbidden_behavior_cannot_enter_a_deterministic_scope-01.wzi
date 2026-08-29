@@ -1,0 +1,7 @@
+import std.random as random
+
+fn main() uses random {
+    scope deterministic {
+        let _ = random.int(0, 10)
+    }
+}

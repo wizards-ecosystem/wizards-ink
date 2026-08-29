@@ -1,0 +1,8 @@
+import std.fs as fs
+
+fn main() uses fs.read, io {
+    let first = fs.read_text("/input")
+    let second = fs.read_text("/input")
+    print("{first.is_err()}")
+    print("{second.unwrap()}")
+}

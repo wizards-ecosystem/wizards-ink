@@ -2,15 +2,15 @@ struct P {
     x: Int
 }
 
-let BASE = 10
+let base = 10
 
-let DOUBLE = BASE * 2
+let double = base * 2
 
-let ORIGIN = P(x: DOUBLE)
+let origin = P(x: double)
 
-let GREETING = "base {BASE}, doubled {DOUBLE}"
+let greeting = "base {base}, doubled {double}"
 
 fn main() uses io {
-    print(GREETING)
-    print("{ORIGIN.x}")
+    print(greeting)
+    print("{origin.x}")
 }

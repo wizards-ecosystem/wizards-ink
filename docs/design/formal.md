@@ -1,100 +1,90 @@
-# Design: The Theory Track — Wizzy Core and Its Theorems
+# Design: the theory track — Wizzy Core and its theorems
 
 Decision: [ADR-0023](../decisions/0023-theory-first.md), sequencing amended by
-[ADR-0042](../decisions/0042-theory-sequencing.md).
+[ADR-0042](../decisions/0042-theory-sequencing.md) and its executable-relation gate
+clarified by [ADR-0085](../decisions/0085-the-core-gate-is-an-executable-relation.md).
 
-**The rule, since 2026-08-24.** The written calculus is a release gate and gates v0.3. No
-theorem gates a release; mechanization is a track ordered by what each theorem protects.
-Every guarantee names its **evidence class** in the sentence that claims it — `specified`,
-`argued`, `mechanized`, `assumed` — and a guarantee stated without its class is the same
-defect as a `uses` clause that lies.
+The written calculus is a release gate and gates v0.3. No theorem gates a release;
+mechanization is a parallel track ordered by what each theorem protects. Every guarantee
+names its evidence class in the sentence that claims it: `specified`, `argued`,
+`mechanized`, or `assumed`.
 
-The previous rule, "each theorem lands *before or with* the feature it guarantees," is
-gone. It was unmeetable as written: a theorem is a statement about an artifact, the
-data-race-freedom theorem is about Wizzy Core, and Wizzy Core was written down nowhere — so
-the gate asked for a proof about something unspecified, and structured concurrency shipped
-straight through it.
+**Status, 2026-08-27: the executable-relation gate is held.**
+[formal/core.md](../formal/core.md) closes the machine relation, static judgments, total
+surface elaboration, and primitive boundary for the shipped language. Its
+[executable index](../formal/core-index.md) is checked against every rule, lowered AST
+variant, fixture path, and proposition. T1–T7 are `specified`; none is `argued` or
+`mechanized`.
 
-**Status, 2026-08-24: the calculus is written; no theorem is.**
-[formal/core.md](../formal/core.md) covers the shipped surface, which is what the v0.3 gate
-asks for. Every theorem below is now *statable*, and its class moves from "not yet
-`specified`" to `specified` — a definition, not a result. Nothing in this document is
-`argued` or `mechanized`, and green threads are not proven race-free.
+The older rule, “each theorem lands before or with the feature it guarantees,” is gone.
+A theorem is a statement about an artifact, and that rule had asked for proofs before the
+Core artifact existed. The executable relation now provides the stable subject that the
+proof track needs.
 
 ## Why a formal core
 
-Wizzy's pitch is that the compiler holds a rich, machine-checkable model of what
-programs do. A theory-first language backs that with proofs, not vibes: a small core
-calculus that the surface language elaborates into, and mechanized theorems for the
-guarantees the docs promise. The 2025-26 bar is set by other people's work — OCaml's
-DRF-à-la-Mode (POPL 2025) and Verona's Reggio (PLDI 2025) ship machine-checked data-race
-freedom. Wizzy's combination (inout + COW values + green threads) is plausibly race-free,
-and here its class is neither `argued` nor `mechanized`: nobody has proven it, ours
-included. That proof is the one this track exists to write.
+Wizzy's compiler holds a rich model of what programs do. A theory-first language backs
+that model with a small Core calculus and, over time, proofs for the guarantees the docs
+promise. The current relation gives one definitive answer for each shipped construct and
+keeps proof claims distinct from conformance tests.
 
-## Wizzy Core (the calculus)
+The 2025–26 reference bar includes OCaml's DRF-à-la-Mode (POPL 2025) and Verona's Reggio
+(PLDI 2025). Those projects publish mechanized race-freedom results. Wizzy's T5 is only
+`specified`: it states race freedom for the shipped Core without `Shared`, but nobody has
+proved it for Wizzy.
 
-**Written: [formal/core.md](../formal/core.md).** This is the gate, and it gates v0.3
-([ADR-0042](../decisions/0042-theory-sequencing.md)).
-It needs no proof assistant, and it must cover what has **shipped** rather than what is
-planned — values and `let`/`var`, `inout` paths and COW, capture-set effects, pattern
-matching, `spawn`/`scope`/channels, and resources. A calculus that does not cover the
-shipped surface grounds no claim about it, which is the position the language is in today.
+## Wizzy Core
 
-A small typed core with:
+**Held: [formal/core.md](../formal/core.md).** The relation covers what has shipped rather
+than planned features:
 
-- values (structs/enums/collections as inductive data), `let`/`var`, blocks
-- functions with by-value and `inout` parameters (second-class accesses, MVS-style —
-  Racordon's mutable value semantics is the direct foundation)
-- **capability values and capture-set effects**: a function's effect *is* the set of
-  capabilities its body may use (the Capless/Caprese direction, ADR-0023); the surface
-  `uses` clause renders this set
-- pattern matching, `Result`/`try` as sugar over match
-- `spawn`/`scope` over a fuel-metered small-step semantics; channels as move-or-copy
-- the mode vocabulary for the memory analysis (uniqueness, locality) so Perceus/OxCaml
-  results transfer
+- values, `let`/`var`, blocks, nominal data, generics, patterns, and derived operations;
+- by-value and `inout` parameters, second-class places, exclusivity, and COW values;
+- nominal authority plus complete capture summaries, including provenance, forwarding,
+  cleanup type positions, behavior facets, and uncertainty;
+- resources, structural ownership, partial moves, normal cleanup, and re-entrant unwind;
+- `spawn`, scopes, deterministic scopes, tasks, channels, fuel scheduling, cancellation,
+  and child failure;
+- one runtime-driver relation for host effects, simulation, replay, process termination,
+  and `main` results.
 
-Surface-to-core elaboration is specified per spec chapter as the interpreter is built —
-the interpreter and the calculus grow together and cross-check each other.
+Surface-to-Core elaboration is total for every shipped lowered construct. An exhaustive
+Rust match and the indexed surface table make a new AST variant fail the gate until its
+Core treatment and fixtures are added.
 
-## Theorems (in track order)
+Capability values, `Shared`, components, information-flow labels, refinements, tagged
+strings, user trait implementations, and effect rows in stored function types remain
+outside this Core version. Each must extend the relation and index before it ships.
 
-Ordered by what each one protects, not by which version ships next. **Status** is the
-evidence class today, and every row is short of even `specified` until the calculus
-lands — a theorem about an unwritten artifact has no class at all.
+## Theorems
 
-| Theorem | Statement (informal) | Status | Leans on |
+The rows are ordered by what they protect, not by release. `specified` means the
+proposition and everything it quantifies over are closed; it is not a proof claim.
+
+| Theorem | Statement | Status | Leans on |
 | --- | --- | --- | --- |
-| Type soundness | well-typed Core programs don't go wrong (progress + preservation) | `specified` ([T1](../formal/core.md#8-stated-properties)) | standard; marked-calculus error nodes included (Hazel) |
-| Effect soundness | a bare-signature function performs no effect; `uses` sets over-approximate actual capability use | `specified` ([T2](../formal/core.md#8-stated-properties)) | Capless (OOPSLA 2025), Effekt capability-passing |
-| Exclusivity/aliasing | inout paths never alias observably; value semantics preserved under COW + reuse | `specified` ([T3](../formal/core.md#8-stated-properties), [T4](../formal/core.md#8-stated-properties)) | MVS (Racordon), FBIP/Perceus papers |
-| **Data-race freedom** | well-typed programs with spawn/scope/channels/`Shared` have no data races | `specified` ([T5](../formal/core.md#8-stated-properties)) — stated, not proven, and the feature it covers shipped a version ago | DRF-à-la-Mode (POPL 2025) as template |
-| Scope/cancellation semantics | scope exit guarantees child quiescence; ErrorGroup determinism; shielded cleanup terminates under fuel | `specified` ([T7](../formal/core.md#8-stated-properties)) | Trio's informal model, formalized |
-| Fuel scheduling bounds | latency/starvation bounds for reduction-count preemption | `specified` ([T6](../formal/core.md#8-stated-properties)) — no academic treatment to lean on | BEAM folklore made rigorous |
-| Manifest soundness | derived capability categories are a sound over-approximation; scope-soundness once capture tracking lands | not yet `specified` — manifests are outside Core | capslock's caveats as the negative baseline |
+| Type soundness | well-typed Core programs step, finish, or produce a defined signal | `specified` as [T1](../formal/core.md#8-stated-properties) | standard progress/preservation; marked recovery |
+| Authority/capture soundness | the full summary conservatively covers exercised nominal authority | `specified` as [T2](../formal/core.md#8-stated-properties) | Capless, Effekt capability passing |
+| Value semantics and exclusivity | COW/reuse preserves observations and inout holes cannot be read | `specified` as [T3/T4](../formal/core.md#8-stated-properties) | mutable value semantics, FBIP/Perceus |
+| Data-race freedom | shipped Core without `Shared` gives no two tasks the same mutable guest place | `specified` as [T5](../formal/core.md#8-stated-properties) | DRF-à-la-Mode as a proof template |
+| Production preemption | FIFO selects a continuously runnable task within one slice per predecessor | `specified` as [T6](../formal/core.md#8-stated-properties) | fuel-counted scheduling |
+| Scope and termination quiescence | results emerge only after structural children and cleanup plans retire | `specified` as [T7](../formal/core.md#8-stated-properties) | structured concurrency and shielded cleanup |
+| Manifest soundness | derived package capabilities conservatively describe runtime and public API reachability | not yet `specified`; package manifests and capability values are outside Core | capslock's caveats as the negative baseline |
 
-Memory-engine correctness (Perceus garbage-freedom, drop-guided reuse, TRMC) is
-**imported, not re-proven** — the Koka line's published proofs cover the algorithms we
-specified; our obligation is faithful implementation plus the green-thread confinement
-contract. Both are `assumed` in the sense of
-[ADR-0042](../decisions/0042-theory-sequencing.md): the imported results hold for the
-published algorithms, and that ours are those algorithms is an assumption the
-implementation carries, not a theorem. Confinement is TSan-tested and is an axiom of the
-DRF proof rather than a consequence of it.
+Memory-engine correctness—Perceus garbage freedom, drop-guided reuse, and TRMC—is
+imported rather than reproved. The published algorithms' results and the claim that a
+future implementation faithfully instantiates them are `assumed`; green-thread
+confinement will be an explicit premise of the later proof.
 
 ## Mechanization
 
-**Lean 4** — fitting (its runtime is our memory-model precedent, and the 2026
-capability-classification work mechanizes in Lean), with mathlib-style CI: proofs live
-in the repo, break the build when the core drifts. Iris/Coq remains the fallback if
-concurrent separation logic is needed for the DRF theorem (DRF-à-la-Mode is
-Iris-verified; porting its skeleton may be cheaper than re-deriving in Lean — decided
-when the proof starts).
+Lean 4 is the preferred proof environment, with repository CI once proof artifacts land.
+Iris/Coq remains the fallback if concurrent separation logic is needed for T5. This
+choice does not upgrade any current result: T1–T7 remain `specified`, not `argued` or
+`mechanized`.
 
 ## Serving the non-AI engineer
 
-Every artifact here is human-first: the calculus is the definitive answer to "what does
-this construct *mean*"; theorems replace trust-me claims in docs; and the same compiler
-queries that serve agents serve structure editors, refactoring tools, and plain
-`wzi check`. Nothing in the language, toolchain, or theory requires an AI anywhere —
-that is itself a stated invariant ([vision.md](../vision.md)).
+The calculus is the definitive answer to “what does this construct mean?” The same
+compiler queries serve refactoring tools, editors, and `wzi check`; no part of the
+language, toolchain, or theory requires an AI.

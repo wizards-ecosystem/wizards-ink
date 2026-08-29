@@ -1,0 +1,15 @@
+import vault as vault
+
+fn duplicate<T: Copy>(value: T) -> (T, T) {
+    (value, value)
+}
+
+fn main() {
+    let token = vault.token(7)
+    let (left, right) = duplicate(token)
+    assert vault.compare(left, right)
+    assert vault.reveal(token) == 7
+    assert vault.amount(vault.keep(9)) == 9
+    let permit = vault.permit()
+    vault.close(permit)
+}

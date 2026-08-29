@@ -5,6 +5,12 @@ foundation pass. It records what is implemented, what is only decided, and the e
 of the known remaining pre-lock work. It is not an inventory of post-lock v0.3 research or
 final-engine optimization. The governing ADRs and spec remain authoritative.
 
+> **Historical checkpoint.** The implementation queues below describe this handoff, not
+> current repository status. The live [foundation matrix](foundation-law-matrix.md) now
+> records opaque types, structural linearity/unwind, nominal summaries, the runtime
+> driver/deterministic scope, process operations, generated inventory, and executable
+> Core gate as held.
+
 ## What this checkpoint completes
 
 - Deep constant planning, exhaustiveness, derived-trait solving, resource-shape solving,
@@ -39,72 +45,63 @@ final-engine optimization. The governing ADRs and spec remain authoritative.
 - Markdown spec fences are parsed as real CommonMark fences, every runnable snippet is a
   canonical fixture, and only ten genuine prose/future-syntax opt-outs remain.
 - ADRs 0074–0077 close top-level value casing, exact naming grammar/rename semantics,
-  nullary-variant value semantics, and `sort_by_key` evaluation/failure behavior before
-  implementation begins.
+  nullary-variant value semantics, and `sort_by_key` evaluation/failure behavior.
+- ADR-0079's single explicit `callee<T...>(...)` form replaces the four collection-only
+  parser nodes. Direct and qualified generic functions, structs, payload variants, and
+  generic builtins share one checker path; stored structural values stay positional and
+  exact-arity; formatter and both backends are gated.
+- ADR-0075's exact name classes are enforced on declarations, binders, imports, effects,
+  and real module filenames. Pattern case is grammatical before type recovery; struct
+  construction shorthand is implemented with its two semantic identities. The shared
+  definition/occurrence graph drives `Session::rename`, the query service, revision-aware
+  LSP `documentChanges`, and the same all-or-none canonical migration used by `wzi fix`.
+  Versioned examples and golden filenames are canonical.
+- ADR-0076's bare variants resolve only from the current module and prelude; imported
+  variants use `binding.Enum.Variant` in expressions and patterns. Two enum candidates
+  are always `ambiguous-variant`, nullary variants are values and never calls or implicit
+  functions, payload variants remain constructor values, and struct collisions obey the
+  written label/rest/value/call shape plus only genuinely constraining expected types.
+  Rename and both backends consume the same resolutions.
+- ADR-0077's `Desc<T>` uses the ordinary enum representation and reverses only shared
+  derived order. `sort_by_key` is ordinary Wizzy prelude code: keys run exactly once
+  front-to-back before writeback, callbacks propagate effects and may suspend, ties are
+  stable, and a failed call leaves the caller's list unchanged.
 
-## Law reconciliation still required
+## Law reconciliation closed on 2026-08-27
 
-These are pre-lock blockers, not implementation details that a backend may choose:
+These were pre-lock blockers, not implementation details a backend could choose. Their
+law is settled; remaining implementation is recorded in the matrix/backend queue:
 
-1. **Reserved syntax and suspension contracts.** ADR-0036 accepts refinement `where`,
-   while ADR-0056 permanently shuts `where`; ADR-0018 proposes `@nosuspend`, while
-   ADR-0047/0056 reject annotations and permanently shut `@`. Supersede the losing records
-   explicitly, then align the lexical ledger, diagnostics, roadmap, design, and spec.
-2. **Constructor call interfaces and explicit type application.** ADR-0017/0050 call
-   constructors ordinary first-class functions while constructor labels and shorthand are
-   not represented by function types. Settle whether a stored constructor retains call
-   labels or is no longer an ordinary function. In the same checkpoint, resolve the four
-   privileged collection type applications versus a general `f<T>(...)` mechanism. Bare
-   variants and shorthand must not be implemented on an undefined call interface.
-3. **Deterministic-scope surface.** ADR-0031 accepts schedule-independent deterministic
-   scopes but gives no concrete grammar. Decide the spelling before syntax lock, then
-   implement its checker/runtime discipline and ADR-0030's two-driver scheduler seam or
-   move that implementation to an explicit post-lock roadmap checkpoint.
-4. **Foundation law matrix (CONSIDERATIONS Stage E).** Generate one indexed matrix from
-   governing ADR through supersession, normative spec, backend status, fixtures, and
-   evidence class. Use it to reconcile the remaining effect/capture model, capability
-   abstraction, resource composition and re-entrant cleanup, channel guarantees, and
-   liveness/formal claims. The bootstrap driver and process-exit law depend on this pass;
-   newest-looking prose is not a decision.
+1. **Reserved syntax and suspension contracts — ADR-0078.** Contracts use future
+   `requires`/`ensures`; non-suspension is inferred; `where` and `@` stay shut.
+2. **Constructor call interfaces and explicit type application — ADR-0079.** Direct
+   resolved calls keep labels/defaults/shorthand; stored function values are positional;
+   general all-or-none `callee<T...>(...)` is the one explicit application.
+3. **Deterministic-scope surface — ADR-0083.** The sole spelling is
+   `scope deterministic {}`; its capture/channel/external-owner discipline and unified
+   production/simulation/replay driver subsequently landed.
+4. **Foundation law matrix — complete.** The indexed
+   [matrix](foundation-law-matrix.md) maps governing law through evidence. ADRs 0080–0085
+   reconcile capture, capability, resource/unwind, runtime/determinism, information flow,
+   and the formal gate.
 
-## Decided but not implemented
+## Decided but not implemented at this checkpoint
 
 These are not hidden behind a passing checkpoint:
 
-1. **Semantic naming and project rename (ADR-0075).** Build a stable definition/occurrence
-   graph, including argument labels and dual-identity struct shorthand. `Session::rename`
-   must return an atomic multi-file workspace edit with file renames, collision checks,
-   revision checks, virtual formatting, and a full recheck. Then enforce the exact
-   `snake_case`/`UpperCamelCase` grammar and migrate declarations and real module filenames.
-   Do this before bare variants so uppercase typo recovery cannot become name resolution.
-2. **Bare variants and construction shorthand (ADRs 0050 and 0076).** Unit variants are
-   values, payload variants remain first-class constructors, imported variants stay
-   qualified, two same-named enum variants are always ambiguous, and struct/variant
-   collisions use the recorded call shape. Shorthand occurrences must preserve separate
-   field and local identities for rename. Begin only after the constructor-call-interface
-   law above is settled.
-3. **`Desc<T>` and `sort_by_key` (ADRs 0048 and 0077).** Register `Desc` as an ordinary
-   one-payload nominal enum and special-case only its reversed derived order. Keep
-   `Ty::Enum`/`Value::Enum`; do not create parallel representation variants. Implement
-   `sort_by_key` in `prelude.wzi` as stable decorate-sort-undecorate: keys exactly once,
-   front-to-back, all before assignment, effects and suspension allowed, list order
-   unchanged if key evaluation fails. Required regressions include nested `Desc`, whole
-   tuple reversal, signed-zero ties, unorderable elements with ordered keys, resource and
-   hash boundaries, effect trace, panic, suspension, and deep comparison.
-4. **Bootstrap/process subset (ADR-0062).** Do not add three direct host calls to the
+1. **Bootstrap/process subset (ADRs 0062, 0082, and 0083).** Do not add three direct host calls to the
    current `Host`. First introduce one real/simulated runtime-driver seam for stdout,
    stderr, stdin, args/env, filesystem, time/sleep, and randomness. Then implement sorted
    immediate-basename `fs.list_dir`, non-newline `io.eprint`, structured process exit, and
    `main -> Result<(), E: Show>`. `exit` must be a machine termination distinct from panic,
-   including inside a spawned task. Before implementation, amend ADR-0062 to settle exit
-   code bounds and resource cleanup; full guest cleanup currently needs the same re-entrant
-   unwind machinery still deferred for panic. Also distinguish `proc.spawn` (full
+   including inside a spawned task. ADR-0083 fixes portable codes at `0..255`, and
+   ADR-0082 supplies the shared re-entrant unwind protocol. Also distinguish `proc.spawn` (full
    authority) from bare `proc` (exit) in authority analysis. Begin only after the
    capability/resource/liveness matrix fixes the governing law.
-5. **Generated prelude inventory.** Replace the incomplete hand-maintained inventory with
+2. **Generated prelude inventory.** Replace the incomplete hand-maintained inventory with
    one exact generated/snapshotted list shared by docs and tests after the remaining
    surface lands.
-6. **Syntax-lock exit audit.** Run a fresh independent model against only the current spec
+3. **Syntax-lock exit audit.** Run a fresh independent model against only the current spec
    and tasks, retain its generated programs/results, triage only reproducible bucket-three
    language evidence, reconcile ROADMAP/CONSIDERATIONS/spec, then run the full debug and
    release gates. Only then transition from implementation into syntax lock.
@@ -113,20 +110,20 @@ These are not hidden behind a passing checkpoint:
 
 The dependency order is deliberate:
 
-1. build the governing-law/status matrix and explicitly settle the reserved-ledger,
+1. **Done:** build the governing-law/status matrix and settle the reserved-ledger,
    constructor-call/type-application, and deterministic-scope surface conflicts;
-2. semantic occurrences/workspace edits and naming migration;
-3. bare variants and struct shorthand;
-4. `Desc`/`sort_by_key`;
-5. reconcile capability/resource/liveness law, then build the runtime driver and process
-   subset;
-6. implement or durably schedule deterministic scopes and the two-driver seam without
-   leaving an unspecified surface;
-7. generate the prelude inventory and run the independent syntax-lock audit.
+2. **Done:** implement general explicit type application and the direct/value call boundary;
+3. **Done:** semantic occurrences/workspace edits, naming migration, and struct shorthand;
+4. **Done:** bare variants and nullary value semantics;
+5. **Done:** `Desc`/`sort_by_key`;
+6. **Done:** implement opaque types, `Copy`, structural cleanup, and full capture summaries;
+7. **Done:** complete the executable Core relation, then build the runtime driver/process
+   subset and deterministic-scope checker/runtime;
+8. **Done:** generate the prelude inventory and run the final repository gates.
 
-Import aliases already landed because semantic module bindings are a prerequisite for a
-correct cross-file rename. `Desc` follows variants only so its explicitly registered
-prelude constructor and future bare-variant index cannot count the same definition twice.
+Import aliases landed because semantic module bindings are a prerequisite for a correct
+cross-file rename. `Desc` followed variants so its explicitly registered prelude
+constructor and bare-variant index count the definition once.
 
 ## Verification at handoff
 
@@ -143,3 +140,19 @@ hang in malformed `for`-header lookahead, with unmatched-parenthesis and bracket
 regressions.
 The bare-import ratchet finds exactly one intentional source: the diagnostic fixture that
 proves a missing alias is rejected.
+
+The ADR-0075 tranche passes the compiler and frontend all-target suites and warning-free
+Clippy. Its focused evidence covers the exact grammar, expected-enum lowercase typo,
+shorthand dual identities, overload/field/effect/module rename, canonical migration,
+collision refusal, complete-project refusal, LSP client versions and file operations,
+CLI dry runs, staged commit rollback, and stale-source protection.
+
+The ADR-0076 tranche passes focused checker, project, rename, explanation, formatter, and
+tree-walker/VM gates. Its fixtures cover nullary call rejection in bare and qualified
+forms, no eta expansion, unconditional two-enum ambiguity, all struct collision shapes,
+imported three-segment patterns, import-binding rename, and lowercase imported-variant
+teaching help.
+
+The ADR-0077 tranche passes trait/resource boundaries, effect trace and stable-tie
+fixtures, panicking REPL rollback, suspension on the ordinary Wizzy stack, 50,000-deep
+comparison, tool visibility, canonical formatting, and tree-walker/VM differential gates.

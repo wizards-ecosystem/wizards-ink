@@ -1,0 +1,46 @@
+struct Red {}
+
+struct Shade {
+    value: Int
+}
+
+enum Color {
+    Red
+    Shade(Int)
+}
+
+fn color_code(color: Color) -> Int {
+    match color {
+        Red => 0
+        Shade(n) => n
+    }
+}
+
+fn struct_code(shade: Shade) -> Int {
+    match shade {
+        Shade(value) => value
+    }
+}
+
+fn struct_rest(shade: Shade) -> Int {
+    match shade {
+        Shade(..) => 9
+    }
+}
+
+fn main() {
+    let empty = Red()
+    let empty_ctor: fn() -> Red = Red
+    let color: Color = Red
+    let color_ctor: fn(Int) -> Color = Shade
+    let struct_ctor: fn(Int) -> Shade = Shade
+    let shade = Shade(value: 3)
+    let _ = empty
+    let _ = empty_ctor()
+    assert color_code(color) == 0
+    assert color_code(Shade(4)) == 4
+    assert color_code(color_ctor(5)) == 5
+    assert struct_code(shade) == 3
+    assert struct_code(struct_ctor(6)) == 6
+    assert struct_rest(shade) == 9
+}

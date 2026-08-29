@@ -29,49 +29,39 @@ struct EffectInfo {
 #[derive(Default, Debug)]
 pub struct Effects {
     infos: Vec<EffectInfo>,
-    by_path: HashMap<String, EffectId>,
+    by_path: HashMap<(Option<ModuleId>, String), EffectId>,
 }
 
 /// Why a `effect` declaration was refused.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum DeclareError {
-    /// Already declared, here or elsewhere.
+    /// Already declared in the same module.
     Duplicate,
-    /// It would extend a namespace another module owns — which would let it
-    /// pass as that module's effect.
-    ForeignNamespace,
 }
 
 impl Effects {
     /// Declares `path` and every namespace above it, returning the leaf. Used
     /// for the standard library, whose effects belong to no user module.
     pub fn declare(&mut self, path: &str) -> EffectId {
-        let id = self.intern(path);
+        let id = self.intern(path, None);
         self.infos[id.0 as usize].declared = true;
         id
     }
 
-    /// Declares a user effect. An effect may be declared once, and never
-    /// underneath a namespace someone else owns.
+    /// Declares a user effect. Equal paths in different modules are distinct.
     pub fn declare_in(
         &mut self,
         path: &str,
         module: ModuleId,
         is_pub: bool,
     ) -> Result<EffectId, DeclareError> {
-        if let Some(id) = self.by_path.get(path)
+        let key = (Some(module), path.to_string());
+        if let Some(id) = self.by_path.get(&key)
             && self.infos[id.0 as usize].declared
         {
             return Err(DeclareError::Duplicate);
         }
-        if let Some(dot) = path.rfind('.')
-            && let Some(parent) = self.by_path.get(&path[..dot])
-            && self.infos[parent.0 as usize].owner != Some((module, true))
-            && self.infos[parent.0 as usize].owner != Some((module, false))
-        {
-            return Err(DeclareError::ForeignNamespace);
-        }
-        let id = self.intern(path);
+        let id = self.intern(path, Some(module));
         let info = &mut self.infos[id.0 as usize];
         info.declared = true;
         info.owner = Some((module, is_pub));
@@ -81,10 +71,16 @@ impl Effects {
     /// Whether `module` may name this effect: std effects and exported ones are
     /// visible everywhere, a private one only where it was written.
     pub fn visible_to(&self, id: EffectId, module: ModuleId) -> bool {
-        match self.infos[id.0 as usize].owner {
+        let info = &self.infos[id.0 as usize];
+        match info.owner {
             None => true,
+            Some((owner, _)) if owner == module => true,
+            Some(_) if !info.declared => info
+                .children
+                .iter()
+                .all(|child| self.visible_to(*child, module)),
             Some((_, true)) => true,
-            Some((owner, false)) => owner == module,
+            Some((_, false)) => false,
         }
     }
 
@@ -92,20 +88,21 @@ impl Effects {
         self.infos[id.0 as usize].owner.map(|(module, _)| module)
     }
 
-    fn intern(&mut self, path: &str) -> EffectId {
-        if let Some(id) = self.by_path.get(path) {
+    fn intern(&mut self, path: &str, owner: Option<ModuleId>) -> EffectId {
+        let key = (owner, path.to_string());
+        if let Some(id) = self.by_path.get(&key) {
             return *id;
         }
-        let parent = path.rfind('.').map(|dot| self.intern(&path[..dot]));
+        let parent = path.rfind('.').map(|dot| self.intern(&path[..dot], owner));
         let id = EffectId(self.infos.len() as u32);
         self.infos.push(EffectInfo {
             path: path.to_string(),
             parent,
             children: Vec::new(),
             declared: false,
-            owner: None,
+            owner: owner.map(|module| (module, false)),
         });
-        self.by_path.insert(path.to_string(), id);
+        self.by_path.insert(key, id);
         if let Some(parent) = parent {
             self.infos[parent.0 as usize].children.push(id);
         }
@@ -113,7 +110,15 @@ impl Effects {
     }
 
     pub fn lookup(&self, path: &str) -> Option<EffectId> {
-        self.by_path.get(path).copied()
+        self.by_path.get(&(None, path.to_string())).copied()
+    }
+
+    pub fn lookup_in(&self, module: ModuleId, path: &str) -> Option<EffectId> {
+        self.by_path.get(&(Some(module), path.to_string())).copied()
+    }
+
+    pub fn lookup_visible(&self, module: ModuleId, path: &str) -> Option<EffectId> {
+        self.lookup_in(module, path).or_else(|| self.lookup(path))
     }
 
     pub fn path(&self, id: EffectId) -> &str {
@@ -334,14 +339,17 @@ mod tests {
     }
 
     #[test]
-    fn an_effect_may_not_extend_a_namespace_it_does_not_own() {
+    fn equal_paths_in_different_modules_are_nominally_distinct() {
         let mut effects = std_effects();
+        let first = effects.declare_in("cache", ModuleId(6), false).unwrap();
+        let second = effects.declare_in("cache", ModuleId(7), false).unwrap();
+        let local_io = effects.declare_in("io", ModuleId(6), false).unwrap();
+        assert_ne!(first, second);
+        assert_ne!(local_io, effects.lookup("io").unwrap());
+        assert_eq!(effects.lookup_in(ModuleId(6), "cache"), Some(first));
+        assert_eq!(effects.lookup_in(ModuleId(7), "cache"), Some(second));
         assert_eq!(
-            effects.declare_in("fs.sneak", ModuleId(6), false),
-            Err(DeclareError::ForeignNamespace)
-        );
-        assert_eq!(
-            effects.declare_in("io", ModuleId(6), false),
+            effects.declare_in("cache", ModuleId(6), false),
             Err(DeclareError::Duplicate)
         );
     }
