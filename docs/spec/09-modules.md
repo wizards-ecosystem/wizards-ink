@@ -7,7 +7,7 @@ Decisions: [ADR-0052](../decisions/0052-imports-name-their-binding.md),
 ## Project layout
 
 ```text
-my-project/
+my_project/
 ├── wzi.toml
 ├── src/
 │   ├── main.wzi           // entry module: has fn main() uses io
@@ -20,7 +20,7 @@ my-project/
 
 ```toml
 [package]
-name = "my-project"
+name = "my_project"
 version = "0.1.0"
 
 [dependencies]

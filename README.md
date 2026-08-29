@@ -182,7 +182,7 @@ cargo test
 cargo run -p wzi -- run examples/v0.1/fizzbuzz.wzi
 cargo run -p wzi -- test examples/v0.1/tests.wzi
 cargo run -p wzi -- check examples/v0.1/errors.wzi --json
-cargo run -p wzi -- new my-project
+cargo run -p wzi -- new my_project
 cargo run -p wzi -- fmt --check examples/v0.1
 cargo run -p wzi -- effects examples/v0.1/read_file.wzi
 cargo run -p wzi -- fix examples/v0.1/word_count.wzi
