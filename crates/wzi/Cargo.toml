@@ -3,7 +3,11 @@ name = "wzi"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 description = "The Wizzy CLI"
+readme = "README.md"
+keywords = ["wizzy", "cli", "compiler", "language", "toolchain"]
+categories = ["command-line-utilities", "development-tools", "compilers"]
 
 [dependencies]
 wizc.workspace = true

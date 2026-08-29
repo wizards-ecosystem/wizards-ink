@@ -125,3 +125,61 @@ fuzzing.
    before staging any file. It verifies the backed-up originals still match the analyzed
    revisions, then installs every staged output or restores every original. `--check`
    executes the identical virtual transaction without touching the filesystem.
+
+## Distribution
+
+How the toolchain reaches someone who has not cloned the repository. Until it does, every
+other adoption question is downstream of this one: the commands above exist, and nobody
+outside this repository can run them.
+
+**Every channel here is inert while the repository is private.** Releases on a private
+repository are visible only to people who already have access, and crates.io is a *source*
+registry rather than a binary one — publishing to it publishes the compiler itself,
+permanently and publicly, because compiling on the user's machine is how it distributes.
+None of this reaches an outsider before Wizzy goes public. It is plumbing built ahead of that
+decision, not a substitute for it, and the decision is not a tooling one.
+
+The exception is the *name*. crates.io has one global namespace, first-come and permanent, and
+`wzi` and `wizc` are unclaimed today. Claiming them requires publishing something — a
+placeholder would do — which makes it the only part of distribution with a reason to happen
+before launch. Recorded here as a standing risk rather than a task: as of 2026-08-29 it is
+accepted, not mitigated.
+
+| Channel | State |
+| --- | --- |
+| GitHub Releases | Six native targets — Linux gnu/musl x64, Linux arm64, macOS x64/arm64, Windows x64 — built on `v*` tags by `.github/workflows/release.yml`. **Shipped, unexercised**: no tag has run it yet. |
+| crates.io | `cargo install wzi`, and a docs.rs page for the `wizc` API. Both crates carry the metadata to publish. **Gated on the repository going public**; names unreserved. |
+| Script installer, package managers | Deferred. Neither is worth owning before the first tagged release proves the archives are right. |
+
+**The crate version names a language milestone.** `0.1.0` means the v0.1 exit gate in
+[ROADMAP.md](../../ROADMAP.md) holds, `0.2.0` the v0.2 gate, and so on; until the first of
+them closes the crates sit at `0.0.x`, which is also exactly what Cargo reads as "no
+compatibility is promised between any two of these." One number, one meaning, and it is a
+meaning CI already checks rather than a label applied by hand. A published version can
+never be renumbered or withdrawn, so spending `0.1.0` before the gate closes would leave
+nothing to say when it does.
+
+`wizc` publishes before `wzi`, because `wzi` depends on it and the registry resolves a path
+dependency by its version. That version is written literally in the workspace dependency
+table — Cargo has no way to inherit the workspace version into a dependency requirement —
+so a version bump touches both places.
+
+**Publishing is tokenless.** crates.io Trusted Publishing exchanges GitHub's OIDC identity
+for a registry token that expires in minutes and is revoked when the job ends, so no
+long-lived credential is stored in this repository. It cannot bootstrap itself: the first
+version of each crate is published by hand, and the trust relationship is configured on
+crates.io afterwards, naming this repository and `release.yml`. The job runs in a `release`
+environment whose required-reviewer rule puts a person in front of an irreversible action,
+and it refuses to run at all if the tag does not name the version in the manifest.
+
+A tag containing a hyphen (`v0.1.0-rc.1`) publishes as a prerelease; a manual
+`workflow_dispatch` run publishes a draft and never touches crates.io, so the release path
+can be exercised without announcing anything or spending a version.
+
+Releases are the reason the CI matrix in `.github/workflows/ci.yml` runs three operating
+systems rather than one. A release job that first learns about a platform difference on
+tag day has already failed.
+
+The compiler also builds for `wasm32-unknown-unknown` with its native backend `cfg`'d out,
+which is what a browser playground would need; CI checks that target so it cannot rot
+silently. The playground itself is not built.

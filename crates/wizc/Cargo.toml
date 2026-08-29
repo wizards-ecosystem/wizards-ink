@@ -3,7 +3,11 @@ name = "wizc"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 description = "The Wizzy compiler library — every tool is a thin client of its queries"
+readme = "README.md"
+keywords = ["wizzy", "compiler", "language", "effects", "type-checker"]
+categories = ["compilers", "development-tools"]
 
 [dependencies]
 salsa.workspace = true

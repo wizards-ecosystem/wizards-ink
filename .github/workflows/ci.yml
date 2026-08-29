@@ -61,6 +61,20 @@ jobs:
       - name: every example is already in canonical form
         run: ./target/release/wzi fmt --check examples/v0.1 examples/v0.2
 
+  # The playground and any future browser tooling need the compiler to build
+  # without its native backend. It does today; this keeps it that way. Warnings
+  # are not denied here because the native-only code that `cfg` removes leaves
+  # genuinely dead methods behind.
+  wasm:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo check -p wizc --target wasm32-unknown-unknown
+
   # A number, not a gate. Coverage thresholds get met by writing tests for the
   # lines that are easy to reach, which is the opposite of what the number is
   # for; this reports it and leaves the judgement to a reader.

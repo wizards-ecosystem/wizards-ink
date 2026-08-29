@@ -1,0 +1,163 @@
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  # A release workflow that has never run is a release workflow that does not
+  # work. This lets it be exercised without inventing a tag.
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag to build and publish as a draft"
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  # Native runners for every target: a cross-linker is one more thing that can
+  # be wrong on the day of a release, and GitHub now hosts arm64 for both
+  # Linux and macOS.
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-gnu
+            os: ubuntu-latest
+          - target: x86_64-unknown-linux-musl
+            os: ubuntu-latest
+            packages: musl-tools
+          - target: aarch64-unknown-linux-gnu
+            os: ubuntu-24.04-arm
+          - target: x86_64-apple-darwin
+            os: macos-13
+          - target: aarch64-apple-darwin
+            os: macos-14
+          - target: x86_64-pc-windows-msvc
+            os: windows-latest
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+      - if: matrix.packages
+        run: sudo apt-get update && sudo apt-get install -y ${{ matrix.packages }}
+
+      - run: cargo build --release --locked -p wzi --target ${{ matrix.target }}
+
+      # The archive carries both licences because the package is dual-licensed
+      # and a downloaded binary is the only copy some users will ever hold.
+      - name: package
+        shell: bash
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          [ "${{ github.event_name }}" = "workflow_dispatch" ] && version="${{ inputs.tag }}"
+          version="${version#v}"
+          stem="wzi-${version}-${{ matrix.target }}"
+          mkdir -p "dist/${stem}"
+          if [ "${{ runner.os }}" = "Windows" ]; then
+            cp "target/${{ matrix.target }}/release/wzi.exe" "dist/${stem}/"
+          else
+            cp "target/${{ matrix.target }}/release/wzi" "dist/${stem}/"
+          fi
+          cp README.md LICENSE-MIT LICENSE-APACHE "dist/${stem}/"
+          cd dist
+          if [ "${{ runner.os }}" = "Windows" ]; then
+            7z a "${stem}.zip" "${stem}" > /dev/null
+          else
+            tar czf "${stem}.tar.gz" "${stem}"
+          fi
+          rm -rf "${stem}"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.target }}
+          path: dist/*
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      # One checksum file for the whole release: a user verifying a download
+      # should not have to guess which of six files describes theirs.
+      - name: checksums
+        run: cd dist && sha256sum * > SHA256SUMS
+
+      # A tag with a hyphen in it is a prerelease (v0.1.0-rc.1), and a manual
+      # run is always a draft — nothing published by hand should go out
+      # announced before someone has looked at it.
+      - name: publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            tag="${{ inputs.tag }}"
+            flags="--draft"
+          else
+            tag="${GITHUB_REF_NAME}"
+            case "$tag" in *-*) flags="--prerelease" ;; *) flags="" ;; esac
+          fi
+          gh release create "$tag" dist/* \
+            --title "$tag" \
+            --generate-notes \
+            --target "${GITHUB_SHA}" \
+            $flags
+
+  # Trusted Publishing: GitHub's OIDC identity is exchanged for a crates.io
+  # token that lives minutes and is revoked when the job ends, so this
+  # repository stores no registry credential at all. The `release` environment
+  # carries the required-reviewer rule — a published version can never be
+  # withdrawn or renumbered, so a person approves it.
+  crates-io:
+    needs: [build, publish]
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+
+      # A tag disagreeing with the manifest would publish a number nobody chose,
+      # and the number cannot be reclaimed.
+      - name: the tag names the version being published
+        run: |
+          version=$(cargo metadata --no-deps --format-version 1 \
+            | jq -r '.packages[] | select(.name == "wzi") | .version')
+          if [ "$version" != "${GITHUB_REF_NAME#v}" ]; then
+            echo "tag ${GITHUB_REF_NAME} does not name manifest version ${version}" >&2
+            exit 1
+          fi
+
+      - uses: rust-lang/crates-io-auth-action@v1
+        id: auth
+
+      # `wizc` first: `wzi` depends on it by version, and the registry has to be
+      # able to resolve that dependency before it will accept `wzi`.
+      - name: publish wizc
+        run: cargo publish -p wizc --locked
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+      - name: publish wzi
+        run: cargo publish -p wzi --locked
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
