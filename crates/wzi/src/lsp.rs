@@ -727,6 +727,8 @@ mod tests {
 
     use crate::serve::tests::{PROGRAM, scratch};
 
+    use super::to_uri;
+
     /// Frames a script the way an editor does, runs the server, and unframes
     /// what came back.
     fn talk(messages: &[Value]) -> Vec<Value> {
@@ -773,17 +775,13 @@ mod tests {
             .position(|window| window == needle)
     }
 
-    fn uri(path: &str) -> String {
-        format!("file:///{path}")
-    }
-
     fn opened(path: &str, text: &str) -> Vec<Value> {
         vec![
             json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {} }),
             json!({
                 "jsonrpc": "2.0",
                 "method": "textDocument/didOpen",
-                "params": { "textDocument": { "uri": uri(path), "text": text } },
+                "params": { "textDocument": { "uri": to_uri(path), "text": text } },
             }),
         ]
     }
@@ -859,7 +857,7 @@ mod tests {
             include_str!("../../wizc/tests/fixtures/embedded/projects/rename/semantic/main.wzi"),
         )
         .expect("main source");
-        let document = json!({ "uri": uri(&models.display().to_string()) });
+        let document = json!({ "uri": to_uri(&models.display().to_string()) });
         let out = talk(&script(&[
             &[json!({
                 "jsonrpc": "2.0",
@@ -872,7 +870,7 @@ mod tests {
                 "method": "textDocument/didOpen",
                 "params": {
                     "textDocument": {
-                        "uri": uri(&models.display().to_string()),
+                        "uri": to_uri(&models.display().to_string()),
                         "version": 7,
                         "text": models_source,
                     },
@@ -955,7 +953,7 @@ mod tests {
                 "id": 2,
                 "method": "textDocument/rename",
                 "params": {
-                    "textDocument": { "uri": uri(&models.display().to_string()) },
+                    "textDocument": { "uri": to_uri(&models.display().to_string()) },
                     "position": { "line": 0, "character": 0 },
                     "newName": "entities",
                 },
@@ -1001,7 +999,7 @@ mod tests {
     fn a_second_document_does_not_evict_the_first() {
         let first = scratch("lsp_first.wzi", BROKEN);
         let second = scratch("lsp_second.wzi", PROGRAM);
-        let document = json!({ "uri": uri(&first) });
+        let document = json!({ "uri": to_uri(&first) });
         let out = talk(&script(&[
             &opened(&first, BROKEN),
             &opened(&second, PROGRAM),
@@ -1041,7 +1039,7 @@ mod tests {
     #[test]
     fn a_change_with_nothing_in_it_changes_nothing() {
         let path = scratch("lsp_nochange.wzi", PROGRAM);
-        let document = json!({ "uri": uri(&path) });
+        let document = json!({ "uri": to_uri(&path) });
         let out = talk(&script(&[
             &opened(&path, PROGRAM),
             &[
@@ -1065,7 +1063,7 @@ mod tests {
         // The server advertises whole-document sync; a client sending ranges
         // must not have its buffer replaced by the fragment.
         let path = scratch("lsp_range.wzi", PROGRAM);
-        let document = json!({ "uri": uri(&path) });
+        let document = json!({ "uri": to_uri(&path) });
         let out = talk(&script(&[
             &opened(&path, PROGRAM),
             &[
@@ -1099,7 +1097,7 @@ mod tests {
         // emoji ahead of it count two units each and four bytes each.
         let source = "fn main() uses io {\n    let tag = 1\n    let xs = [\"🎉🎉🎉\", \"{tag}\"]\n    print(\"{xs}\")\n}\n";
         let path = scratch("lsp_wide.wzi", source);
-        let document = json!({ "uri": uri(&path) });
+        let document = json!({ "uri": to_uri(&path) });
         let out = talk(&script(&[
             &opened(&path, source),
             &[json!({
@@ -1119,7 +1117,7 @@ mod tests {
     #[test]
     fn a_fix_it_reaches_the_editor_as_a_code_action() {
         let path = scratch("lsp_fix.wzi", BROKEN);
-        let document = json!({ "uri": uri(&path) });
+        let document = json!({ "uri": to_uri(&path) });
         let out = talk(&script(&[
             &opened(&path, BROKEN),
             &[json!({
@@ -1156,7 +1154,7 @@ mod tests {
     #[test]
     fn closing_a_document_clears_its_squiggles() {
         let path = scratch("lsp_close.wzi", BROKEN);
-        let document = json!({ "uri": uri(&path) });
+        let document = json!({ "uri": to_uri(&path) });
         let out = talk(&script(&[
             &opened(&path, BROKEN),
             &[json!({
@@ -1254,7 +1252,7 @@ mod tests {
     #[test]
     fn hover_completion_and_definition_answer() {
         let path = scratch("lsp_queries.wzi", PROGRAM);
-        let document = json!({ "uri": uri(&path) });
+        let document = json!({ "uri": to_uri(&path) });
         let out = talk(&script(&[
             &opened(&path, PROGRAM),
             &[
@@ -1300,7 +1298,7 @@ mod tests {
             &[json!({
                 "jsonrpc": "2.0", "id": 2, "method": "textDocument/completion",
                 "params": {
-                    "textDocument": { "uri": uri(&path) },
+                    "textDocument": { "uri": to_uri(&path) },
                     "position": { "line": 11, "character": 21 },
                 },
             })],

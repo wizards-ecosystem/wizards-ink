@@ -695,7 +695,10 @@ fn trim_line_end(mut line: String) -> String {
 mod tests {
     use super::*;
 
-    #[cfg(unix)]
+    // Not every Unix lets a name be arbitrary bytes: Apple's filesystems reject
+    // anything that is not valid UTF-8, so the entry this needs cannot be created
+    // there and the case it covers cannot arise.
+    #[cfg(all(unix, not(target_os = "macos")))]
     #[test]
     fn production_directory_listing_rejects_a_non_unicode_name() {
         use std::os::unix::ffi::OsStringExt;
