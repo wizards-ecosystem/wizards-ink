@@ -134,20 +134,20 @@ outside this repository can run them.
 
 **Every channel here is inert while the repository is private.** Releases on a private
 repository are visible only to people who already have access, and crates.io is a *source*
-registry rather than a binary one — publishing to it publishes the compiler itself,
+registry rather than a binary one: publishing to it publishes the compiler itself,
 permanently and publicly, because compiling on the user's machine is how it distributes.
 None of this reaches an outsider before Wizzy goes public. It is plumbing built ahead of that
 decision, not a substitute for it, and the decision is not a tooling one.
 
 The exception is the *name*. crates.io has one global namespace, first-come and permanent, and
-`wzi` and `wizc` are unclaimed today. Claiming them requires publishing something — a
-placeholder would do — which makes it the only part of distribution with a reason to happen
+`wzi` and `wizc` are unclaimed today. Claiming them requires publishing something (a
+placeholder would do), which makes it the only part of distribution with a reason to happen
 before launch. Recorded here as a standing risk rather than a task: as of 2026-08-29 it is
 accepted, not mitigated.
 
 | Channel | State |
 | --- | --- |
-| GitHub Releases | Six native targets — Linux gnu/musl x64, Linux arm64, macOS x64/arm64, Windows x64 — built on `v*` tags by `.github/workflows/release.yml`. **Shipped, unexercised**: no tag has run it yet. |
+| GitHub Releases | Six native targets (Linux gnu/musl x64, Linux arm64, macOS x64/arm64, Windows x64) built on `v*` tags by `.github/workflows/release.yml`. **Shipped, unexercised**: no tag has run it yet. |
 | crates.io | `cargo install wzi`, and a docs.rs page for the `wizc` API. Both crates carry the metadata to publish. **Gated on the repository going public**; names unreserved. |
 | Script installer, package managers | Deferred. Neither is worth owning before the first tagged release proves the archives are right. |
 
@@ -161,7 +161,7 @@ nothing to say when it does.
 
 `wizc` publishes before `wzi`, because `wzi` depends on it and the registry resolves a path
 dependency by its version. That version is written literally in the workspace dependency
-table — Cargo has no way to inherit the workspace version into a dependency requirement —
+table, because Cargo has no way to inherit the workspace version into a dependency requirement,
 so a version bump touches both places.
 
 **Publishing is tokenless.** crates.io Trusted Publishing exchanges GitHub's OIDC identity
