@@ -167,7 +167,10 @@ See [ROADMAP.md](ROADMAP.md) for the path from v0.1 through self-hosting.
 
 ## Getting started
 
-You need a recent stable [Rust toolchain](https://rustup.rs/).
+You need a recent stable [Rust toolchain](https://rustup.rs/). On Windows, clone somewhere
+shallow or run `git config --global core.longpaths true` first: fixtures are named after
+what they prove, the longest path here is 139 characters, and git's default limit of 260
+is reached by a deep enough parent directory. Over it, the checkout is silently empty.
 
 ```sh
 git clone https://github.com/wizards-ecosystem/wizards-ink
