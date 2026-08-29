@@ -1,0 +1,3 @@
+pub effect ai
+
+pub fn later() uses ai {}

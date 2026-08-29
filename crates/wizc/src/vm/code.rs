@@ -237,6 +237,11 @@ pub struct Body {
     /// The one scalar representation a register has for its whole lifetime.
     /// Reused temporaries with different scalar types remain `None`.
     pub scalar_types: Vec<Option<ScalarType>>,
+    /// Interned masks for registers that may hold a structural resource.
+    /// Native regions leave these registers VM-owned so unwinding can close them.
+    pub resource_masks: Vec<Vec<bool>>,
+    /// Resource-mask index for each instruction.
+    pub resource_states: Vec<u32>,
     /// Maximum dead heap cells this activation may retain for same-frame reuse.
     pub reuse_capacity: u32,
     /// Slots that a non-escaping closure shares, so they live in cells.
@@ -325,5 +330,20 @@ impl Program {
         }
         self.cleanups.push(cleanup);
         self.cleanups.len() as u32 - 1
+    }
+}
+
+impl Body {
+    pub(crate) fn holds_resource(&self, pc: usize, reg: Reg) -> bool {
+        let state = *self
+            .resource_states
+            .get(pc)
+            .expect("every instruction has a resource state");
+        self.resource_masks
+            .get(state as usize)
+            .expect("a resource state names an interned mask")
+            .get(reg as usize)
+            .copied()
+            .unwrap_or(false)
     }
 }

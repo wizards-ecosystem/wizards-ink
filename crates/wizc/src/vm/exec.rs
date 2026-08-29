@@ -6,7 +6,9 @@
 //! will work without any assembly ([docs/design/concurrency.md]).
 
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet, VecDeque};
+#[cfg(not(target_family = "wasm"))]
+use std::collections::HashMap;
+use std::collections::{BTreeSet, HashSet, VecDeque};
 use std::rc::Rc;
 
 use crate::ast::BinOp;
@@ -15,10 +17,10 @@ use crate::check::{Checked, world};
 use crate::interp::builtins::Host;
 use crate::interp::heap::{self, FrameContext, TaskContext};
 use crate::interp::value::{
-    Capture, ChanState, ClosureValue, Heap, MapKey, TaskResult, Value, WzList, WzMap, WzSet,
-    checked_float, cleanup_plan, compare_values, drain_deferred, float_binary, format_value,
-    iter_element, iter_len, range_slice_bounds, render_display, slice_list, take_field,
-    take_iter_element, values_equal,
+    Capture, ChanSender, ChanState, ClosureValue, Heap, MapKey, TaskKey, TaskResult, Value, WzList,
+    WzMap, WzSet, checked_float, cleanup_plan, compare_values, drain_deferred, float_binary,
+    format_value, iter_element, iter_len, range_slice_bounds, render_display, slice_list,
+    take_field, take_iter_element, values_equal,
 };
 use crate::interp::{Panic, StackEntry};
 use crate::span::Span;
@@ -210,9 +212,58 @@ enum TaskState {
     #[cfg(not(target_family = "wasm"))]
     ReadyNative(PendingNativeTask),
     Ready(Saved),
-    Blocked(Saved),
-    Waiting(Saved),
+    Blocked(Saved, WaitReason),
+    Waiting(Saved, WaitReason),
     Exiting(TaskExit),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WaitToken {
+    Join(TaskKey),
+    Scope(usize),
+    ScopeFailure(usize),
+    ChannelSend(u64),
+    ChannelReceive(u64),
+}
+
+enum WaitReason {
+    Join(TaskKey),
+    Scope(usize),
+    ScopeFailure(usize),
+    ChannelSend {
+        id: u64,
+        channel: Heap<RefCell<ChanState>>,
+    },
+    ChannelReceive {
+        id: u64,
+        channel: Heap<RefCell<ChanState>>,
+    },
+}
+
+impl WaitReason {
+    fn token(&self) -> WaitToken {
+        match self {
+            Self::Join(task) => WaitToken::Join(*task),
+            Self::Scope(scope) => WaitToken::Scope(*scope),
+            Self::ScopeFailure(scope) => WaitToken::ScopeFailure(*scope),
+            Self::ChannelSend { id, .. } => WaitToken::ChannelSend(*id),
+            Self::ChannelReceive { id, .. } => WaitToken::ChannelReceive(*id),
+        }
+    }
+}
+
+enum TaskResume {
+    ChannelSent(u64),
+    ChannelReceived(u64, Option<Value>),
+}
+
+impl TaskResume {
+    fn token(&self) -> WaitToken {
+        match self {
+            Self::ChannelSent(id) => WaitToken::ChannelSend(*id),
+            Self::ChannelReceived(id, _) => WaitToken::ChannelReceive(*id),
+        }
+    }
 }
 
 enum TaskExit {
@@ -222,6 +273,7 @@ enum TaskExit {
 }
 
 struct Task {
+    key: TaskKey,
     heap: Option<TaskContext>,
     state: TaskState,
     /// The scope that waits for it. `main` is the one task without one.
@@ -229,7 +281,8 @@ struct Task {
     /// Scopes this task has opened, innermost last.
     open: Vec<usize>,
     /// Threads parked in `join()` on this one.
-    joiners: Vec<u32>,
+    joiners: VecDeque<TaskKey>,
+    resume: Option<TaskResume>,
     /// The handle callers hold. It outlives this slot, which is why the slot
     /// can be recycled the moment the thread retires.
     handle: SchedulerTaskHandle,
@@ -244,11 +297,11 @@ enum SchedulerTaskHandle {
 }
 
 impl SchedulerTaskHandle {
-    fn set_running(&self, id: u32) {
+    fn set_running(&self, key: TaskKey) {
         match self {
-            Self::Heap(handle) => *handle.borrow_mut() = TaskResult::Running(id),
+            Self::Heap(handle) => *handle.borrow_mut() = TaskResult::Running(key),
             #[cfg(not(target_family = "wasm"))]
-            Self::Compact(handle) => handle.set_running(id),
+            Self::Compact(handle) => handle.set_running(key),
         }
     }
 
@@ -277,8 +330,8 @@ impl SchedulerTaskHandle {
 
 /// One `scope { }` block: the tasks it started, and the failure that killed it.
 struct Scope {
-    owner: usize,
-    children: Vec<usize>,
+    owner: TaskKey,
+    children: Vec<TaskKey>,
     live: usize,
     failure: Option<Box<Panic>>,
 }
@@ -294,9 +347,11 @@ pub struct Vm<'a> {
     /// Scheduler slots. A retired thread's slot is emptied and reused, so a
     /// program that spawns forever does not grow forever.
     tasks: Vec<Option<Task>>,
-    free_tasks: Vec<usize>,
+    task_generations: Vec<u64>,
+    free_tasks: BTreeSet<usize>,
     scopes: Vec<Option<Scope>>,
-    free_scopes: Vec<usize>,
+    free_scopes: BTreeSet<usize>,
+    next_channel: u64,
     current: usize,
     ready: VecDeque<usize>,
     ready_queued: Vec<bool>,
@@ -346,18 +401,30 @@ impl<'a> Vm<'a> {
             frames: Vec::new(),
             regs: Vec::new(),
             tasks: vec![Some(Task {
+                key: TaskKey {
+                    slot: 0,
+                    generation: 0,
+                },
                 heap: Some(root_heap),
                 state: TaskState::Running,
                 scope: None,
                 open: Vec::new(),
-                joiners: Vec::new(),
-                handle: SchedulerTaskHandle::Heap(Heap::new(RefCell::new(TaskResult::Running(0)))),
+                joiners: VecDeque::new(),
+                resume: None,
+                handle: SchedulerTaskHandle::Heap(Heap::new(RefCell::new(TaskResult::Running(
+                    TaskKey {
+                        slot: 0,
+                        generation: 0,
+                    },
+                )))),
                 cancelling: false,
                 global_cancel: false,
             })],
-            free_tasks: Vec::new(),
+            task_generations: vec![0],
+            free_tasks: BTreeSet::new(),
             scopes: Vec::new(),
-            free_scopes: Vec::new(),
+            free_scopes: BTreeSet::new(),
+            next_channel: 0,
             current: 0,
             ready: VecDeque::new(),
             ready_queued: vec![false],
@@ -1263,7 +1330,7 @@ impl<'a> Vm<'a> {
                 if let Some(panic) = self.pending_failure(Site { module, span }) {
                     return Err(panic);
                 }
-                self.park(false, Site { module, span })?;
+                self.park(None, Site { module, span })?;
                 return Ok(None);
             }
         }
@@ -1972,9 +2039,14 @@ impl<'a> Vm<'a> {
         });
         state.set_pc(pc);
         state.clear_all();
-        let registers = self.program.body(body).registers as usize;
+        let body_info = self.program.body(body);
+        let registers = body_info.registers as usize;
         for reg in 0..registers {
             let at = base + reg;
+            if body_info.holds_resource(pc, reg as Reg) {
+                state.mark_opaque(reg as Reg);
+                continue;
+            }
             if matches!(self.regs[at], Slot::Native(_)) {
                 let Slot::Native(value) = std::mem::replace(&mut self.regs[at], Slot::Uninit)
                 else {
@@ -2043,11 +2115,12 @@ impl<'a> Vm<'a> {
 
     #[cfg(not(target_family = "wasm"))]
     fn export_native(&mut self, index: usize) {
-        let (body, base) = {
+        let (body, base, pc) = {
             let frame = &self.frames[index];
-            (frame.body, frame.base)
+            (frame.body, frame.base, frame.pc)
         };
-        let registers = self.program.body(body).registers as usize;
+        let body_info = self.program.body(body);
+        let registers = body_info.registers as usize;
         self.regs.resize_with(base + registers, || Slot::Uninit);
         let borrow_owners: Vec<_> = {
             let state = self.frames[index]
@@ -2065,6 +2138,9 @@ impl<'a> Vm<'a> {
         };
         for reg in 0..registers {
             let reg = reg as Reg;
+            if body_info.holds_resource(pc, reg) {
+                continue;
+            }
             let state = self.frames[index]
                 .native
                 .as_mut()
@@ -2098,6 +2174,7 @@ impl<'a> Vm<'a> {
 
     /// Pops the returning frame, copies inout parameters back, and hands the
     /// value to the caller.
+    #[cfg(not(target_family = "wasm"))]
     fn finish_frame(&mut self, value: Value) -> Trap<Value> {
         self.finish_frame_slot(Slot::from_value(value))
     }
@@ -2805,9 +2882,21 @@ impl<'a> Vm<'a> {
                 Ok(None)
             }
             Callee::Value(reg) => {
-                let args = self.collect(base, start, count, false);
                 let value = self.read_reg(base, reg);
+                // A blocking builtin behind a value parks and re-runs this
+                // instruction, so its argument window must survive the retry.
+                let restartable = matches!(&value, Value::Builtin(id)
+                    if blocking(self.checked.world.builtin(*id).kind));
+                let args = self.collect(base, start, count, restartable);
                 if let Some(result) = self.enter_value(value, args, dst, base, site)? {
+                    if restartable {
+                        for offset in 0..count {
+                            let at = base + (start + offset) as usize;
+                            if !matches!(self.regs[at], Slot::Cell(_)) {
+                                self.regs[at] = Slot::Uninit;
+                            }
+                        }
+                    }
                     self.set_reg(base, dst, result);
                 }
                 Ok(None)
@@ -2967,6 +3056,24 @@ impl<'a> Vm<'a> {
         self.tasks[id].as_mut().expect("a live thread")
     }
 
+    fn current_key(&self) -> TaskKey {
+        self.task(self.current).key
+    }
+
+    fn task_by_key(&self, key: TaskKey) -> Option<&Task> {
+        self.tasks
+            .get(key.slot as usize)
+            .and_then(Option::as_ref)
+            .filter(|task| task.key == key)
+    }
+
+    fn task_by_key_mut(&mut self, key: TaskKey) -> Option<&mut Task> {
+        self.tasks
+            .get_mut(key.slot as usize)
+            .and_then(Option::as_mut)
+            .filter(|task| task.key == key)
+    }
+
     fn scope(&self, id: usize) -> &Scope {
         self.scopes[id].as_ref().expect("an open scope")
     }
@@ -3034,27 +3141,47 @@ impl<'a> Vm<'a> {
         self.ready.remove(at);
     }
 
-    /// Whether any of these slots still holds a thread that could act.
-    fn any_live(&self, slots: &[u32]) -> bool {
-        slots.iter().any(|id| self.tasks[*id as usize].is_some())
+    fn is_waiting(&self, key: TaskKey, token: WaitToken) -> bool {
+        self.task_by_key(key).is_some_and(|task| {
+            matches!(
+                &task.state,
+                TaskState::Blocked(_, reason) | TaskState::Waiting(_, reason)
+                    if reason.token() == token
+            )
+        })
     }
 
-    fn park(&mut self, blocked: bool, site: Site) -> Trap<()> {
-        if blocked && !self.runnable() {
+    fn take_resume(&mut self, token: WaitToken) -> Option<TaskResume> {
+        let task = self.task_mut(self.current);
+        if task
+            .resume
+            .as_ref()
+            .is_some_and(|reply| reply.token() == token)
+        {
+            task.resume.take()
+        } else {
+            None
+        }
+    }
+
+    fn park(&mut self, reason: Option<WaitReason>, site: Site) -> Trap<()> {
+        if reason.is_some() && !self.runnable() {
             return Err(self.raise_boxed(site.module, site.span, DEADLOCK.to_string()));
         }
         drain_deferred(DEFERRED_DROP_BUDGET);
         let saved = self.take_state();
         let current = self.current;
-        self.task_mut(current).state = if blocked {
-            TaskState::Blocked(saved)
-        } else {
-            self.enqueue_ready(current);
-            TaskState::Ready(saved)
+        self.task_mut(current).state = match reason {
+            Some(reason) => TaskState::Blocked(saved, reason),
+            None => {
+                self.enqueue_ready(current);
+                TaskState::Ready(saved)
+            }
         };
         self.schedule(site)
     }
 
+    #[cfg_attr(target_family = "wasm", allow(clippy::never_loop))]
     fn schedule(&mut self, site: Site) -> Trap<()> {
         loop {
             if self.ready.is_empty() {
@@ -3158,25 +3285,59 @@ impl<'a> Vm<'a> {
         Err(self.raise_boxed(site.module, site.span, DEADLOCK.to_string()))
     }
 
-    fn wake(&mut self, id: usize) {
-        let Some(task) = self.tasks[id].as_mut() else {
-            return;
-        };
-        if !matches!(task.state, TaskState::Blocked(_) | TaskState::Waiting(_)) {
-            return;
-        }
-        let state = std::mem::replace(&mut task.state, TaskState::Running);
-        let saved = match state {
-            TaskState::Blocked(saved) | TaskState::Waiting(saved) => saved,
-            _ => unreachable!("just matched"),
-        };
-        task.state = TaskState::Ready(saved);
-        self.enqueue_ready(id);
+    fn wake(&mut self, key: TaskKey, token: WaitToken) -> bool {
+        self.wake_with(key, token, None)
     }
 
-    fn wake_all(&mut self, ids: Vec<u32>) {
-        for id in ids {
-            self.wake(id as usize);
+    fn wake_with(&mut self, key: TaskKey, token: WaitToken, resume: Option<TaskResume>) -> bool {
+        {
+            let Some(task) = self.task_by_key_mut(key) else {
+                return false;
+            };
+            let state = std::mem::replace(&mut task.state, TaskState::Running);
+            let saved = match state {
+                TaskState::Blocked(saved, reason) | TaskState::Waiting(saved, reason)
+                    if reason.token() == token =>
+                {
+                    saved
+                }
+                state => {
+                    task.state = state;
+                    return false;
+                }
+            };
+            debug_assert!(task.resume.is_none());
+            task.resume = resume;
+            task.state = TaskState::Ready(saved);
+        }
+        self.enqueue_ready(key.slot as usize);
+        true
+    }
+
+    fn unlink_wait(&mut self, key: TaskKey, reason: &WaitReason) {
+        match reason {
+            WaitReason::Join(target) => {
+                if let Some(task) = self.task_by_key_mut(*target) {
+                    task.joiners.retain(|joiner| *joiner != key);
+                }
+            }
+            WaitReason::ChannelSend { id, channel } => {
+                if channel.borrow().id == *id {
+                    channel
+                        .borrow_mut()
+                        .senders
+                        .retain(|sender| sender.task != key);
+                }
+            }
+            WaitReason::ChannelReceive { id, channel } => {
+                if channel.borrow().id == *id {
+                    channel
+                        .borrow_mut()
+                        .receivers
+                        .retain(|waiter| *waiter != key);
+                }
+            }
+            WaitReason::Scope(_) | WaitReason::ScopeFailure(_) => {}
         }
     }
 
@@ -3276,27 +3437,40 @@ impl<'a> Vm<'a> {
             .open
             .last()
             .expect("the checker requires an enclosing scope");
-        let id = match self.free_tasks.pop() {
-            Some(id) => id,
+        let (id, generation) = match self.free_tasks.pop_first() {
+            Some(id) => {
+                let generation = self.task_generations[id]
+                    .checked_add(1)
+                    .expect("a scheduler task generation is exhausted");
+                self.task_generations[id] = generation;
+                (id, generation)
+            }
             None => {
                 self.tasks.push(None);
                 self.ready_queued.push(false);
-                self.tasks.len() - 1
+                self.task_generations.push(0);
+                (self.tasks.len() - 1, 0)
             }
         };
-        handle.set_running(id as u32);
+        let key = TaskKey {
+            slot: u32::try_from(id).expect("the scheduler supports at most u32::MAX task slots"),
+            generation,
+        };
+        handle.set_running(key);
         self.tasks[id] = Some(Task {
+            key,
             heap: needs_heap.then(|| TaskContext::new(false)),
             state,
             scope: Some(scope),
             open: Vec::new(),
-            joiners: Vec::new(),
+            joiners: VecDeque::new(),
+            resume: None,
             handle,
             cancelling: false,
             global_cancel: false,
         });
         let s = self.scope_mut(scope);
-        s.children.push(id);
+        s.children.push(key);
         s.live += 1;
         debug_assert_eq!(self.current, parent);
         self.enqueue_ready(id);
@@ -3317,12 +3491,12 @@ impl<'a> Vm<'a> {
 
     fn open_scope(&mut self) {
         let scope = Scope {
-            owner: self.current,
+            owner: self.current_key(),
             children: Vec::new(),
             live: 0,
             failure: None,
         };
-        let id = match self.free_scopes.pop() {
+        let id = match self.free_scopes.pop_first() {
             Some(id) => {
                 self.scopes[id] = Some(scope);
                 id
@@ -3337,7 +3511,7 @@ impl<'a> Vm<'a> {
 
     fn free_scope(&mut self, id: usize) {
         self.scopes[id] = None;
-        self.free_scopes.push(id);
+        self.free_scopes.insert(id);
     }
 
     fn free_task(&mut self, id: usize) {
@@ -3346,7 +3520,7 @@ impl<'a> Vm<'a> {
         if let Some(heap) = &mut task.heap {
             heap.finish();
         }
-        self.free_tasks.push(id);
+        self.free_tasks.insert(id);
     }
 
     /// Leaves the innermost scope, once every task it started has finished.
@@ -3359,7 +3533,7 @@ impl<'a> Vm<'a> {
         let scope = *self.task(current).open.last().expect("a scope to close");
         if self.scope(scope).live > 0 {
             self.retry();
-            self.park(true, site)?;
+            self.park(Some(WaitReason::Scope(scope)), site)?;
             return Ok(false);
         }
         self.task_mut(current).open.pop();
@@ -3413,17 +3587,18 @@ impl<'a> Vm<'a> {
 
     /// Takes a finished thread out of its scope's ledger and wakes whoever is
     /// waiting on that scope.
-    fn retire(&mut self, id: usize) {
-        let Some(scope) = self.task(id).scope else {
+    fn retire(&mut self, key: TaskKey) {
+        let Some(scope) = self.task_by_key(key).and_then(|task| task.scope) else {
             return;
         };
         let entry = self.scope_mut(scope);
         entry.live -= 1;
-        entry.children.retain(|child| *child != id);
+        entry.children.retain(|child| *child != key);
         let empty = entry.live == 0;
         let owner = self.scope(scope).owner;
         if empty {
-            self.wake(owner);
+            self.wake(owner, WaitToken::Scope(scope));
+            self.wake(owner, WaitToken::ScopeFailure(scope));
             self.try_finish_exit(owner);
         }
     }
@@ -3435,17 +3610,21 @@ impl<'a> Vm<'a> {
 
     fn complete_task(&mut self, value: Value) {
         let id = self.current;
+        let key = self.current_key();
         self.regs.clear();
         self.stack = Rc::new(Vec::new());
         self.task(id).handle.set_done(value);
         let joiners = std::mem::take(&mut self.task_mut(id).joiners);
-        self.wake_all(joiners);
-        self.retire(id);
+        for joiner in joiners {
+            self.wake(joiner, WaitToken::Join(key));
+        }
+        self.retire(key);
         self.free_task(id);
     }
 
     fn fail_task(&mut self, panic: Box<Panic>) -> Trap<()> {
         let id = self.current;
+        let key = self.current_key();
         let site = Site {
             module: panic.module,
             span: panic.span,
@@ -3462,41 +3641,80 @@ impl<'a> Vm<'a> {
             Self::append_failure(&mut self.scope_mut(scope).failure, panic);
         }
         for child in self.scope(scope).children.clone() {
-            if child != id {
+            if child != key {
                 self.cancel_task(child);
             }
         }
         let owner = self.scope(scope).owner;
-        self.wait_for_failure(owner);
+        self.wait_for_failure(owner, scope);
         self.start_exit(id, TaskExit::Child);
         self.schedule(site)
     }
 
-    fn wait_for_failure(&mut self, id: usize) {
-        let Some(task) = self.tasks.get_mut(id).and_then(Option::as_mut) else {
+    fn wait_for_failure(&mut self, key: TaskKey, scope: usize) {
+        let Some(task) = self.task_by_key_mut(key) else {
             return;
         };
         let state = std::mem::replace(&mut task.state, TaskState::Running);
         let was_ready = matches!(state, TaskState::Ready(_));
-        task.state = match state {
-            TaskState::Ready(saved) | TaskState::Blocked(saved) => TaskState::Waiting(saved),
-            other => other,
+        let (state, old_wait, parked) = match state {
+            TaskState::Ready(saved) => (
+                TaskState::Waiting(saved, WaitReason::ScopeFailure(scope)),
+                None,
+                true,
+            ),
+            TaskState::Blocked(saved, reason) | TaskState::Waiting(saved, reason) => (
+                TaskState::Waiting(saved, WaitReason::ScopeFailure(scope)),
+                Some(reason),
+                true,
+            ),
+            other => (other, None, false),
         };
+        let task = self.task_by_key_mut(key).expect("the owner stays live");
+        task.state = state;
+        if parked {
+            // A resume delivered for the abandoned wait dies with the scope:
+            // the owner wakes into the failure, not into the old operation.
+            task.resume = None;
+        }
+        if let Some(reason) = old_wait {
+            self.unlink_wait(key, &reason);
+        }
         if was_ready {
-            self.remove_ready(id);
+            self.remove_ready(key.slot as usize);
         }
     }
 
-    fn cancel_task(&mut self, id: usize) {
-        let Some(task) = self.tasks.get(id).and_then(Option::as_ref) else {
+    fn cancel_task(&mut self, key: TaskKey) {
+        let Some(task) = self.task_by_key(key) else {
             return;
         };
         if matches!(task.state, TaskState::Exiting(_)) || task.cancelling {
             return;
         }
         let scopes = task.open.clone();
-        self.task_mut(id).cancelling = true;
-        self.wake(id);
+        self.task_by_key_mut(key)
+            .expect("the task stays live")
+            .cancelling = true;
+        let state = {
+            let task = self.task_by_key_mut(key).expect("the task stays live");
+            std::mem::replace(&mut task.state, TaskState::Running)
+        };
+        let (state, old_wait, woke) = match state {
+            TaskState::Blocked(saved, reason) | TaskState::Waiting(saved, reason) => {
+                (TaskState::Ready(saved), Some(reason), true)
+            }
+            state => (state, None, false),
+        };
+        self.task_by_key_mut(key)
+            .expect("the task stays live")
+            .state = state;
+        if let Some(reason) = old_wait {
+            self.unlink_wait(key, &reason);
+        }
+        if woke {
+            self.enqueue_ready(key.slot as usize);
+        }
         for scope in scopes {
             for child in self.scope(scope).children.clone() {
                 self.cancel_task(child);
@@ -3505,16 +3723,17 @@ impl<'a> Vm<'a> {
     }
 
     fn cancel_machine(&mut self, initiator: usize) {
-        let tasks: Vec<usize> = self
+        let tasks: Vec<TaskKey> = self
             .tasks
             .iter()
-            .enumerate()
-            .filter_map(|(id, task)| task.as_ref().map(|_| id))
+            .filter_map(|task| task.as_ref().map(|task| task.key))
             .collect();
-        for id in tasks {
-            self.task_mut(id).global_cancel = true;
-            if id != initiator {
-                self.cancel_task(id);
+        for key in tasks {
+            self.task_by_key_mut(key)
+                .expect("the task stays live")
+                .global_cancel = true;
+            if key.slot as usize != initiator {
+                self.cancel_task(key);
             }
         }
     }
@@ -3561,12 +3780,13 @@ impl<'a> Vm<'a> {
 
     fn start_exit(&mut self, id: usize, exit: TaskExit) {
         self.cancel_open_children(id);
+        let key = self.task(id).key;
         self.task_mut(id).state = TaskState::Exiting(exit);
-        self.try_finish_exit(id);
+        self.try_finish_exit(key);
     }
 
-    fn try_finish_exit(&mut self, id: usize) {
-        let Some(task) = self.tasks.get(id).and_then(Option::as_ref) else {
+    fn try_finish_exit(&mut self, key: TaskKey) {
+        let Some(task) = self.task_by_key(key) else {
             return;
         };
         if !matches!(task.state, TaskState::Exiting(_))
@@ -3575,7 +3795,8 @@ impl<'a> Vm<'a> {
             return;
         }
 
-        let scopes = std::mem::take(&mut self.task_mut(id).open);
+        let id = key.slot as usize;
+        let scopes = std::mem::take(&mut self.task_by_key_mut(key).expect("a live task").open);
         let mut failures = Vec::new();
         for scope in scopes.into_iter().rev() {
             if let Some(failure) = self.scope_mut(scope).failure.take() {
@@ -3616,8 +3837,10 @@ impl<'a> Vm<'a> {
                 }
                 self.task(id).handle.set_cancelled();
                 let joiners = std::mem::take(&mut self.task_mut(id).joiners);
-                self.wake_all(joiners);
-                self.retire(id);
+                for joiner in joiners {
+                    self.wake(joiner, WaitToken::Join(key));
+                }
+                self.retire(key);
                 self.free_task(id);
             }
         }
@@ -3671,14 +3894,23 @@ impl<'a> Vm<'a> {
                     "joined a task that its scope cancelled".to_string(),
                 ));
             }
-            TaskResult::Running(id) => *id as usize,
+            TaskResult::Running(key) => *key,
         };
-        let current = self.current as u32;
-        if !self.task(running).joiners.contains(&current) {
-            self.task_mut(running).joiners.push(current);
+        let current = self.current_key();
+        let target = self
+            .task_by_key_mut(running)
+            .expect("a running task handle names its live generation");
+        if !target.joiners.contains(&current) {
+            target.joiners.push_back(current);
         }
         self.retry();
-        self.park(true, site)?;
+        if let Err(panic) = self.park(Some(WaitReason::Join(running)), site) {
+            self.task_by_key_mut(running)
+                .expect("a deadlocked join target stays live")
+                .joiners
+                .retain(|joiner| *joiner != current);
+            return Err(panic);
+        }
         Ok(None)
     }
 
@@ -3693,17 +3925,28 @@ impl<'a> Vm<'a> {
                 format!("channel capacity {capacity} is negative"),
             ));
         }
+        let id = self.next_channel;
+        self.next_channel = id.checked_add(1).expect("channel identities are exhausted");
         Ok(Some(Value::Chan(Heap::new(RefCell::new(ChanState {
+            id,
             capacity: *capacity as usize,
             queue: VecDeque::new(),
             closed: false,
-            senders: Vec::new(),
-            receivers: Vec::new(),
+            senders: VecDeque::new(),
+            receivers: VecDeque::new(),
         })))))
     }
 
     fn chan_send(&mut self, handle: &Value, value: Value, site: Site) -> Trap<Option<Value>> {
         let chan = chan_of(handle);
+        let id = chan.borrow().id;
+        if let Some(reply) = self.take_resume(WaitToken::ChannelSend(id)) {
+            let TaskResume::ChannelSent(reply_id) = reply else {
+                unreachable!("a channel-send wake has a send reply")
+            };
+            debug_assert_eq!(reply_id, id);
+            return Ok(Some(Value::unit()));
+        }
         if chan.borrow().closed {
             return Err(self.raise_boxed(
                 site.module,
@@ -3711,77 +3954,158 @@ impl<'a> Vm<'a> {
                 "sent on a closed channel".to_string(),
             ));
         }
-        // Capacity 0 is a rendezvous: the send completes only once a receiver
-        // is already waiting for it.
+        let receiver = {
+            let mut state = chan.borrow_mut();
+            loop {
+                let Some(receiver) = state.receivers.pop_front() else {
+                    break None;
+                };
+                if self.is_waiting(receiver, WaitToken::ChannelReceive(id)) {
+                    break Some(receiver);
+                }
+            }
+        };
+        if let Some(receiver) = receiver {
+            assert!(self.wake_with(
+                receiver,
+                WaitToken::ChannelReceive(id),
+                Some(TaskResume::ChannelReceived(id, Some(value))),
+            ));
+            return Ok(Some(Value::unit()));
+        }
         let room = {
             let state = chan.borrow();
-            if state.capacity == 0 {
-                state.queue.is_empty() && self.any_live(&state.receivers)
-            } else {
-                state.queue.len() < state.capacity
-            }
+            state.queue.len() < state.capacity
         };
-        if !room {
-            let current = self.current as u32;
-            let mut state = chan.borrow_mut();
-            if !state.senders.contains(&current) {
-                state.senders.push(current);
-            }
-            drop(state);
-            self.retry();
-            self.park(true, site)?;
-            return Ok(None);
-        }
-        let waiting = {
+        if room {
             let mut state = chan.borrow_mut();
             state.queue.push_back(value);
-            std::mem::take(&mut state.receivers)
+            return Ok(Some(Value::unit()));
+        }
+
+        let current = self.current_key();
+        chan.borrow_mut().senders.push_back(ChanSender {
+            task: current,
+            value,
+        });
+        self.retry();
+        let reason = WaitReason::ChannelSend {
+            id,
+            channel: chan.clone(),
         };
-        self.wake_all(waiting);
-        Ok(Some(Value::unit()))
+        if let Err(panic) = self.park(Some(reason), site) {
+            chan.borrow_mut()
+                .senders
+                .retain(|sender| sender.task != current);
+            return Err(panic);
+        }
+        Ok(None)
     }
 
     fn chan_receive(&mut self, handle: &Value, site: Site) -> Trap<Option<Value>> {
         let chan = chan_of(handle);
-        let taken = {
-            let mut state = chan.borrow_mut();
-            state
-                .queue
-                .pop_front()
-                .map(|value| (value, std::mem::take(&mut state.senders)))
-        };
-        if let Some((value, waiting)) = taken {
-            self.wake_all(waiting);
+        let id = chan.borrow().id;
+        if let Some(reply) = self.take_resume(WaitToken::ChannelReceive(id)) {
+            let TaskResume::ChannelReceived(reply_id, value) = reply else {
+                unreachable!("a channel-receive wake has a receive reply")
+            };
+            debug_assert_eq!(reply_id, id);
+            return Ok(Some(
+                value.map_or_else(|| self.none(), |value| self.some(value)),
+            ));
+        }
+
+        let taken = chan.borrow_mut().queue.pop_front();
+        if let Some(value) = taken {
+            let sender = {
+                let mut state = chan.borrow_mut();
+                loop {
+                    let Some(sender) = state.senders.pop_front() else {
+                        break None;
+                    };
+                    if self.is_waiting(sender.task, WaitToken::ChannelSend(id)) {
+                        break Some(sender);
+                    }
+                }
+            };
+            if let Some(sender) = sender {
+                chan.borrow_mut().queue.push_back(sender.value);
+                assert!(self.wake_with(
+                    sender.task,
+                    WaitToken::ChannelSend(id),
+                    Some(TaskResume::ChannelSent(id)),
+                ));
+            }
             return Ok(Some(self.some(value)));
         }
-        if chan.borrow().closed {
+
+        let sender = {
+            let mut state = chan.borrow_mut();
+            loop {
+                let Some(sender) = state.senders.pop_front() else {
+                    break None;
+                };
+                if self.is_waiting(sender.task, WaitToken::ChannelSend(id)) {
+                    break Some(sender);
+                }
+            }
+        };
+        if let Some(sender) = sender {
+            // A rendezvous completes the send first: the sender re-runs, hands
+            // its value over, and only then does this receive resume. Its
+            // parked copy of the value is dropped with the entry.
+            assert!(self.wake(sender.task, WaitToken::ChannelSend(id)));
+        } else if chan.borrow().closed {
             return Ok(Some(self.none()));
         }
-        let waiting = {
-            let current = self.current as u32;
-            let mut state = chan.borrow_mut();
-            if !state.receivers.contains(&current) {
-                state.receivers.push(current);
-            }
-            // A waiting receiver is exactly what a rendezvous send waits for.
-            std::mem::take(&mut state.senders)
-        };
-        self.wake_all(waiting);
+        let current = self.current_key();
+        chan.borrow_mut().receivers.push_back(current);
         self.retry();
-        self.park(true, site)?;
+        let reason = WaitReason::ChannelReceive {
+            id,
+            channel: chan.clone(),
+        };
+        if let Err(panic) = self.park(Some(reason), site) {
+            chan.borrow_mut()
+                .receivers
+                .retain(|receiver| *receiver != current);
+            return Err(panic);
+        }
         Ok(None)
     }
 
     fn chan_close(&mut self, handle: &Value) -> Trap<Option<Value>> {
         let chan = chan_of(handle);
-        let waiting = {
+        let id = chan.borrow().id;
+        let (receivers, senders) = {
             let mut state = chan.borrow_mut();
             state.closed = true;
-            let mut waiting: Vec<u32> = state.senders.drain(..).collect();
-            waiting.append(&mut state.receivers);
-            waiting
+            let mut receivers = Vec::new();
+            while let Some(receiver) = state.receivers.pop_front() {
+                if self.is_waiting(receiver, WaitToken::ChannelReceive(id)) {
+                    receivers.push((receiver, state.queue.pop_front()));
+                }
+            }
+            let senders: Vec<_> = state
+                .senders
+                .drain(..)
+                .filter_map(|sender| {
+                    self.is_waiting(sender.task, WaitToken::ChannelSend(id))
+                        .then_some(sender.task)
+                })
+                .collect();
+            (receivers, senders)
         };
-        self.wake_all(waiting);
+        for (receiver, value) in receivers {
+            assert!(self.wake_with(
+                receiver,
+                WaitToken::ChannelReceive(id),
+                Some(TaskResume::ChannelReceived(id, value)),
+            ));
+        }
+        for sender in senders {
+            self.wake(sender, WaitToken::ChannelSend(id));
+        }
         Ok(Some(Value::unit()))
     }
 

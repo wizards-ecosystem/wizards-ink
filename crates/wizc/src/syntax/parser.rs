@@ -146,13 +146,12 @@ impl<'s> Parser<'s> {
         if self.eat(kind) {
             return;
         }
-        // A reserved word where a name goes is a name the author meant to
+        // A keyword where a name goes is the name the author meant to
         // write. Saying `expected an identifier` leaves them looking at a
         // word that plainly is one, so say which word and why — and take it,
-        // so the field or parameter still has a name and the rest of the
-        // construct parses instead of resynchronising around it.
-        if kind == T::Ident && matches!(self.nth(0), T::Reserved | T::Opaque) {
-            let diagnostic = self.reserved_diagnostic();
+        // so recovery keeps the surrounding construct intact.
+        if kind == T::Ident && self.nth(0) != T::Ident && self.nth(0).is_word() {
+            let diagnostic = self.name_keyword_diagnostic();
             self.diagnostics.push(diagnostic);
             self.advance();
             return;
@@ -287,6 +286,18 @@ impl<'s> Parser<'s> {
         let m = self.open();
         self.advance();
         self.close(m, ErrorTree)
+    }
+
+    fn name_keyword_diagnostic(&mut self) -> Diagnostic {
+        if matches!(self.nth(0), T::Reserved | T::Opaque) {
+            return self.reserved_diagnostic();
+        }
+        let text = self.cur_text();
+        Diagnostic::error(
+            "keyword-name",
+            self.cur_span(),
+            format!("`{text}` is a keyword and cannot be used as a name"),
+        )
     }
 
     fn reserved_diagnostic(&mut self) -> Diagnostic {

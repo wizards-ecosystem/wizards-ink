@@ -1,0 +1,32 @@
+enum Choice {
+    First(Channel<Int>)
+    Second(Channel<Int>)
+}
+
+fn choose(first: Channel<Int>, second: Channel<Int>, use_first: Bool) -> Choice {
+    if use_first { Choice.First(first) } else { Choice.Second(second) }
+}
+
+fn main() {
+    let first: Channel<Int> = channel(2)
+    let second: Channel<Int> = channel(2)
+    let choice = choose(first, second, true)
+    scope deterministic {
+        match choice {
+            Choice.First(channel) => {
+                let task = spawn {
+                    channel.send(1)
+                    channel.close()
+                }
+                task.join()
+            }
+            Choice.Second(channel) => {
+                let task = spawn {
+                    channel.send(2)
+                    channel.close()
+                }
+                task.join()
+            }
+        }
+    }
+}

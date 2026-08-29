@@ -57,10 +57,12 @@ fn the_codes_that_matter_most_are_explained() {
         "nondeterministic-channel",
         "deterministic-channel-unknown",
         "deterministic-owner-unknown",
+        "deterministic-cleanup-unknown",
         "deterministic-unknown",
         "deterministic-termination",
         "nondeterministic-scope",
         "deterministic-effect",
+        "opaque-copy-contract",
     ] {
         assert!(
             wizc::explain::explain(code).is_some(),
@@ -95,6 +97,12 @@ fn explanations_name_the_current_collection_and_reserved_surfaces() {
         !reserved.contains("reserved for a future version"),
         "{reserved}"
     );
+
+    let keyword =
+        wizc::explain::explain("keyword-name").expect("active keyword names have an explanation");
+    assert!(keyword.contains("active Wizzy syntax"), "{keyword}");
+    assert!(keyword.contains("recovered syntax tree"), "{keyword}");
+    assert!(keyword.contains("Rename"), "{keyword}");
 }
 
 /// The other direction, which is the one that drifted.

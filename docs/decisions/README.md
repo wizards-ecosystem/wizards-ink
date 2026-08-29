@@ -94,6 +94,8 @@ date nor untracked prose silently wins.
 | [0084](0084-information-flow-is-not-authority.md) | Per-value information flow is separate from authority; exact flows replace heuristics |
 | [0085](0085-the-core-gate-is-an-executable-relation.md) | The Core gate requires complete executable rules and rule-to-fixture traceability |
 | [0086](0086-native-execution-holds-the-performance-gate.md) | Native execution holds the performance gate; optimized RC remains the memory model |
+| [0087](0087-public-opaque-types-carry-the-copy-contract.md) | A public ordinary opaque type's hidden representation must be structurally `Copy` |
+| [0088](0088-deterministic-scopes-count-owners-by-task.md) | Deterministic-scope owners are counted by task, not by site |
 
 ## Researched and not taken
 

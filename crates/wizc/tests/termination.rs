@@ -158,6 +158,17 @@ fn root_exit_closes_every_live_resource_before_returning() {
 }
 
 #[test]
+fn exit_during_a_later_operand_cleans_an_owned_temporary() {
+    let observed = same(include_str!(
+        "fixtures/embedded/programs/termination/exit_during_a_later_operand_cleans_an_owned_temporary-01.wzi"
+    ));
+    assert_eq!(observed.outcome.code, 7);
+    assert!(observed.outcome.failure.is_none());
+    assert_eq!(observed.stdout, "closed operand\n");
+    assert_eq!(observed.exits, [7]);
+}
+
+#[test]
 fn the_first_exit_wins_and_cleanup_exits_do_not_skip_later_cleanup() {
     let observed = same(include_str!(
         "fixtures/embedded/programs/termination/the_first_exit_wins_and_cleanup_exits_do_not_skip_later_cleanup-01.wzi"

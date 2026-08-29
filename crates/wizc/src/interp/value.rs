@@ -2,6 +2,7 @@ use std::cell::RefCell;
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::ops::{Deref, Range};
+#[cfg(not(target_family = "wasm"))]
 use std::rc::Rc;
 
 use crate::ast::{Align, BinOp, ClosureId, FmtKind, FormatSpec, ItemId};
@@ -52,11 +53,13 @@ pub struct WzList {
 }
 
 #[derive(Clone)]
+#[cfg(not(target_family = "wasm"))]
 pub(crate) struct NativeIntList {
     storage: Heap<Vec<Value>>,
     values: Rc<Vec<i64>>,
 }
 
+#[cfg(not(target_family = "wasm"))]
 impl NativeIntList {
     pub(crate) fn new() -> Self {
         Self {
@@ -190,6 +193,7 @@ impl WzList {
         &self.storage[self.start..self.start + self.len]
     }
 
+    #[cfg(not(target_family = "wasm"))]
     pub(crate) fn is_unique(&self) -> bool {
         self.storage.is_unique()
     }
@@ -502,23 +506,36 @@ pub(crate) fn byte_slice_string(
     Ok(Value::str(&text[start..end]))
 }
 
-/// What a `Task<T>` handle holds. `Running` names the scheduler's slot; once
-/// the thread is done the slot is gone and the answer lives here.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TaskKey {
+    pub(crate) slot: u32,
+    pub(crate) generation: u64,
+}
+
+/// What a `Task<T>` handle holds. `Running` names one logical use of a
+/// scheduler slot; once the thread is done the slot is gone and the answer
+/// lives here.
 #[derive(Debug)]
 pub enum TaskResult {
-    Running(u32),
+    Running(TaskKey),
     Done(Value),
     Cancelled,
 }
 
 #[derive(Debug)]
+pub struct ChanSender {
+    pub task: TaskKey,
+    pub value: Value,
+}
+
+#[derive(Debug)]
 pub struct ChanState {
+    pub id: u64,
     pub capacity: usize,
     pub queue: std::collections::VecDeque<Value>,
     pub closed: bool,
-    /// Threads parked in `send` and `receive`, by scheduler slot.
-    pub senders: Vec<u32>,
-    pub receivers: Vec<u32>,
+    pub senders: std::collections::VecDeque<ChanSender>,
+    pub receivers: std::collections::VecDeque<TaskKey>,
 }
 
 #[derive(Debug)]
@@ -967,11 +984,12 @@ impl HeapPayload for TaskResult {
 impl HeapPayload for ChanState {
     fn drain_into(&mut self, work: &mut Vec<Value>) {
         work.extend(self.queue.drain(..));
-        self.senders.clear();
+        work.extend(self.senders.drain(..).map(|sender| sender.value));
         self.receivers.clear();
     }
 
     fn reset(&mut self, mut value: Self) {
+        self.id = value.id;
         self.capacity = value.capacity;
         self.closed = value.closed;
         self.queue.append(&mut value.queue);
@@ -1847,11 +1865,12 @@ mod tests {
                         })),
                         8 => Value::Task(Heap::new(RefCell::new(TaskResult::Done(value)))),
                         _ => Value::Chan(Heap::new(RefCell::new(ChanState {
+                            id: 0,
                             capacity: 1,
                             queue: VecDeque::from([value]),
                             closed: true,
-                            senders: Vec::new(),
-                            receivers: Vec::new(),
+                            senders: VecDeque::new(),
+                            receivers: VecDeque::new(),
                         }))),
                     };
                 }

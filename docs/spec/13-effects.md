@@ -27,11 +27,12 @@ the function exercises no authority**. It is not by itself a proof of referentia
 determinism: channel state, suspension, termination, and unknown recovery are separate
 derived facts.
 
-## The clause is checked in both directions
+## Private clauses are checked in both directions
 
-Claiming less than you do is a lie. Claiming more is also a lie, and the costlier one —
-every caller has to claim it too, so one stale effect spreads upward through every
-signature above it.
+Claiming less authority than a body reaches is always an error. On a non-public function,
+claiming more is stale implementation detail: it spreads upward through private callers
+and obscures what the current program does. Public compatibility ceilings are the
+deliberate exception described below.
 
 ```wzi
 fn missing(s: String) {          // error[missing-effect]: uses io but does not say so

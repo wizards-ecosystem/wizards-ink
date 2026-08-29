@@ -144,9 +144,10 @@ the current production scheduler deliberately uses one OS thread.
 Correctness alone is not the performance gate. The first seven-workload VM comparison
 missed every 1.5× row by 26×–790× even where counters proved zero hot-loop allocation or
 near-total reuse. ADR-0086 consequently assigned the gate to general native execution.
-The five-sample Cranelift comparison now holds every row with matching checksums, exact
-counters, and mechanically verified native loop/recursion coverage. See
-[the committed result](../../benchmarks/memory/RESULTS.md).
+A five-sample Cranelift comparison reported every row within the threshold with matching
+checksums, exact counters, and mechanically verified native loop/recursion coverage. Its
+raw samples and executable hashes were not retained, so it is a historical summary rather
+than an auditable gate record. See [the benchmark record and rerun requirements](../../benchmarks/memory/RESULTS.md).
 
 ## Benchmark gate (must pass before the package boundary)
 

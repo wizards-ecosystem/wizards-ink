@@ -158,6 +158,27 @@ fn types_variants_generics_and_constants_keep_their_own_identities() {
 }
 
 #[test]
+fn enum_rename_updates_local_and_imported_variant_qualifiers() {
+    let root = semantic_project();
+    let models_path = root.join("src/models.wzi");
+    let main_path = root.join("src/main.wzi");
+    let session = Session::open_project(&root).expect("project opens");
+    let at = offset(&session, &models_path, "enum Choice") + "enum ".len() as u32;
+    let change = session
+        .rename(&models_path.display().to_string(), at, "Selection")
+        .expect("enum rename");
+    let models = changed_source(&session, &change, &models_path);
+    let main = changed_source(&session, &change, &main_path);
+    assert!(models.contains("enum Selection<T>"), "{models}");
+    assert!(models.contains("choice: Selection<Int>"), "{models}");
+    assert!(models.contains("Selection.Value(value)"), "{models}");
+    assert!(models.contains("Selection.Empty"), "{models}");
+    assert!(main.contains("models.Selection.Value(3)"), "{main}");
+    assert!(!models.contains("Choice"), "{models}");
+    assert!(!main.contains("Choice"), "{main}");
+}
+
+#[test]
 fn effect_paths_are_renamed_by_resolved_identity() {
     let root = scratch(
         "effect",
@@ -263,6 +284,65 @@ fn collisions_and_incomplete_sessions_never_offer_partial_renames() {
 }
 
 #[test]
+fn renaming_the_host_entrypoint_is_rejected() {
+    let root = semantic_project();
+    let path = root.join("src/main.wzi");
+    let session = Session::open_project(&root).expect("project opens");
+    let at = offset(&session, &path, "fn main") + "fn ".len() as u32;
+    let RenameFailure { code, .. } = session
+        .rename(&path.display().to_string(), at, "entry")
+        .expect_err("host entrypoint rename is rejected");
+    assert_eq!(code, "rename-collision");
+}
+
+#[test]
+fn a_module_rename_cannot_change_the_project_entry_on_reload() {
+    let root = semantic_project();
+    let path = root.join("src/main.wzi");
+    let session = Session::open_project(&root).expect("project opens");
+    let RenameFailure { code, .. } = session
+        .rename(&path.display().to_string(), 0, "z_main")
+        .expect_err("entry-changing module rename is rejected");
+    assert_eq!(code, "rename-collision");
+}
+
+#[test]
+fn a_rename_cannot_silently_capture_an_existing_reference() {
+    let root = scratch(
+        "capture",
+        &[(
+            "main.wzi",
+            include_str!("fixtures/embedded/projects/rename/capture/main.wzi"),
+        )],
+    );
+    let path = root.join("src/main.wzi");
+    let session = Session::open_project(&root).expect("project opens");
+    let at = offset(&session, &path, "inner =");
+    let RenameFailure { code, .. } = session
+        .rename(&path.display().to_string(), at, "outer")
+        .expect_err("rename capture is rejected");
+    assert_eq!(code, "rename-collision");
+}
+
+#[test]
+fn a_generic_rename_cannot_silently_capture_a_type_reference() {
+    let root = scratch(
+        "type-capture",
+        &[(
+            "main.wzi",
+            include_str!("fixtures/embedded/projects/rename/capture/main.wzi"),
+        )],
+    );
+    let path = root.join("src/main.wzi");
+    let session = Session::open_project(&root).expect("project opens");
+    let at = offset(&session, &path, "Inner>");
+    let RenameFailure { code, .. } = session
+        .rename(&path.display().to_string(), at, "Outer")
+        .expect_err("type capture is rejected");
+    assert_eq!(code, "rename-collision");
+}
+
+#[test]
 fn canonical_migration_uses_the_same_semantic_workspace_transaction() {
     let root = scratch(
         "canonical",
@@ -298,6 +378,35 @@ fn canonical_migration_uses_the_same_semantic_workspace_transaction() {
     assert!(main.contains("client_api.parse_url"), "{main}");
     assert_eq!(change.renames.len(), 1);
     assert!(change.renames[0].new_file.ends_with("http_client.wzi"));
+}
+
+#[test]
+fn canonical_migration_composes_both_identities_in_shorthand() {
+    let root = scratch(
+        "canonical-shorthand",
+        &[(
+            "main.wzi",
+            include_str!("fixtures/embedded/projects/rename/canonical_shorthand/main.wzi"),
+        )],
+    );
+    let path = root.join("src/main.wzi");
+    let session = Session::open_project(&root).expect("project opens");
+    let change = session
+        .canonical_name_change()
+        .expect("canonical shorthand migration");
+    let changed = changed_source(&session, &change, &path);
+    assert!(changed.contains("user_id: Int"), "{changed}");
+    assert!(changed.contains("fn rebuild(user_id: Int)"), "{changed}");
+    assert!(
+        changed.contains("let made = UserRecord(user_id: user_id)"),
+        "{changed}"
+    );
+    assert!(
+        changed.contains("UserRecord(user_id: user_id) => UserRecord(user_id: user_id)"),
+        "{changed}"
+    );
+    assert!(changed.contains("rebuild(user_id: 1)"), "{changed}");
+    assert!(!changed.contains("userID"), "{changed}");
 }
 
 #[test]

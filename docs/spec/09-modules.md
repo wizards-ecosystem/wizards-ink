@@ -92,6 +92,10 @@ Opaque declarations are nominal and generative. Across the boundary they derive 
 `Show`, `Eq`, `Ord`, `Hash`, or `Data`; an opaque non-resource retains `Copy`, while an
 opaque resource does not. Construction or pattern access outside the module is
 `sealed-representation`, with the declaration and visible producer operations named.
+A public ordinary opaque declaration whose hidden representation does not satisfy `Copy`
+under its declared generic bounds is `opaque-copy-contract`; linear hidden state must use
+`opaque resource`. A private opaque declaration is transparent inside its only accessible
+module and may therefore be structurally linear.
 
 The compiler enforces this boundary in checking, construction, patterns, trait
 availability, and cross-module diagnostics. The capability runtime can therefore reuse

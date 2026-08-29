@@ -1,5 +1,5 @@
-//! Dial-3 effects: a `uses` clause is exactly what the body does, in both
-//! directions, and nobody writes one by hand.
+//! Dial-3 effects: private clauses are exact and public clauses are authority
+//! ceilings, with canonical spelling maintained by tooling.
 
 use wizc::api::Session;
 use wizc::check::Checked;
@@ -195,6 +195,34 @@ fn a_partial_namespace_does_not_roll_up() {
 fn a_namespace_clause_covers_its_children() {
     clean(include_str!(
         "fixtures/embedded/programs/effects/a_namespace_clause_covers_its_children-01.wzi"
+    ));
+}
+
+#[test]
+fn a_public_namespace_ceiling_may_reserve_unreached_children() {
+    clean(include_str!(
+        "fixtures/embedded/programs/effects/a_public_namespace_ceiling_may_reserve_unreached_children-01.wzi"
+    ));
+}
+
+#[test]
+fn widening_a_public_ceiling_preserves_existing_headroom() {
+    let source = include_str!(
+        "fixtures/embedded/programs/effects/widening_a_public_ceiling_preserves_existing_headroom-01.wzi"
+    );
+    assert_eq!(codes(source), ["missing-effect"]);
+    assert_eq!(
+        fixed(source),
+        include_str!(
+            "fixtures/embedded/programs/effects/widening_a_public_ceiling_preserves_existing_headroom-02.wzi"
+        )
+    );
+}
+
+#[test]
+fn a_public_ceiling_may_reserve_an_effect_without_a_primitive() {
+    clean(include_str!(
+        "fixtures/embedded/programs/effects/a_public_ceiling_may_reserve_an_effect_without_a_primitive-01.wzi"
     ));
 }
 

@@ -1,9 +1,10 @@
 //! `wzi doc` — the documentation a program already carries.
 //!
 //! Everything here is read from the checker: signatures come from the resolved
-//! types, effect lines from the inferred clauses, prose from the `///` lines
-//! above each item. Nothing is re-derived from source text, so a page cannot
-//! disagree with what the compiler would say ([docs/design/tooling.md]).
+//! types, effect facts and declared ceilings from the checked program, prose
+//! from the `///` lines above each item. Nothing is re-derived from source text,
+//! so a page cannot disagree with what the compiler would say
+//! ([docs/design/tooling.md]).
 //!
 //! One self-contained HTML file, no assets and no scripts — a documentation
 //! site that needs a build step is a documentation site nobody regenerates.
@@ -11,7 +12,7 @@
 use serde::Serialize;
 
 use crate::api::Session;
-use crate::check::types::{Ty, display};
+use crate::check::types::{Ty, WithParams, display};
 use crate::check::world::World;
 
 /// One documented item, in the order the source declares it.
@@ -20,7 +21,12 @@ pub struct Entry {
     pub kind: &'static str,
     pub name: String,
     pub signature: String,
+    /// What the current body is inferred to do.
     pub effects: Vec<String>,
+    /// The written authority ceiling, when the source has one.
+    pub declared: Option<Vec<String>>,
+    /// Declared authority the current body does not use.
+    pub reserved: Vec<String>,
     pub docs: String,
 }
 
@@ -53,12 +59,13 @@ pub fn collect(session: &Session, private: bool) -> Vec<Module> {
                 continue;
             }
             let sealed = info.is_opaque && !private;
+            let names = show_with(world, &info.generic_names);
             let fields: Vec<String> = if sealed {
                 Vec::new()
             } else {
                 info.fields
                     .iter()
-                    .map(|(field, ty)| format!("    {field}: {}", show(world, ty)))
+                    .map(|(field, ty)| format!("    {field}: {}", display(ty, &names)))
                     .collect()
             };
             entries.push(Entry {
@@ -75,9 +82,11 @@ pub fn collect(session: &Session, private: bool) -> Vec<Module> {
                 signature: if sealed {
                     String::new()
                 } else {
-                    format!("{{\n{}\n}}", fields.join("\n"))
+                    braced(&info.generic_names, &fields.join("\n"))
                 },
                 effects: Vec::new(),
+                declared: None,
+                reserved: Vec::new(),
                 docs: info.docs.clone(),
             });
         }
@@ -86,6 +95,7 @@ pub fn collect(session: &Session, private: bool) -> Vec<Module> {
                 continue;
             }
             let sealed = info.is_opaque && !private;
+            let names = show_with(world, &info.generic_names);
             let variants: Vec<String> = if sealed {
                 Vec::new()
             } else {
@@ -96,7 +106,7 @@ pub fn collect(session: &Session, private: bool) -> Vec<Module> {
                             format!("    {variant}")
                         } else {
                             let shown: Vec<String> =
-                                payload.iter().map(|ty| show(world, ty)).collect();
+                                payload.iter().map(|ty| display(ty, &names)).collect();
                             format!("    {variant}({})", shown.join(", "))
                         }
                     })
@@ -112,9 +122,11 @@ pub fn collect(session: &Session, private: bool) -> Vec<Module> {
                 signature: if sealed {
                     String::new()
                 } else {
-                    format!("{{\n{}\n}}", variants.join("\n"))
+                    braced(&info.generic_names, &variants.join("\n"))
                 },
                 effects: Vec::new(),
+                declared: None,
+                reserved: Vec::new(),
                 docs: info.docs.clone(),
             });
         }
@@ -122,6 +134,7 @@ pub fn collect(session: &Session, private: bool) -> Vec<Module> {
             if info.module != id || info.name.is_empty() || (!info.is_pub && !private) {
                 continue;
             }
+            let names = show_with(world, &info.generic_names);
             let params: Vec<String> = info
                 .params
                 .iter()
@@ -133,26 +146,46 @@ pub fn collect(session: &Session, private: bool) -> Vec<Module> {
                         .pat(p.pattern)
                         .span
                         .text(&session.modules[index].source);
-                    format!("{pattern}: {inout}{}", show(world, &p.ty))
+                    format!("{pattern}: {inout}{}", display(&p.ty, &names))
                 })
                 .collect();
             let ret = if info.ret == Ty::unit() {
                 String::new()
             } else {
-                format!(" -> {}", show(world, &info.ret))
+                format!(" -> {}", display(&info.ret, &names))
             };
-            // The *inferred* effects, not the written ones: they are the same
-            // by construction, and reading the inference keeps it that way.
             let found = &session.checked.effects.fns[position];
-            let effects = world.effects.canonical(&found.ground);
+            let effects: Vec<String> = world
+                .effects
+                .canonical(&found.ground)
+                .iter()
+                .map(|effect| world.effects.path(effect).to_string())
+                .collect();
+            let declared: Option<Vec<String>> = info.uses_span.map(|_| {
+                world
+                    .effects
+                    .canonical(&info.declared_effects)
+                    .iter()
+                    .map(|effect| world.effects.path(effect).to_string())
+                    .collect()
+            });
+            let reserved = declared
+                .iter()
+                .flatten()
+                .filter(|effect| !effects.contains(effect))
+                .cloned()
+                .collect();
             entries.push(Entry {
                 kind: "fn",
                 name: info.name.clone(),
-                signature: format!("({}){ret}", params.join(", ")),
-                effects: effects
-                    .iter()
-                    .map(|effect| world.effects.path(effect).to_string())
-                    .collect(),
+                signature: format!(
+                    "{}({}){ret}",
+                    generics_prefix(&info.generic_names),
+                    params.join(", ")
+                ),
+                effects,
+                declared,
+                reserved,
                 docs: info.docs.clone(),
             });
         }
@@ -165,6 +198,8 @@ pub fn collect(session: &Session, private: bool) -> Vec<Module> {
                 name: info.name.clone(),
                 signature: String::new(),
                 effects: Vec::new(),
+                declared: None,
+                reserved: Vec::new(),
                 docs: info.docs.clone(),
             });
         }
@@ -215,11 +250,29 @@ pub fn render(session: &Session, private: bool) -> String {
                 page.push_str(&format!("<pre>{}</pre>", escape(&entry.signature)));
             }
             if entry.effects.is_empty() && entry.kind == "fn" {
-                page.push_str("<p class=\"pure\">pure — this cannot touch the world</p>");
+                page.push_str(
+                    "<p class=\"pure\">inferred: pure — the current body cannot touch the world</p>",
+                );
             } else if !entry.effects.is_empty() {
                 page.push_str(&format!(
-                    "<p class=\"uses\">uses {}</p>",
+                    "<p class=\"uses\">inferred: uses {}</p>",
                     escape(&entry.effects.join(", "))
+                ));
+            }
+            if let Some(declared) = &entry.declared {
+                let declared = if declared.is_empty() {
+                    "pure".to_string()
+                } else {
+                    format!("uses {}", escape(&declared.join(", ")))
+                };
+                page.push_str(&format!(
+                    "<p class=\"contract\">declared ceiling: {declared}</p>"
+                ));
+            }
+            if !entry.reserved.is_empty() {
+                page.push_str(&format!(
+                    "<p class=\"contract\">reserved headroom: {}</p>",
+                    escape(&entry.reserved.join(", "))
                 ));
             }
             if entry.docs.is_empty() {
@@ -237,8 +290,28 @@ pub fn render(session: &Session, private: bool) -> String {
     page
 }
 
-fn show(world: &World, ty: &Ty) -> String {
-    display(ty, world)
+fn show_with<'a>(world: &'a World, generic_names: &'a [String]) -> WithParams<'a> {
+    WithParams {
+        names: world,
+        params: generic_names,
+    }
+}
+
+fn generics_prefix(generic_names: &[String]) -> String {
+    if generic_names.is_empty() {
+        String::new()
+    } else {
+        format!("<{}>", generic_names.join(", "))
+    }
+}
+
+fn braced(generic_names: &[String], lines: &str) -> String {
+    let prefix = generics_prefix(generic_names);
+    if prefix.is_empty() {
+        format!("{{\n{lines}\n}}")
+    } else {
+        format!("{prefix} {{\n{lines}\n}}")
+    }
 }
 
 /// Escapes for both text and attribute position — a module name reaches both.
@@ -281,7 +354,8 @@ pre { font: 14px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; margin: .4r
       padding: .7rem .9rem; background: color-mix(in srgb, var(--ink) 5%, transparent);
       border-radius: 6px; overflow-x: auto }
 p { margin: .5rem 0 }
-.uses, .pure { font: 13px ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--dim) }
+.uses, .pure, .contract { font: 13px ui-monospace, SFMono-Regular, Menlo, monospace;
+                          color: var(--dim) }
 .undocumented, .empty { color: var(--dim); font-style: italic }
 @media (max-width: 44rem) {
   body { grid-template-columns: minmax(0, 1fr) }

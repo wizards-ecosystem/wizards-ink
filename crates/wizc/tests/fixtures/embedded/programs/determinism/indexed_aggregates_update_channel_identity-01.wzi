@@ -1,0 +1,21 @@
+fn main() {
+    let old: Channel<Int> = channel(2)
+    let replacement: Channel<Int> = channel(2)
+    let other: Channel<Int> = channel(2)
+    var channels = [old, other]
+    channels[0] = replacement
+    scope deterministic {
+        let first = spawn {
+            channels[0].send(1)
+            channels[0].close()
+        }
+        let second = spawn {
+            channels[1].send(2)
+            channels[1].close()
+        }
+        old.send(3)
+        old.close()
+        first.join()
+        second.join()
+    }
+}

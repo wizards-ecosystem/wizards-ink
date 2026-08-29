@@ -1,0 +1,18 @@
+fn sink(first: Ledger, second: Ledger) uses io {
+    close(second)
+    close(first)
+}
+
+fn discard<T>(value: T) {
+    let _ = value
+}
+
+fn main() uses io {
+    sink(Ledger(name: "first"), Ledger(name: "second"))
+    let _ = Ledger(name: "immediate")
+    print("after discard")
+    let field = Ledger(name: "field").name
+    print("field {field}")
+    discard(Ledger(name: "generic"))
+    print("done")
+}

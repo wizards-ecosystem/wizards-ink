@@ -1,6 +1,6 @@
 # Considerations — recovery ledger and nonnormative design review
 
-- Updated: 2026-08-27
+- Updated: 2026-08-29
 - Audited baseline: `9035c2e8f78ee64fa1db2b24c3bfc2ff7a6c5e8e`
   (`Implement the nonbreaking syntax-freeze tranche`), then six commits ahead of
   `origin/main`

@@ -1,0 +1,20 @@
+fn make() -> Channel<Int> {
+    channel(2)
+}
+
+fn main() {
+    let first = make()
+    let second = make()
+    scope deterministic {
+        let a = spawn {
+            first.send(1)
+            first.close()
+        }
+        let b = spawn {
+            second.send(2)
+            second.close()
+        }
+        a.join()
+        b.join()
+    }
+}

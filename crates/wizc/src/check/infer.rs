@@ -862,9 +862,7 @@ impl<'a> Checker<'a> {
             self.error(
                 "duplicate-binding",
                 span,
-                format!(
-                    "`{name}` is already defined in this scope â€” shadowing needs a new scope"
-                ),
+                format!("`{name}` is already defined in this scope — shadowing needs a new scope"),
             );
         }
         self.tables.bindings.push(Binding {
@@ -4882,7 +4880,7 @@ impl<'a> Checker<'a> {
             self.error(
                 "refutable-binder",
                 span,
-                "this pattern can fail to match â€” binders accept only names, `_`, tuples, and structs",
+                "this pattern can fail to match — binders accept only names, `_`, tuples, and structs",
             );
         }
     }

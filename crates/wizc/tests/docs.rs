@@ -69,11 +69,31 @@ fn the_page_documents_what_is_public() {
     assert!(page.contains("The straight-line distance between two points."));
     assert!(page.contains("Second paragraph."));
     assert!(page.contains("(a: Int, b: Int) -&gt; Int"));
-    // Effects come from inference, so a page cannot claim less than the truth.
-    assert!(page.contains("uses io"));
-    assert!(page.contains("pure — this cannot touch the world"));
+    assert!(page.contains("inferred: uses io"));
+    assert!(page.contains("inferred: pure — the current body cannot touch the world"));
     assert!(!page.contains("hidden"), "a private item is not published");
     assert!(!page.contains("<script"), "no scripts, no assets");
+}
+
+#[test]
+fn public_docs_separate_inferred_behavior_from_reserved_authority() {
+    let session = session(include_str!(
+        "fixtures/embedded/programs/overloads/a_pub_clause_may_reserve_headroom-01.wzi"
+    ));
+    let modules = wizc::docgen::collect(&session, false);
+    let sync = modules
+        .iter()
+        .flat_map(|module| &module.items)
+        .find(|item| item.name == "sync")
+        .expect("sync is documented");
+    assert!(sync.effects.is_empty(), "the current body is pure");
+    assert_eq!(sync.declared, Some(vec!["io".to_string()]));
+    assert_eq!(sync.reserved, vec!["io".to_string()]);
+
+    let page = wizc::docgen::render(&session, false);
+    assert!(page.contains("inferred: pure"), "{page}");
+    assert!(page.contains("declared ceiling: uses io"), "{page}");
+    assert!(page.contains("reserved headroom: io"), "{page}");
 }
 
 #[test]

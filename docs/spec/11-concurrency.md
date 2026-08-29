@@ -130,20 +130,29 @@ This is the same structured scope with a schedule-independence check. Its full c
 summary may not contain `nondeterministic`, `terminate`, or an unknown fact, and it may not
 exercise `time` or `random`. Future `Shared`, actors, and `select` are unavailable inside.
 
-Every channel reachable in the scope has one lexical task owner for send/close and one for
-receive. The scope body and each `spawn` body are distinct owners; helper functions forward
-their parameter's send/receive roles. Two sending owners or two receiving owners are
-`nondeterministic-channel`. Blocking single-writer/single-reader edges make message order
-independent of which runnable task the driver chooses.
+Every channel reachable in the scope has one task owner for send/close and one for
+receive, counted by task rather than by site
+([ADR-0088](../decisions/0088-deterministic-scopes-count-owners-by-task.md)). The scope
+body and each `spawn` body are distinct owners; helper functions forward their parameter's
+send/receive roles. A spawn inside a loop is a fresh task every turn, so it conflicts with
+itself unless the channel is allocated in the same loop and equally fresh. Two owners in
+one role are `nondeterministic-channel`. A call into a function that opens a deterministic
+scope may not pass one channel identity into two of its parameter paths
+(`deterministic-channel-aliased`): the scope was checked with those paths distinct.
+Blocking single-writer/single-reader edges make message order independent of which
+runnable task the driver chooses.
 
-Every operation that crosses the runtime driver also has one lexical task owner across the
+Every operation that crosses the runtime driver also has one task owner across the
 scope; helpers forward that role. This prevents two tasks from reordering stdout,
 filesystem, or other host-observable operations even when their channel edges are lawful.
 
 For non-panicking executions, the language requires the scope's result and observable
 effect sequence to be identical under every scheduler strategy. Panics retain ordinary
-structured-failure behavior and are outside this determinism contract. The checker,
-production/simulation/replay driver, and relation are implemented; the contract is
+structured-failure behavior and are outside this determinism contract; since cancellation
+is delivered at suspension points, cleanup of a value whose life never crosses one is
+panic-only and outside the scope's facts, while cleanup reachable from cancellation or
+`exit` stays inside them. The checker, production/simulation/replay driver, and relation
+are implemented; the contract is
 `specified` by [Core D-CONTRACT](../formal/core.md#7-deterministic-scopes), not proved.
 
 ## `Channel<T>`

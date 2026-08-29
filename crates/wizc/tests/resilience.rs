@@ -12,12 +12,11 @@ use wizc::syntax::{lexer, parser};
 use wizc::{check, lower, project};
 
 fn session(source: &str) -> Session {
-    let modules = vec![project::analyze_source(
-        "main",
-        "main.wzi",
-        source.to_string(),
-    )];
-    Session::from_modules(modules, 0)
+    let source = source.to_string();
+    wizc::on_big_stack(move || {
+        let modules = vec![project::analyze_source("main", "main.wzi", source)];
+        Session::from_modules(modules, 0)
+    })
 }
 
 fn codes(source: &str) -> Vec<&'static str> {

@@ -1,0 +1,16 @@
+fn main() {
+    let old: Channel<Int> = channel(2)
+    let replacement: Channel<Int> = channel(2)
+    var channels = [old]
+    let index = 0
+    channels[index] = replacement
+    scope deterministic {
+        let worker = spawn {
+            channels[0].send(1)
+            channels[0].close()
+        }
+        old.send(2)
+        old.close()
+        worker.join()
+    }
+}

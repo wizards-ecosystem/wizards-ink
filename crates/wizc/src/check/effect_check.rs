@@ -1,5 +1,5 @@
-//! Dial-3 effect checking: infer what every function really does, then hold its
-//! `uses` clause to exactly that.
+//! Dial-3 effect checking: infer what every function really does, then check its
+//! exact private clause or public authority ceiling.
 //!
 //! Inference is set-based and rank-1 (Koka/Flix's shape). A function's effect is
 //! its **ground** set — what its own body and its non-polymorphic callees do —
@@ -259,8 +259,8 @@ pub fn check(
     analysis
 }
 
-/// The contract, checked in both directions at once: a clause must be spelled
-/// exactly as the canonical form of what the body does.
+/// Private clauses describe the current body exactly. Public clauses are
+/// canonical authority ceilings and may reserve unused headroom.
 ///
 /// The comparison is against the clause *as written*, not against its
 /// canonical form, so `uses fs.read, fs.write` is corrected to `uses fs` rather
@@ -293,6 +293,81 @@ fn verify_clauses(
         }
         let actual = world.effects.canonical(&analysis.fns[index].ground);
         let declared = info.declared_effects.clone();
+        let declared_set = world.effects.canonical(&declared);
+
+        if info.is_pub {
+            let span = info.uses_span.unwrap_or(info.span);
+            if declared != declared_set {
+                let wanted = world.effects.clause(&declared_set);
+                let replacement = if wanted.is_empty() {
+                    String::new()
+                } else {
+                    format!(" {wanted}")
+                };
+                tables_mut(tables, info.module).diagnostics.push(
+                    Diagnostic::error(
+                        "uncanonical-effects",
+                        span,
+                        format!(
+                            "`{}` spells its public authority ceiling the long way — write `{wanted}`",
+                            info.name
+                        ),
+                    )
+                    .with_fixit(
+                        format!("write the one canonical ceiling, `{wanted}`"),
+                        vec![TextEdit {
+                            span: Span::new(
+                                info.sig_end,
+                                info.uses_span.map(|span| span.end).unwrap_or(info.sig_end),
+                            ),
+                            replacement,
+                        }],
+                        Applicability::MachineApplicable,
+                    ),
+                );
+                continue;
+            }
+
+            let missing = EffectSet::of(analysis.fns[index].ground.iter().filter(|actual| {
+                !declared
+                    .iter()
+                    .any(|ceiling| world.effects.covers(ceiling, *actual))
+            }));
+            if missing.is_empty() {
+                continue;
+            }
+            let missing = world.effects.canonical(&missing);
+            let mut widened = declared.clone();
+            widened.extend(&analysis.fns[index].ground);
+            let widened = world.effects.canonical(&widened);
+            let wanted = world.effects.clause(&widened);
+            let replacement = format!(" {wanted}");
+            let names = world.effects.render(&missing);
+            tables_mut(tables, info.module).diagnostics.push(
+                Diagnostic::error(
+                    "missing-effect",
+                    span,
+                    format!(
+                        "`{}` uses {names} outside its declared public authority ceiling",
+                        info.name
+                    ),
+                )
+                .with_fixit(
+                    format!(
+                        "widen the ceiling without discarding its reserved headroom: `{wanted}`"
+                    ),
+                    vec![TextEdit {
+                        span: Span::new(
+                            info.sig_end,
+                            info.uses_span.map(|span| span.end).unwrap_or(info.sig_end),
+                        ),
+                        replacement,
+                    }],
+                    Applicability::MachineApplicable,
+                ),
+            );
+            continue;
+        }
         if actual == declared {
             continue;
         }
@@ -313,7 +388,6 @@ fn verify_clauses(
 
         // Which effects are genuinely new or genuinely gone is a question about
         // the sets, not their spelling.
-        let declared_set = world.effects.canonical(&info.declared_effects);
         let missing: Vec<&str> = actual
             .iter()
             .filter(|id| !declared_set.contains(*id))
@@ -450,8 +524,9 @@ enum Position {
     PolyArg,
     /// The callee of a direct call: effects happen here.
     Callee,
-    /// The initialiser of a simple binding: effects travel with the binding.
-    Bind(u32),
+    /// The initialiser of a simple binding: effects travel with the binding,
+    /// into the slot of the scope that owns it.
+    Bind(usize, u32),
 }
 
 struct Scope {
@@ -921,8 +996,8 @@ impl<'a> Walker<'a> {
             Position::PolyArg | Position::Callee => {
                 self.effects.absorb(&found);
             }
-            Position::Bind(slot) => {
-                let key = (self.scopes[self.scopes.len() - 1].body, slot);
+            Position::Bind(scope, slot) => {
+                let key = (self.scopes[scope].body, slot);
                 self.slots_grew |= self.slots.entry(key).or_default().absorb(&found);
             }
             Position::Value => {
@@ -991,7 +1066,7 @@ impl<'a> Walker<'a> {
             .ground
             .iter()
             .map(|effect| self.world.effects.path(effect))
-            .filter(|path| matches!(*path, "time" | "random"))
+            .filter(|path| self.world.deterministically_forbidden(path))
             .collect();
         if !forbidden.is_empty() {
             self.diagnostics.push(Diagnostic::error(
@@ -1009,23 +1084,27 @@ impl<'a> Walker<'a> {
         match &stmt.kind {
             StmtKind::Let { target, value, .. } => {
                 let slot = match self.tables.pat_res.get(target) {
-                    Some(PatRes::Binding(slot)) => Some(*slot),
+                    Some(PatRes::Binding(slot)) => Some((self.scopes.len() - 1, *slot)),
                     _ => None,
                 };
                 match slot {
-                    Some(slot) => self.expr(*value, Position::Bind(slot)),
+                    Some((scope, slot)) => self.expr(*value, Position::Bind(scope, slot)),
                     None => self.expr(*value, Position::Value),
                 }
             }
             StmtKind::Assign { target, value, .. } => {
                 let slot = match self.tables.name_res.get(target) {
-                    Some(NameRes::Local(slot)) => Some(*slot),
+                    Some(NameRes::Local(slot)) => Some((self.scopes.len() - 1, *slot)),
+                    Some(NameRes::Capture(index)) => {
+                        self.resolve_capture(self.scopes.len() - 1, *index)
+                    }
                     _ => None,
                 };
                 match slot {
                     // A bare name on the left is a place, not a read: walking it
                     // as a value would call the binding an escaping function.
-                    Some(slot) => self.expr(*value, Position::Bind(slot)),
+                    // A captured name writes the outer scope's slot.
+                    Some((scope, slot)) => self.expr(*value, Position::Bind(scope, slot)),
                     None => {
                         self.expr(*target, Position::Value);
                         self.expr(*value, Position::Value)
@@ -1051,6 +1130,7 @@ impl<'a> Walker<'a> {
                 }
             }
         }
+        self.abandon(stmt.span);
     }
 
     /// A call: the callee's own effects, plus whatever flows in through its

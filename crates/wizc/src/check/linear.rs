@@ -5,7 +5,7 @@
 //! normal exits, jumps, and panic unwind ([ADR-0082]). Branches join ownership
 //! state; a value moved on only some paths becomes unavailable on every path.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::ast::{self, ExprId, ExprKind, StmtKind};
 use crate::check::types::{FnId, ModuleId, StructId, Ty};
@@ -52,9 +52,34 @@ enum Ownership {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Flow {
     Normal,
-    /// The path left by `return`, `break` or `continue`, so it contributes
-    /// nothing to what follows.
-    Diverged,
+    /// The path jumps to the innermost loop's next turn.
+    Continue,
+    /// The path leaves the innermost loop.
+    Break,
+    /// The path leaves the function.
+    Return,
+}
+
+impl Flow {
+    fn diverges(self) -> bool {
+        self != Flow::Normal
+    }
+
+    /// The livelier of two branch flows: staying beats re-entering the loop,
+    /// which beats leaving it, which beats leaving the function.
+    fn join(self, other: Flow) -> Flow {
+        let rank = |flow| match flow {
+            Flow::Normal => 0,
+            Flow::Continue => 1,
+            Flow::Break => 2,
+            Flow::Return => 3,
+        };
+        if rank(self) <= rank(other) {
+            self
+        } else {
+            other
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -69,13 +94,14 @@ fn overlaps(left: &[u32], right: &[u32]) -> bool {
 
 /// Checks every function and test body in the program.
 pub fn check(world: &World, modules: &[(String, &ast::Module)], tables: &mut [ModuleTables]) {
+    allocate_temps(world, modules, tables);
     for index in 0..world.fns.len() {
         let info = &world.fns[index];
         let ast = module_ast(modules, info.module);
         let mut walk = Walk::new(world, ast, tables_of(tables, info.module));
         walk.enter_fn(FnId(index as u32));
         let flow = walk.expr(info.body);
-        walk.leave_block(flow, ast.expr(info.body).span);
+        walk.leave_block(flow, ast.expr(info.body).span, Some(info.body));
         let (found, drops) = walk.finish();
         let table = tables_mut(tables, info.module);
         table.diagnostics.extend(found);
@@ -87,12 +113,187 @@ pub fn check(world: &World, modules: &[(String, &ast::Module)], tables: &mut [Mo
         let mut walk = Walk::new(world, ast, tables_of(tables, info.module));
         walk.open_block();
         let flow = walk.expr(info.body);
-        walk.leave_block(flow, ast.expr(info.body).span);
+        walk.leave_block(flow, ast.expr(info.body).span, Some(info.body));
         let (found, drops) = walk.finish();
         let table = tables_mut(tables, info.module);
         table.diagnostics.extend(found);
         table.drops.extend(drops.0);
         table.unwind_drops.extend(drops.1);
+    }
+}
+
+fn allocate_temps(world: &World, modules: &[(String, &ast::Module)], tables: &mut [ModuleTables]) {
+    for info in &world.fns {
+        let ast = module_ast(modules, info.module);
+        allocate_body_temps(ast, tables_mut(tables, info.module), info.body, info.body);
+    }
+    for info in &world.tests {
+        let ast = module_ast(modules, info.module);
+        allocate_body_temps(ast, tables_mut(tables, info.module), info.body, info.body);
+    }
+}
+
+fn allocate_body_temps(
+    ast: &ast::Module,
+    tables: &mut ModuleTables,
+    info_key: ExprId,
+    body: ExprId,
+) {
+    let mut expressions = Vec::new();
+    collect_body_exprs(ast, body, &mut expressions);
+    for expr in expressions {
+        let Some(ty) = tables.linear_exprs.get(&expr).cloned() else {
+            continue;
+        };
+        if tables.linear_temps.contains_key(&expr) {
+            continue;
+        }
+        let info = tables
+            .bodies
+            .get_mut(&info_key)
+            .expect("the checker records every body before linear analysis");
+        let slot = info.slots;
+        info.slots += 1;
+        info.slot_tys.push(ty);
+        tables.linear_temps.insert(expr, slot);
+    }
+
+    let closures: Vec<(ExprId, ExprId)> = expressions_including_closures(ast, body)
+        .into_iter()
+        .filter_map(|expr| match ast.expr(expr).kind {
+            ExprKind::Closure { body, .. } => Some((expr, body)),
+            _ => None,
+        })
+        .collect();
+    for (closure, closure_body) in closures {
+        allocate_body_temps(ast, tables, closure, closure_body);
+    }
+}
+
+fn expressions_including_closures(ast: &ast::Module, root: ExprId) -> Vec<ExprId> {
+    let mut found = Vec::new();
+    collect_body_exprs(ast, root, &mut found);
+    found
+}
+
+fn collect_body_exprs(ast: &ast::Module, expr: ExprId, found: &mut Vec<ExprId>) {
+    found.push(expr);
+    match ast.expr(expr).kind.clone() {
+        ExprKind::Missing
+        | ExprKind::Hole
+        | ExprKind::Break
+        | ExprKind::Continue
+        | ExprKind::Int(_)
+        | ExprKind::Float(_)
+        | ExprKind::Bool(_)
+        | ExprKind::Name(_)
+        | ExprKind::Closure { .. } => {}
+        ExprKind::Return(value) => {
+            if let Some(value) = value {
+                collect_body_exprs(ast, value, found);
+            }
+        }
+        ExprKind::Str(parts) => {
+            for part in parts {
+                if let ast::StrPart::Hole { expr, .. } = part {
+                    collect_body_exprs(ast, expr, found);
+                }
+            }
+        }
+        ExprKind::Field { base, .. }
+        | ExprKind::Unary { operand: base, .. }
+        | ExprKind::Try(base)
+        | ExprKind::Spawn(base)
+        | ExprKind::Scope { body: base, .. } => collect_body_exprs(ast, base, found),
+        ExprKind::MethodCall { base, args, .. } => {
+            collect_body_exprs(ast, base, found);
+            for arg in args {
+                collect_body_exprs(ast, arg.value, found);
+            }
+        }
+        ExprKind::Call { callee, args, .. } => {
+            collect_body_exprs(ast, callee, found);
+            for arg in args {
+                collect_body_exprs(ast, arg.value, found);
+            }
+        }
+        ExprKind::Index { base, index }
+        | ExprKind::Range {
+            start: base,
+            end: index,
+            ..
+        }
+        | ExprKind::Binary {
+            lhs: base,
+            rhs: index,
+            ..
+        } => {
+            collect_body_exprs(ast, base, found);
+            collect_body_exprs(ast, index, found);
+        }
+        ExprKind::If {
+            cond,
+            then_branch,
+            else_branch,
+        } => {
+            collect_body_exprs(ast, cond, found);
+            collect_body_exprs(ast, then_branch, found);
+            if let Some(else_branch) = else_branch {
+                collect_body_exprs(ast, else_branch, found);
+            }
+        }
+        ExprKind::Match { scrutinee, arms } => {
+            collect_body_exprs(ast, scrutinee, found);
+            for arm in arms {
+                if let Some(guard) = arm.guard {
+                    collect_body_exprs(ast, guard, found);
+                }
+                collect_body_exprs(ast, arm.body, found);
+            }
+        }
+        ExprKind::Block(block) => {
+            for stmt in block.stmts {
+                match stmt.kind {
+                    StmtKind::Let { value, .. } | StmtKind::Assign { value, .. } => {
+                        collect_body_exprs(ast, value, found);
+                    }
+                    StmtKind::Expr(expr) => collect_body_exprs(ast, expr, found),
+                    StmtKind::For(loop_) => match loop_ {
+                        ast::ForLoop::Iter { iterable, body, .. } => {
+                            collect_body_exprs(ast, iterable, found);
+                            collect_body_exprs(ast, body, found);
+                        }
+                        ast::ForLoop::While { cond, body } => {
+                            collect_body_exprs(ast, cond, found);
+                            collect_body_exprs(ast, body, found);
+                        }
+                        ast::ForLoop::Infinite { body } => {
+                            collect_body_exprs(ast, body, found);
+                        }
+                    },
+                    StmtKind::Assert { cond, message } => {
+                        collect_body_exprs(ast, cond, found);
+                        if let Some(message) = message {
+                            collect_body_exprs(ast, message, found);
+                        }
+                    }
+                }
+            }
+            if let Some(tail) = block.tail {
+                collect_body_exprs(ast, tail, found);
+            }
+        }
+        ExprKind::List(items) | ExprKind::Tuple(items) => {
+            for item in items {
+                collect_body_exprs(ast, item, found);
+            }
+        }
+        ExprKind::MapLit(entries) => {
+            for (key, value) in entries {
+                collect_body_exprs(ast, key, found);
+                collect_body_exprs(ast, value, found);
+            }
+        }
     }
 }
 
@@ -123,6 +324,9 @@ struct Walk<'a> {
     closing: Option<StructId>,
     /// Cleanup floors for `break` and `continue` in each enclosing loop.
     loop_floors: Vec<(usize, usize)>,
+    /// The ownership state at each `break` of the enclosing loops, so a loop
+    /// exit joins what its break paths left behind.
+    break_states: Vec<Vec<HashMap<u32, Status>>>,
     /// Whether the walk is inside a `match` guard, where a move would happen
     /// on an arm that is not taken.
     in_guard: bool,
@@ -144,6 +348,7 @@ impl<'a> Walk<'a> {
             unwind_drops: HashMap::new(),
             closing: None,
             loop_floors: Vec::new(),
+            break_states: Vec::new(),
             in_guard: false,
             in_spawn: false,
         }
@@ -194,6 +399,11 @@ impl<'a> Walk<'a> {
     }
 
     fn declare(&mut self, slot: u32, name: Span, ty: Ty) {
+        let block = self.blocks.len().checked_sub(1).expect("a block");
+        self.declare_in(block, slot, name, ty);
+    }
+
+    fn declare_in(&mut self, block: usize, slot: u32, name: Span, ty: Ty) {
         if self.state.contains_key(&slot) {
             return;
         }
@@ -207,16 +417,132 @@ impl<'a> Walk<'a> {
                 },
             },
         );
-        self.blocks.last_mut().expect("a block").push(slot);
+        self.blocks[block].push(slot);
+    }
+
+    fn own_result(&mut self, expr: ExprId, flow: Flow) {
+        if flow.diverges() {
+            return;
+        }
+        let Some(slot) = self.tables.linear_temps.get(&expr).copied() else {
+            return;
+        };
+        let ty = self.tables.linear_exprs[&expr].clone();
+        self.declare(slot, self.ast.expr(expr).span, ty);
+    }
+
+    fn consume_result(&mut self, expr: ExprId) {
+        let Some(slot) = self.tables.linear_temps.get(&expr).copied() else {
+            return;
+        };
+        if matches!(
+            self.state.get(&slot).map(|status| &status.ownership),
+            Some(Ownership::Live { .. })
+        ) {
+            self.take_path(slot, Vec::new(), self.ast.expr(expr).span);
+        }
+    }
+
+    fn discard_result(&mut self, expr: ExprId, at: Span) {
+        let Some(slot) = self.tables.linear_temps.get(&expr).copied() else {
+            return;
+        };
+        self.discard_slots(&[slot], at);
+    }
+
+    fn discard_pattern(&mut self, pat: ast::PatId, at: Span) {
+        let mut slots = Vec::new();
+        self.pattern_wildcards(pat, &mut slots);
+        self.discard_slots(&slots, at);
+    }
+
+    fn pattern_wildcards(&self, pat: ast::PatId, slots: &mut Vec<u32>) {
+        match self.ast.pat(pat).kind.clone() {
+            ast::PatKind::Wildcard(_) => {
+                if self.tables.linear_pats.contains_key(&pat)
+                    && let Some(PatRes::Binding(slot)) = self.tables.pat_res.get(&pat)
+                {
+                    slots.push(*slot);
+                }
+            }
+            ast::PatKind::Tuple(parts) | ast::PatKind::Or(parts) => {
+                for part in parts {
+                    self.pattern_wildcards(part, slots);
+                }
+            }
+            ast::PatKind::Path {
+                args: Some(args), ..
+            } => {
+                for arg in args.args {
+                    self.pattern_wildcards(arg.pat, slots);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn discard_slots(&mut self, slots: &[u32], at: Span) {
+        let mut drops = Vec::new();
+        for slot in slots {
+            let Some(status) = self.state.get(slot) else {
+                continue;
+            };
+            let Ownership::Live { moved } = &status.ownership else {
+                continue;
+            };
+            if *slot == 0 && self.closing.is_some() {
+                self.diagnostics.push(
+                    Diagnostic::error(
+                        "resource-close-escape",
+                        at,
+                        "a resource's own `close` cannot abandon its argument to itself",
+                    )
+                    .with_fixit(
+                        "consume the argument before leaving, on every path",
+                        Vec::new(),
+                        crate::diagnostics::Applicability::MaybeIncorrect,
+                    ),
+                );
+                continue;
+            }
+            drops.push(Drop {
+                slot: *slot,
+                moved: moved.keys().cloned().collect(),
+                ty: status.ty.clone(),
+            });
+        }
+        drops.reverse();
+        if !drops.is_empty() {
+            self.drops.entry(at).or_default().extend(drops);
+        }
+        for slot in slots {
+            if let Some(status) = self.state.get_mut(slot)
+                && matches!(status.ownership, Ownership::Live { .. })
+            {
+                status.ownership = Ownership::Moved { at };
+            }
+        }
     }
 
     /// What a path leaving here abandons: every live resource in scope, in
     /// reverse declaration order, so the newest goes first.
     fn record_drops(&mut self, at: Span, floor: usize) {
+        self.record_drops_except(at, floor, &HashSet::new());
+    }
+
+    fn record_drops_except(
+        &mut self,
+        at: Span,
+        floor: usize,
+        excluded: &HashSet<u32>,
+    ) -> HashSet<u32> {
         let mut live = Vec::new();
         let mut own_argument = false;
         for block in &self.blocks[floor..] {
             for slot in block {
+                if excluded.contains(slot) {
+                    continue;
+                }
                 match self.state.get(slot).map(|status| &status.ownership) {
                     Some(Ownership::Live { moved }) => {
                         own_argument |= *slot == 0 && self.closing.is_some();
@@ -239,7 +565,7 @@ impl<'a> Walk<'a> {
                                 crate::diagnostics::Applicability::MaybeIncorrect,
                             ),
                         );
-                        return;
+                        return HashSet::new();
                     }
                     _ => {}
                 }
@@ -260,19 +586,25 @@ impl<'a> Walk<'a> {
                     crate::diagnostics::Applicability::MaybeIncorrect,
                 ),
             );
-            return;
+            return HashSet::new();
         }
         live.reverse();
+        let slots = live.iter().map(|drop| drop.slot).collect();
         if !live.is_empty() {
             self.drops.entry(at).or_default().extend(live);
         }
+        slots
     }
 
     fn record_unwind(&mut self, at: Span) {
+        self.record_unwind_except(at, &HashSet::new());
+    }
+
+    fn record_unwind_except(&mut self, at: Span, excluded: &HashSet<u32>) {
         let mut live = Vec::new();
         for block in &self.blocks {
             for slot in block {
-                if *slot == 0 && self.closing.is_some() {
+                if excluded.contains(slot) || (*slot == 0 && self.closing.is_some()) {
                     continue;
                 }
                 let Some(status) = self.state.get(slot) else {
@@ -288,16 +620,25 @@ impl<'a> Walk<'a> {
             }
         }
         live.reverse();
-        if !live.is_empty() {
+        if live.is_empty() {
+            self.unwind_drops.remove(&at);
+        } else {
             self.unwind_drops.insert(at, live);
         }
     }
 
     /// A non-local exit has already recorded every scope it crosses; a normal
-    /// exit records this scope here.
-    fn leave_block(&mut self, flow: Flow, at: Span) {
+    /// exit records this scope here. The outgoing value leaves with the block,
+    /// so neither cleanup table may claim it.
+    fn leave_block(&mut self, flow: Flow, at: Span, outgoing: Option<ExprId>) {
         if flow == Flow::Normal {
-            self.record_drops(at, self.blocks.len() - 1);
+            let excluded: HashSet<u32> = outgoing
+                .and_then(|expr| self.tables.linear_temps.get(&expr).copied())
+                .into_iter()
+                .collect();
+            let mut covered = self.record_drops_except(at, self.blocks.len() - 1, &excluded);
+            covered.extend(excluded);
+            self.record_unwind_except(at, &covered);
         }
         let slots = self.blocks.pop().expect("a block");
         for slot in slots {
@@ -509,9 +850,12 @@ impl<'a> Walk<'a> {
             let span = self.ast.expr(expr).span;
             self.take_path(slot, path, span);
             self.record_unwind(span);
+            self.own_result(expr, Flow::Normal);
             return Flow::Normal;
         }
-        self.walk(expr)
+        let flow = self.walk(expr);
+        self.own_result(expr, flow);
+        flow
     }
 
     /// Walks an expression that only looks at what it names.
@@ -522,7 +866,9 @@ impl<'a> Walk<'a> {
             self.record_unwind(span);
             return Flow::Normal;
         }
-        self.walk(expr)
+        let flow = self.walk(expr);
+        self.own_result(expr, flow);
+        flow
     }
 
     fn walk(&mut self, expr: ExprId) -> Flow {
@@ -538,6 +884,7 @@ impl<'a> Walk<'a> {
                 for part in &parts {
                     if let ast::StrPart::Hole { expr, .. } = part {
                         self.expr(*expr);
+                        self.consume_result(*expr);
                     }
                 }
                 Flow::Normal
@@ -563,6 +910,7 @@ impl<'a> Walk<'a> {
                 } else {
                     self.borrow(base);
                 }
+                self.discard_result(base, span);
                 Flow::Normal
             }
             ExprKind::MethodCall {
@@ -580,15 +928,24 @@ impl<'a> Walk<'a> {
                 if optional {
                     let entry = self.state.clone();
                     self.args(&args);
+                    self.consume_args(&args);
                     self.rejoin(entry);
                 } else {
                     self.args(&args);
+                    self.consume_args(&args);
+                }
+                if !self.receiver_borrows(expr) {
+                    self.consume_result(base);
+                } else {
+                    self.discard_result(base, span);
                 }
                 Flow::Normal
             }
             ExprKind::Call { callee, args, .. } => {
                 self.borrow(callee);
                 self.args(&args);
+                self.consume_args(&args);
+                self.discard_result(callee, span);
                 Flow::Normal
             }
             ExprKind::Index { base, index } => {
@@ -618,14 +975,26 @@ impl<'a> Walk<'a> {
                     self.borrow(base);
                 }
                 self.expr(index);
+                self.consume_result(index);
+                if consuming_slice {
+                    self.consume_result(base);
+                } else {
+                    self.discard_result(base, span);
+                }
                 Flow::Normal
             }
             ExprKind::Range { start, end, .. } => {
                 self.expr(start);
                 self.expr(end);
+                self.consume_result(start);
+                self.consume_result(end);
                 Flow::Normal
             }
-            ExprKind::Unary { operand, .. } => self.expr(operand),
+            ExprKind::Unary { operand, .. } => {
+                let flow = self.expr(operand);
+                self.consume_result(operand);
+                flow
+            }
             ExprKind::Binary { op, lhs, rhs } => {
                 if matches!(
                     op,
@@ -638,6 +1007,8 @@ impl<'a> Walk<'a> {
                 ) {
                     self.borrow(lhs);
                     self.borrow(rhs);
+                    self.discard_result(lhs, span);
+                    self.discard_result(rhs, span);
                 } else {
                     self.expr(lhs);
                     // `&&`, `||` and `??` may never reach their right side, so
@@ -648,6 +1019,8 @@ impl<'a> Walk<'a> {
                             self.expr(rhs);
                         }
                     }
+                    self.consume_result(lhs);
+                    self.consume_result(rhs);
                 }
                 Flow::Normal
             }
@@ -659,18 +1032,24 @@ impl<'a> Walk<'a> {
                 self.expr(cond);
                 let entry = self.state.clone();
                 let then_flow = self.expr(then_branch);
+                self.consume_result(then_branch);
                 let then_state = std::mem::replace(&mut self.state, entry);
                 let else_flow = match else_branch {
-                    Some(branch) => self.expr(branch),
+                    Some(branch) => {
+                        let flow = self.expr(branch);
+                        self.consume_result(branch);
+                        flow
+                    }
                     None => Flow::Normal,
                 };
                 self.join(then_state, then_flow, else_flow)
             }
             ExprKind::Match { scrutinee, arms } => {
                 self.expr(scrutinee);
+                self.consume_result(scrutinee);
                 let entry = self.state.clone();
                 let mut merged: Option<HashMap<u32, Status>> = None;
-                let mut flow = Flow::Diverged;
+                let mut flow = Flow::Return;
                 for arm in &arms {
                     self.state = entry.clone();
                     self.open_block();
@@ -681,11 +1060,12 @@ impl<'a> Walk<'a> {
                         self.in_guard = outer;
                     }
                     let arm_flow = self.expr(arm.body);
-                    self.leave_block(arm_flow, self.ast.expr(arm.body).span);
-                    if arm_flow == Flow::Diverged {
+                    self.consume_result(arm.body);
+                    self.leave_block(arm_flow, self.ast.expr(arm.body).span, None);
+                    flow = flow.join(arm_flow);
+                    if arm_flow.diverges() {
                         continue;
                     }
-                    flow = Flow::Normal;
                     let taken = self.state.clone();
                     merged = Some(match merged {
                         Some(other) => merge(other, taken),
@@ -699,8 +1079,9 @@ impl<'a> Walk<'a> {
                 self.open_block();
                 let mut flow = Flow::Normal;
                 for stmt in &block.stmts {
-                    if self.stmt(stmt) == Flow::Diverged {
-                        flow = Flow::Diverged;
+                    let found = self.stmt(stmt);
+                    if found.diverges() {
+                        flow = found;
                         break;
                     }
                 }
@@ -708,8 +1089,9 @@ impl<'a> Walk<'a> {
                     && let Some(tail) = block.tail
                 {
                     flow = self.expr(tail);
+                    self.consume_result(tail);
                 }
-                self.leave_block(flow, span);
+                self.leave_block(flow, span, None);
                 flow
             }
             ExprKind::Closure { params, body, .. } => {
@@ -720,16 +1102,19 @@ impl<'a> Walk<'a> {
                 let outer = std::mem::take(&mut self.state);
                 let blocks = std::mem::take(&mut self.blocks);
                 let floors = std::mem::take(&mut self.loop_floors);
+                let breaks = std::mem::take(&mut self.break_states);
                 let closing = self.closing.take();
                 self.open_block();
                 for param in params {
                     self.bind_pattern(param.pattern);
                 }
                 let flow = self.expr(body);
-                self.leave_block(flow, self.ast.expr(body).span);
+                self.consume_result(body);
+                self.leave_block(flow, self.ast.expr(body).span, None);
                 self.state = outer;
                 self.blocks = blocks;
                 self.loop_floors = floors;
+                self.break_states = breaks;
                 self.closing = closing;
                 Flow::Normal
             }
@@ -737,23 +1122,28 @@ impl<'a> Walk<'a> {
                 // A jump out of a loop leaves the loop, not the function: what
                 // is live above it is still live afterwards.
                 let floors = self.loop_floors.last().copied().unwrap_or((0, 0));
-                let floor = if matches!(kind, ExprKind::Break) {
-                    floors.0
+                if matches!(kind, ExprKind::Break) {
+                    self.record_drops(span, floors.0);
+                    if let Some(states) = self.break_states.last_mut() {
+                        states.push(self.state.clone());
+                    }
+                    Flow::Break
                 } else {
-                    floors.1
-                };
-                self.record_drops(span, floor);
-                Flow::Diverged
+                    self.record_drops(span, floors.1);
+                    Flow::Continue
+                }
             }
             ExprKind::Return(value) => {
                 if let Some(value) = value {
                     self.expr(value);
+                    self.consume_result(value);
                 }
                 self.record_drops(span, 0);
-                Flow::Diverged
+                Flow::Return
             }
             ExprKind::Try(inner) => {
                 self.expr(inner);
+                self.consume_result(inner);
                 // `try` leaves the function on its `Err`, so it owes the same
                 // cleanup a `return` does.
                 self.record_drops(span, 0);
@@ -765,10 +1155,17 @@ impl<'a> Walk<'a> {
                 self.in_spawn = outer;
                 flow
             }
-            ExprKind::Scope { body, .. } => self.expr(body),
+            ExprKind::Scope { body, .. } => {
+                let flow = self.expr(body);
+                self.consume_result(body);
+                flow
+            }
             ExprKind::List(items) | ExprKind::Tuple(items) => {
                 for item in &items {
                     self.expr(*item);
+                }
+                for item in &items {
+                    self.consume_result(*item);
                 }
                 Flow::Normal
             }
@@ -776,6 +1173,10 @@ impl<'a> Walk<'a> {
                 for (key, value) in &pairs {
                     self.expr(*key);
                     self.expr(*value);
+                }
+                for (key, value) in &pairs {
+                    self.consume_result(*key);
+                    self.consume_result(*value);
                 }
                 Flow::Normal
             }
@@ -791,6 +1192,14 @@ impl<'a> Walk<'a> {
                 self.borrow(arg.value);
             } else {
                 self.expr(arg.value);
+            }
+        }
+    }
+
+    fn consume_args(&mut self, args: &[ast::Arg]) {
+        for arg in args {
+            if !arg.is_ref {
+                self.consume_result(arg.value);
             }
         }
     }
@@ -814,19 +1223,17 @@ impl<'a> Walk<'a> {
     }
 
     fn join(&mut self, then_state: HashMap<u32, Status>, then_flow: Flow, else_flow: Flow) -> Flow {
-        match (then_flow, else_flow) {
-            (Flow::Diverged, Flow::Diverged) => Flow::Diverged,
-            (Flow::Diverged, Flow::Normal) => Flow::Normal,
-            (Flow::Normal, Flow::Diverged) => {
+        match (then_flow.diverges(), else_flow.diverges()) {
+            (true, true) | (true, false) => {}
+            (false, true) => {
                 self.state = then_state;
-                Flow::Normal
             }
-            (Flow::Normal, Flow::Normal) => {
+            (false, false) => {
                 let taken = std::mem::take(&mut self.state);
                 self.state = merge(then_state, taken);
-                Flow::Normal
             }
         }
+        then_flow.join(else_flow)
     }
 
     // ---- statements ----
@@ -836,16 +1243,23 @@ impl<'a> Walk<'a> {
             StmtKind::Let { target, value, .. } => {
                 self.expr(*value);
                 self.bind_pattern(*target);
+                self.consume_result(*value);
+                self.discard_pattern(*target, stmt.span);
                 Flow::Normal
             }
             StmtKind::Assign { target, value, .. } => {
                 self.expr(*value);
                 self.assign_target(*target, self.tables.linear_exprs.contains_key(value));
+                self.consume_result(*value);
                 Flow::Normal
             }
-            StmtKind::Expr(expr) => self.expr(*expr),
+            StmtKind::Expr(expr) => {
+                let flow = self.expr(*expr);
+                self.discard_result(*expr, stmt.span);
+                flow
+            }
             StmtKind::For(loop_) => {
-                self.for_loop(loop_);
+                self.for_loop(loop_, stmt.span);
                 Flow::Normal
             }
             StmtKind::Assert { cond, message } => {
@@ -907,6 +1321,14 @@ impl<'a> Walk<'a> {
         };
         let next = match &status.ownership {
             Ownership::Moved { .. } if path.is_empty() => Some(BTreeMap::new()),
+            Ownership::Maybe { at } if path.is_empty() => {
+                self.move_error(
+                    span,
+                    *at,
+                    "this linear value may still be live on another path, so it cannot be overwritten",
+                );
+                return;
+            }
             Ownership::Moved { at } | Ownership::Maybe { at } => {
                 self.move_error(
                     span,
@@ -962,7 +1384,7 @@ impl<'a> Walk<'a> {
         }
     }
 
-    fn for_loop(&mut self, loop_: &ast::ForLoop) {
+    fn for_loop(&mut self, loop_: &ast::ForLoop, span: Span) {
         let (body, binder, iterator) = match loop_ {
             ast::ForLoop::Iter {
                 pat,
@@ -990,6 +1412,9 @@ impl<'a> Walk<'a> {
             self.open_block();
             self.declare(*slot, *at, ty.clone());
         }
+        if let ast::ForLoop::Iter { iterable, .. } = loop_ {
+            self.consume_result(*iterable);
+        }
         let before = self.state.clone();
         let continue_floor = self.blocks.len();
         if let Some(pattern) = binder {
@@ -997,50 +1422,91 @@ impl<'a> Walk<'a> {
             self.bind_pattern(pattern);
         }
         self.loop_floors.push((floor, continue_floor));
+        self.break_states.push(Vec::new());
         let flow = self.expr(body);
+        self.consume_result(body);
         self.loop_floors.pop();
+        let mut breaks = self.break_states.pop().expect("this loop's break states");
         if binder.is_some() {
-            self.leave_block(flow, self.ast.expr(body).span);
+            self.leave_block(flow, self.ast.expr(body).span, None);
         }
-        // A move inside a loop body would happen again on the next turn.
-        let mut after = before.clone();
-        for (slot, status) in &before {
-            let Ownership::Live {
-                moved: before_moved,
-            } = &status.ownership
-            else {
-                continue;
-            };
-            let moved = match self.state.get(slot).map(|status| &status.ownership) {
-                Some(Ownership::Moved { at }) | Some(Ownership::Maybe { at }) => *at,
-                Some(Ownership::Live { moved }) if moved != before_moved => moved
-                    .values()
-                    .find(|at| !before_moved.values().any(|before| before == *at))
-                    .copied()
-                    .or_else(|| before_moved.values().next().copied())
-                    .unwrap_or(status.name),
-                _ => continue,
-            };
-            // Reporting it once is enough: leave it moved so the end of the
-            // scope does not say the same thing a second way.
-            after.get_mut(slot).expect("loop entry slot").ownership =
-                Ownership::Moved { at: moved };
-            self.diagnostics.push(
-                Diagnostic::error(
-                    "resource-moved-in-loop",
-                    moved,
-                    "this linear value is moved inside a loop, so the next turn would move it again",
-                )
-                .with_fixit(
-                    "move it after the loop, or create it inside the loop",
-                    Vec::new(),
-                    crate::diagnostics::Applicability::MaybeIncorrect,
-                ),
-            );
+        // A body that always leaves the loop has no next turn to re-move
+        // anything on; the exit joins the entry state (a zero-turn run, unless
+        // the loop is infinite) with what each break path left behind.
+        let repeatable = matches!(flow, Flow::Normal | Flow::Continue);
+        let zero_run = !matches!(loop_, ast::ForLoop::Infinite { .. });
+        let mut post = (zero_run || (!repeatable && breaks.is_empty())).then(|| before.clone());
+        let mut flagged = Vec::new();
+        if repeatable {
+            // A move inside a loop body would happen again on the next turn.
+            let mut after = before.clone();
+            for (slot, status) in &before {
+                let Ownership::Live {
+                    moved: before_moved,
+                } = &status.ownership
+                else {
+                    continue;
+                };
+                let moved = match self.state.get(slot).map(|status| &status.ownership) {
+                    Some(Ownership::Moved { at }) | Some(Ownership::Maybe { at }) => *at,
+                    Some(Ownership::Live { moved }) if moved != before_moved => moved
+                        .values()
+                        .find(|at| !before_moved.values().any(|before| before == *at))
+                        .copied()
+                        .or_else(|| before_moved.values().next().copied())
+                        .unwrap_or(status.name),
+                    _ => continue,
+                };
+                // Reporting it once is enough: leave it moved so the end of the
+                // scope does not say the same thing a second way.
+                after.get_mut(slot).expect("loop entry slot").ownership =
+                    Ownership::Moved { at: moved };
+                flagged.push((*slot, moved));
+                self.diagnostics.push(
+                    Diagnostic::error(
+                        "resource-moved-in-loop",
+                        moved,
+                        "this linear value is moved inside a loop, so the next turn would move it again",
+                    )
+                    .with_fixit(
+                        "move it after the loop, or create it inside the loop",
+                        Vec::new(),
+                        crate::diagnostics::Applicability::MaybeIncorrect,
+                    ),
+                );
+            }
+            post = Some(match post {
+                Some(state) => merge(state, after),
+                None => after,
+            });
         }
-        self.state = after;
-        if iterator.is_some() {
-            self.leave_block(Flow::Normal, self.ast.expr(body).span);
+        for state in breaks.drain(..) {
+            let mut state = state;
+            state.retain(|slot, _| before.contains_key(slot));
+            post = Some(match post {
+                Some(joined) => merge(joined, state),
+                None => state,
+            });
+        }
+        let mut post = post.expect("a loop exit joins at least one state");
+        for (slot, at) in flagged {
+            if let Some(status) = post.get_mut(&slot) {
+                status.ownership = Ownership::Moved { at };
+            }
+        }
+        self.state = post;
+        self.record_unwind(span);
+        if let Some((slot, _, _)) = &iterator {
+            // A finished consuming iteration has taken every element, so the
+            // iterator leaves nothing to clean; break and unwind paths already
+            // recorded theirs while it was live. The body span stays the
+            // binder block's cleanup key alone.
+            if let Some(status) = self.state.get_mut(slot)
+                && matches!(status.ownership, Ownership::Live { .. })
+            {
+                status.ownership = Ownership::Moved { at: span };
+            }
+            self.leave_block(Flow::Normal, span, None);
         }
     }
 }

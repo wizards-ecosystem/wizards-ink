@@ -13,6 +13,7 @@ struct Flow {
     defs: Vec<Reg>,
 }
 
+#[cfg(not(target_family = "wasm"))]
 pub(crate) fn live_in(program: &Program, body: &Body) -> Vec<Vec<bool>> {
     let flows: Vec<_> = body
         .code
@@ -54,6 +55,16 @@ pub(crate) fn optimize(program: &mut Program) {
             .flatten()
             .map(|drop| drop.slot)
             .collect();
+        // A borrowed root must keep its value while the borrow is live — a
+        // callee's borrowed parameter reads it — so it never transfers.
+        let borrowed_roots: Vec<Reg> = body
+            .code
+            .iter()
+            .filter_map(|op| match op {
+                Op::Borrow(_, Root::Local(slot)) => Some(*slot),
+                _ => None,
+            })
+            .collect();
 
         for (pc, op) in body.code.iter_mut().enumerate() {
             let live = &live_out[pc];
@@ -63,7 +74,8 @@ pub(crate) fn optimize(program: &mut Program) {
                     if !live[slot as usize]
                         && slot >= body.params
                         && !cells.contains(&slot)
-                        && !cleanup_slots.contains(&slot) =>
+                        && !cleanup_slots.contains(&slot)
+                        && !borrowed_roots.contains(&slot) =>
                 {
                     Op::TakeLoad(dst, Root::Local(slot))
                 }
@@ -251,9 +263,12 @@ fn insert_releases(
 
     let old_code = std::mem::take(&mut body.code);
     let old_spans = std::mem::take(&mut body.spans);
+    let old_resource_states = std::mem::take(&mut body.resource_states);
     debug_assert_eq!(old_code.len(), old_spans.len());
+    debug_assert_eq!(old_code.len(), old_resource_states.len());
     body.code.reserve(end as usize);
     body.spans.reserve(end as usize);
+    body.resource_states.reserve(end as usize);
     for (pc, (op, span)) in old_code
         .iter()
         .copied()
@@ -262,9 +277,11 @@ fn insert_releases(
     {
         body.code.push(remap_op(op, &mapping, edge_at[pc], end));
         body.spans.push(span);
+        body.resource_states.push(old_resource_states[pc]);
         for &reg in &after[pc] {
             body.code.push(Op::Release(reg));
             body.spans.push(span);
+            body.resource_states.push(old_resource_states[pc]);
         }
     }
     for pc in 0..old_code.len() {
@@ -275,6 +292,7 @@ fn insert_releases(
         for &reg in &target_edges[pc] {
             body.code.push(Op::Release(reg));
             body.spans.push(span);
+            body.resource_states.push(old_resource_states[pc]);
         }
         let target = match old_code[pc] {
             Op::JumpIfFalse(_, target)
@@ -285,8 +303,10 @@ fn insert_releases(
         body.code
             .push(Op::Jump(remap_target(target, &mapping, end)));
         body.spans.push(span);
+        body.resource_states.push(old_resource_states[pc]);
     }
     debug_assert_eq!(body.code.len(), body.spans.len());
+    debug_assert_eq!(body.code.len(), body.resource_states.len());
     debug_assert_eq!(body.code.len(), end as usize);
 }
 
@@ -696,6 +716,8 @@ mod tests {
             registers,
             scalar: vec![false; registers as usize],
             scalar_types: vec![None; registers as usize],
+            resource_masks: vec![Vec::new()],
+            resource_states: vec![0; code.len()],
             reuse_capacity: code.len() as u32,
             cells: Vec::new(),
             spans: vec![Span::new(0, 0); code.len()],

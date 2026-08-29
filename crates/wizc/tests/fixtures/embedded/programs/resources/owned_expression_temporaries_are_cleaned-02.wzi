@@ -1,0 +1,48 @@
+struct Parcel {
+    item: Ledger
+    count: Int
+}
+
+fn fail_ledger() -> Result<Ledger, String> {
+    Err("failed")
+}
+
+fn fail_int() -> Result<Int, String> {
+    Err("failed")
+}
+
+fn sink(_first: Ledger, _second: Ledger) uses io {}
+
+fn list_case() -> Result<Int, String> uses io {
+    let _ = [Ledger(name: "list"), try fail_ledger()]
+    Ok(0)
+}
+
+fn tuple_case() -> Result<Int, String> uses io {
+    let _ = (Ledger(name: "tuple"), try fail_int())
+    Ok(0)
+}
+
+fn constructor_case() -> Result<Int, String> uses io {
+    let _ = Parcel(item: Ledger(name: "constructor"), count: try fail_int())
+    Ok(0)
+}
+
+fn map_case() -> Result<Int, String> uses io {
+    let _ = ["a": Ledger(name: "map"), "b": try fail_ledger()]
+    Ok(0)
+}
+
+fn call_case() -> Result<Int, String> uses io {
+    sink(Ledger(name: "call"), try fail_ledger())
+    Ok(0)
+}
+
+fn main() uses io {
+    let _ = list_case()
+    let _ = tuple_case()
+    let _ = constructor_case()
+    let _ = map_case()
+    let _ = call_case()
+    print("done")
+}

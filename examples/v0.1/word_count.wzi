@@ -1,6 +1,6 @@
 // A small CLI: arguments, file reading, a Map accumulator — wc for words.
 //
-//   wzi run 12-word-count.wzi -- input.txt
+//   wzi run word_count.wzi -- input.txt
 
 import std.env as env
 import std.fs as fs

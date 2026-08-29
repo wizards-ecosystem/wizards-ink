@@ -367,6 +367,19 @@ fn native_regions_mutate_integer_maps_with_exact_counters() {
 
 #[cfg(not(target_family = "wasm"))]
 #[test]
+fn native_int_map_indexes_survive_non_monotonic_keys() {
+    let source = include_str!(
+        "fixtures/embedded/programs/vm/native_int_map_indexes_survive_non_monotonic_keys-01.wzi"
+    );
+    let native = native_run_counted(source, "main", false);
+    let vm = vm_run_counted(source);
+    assert_eq!(vm.0.0, "17\n");
+    assert_eq!(native.0, vm.0);
+    assert_eq!(native.1, vm.1);
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[test]
 fn native_scalar_tasks_preserve_scheduler_and_memory_counters() {
     let source = include_str!(
         "fixtures/embedded/programs/vm/native_scalar_tasks_preserve_scheduler_and_memory_counters-01.wzi"
@@ -399,6 +412,19 @@ fn native_region_traps_keep_the_vm_site_and_stack() {
         native_regions(source, "main"),
         only_vm(vec![("main".to_string(), source.to_string())], Vec::new())
     );
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[test]
+fn native_region_traps_close_vm_owned_resources() {
+    let source = include_str!(
+        "fixtures/embedded/programs/vm/native_region_traps_close_vm_owned_resources-01.wzi"
+    );
+    let native = native_regions(source, "crash");
+    let vm = only_vm(vec![("main".to_string(), source.to_string())], Vec::new());
+    assert_eq!(native, vm);
+    assert_eq!(native.0, "closed 7\n");
+    assert!(native.1.starts_with("panic: division by zero\n"));
 }
 
 #[cfg(not(target_family = "wasm"))]
@@ -494,6 +520,29 @@ fn cancellation_unwinds_a_suspended_native_scalar_loop() {
         native_call(source, "sum"),
         only_vm(vec![("main".to_string(), source.to_string())], Vec::new())
     );
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[test]
+fn cancellation_closes_a_resource_held_across_a_native_loop() {
+    let source = include_str!(
+        "fixtures/embedded/programs/vm/cancellation_closes_a_resource_held_across_a_native_loop-01.wzi"
+    );
+    let native = native_regions(source, "spin");
+    let vm = only_vm(vec![("main".to_string(), source.to_string())], Vec::new());
+    assert_eq!(native, vm);
+    assert_eq!(native.0, "closed 9\n");
+    assert!(native.1.starts_with("panic: child failed\n"));
+}
+
+#[test]
+fn cancellation_at_a_loop_checkpoint_closes_vm_owned_resources() {
+    let source = include_str!(
+        "fixtures/embedded/programs/vm/cancellation_closes_a_resource_held_across_a_native_loop-01.wzi"
+    );
+    let vm = only_vm(vec![("main".to_string(), source.to_string())], Vec::new());
+    assert_eq!(vm.0, "closed 9\n");
+    assert!(vm.1.starts_with("panic: child failed\n"));
 }
 
 #[test]

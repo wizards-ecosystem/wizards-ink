@@ -203,7 +203,7 @@ impl RuntimeDriver for ProductionDriver<'_> {
         let result = (|| {
             let mut names = Vec::new();
             for entry in std::fs::read_dir(path)? {
-                names.push(entry?.file_name().to_string_lossy().into_owned());
+                names.push(directory_entry_name(entry?.file_name())?);
             }
             names.sort();
             Ok(names)
@@ -665,6 +665,15 @@ impl RuntimeDriver for SimulationDriver {
     }
 }
 
+fn directory_entry_name(name: std::ffi::OsString) -> io::Result<String> {
+    name.into_string().map_err(|name| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("directory entry name is not valid Unicode: {name:?}"),
+        )
+    })
+}
+
 fn io_result<T: std::fmt::Debug>(result: &io::Result<T>) -> String {
     match result {
         Ok(value) => format!("Ok({value:?})"),
@@ -685,6 +694,48 @@ fn trim_line_end(mut line: String) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn production_directory_listing_rejects_a_non_unicode_name() {
+        use std::os::unix::ffi::OsStringExt;
+
+        let root = std::env::temp_dir().join(format!(
+            "wizzy-invalid-directory-entry-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        std::fs::create_dir(&root).expect("temporary directory");
+        let invalid = std::ffi::OsString::from_vec(vec![b'n', b'a', b'm', b'e', 0xff]);
+        std::fs::write(root.join(invalid), []).expect("non-Unicode directory entry");
+
+        let mut stdout = Vec::new();
+        let mut stderr = Vec::new();
+        let mut driver = ProductionDriver::new(Vec::new(), 0, &mut stdout, &mut stderr);
+        let error = driver
+            .fs_list_dir(root.to_str().expect("Unicode temporary path"))
+            .expect_err("the guest cannot represent the entry name");
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        assert!(
+            driver.effect_trace()[0]
+                .operation
+                .as_str()
+                .contains("InvalidData")
+        );
+        drop(driver);
+
+        std::fs::remove_dir_all(root).expect("remove temporary directory");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_non_unicode_windows_directory_name_is_rejected() {
+        use std::os::windows::ffi::OsStringExt;
+
+        let name = std::ffi::OsString::from_wide(&[0xd800]);
+        let error = directory_entry_name(name).expect_err("an unpaired surrogate is not Unicode");
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+    }
 
     #[test]
     fn simulated_directories_are_immediate_and_sorted() {

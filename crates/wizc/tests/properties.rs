@@ -305,12 +305,15 @@ fn expr(rng: &mut Rng, depth: usize) -> String {
 /// Returns the reconstruction so the caller can check it; the value of calling
 /// this is mostly that it returns at all.
 fn front_end(text: &str) -> String {
-    let lexed = lexer::lex(text);
-    let parsed = parser::parse(text, &lexed);
-    let rebuilt = parsed.tree.reconstruct(&lexed, text);
-    let lowered = lower::lower(text, &lexed, &parsed.tree);
-    let _ = check::check_program(&[("main".to_string(), &lowered.module)], 0);
-    rebuilt
+    let text = text.to_string();
+    wizc::on_big_stack(move || {
+        let lexed = lexer::lex(&text);
+        let parsed = parser::parse(&text, &lexed);
+        let rebuilt = parsed.tree.reconstruct(&lexed, &text);
+        let lowered = lower::lower(&text, &lexed, &parsed.tree);
+        let _ = check::check_program(&[("main".to_string(), &lowered.module)], 0);
+        rebuilt
+    })
 }
 
 /// Seeds, not a count: each names a run that can be re-run on its own.

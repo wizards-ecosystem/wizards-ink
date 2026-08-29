@@ -122,10 +122,10 @@ fn every_advertised_tool_can_be_called() {
         for key in required {
             let value = match key {
                 "file" => serde_json::json!(file),
-                "line" => serde_json::json!(if name == "rename" { 0 } else { 2 }),
-                "column" => serde_json::json!(if name == "rename" { 3 } else { 10 }),
+                "line" => serde_json::json!(if name == "rename" { 1 } else { 2 }),
+                "column" => serde_json::json!(if name == "rename" { 8 } else { 10 }),
                 "code" => serde_json::json!("missing-effect"),
-                "new_name" => serde_json::json!("entry"),
+                "new_name" => serde_json::json!("visitor"),
                 other => panic!("a required argument this test does not know: {other}"),
             };
             arguments.insert(key.to_string(), value);

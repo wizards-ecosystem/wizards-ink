@@ -249,6 +249,7 @@ pub struct StructInfo {
     /// The `///` lines written above it.
     pub docs: String,
     pub generics: u32,
+    pub generic_names: Vec<String>,
     /// One entry per type parameter: the traits it is bounded by, closed under
     /// implication.
     pub bounds: Vec<BTreeSet<Trait>>,
@@ -273,6 +274,7 @@ pub struct EnumInfo {
     /// The `///` lines written above it.
     pub docs: String,
     pub generics: u32,
+    pub generic_names: Vec<String>,
     pub bounds: Vec<BTreeSet<Trait>>,
     pub variants: Vec<(String, Vec<Ty>)>,
     pub is_pub: bool,
@@ -720,6 +722,19 @@ pub fn builtin_effects(kind: Builtin) -> &'static [&'static str] {
 /// a `uses` clause naming one is not a mistake about the body, it is a clause
 /// waiting on something the language does not have yet.
 impl World {
+    /// Whether an effect belongs to a builtin deterministic scopes forbid.
+    pub fn deterministically_forbidden(&self, path: &str) -> bool {
+        self.builtins.iter().any(|sig| {
+            builtin_determinism(sig.kind) == DeterminismRequirement::Forbidden
+                && builtin_effects(sig.kind).iter().any(|owned| {
+                    path == *owned
+                        || path
+                            .strip_prefix(owned)
+                            .is_some_and(|rest| rest.starts_with('.'))
+                })
+        })
+    }
+
     pub fn carriable_effects(&self) -> Vec<&'static str> {
         let mut out: Vec<&'static str> = self
             .builtins
@@ -972,6 +987,7 @@ impl World {
             name_span: Span::new(0, 0),
             docs: "An Int range produced by `a..b` or `a..=b`.".into(),
             generics: 0,
+            generic_names: Vec::new(),
             bounds: Vec::new(),
             fields: vec![
                 ("start".into(), Int),
@@ -992,6 +1008,7 @@ impl World {
                 name_span: Span::new(0, 0),
                 docs: "A value that may be absent. `Some(v)` or `None`.".into(),
                 generics: 1,
+                generic_names: vec!["T".into()],
                 bounds: vec![BTreeSet::new()],
                 span: Span::new(0, 0),
                 variants: vec![("Some".into(), vec![Param(0)]), ("None".into(), vec![])],
@@ -1004,6 +1021,7 @@ impl World {
                 name_span: Span::new(0, 0),
                 docs: "A value or a failure. `Ok(v)` or `Err(e)`.".into(),
                 generics: 2,
+                generic_names: vec!["T".into(), "E".into()],
                 bounds: vec![BTreeSet::new(), BTreeSet::new()],
                 span: Span::new(0, 0),
                 variants: vec![
@@ -1019,6 +1037,7 @@ impl World {
                 name_span: Span::new(0, 0),
                 docs: "Why a `parse_int` or `parse_float` did not work.".into(),
                 generics: 0,
+                generic_names: Vec::new(),
                 bounds: Vec::new(),
                 span: Span::new(0, 0),
                 variants: vec![("Invalid".into(), vec![Str])],
@@ -1031,6 +1050,7 @@ impl World {
                 name_span: Span::new(0, 0),
                 docs: "Why a filesystem call did not work.".into(),
                 generics: 0,
+                generic_names: Vec::new(),
                 bounds: Vec::new(),
                 span: Span::new(0, 0),
                 variants: vec![
@@ -1047,6 +1067,7 @@ impl World {
                 name_span: Span::new(0, 0),
                 docs: "An ordering key whose derived order is reversed.".into(),
                 generics: 1,
+                generic_names: vec!["T".into()],
                 bounds: vec![BTreeSet::new()],
                 span: Span::new(0, 0),
                 variants: vec![("Desc".into(), vec![Param(0)])],
@@ -1568,6 +1589,7 @@ impl World {
                         name_span: def.name.span,
                         docs: def.docs.clone(),
                         generics: def.generics.len() as u32,
+                        generic_names: def.generics.iter().map(|g| g.name.text.clone()).collect(),
                         bounds: resolve_bounds(&def.generics, diagnostics),
                         fields: Vec::new(),
                         is_pub: def.is_pub,
@@ -1589,6 +1611,7 @@ impl World {
                         name_span: def.name.span,
                         docs: def.docs.clone(),
                         generics: def.generics.len() as u32,
+                        generic_names: def.generics.iter().map(|g| g.name.text.clone()).collect(),
                         bounds: resolve_bounds(&def.generics, diagnostics),
                         variants: Vec::new(),
                         is_pub: def.is_pub,
@@ -1890,6 +1913,49 @@ impl World {
                     Applicability::MaybeIncorrect,
                 ),
             );
+        }
+    }
+
+    /// An ordinary opaque type publicly promises `Copy` without exposing its
+    /// representation. Make that promise true where the representation is
+    /// known instead of letting opacity hide a linear component.
+    pub fn validate_opaque_copy_contracts(&self, diagnostics: &mut [Vec<Diagnostic>]) {
+        let mut report = |module: ModuleId, span: Span, name: &str| {
+            diagnostics[module.0 as usize - STD_MODULES].push(
+                Diagnostic::error(
+                    "opaque-copy-contract",
+                    span,
+                    format!(
+                        "ordinary opaque type `{name}` promises `Copy`, but its hidden representation is not copyable"
+                    ),
+                )
+                .with_fixit(
+                    "represent linear state with an `opaque resource` and public operations",
+                    Vec::new(),
+                    Applicability::MaybeIncorrect,
+                ),
+            );
+        };
+
+        for (index, info) in self.structs.iter().enumerate() {
+            if !info.is_pub || !info.is_opaque || info.is_resource {
+                continue;
+            }
+            let args = (0..info.generics).map(Ty::Param).collect();
+            let ty = Ty::Struct(StructId(index as u32), args);
+            if !traits::holds_from(self, info.module, &ty, Trait::Copy, &info.bounds) {
+                report(info.module, info.name_span, &info.name);
+            }
+        }
+        for (index, info) in self.enums.iter().enumerate() {
+            if !info.is_pub || !info.is_opaque {
+                continue;
+            }
+            let args = (0..info.generics).map(Ty::Param).collect();
+            let ty = Ty::Enum(EnumId(index as u32), args);
+            if !traits::holds_from(self, info.module, &ty, Trait::Copy, &info.bounds) {
+                report(info.module, info.name_span, &info.name);
+            }
         }
     }
 

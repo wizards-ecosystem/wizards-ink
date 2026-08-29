@@ -1,0 +1,31 @@
+resource Marker {
+    id: Int
+}
+
+fn close(Marker(id: id): Marker) uses io {
+    print("closed {id}")
+}
+
+fn boom() -> Int {
+    panic("child failed")
+}
+
+fn spin(limit: Int, ready: Channel<Int>) -> Int uses io {
+    let marker = Marker(id: 9)
+    ready.send(1)
+    var total = 0
+    for i in 0..limit {
+        total += i
+    }
+    total
+}
+
+fn main() uses io {
+    let ready: Channel<Int> = channel(0)
+    scope {
+        let task = spawn spin(20000, ready)
+        let _ = ready.receive()
+        let _ = spawn boom()
+        print("{task.join()}")
+    }
+}

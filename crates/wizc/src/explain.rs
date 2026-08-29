@@ -93,6 +93,18 @@ one sending owner and one receiving owner in the scope.
 See docs/spec/11-concurrency.md.",
     ),
     (
+        "deterministic-channel-aliased",
+        "\
+A call passes one channel identity into two parameter paths of a function whose
+deterministic scope was checked with a distinct identity per path.
+
+With both paths naming one runtime channel, its send or receive role would have
+two task owners the definition-site check cannot see. Pass distinct channels,
+or restructure so one parameter carries the channel.
+
+See docs/spec/11-concurrency.md.",
+    ),
+    (
         "deterministic-channel-unknown",
         "\
 The checker cannot prove which channel a deterministic-scope operation uses.
@@ -114,6 +126,18 @@ facts. Keep the callback concrete in the deterministic scope, or call it before
 entering the scope.
 
 See docs/design/concurrency.md and docs/design/effects.md.",
+    ),
+    (
+        "deterministic-cleanup-unknown",
+        "\
+A generic value leaves a deterministic scope through implicit cleanup, but its concrete
+resource type is not known at the declaration.
+
+Cleanup has the authority and task owner of the code that runs it. Move the generic
+cleanup outside the deterministic scope, or require `Copy` so no cleanup can be hidden
+behind the type parameter.
+
+See docs/spec/11-concurrency.md and docs/spec/12-resources.md.",
     ),
     (
         "missing-effect",
@@ -250,16 +274,17 @@ See docs/spec/13-effects.md.",
         "\
 A `uses` clause claims an effect the body cannot reach.
 
-The clause is checked in both directions. Claiming less than you do is a lie;
-claiming more is also a lie, and a costlier one — a caller has to claim it too,
-so one stale effect spreads through every signature above it.
+For a non-public function, the clause is checked in both directions. Claiming
+less than you do is a lie; claiming more is stale implementation detail that
+spreads through every private signature above it.
 
     fn add(a: Int, b: Int) -> Int uses io {   // error: never uses io
         a + b
     }
 
-Drop the clause. A bare signature is a compiler-verified proof of purity, which
-is worth more than any comment saying the same thing.
+Drop the clause. A bare signature is a compiler-verified proof that the current
+implementation exercises no authority. Public functions are different: their
+canonical clauses are compatibility ceilings and may deliberately reserve room.
 
 See docs/design/effects.md.",
     ),
@@ -1535,6 +1560,18 @@ cannot silently become a variable name.
 See docs/spec/01-lexical.md.",
     ),
     (
+        "keyword-name",
+        "\
+This word is active Wizzy syntax, so it cannot be used where a declaration or path
+requires a name.
+
+The parser keeps the word in the recovered syntax tree so one invalid name does not
+hide the rest of the declaration. Rename the declaration and its semantic references;
+the recovered tree does not make the program valid.
+
+See docs/spec/01-lexical.md.",
+    ),
+    (
         "opaque-keyword",
         "\
 `opaque` became Wizzy's representation-sealing modifier in ADR-0081.
@@ -1570,5 +1607,18 @@ Across the boundary an ordinary opaque value retains `Copy` and exposes none of
 
 See docs/spec/09-modules.md and
 docs/decisions/0081-opaque-types-seal-construction.md.",
+    ),
+    (
+        "opaque-copy-contract",
+        "\
+A public ordinary opaque type promises `Copy` across its module boundary, but its hidden
+representation can contain a linear value.
+
+Keep the hidden representation structurally copyable, including `Copy` bounds on every
+type parameter it stores. Model linear hidden state as an `opaque resource` with public
+operations from its defining module.
+
+See docs/decisions/0081-opaque-types-seal-construction.md and
+docs/decisions/0082-linearity-is-structural.md.",
     ),
 ];

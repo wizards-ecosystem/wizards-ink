@@ -568,6 +568,12 @@ fn root_path(params: &Value) -> Option<String> {
         .map(from_uri)
         .or_else(|| {
             params
+                .pointer("/workspaceFolders/0/uri")
+                .and_then(Value::as_str)
+                .map(from_uri)
+        })
+        .or_else(|| {
+            params
                 .get("rootPath")
                 .and_then(Value::as_str)
                 .map(str::to_string)
@@ -576,8 +582,16 @@ fn root_path(params: &Value) -> Option<String> {
 
 /// `file:///C:/a/b.wzi` is a Windows path; `file:///home/u/b.wzi` is not.
 fn from_uri(uri: &str) -> String {
-    let path = uri.strip_prefix("file://").unwrap_or(uri);
-    let decoded = percent_decode(path);
+    let Some(path) = uri.strip_prefix("file://") else {
+        return percent_decode(uri);
+    };
+    let decoded = if path.starts_with('/') {
+        percent_decode(path)
+    } else if let Some(path) = path.strip_prefix("localhost/") {
+        format!("/{}", percent_decode(path))
+    } else {
+        format!("//{}", percent_decode(path))
+    };
     // A drive letter means the leading slash is part of the URI, not the path.
     match decoded.strip_prefix('/') {
         Some(rest) if rest.len() > 1 && rest.as_bytes()[1] == b':' => rest.to_string(),
@@ -590,6 +604,9 @@ fn to_uri(path: &str) -> String {
         return path.to_string();
     }
     let slashed = percent_encode(&path.replace('\\', "/"));
+    if let Some(unc) = slashed.strip_prefix("//") {
+        return format!("file://{unc}");
+    }
     if slashed.starts_with('/') {
         format!("file://{slashed}")
     } else {
@@ -1201,8 +1218,36 @@ mod tests {
         assert_eq!(super::to_uri("C:/a b/c.wzi"), "file:///C:/a%20b/c.wzi");
         assert_eq!(super::to_uri("/home/u/c.wzi"), "file:///home/u/c.wzi");
         assert_eq!(
+            super::from_uri("file://server/share/a%20b.wzi"),
+            "//server/share/a b.wzi"
+        );
+        assert_eq!(
+            super::to_uri(r"\\server\share\a b.wzi"),
+            "file://server/share/a%20b.wzi"
+        );
+        assert_eq!(
+            super::to_uri(&super::from_uri("file://server/share/a%20b.wzi")),
+            "file://server/share/a%20b.wzi"
+        );
+        assert_eq!(
+            super::from_uri("file://localhost/C:/a%20b.wzi"),
+            "C:/a b.wzi"
+        );
+        assert_eq!(
             super::to_uri(&super::from_uri("file:///C:/a%20b/c.wzi")),
             "file:///C:/a%20b/c.wzi"
+        );
+    }
+
+    #[test]
+    fn initialize_accepts_a_workspace_folder_when_legacy_roots_are_absent() {
+        assert_eq!(
+            super::root_path(&json!({
+                "rootUri": null,
+                "rootPath": null,
+                "workspaceFolders": [{ "uri": "file:///C:/a%20b", "name": "a b" }],
+            })),
+            Some("C:/a b".to_string())
         );
     }
 

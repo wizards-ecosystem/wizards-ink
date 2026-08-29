@@ -67,8 +67,10 @@ pub fn run(input: &mut dyn BufRead, out: &mut dyn Write) -> std::io::Result<()> 
                         "capabilities": { "tools": { "listChanged": false } },
                         "serverInfo": { "name": "wzi", "version": env!("CARGO_PKG_VERSION") },
                         "instructions": "Ask the Wizzy compiler what it knows. Call `open` \
-                                         with a `file` first, then `diagnostics`, `typeAt`, \
-                                         `allowedEffects`, `symbols`, or `explain`.",
+                                         with a project `root` for semantic rename, or with a \
+                                         loose `file` for file-local queries; then ask \
+                                         `diagnostics`, `typeAt`, `allowedEffects`, `symbols`, \
+                                         `rename`, or `explain`.",
                     }),
                 )?;
             }
@@ -209,6 +211,11 @@ mod tests {
             json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }),
         ]);
         assert_eq!(out[0]["result"]["protocolVersion"], json!(super::PROTOCOL));
+        let instructions = out[0]["result"]["instructions"]
+            .as_str()
+            .expect("server instructions");
+        assert!(instructions.contains("project `root`"), "{instructions}");
+        assert!(instructions.contains("semantic rename"), "{instructions}");
         let tools = out[1]["result"]["tools"].as_array().expect("tools");
         assert_eq!(tools.len(), crate::queries::QUERIES.len());
         let open = tools

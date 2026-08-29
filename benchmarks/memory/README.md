@@ -10,7 +10,10 @@ counters disabled, repeats once outside the timed region with counters enabled, 
 refuses an instrumentation-dependent output change.
 The Go reference is built ahead of measurement, runs with one logical processor, and
 implements Wizzy's value semantics explicitly where Go's native slice assignment would
-alias.
+alias. Its `frame_reuse` workload routes every cell through a package-level sink so Go's
+escape analysis cannot stack-allocate what the Wizzy side is being measured on. The
+`WIZZY_BENCH_SALT` knob salts only the Go side; any value other than its default of 1
+fails the checksum comparison by construction, so it is a tamper check, not a parameter.
 
 The seven committed workloads cover recursive allocation churn, unique and shared COW,
 100k green-thread fan-out, a one-million-node iterative drop, same-frame reuse, and mixed
@@ -23,13 +26,26 @@ Run on Windows PowerShell with Go on `PATH`, or name a portable compiler directl
 ```powershell
 ./benchmarks/memory/run.ps1 -Samples 3
 ./benchmarks/memory/run.ps1 -GoExe C:/toolchains/go/bin/go.exe -Out result.json
-./benchmarks/memory/run.ps1 -Samples 5 -RequireGate
+./benchmarks/memory/run.ps1 -Samples 5 -RequireGate -Out result.json
 ```
 
-`-RequireGate` exits nonzero unless every measured case is at most 1.5× its Go reference.
-A failed gate is a result: it blocks the v0.2 exit rather than being normalized away.
-The held five-sample result and its historical VM baseline are recorded in
-[RESULTS.md](RESULTS.md).
+When a Go compiler is unavailable, an existing reference executable may be used only when
+its identity and toolchain are explicit:
+
+```powershell
+./benchmarks/memory/run.ps1 -PrebuiltGoRunner C:/artifacts/go-reference.exe `
+    -PrebuiltGoSha256 <expected-sha256> `
+    -PrebuiltGoVersion "go version go1.26.4 windows/amd64" -Out result.json
+```
+
+The script verifies the supplied SHA-256 before execution. Schema-2 output retains every
+raw runner response, the computed medians, toolchain versions, executable hashes, and the
+hashes of `reference.go`, this script, and every workload. `-RequireGate` requires `-Out`
+and exits nonzero unless every measured case is at most 1.5× its Go reference. Preserve
+that JSON with any gate claim; a failed gate is a result rather than something to normalize
+away. [RESULTS.md](RESULTS.md) records the historical five-sample summary and states the
+evidence that was not retained for that run.
+
 Nim ARC/ORC, Swift ARC, shared-atomic stress, and the executable Wasm smoke remain separate
 rows because this Windows host has none of those toolchains and `Shared` is not in the
 pre-package language surface.

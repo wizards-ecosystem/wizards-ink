@@ -123,7 +123,7 @@ enum Command {
     Run {
         /// Entry file, or a whole project when omitted
         file: Option<PathBuf>,
-        /// Fix every `std.random` draw, so the run reproduces exactly
+        /// Seed every `std.random` draw
         #[arg(long)]
         seed: Option<u64>,
         /// Shrink what the program may do: `--allow io --allow fs.read`.
@@ -144,7 +144,7 @@ enum Command {
     },
     /// Run test blocks — of one file, or of the whole project
     Test {
-        /// Fix every `std.random` draw, so the run reproduces exactly
+        /// Seed every `std.random` draw
         #[arg(long)]
         seed: Option<u64>,
         file: Option<PathBuf>,
@@ -1036,10 +1036,20 @@ const FIX_ROUNDS: usize = 8;
 fn fix(file: Option<&Path>, check_only: bool, json: bool) -> ExitCode {
     let format = Format::of(json);
     let complete_project = file.is_none_or(Path::is_dir);
-    let session = match open_session(file, format) {
+    let mut session = match open_session(file, format) {
         Ok(session) => session,
         Err(code) => return code,
     };
+    let entry = session.entry;
+    let originals: Vec<Option<(String, String)>> = session
+        .modules
+        .iter()
+        .map(|module| (!module.is_prelude()).then(|| (module.path.clone(), module.source.clone())))
+        .collect();
+    if let Err(error) = settle_machine_fixes(&mut session.modules, entry) {
+        return fail(format, error);
+    }
+    session.checked = project::check_modules(&session.modules, entry);
     let canonical = if complete_project {
         match session.canonical_name_change() {
             Ok(change) => Some(change),
@@ -1048,99 +1058,14 @@ fn fix(file: Option<&Path>, check_only: bool, json: bool) -> ExitCode {
     } else {
         None
     };
-    let entry = session.entry;
     let mut modules = session.modules;
-    let originals: Vec<Option<(String, String)>> = modules
-        .iter()
-        .map(|module| (!module.is_prelude()).then(|| (module.path.clone(), module.source.clone())))
-        .collect();
     if let Some(change) = canonical
         && let Err(error) = apply_workspace_change(&mut modules, &change)
     {
         return fail(format, error);
     }
-
-    let mut settled = false;
-    for _ in 0..FIX_ROUNDS {
-        let checked = project::check_modules(&modules, entry);
-        let mut edited = false;
-        for (index, module) in modules.iter_mut().enumerate() {
-            if module.is_prelude() {
-                continue;
-            }
-            let syntax = module.syntax_diagnostics();
-            let reported = if syntax.is_empty() {
-                checked.module_tables[index].diagnostics.clone()
-            } else {
-                syntax
-            };
-            let edits: Vec<wizc::diagnostics::TextEdit> = reported
-                .iter()
-                .flat_map(|d| &d.fixits)
-                .filter(|f| f.applicability == wizc::diagnostics::Applicability::MachineApplicable)
-                .flat_map(|f| f.edits.iter().cloned())
-                .collect();
-            if edits.is_empty() {
-                continue;
-            }
-            let Some(patched) = wizc::diagnostics::apply(&module.source, &edits) else {
-                return fail(
-                    format,
-                    Failure {
-                        code: "overlapping-fixes",
-                        message: format!("overlapping fixes in {}", module.path),
-                    },
-                );
-            };
-            // A partly-fixed file may not format yet: the errors still in it
-            // are what the next round repairs, or are the ones no *machine
-            // applicable* fix-it covers, and the formatter refuses anything it
-            // cannot lex or parse. So it is written unformatted and formatted
-            // once it parses.
-            //
-            // What that must not hide is a fix-it that breaks a file which was
-            // fine — the fallback would write the wreckage and report success.
-            // The test is whether this patch made things worse, not whether the
-            // result is perfect.
-            let patched = match wizc::fmt::format(&patched) {
-                Ok(formatted) => formatted,
-                Err(_) if wizc::fmt::format(&module.source).is_ok() => {
-                    return fail(
-                        format,
-                        Failure {
-                            code: "fix-broke-the-file",
-                            message: format!(
-                                "a fix applied to {} left source `wzi fmt` refuses, and the file \
-                                 parsed before it — the fix-it is wrong. Nothing was written.",
-                                module.path
-                            ),
-                        },
-                    );
-                }
-                Err(_) => patched,
-            };
-            if patched == module.source {
-                continue;
-            }
-            edited = true;
-            *module = project::analyze_source(&module.name, &module.path, patched);
-        }
-        if !edited {
-            settled = true;
-            break;
-        }
-    }
-    if !settled {
-        return fail(
-            format,
-            Failure {
-                code: "fixes-do-not-settle",
-                message: format!(
-                    "still finding fixes after {FIX_ROUNDS} rounds — two of them may be \
-                     undoing each other. Nothing was written."
-                ),
-            },
-        );
+    if let Err(error) = settle_machine_fixes(&mut modules, entry) {
+        return fail(format, error);
     }
 
     for (index, module) in modules.iter_mut().enumerate() {
@@ -1240,6 +1165,83 @@ fn fix(file: Option<&Path>, check_only: bool, json: bool) -> ExitCode {
     ExitCode::SUCCESS
 }
 
+fn settle_machine_fixes(modules: &mut [ModuleData], entry: usize) -> Result<(), Failure> {
+    let mut settled = false;
+    for _ in 0..FIX_ROUNDS {
+        let checked = project::check_modules(modules, entry);
+        let mut edited = false;
+        for (index, module) in modules.iter_mut().enumerate() {
+            if module.is_prelude() {
+                continue;
+            }
+            let syntax = module.syntax_diagnostics();
+            let reported = if syntax.is_empty() {
+                checked.module_tables[index].diagnostics.clone()
+            } else {
+                syntax
+            };
+            let edits: Vec<wizc::diagnostics::TextEdit> = reported
+                .iter()
+                .flat_map(|d| &d.fixits)
+                .filter(|f| f.applicability == wizc::diagnostics::Applicability::MachineApplicable)
+                .flat_map(|f| f.edits.iter().cloned())
+                .collect();
+            if edits.is_empty() {
+                continue;
+            }
+            let Some(patched) = wizc::diagnostics::apply(&module.source, &edits) else {
+                return Err(Failure {
+                    code: "overlapping-fixes",
+                    message: format!("overlapping fixes in {}", module.path),
+                });
+            };
+            // A partly-fixed file may not format yet: the errors still in it
+            // are what the next round repairs, or are the ones no *machine
+            // applicable* fix-it covers, and the formatter refuses anything it
+            // cannot lex or parse. So it is written unformatted and formatted
+            // once it parses.
+            //
+            // What that must not hide is a fix-it that breaks a file which was
+            // fine — the fallback would write the wreckage and report success.
+            // The test is whether this patch made things worse, not whether the
+            // result is perfect.
+            let patched = match wizc::fmt::format(&patched) {
+                Ok(formatted) => formatted,
+                Err(_) if wizc::fmt::format(&module.source).is_ok() => {
+                    return Err(Failure {
+                        code: "fix-broke-the-file",
+                        message: format!(
+                            "a fix applied to {} left source `wzi fmt` refuses, and the file \
+                             parsed before it — the fix-it is wrong. Nothing was written.",
+                            module.path
+                        ),
+                    });
+                }
+                Err(_) => patched,
+            };
+            if patched == module.source {
+                continue;
+            }
+            edited = true;
+            *module = project::analyze_source(&module.name, &module.path, patched);
+        }
+        if !edited {
+            settled = true;
+            break;
+        }
+    }
+    if !settled {
+        return Err(Failure {
+            code: "fixes-do-not-settle",
+            message: format!(
+                "still finding fixes after {FIX_ROUNDS} rounds — two of them may be \
+                 undoing each other. Nothing was written."
+            ),
+        });
+    }
+    Ok(())
+}
+
 fn apply_workspace_change(
     modules: &mut [ModuleData],
     change: &wizc::api::WorkspaceChange,
@@ -1292,8 +1294,10 @@ struct StagedChange<'a> {
     change: &'a CommitChange,
     staged: PathBuf,
     backup: PathBuf,
+    staged_exists: bool,
     installed: bool,
-    backed_up: bool,
+    backup_exists: bool,
+    old_removed: bool,
 }
 
 fn commit_fix(changes: &[CommitChange]) -> Result<(), Failure> {
@@ -1301,6 +1305,7 @@ fn commit_fix(changes: &[CommitChange]) -> Result<(), Failure> {
 
     let mut staged = Vec::with_capacity(changes.len());
     for (index, change) in changes.iter().enumerate() {
+        // staged beside its destination: the installing rename must not cross filesystems
         let staged_path = unused_sibling(&change.new_path, "wzi-stage", index);
         let backup = unused_sibling(&change.old_path, "wzi-backup", index);
         let mut file = match std::fs::OpenOptions::new()
@@ -1310,7 +1315,7 @@ fn commit_fix(changes: &[CommitChange]) -> Result<(), Failure> {
         {
             Ok(file) => file,
             Err(error) => {
-                cleanup_staged(&staged);
+                let _ = cleanup_staged(&mut staged);
                 return Err(unwritable(&staged_path, &error));
             }
         };
@@ -1319,33 +1324,34 @@ fn commit_fix(changes: &[CommitChange]) -> Result<(), Failure> {
             .and_then(|()| file.sync_all());
         if let Err(error) = result {
             let _ = std::fs::remove_file(&staged_path);
-            cleanup_staged(&staged);
+            let _ = cleanup_staged(&mut staged);
             return Err(unwritable(&staged_path, &error));
         }
         if let Ok(metadata) = std::fs::metadata(&change.old_path)
             && let Err(error) = std::fs::set_permissions(&staged_path, metadata.permissions())
         {
             let _ = std::fs::remove_file(&staged_path);
-            cleanup_staged(&staged);
+            let _ = cleanup_staged(&mut staged);
             return Err(unwritable(&staged_path, &error));
         }
         staged.push(StagedChange {
             change,
             staged: staged_path,
             backup,
+            staged_exists: true,
             installed: false,
-            backed_up: false,
+            backup_exists: false,
+            old_removed: false,
         });
     }
 
     for index in 0..staged.len() {
         let item = &mut staged[index];
-        if let Err(error) = std::fs::rename(&item.change.old_path, &item.backup) {
+        if let Err(error) = copy_backup(item) {
             let path = item.change.old_path.clone();
             let rollback = rollback_fix(&mut staged);
             return Err(commit_failure(&path, error, rollback));
         }
-        item.backed_up = true;
         match std::fs::read(&item.backup) {
             Ok(source) if source == item.change.original.as_bytes() => {}
             Ok(_) => {
@@ -1366,20 +1372,33 @@ fn commit_fix(changes: &[CommitChange]) -> Result<(), Failure> {
                 return Err(commit_failure(&path, error, rollback));
             }
         }
+        if let Err(error) = std::fs::remove_file(&item.change.old_path) {
+            let path = item.change.old_path.clone();
+            let rollback = rollback_fix(&mut staged);
+            return Err(commit_failure(&path, error, rollback));
+        }
+        item.old_removed = true;
     }
     for index in 0..staged.len() {
         let item = &mut staged[index];
-        if let Err(error) = std::fs::hard_link(&item.staged, &item.change.new_path) {
+        // claim the destination first: a bare rename would replace an occupied one
+        let claim = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&item.change.new_path)
+            .map(drop);
+        if let Err(error) = claim {
             let path = item.change.new_path.clone();
             let rollback = rollback_fix(&mut staged);
             return Err(commit_failure(&path, error, rollback));
         }
         item.installed = true;
-        if let Err(error) = std::fs::remove_file(&item.staged) {
-            let path = item.staged.clone();
+        if let Err(error) = std::fs::rename(&item.staged, &item.change.new_path) {
+            let path = item.change.new_path.clone();
             let rollback = rollback_fix(&mut staged);
             return Err(commit_failure(&path, error, rollback));
         }
+        item.staged_exists = false;
     }
     for item in &staged {
         if let Err(error) = std::fs::remove_file(&item.backup) {
@@ -1395,39 +1414,84 @@ fn commit_fix(changes: &[CommitChange]) -> Result<(), Failure> {
     Ok(())
 }
 
+fn copy_backup(item: &mut StagedChange<'_>) -> std::io::Result<()> {
+    copy_no_clobber(&item.change.old_path, &item.backup)?;
+    item.backup_exists = true;
+    Ok(())
+}
+
+/// Copies `from` into a freshly claimed `to`; never replaces an existing `to`.
+fn copy_no_clobber(from: &Path, to: &Path) -> std::io::Result<()> {
+    let mut claimed = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(to)?;
+    let copied = std::fs::File::open(from).and_then(|mut source| {
+        std::io::copy(&mut source, &mut claimed)?;
+        claimed.sync_all()?;
+        let permissions = source.metadata()?.permissions();
+        std::fs::set_permissions(to, permissions)
+    });
+    if let Err(error) = copied {
+        drop(claimed);
+        let _ = std::fs::remove_file(to);
+        return Err(error);
+    }
+    Ok(())
+}
+
 fn rollback_fix(staged: &mut [StagedChange<'_>]) -> Vec<String> {
     let mut failures = Vec::new();
-    for item in staged.iter().rev() {
-        if item.installed
-            && let Err(error) = std::fs::remove_file(&item.change.new_path)
-        {
-            failures.push(format!(
-                "remove {}: {error}",
-                item.change.new_path.display()
-            ));
+    for item in staged.iter_mut().rev() {
+        if item.installed {
+            match std::fs::remove_file(&item.change.new_path) {
+                Ok(()) => item.installed = false,
+                Err(error) => failures.push(format!(
+                    "remove {}: {error}",
+                    item.change.new_path.display()
+                )),
+            }
         }
     }
+    failures.extend(cleanup_staged(staged));
     for item in staged.iter_mut().rev() {
-        if item.backed_up {
-            match std::fs::rename(&item.backup, &item.change.old_path) {
-                Ok(()) => item.backed_up = false,
+        if item.backup_exists && item.old_removed {
+            match copy_no_clobber(&item.backup, &item.change.old_path) {
+                Ok(()) => {
+                    item.old_removed = false;
+                    match std::fs::remove_file(&item.backup) {
+                        Ok(()) => item.backup_exists = false,
+                        Err(error) => {
+                            failures.push(format!("remove {}: {error}", item.backup.display()))
+                        }
+                    }
+                }
                 Err(error) => failures.push(format!(
                     "restore {}: {error}",
                     item.change.old_path.display()
                 )),
             }
+        } else if item.backup_exists {
+            match std::fs::remove_file(&item.backup) {
+                Ok(()) => item.backup_exists = false,
+                Err(error) => failures.push(format!("remove {}: {error}", item.backup.display())),
+            }
         }
     }
-    cleanup_staged(staged);
     failures
 }
 
-fn cleanup_staged(staged: &[StagedChange<'_>]) {
+fn cleanup_staged(staged: &mut [StagedChange<'_>]) -> Vec<String> {
+    let mut failures = Vec::new();
     for item in staged {
-        if !item.installed {
-            let _ = std::fs::remove_file(&item.staged);
+        if item.staged_exists {
+            match std::fs::remove_file(&item.staged) {
+                Ok(()) => item.staged_exists = false,
+                Err(error) => failures.push(format!("remove {}: {error}", item.staged.display())),
+            }
         }
     }
+    failures
 }
 
 fn commit_failure(path: &Path, error: std::io::Error, rollback: Vec<String>) -> Failure {
@@ -1759,7 +1823,7 @@ fn span_of(value: &serde_json::Value) -> wizc::span::Span {
 
 #[cfg(test)]
 mod tests {
-    use super::{CommitChange, commit_fix};
+    use super::{CommitChange, StagedChange, commit_fix, copy_backup, rollback_fix};
 
     #[test]
     fn a_failed_staged_fix_restores_every_original() {
@@ -1847,6 +1911,99 @@ mod tests {
             .map(|entry| entry.expect("entry").file_name())
             .collect();
         assert_eq!(names, ["main.wzi"]);
+        std::fs::remove_dir_all(&root).expect("cleanup");
+    }
+
+    #[test]
+    fn a_backup_never_replaces_an_occupied_sibling() {
+        let unique = format!(
+            "wizzy-fix-backup-no-clobber-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
+        );
+        let root = std::env::temp_dir().join(unique);
+        std::fs::create_dir(&root).expect("scratch");
+        let old = root.join("main.wzi");
+        let backup = root.join("backup.wzi");
+        std::fs::write(&old, "original").expect("original");
+        std::fs::write(&backup, "newcomer").expect("newcomer");
+        let change = CommitChange {
+            old_path: old.clone(),
+            new_path: old.clone(),
+            original: "original".to_string(),
+            source: "fixed".to_string(),
+        };
+        let mut staged = StagedChange {
+            change: &change,
+            staged: root.join("stage.wzi"),
+            backup: backup.clone(),
+            staged_exists: false,
+            installed: false,
+            backup_exists: false,
+            old_removed: false,
+        };
+
+        assert!(copy_backup(&mut staged).is_err());
+        assert!(!staged.backup_exists);
+        assert_eq!(std::fs::read_to_string(&old).expect("original"), "original");
+        assert_eq!(
+            std::fs::read_to_string(&backup).expect("newcomer"),
+            "newcomer"
+        );
+        std::fs::remove_dir_all(&root).expect("cleanup");
+    }
+
+    #[test]
+    fn rollback_keeps_a_recreated_original_and_its_backup() {
+        let unique = format!(
+            "wizzy-fix-restore-no-clobber-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
+        );
+        let root = std::env::temp_dir().join(unique);
+        std::fs::create_dir(&root).expect("scratch");
+        let old = root.join("main.wzi");
+        let new = root.join("renamed.wzi");
+        let staged_path = root.join("stage.wzi");
+        let backup = root.join("backup.wzi");
+        std::fs::write(&backup, "original").expect("backup");
+        std::fs::write(&staged_path, "fixed").expect("stage");
+        std::fs::write(&new, "fixed").expect("installed");
+        std::fs::write(&old, "newcomer").expect("raced original");
+        let change = CommitChange {
+            old_path: old.clone(),
+            new_path: new.clone(),
+            original: "original".to_string(),
+            source: "fixed".to_string(),
+        };
+        let mut staged = [StagedChange {
+            change: &change,
+            staged: staged_path.clone(),
+            backup: backup.clone(),
+            staged_exists: true,
+            installed: true,
+            backup_exists: true,
+            old_removed: true,
+        }];
+
+        let failures = rollback_fix(&mut staged);
+        assert!(
+            failures.iter().any(|failure| failure.contains("restore")),
+            "{failures:?}"
+        );
+        assert_eq!(std::fs::read_to_string(&old).expect("newcomer"), "newcomer");
+        assert_eq!(
+            std::fs::read_to_string(&backup).expect("backup"),
+            "original"
+        );
+        assert!(!new.exists());
+        assert!(!staged_path.exists());
         std::fs::remove_dir_all(&root).expect("cleanup");
     }
 }

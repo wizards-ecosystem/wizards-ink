@@ -1,0 +1,9 @@
+fn generic<T>(value: T) {
+    scope deterministic {
+        let local = value
+    }
+}
+
+fn main() {
+    generic(1)
+}

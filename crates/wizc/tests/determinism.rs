@@ -96,6 +96,45 @@ fn channel_roles_flow_through_helpers_and_name_both_task_owners() {
 }
 
 #[test]
+fn a_loop_spawn_is_one_owner_per_turn() {
+    let shared = include_str!(
+        "fixtures/embedded/programs/determinism/a_loop_spawn_is_one_owner_per_turn-01.wzi"
+    );
+    assert!(codes(shared).contains(&"nondeterministic-channel"));
+
+    let fresh = include_str!(
+        "fixtures/embedded/programs/determinism/a_loop_spawn_is_one_owner_per_turn-02.wzi"
+    );
+    assert!(codes(fresh).is_empty(), "{:?}", codes(fresh));
+}
+
+#[test]
+fn aliased_channel_arguments_cannot_enter_a_deterministic_helper() {
+    let aliased = include_str!(
+        "fixtures/embedded/programs/determinism/aliased_channel_arguments_cannot_enter_a_deterministic_helper-01.wzi"
+    );
+    assert!(codes(aliased).contains(&"deterministic-channel-aliased"));
+
+    let distinct = include_str!(
+        "fixtures/embedded/programs/determinism/aliased_channel_arguments_cannot_enter_a_deterministic_helper-02.wzi"
+    );
+    assert!(codes(distinct).is_empty(), "{:?}", codes(distinct));
+}
+
+#[test]
+fn panic_only_cleanup_stays_outside_scope_facts() {
+    let consumed = include_str!(
+        "fixtures/embedded/programs/determinism/panic_only_cleanup_stays_outside_scope_facts-01.wzi"
+    );
+    assert!(codes(consumed).is_empty(), "{:?}", codes(consumed));
+
+    let crossing = include_str!(
+        "fixtures/embedded/programs/determinism/panic_only_cleanup_stays_outside_scope_facts-02.wzi"
+    );
+    assert!(codes(crossing).contains(&"nondeterministic-driver"));
+}
+
+#[test]
 fn runtime_driver_operations_have_one_task_owner() {
     let source = include_str!(
         "fixtures/embedded/programs/determinism/runtime_driver_operations_have_one_task_owner-01.wzi"
@@ -106,6 +145,105 @@ fn runtime_driver_operations_have_one_task_owner() {
         "fixtures/embedded/programs/determinism/runtime_driver_operations_have_one_task_owner-02.wzi"
     );
     assert!(codes(one_owner).is_empty(), "{:?}", codes(one_owner));
+}
+
+#[test]
+fn implicit_cleanup_belongs_to_the_task_that_runs_it() {
+    let source = include_str!(
+        "fixtures/embedded/programs/determinism/implicit_cleanup_has_the_task_owner_that_runs_it-01.wzi"
+    );
+    assert!(codes(source).contains(&"nondeterministic-driver"));
+
+    let generic = include_str!(
+        "fixtures/embedded/programs/determinism/implicit_cleanup_has_the_task_owner_that_runs_it-02.wzi"
+    );
+    let found = codes(generic);
+    assert!(found.contains(&"nondeterministic-driver"), "{found:?}");
+    assert!(
+        !found.contains(&"deterministic-cleanup-unknown"),
+        "{found:?}"
+    );
+
+    let unresolved = include_str!(
+        "fixtures/embedded/programs/determinism/implicit_cleanup_has_the_task_owner_that_runs_it-03.wzi"
+    );
+    assert!(
+        codes(unresolved).contains(&"deterministic-cleanup-unknown"),
+        "{:?}",
+        codes(unresolved)
+    );
+}
+
+#[test]
+fn channel_identities_survive_ordinary_storage() {
+    let source = include_str!(
+        "fixtures/embedded/programs/determinism/channel_identities_survive_ordinary_storage-01.wzi"
+    );
+    assert!(codes(source).is_empty(), "{:?}", codes(source));
+}
+
+#[test]
+fn cleanup_uses_only_each_live_resource_leaf() {
+    let source = include_str!(
+        "fixtures/embedded/programs/determinism/cleanup_projects_only_live_resource_leaves-01.wzi"
+    );
+    assert!(codes(source).is_empty(), "{:?}", codes(source));
+}
+
+#[test]
+fn indexed_aggregate_updates_are_precise_or_conservative() {
+    let precise = include_str!(
+        "fixtures/embedded/programs/determinism/indexed_aggregates_update_channel_identity-01.wzi"
+    );
+    assert!(codes(precise).is_empty(), "{:?}", codes(precise));
+
+    let dynamic = include_str!(
+        "fixtures/embedded/programs/determinism/indexed_aggregates_update_channel_identity-02.wzi"
+    );
+    let found = codes(dynamic);
+    assert!(found.contains(&"nondeterministic-channel"), "{found:?}");
+}
+
+#[test]
+fn repeated_generic_nominals_keep_their_type_argument_dependencies() {
+    let source = include_str!(
+        "fixtures/embedded/programs/determinism/generic_nominals_keep_each_channel_instantiation-01.wzi"
+    );
+    assert!(codes(source).is_empty(), "{:?}", codes(source));
+
+    let variants = include_str!(
+        "fixtures/embedded/programs/determinism/variant_paths_keep_channel_identity-01.wzi"
+    );
+    assert!(codes(variants).is_empty(), "{:?}", codes(variants));
+}
+
+#[test]
+fn helper_allocations_are_fresh_but_forwarded_channels_are_not() {
+    for source in [
+        include_str!(
+            "fixtures/embedded/programs/determinism/helper_channel_allocations_are_contextual-01.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/determinism/helper_channel_allocations_are_contextual-02.wzi"
+        ),
+    ] {
+        assert!(codes(source).is_empty(), "{:?}", codes(source));
+    }
+
+    let forwarded = codes(include_str!(
+        "fixtures/embedded/programs/determinism/helper_channel_allocations_are_contextual-03.wzi"
+    ));
+    assert!(
+        forwarded.contains(&"nondeterministic-channel"),
+        "{forwarded:?}"
+    );
+
+    // A recursive helper's allocation is cut off, not given a fresh context:
+    // this program has one owner per role and fails only through the cut-off.
+    let recursive = codes(include_str!(
+        "fixtures/embedded/programs/determinism/helper_channel_allocations_are_contextual-04.wzi"
+    ));
+    assert_eq!(recursive, ["deterministic-channel-unknown"]);
 }
 
 #[test]

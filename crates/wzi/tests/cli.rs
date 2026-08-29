@@ -211,6 +211,32 @@ fn fix_applies_canonical_names_and_module_renames_as_one_project_change() {
 }
 
 #[test]
+fn fix_settles_import_syntax_before_canonical_project_renames() {
+    let root = project("fix-import-before-names");
+    let old_module = root.join("src/HTTPClient.wzi");
+    let new_module = root.join("src/http_client.wzi");
+    let main = root.join("src/main.wzi");
+    std::fs::write(&old_module, "pub fn parseURL() -> Int {\n    1\n}\n").expect("write module");
+    std::fs::write(
+        &main,
+        "import HTTPClient\n\nfn main() {\n    let _ = HTTPClient.parseURL()\n}\n",
+    )
+    .expect("write main");
+
+    let output = wzi(&root, &["fix"]);
+    assert!(output.status.success(), "{}", out(&output));
+    assert!(!old_module.exists());
+    assert!(new_module.exists());
+    let main = std::fs::read_to_string(&main).expect("main");
+    assert!(main.contains("import http_client as http_client"), "{main}");
+    assert!(main.contains("http_client.parse_url()"), "{main}");
+
+    let checked = wzi(&root, &["check"]);
+    assert!(checked.status.success(), "{}", out(&checked));
+    let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
+}
+
+#[test]
 fn fix_check_computes_the_whole_name_migration_without_writing_any_of_it() {
     let root = project("fix-names-check");
     let old_module = root.join("src/HTTPClient.wzi");

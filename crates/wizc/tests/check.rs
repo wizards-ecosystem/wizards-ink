@@ -1,3 +1,4 @@
+use wizc::project;
 use wizc::syntax::{lexer, parser};
 
 fn check_codes(source: &str) -> Vec<String> {
@@ -1130,6 +1131,48 @@ fn opaque_types_are_transparent_only_to_their_defining_module() {
         formatted.contains("pub opaque resource Permit"),
         "{formatted}"
     );
+}
+
+#[test]
+fn opaque_copy_contract_is_checked_at_the_declaration() {
+    let source = include_str!(
+        "fixtures/embedded/programs/check/opaque_copy_contract_is_checked_at_the_declaration-01.wzi"
+    );
+    let codes = check_codes(source);
+    assert_eq!(
+        codes
+            .iter()
+            .filter(|code| code.as_str() == "opaque-copy-contract")
+            .count(),
+        4,
+        "{codes:?}"
+    );
+
+    let vault = include_str!(
+        "fixtures/embedded/programs/check/opaque_copy_contract_is_checked_at_the_declaration-02.wzi"
+    );
+    let main = include_str!(
+        "fixtures/embedded/programs/check/opaque_copy_contract_is_checked_at_the_declaration-03.wzi"
+    );
+    let modules = project::with_prelude(vec![
+        project::analyze_source("vault", "vault.wzi", vault.to_string()),
+        project::analyze_source("main", "main.wzi", main.to_string()),
+    ]);
+    for module in &modules {
+        assert!(
+            module.syntax_diagnostics().is_empty(),
+            "{}: {:?}",
+            module.name,
+            module.syntax_diagnostics()
+        );
+    }
+    let checked = project::check_modules(&modules, 1);
+    let diagnostics: Vec<_> = checked
+        .module_tables
+        .iter()
+        .flat_map(|table| &table.diagnostics)
+        .collect();
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
 }
 
 #[test]

@@ -77,11 +77,13 @@ and `wzi fmt` — one canonical style, no options. Programs import project-local
 clean. Later accepted syntax and migration work is incorporated; the syntax-lock handoff
 is retained as historical evidence.
 
-**The v0.2 semantic and performance foundations and the pre-package tranche are held.**
-The package boundary is the next work, not part of this checkpoint.
+**The v0.2 semantic foundation and native performance implementation are held.** The
+measured performance gate still needs its retained schema-2 rerun; the package boundary
+follows that checkpoint and is not part of this tranche.
 
-- **Authority is enforced.** `uses` clauses are inferred across the call graph, checked in
-  both directions, and written for you by `wzi fix`; a bare signature proves authority
+- **Authority is enforced.** `uses` clauses are inferred across the call graph — private
+  clauses checked in both directions, public clauses held as canonical authority
+  ceilings — and written for you by `wzi fix`; a bare signature proves authority
   freedom, while the compiler separately derives state, suspension, determinism,
   termination, portability, and uncertainty facts. Higher-order functions forward those
   facts with nothing to write. Authority kinds are nominal declarations (`effect ai`),
@@ -156,10 +158,11 @@ tested the way it is used: a scaffolded project, every command against it three 
 (inside it, by path, and on a single file), and the messages it gives when a file is
 missing, has no `main`, or does not check.
 
-**Next.** General Cranelift lowering now holds v0.2's seven-workload 1.5× Go gate with
-matching output, exact memory counters, and a mechanical check that every reachable loop
-and recursive hot path is native ([results](benchmarks/memory/RESULTS.md)). Capability
-values, packaging, and the outer library ring are the next boundary.
+**Next.** General Cranelift lowering and the mechanical native-hot-path check are in place.
+A historical five-sample comparison reported all seven rows within 1.5× Go, but its raw
+samples and executable hashes were not retained ([evidence limitation](benchmarks/memory/RESULTS.md)).
+The immediate release checkpoint is a retained schema-2 rerun; capability values,
+packaging, and the outer library ring follow it.
 See [ROADMAP.md](ROADMAP.md) for the path from v0.1 through self-hosting.
 
 ## Getting started

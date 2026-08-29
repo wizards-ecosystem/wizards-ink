@@ -1,0 +1,26 @@
+resource Ledger {
+    name: String
+}
+
+fn close(l: Ledger) uses io {
+    match l {
+        Ledger(name: n) => print("closed {n}")
+    }
+}
+
+fn consume(l: Ledger) {
+    match l {
+        Ledger(name: _) => {}
+    }
+}
+
+fn main() uses io {
+    let ch: Channel<Int> = channel(1)
+    scope deterministic {
+        let r = Ledger(name: "ledger")
+        let t = spawn ch.send(1)
+        let _: Int? = ch.receive()
+        consume(r)
+        t.join()
+    }
+}

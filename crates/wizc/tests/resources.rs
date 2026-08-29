@@ -314,6 +314,17 @@ fn consuming_iteration_owns_and_cleans_unvisited_elements() {
 }
 
 #[test]
+fn a_completed_consuming_iteration_consumes_each_element_once() {
+    let body = include_str!(
+        "fixtures/embedded/programs/resources/a_completed_consuming_iteration_consumes_each_element_once-01.wzi"
+    );
+    assert_eq!(
+        output(body),
+        "visited first\nvisited second\nvisited third\n"
+    );
+}
+
+#[test]
 fn panic_cleanup_keeps_the_primary_and_suppresses_close_failures() {
     let (out, panic) = run_both(include_str!(
         "fixtures/embedded/programs/resources/panic_cleanup_keeps_the_primary_and_suppresses_close_failures-01.wzi"
@@ -423,6 +434,65 @@ fn a_failing_try_closes_what_it_leaves_behind() {
         out,
         "closed b\nclosed a\nOk(\"ab\")\nclosed a\nErr(\"empty\")\n"
     );
+}
+
+#[test]
+fn owned_expression_temporaries_are_cleaned() {
+    assert_eq!(
+        output(include_str!(
+            "fixtures/embedded/programs/resources/owned_expression_temporaries_are_cleaned-01.wzi"
+        )),
+        "closed a\ndone\n"
+    );
+
+    assert_eq!(
+        output(include_str!(
+            "fixtures/embedded/programs/resources/owned_expression_temporaries_are_cleaned-02.wzi"
+        )),
+        concat!(
+            "closed list\n",
+            "closed tuple\n",
+            "closed constructor\n",
+            "closed map\n",
+            "closed call\n",
+            "done\n",
+        )
+    );
+
+    assert_eq!(
+        output(include_str!(
+            "fixtures/embedded/programs/resources/owned_expression_temporaries_are_cleaned-04.wzi"
+        )),
+        concat!(
+            "closed second\n",
+            "closed first\n",
+            "closed immediate\n",
+            "after discard\n",
+            "closed field\n",
+            "field field\n",
+            "closed generic\n",
+            "done\n",
+        )
+    );
+}
+
+#[test]
+fn temporary_cleanup_uses_the_normal_suppression_and_ordering_rules() {
+    let (out, panic) = run_both(include_str!(
+        "fixtures/embedded/programs/resources/owned_expression_temporaries_are_cleaned-03.wzi"
+    ));
+    assert_eq!(out, "closing second\nclosed first\n");
+    assert!(panic.starts_with("panic: boom\n"), "{panic}");
+    assert!(panic.contains("suppressed panic: close failed"), "{panic}");
+}
+
+#[test]
+fn cancellation_cleans_an_owned_temporary_held_by_an_evaluation_context() {
+    let (out, panic) = run_vm(include_str!(
+        "fixtures/embedded/programs/resources/owned_expression_temporary_is_cleaned_on_cancellation-01.wzi"
+    ));
+    assert_eq!(out, "closed waiting operand\n");
+    assert!(panic.starts_with("panic: boom\n"), "{panic}");
 }
 
 #[test]

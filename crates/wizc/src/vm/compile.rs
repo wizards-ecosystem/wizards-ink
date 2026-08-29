@@ -163,6 +163,9 @@ struct FrameBuilder {
     max_reg: u32,
     scalar: Vec<Option<bool>>,
     scalar_types: Vec<ScalarState>,
+    resources: Vec<bool>,
+    resource_masks: HashMap<Vec<bool>, u32>,
+    resource_states: Vec<u32>,
     loops: Vec<LoopCtx>,
     scopes: u32,
 }
@@ -197,6 +200,8 @@ impl<'a> Compiler<'a> {
             registers: 0,
             scalar: Vec::new(),
             scalar_types: Vec::new(),
+            resource_masks: Vec::new(),
+            resource_states: Vec::new(),
             reuse_capacity: 0,
             cells: Vec::new(),
             code: Vec::new(),
@@ -257,6 +262,7 @@ impl<'a> Compiler<'a> {
                 let scalar = self.is_scalar(src);
                 self.note_scalar(dst, scalar);
                 self.copy_scalar_type(dst, src);
+                self.copy_resource(dst, src);
             }
             Op::Load(dst, Root::Local(src))
             | Op::Borrow(dst, Root::Local(src))
@@ -264,10 +270,17 @@ impl<'a> Compiler<'a> {
                 let scalar = self.is_scalar(src);
                 self.note_scalar(dst, scalar);
                 self.copy_scalar_type(dst, src);
+                self.copy_resource(dst, src);
             }
             Op::Store(Root::Local(dst), src) | Op::TakeStore(Root::Local(dst), src) => {
                 let scalar = self.is_scalar(src);
                 self.note_scalar(dst, scalar);
+            }
+            Op::TakePlace(dst, Root::Local(src), _) => {
+                self.copy_resource(dst, src);
+            }
+            Op::Project(dst, src, _) | Op::TakeProject(dst, src, _) => {
+                self.copy_resource(dst, src);
             }
             Op::IncrementInt(reg, _) => {
                 self.note_scalar_type(reg, Some(ScalarType::Int));
@@ -294,9 +307,22 @@ impl<'a> Compiler<'a> {
             }
             _ => {}
         }
+        let mut resources = self.frame().resources.clone();
+        while resources.last() == Some(&false) {
+            resources.pop();
+        }
+        let state = match self.frame().resource_masks.get(&resources) {
+            Some(state) => *state,
+            None => {
+                let state = self.frame().resource_masks.len() as u32;
+                self.frame().resource_masks.insert(resources, state);
+                state
+            }
+        };
         let frame = self.frame();
         frame.code.push(op);
         frame.spans.push(span);
+        frame.resource_states.push(state);
         frame.code.len() - 1
     }
 
@@ -333,6 +359,7 @@ impl<'a> Compiler<'a> {
         frame
             .scalar_types
             .resize(frame.max_reg as usize, ScalarState::Unknown);
+        frame.resources.resize(frame.max_reg as usize, false);
         reg
     }
 
@@ -346,6 +373,7 @@ impl<'a> Compiler<'a> {
         frame
             .scalar_types
             .resize(frame.max_reg as usize, ScalarState::Unknown);
+        frame.resources.resize(frame.max_reg as usize, false);
         start
     }
 
@@ -395,6 +423,24 @@ impl<'a> Compiler<'a> {
             ScalarState::Mixed => self.note_scalar_type(dst, None),
             ScalarState::Unknown => {}
         }
+    }
+
+    fn note_resource(&mut self, reg: Reg, resource: bool) {
+        let frame = self.frame();
+        frame
+            .resources
+            .resize(frame.max_reg.max(reg + 1) as usize, false);
+        frame.resources[reg as usize] = resource;
+    }
+
+    fn copy_resource(&mut self, dst: Reg, src: Reg) {
+        let resource = self
+            .frames
+            .last()
+            .and_then(|frame| frame.resources.get(src as usize))
+            .copied()
+            .unwrap_or(false);
+        self.note_resource(dst, resource);
     }
 
     // ---- bodies ----
@@ -504,6 +550,16 @@ impl<'a> Compiler<'a> {
                         .collect()
                 })
                 .unwrap_or_default(),
+            resources: info
+                .map(|body| {
+                    body.slot_tys
+                        .iter()
+                        .map(|ty| self.checked.world.holds_resource(ty))
+                        .collect()
+                })
+                .unwrap_or_default(),
+            resource_masks: HashMap::new(),
+            resource_states: Vec::new(),
             loops: Vec::new(),
             scopes: 0,
         });
@@ -539,6 +595,11 @@ impl<'a> Compiler<'a> {
             })
             .collect();
         target.scalar_types.resize(target.registers as usize, None);
+        target.resource_masks = vec![Vec::new(); frame.resource_masks.len()];
+        for (resources, state) in frame.resource_masks {
+            target.resource_masks[state as usize] = resources;
+        }
+        target.resource_states = frame.resource_states;
         target.reuse_capacity = frame.code.len() as u32;
         target.cells = cells;
         target.code = frame.code;
@@ -593,19 +654,29 @@ impl<'a> Compiler<'a> {
     // ---- expressions ----
 
     fn expr_temp(&mut self, expr: ExprId) -> Reg {
-        let dst = self.temp();
+        let dst = self
+            .tables(self.module())
+            .linear_temps
+            .get(&expr)
+            .copied()
+            .unwrap_or_else(|| self.temp());
         self.expr(expr, dst);
         dst
     }
 
+    fn move_into(&mut self, dst: Reg, src: Reg, span: Span) {
+        if dst != src {
+            self.emit(Op::Move(dst, src), span);
+        }
+    }
+
     fn expr(&mut self, expr: ExprId, dst: Reg) {
         let module = self.module();
-        let scalar = self
-            .tables(module)
-            .expr_tys
-            .get(&expr)
-            .and_then(scalar_type);
+        let ty = self.tables(module).expr_tys.get(&expr);
+        let scalar = ty.and_then(scalar_type);
+        let resource = ty.is_some_and(|ty| self.checked.world.holds_resource(ty));
         self.note_scalar_type(dst, scalar);
+        self.note_resource(dst, resource);
         let span = self.ast(module).expr(expr).span;
         let kind = self.ast(module).expr(expr).kind.clone();
         match kind {
@@ -630,6 +701,7 @@ impl<'a> Compiler<'a> {
                 let index = self.tables(module).field_res[&expr];
                 if !optional {
                     self.emit(Op::Project(dst, base_reg, index), span);
+                    self.abandon(span);
                     self.release(mark);
                     return;
                 }
@@ -647,6 +719,7 @@ impl<'a> Compiler<'a> {
                 self.emit(Op::None(dst), span);
                 let end = self.here();
                 self.patch(to_end, end);
+                self.abandon(span);
                 self.release(mark);
             }
             ExprKind::MethodCall {
@@ -885,28 +958,34 @@ impl<'a> Compiler<'a> {
             }
             ExprKind::List(elems) => {
                 let mark = self.mark();
+                let values: Vec<Reg> = elems.iter().map(|elem| self.expr_temp(*elem)).collect();
                 let start = self.temps(elems.len() as u32);
-                for (index, elem) in elems.iter().enumerate() {
-                    self.expr(*elem, start + index as u32);
+                for (index, value) in values.into_iter().enumerate() {
+                    self.move_into(start + index as u32, value, span);
                 }
                 self.emit(Op::List(dst, start, elems.len() as u32), span);
                 self.release(mark);
             }
             ExprKind::Tuple(elems) => {
                 let mark = self.mark();
+                let values: Vec<Reg> = elems.iter().map(|elem| self.expr_temp(*elem)).collect();
                 let start = self.temps(elems.len() as u32);
-                for (index, elem) in elems.iter().enumerate() {
-                    self.expr(*elem, start + index as u32);
+                for (index, value) in values.into_iter().enumerate() {
+                    self.move_into(start + index as u32, value, span);
                 }
                 self.emit(Op::Tuple(dst, start, elems.len() as u32), span);
                 self.release(mark);
             }
             ExprKind::MapLit(entries) => {
                 let mark = self.mark();
+                let values: Vec<(Reg, Reg)> = entries
+                    .iter()
+                    .map(|(key, value)| (self.expr_temp(*key), self.expr_temp(*value)))
+                    .collect();
                 let start = self.temps(entries.len() as u32 * 2);
-                for (index, (key, value)) in entries.iter().enumerate() {
-                    self.expr(*key, start + index as u32 * 2);
-                    self.expr(*value, start + index as u32 * 2 + 1);
+                for (index, (key, value)) in values.into_iter().enumerate() {
+                    self.move_into(start + index as u32 * 2, key, span);
+                    self.move_into(start + index as u32 * 2 + 1, value, span);
                 }
                 self.emit(Op::MapLit(dst, start, entries.len() as u32), span);
                 self.release(mark);
@@ -1176,9 +1255,10 @@ impl<'a> Compiler<'a> {
     fn call_value(&mut self, callee: ExprId, args: &[ast::Arg], dst: Reg, span: Span) {
         let mark = self.mark();
         let callee_reg = self.expr_temp(callee);
+        let values: Vec<Reg> = args.iter().map(|arg| self.expr_temp(arg.value)).collect();
         let start = self.temps(args.len() as u32);
-        for (index, arg) in args.iter().enumerate() {
-            self.expr(arg.value, start + index as u32);
+        for (index, value) in values.into_iter().enumerate() {
+            self.move_into(start + index as u32, value, span);
         }
         self.emit(
             Op::Call(dst, Callee::Value(callee_reg), start, args.len() as u32, 0),
@@ -1211,9 +1291,10 @@ impl<'a> Compiler<'a> {
         }
         let field = self.tables(module).field_res[&expr];
         self.emit(Op::Project(callee, callee, field), span);
+        let values: Vec<Reg> = args.iter().map(|arg| self.expr_temp(arg.value)).collect();
         let start = self.temps(args.len() as u32);
-        for (index, arg) in args.iter().enumerate() {
-            self.expr(arg.value, start + index as u32);
+        for (index, value) in values.into_iter().enumerate() {
+            self.move_into(start + index as u32, value, span);
         }
         self.emit(
             Op::Call(dst, Callee::Value(callee), start, args.len() as u32, 0),
@@ -1228,6 +1309,7 @@ impl<'a> Compiler<'a> {
             let end = self.here();
             self.patch(to_end, end);
         }
+        self.abandon(span);
         self.release(mark);
     }
 
@@ -1368,6 +1450,12 @@ impl<'a> Compiler<'a> {
                         _ => module,
                     };
                     let body = self.default_body(callee_module, *default);
+                    let resource = self
+                        .tables(callee_module)
+                        .expr_tys
+                        .get(default)
+                        .is_some_and(|ty| self.checked.world.holds_resource(ty));
+                    self.note_resource(slot, resource);
                     self.emit(Op::CallDefault(slot, body), span);
                 }
             }
@@ -1619,11 +1707,12 @@ impl<'a> Compiler<'a> {
             ast::StmtKind::Let { target, value, .. } => {
                 let reg = self.expr_temp(*value);
                 self.bind(*target, reg, span);
+                self.abandon(span);
             }
             ast::StmtKind::Assign { target, op, value } => self.assign(*target, *op, *value, span),
             ast::StmtKind::Expr(expr) => {
-                let reg = self.temp();
-                self.expr(*expr, reg);
+                self.expr_temp(*expr);
+                self.abandon(span);
             }
             ast::StmtKind::For(for_loop) => self.for_loop(for_loop, span),
             ast::StmtKind::Assert { cond, message } => {

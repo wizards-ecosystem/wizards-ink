@@ -1,0 +1,12 @@
+struct Outer {}
+
+fn keep<Inner>(left: Outer, right: Inner) {}
+
+fn main() uses io {
+    let outer = 1
+    if true {
+        let inner = 2
+        print("{outer}")
+        print("{inner}")
+    }
+}

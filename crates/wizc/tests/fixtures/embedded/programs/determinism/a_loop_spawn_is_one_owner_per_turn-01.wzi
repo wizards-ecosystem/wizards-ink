@@ -1,0 +1,14 @@
+fn main() {
+    let c: Channel<Int> = channel(4)
+    scope deterministic {
+        var tasks: List<Task<()>> = []
+        for i in [1, 2] {
+            tasks.push(spawn c.send(i))
+        }
+        for t in tasks {
+            t.join()
+        }
+        c.close()
+        let _: Int? = c.receive()
+    }
+}

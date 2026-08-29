@@ -198,8 +198,26 @@ impl Session {
                 .iter()
                 .any(|occurrence| occurrence.role != Role::Token);
             let mut replacements = HashSet::new();
+            let renamed_explicit = occurrences.iter().find_map(|occurrence| {
+                let Role::ShorthandExplicit { .. } = &occurrence.role else {
+                    return None;
+                };
+                Some(changes[&occurrence.identity].as_str())
+            });
+            let renamed_field = occurrences.iter().find_map(|occurrence| {
+                let Role::ShorthandField { .. } = &occurrence.role else {
+                    return None;
+                };
+                Some(changes[&occurrence.identity].as_str())
+            });
+            if let (Some(explicit), Some(field)) = (renamed_explicit, renamed_field) {
+                replacements.insert(format!("{field}: {explicit}"));
+            }
             for occurrence in occurrences {
                 if has_shorthand && occurrence.role == Role::Token {
+                    continue;
+                }
+                if renamed_explicit.is_some() && renamed_field.is_some() {
                     continue;
                 }
                 let new_name = &changes[&occurrence.identity];
@@ -297,7 +315,8 @@ impl Session {
                 .unwrap_or(&module.path);
             modules.push(project::analyze_source(&name, path, source));
         }
-        let checked = project::check_modules(&modules, self.entry);
+        let entry = virtual_project_entry(&modules).unwrap_or(self.entry);
+        let checked = project::check_modules(&modules, entry);
         let before = error_counts(&self.checked);
         let after = error_counts(&checked);
         for (code, count) in after {
@@ -331,6 +350,12 @@ impl Session {
                     ),
                 ));
             }
+        }
+        if !same_semantics(&self.checked, &checked) {
+            return Err(failure(
+                "rename-collision",
+                "the rename would change what an existing reference means; the project was left unchanged",
+            ));
         }
         Ok(())
     }
@@ -657,6 +682,11 @@ impl Session {
         {
             let span = terminal_name_span(expr).unwrap_or(expr.span);
             push(out, identity, index, span, Role::Token, false);
+            if let NameRes::Variant(enm, _) = resolution
+                && let Some(span) = enum_qualifier_span(module, expr)
+            {
+                push(out, Identity::Enum(enm), index, span, Role::Token, false);
+            }
         }
         match &expr.kind {
             ast::ExprKind::Field { base, name, .. } => {
@@ -681,6 +711,11 @@ impl Session {
                     if let Some(identity) = target_identity(call.target) {
                         push(out, identity, index, name.span, Role::Token, false);
                     }
+                    if let CallTarget::Variant(enm, _) = call.target
+                        && let Some(span) = terminal_name_span(module.expr(*base))
+                    {
+                        push(out, Identity::Enum(enm), index, span, Role::Token, false);
+                    }
                     self.collect_call_arguments(index, call.target, &call.args, args, out);
                 }
                 if let Some(field) = tables.field_res.get(&id).copied()
@@ -703,6 +738,11 @@ impl Session {
                         let span = terminal_name_span(module.expr(*callee))
                             .unwrap_or(module.expr(*callee).span);
                         push(out, identity, index, span, Role::Token, false);
+                    }
+                    if let CallTarget::Variant(enm, _) = call.target
+                        && let Some(span) = enum_qualifier_span(module, module.expr(*callee))
+                    {
+                        push(out, Identity::Enum(enm), index, span, Role::Token, false);
                     }
                     self.collect_call_arguments(index, call.target, &call.args, args, out);
                 }
@@ -1123,6 +1163,14 @@ fn terminal_name_span(expr: &ast::Expr) -> Option<Span> {
     }
 }
 
+fn enum_qualifier_span(module: &ast::Module, expr: &ast::Expr) -> Option<Span> {
+    let base = match &expr.kind {
+        ast::ExprKind::Field { base, .. } | ast::ExprKind::MethodCall { base, .. } => *base,
+        _ => return None,
+    };
+    terminal_name_span(module.expr(base))
+}
+
 fn push(
     out: &mut Vec<Occurrence>,
     identity: Identity,
@@ -1155,6 +1203,229 @@ fn error_counts(checked: &crate::check::Checked) -> HashMap<&'static str, usize>
         *counts.entry(diagnostic.code).or_insert(0) += 1;
     }
     counts
+}
+
+fn virtual_project_entry(modules: &[project::ModuleData]) -> Option<usize> {
+    let mut candidates: Vec<usize> = modules
+        .iter()
+        .enumerate()
+        .filter_map(|(index, module)| (!module.is_prelude()).then_some(index))
+        .collect();
+    candidates.sort_by(|left, right| {
+        let left = Path::new(&modules[*left].path);
+        let right = Path::new(&modules[*right].path);
+        project_dir_rank(left)
+            .cmp(&project_dir_rank(right))
+            .then_with(|| left.cmp(right))
+    });
+    candidates
+        .iter()
+        .copied()
+        .find(|index| modules[*index].name == "main")
+        .or_else(|| candidates.first().copied())
+}
+
+fn project_dir_rank(path: &Path) -> u8 {
+    match path
+        .parent()
+        .and_then(Path::file_name)
+        .and_then(|name| name.to_str())
+    {
+        Some("src") => 0,
+        Some("tests") => 1,
+        _ => 2,
+    }
+}
+
+fn same_semantics(before: &crate::check::Checked, after: &crate::check::Checked) -> bool {
+    // An errored baseline never ran the linear pass, so it computed neither
+    // effect summaries nor linear-temp slots; compare those only once the
+    // baseline is sound.
+    let errored = before.has_errors();
+    let same_effects = errored
+        || before.effects.fns == after.effects.fns && before.effects.tests == after.effects.tests;
+    if before.entry != after.entry
+        || before.main_fn() != after.main_fn()
+        || !same_effects
+        || before.module_tables.len() != after.module_tables.len()
+        || before.const_tys != after.const_tys
+        || before.world.structs.len() != after.world.structs.len()
+        || before.world.enums.len() != after.world.enums.len()
+        || before.world.fns.len() != after.world.fns.len()
+        || before.world.consts.len() != after.world.consts.len()
+        || before.world.tests.len() != after.world.tests.len()
+    {
+        return false;
+    }
+    for (before, after) in before.module_tables.iter().zip(&after.module_tables) {
+        if before.name_res != after.name_res
+            || !same_calls(&before.call_res, &after.call_res)
+            || before.call_type_args != after.call_type_args
+            || before.field_res != after.field_res
+            || !same_patterns(&before.pat_res, &after.pat_res)
+            || before.index_kind != after.index_kind
+            || before.iter_slots != after.iter_slots
+            || before.opt_flatten != after.opt_flatten
+            || before.float_exprs != after.float_exprs
+            || before.linear_exprs != after.linear_exprs
+            || before.linear_pats != after.linear_pats
+            || before.expr_tys != after.expr_tys
+            || before.pat_tys != after.pat_tys
+            || !same_bodies(&before.bodies, &after.bodies, errored)
+            || !same_closures(&before.closures, &after.closures)
+        {
+            return false;
+        }
+    }
+    for (before, after) in before.world.structs.iter().zip(&after.world.structs) {
+        if before.module != after.module
+            || before.generics != after.generics
+            || before.bounds != after.bounds
+            || before
+                .fields
+                .iter()
+                .map(|(_, ty)| ty)
+                .ne(after.fields.iter().map(|(_, ty)| ty))
+            || before.is_pub != after.is_pub
+            || before.is_opaque != after.is_opaque
+            || before.is_resource != after.is_resource
+            || before.close != after.close
+        {
+            return false;
+        }
+    }
+    for (before, after) in before.world.enums.iter().zip(&after.world.enums) {
+        if before.module != after.module
+            || before.generics != after.generics
+            || before.bounds != after.bounds
+            || before
+                .variants
+                .iter()
+                .map(|(_, payload)| payload)
+                .ne(after.variants.iter().map(|(_, payload)| payload))
+            || before.is_pub != after.is_pub
+            || before.is_opaque != after.is_opaque
+        {
+            return false;
+        }
+    }
+    for (before, after) in before.world.fns.iter().zip(&after.world.fns) {
+        if before.module != after.module
+            || before.site != after.site
+            || before.generics != after.generics
+            || before.bounds != after.bounds
+            || before.params.len() != after.params.len()
+            || before
+                .params
+                .iter()
+                .zip(&after.params)
+                .any(|(before, after)| {
+                    before.inout != after.inout
+                        || before.ty != after.ty
+                        || before.default != after.default
+                        || before.nonescaping != after.nonescaping
+                })
+            || before.ret != after.ret
+            || before.declared_effects != after.declared_effects
+            || before.effect_params != after.effect_params
+            || before.body != after.body
+            || before.is_pub != after.is_pub
+        {
+            return false;
+        }
+    }
+    for (before, after) in before.world.tests.iter().zip(&after.world.tests) {
+        if before.module != after.module || before.body != after.body {
+            return false;
+        }
+    }
+    before
+        .world
+        .consts
+        .iter()
+        .zip(&after.world.consts)
+        .all(|(before, after)| {
+            before.module == after.module
+                && before.annotation == after.annotation
+                && before.value == after.value
+                && before.is_pub == after.is_pub
+        })
+}
+
+fn same_bodies(
+    before: &HashMap<ExprId, crate::check::BodyInfo>,
+    after: &HashMap<ExprId, crate::check::BodyInfo>,
+    errored: bool,
+) -> bool {
+    before.len() == after.len()
+        && before.iter().all(|(expr, before)| {
+            after.get(expr).is_some_and(|after| {
+                let same_slots = if errored {
+                    // The sound side appended linear-temp slots the errored
+                    // baseline never allocated; the shared prefix must agree.
+                    before.slots <= after.slots && after.slot_tys.starts_with(&before.slot_tys)
+                } else {
+                    before.slots == after.slots && before.slot_tys == after.slot_tys
+                };
+                same_slots && before.cells == after.cells
+            })
+        })
+}
+
+fn same_closures(
+    before: &HashMap<ExprId, crate::check::ClosureInfo>,
+    after: &HashMap<ExprId, crate::check::ClosureInfo>,
+) -> bool {
+    before.len() == after.len()
+        && before.iter().all(|(expr, before)| {
+            after.get(expr).is_some_and(|after| {
+                before.escaping == after.escaping
+                    && before.captures == after.captures
+                    && before.capture_cells == after.capture_cells
+            })
+        })
+}
+
+fn same_calls(
+    before: &HashMap<ExprId, crate::check::CallRes>,
+    after: &HashMap<ExprId, crate::check::CallRes>,
+) -> bool {
+    before.len() == after.len()
+        && before.iter().all(|(expr, before)| {
+            after
+                .get(expr)
+                .is_some_and(|after| before.target == after.target && before.args == after.args)
+        })
+}
+
+fn same_patterns(before: &HashMap<PatId, PatRes>, after: &HashMap<PatId, PatRes>) -> bool {
+    before.len() == after.len()
+        && before.iter().all(|(pat, before)| {
+            after.get(pat).is_some_and(|after| match (before, after) {
+                (PatRes::Binding(before), PatRes::Binding(after)) => before == after,
+                (
+                    PatRes::Variant {
+                        enm: before_enum,
+                        variant: before_variant,
+                    },
+                    PatRes::Variant {
+                        enm: after_enum,
+                        variant: after_variant,
+                    },
+                ) => before_enum == after_enum && before_variant == after_variant,
+                (
+                    PatRes::Struct {
+                        id: before_id,
+                        fields: before_fields,
+                    },
+                    PatRes::Struct {
+                        id: after_id,
+                        fields: after_fields,
+                    },
+                ) => before_id == after_id && before_fields == after_fields,
+                _ => false,
+            })
+        })
 }
 
 fn same_path(left: &Path, right: &Path) -> bool {

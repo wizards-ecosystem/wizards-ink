@@ -99,7 +99,7 @@ insertion/elision, and reuse remain v0.2 VM-engine work.
   memory-engine work. Gate held by a **differential test**: every corpus program,
   every test block, and eighteen semantics probes must produce byte-identical output
   on both backends — including the text and stack trace of every panic.
-- **Memory engine and native performance tier — done**: WIR-M owns
+- **Memory engine and native performance tier — implementation done; gate revalidation pending**: WIR-M owns
   explicit duplicate, borrow, transfer, and CFG-edge release operations; raw non-atomic
   headers, immortal literal strings, COW uniqueness, exact-type same-frame reuse, and
   budgeted per-green-thread deferred destruction are implemented and counter-tested.
@@ -109,13 +109,15 @@ insertion/elision, and reuse remain v0.2 VM-engine work.
   while the historical allocation-free bytecode baseline still missed native Go by
   hundreds of times. ADR-0086 kept optimized RC and brought the general Cranelift tier
   forward. General native loops and direct recursive calls now preserve scheduler turns,
-  traps, fallback, and exact tracked-memory behavior. The five-sample seven-workload
-  comparison holds every 1.5× Go row, and the runner mechanically refuses any reachable
-  loop or recursive hot path that would cross the generic VM boundary
-  ([benchmark result](benchmarks/memory/RESULTS.md)).
+  traps, fallback, and exact tracked-memory behavior. A five-sample seven-workload
+  comparison reported every row within 1.5× Go, and the runner mechanically refuses any
+  reachable loop or recursive hot path that would cross the generic VM boundary. The raw
+  samples and executable hashes were not retained, so a schema-2 rerun is required before
+  the performance gate is auditable ([historical summary](benchmarks/memory/RESULTS.md)).
 - **Dial-3 authority and full capture model — done**: rank-1 inference over the call graph
   (transitive, fixpointed through recursion, implicitly polymorphic in `fn`-typed
-  parameters); `uses` clauses checked in both directions with machine-applicable fixes;
+  parameters); private `uses` clauses checked in both directions and public clauses held
+  as canonical authority ceilings, with machine-applicable fixes;
   `effect <path>` declarations, so the compiler hard-codes no effect list; canonical
   sorted-and-rolled-up rendering shared by `wzi fmt` and `wzi fix`; `wzi effects`;
   `std.time` and `std.random` added with their namespaces. The `uses`-line **merge
@@ -222,12 +224,11 @@ runs every corpus program on both backends, is no longer the slowest thing in th
 The first comparison failed honestly: the published VM medians were 26×–790× Go even
 where counters proved no hot-loop allocation or near-total reuse. That evidence moved
 the already-designed Cranelift backend before packaging in ADR-0086. The resulting native
-tier now holds all seven rows in a five-sample comparison: 0.288×–1.450× Go, with matching
-checksums, balanced counters, and a general control-flow/call-graph verifier rejecting
-generic VM operations inside reachable loops or recursive cycles. Exact commands,
-environment, counters, and medians live in
-[benchmarks/memory](benchmarks/memory/README.md). This closes the v0.2 churn half without
-starting packaging or the outer library ring.
+tier was reported at 0.288×–1.450× Go across seven rows, with matching checksums, balanced
+counters, and a general control-flow/call-graph verifier rejecting generic VM operations
+inside reachable loops or recursive cycles. The per-sample record and executable hashes
+did not survive, so [benchmarks/memory](benchmarks/memory/README.md) now requires a retained
+schema-2 record for the rerun that closes the v0.2 churn half before packaging.
 
 `wzi explain-memory` is **shipped**, and reports what the engine decides today rather
 than what it will decide: every place that is ownership-threaded instead of copied, what
@@ -366,11 +367,19 @@ answers with the expected type, the scope, and the semantically related definiti
 - Exact standard-library determinism requirements and a generated prelude inventory
 - A closed executable Core relation and rule/surface/property index
 
-**Pre-package performance foundation — held**
+**Pre-package performance implementation — held; measured gate awaiting retained rerun**
 
 - General Cranelift lowering over the same WIR-M, VM/native differential coverage, and
-  the committed 1.5× Go churn gate
+  the reproducible 1.5× Go churn-gate harness
   ([ADR-0086](docs/decisions/0086-native-execution-holds-the-performance-gate.md))
+
+**Pre-package engine tranche — open: cleanup-slot unification**
+
+- The VM's `Op::Cleanup` reads the slots it cleans while the interpreter's cleanup takes
+  them: one checker table, two ownership disciplines. Any future drops-table entry
+  reachable twice re-closes silently on the VM and aborts the interpreter, so drop
+  elaboration becomes consuming on both backends — MIR-style — before further
+  cleanup-touching work, gated by the differential suite and counter fixtures.
 
 The cursor-as-hole Salsa routing remains a tooling optimization, not language foundation.
 Per-value information-flow inference waits for its normative chapter and for capability

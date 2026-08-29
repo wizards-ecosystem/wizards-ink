@@ -40,8 +40,9 @@ Guarantees:
   ownership by place; no wrapper or prelude type is privileged.
 - **Deterministic cleanup**: normal scope end, `return`, failing `try`, `break`,
   `continue`, panic, cancellation, and process termination use the same explicit unwind
-  state machine. It closes live bindings newest first and recursively closes aggregate
-  components in their specified reverse order.
+  state machine. It closes expression intermediates and bindings in one reverse
+  ownership-acquisition order, then recursively closes aggregate components in their
+  specified reverse order.
 - **Shielded, complete unwind**: cleanup may suspend or fail. Cancellation remains
   shielded until cleanup finishes; later failures and termination requests are suppressed
   under the first cause without skipping remaining cleanup.
@@ -58,10 +59,12 @@ hand-written close. `Copy` names the generic ability to duplicate a value; resou
 their containing aggregates do not have it, while `Data` remains the stronger identity-
 payload property and implies `Copy`.
 
-The compiler tracks live linear leaves through aggregates, branches, partial moves, and
-reassembly, then emits structural cleanup plans. The runtimes use the same re-entrant
-unwind for normal scope end, named exits, panic, cancellation, and process termination;
-cleanup failure is suppressed without skipping later leaves.
+The compiler tracks live linear leaves through aggregates, branches, partial moves,
+reassembly, and partially evaluated expressions. Every linear expression result has a
+typed owner until its parent or destination takes it; successful transfer clears the
+source owner. The compiler emits those structural cleanup plans statically. The runtimes
+use the same re-entrant unwind for normal scope end, named exits, panic, cancellation,
+and process termination; cleanup failure is suppressed without skipping later leaves.
 
 ## Uniqueness inference — the optimization
 

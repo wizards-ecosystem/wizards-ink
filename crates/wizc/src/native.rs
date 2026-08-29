@@ -236,6 +236,12 @@ impl NativeIntMapData {
     }
 
     fn insert(&mut self, key: i64, value: i64) {
+        if let Ok(at) = usize::try_from(key)
+            && self.entries.get(at).is_some_and(|entry| entry.0 == key)
+        {
+            self.entries[at].1 = value;
+            return;
+        }
         let existing = usize::try_from(key)
             .ok()
             .and_then(|key| self.dense.get(key))
@@ -255,12 +261,22 @@ impl NativeIntMapData {
         if dense_key == at {
             return;
         }
+        self.index_dense(dense_key, at);
+    }
+
+    /// The dense index only ever grows: shrinking it would discard the
+    /// positions of larger keys already indexed.
+    fn index_dense(&mut self, dense_key: usize, at: usize) {
+        if dense_key < self.dense.len() {
+            self.dense[dense_key] = Some(at);
+            return;
+        }
         let dense_limit = self.dense.len().saturating_mul(2).max(1024);
         if dense_key <= dense_limit {
             self.dense.resize(dense_key + 1, None);
             self.dense[dense_key] = Some(at);
         } else {
-            self.sparse.insert(key, at);
+            self.sparse.insert(dense_key as i64, at);
         }
     }
 
@@ -279,13 +295,7 @@ impl NativeIntMapData {
                 self.sparse.insert(key, at);
                 continue;
             };
-            let dense_limit = self.dense.len().saturating_mul(2).max(1024);
-            if dense_key <= dense_limit {
-                self.dense.resize(dense_key + 1, None);
-                self.dense[dense_key] = Some(at);
-            } else {
-                self.sparse.insert(key, at);
-            }
+            self.index_dense(dense_key, at);
         }
     }
 }
@@ -960,7 +970,7 @@ impl NativeScalarClosure {
 
 #[derive(Clone, Copy)]
 enum NativeTaskState {
-    Running(u32),
+    Running(crate::interp::value::TaskKey),
     Done(NativeValue),
     Cancelled,
 }
@@ -994,8 +1004,8 @@ impl NativeScalarTask {
         Self { arena, index }
     }
 
-    pub(crate) fn set_running(&self, id: u32) {
-        self.set_state(NativeTaskState::Running(id));
+    pub(crate) fn set_running(&self, key: crate::interp::value::TaskKey) {
+        self.set_state(NativeTaskState::Running(key));
     }
 
     pub(crate) fn set_done(&self, value: NativeValue) {
@@ -4618,7 +4628,15 @@ fn direct_body_candidates(program: &Program) -> Vec<bool> {
     let mut direct: Vec<_> = program
         .bodies
         .iter()
-        .map(|body| body.cells.is_empty() && body.code.iter().copied().all(|op| shape(op, body)))
+        .map(|body| {
+            body.cells.is_empty()
+                && !body
+                    .resource_masks
+                    .iter()
+                    .flatten()
+                    .any(|resource| *resource)
+                && body.code.iter().copied().all(|op| shape(op, body))
+        })
         .collect();
     loop {
         let mut changed = false;
@@ -4909,6 +4927,12 @@ fn op_is_native(
     direct_bodies: &[bool],
     direct_body: bool,
 ) -> bool {
+    if native_regs(op, program)
+        .into_iter()
+        .any(|reg| body.holds_resource(pc, reg))
+    {
+        return false;
+    }
     let local = |reg: Reg| !body.cells.contains(&reg);
     match op {
         Op::Int(..)
@@ -9871,6 +9895,46 @@ mod tests {
     use crate::span::Span;
     use crate::vm::code::Body;
 
+    #[test]
+    fn int_map_data_keeps_every_key_across_non_monotonic_inserts() {
+        let mut map = NativeIntMapData::default();
+        for (key, value) in [
+            (3, 30),
+            (1, 10),
+            (4, 40),
+            (5, 50),
+            (9, 90),
+            (2, 20),
+            (6, 60),
+        ] {
+            map.insert(key, value);
+        }
+        for (key, value) in [
+            (3, 30),
+            (1, 10),
+            (4, 40),
+            (5, 50),
+            (9, 90),
+            (2, 20),
+            (6, 60),
+        ] {
+            assert_eq!(map.get(key), Some(value), "key {key}");
+        }
+        assert_eq!(map.get(0), None);
+        assert_eq!(map.get(7), None);
+    }
+
+    #[test]
+    fn int_map_data_updates_an_identity_positioned_key_in_place() {
+        let mut map = NativeIntMapData::default();
+        map.insert(0, 1);
+        map.insert(5, 2);
+        map.insert(0, 3);
+        assert_eq!(map.get(0), Some(3));
+        assert_eq!(map.get(5), Some(2));
+        assert_eq!(map.entries.len(), 2);
+    }
+
     fn program(code: Vec<Op>, registers: u32) -> Program {
         Program {
             bodies: vec![Body {
@@ -9882,6 +9946,8 @@ mod tests {
                 registers,
                 scalar: vec![true; registers as usize],
                 scalar_types: vec![Some(ScalarType::Int); registers as usize],
+                resource_masks: vec![Vec::new()],
+                resource_states: vec![0; code.len()],
                 reuse_capacity: 0,
                 cells: Vec::new(),
                 spans: vec![Span::new(0, 0); code.len()],

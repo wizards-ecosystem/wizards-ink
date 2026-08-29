@@ -1,0 +1,12 @@
+fn make(depth: Int) -> Channel<Int> {
+    if depth == 0 { channel(2) } else { make(depth - 1) }
+}
+
+fn main() {
+    let ch = make(1)
+    scope deterministic {
+        ch.send(1)
+        ch.close()
+        let _: Int? = ch.receive()
+    }
+}

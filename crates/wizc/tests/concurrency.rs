@@ -187,6 +187,31 @@ fn a_nested_scope_fails_outward() {
 }
 
 #[test]
+fn one_local_passed_twice_keeps_its_borrowed_argument_alive() {
+    let out = output(include_str!(
+        "fixtures/embedded/programs/concurrency/one_local_passed_twice_keeps_its_borrowed_argument_alive-01.wzi"
+    ));
+    assert_eq!(out, "got 7\n");
+}
+
+#[test]
+fn a_scope_failure_supersedes_a_delivered_channel_wake() {
+    let (out, panic) = run(include_str!(
+        "fixtures/embedded/programs/concurrency/a_scope_failure_supersedes_a_delivered_channel_wake-01.wzi"
+    ));
+    assert_eq!(out, "");
+    assert!(panic.starts_with("panic: boom"), "{panic}");
+}
+
+#[test]
+fn a_blocking_builtin_called_as_a_value_retries_cleanly() {
+    let out = output(include_str!(
+        "fixtures/embedded/programs/concurrency/a_blocking_builtin_called_as_a_value_retries_cleanly-01.wzi"
+    ));
+    assert_eq!(out, "got 41\n");
+}
+
+#[test]
 fn a_rendezvous_send_waits_for_a_receiver() {
     let out = output(include_str!(
         "fixtures/embedded/programs/concurrency/a_rendezvous_send_waits_for_a_receiver-01.wzi"

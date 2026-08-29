@@ -1,12 +1,20 @@
+#[cfg(not(target_family = "wasm"))]
 use std::path::PathBuf;
+#[cfg(not(target_family = "wasm"))]
 use std::time::{Duration, Instant};
 
+#[cfg(not(target_family = "wasm"))]
 use serde::Serialize;
+#[cfg(not(target_family = "wasm"))]
 use wizc::api::Session;
+#[cfg(not(target_family = "wasm"))]
 use wizc::interp::ModuleUnit;
+#[cfg(not(target_family = "wasm"))]
 use wizc::project;
+#[cfg(not(target_family = "wasm"))]
 use wizc::runtime::ProductionDriver;
 
+#[cfg(not(target_family = "wasm"))]
 #[derive(Serialize)]
 struct Report {
     implementation: &'static str,
@@ -16,6 +24,7 @@ struct Report {
     counters: wizc::memory::RuntimeCounters,
 }
 
+#[cfg(not(target_family = "wasm"))]
 fn run(
     program: &wizc::vm::Program,
     native: &wizc::native::NativeProgram,
@@ -35,6 +44,7 @@ fn run(
     String::from_utf8(stdout).map_err(|error| error.to_string())
 }
 
+#[cfg(not(target_family = "wasm"))]
 fn main() -> Result<(), String> {
     let path = std::env::args_os()
         .nth(1)
@@ -120,4 +130,9 @@ fn main() -> Result<(), String> {
         .map_err(|error| error.to_string())?
     );
     Ok(())
+}
+
+#[cfg(target_family = "wasm")]
+fn main() -> Result<(), String> {
+    Err("the native memory benchmark is unavailable on WebAssembly".to_string())
 }

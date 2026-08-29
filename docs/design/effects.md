@@ -45,9 +45,10 @@ Wizzy's rule — the strongest honest setting:
 2. **Humans never maintain the clauses.** The compiler derives the conservative authority set;
    `wzi fix` and IDE integration insert and update `uses` clauses automatically. A
    missing or stale clause is a compile error whose fix is one keystroke.
-3. The clause is a **contract, checked in both directions**: claiming effects you don't
-   have is an error (dead permission), having effects you don't claim is an error
-   (dishonest signature).
+3. The clause is a **contract**: having effects outside it is an error. A non-public
+   clause is also checked in the other direction, so it equals the current inferred
+   authority exactly. A public clause is a canonical compatibility ceiling and may
+   reserve authority that the current body does not yet reach.
 
 ```wzi
 fn score(user: User) -> Int { ... }              // bare = authority-free

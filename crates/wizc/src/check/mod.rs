@@ -100,6 +100,9 @@ pub struct ModuleTables {
     pub float_exprs: HashSet<ast::ExprId>,
     /// Expressions whose type lacks `Copy`.
     pub linear_exprs: HashMap<ast::ExprId, types::Ty>,
+    /// Frame slots that own linear expression results while an enclosing
+    /// expression is still being evaluated.
+    pub linear_temps: HashMap<ast::ExprId, u32>,
     /// Pattern positions whose type lacks `Copy`.
     pub linear_pats: HashMap<ast::PatId, types::Ty>,
     /// What each scope exit closes on its way out ([linear::Drops]).
@@ -272,6 +275,7 @@ fn check_all(modules: &[(String, &ast::Module)], entry: usize) -> Checked {
     {
         world.validate_signature_types(*module_id, checks, diags);
     }
+    world.validate_opaque_copy_contracts(&mut module_diags);
     // Whether two functions under one name can be told apart is a question
     // about their first parameters, so it is asked once those exist.
     for (id, diags) in ids.iter().zip(&mut module_diags) {
@@ -393,7 +397,7 @@ fn check_all(modules: &[(String, &ast::Module)], entry: usize) -> Checked {
     let report = sound(&tables);
     let effects = effect_check::check(&world, modules, &mut tables, report);
     if report {
-        determinism::check(&world, modules, &mut tables);
+        determinism::check(&world, modules, &mut tables, &effects);
     }
 
     Checked {

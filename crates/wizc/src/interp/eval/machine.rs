@@ -12,6 +12,7 @@ pub(super) fn evaluate(interp: &mut Interp<'_>, frame: &mut Frame, expr: ExprId)
 
 enum Action {
     Eval(ExprId),
+    EvalBorrow(ExprId),
     EvalPlace(ExprId),
     Value(Value),
     Place(Place),
@@ -158,6 +159,12 @@ struct CallBoundary {
 }
 
 enum Cont {
+    FinishExpr {
+        expr: ExprId,
+        mark: usize,
+        own: bool,
+    },
+    OwnResult(ExprId),
     String(StringState),
     Field {
         expr: ExprId,
@@ -231,8 +238,12 @@ enum Cont {
         span: Span,
     },
     ScopeEnd(Span),
-    Let(PatId),
-    Discard,
+    Let {
+        pattern: PatId,
+        value: ExprId,
+        span: Span,
+    },
+    Discard(Span),
     AssignPlace {
         op: Option<BinOp>,
         value: ExprId,
@@ -241,15 +252,20 @@ enum Cont {
     },
     AssignValue {
         place: Place,
+        source: ExprId,
         held: Option<(BinOp, Value)>,
         module: ModuleId,
         span: Span,
     },
-    TupleAssignValue(Vec<ExprId>),
+    TupleAssignValue {
+        targets: Vec<ExprId>,
+        source: ExprId,
+    },
     TupleAssignPlace {
         targets: Vec<ExprId>,
         values: Vec<Value>,
         next: usize,
+        source: ExprId,
     },
     AssertLhs {
         op: BinOp,
@@ -280,8 +296,14 @@ enum Cont {
     },
     WhileCond(LoopState),
     LoopBody(LoopState),
-    Return(Span),
-    Try(Span),
+    Return {
+        span: Span,
+        value: ExprId,
+    },
+    Try {
+        span: Span,
+        operand: ExprId,
+    },
     Aggregate(AggregateState, AggregateKind),
     MapKey(MapState),
     MapValue(MapState),
@@ -319,7 +341,11 @@ impl<'i, 'a> Machine<'i, 'a> {
         let mut action = self.scoped_expr(expr);
         let result = loop {
             action = match action {
-                Action::Eval(expr) => self.eval(expr),
+                Action::Eval(expr) => self.begin_expr(expr, true),
+                Action::EvalBorrow(expr) => {
+                    let own = !self.is_direct_place(expr);
+                    self.begin_expr(expr, own)
+                }
                 Action::EvalPlace(expr) => self.eval_place(expr),
                 Action::Value(value) => match self.conts.pop() {
                     Some(cont) => self.resume(cont, value),
@@ -360,6 +386,28 @@ impl<'i, 'a> Machine<'i, 'a> {
             Err(signal) => Action::Signal(*signal),
         }
     }
+
+    fn begin_expr(&mut self, expr: ExprId, own: bool) -> Action {
+        let mark = self.frame().temps.len();
+        self.conts.push(Cont::FinishExpr { expr, mark, own });
+        self.eval(expr)
+    }
+
+    fn is_direct_place(&self, expr: ExprId) -> bool {
+        let module = self.module();
+        match self.interp.ast(module).expr(expr).kind {
+            ast::ExprKind::Name(_) => matches!(
+                self.interp.tables(module).name_res.get(&expr),
+                Some(NameRes::Local(_) | NameRes::Capture(_))
+            ),
+            ast::ExprKind::Field {
+                base,
+                optional: false,
+                ..
+            } => self.is_direct_place(base),
+            _ => false,
+        }
+    }
 }
 
 impl Machine<'_, '_> {
@@ -391,7 +439,7 @@ impl Machine<'_, '_> {
                     return self.value(result);
                 }
                 self.conts.push(Cont::Field { expr, optional });
-                Action::Eval(base)
+                Action::EvalBorrow(base)
             }
             ast::ExprKind::MethodCall {
                 base,
@@ -415,7 +463,7 @@ impl Machine<'_, '_> {
                         module,
                         span,
                     });
-                    Action::Eval(base)
+                    Action::EvalBorrow(base)
                 } else {
                     let res = self.interp.tables(module).call_res[&expr].clone();
                     self.start_resolved(ResolvedCall::new(
@@ -436,7 +484,7 @@ impl Machine<'_, '_> {
                     self.start_resolved(ResolvedCall::new(expr, res, None, args, false, span))
                 } else {
                     self.conts.push(Cont::ValueCallee { args, module, span });
-                    Action::Eval(callee)
+                    Action::EvalBorrow(callee)
                 }
             }
             ast::ExprKind::Index { base, index } => {
@@ -446,7 +494,14 @@ impl Machine<'_, '_> {
                     module,
                     span,
                 });
-                Action::Eval(base)
+                if matches!(
+                    self.interp.tables(module).index_kind.get(&expr),
+                    Some(IndexKind::ListSlice)
+                ) {
+                    Action::Eval(base)
+                } else {
+                    Action::EvalBorrow(base)
+                }
             }
             ast::ExprKind::Range {
                 start,
@@ -504,13 +559,13 @@ impl Machine<'_, '_> {
             ast::ExprKind::Continue => self.start_abandon(span, Signal::Continue),
             ast::ExprKind::Return(value) => match value {
                 Some(value) => {
-                    self.conts.push(Cont::Return(span));
+                    self.conts.push(Cont::Return { span, value });
                     Action::Eval(value)
                 }
                 None => self.start_abandon(span, Signal::Return(Value::unit())),
             },
             ast::ExprKind::Try(operand) => {
-                self.conts.push(Cont::Try(span));
+                self.conts.push(Cont::Try { span, operand });
                 Action::Eval(operand)
             }
             ast::ExprKind::List(elems) => self.start_aggregate(elems, AggregateKind::List),
@@ -553,6 +608,9 @@ impl Machine<'_, '_> {
 
     fn next_aggregate(&mut self, mut state: AggregateState, kind: AggregateKind) -> Action {
         if state.next == state.elems.len() {
+            for expr in state.elems.iter().copied() {
+                self.forget_expr(expr);
+            }
             return Action::Value(match kind {
                 AggregateKind::List => Value::List(WzList::new(state.values)),
                 AggregateKind::Tuple => Value::Tuple(Heap::new(state.values)),
@@ -566,6 +624,10 @@ impl Machine<'_, '_> {
 
     fn next_map(&mut self, state: MapState) -> Action {
         if state.next == state.entries.len() {
+            for (key, value) in state.entries.iter().copied() {
+                self.forget_expr(key);
+                self.forget_expr(value);
+            }
             return Action::Value(Value::Map(Heap::new(state.map)));
         }
         let key = state.entries[state.next].0;
@@ -592,6 +654,7 @@ impl Machine<'_, '_> {
                 };
                 self.conts.push(Cont::AssignValue {
                     place,
+                    source: value,
                     held,
                     module,
                     span,
@@ -602,12 +665,14 @@ impl Machine<'_, '_> {
                 targets,
                 values,
                 mut next,
+                source,
             } => {
                 if let Err(signal) = self.write_place(&place, values[next].clone()) {
                     return Action::Signal(*signal);
                 }
                 next += 1;
                 if next == targets.len() {
+                    self.forget_expr(source);
                     Action::Value(Value::unit())
                 } else {
                     let target = targets[next];
@@ -615,6 +680,7 @@ impl Machine<'_, '_> {
                         targets,
                         values,
                         next,
+                        source,
                     });
                     Action::EvalPlace(target)
                 }
@@ -700,6 +766,8 @@ impl Machine<'_, '_> {
 impl Machine<'_, '_> {
     fn resume(&mut self, cont: Cont, value: Value) -> Action {
         match cont {
+            Cont::FinishExpr { expr, mark, own } => self.finish_expr(expr, mark, own, value),
+            Cont::OwnResult(expr) => self.own_result(expr, value),
             Cont::String(mut state) => {
                 let StrPart::Hole { format, .. } = &state.parts[state.next - 1] else {
                     unreachable!("a string continuation follows a hole")
@@ -922,14 +990,20 @@ impl Machine<'_, '_> {
             }
             Cont::Block { block, next, span } => self.next_block(block, next, span),
             Cont::ScopeEnd(span) => self.start_cleanup(span, AfterCleanup::Value(value)),
-            Cont::Let(pattern) => {
+            Cont::Let {
+                pattern,
+                value: initializer,
+                span,
+            } => {
                 let frame = self.frames.last_mut().expect("active frame");
                 self.interp.bind_irrefutable(frame, pattern, value);
-                Action::Value(Value::unit())
+                self.forget_expr(initializer);
+                self.start_cleanup(span, AfterCleanup::Value(Value::unit()))
             }
-            Cont::Discard => Action::Value(Value::unit()),
+            Cont::Discard(span) => self.start_cleanup(span, AfterCleanup::Value(Value::unit())),
             Cont::AssignValue {
                 place,
+                source,
                 held,
                 module,
                 span,
@@ -943,15 +1017,17 @@ impl Machine<'_, '_> {
                     }
                     None => value,
                 };
+                self.forget_expr(source);
                 let written = self.write_place(&place, value);
                 self.unit(written)
             }
-            Cont::TupleAssignValue(targets) => {
+            Cont::TupleAssignValue { targets, source } => {
                 let Value::Tuple(values) = value else {
                     unreachable!("tuple assignment value survived checking")
                 };
                 let values = values.to_vec();
                 if targets.is_empty() {
+                    self.forget_expr(source);
                     Action::Value(Value::unit())
                 } else {
                     let first = targets[0];
@@ -959,6 +1035,7 @@ impl Machine<'_, '_> {
                         targets,
                         values,
                         next: 0,
+                        source,
                     });
                     Action::EvalPlace(first)
                 }
@@ -1045,13 +1122,20 @@ impl Machine<'_, '_> {
                 }
             }
             Cont::LoopBody(state) => self.next_loop(state),
-            Cont::Return(span) => self.start_abandon(span, Signal::Return(value)),
-            Cont::Try(span) => match value {
+            Cont::Return {
+                span,
+                value: returned,
+            } => {
+                self.forget_expr(returned);
+                self.start_abandon(span, Signal::Return(value))
+            }
+            Cont::Try { span, operand } => match value {
                 Value::Enum {
                     id,
                     variant,
                     payload,
                 } if id == self.interp.world().result => {
+                    self.forget_expr(operand);
                     if variant == 0 {
                         Action::Value(payload[0].clone())
                     } else {
@@ -1135,6 +1219,65 @@ impl Machine<'_, '_> {
 }
 
 impl Machine<'_, '_> {
+    fn forget_expr(&mut self, expr: ExprId) {
+        let module = self.module();
+        let Some(slot) = self.interp.tables(module).linear_temps.get(&expr).copied() else {
+            return;
+        };
+        if matches!(self.frame().slots[slot as usize], Slot::Uninit) {
+            return;
+        }
+        let frame = self.frames.last_mut().expect("active frame");
+        drop(self.interp.take_slot(frame, slot));
+    }
+
+    fn finish_expr(&mut self, expr: ExprId, mark: usize, own: bool, value: Value) -> Action {
+        let module = self.module();
+        let span = self.interp.ast(module).expr(expr).span;
+        let children = self.frame().temps[mark..].to_vec();
+        let drops: Vec<Drop> = self
+            .interp
+            .tables(module)
+            .drops
+            .get(&span)
+            .into_iter()
+            .flatten()
+            .filter(|drop| children.contains(&drop.slot))
+            .cloned()
+            .collect();
+        let dropped: HashSet<u32> = drops.iter().map(|drop| drop.slot).collect();
+        for slot in children.into_iter().rev() {
+            if dropped.contains(&slot) {
+                continue;
+            }
+            let frame = self.frames.last_mut().expect("active frame");
+            drop(self.interp.take_slot(frame, slot));
+        }
+        if !own || !self.interp.tables(module).linear_temps.contains_key(&expr) {
+            if drops.is_empty() {
+                return Action::Value(value);
+            }
+            return self.start_drops(drops, span, AfterCleanup::Value(value));
+        }
+        if drops.is_empty() {
+            self.own_result(expr, value)
+        } else {
+            self.conts.push(Cont::OwnResult(expr));
+            self.start_drops(drops, span, AfterCleanup::Value(value))
+        }
+    }
+
+    fn own_result(&mut self, expr: ExprId, value: Value) -> Action {
+        let module = self.module();
+        let Some(slot) = self.interp.tables(module).linear_temps.get(&expr).copied() else {
+            return Action::Value(value);
+        };
+        let frame = self.frames.last_mut().expect("active frame");
+        self.interp.write_slot(frame, slot, value.clone());
+        frame.temps.push(slot);
+        Action::Value(value)
+    }
+
     fn start_abandon(&mut self, span: Span, signal: Signal) -> Action {
         self.start_cleanup(span, AfterCleanup::Signal(signal))
     }
@@ -1148,6 +1291,11 @@ impl Machine<'_, '_> {
             .get(&span)
             .cloned()
             .unwrap_or_default();
+        self.start_drops(drops, span, after)
+    }
+
+    fn start_drops(&mut self, drops: Vec<Drop>, span: Span, after: AfterCleanup) -> Action {
+        let module = self.module();
         self.next_abandon(Abandon {
             drops,
             next: 0,
@@ -1197,8 +1345,8 @@ impl Machine<'_, '_> {
             let drop = &state.drops[state.next];
             state.next += 1;
             let value = {
-                let frame = self.frames.last().expect("owner frame");
-                self.interp.read_slot(frame, drop.slot)
+                let frame = self.frames.last_mut().expect("owner frame");
+                self.interp.take_slot(frame, drop.slot)
             };
             state.leaves = cleanup_plan(value, self.interp.world(), &drop.moved);
         }
@@ -1392,6 +1540,16 @@ impl Machine<'_, '_> {
 
     fn dispatch_resolved(&mut self, state: ResolvedCall) -> Action {
         let module = self.module();
+        if state.receiver_value.is_some()
+            && let Some(receiver) = state.receiver
+        {
+            self.forget_expr(receiver);
+        }
+        for (index, arg) in state.args.iter().enumerate() {
+            if state.given_values[index].is_some() {
+                self.forget_expr(arg.value);
+            }
+        }
         match state.res.target {
             CallTarget::Fn(id) => {
                 self.enter_named(id, state.params, state.writebacks, module, state.span)
@@ -1430,6 +1588,9 @@ impl Machine<'_, '_> {
 
     fn next_value_arg(&mut self, mut state: ValueCall) -> Action {
         if state.next == state.args.len() {
+            for arg in state.args.iter() {
+                self.forget_expr(arg.value);
+            }
             if let Some((module, expr)) = state.wrap {
                 self.conts.push(Cont::Wrap { module, expr });
             }
@@ -1615,14 +1776,21 @@ impl Machine<'_, '_> {
         let module = self.module();
         match stmt.kind {
             ast::StmtKind::Let { target, value, .. } => {
-                self.conts.push(Cont::Let(target));
+                self.conts.push(Cont::Let {
+                    pattern: target,
+                    value,
+                    span: stmt.span,
+                });
                 Action::Eval(value)
             }
             ast::StmtKind::Assign { target, op, value } => {
                 if let ast::ExprKind::Tuple(targets) =
                     self.interp.ast(module).expr(target).kind.clone()
                 {
-                    self.conts.push(Cont::TupleAssignValue(targets));
+                    self.conts.push(Cont::TupleAssignValue {
+                        targets,
+                        source: value,
+                    });
                     Action::Eval(value)
                 } else {
                     self.conts.push(Cont::AssignPlace {
@@ -1635,7 +1803,7 @@ impl Machine<'_, '_> {
                 }
             }
             ast::StmtKind::Expr(expr) => {
-                self.conts.push(Cont::Discard);
+                self.conts.push(Cont::Discard(stmt.span));
                 Action::Eval(expr)
             }
             ast::StmtKind::For(loop_) => match loop_ {

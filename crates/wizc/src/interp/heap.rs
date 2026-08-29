@@ -731,6 +731,7 @@ impl<T: 'static> Heap<T> {
         self.word() == 1
     }
 
+    #[cfg(not(target_family = "wasm"))]
     pub(crate) unsafe fn replace_confined_payload(&self, value: T) {
         let payload =
             unsafe { &mut *(&mut (*self.ptr.as_ptr()).value as *mut ManuallyDrop<T> as *mut T) };

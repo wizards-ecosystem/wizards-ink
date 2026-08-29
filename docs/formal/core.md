@@ -203,8 +203,14 @@ the following equations:
 - `List`, `Deque`, and `Option` follow their element; `Map` follows key and value; `Set`
   follows its element; `Result` follows both parameters;
 - `Fn`, `Task`, and `Channel` have only `Copy`;
-- an opaque non-resource has only `Copy`; an opaque resource has none;
+- across its module boundary, an opaque non-resource has only `Copy`; an opaque resource
+  has none;
 - `Ord` implies `Eq`, `Hash` implies `Eq`, and `Data` implies `Copy`.
+
+A public opaque non-resource is well formed only if its hidden representation satisfies
+`Copy` for every substitution admitted by its declared bounds. Within the defining module,
+and for a private opaque declaration everywhere it is accessible, structural modes follow
+the hidden representation normally.
 
 `Linear(tau)` holds for a resource datatype and recursively for every tuple, datatype,
 list, deque, map value, option, or result that can contain a linear value. A map key and a
@@ -463,6 +469,12 @@ pattern succeeds, in arm order. Short-circuit operators and `try` are already co
 terms. Place indices are evaluated when a place argument/target is reached, after all
 earlier written arguments. These contexts are the complete evaluation-order definition.
 
+Each linear value in a `v` position is owned by the evaluation context until the local
+reduction transfers it into the result, a callee frame, or an explicit destination. The
+elaboration gives such values typed context-owner places in evaluation order. They are
+ordinary linear owners even though source code did not bind them; transferring a child
+clears its place before establishing the parent owner.
+
 `[R-LOCAL]` Replacing `E[e]` by `E[e']` performs the unique local reduction. Constructors
 become values when all children are values. `read(p)` copies its semantic value;
 `move(p)` takes it and writes the internal hole marker. Field/index/range and pure
@@ -501,20 +513,26 @@ checked program; a recovery program raises the recorded constant-cycle panic.
 ### 5.3 Normal structural cleanup and unwind
 
 `[R-CLEAN]` Leaving a block/frame normally computes `[S-CLEANUP-PLAN]` for each still-live
-binding in reverse declaration order. The task enters `unwind(value(v), plan)`. Each plan
-entry is an ordinary call and may consume fuel, cross the driver, spawn inside a nested
-scope, or suspend. After the plan empties, the original value continues.
+owner in reverse ownership-acquisition order. A binding acquires ownership at its
+declaration; a context-owner place acquires it when its operand becomes a value. The task
+enters `unwind(value(v), plan)`. Each plan entry is an ordinary call and may consume fuel,
+cross the driver, spawn inside a nested scope, or suspend. After the plan empties, the
+original value continues.
 
 `[R-UNWIND]` An abrupt signal first cancels open child scopes, then builds cleanup plans
-for frames from inner to outer. `cleanup-shield` is incremented while a plan runs, so
-cancel checkpoints do not replace the active signal. A cleanup panic or termination is
-appended to the primary signal's suppressed list, its own cleanup plan is run, and the
-remaining original plan continues. Thus one failing `close` cannot skip a later one.
-When the last affected frame/scope is quiescent, the primary signal resumes propagation.
+for every still-live owner in frames from inner to outer. This includes operands already
+produced by a partially evaluated expression, interleaved with bindings newest owner
+first.
+`cleanup-shield` is incremented while a plan runs, so cancel checkpoints do not replace
+the active signal. A cleanup panic or termination is appended to the primary signal's
+suppressed list, its own cleanup plan is run, and the remaining original plan continues.
+Thus one failing `close` cannot skip a later one. When the last affected frame/scope is
+quiescent, the primary signal resumes propagation.
 
 `[R-DROP]` Explicit abandonment (`let _`, wildcard, overwritten value, or unvisited part
-of a consuming iterator) invokes the same plan and transition, not a separate destructor
-path.
+of a consuming iterator) invokes the same plan and transition immediately, not a separate
+destructor path. Its owner is cleared before cleanup begins, so cleanup failure cannot
+cause a second cleanup of the same value.
 
 ---
 

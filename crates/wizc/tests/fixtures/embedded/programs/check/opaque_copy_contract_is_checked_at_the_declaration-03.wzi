@@ -1,0 +1,13 @@
+import vault as vault
+
+fn duplicate<T: Copy>(value: T) -> (T, T) {
+    (value, value)
+}
+
+fn main() {
+    let number = vault.number_box(1)
+    let _ = duplicate(number)
+    let bounded = vault.bounded(2)
+    let _ = duplicate(bounded)
+    vault.close(vault.owned())
+}

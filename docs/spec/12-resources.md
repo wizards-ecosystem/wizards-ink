@@ -68,6 +68,13 @@ resource needs a `pub` close, or nobody outside could end it.
 `let _ = expression` and a `_` pattern explicitly abandon the owned value at that point;
 they run its structural cleanup immediately rather than silently dropping it.
 
+Ownership also begins when an expression produces a linear value before the surrounding
+expression has finished. The compiler keeps each such intermediate in a typed implicit
+owner until a constructor, collection, call, field operation, or destination takes it.
+If a later operand fails, panics, blocks and is cancelled, or requests process exit, all
+earlier intermediates are cleaned newest first. A successful transfer clears the
+intermediate owner, so the destination is the only owner and cleanup runs exactly once.
+
 Using the value never silently copies it. The following are rejected:
 
 - Moving one inside a `match` guard: a guard runs on arms that are not taken.
@@ -84,8 +91,10 @@ an error at the use; each branch's remaining leaves are cleaned up when that bra
 ## Every exit cleans up
 
 Normal scope end, `return`, a failing `try`, `break`, `continue`, panic, cancellation, and
-process termination close whatever they leave behind, in **reverse declaration order** —
-newest first ([ADR-0082](../decisions/0082-linearity-is-structural.md)):
+process termination close whatever they leave behind, newest first
+([ADR-0082](../decisions/0082-linearity-is-structural.md)). All owners use one reverse
+ownership-acquisition order: expression intermediates acquire ownership when evaluated,
+and named bindings when declared:
 
 ```wzi
 fn combine(first: String, second: String) -> Result<Int, String> uses io {
@@ -144,8 +153,9 @@ Language law requires the same explicit unwind state machine for normal scope en
 ([ADR-0082](../decisions/0082-linearity-is-structural.md)). Cleanup is shielded from
 cancellation, may suspend, and continues after attaching a cleanup failure as suppressed.
 
-The compiler emits structural cleanup plans and both runtime paths execute the shared
-re-entrant protocol. Normal end, named exits, panic, VM cancellation, and process
+The compiler emits structural cleanup plans for typed named and expression owners; it
+does not discover ownership by scanning runtime values. Both runtime paths execute the
+shared re-entrant protocol. Normal end, named exits, panic, VM cancellation, and process
 termination preserve reverse cleanup order; a cleanup failure is suppressed under the
 primary signal and cannot skip later cleanup.
 

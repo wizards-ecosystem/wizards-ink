@@ -1,0 +1,6 @@
+import std.fs as fs
+import std.io as io
+
+pub fn exists(path: String) -> Bool uses io {
+    fs.exists(path)
+}

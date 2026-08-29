@@ -165,7 +165,7 @@ impl<'s> Lowerer<'s> {
     fn idents(&self, node: NodeId) -> Vec<Name> {
         self.tree
             .tokens(self.lexed, node)
-            .filter(|t| matches!(t.kind, T::Ident | T::Reserved | T::Opaque))
+            .filter(|token| token.kind.is_word())
             .map(|t| Name {
                 text: t.span.text(self.source).to_string(),
                 span: t.span,
@@ -182,15 +182,20 @@ impl<'s> Lowerer<'s> {
     /// registered and checked and nothing can refer to it
     /// ([ADR-0029](../../../docs/decisions/0029-marked-core.md)).
     fn item_name(&self, node: NodeId) -> Name {
-        let mut names = self.idents(node).into_iter();
-        if matches!(self.tree.kind(node), N::StructItem | N::EnumItem) && self.has(node, T::Opaque)
-        {
-            names.next();
-        }
-        names.next().unwrap_or_else(|| Name {
-            text: String::new(),
-            span: Span::new(self.span(node).start, self.span(node).start),
-        })
+        self.item_declaration(node)
+            .and_then(|declaration| {
+                self.tree
+                    .tokens(self.lexed, node)
+                    .find(|token| token.span.start >= declaration.span.end && token.kind.is_word())
+            })
+            .map(|token| Name {
+                text: token.span.text(self.source).to_string(),
+                span: token.span,
+            })
+            .unwrap_or_else(|| Name {
+                text: String::new(),
+                span: Span::new(self.span(node).start, self.span(node).start),
+            })
     }
 
     fn first_ident(&self, node: NodeId) -> Option<Name> {
@@ -200,7 +205,7 @@ impl<'s> Lowerer<'s> {
     fn member_name(&self, node: NodeId) -> Option<Name> {
         self.tree
             .tokens(self.lexed, node)
-            .find(|token| matches!(token.kind, T::Ident | T::Reserved | T::Opaque | T::Var))
+            .find(|token| token.kind.is_word())
             .map(|token| Name {
                 text: token.span.text(self.source).to_string(),
                 span: token.span,
@@ -209,6 +214,30 @@ impl<'s> Lowerer<'s> {
 
     fn has(&self, node: NodeId, kind: TokenKind) -> bool {
         self.tree.has_token(self.lexed, node, kind)
+    }
+
+    fn item_declaration(&self, node: NodeId) -> Option<crate::syntax::token::Token> {
+        let kind = self.tree.kind(node);
+        self.tree
+            .tokens(self.lexed, node)
+            .find(|token| match kind {
+                N::StructItem => matches!(token.kind, T::Struct | T::Resource),
+                N::EnumItem => token.kind == T::Enum,
+                N::FnItem => token.kind == T::Fn,
+                N::ConstItem => token.kind == T::Let,
+                N::EffectItem => token.kind == T::Effect,
+                _ => false,
+            })
+            .copied()
+    }
+
+    fn item_has_prefix(&self, node: NodeId, kind: TokenKind) -> bool {
+        let Some(declaration) = self.item_declaration(node) else {
+            return false;
+        };
+        self.tree
+            .tokens(self.lexed, node)
+            .any(|token| token.span.end <= declaration.span.start && token.kind == kind)
     }
 
     /// The expression written after `marker` among this node's children.
@@ -334,11 +363,7 @@ impl<'s> Lowerer<'s> {
             ) {
                 continue;
             }
-            let is_main = kind == N::FnItem
-                && !saw_main
-                && self
-                    .first_ident(child)
-                    .is_some_and(|name| name.text == "main");
+            let is_main = kind == N::FnItem && !saw_main && self.item_name(child).text == "main";
             self.closure_owner = if is_main {
                 saw_main = true;
                 ItemId::Main
@@ -363,14 +388,36 @@ impl<'s> Lowerer<'s> {
     }
 
     fn import_item(&mut self, node: NodeId) {
-        let path = self.idents(node);
-        let binding = self
+        let binding_node = self.tree.node_of(node, N::ImportBinding);
+        let binding = binding_node.and_then(|binding| {
+            let marker_end = self
+                .tree
+                .token_of(self.lexed, binding, T::As)
+                .map(|token| token.span.end)?;
+            self.tree
+                .tokens(self.lexed, binding)
+                .find(|token| token.span.start >= marker_end && token.kind.is_word())
+                .map(|token| Name {
+                    text: token.span.text(self.source).to_string(),
+                    span: token.span,
+                })
+        });
+        let declaration_end = self
             .tree
-            .node_of(node, N::ImportBinding)
-            .and_then(|binding| self.first_ident(binding));
+            .token_of(self.lexed, node, T::Import)
+            .map(|token| token.span.end)
+            .unwrap_or(self.span(node).start);
+        let path = self
+            .tree
+            .tokens(self.lexed, node)
+            .filter(|token| token.kind.is_word() && token.span.start >= declaration_end)
+            .map(|token| Name {
+                text: token.span.text(self.source).to_string(),
+                span: token.span,
+            })
+            .collect::<Vec<_>>();
         let span = self.span(node);
-        if binding.is_none()
-            && !self.has(node, T::As)
+        if binding_node.is_none()
             && let Some(last) = path.last()
             && last.span.end == span.end
         {
@@ -416,7 +463,7 @@ impl<'s> Lowerer<'s> {
     }
 
     fn struct_item(&mut self, node: NodeId) {
-        let is_pub = self.has(node, T::Pub);
+        let is_pub = self.item_has_prefix(node, T::Pub);
         let name = self.item_name(node);
         let generics = self.generics(node);
         let mut fields = Vec::new();
@@ -433,8 +480,10 @@ impl<'s> Lowerer<'s> {
         let span = self.span(node);
         self.module.items.push(Item::Struct(StructDef {
             docs: self.docs(node),
-            is_resource: self.has(node, T::Resource),
-            is_opaque: self.has(node, T::Opaque),
+            is_resource: self
+                .item_declaration(node)
+                .is_some_and(|token| token.kind == T::Resource),
+            is_opaque: self.item_has_prefix(node, T::Opaque),
             name,
             generics,
             fields,
@@ -444,7 +493,7 @@ impl<'s> Lowerer<'s> {
     }
 
     fn enum_item(&mut self, node: NodeId) {
-        let is_pub = self.has(node, T::Pub);
+        let is_pub = self.item_has_prefix(node, T::Pub);
         let name = self.item_name(node);
         let generics = self.generics(node);
         let mut variants = Vec::new();
@@ -468,7 +517,7 @@ impl<'s> Lowerer<'s> {
         let span = self.span(node);
         self.module.items.push(Item::Enum(EnumDef {
             docs: self.docs(node),
-            is_opaque: self.has(node, T::Opaque),
+            is_opaque: self.item_has_prefix(node, T::Opaque),
             name,
             generics,
             variants,
@@ -478,7 +527,7 @@ impl<'s> Lowerer<'s> {
     }
 
     fn fn_item(&mut self, node: NodeId) {
-        let is_pub = self.has(node, T::Pub);
+        let is_pub = self.item_has_prefix(node, T::Pub);
         let name = self.item_name(node);
         let generics = self.generics(node);
         let params = self
@@ -538,7 +587,7 @@ impl<'s> Lowerer<'s> {
     }
 
     fn effect_item(&mut self, node: NodeId) {
-        let is_pub = self.has(node, T::Pub);
+        let is_pub = self.item_has_prefix(node, T::Pub);
         let Some(path) = self.tree.node_of(node, N::EffectPath) else {
             return;
         };
@@ -574,7 +623,7 @@ impl<'s> Lowerer<'s> {
     }
 
     fn const_item(&mut self, node: NodeId) {
-        let is_pub = self.has(node, T::Pub);
+        let is_pub = self.item_has_prefix(node, T::Pub);
         let name = self.item_name(node);
         let ty = self.type_child(node).map(|t| self.lower_type(t));
         let value = self.lower_expr_opt(self.expr_after(node, T::Eq), self.span(node));
@@ -1723,6 +1772,172 @@ mod tests {
     }
 
     #[test]
+    fn a_recovered_opaque_name_is_not_an_opaque_modifier() {
+        let source = concat!(
+            "struct opaque {}\n",
+            "opaque struct Hidden {}\n",
+            "opaque enum Choice {}\n",
+            "pub opaque resource opaque {}\n",
+        );
+        let lexed = lexer::lex(source);
+        let parsed = parser::parse(source, &lexed);
+        assert_eq!(
+            parsed
+                .diagnostics
+                .iter()
+                .map(|diagnostic| diagnostic.code)
+                .collect::<Vec<_>>(),
+            ["opaque-keyword", "opaque-keyword"]
+        );
+        let module = lower(source, &lexed, &parsed.tree).module;
+        let Item::Struct(recovered) = &module.items[0] else {
+            panic!("expected recovered struct")
+        };
+        assert_eq!(recovered.name.text, "opaque");
+        assert!(!recovered.is_opaque);
+        let Item::Struct(hidden) = &module.items[1] else {
+            panic!("expected opaque struct")
+        };
+        assert_eq!(hidden.name.text, "Hidden");
+        assert!(hidden.is_opaque);
+        let Item::Enum(choice) = &module.items[2] else {
+            panic!("expected opaque enum")
+        };
+        assert_eq!(choice.name.text, "Choice");
+        assert!(choice.is_opaque);
+        let Item::Struct(resource) = &module.items[3] else {
+            panic!("expected opaque resource")
+        };
+        assert_eq!(resource.name.text, "opaque");
+        assert!(resource.is_pub);
+        assert!(resource.is_opaque);
+        assert!(resource.is_resource);
+    }
+
+    #[test]
+    fn item_keywords_recover_as_names_without_becoming_modifiers() {
+        fn recovered_item(source: &str) -> Item {
+            let lexed = lexer::lex(source);
+            let parsed = parser::parse(source, &lexed);
+            assert_eq!(
+                parsed
+                    .diagnostics
+                    .iter()
+                    .map(|diagnostic| diagnostic.code)
+                    .collect::<Vec<_>>(),
+                ["keyword-name"],
+                "unexpected recovery for {source:?}"
+            );
+            assert_eq!(parsed.tree.reconstruct(&lexed, source), source);
+            let lowered = lower(source, &lexed, &parsed.tree);
+            assert!(
+                lowered.diagnostics.is_empty(),
+                "lowering diagnostics for {source:?}: {:?}",
+                lowered.diagnostics
+            );
+            assert_eq!(lowered.module.items.len(), 1, "lost item for {source:?}");
+            lowered.module.items.into_iter().next().unwrap()
+        }
+
+        let Item::Struct(item) = recovered_item("struct pub {}\n") else {
+            panic!("expected a struct")
+        };
+        assert_eq!(item.name.text, "pub");
+        assert!(!item.is_pub);
+        assert!(!item.is_resource);
+
+        let Item::Struct(item) = recovered_item("struct resource {}\n") else {
+            panic!("expected a struct")
+        };
+        assert_eq!(item.name.text, "resource");
+        assert!(!item.is_pub);
+        assert!(!item.is_resource);
+
+        let Item::Enum(item) = recovered_item("enum pub {}\n") else {
+            panic!("expected an enum")
+        };
+        assert_eq!(item.name.text, "pub");
+        assert!(!item.is_pub);
+
+        let Item::Fn(item) = recovered_item("fn pub() {}\n") else {
+            panic!("expected a function")
+        };
+        assert_eq!(item.name.text, "pub");
+        assert!(!item.is_pub);
+
+        let Item::Effect(item) = recovered_item("effect pub\n") else {
+            panic!("expected an effect")
+        };
+        assert_eq!(item.path[0].text, "pub");
+        assert!(!item.is_pub);
+
+        let Item::Const(item) = recovered_item("let pub = 1\n") else {
+            panic!("expected a constant")
+        };
+        assert_eq!(item.name.text, "pub");
+        assert!(!item.is_pub);
+    }
+
+    #[test]
+    fn item_modifiers_are_recognized_only_before_the_declaration_keyword() {
+        fn recovered_item(source: &str) -> Item {
+            let lexed = lexer::lex(source);
+            let parsed = parser::parse(source, &lexed);
+            assert_eq!(
+                parsed
+                    .diagnostics
+                    .iter()
+                    .map(|diagnostic| diagnostic.code)
+                    .collect::<Vec<_>>(),
+                ["keyword-name"],
+                "unexpected recovery for {source:?}"
+            );
+            let lowered = lower(source, &lexed, &parsed.tree);
+            assert!(lowered.diagnostics.is_empty());
+            assert_eq!(lowered.module.items.len(), 1, "lost item for {source:?}");
+            lowered.module.items.into_iter().next().unwrap()
+        }
+
+        let Item::Struct(item) = recovered_item("pub struct pub {}\n") else {
+            panic!("expected a struct")
+        };
+        assert_eq!(item.name.text, "pub");
+        assert!(item.is_pub);
+        assert!(!item.is_resource);
+
+        let Item::Struct(item) = recovered_item("pub resource resource {}\n") else {
+            panic!("expected a resource")
+        };
+        assert_eq!(item.name.text, "resource");
+        assert!(item.is_pub);
+        assert!(item.is_resource);
+
+        let Item::Enum(item) = recovered_item("pub enum enum {}\n") else {
+            panic!("expected an enum")
+        };
+        assert_eq!(item.name.text, "enum");
+        assert!(item.is_pub);
+
+        let Item::Fn(item) = recovered_item("pub fn fn() {}\n") else {
+            panic!("expected a function")
+        };
+        assert_eq!(item.name.text, "fn");
+        assert!(item.is_pub);
+
+        let Item::Effect(item) = recovered_item("pub effect effect\n") else {
+            panic!("expected an effect")
+        };
+        assert_eq!(item.path[0].text, "effect");
+        assert!(item.is_pub);
+
+        let Item::Const(item) = recovered_item("pub let pub = 1\n") else {
+            panic!("expected a constant")
+        };
+        assert_eq!(item.name.text, "pub");
+        assert!(item.is_pub);
+    }
+
+    #[test]
     fn imports_separate_the_loaded_path_from_the_written_binding() {
         let module = lower_ok("import geometry as shapes\n");
         let Item::Import(import) = &module.items[0] else {
@@ -1743,6 +1958,34 @@ mod tests {
         assert_eq!(
             import.bound_name().map(|name| name.text.as_str()),
             Some("shapes")
+        );
+
+        let source = "import as.module as pub\n";
+        let lexed = lexer::lex(source);
+        let parsed = parser::parse(source, &lexed);
+        assert_eq!(
+            parsed
+                .diagnostics
+                .iter()
+                .map(|diagnostic| diagnostic.code)
+                .collect::<Vec<_>>(),
+            ["keyword-name", "keyword-name"]
+        );
+        let module = lower(source, &lexed, &parsed.tree).module;
+        let Item::Import(import) = &module.items[0] else {
+            panic!("expected an import")
+        };
+        assert_eq!(
+            import
+                .path
+                .iter()
+                .map(|part| part.text.as_str())
+                .collect::<Vec<_>>(),
+            ["as", "module"]
+        );
+        assert_eq!(
+            import.binding.as_ref().map(|name| name.text.as_str()),
+            Some("pub")
         );
     }
 

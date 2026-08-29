@@ -50,6 +50,7 @@ struct ConstFailure {
 struct Frame {
     module: ModuleId,
     slots: Vec<Slot>,
+    temps: Vec<u32>,
     cells: HashSet<u32>,
     captures: Vec<Capture>,
 }
@@ -186,6 +187,7 @@ impl<'a> Interp<'a> {
         Frame {
             module,
             slots: (0..info.slots as usize).map(|_| Slot::Uninit).collect(),
+            temps: Vec::new(),
             cells: info.cells.clone(),
             captures: Vec::new(),
         }
@@ -201,6 +203,7 @@ impl<'a> Interp<'a> {
         Frame {
             module,
             slots: Vec::new(),
+            temps: Vec::new(),
             cells: HashSet::new(),
             captures: Vec::new(),
         }
@@ -222,6 +225,22 @@ impl<'a> Interp<'a> {
             Slot::Direct(value) => value.clone(),
             Slot::Cell(cell) => cell.borrow().clone(),
             Slot::Uninit => unreachable!("checker guarantees definite assignment"),
+        }
+    }
+
+    fn take_slot(&self, frame: &mut Frame, slot: u32) -> Value {
+        frame.temps.retain(|temp| *temp != slot);
+        match &frame.slots[slot as usize] {
+            Slot::Cell(cell) => std::mem::replace(&mut *cell.borrow_mut(), Value::unit()),
+            Slot::Direct(_) => {
+                let Slot::Direct(value) =
+                    std::mem::replace(&mut frame.slots[slot as usize], Slot::Uninit)
+                else {
+                    unreachable!("just matched")
+                };
+                value
+            }
+            Slot::Uninit => unreachable!("checker cleanup plans name initialized owners"),
         }
     }
 

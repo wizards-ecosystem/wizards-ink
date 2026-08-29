@@ -1,0 +1,50 @@
+resource Token {
+    id: Int
+}
+
+fn close(Token(id: _): Token) {}
+
+struct NestedToken {
+    token: Token
+}
+
+pub opaque struct Direct {
+    token: Token
+}
+
+pub opaque struct Nested {
+    token: NestedToken
+}
+
+pub opaque struct Generic<T> {
+    value: T
+}
+
+pub opaque struct Bounded<T: Copy> {
+    value: T
+}
+
+pub opaque enum Choice {
+    Has(Token)
+    Empty
+}
+
+opaque struct PrivateLinear {
+    token: Token
+}
+
+pub opaque resource Owned {
+    token: Token
+}
+
+fn close(Owned(token: token): Owned) {
+    close(token)
+}
+
+fn main() {
+    let bounded = Bounded(value: 1)
+    let _ = bounded
+    let private = PrivateLinear(token: Token(id: 1))
+    let _ = private
+    close(Owned(token: Token(id: 1)))
+}

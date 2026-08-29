@@ -104,6 +104,44 @@ pub enum TokenKind {
     Eof,
 }
 
+impl TokenKind {
+    pub fn is_word(self) -> bool {
+        matches!(
+            self,
+            Self::Ident
+                | Self::Fn
+                | Self::Let
+                | Self::Var
+                | Self::Struct
+                | Self::Enum
+                | Self::Match
+                | Self::If
+                | Self::Else
+                | Self::For
+                | Self::In
+                | Self::Break
+                | Self::Continue
+                | Self::Return
+                | Self::Try
+                | Self::Import
+                | Self::As
+                | Self::Pub
+                | Self::Inout
+                | Self::True
+                | Self::False
+                | Self::Test
+                | Self::Assert
+                | Self::Uses
+                | Self::Effect
+                | Self::Spawn
+                | Self::Scope
+                | Self::Resource
+                | Self::Opaque
+                | Self::Reserved
+        )
+    }
+}
+
 pub fn keyword(text: &str) -> Option<TokenKind> {
     use TokenKind::*;
     Some(match text {
