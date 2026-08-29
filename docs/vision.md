@@ -4,18 +4,18 @@
 > resources, authority, and concurrency so humans can write simple code and machines can
 > write code safely.**
 
-The best of Go, Rust, and Python — and readable by humans *and* AI:
+The best of Go, Rust, and Python, readable by humans *and* AI:
 
 - from **Go**: colorless concurrency, small surface area, fast tooling, one obvious way
 - from **Rust**: enums + exhaustive matching, `Result`-based failure, memory and data-race
-  safety, zero-tolerance for undefined behavior — *without* the programmer-facing
+  safety, zero-tolerance for undefined behavior, *without* the programmer-facing
   ownership and lifetime bookkeeping
 - from **Python**: code that reads like what it means, interpolated strings, low ceremony
 
 ## Core thesis
 
 The compiler should understand types, side effects, resource ownership,
-capabilities/authority, concurrency, mutation, failure, and data dependencies — while the
+capabilities/authority, concurrency, mutation, failure, and data dependencies, while the
 programmer writes almost none of that down.
 
 > Humans should not have to prove mundane things the compiler can infer, and machines
@@ -25,7 +25,7 @@ This asymmetry is the product: the programmer sees a simple program; the compile
 rich, machine-checkable model of everything that program can do. In a world where a large
 share of code is written or modified by AI agents, the language that wins is the one whose
 compiler can *answer questions* ("what can legally appear here?", "what does this function
-touch?") instead of forcing every reader — human or machine — to guess.
+touch?") instead of forcing every reader, human or machine, to guess.
 
 ## Theory-first, adoption-agnostic
 
@@ -33,7 +33,7 @@ Recorded stance ([ADR-0023](decisions/0023-theory-first.md)): Wizzy does **not**
 incumbents or market share. Success means: (1) a formally specified core with its
 central guarantees **mechanically proven** ([design/formal.md](design/formal.md));
 (2) code that is maximally readable to humans first and AI second; (3) every tool fully
-serving an engineer who never touches AI — AI interfaces are *clients* of the compiler,
+serving an engineer who never touches AI: AI interfaces are *clients* of the compiler,
 never dependencies; (4) a design that keeps building on the research frontier
 (capture-set effects, mutable value semantics, Perceus-line memory, typed holes) rather
 than averaging incumbent conventions. Adoption is welcome, never steering.
@@ -61,14 +61,14 @@ execute a Wizzy program.
 
 The dependent-types line moved once and is worth stating exactly, because
 [ADR-0036](decisions/0036-verification-dial.md) walked up to it: refinements over
-decidable, quantifier-free predicates are **in** — `where`, `requires`, `ensures`, `spec`
+decidable, quantifier-free predicates are **in**: `where`, `requires`, `ensures`, `spec`
 functions, inferred and checked without a solver in the default build. Dependent types,
 quantifiers, and Dafny-class proof authoring are **out**. A proposal that needs a
 quantifier needs a superseding ADR.
 
 ## What's already decided
 
-Every foundational fork has been decided and recorded — see
+Every foundational fork has been decided and recorded, see
 [decisions/](decisions/) for the full set with rationale, and
 [research/brief-audit.md](research/brief-audit.md) for the audit of the original draft brief. Headlines:
 
@@ -78,7 +78,7 @@ Every foundational fork has been decided and recorded — see
 | Data model | Value semantics + explicit `inout`; no shared mutable aliasing by accident |
 | Errors | `Result` + `try` prefix; panics for bugs, untracked |
 | Loops | One unified `for` (iterate / condition / infinite) + plain `break`/`continue`; no while/do-while |
-| Calls | UFCS: `a.f(b)` ≡ `f(a, b)` — methods and functions are one mechanism; optional labels + constant defaults; one name per first-parameter type; no string `+`; tuples minimal |
+| Calls | UFCS: `a.f(b)` ≡ `f(a, b)`, methods and functions are one mechanism; optional labels + constant defaults; one name per first-parameter type; no string `+`; tuples minimal |
 | Operators | Never run user code: arithmetic is built-in numeric; comparison is derived structural Eq/Ord; constants are top-level `let`; no `++` |
 | Option sugar | `a ?? b` or-else and `?.` chaining (flattening); tuple assignment `(a, b) = (b, a)` |
 | Concurrency | Colorless (no async/await); green threads; `spawn` + structured `scope` |
@@ -92,15 +92,15 @@ Every foundational fork has been decided and recorded — see
 
 Every future feature is judged against:
 
-1. **Human usability** — is ordinary code easy to understand?
-2. **AI usability** — can a coding agent determine what's legal without guessing?
-3. **Compiler inference** — can the compiler infer this instead of requiring annotation?
-4. **Safety** — what class of bugs becomes impossible?
-5. **Toolability** — can IDEs and analyzers understand it?
-6. **Performance** — what runtime/compile-time cost does it add?
-7. **Complexity budget** — how much language/compiler complexity does it add?
-8. **Composability** — does it interact cleanly with existing features?
-9. **Escape hatch** — can advanced users override when necessary?
+1. **Human usability**: is ordinary code easy to understand?
+2. **AI usability**: can a coding agent determine what's legal without guessing?
+3. **Compiler inference**: can the compiler infer this instead of requiring annotation?
+4. **Safety**: what class of bugs becomes impossible?
+5. **Toolability**: can IDEs and analyzers understand it?
+6. **Performance**: what runtime/compile-time cost does it add?
+7. **Complexity budget**: how much language/compiler complexity does it add?
+8. **Composability**: does it interact cleanly with existing features?
+9. **Escape hatch**: can advanced users override when necessary?
 
 ## Rules for future iteration (human or AI)
 
@@ -121,6 +121,6 @@ optimized RC + borrow inference), **Koka** (effect typing, Perceus, functional-i
 **Move** (resource types), **OCaml** (ADTs, inference, effect handlers), **Erlang/BEAM &
 Gleam** (per-process isolation, lightweight concurrency), **Kotlin** (pragmatic syntax),
 **Nim** (ARC/ORC), **Lobster** (invisible lifetime inference), **Scala Caprese** (capture
-checking — effects *as* capabilities), **WebAssembly**, **MLIR** (multi-level IR),
+checking, effects *as* capabilities), **WebAssembly**, **MLIR** (multi-level IR),
 **Cranelift**, and current AI-assisted-compiler research (typed holes, partial programs,
 structured compiler interfaces).

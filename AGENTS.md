@@ -1,16 +1,16 @@
-# Wizzy — Working Standards
+# Wizzy: Working Standards
 
 Wizzy (Wizards Ink) is a new programming language. These standards apply to every
 contributor, human or AI. Design docs are law:
 
-- `docs/decisions/` — every design decision (ADRs). Never contradict one; supersede it
+- `docs/decisions/`: every design decision (ADRs). Never contradict one; supersede it
   (process in `CONTRIBUTING.md`).
-- `docs/spec/` — the v0.1 language spec. `docs/design/` — decided architecture.
-- `examples/v0.1/` — the acceptance corpus: every program there must work.
+- `docs/spec/`: the v0.1 language spec. `docs/design/`: decided architecture.
+- `examples/v0.1/` is the acceptance corpus: every program there must work.
 
 ## Absolutes
 
-- **No hacks, no shortcuts, no workarounds — ever.** Fix root causes. If something can't
+- **No hacks, no shortcuts, no workarounds, ever.** Fix root causes. If something can't
   be done properly yet, it isn't done: fail clearly and say which phase delivers it.
 - **Code comments are rare, sparse, and short.** Only for a needed distinction, an
   unclear function, or a decision directly affecting that code that intuition can't
@@ -32,5 +32,5 @@ contributor, human or AI. Design docs are law:
 
 - Follows every ADR exactly: `let`/`var`, value semantics, `try` prefix, unified `for`,
   UFCS, `{}` interpolation, no string `+`, no `while`, no `++`.
-- Examples are design tests — if new syntax reads badly in an example, the syntax is
+- Examples are design tests: if new syntax reads badly in an example, the syntax is
   wrong, not the example.
