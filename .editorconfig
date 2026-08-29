@@ -1,0 +1,13 @@
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+
+# Fixtures are compared byte for byte, and some of them are testing exactly the
+# trailing whitespace and final newlines an editor would helpfully remove.
+[crates/wizc/tests/fixtures/**]
+insert_final_newline = false
+trim_trailing_whitespace = false

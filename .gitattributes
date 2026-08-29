@@ -1,3 +1,10 @@
+# Line endings are LF everywhere, in the repository and in every working tree.
+# `text=auto` alone still hands Windows CRLF on checkout, which is how three
+# formatter tests came to pass locally and fail in CI: `wzi fmt` emits LF and
+# compares bytes, so a checkout that rewrites them is a checkout that breaks.
+# `eol=lf` settles it for every clone regardless of anyone's `core.autocrlf`.
+* text=auto eol=lf
+
 # These fixtures deliberately preserve cursor padding and inter-item blank lines.
 crates/wizc/tests/fixtures/embedded/layout-inputs/holes/context_answers_where_no_hole_is_written-01.wzi whitespace=-blank-at-eol
 crates/wizc/tests/fixtures/embedded/templates/properties/item-01.wzi whitespace=-blank-at-eof

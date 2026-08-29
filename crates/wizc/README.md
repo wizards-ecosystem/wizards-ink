@@ -3,7 +3,7 @@
 The compiler library for [Wizzy](https://github.com/wizards-ecosystem/wizards-ink), a statically
 typed language whose compiler knows about effects, resources, authority, and concurrency.
 
-Every Wizzy frontend — the `wzi` CLI, the language server, the MCP server — is a thin
+Every Wizzy frontend, the `wzi` CLI, the language server and the MCP server, is a thin
 client of the queries in `wizc::api::Session`. Representation-aware code stays behind
 `Value` and `Heap`.
 

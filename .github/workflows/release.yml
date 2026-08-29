@@ -18,9 +18,10 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  # Native runners for every target: a cross-linker is one more thing that can
-  # be wrong on the day of a release, and GitHub now hosts arm64 for both
-  # Linux and macOS.
+  # Native runners wherever one exists, because a cross-linker is one more thing
+  # that can be wrong on the day of a release. macOS is the exception: Apple
+  # Silicon builds both Darwin targets with its own toolchain and no extra
+  # linker, which is just as well, because Intel runners are being retired.
   build:
     strategy:
       fail-fast: false
@@ -33,10 +34,13 @@ jobs:
             packages: musl-tools
           - target: aarch64-unknown-linux-gnu
             os: ubuntu-24.04-arm
+          # Apple Silicon cross-compiles to Intel with the same toolchain, so one
+          # runner family covers both. The Intel images are being retired
+          # outright, and macos-13 already was.
           - target: x86_64-apple-darwin
-            os: macos-13
+            os: macos-latest
           - target: aarch64-apple-darwin
-            os: macos-14
+            os: macos-latest
           - target: x86_64-pc-windows-msvc
             os: windows-latest
     runs-on: ${{ matrix.os }}
@@ -103,7 +107,7 @@ jobs:
         run: cd dist && sha256sum * > SHA256SUMS
 
       # A tag with a hyphen in it is a prerelease (v0.1.0-rc.1), and a manual
-      # run is always a draft — nothing published by hand should go out
+      # run is always a draft. Nothing published by hand should go out
       # announced before someone has looked at it.
       - name: publish
         env:
@@ -125,7 +129,7 @@ jobs:
   # Trusted Publishing: GitHub's OIDC identity is exchanged for a crates.io
   # token that lives minutes and is revoked when the job ends, so this
   # repository stores no registry credential at all. The `release` environment
-  # carries the required-reviewer rule — a published version can never be
+  # carries the required-reviewer rule, because a published version can never be
   # withdrawn or renumbered, so a person approves it.
   crates-io:
     needs: [build, publish]
