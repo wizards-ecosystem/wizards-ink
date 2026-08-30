@@ -1251,6 +1251,13 @@ impl<'a> Walk<'a> {
                 self.expr(*value);
                 self.assign_target(*target, self.tables.linear_exprs.contains_key(value));
                 self.consume_result(*value);
+                // A store traps at the statement, not at an operand: an
+                // out-of-range index or an overflowing compound assignment
+                // raises here. The two backends name the raise differently —
+                // the VM by the statement, the tree walker by the place — so
+                // both spans carry the plan.
+                self.record_unwind(stmt.span);
+                self.record_unwind(self.ast.expr(*target).span);
                 Flow::Normal
             }
             StmtKind::Expr(expr) => {
@@ -1268,6 +1275,8 @@ impl<'a> Walk<'a> {
                 if let Some(message) = message {
                     self.maybe(*message);
                 }
+                // A failed assertion panics at the statement itself.
+                self.record_unwind(stmt.span);
                 Flow::Normal
             }
         }

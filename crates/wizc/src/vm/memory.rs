@@ -31,13 +31,15 @@ pub(crate) fn live_in(program: &Program, body: &Body) -> Vec<Vec<bool>> {
     solve_liveness(&body.code, &flows, body.registers as usize).0
 }
 
-pub(crate) fn optimize(program: &mut Program) {
+/// `unwinding` names, per body, the registers some unwind plan in it owns.
+pub(crate) fn optimize(program: &mut Program, unwinding: &[Vec<Reg>]) {
     let paths = &program.paths;
     let captures = &program.captures;
     let cleanups = &program.cleanups;
     let writebacks = &program.writebacks;
 
-    for body in &mut program.bodies {
+    for (index, body) in program.bodies.iter_mut().enumerate() {
+        let unwound: &[Reg] = unwinding.get(index).map_or(&[], Vec::as_slice);
         let flows: Vec<Flow> = body
             .code
             .iter()
@@ -75,6 +77,7 @@ pub(crate) fn optimize(program: &mut Program) {
                         && slot >= body.params
                         && !cells.contains(&slot)
                         && !cleanup_slots.contains(&slot)
+                        && !unwound.contains(&slot)
                         && !borrowed_roots.contains(&slot) =>
                 {
                     Op::TakeLoad(dst, Root::Local(slot))
@@ -97,7 +100,7 @@ pub(crate) fn optimize(program: &mut Program) {
         }
 
         borrow_projection_bases(body, paths, captures, cleanups, writebacks);
-        insert_releases(body, paths, captures, cleanups, writebacks);
+        insert_releases(body, paths, captures, cleanups, writebacks, unwound);
     }
 }
 
@@ -157,6 +160,7 @@ fn insert_releases(
     captures: &[Vec<CaptureSrc>],
     cleanups: &[Vec<super::code::CleanupDrop>],
     writebacks: &[Vec<super::code::Writeback>],
+    unwound: &[Reg],
 ) {
     if body.code.is_empty() {
         return;
@@ -183,6 +187,9 @@ fn insert_releases(
         if let Op::Borrow(_, Root::Local(reg)) = *op {
             pinned[reg as usize] = true;
         }
+    }
+    for &reg in unwound {
+        pinned[reg as usize] = true;
     }
 
     let mut after = vec![Vec::new(); body.code.len()];
@@ -734,7 +741,7 @@ mod tests {
             )],
             ..Program::default()
         };
-        optimize(&mut program);
+        optimize(&mut program, &[]);
 
         assert!(matches!(program.bodies[0].code[0], Op::TakeLoad(1, _)));
         assert!(matches!(program.bodies[0].code[1], Op::Move(2, 1)));
@@ -750,7 +757,7 @@ mod tests {
             ..Program::default()
         };
 
-        optimize(&mut program);
+        optimize(&mut program, &[]);
 
         assert_eq!(
             program.bodies[0].code,
@@ -780,7 +787,7 @@ mod tests {
         };
         program.bodies[0].params = 1;
 
-        optimize(&mut program);
+        optimize(&mut program, &[]);
 
         assert!(matches!(
             program.bodies[0].code[0],
@@ -799,7 +806,7 @@ mod tests {
         };
         program.bodies[0].scalar[0] = true;
 
-        optimize(&mut program);
+        optimize(&mut program, &[]);
 
         assert!(
             !program.bodies[0]
@@ -827,7 +834,7 @@ mod tests {
             ..Program::default()
         };
 
-        optimize(&mut program);
+        optimize(&mut program, &[]);
 
         let code = &program.bodies[0].code;
         let Op::JumpIfFalse(_, target) = code[2] else {

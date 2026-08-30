@@ -282,6 +282,8 @@ struct Task {
     open: Vec<usize>,
     /// Threads parked in `join()` on this one.
     joiners: VecDeque<TaskKey>,
+    /// This thread's place in its scope's ledger.
+    child_slot: usize,
     resume: Option<TaskResume>,
     /// The handle callers hold. It outlives this slot, which is why the slot
     /// can be recycled the moment the thread retires.
@@ -329,11 +331,23 @@ impl SchedulerTaskHandle {
 }
 
 /// One `scope { }` block: the tasks it started, and the failure that killed it.
+///
+/// A retiring child clears its own place rather than being searched for, so a
+/// scope holding many threads does not pay its width once per thread. The
+/// holes are compacted once they outnumber the threads still in the ledger,
+/// which keeps both the order cancellation walks and the memory bounded.
 struct Scope {
     owner: TaskKey,
-    children: Vec<TaskKey>,
+    children: Vec<Option<TaskKey>>,
+    retired: usize,
     live: usize,
     failure: Option<Box<Panic>>,
+}
+
+impl Scope {
+    fn living_children(&self) -> Vec<TaskKey> {
+        self.children.iter().flatten().copied().collect()
+    }
 }
 
 pub struct Vm<'a> {
@@ -410,6 +424,7 @@ impl<'a> Vm<'a> {
                 scope: None,
                 open: Vec::new(),
                 joiners: VecDeque::new(),
+                child_slot: 0,
                 resume: None,
                 handle: SchedulerTaskHandle::Heap(Heap::new(RefCell::new(TaskResult::Running(
                     TaskKey {
@@ -911,6 +926,23 @@ impl<'a> Vm<'a> {
         self.materialize(slot)
     }
 
+    /// Takes a cleanup owner out of its place, emptying a captured cell rather
+    /// than copying out of it. The checker's drop tables name owners, so both
+    /// backends must consume them alike: a copy left beside the value would
+    /// hand `close` a second reference the interpreter never makes.
+    fn take_cleanup_reg(&mut self, base: usize, reg: Reg) -> Value {
+        let at = base + reg as usize;
+        match std::mem::replace(&mut self.regs[at], Slot::Uninit) {
+            Slot::Cell(cell) => {
+                let value = std::mem::replace(&mut *cell.borrow_mut(), Value::unit());
+                self.regs[at] = Slot::Cell(cell);
+                value
+            }
+            Slot::Borrowed(_) => unreachable!("cleanup owners are not borrowed"),
+            slot => self.materialize(slot),
+        }
+    }
+
     fn take_root(&mut self, frame: usize, root: Root) -> Value {
         let slot = self.take_root_slot(frame, root);
         self.materialize(slot)
@@ -1247,8 +1279,8 @@ impl<'a> Vm<'a> {
                 drop
             };
             if let Some(drop) = drop {
-                let frame = self.frames.last().expect("frame being unwound");
-                let value = self.read_reg(frame.base, drop.slot);
+                let base = self.frames.last().expect("frame being unwound").base;
+                let value = self.take_cleanup_reg(base, drop.slot);
                 let leaves = cleanup_plan(value, &self.checked.world, &drop.moved);
                 self.unwind
                     .as_mut()
@@ -1636,8 +1668,9 @@ impl<'a> Vm<'a> {
                     .is_none_or(|state| state.pc != pc);
                 if starts {
                     let mut leaves = VecDeque::new();
-                    for drop in &self.program.cleanups[cleanup as usize] {
-                        let value = self.read_reg(base, drop.slot);
+                    let program = self.program;
+                    for drop in &program.cleanups[cleanup as usize] {
+                        let value = self.take_cleanup_reg(base, drop.slot);
                         leaves.extend(cleanup_plan(value, &self.checked.world, &drop.moved));
                     }
                     let shield_depth = self.task(self.current).open.len();
@@ -3464,14 +3497,17 @@ impl<'a> Vm<'a> {
             scope: Some(scope),
             open: Vec::new(),
             joiners: VecDeque::new(),
+            child_slot: 0,
             resume: None,
             handle,
             cancelling: false,
             global_cancel: false,
         });
         let s = self.scope_mut(scope);
-        s.children.push(key);
+        s.children.push(Some(key));
+        let slot = s.children.len() - 1;
         s.live += 1;
+        self.task_mut(id).child_slot = slot;
         debug_assert_eq!(self.current, parent);
         self.enqueue_ready(id);
         Ok(())
@@ -3493,6 +3529,7 @@ impl<'a> Vm<'a> {
         let scope = Scope {
             owner: self.current_key(),
             children: Vec::new(),
+            retired: 0,
             live: 0,
             failure: None,
         };
@@ -3569,7 +3606,7 @@ impl<'a> Vm<'a> {
         let hit = floor + hit;
         // Leaving through a failed scope abandons everything nested in it.
         for scope in &open[hit..] {
-            for child in self.scope(*scope).children.clone() {
+            for child in self.scope(*scope).living_children() {
                 self.cancel_task(child);
             }
         }
@@ -3588,19 +3625,41 @@ impl<'a> Vm<'a> {
     /// Takes a finished thread out of its scope's ledger and wakes whoever is
     /// waiting on that scope.
     fn retire(&mut self, key: TaskKey) {
-        let Some(scope) = self.task_by_key(key).and_then(|task| task.scope) else {
+        let Some((scope, slot)) = self
+            .task_by_key(key)
+            .and_then(|task| Some((task.scope?, task.child_slot)))
+        else {
             return;
         };
         let entry = self.scope_mut(scope);
         entry.live -= 1;
-        entry.children.retain(|child| *child != key);
+        entry.children[slot] = None;
+        entry.retired += 1;
         let empty = entry.live == 0;
+        if entry.retired > entry.live {
+            self.compact_children(scope);
+        }
         let owner = self.scope(scope).owner;
         if empty {
             self.wake(owner, WaitToken::Scope(scope));
             self.wake(owner, WaitToken::ScopeFailure(scope));
             self.try_finish_exit(owner);
         }
+    }
+
+    /// Closes the holes retired threads left, and tells the survivors where
+    /// they moved to.
+    fn compact_children(&mut self, scope: usize) {
+        let children = std::mem::take(&mut self.scope_mut(scope).children);
+        let kept: Vec<TaskKey> = children.into_iter().flatten().collect();
+        for (slot, key) in kept.iter().enumerate() {
+            if let Some(task) = self.task_by_key_mut(*key) {
+                task.child_slot = slot;
+            }
+        }
+        let entry = self.scope_mut(scope);
+        entry.children = kept.into_iter().map(Some).collect();
+        entry.retired = 0;
     }
 
     fn finish_task(&mut self, value: Value, site: Site) -> Trap<()> {
@@ -3640,7 +3699,7 @@ impl<'a> Vm<'a> {
         } else {
             Self::append_failure(&mut self.scope_mut(scope).failure, panic);
         }
-        for child in self.scope(scope).children.clone() {
+        for child in self.scope(scope).living_children() {
             if child != key {
                 self.cancel_task(child);
             }
@@ -3716,7 +3775,7 @@ impl<'a> Vm<'a> {
             self.enqueue_ready(key.slot as usize);
         }
         for scope in scopes {
-            for child in self.scope(scope).children.clone() {
+            for child in self.scope(scope).living_children() {
                 self.cancel_task(child);
             }
         }
@@ -3772,7 +3831,7 @@ impl<'a> Vm<'a> {
             return;
         };
         for scope in task.open.clone() {
-            for child in self.scope(scope).children.clone() {
+            for child in self.scope(scope).living_children() {
                 self.cancel_task(child);
             }
         }
@@ -4228,6 +4287,27 @@ mod tests {
         );
         assert_eq!(tasks, 2);
         assert_eq!(scopes, 1);
+    }
+
+    #[test]
+    fn a_ledger_with_holes_still_finds_its_threads() {
+        // A thread that retires mid-scope leaves a hole in its scope's ledger,
+        // and the spawn after it lands past that hole. Compaction moves the
+        // survivors, so their recorded places have to move with them.
+        let (tasks, scopes) = slots(
+            "fn main() {
+    scope {
+        let a = spawn 1
+        let b = spawn 2
+        let _ = a.join()
+        let c = spawn 3
+        let _ = b.join() + c.join()
+    }
+}
+",
+        );
+        assert_eq!(scopes, 1);
+        assert!(tasks <= 4, "{tasks} slots for at most three live threads");
     }
 
     #[test]

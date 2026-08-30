@@ -100,7 +100,28 @@ pub fn compile(checked: &Checked, units: &[ModuleUnit]) -> Program {
     while let Some(job) = compiler.pending.pop() {
         compiler.compile_pending(job);
     }
-    crate::vm::memory::optimize(&mut compiler.program);
+    // A trapping instruction hands the checker's unwind plan its owners, so
+    // those registers are still in use there however dead normal flow makes
+    // them look.
+    let unwinding: Vec<Vec<Reg>> = compiler
+        .program
+        .bodies
+        .iter()
+        .map(|body| {
+            let plans = &compiler.checked.tables(body.module).unwind_drops;
+            let mut slots: Vec<Reg> = body
+                .spans
+                .iter()
+                .filter_map(|span| plans.get(span))
+                .flatten()
+                .map(|drop| drop.slot)
+                .collect();
+            slots.sort_unstable();
+            slots.dedup();
+            slots
+        })
+        .collect();
+    crate::vm::memory::optimize(&mut compiler.program, &unwinding);
     compiler.program
 }
 

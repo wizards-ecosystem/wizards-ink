@@ -708,3 +708,26 @@ fn one_mistake_is_one_error() {
     ));
     assert_eq!(found, vec!["use-after-move".to_string()], "{found:?}");
 }
+
+/// A trap raised by a statement rather than by one of its operands still
+/// unwinds. The two backends name the raise differently — the VM by the
+/// statement, the tree walker by the place it was writing — so the checker
+/// plans both, and the register the plan owns survives the release pass that
+/// would otherwise see it as dead on the way into a panic.
+#[test]
+fn a_failed_assertion_closes_what_it_leaves() {
+    let (out, panic) = run_both(include_str!(
+        "fixtures/embedded/programs/resources/a_failed_assertion_closes_what_it_leaves-01.wzi"
+    ));
+    assert_eq!(out, "closed held\n");
+    assert!(panic.contains("assertion failed: 1 == 2"), "{panic}");
+}
+
+#[test]
+fn a_trapping_store_closes_what_it_leaves() {
+    let (out, panic) = run_both(include_str!(
+        "fixtures/embedded/programs/resources/a_trapping_store_closes_what_it_leaves-01.wzi"
+    ));
+    assert_eq!(out, "closed held\n");
+    assert!(panic.contains("index 9 is out of bounds"), "{panic}");
+}
