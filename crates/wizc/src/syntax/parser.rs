@@ -9,6 +9,10 @@ use crate::syntax::tree::{Child, Node, NodeId, SyntaxTree, is_trivia};
 pub struct Parsed {
     pub tree: SyntaxTree,
     pub diagnostics: Vec<Diagnostic>,
+    /// Spans the parser read as code because a `{` said so, and then found
+    /// were not an expression. Every lexical complaint inside one is about a
+    /// reading the parser has retracted ([ADR-0047]).
+    pub unparsed_holes: Vec<Span>,
 }
 
 pub fn parse(source: &str, lexed: &Lexed) -> Parsed {
@@ -26,6 +30,7 @@ pub fn parse(source: &str, lexed: &Lexed) -> Parsed {
         pos: 0,
         events: Vec::new(),
         diagnostics: Vec::new(),
+        unparsed_holes: Vec::new(),
         nl_significant: true,
         depth: 0,
         depth_refusals: 0,
@@ -36,6 +41,7 @@ pub fn parse(source: &str, lexed: &Lexed) -> Parsed {
     Parsed {
         tree,
         diagnostics: parser.diagnostics,
+        unparsed_holes: parser.unparsed_holes,
     }
 }
 
@@ -61,6 +67,7 @@ struct Parser<'s> {
     pos: usize,
     events: Vec<Event>,
     diagnostics: Vec<Diagnostic>,
+    unparsed_holes: Vec<Span>,
     nl_significant: bool,
     /// How deep the tree being built is right now.
     depth: u32,
@@ -1612,6 +1619,57 @@ impl<'s> Parser<'s> {
         self.close(m, TryExpr)
     }
 
+    /// A hole whose contents are not an expression.
+    ///
+    /// The lexer has already read them as code, so the diagnostics under this
+    /// point are about a program the author never wrote. They are replaced by
+    /// one that names the brace, and the cursor skips to the hole's own close
+    /// — which the lexer matched, so nested holes are counted rather than
+    /// escaped from. That keeps the mistake inside the string instead of
+    /// ending the call the string sits in
+    /// ([ADR-0047](../../../../docs/decisions/0047-diagnostics-are-answerable.md)).
+    fn unparsed_hole(&mut self, brace: Span, before: usize) {
+        self.diagnostics.truncate(before);
+        let mut depth = 0u32;
+        while !self.at_eof() {
+            match self.nth(0) {
+                T::HoleOpen => depth += 1,
+                T::HoleClose if depth == 0 => break,
+                T::HoleClose => depth -= 1,
+                T::StringClose | T::Eof => break,
+                _ => {}
+            }
+            self.advance();
+        }
+        // Both braces are text, so both double. Where the lexer never found a
+        // close there is nothing to double, and the opening one is the whole
+        // repair.
+        let mut edits = vec![TextEdit {
+            span: brace,
+            replacement: "{{".into(),
+        }];
+        if self.at(T::HoleClose) {
+            edits.push(TextEdit {
+                span: self.cur_span(),
+                replacement: "}}".into(),
+            });
+        }
+        self.diagnostics.push(
+            Diagnostic::error(
+                "unparsed-hole",
+                brace,
+                "this `{` opens an interpolation hole, and what follows is not an expression",
+            )
+            .with_fixit(
+                "write `{{` and `}}` for literal braces",
+                edits,
+                Applicability::MaybeIncorrect,
+            ),
+        );
+        let end = self.cur_span().start.max(brace.end);
+        self.unparsed_holes.push(Span::new(brace.start, end));
+    }
+
     fn string_expr(&mut self) -> MarkClosed {
         let m = self.open();
         self.expect(T::StringOpen);
@@ -1620,11 +1678,20 @@ impl<'s> Parser<'s> {
                 T::StringText => self.advance(),
                 T::HoleOpen => {
                     let h = self.open();
+                    let brace = self.cur_span();
                     self.advance();
                     let saved = self.set_nl(false);
+                    let before = self.diagnostics.len();
                     self.expr(0);
                     if self.at(T::FormatSpec) {
                         self.advance();
+                    }
+                    // Reaching the close means the contents were an expression,
+                    // typos and all, and their own diagnostics are the better
+                    // ones. Not reaching it means the `{` was read as code and
+                    // everything under it is about a program nobody wrote.
+                    if !self.at(T::HoleClose) {
+                        self.unparsed_hole(brace, before);
                     }
                     self.expect(T::HoleClose);
                     self.restore_nl(saved);

@@ -49,10 +49,8 @@ pub fn format(source: &str) -> Result<String, Vec<Diagnostic>> {
     }
     let lexed = lexer::lex(source);
     let parsed = parser::parse(source, &lexed);
-    let mut diagnostics = lexed.diagnostics.clone();
-    diagnostics.extend(parsed.diagnostics.iter().cloned());
+    let diagnostics = crate::syntax::diagnostics(&lexed, &parsed);
     if !diagnostics.is_empty() {
-        diagnostics.sort_by_key(|d| (d.span.start, d.span.end));
         return Err(diagnostics);
     }
     let mut builder = Builder {

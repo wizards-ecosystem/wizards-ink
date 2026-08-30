@@ -39,6 +39,13 @@ let lit = "a literal {{brace}}"          // → a literal {brace}
 - Interpolation is compiled to direct concatenation/formatting calls at compile time —
   there is no runtime template parser.
 
+An unescaped `{` that opens a hole whose contents are not an expression is
+`error[unparsed-hole]`, reported at the brace with a fix-it that doubles both braces. The
+lexer has already read the text after the brace as code, so what the parser then finds
+wrong with it is about a program nobody wrote; those complaints go with the reading, and
+the one diagnostic that remains names the brace. Source embedded in a string is usually
+better written `raw"..."`, which turns holes off entirely.
+
 ## Multi-line strings
 
 Three quotes delimit a string that may span lines. It is the same interpolating,

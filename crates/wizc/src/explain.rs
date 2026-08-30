@@ -25,6 +25,23 @@ pub fn explained() -> Vec<&'static str> {
 
 const EXPLANATIONS: &[(&str, &str)] = &[
     (
+        "unparsed-hole",
+        "\
+A `{` opened an interpolation hole whose contents are not an expression.
+
+Every double-quoted string interpolates, so `{` always starts a hole and the
+lexer reads what follows as code. When that text is not an expression the most
+likely reading is that both braces are text, which is written `{{` and `}}`.
+Source embedded in a string doubles every brace it contains; a `raw\"...\"`
+string turns holes off entirely and is usually what a program about programs
+wants.
+
+The other reading is a hole that was meant and typed wrong, in which case the
+expression inside it is what needs fixing.
+
+See docs/spec/08-strings.md.",
+    ),
+    (
         "deterministic-effect",
         "\
 A `scope deterministic` block reaches live time or random authority.

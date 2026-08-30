@@ -1,0 +1,8 @@
+fn main() uses io {
+    print("""
+    fn main() {
+        let x = 1;
+    }
+    """)
+    print("after")
+}

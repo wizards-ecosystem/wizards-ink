@@ -249,10 +249,7 @@ fn extract_wzi_fences(text: &str) -> Result<Vec<Fence>, Vec<MarkdownError>> {
 fn parser_diagnostics(source: &str) -> Vec<(usize, &'static str)> {
     let lexed = lexer::lex(source);
     let parsed = parser::parse(source, &lexed);
-    let mut diagnostics = lexed.diagnostics;
-    diagnostics.extend(parsed.diagnostics);
-    diagnostics.sort_by_key(|diagnostic| (diagnostic.span.start, diagnostic.span.end));
-    diagnostics
+    wizc::syntax::diagnostics(&lexed, &parsed)
         .into_iter()
         .map(|diagnostic| {
             let offset = (diagnostic.span.start as usize).min(source.len());

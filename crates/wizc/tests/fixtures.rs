@@ -33,6 +33,13 @@ const WIDE_CHAIN: &str = include_str!(
     "fixtures/embedded/layout-inputs/line-continuation/a_leading_operator_continues_its_line-02.wzi"
 );
 
+const UNPARSED_HOLE_EMBEDDED: &str = include_str!(
+    "fixtures/embedded/syntax-errors/strings/an_unparsed_hole_is_reported_at_its_brace-01.wzi"
+);
+const UNPARSED_HOLE_TYPO: &str = include_str!(
+    "fixtures/embedded/syntax-errors/strings/an_unparsed_hole_is_reported_at_its_brace-02.wzi"
+);
+
 fn fixture_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures")
 }
@@ -73,10 +80,7 @@ fn source(path: &Path) -> String {
 fn syntax_codes(source: &str) -> Vec<&'static str> {
     let lexed = lexer::lex(source);
     let parsed = parser::parse(source, &lexed);
-    let mut diagnostics = lexed.diagnostics;
-    diagnostics.extend(parsed.diagnostics);
-    diagnostics.sort_by_key(|diagnostic| (diagnostic.span.start, diagnostic.span.end));
-    diagnostics
+    wizc::syntax::diagnostics(&lexed, &parsed)
         .into_iter()
         .map(|diagnostic| diagnostic.code)
         .collect()
@@ -284,6 +288,24 @@ fn removed_collection_forms_name_their_replacements() {
 
 /// Both continuation directions parse, and `wzi fmt` writes the leading one
 /// ([ADR-0096]).
+/// A hole the parser cannot read as an expression is reported once, at its
+/// brace, and the lexical complaints about the text inside it go with the
+/// reading that produced them ([ADR-0047]). Before this, one unescaped brace
+/// in an embedded program drew seven errors, one of them about semicolons and
+/// pointing inside a string literal.
+#[test]
+fn an_unparsed_hole_is_reported_at_its_brace() {
+    assert_eq!(syntax_codes(UNPARSED_HOLE_EMBEDDED), vec!["unparsed-hole"]);
+    assert_eq!(syntax_codes(UNPARSED_HOLE_TYPO), vec!["unparsed-hole"]);
+
+    // The fix-it makes the literal brace the author meant.
+    let lexed = wizc::syntax::lexer::lex(UNPARSED_HOLE_TYPO);
+    let parsed = wizc::syntax::parser::parse(UNPARSED_HOLE_TYPO, &lexed);
+    let fixit = &parsed.diagnostics[0].fixits[0];
+    let repaired = wizc::diagnostics::apply(UNPARSED_HOLE_TYPO, &fixit.edits).expect("applies");
+    assert!(syntax_codes(&repaired).is_empty(), "{repaired}");
+}
+
 #[test]
 fn a_wrapped_operator_is_written_leading() {
     assert!(syntax_codes(LEADING_OPERATORS).is_empty());

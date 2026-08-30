@@ -54,12 +54,11 @@ impl ModuleData {
     }
 
     pub fn syntax_diagnostics(&self) -> Vec<Diagnostic> {
-        let mut out = self.lexed.diagnostics.clone();
-        out.extend(self.parsed.diagnostics.iter().cloned());
+        let mut out = crate::syntax::diagnostics(&self.lexed, &self.parsed);
         if out.is_empty() {
             out.extend(self.lowered.diagnostics.iter().cloned());
+            out.sort_by_key(|d| (d.span.start, d.span.end));
         }
-        out.sort_by_key(|d| (d.span.start, d.span.end));
         out
     }
 }
