@@ -1873,8 +1873,19 @@ impl Machine<'_, '_> {
                 if *next == *len {
                     return Action::Value(Value::unit());
                 }
-                let (pat, body, slot, at, linear) = (*pat, *body, *slot, *next, *linear);
-                *next += 1;
+                let frame = self.frames.last_mut().expect("active frame");
+                // A map's positions are physical, so the cursor steps past the
+                // tombstones a removal left ([ADR-0095]).
+                let at = match &frame.slots[*slot as usize] {
+                    Slot::Direct(value) => iter_advance(value, *next),
+                    Slot::Cell(cell) => iter_advance(&cell.borrow(), *next),
+                    Slot::Uninit => unreachable!("the iterator binding is initialized"),
+                };
+                if at >= *len {
+                    return Action::Value(Value::unit());
+                }
+                let (pat, body, slot, linear) = (*pat, *body, *slot, *linear);
+                *next = at + 1;
                 let frame = self.frames.last_mut().expect("active frame");
                 let value = match &mut frame.slots[slot as usize] {
                     Slot::Direct(value) if linear => take_iter_element(value, at),

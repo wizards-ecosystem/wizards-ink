@@ -206,6 +206,9 @@ pub enum Op {
     None(Reg),
     /// The number of elements a `for` will visit.
     IterLen(Reg, Reg),
+    /// Steps the cursor past the tombstones a map removal left ([ADR-0095]);
+    /// emitted only when the iterable is a map.
+    IterAdvance(Reg, Reg),
     /// The element at an index: a list item, or a `(key, value)` pair.
     IterElem(Reg, Reg, Reg),
     IterTake(Reg, Reg, Reg),

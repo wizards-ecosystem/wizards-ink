@@ -278,7 +278,9 @@ impl<'a> Compiler<'a> {
             | Op::Ge(dst, _, _)
             | Op::IsVariant(dst, _, _, _) => self.note_scalar_type(dst, Some(ScalarType::Bool)),
             Op::Unit(dst) => self.note_scalar_type(dst, Some(ScalarType::Unit)),
-            Op::IterLen(dst, _) => self.note_scalar_type(dst, Some(ScalarType::Int)),
+            Op::IterLen(dst, _) | Op::IterAdvance(dst, _) => {
+                self.note_scalar_type(dst, Some(ScalarType::Int))
+            }
             Op::Dup(dst, src) | Op::Move(dst, src) => {
                 let scalar = self.is_scalar(src);
                 self.note_scalar(dst, scalar);
@@ -1904,6 +1906,11 @@ impl<'a> Compiler<'a> {
                     self.tables(module).expr_tys.get(iterable),
                     Some(Ty::Struct(id, _)) if *id == self.checked.world.range
                 );
+                // Only a map has positions the cursor has to step past.
+                let is_map = matches!(
+                    self.tables(module).expr_tys.get(iterable),
+                    Some(Ty::Map(_, _))
+                );
                 let index = self.temp();
                 let limit = self.temp();
                 let item = self.temp();
@@ -1937,6 +1944,11 @@ impl<'a> Compiler<'a> {
                 let top = self.here();
                 let test = self.temp();
                 let mut exits = Vec::new();
+                // A map's cursor moves before the limit is tested, because
+                // stepping past a trailing tombstone is what ends the loop.
+                if is_map {
+                    self.emit(Op::IterAdvance(index, collection), span);
+                }
                 match limit_kind {
                     LoopLimit::Exclusive => {
                         exits.push(self.emit(Op::JumpIfIntGe(index, limit, 0), span));

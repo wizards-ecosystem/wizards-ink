@@ -10,8 +10,8 @@ use crate::check::{
 };
 use crate::interp::value::{
     Capture, ClosureValue, Heap, MapKey, Value, WzList, WzMap, checked_float, cleanup_plan,
-    compare_values, float_binary, format_value, iter_element, iter_len, range_slice_bounds,
-    render_display, slice_list, take_iter_element, values_equal,
+    compare_values, float_binary, format_value, iter_advance, iter_element, iter_len,
+    range_slice_bounds, render_display, slice_list, take_iter_element, values_equal,
 };
 use crate::interp::{ModuleUnit, Panic, StackEntry};
 use crate::span::Span;

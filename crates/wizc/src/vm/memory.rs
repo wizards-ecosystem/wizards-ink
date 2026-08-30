@@ -496,6 +496,14 @@ fn flow(
             def_reg(dst);
         }
 
+        // The cursor is read and written in place, so it is a use as well as
+        // a definition.
+        Op::IterAdvance(dst, src) => {
+            use_reg(src);
+            use_reg(dst);
+            def_reg(dst);
+        }
+
         Op::Load(dst, root) | Op::Borrow(dst, root) | Op::TakeLoad(dst, root) => {
             use_root(&mut flow.uses, root);
             if matches!(op, Op::TakeLoad(_, _))

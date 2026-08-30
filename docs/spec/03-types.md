@@ -300,7 +300,9 @@ operator works on `Result` — failure handling belongs to `try`
 - `Map<K, V>` — hash map, value semantics. Non-empty literal: `["a": 1, "b": 2]`;
   `Map<K, V>()` constructs an empty map. The former `[:]` spelling is a migration error.
   `m[k]` returns `V?`; `m[k] = v` inserts/updates (map must be `var`). Core
-  methods: `len`, `contains_key`, `remove`, `keys`, `values`, and `first_entry()` (→ the oldest
+  methods: `len`, `contains_key`, `remove` (constant time,
+  [ADR-0095](../decisions/0095-removing-a-map-entry-is-constant-time.md)), `keys`,
+  `values`, and `first_entry()` (→ the oldest
   entry as `(K, V)?`).
   **Iteration order is insertion order, guaranteed on every backend**: updating an
   existing key keeps its position; removing and reinserting moves it to the end. (The

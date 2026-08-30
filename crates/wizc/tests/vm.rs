@@ -832,6 +832,27 @@ fn named_returned_and_stored_ranges_slice_everywhere() {
 /// The nine additions [ADR-0094] spends the graded catalogue's evidence on.
 /// `Heap` is a min-heap whose only observable order is pop order, so that is
 /// what `Show` renders and what equality ignores ([ADR-0094]).
+/// A removal leaves a tombstone, so every other entry keeps its position and
+/// nothing observable moves ([ADR-0095]). The churn case crosses the
+/// compaction threshold, which is where a mis-rebuilt index would show.
+#[test]
+fn a_removed_map_entry_leaves_its_neighbours() {
+    let output = agree(
+        "map removal",
+        include_str!(
+            "fixtures/embedded/programs/vm/a_removed_map_entry_leaves_its_neighbours-01.wzi"
+        ),
+    );
+    assert_eq!(
+        output,
+        "3 [\"a\": 1, \"c\": 1, \"e\": 1] Some((\"a\", 1))\n\
+         [\"a\", \"c\", \"e\"] [\"a\", \"c\", \"e\"]\n\
+         [\"a\", \"c\", \"e\", \"b\"] Some(9) None\n\
+         3 [38, 39, 100]\n\
+         0 [:] [] None\n"
+    );
+}
+
 #[test]
 fn a_heap_answers_in_pop_order() {
     let output = agree(

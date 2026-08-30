@@ -19,8 +19,8 @@ use crate::interp::heap::{self, FrameContext, TaskContext};
 use crate::interp::value::{
     Capture, ChanSender, ChanState, ClosureValue, Heap, MapKey, TaskKey, TaskResult, Value, WzList,
     WzMap, WzSet, checked_float, cleanup_plan, compare_values, drain_deferred, float_binary,
-    format_value, iter_element, iter_len, range_slice_bounds, render_display, slice_list,
-    take_field, take_iter_element, values_equal,
+    format_value, iter_advance, iter_element, iter_len, range_slice_bounds, render_display,
+    slice_list, take_field, take_iter_element, values_equal,
 };
 use crate::interp::{Panic, StackEntry};
 use crate::span::Span;
@@ -1934,6 +1934,14 @@ impl<'a> Vm<'a> {
             Op::IterLen(dst, src) => {
                 let len = iter_len(&self.read_reg(base, src));
                 self.set_int(base, dst, len as i64);
+            }
+            Op::IterAdvance(dst, src) => {
+                let at = match self.read_reg(base, dst) {
+                    Value::Int(at) => at as usize,
+                    other => unreachable!("a loop cursor is an Int, not {other:?}"),
+                };
+                let next = iter_advance(&self.read_reg(base, src), at);
+                self.set_reg(base, dst, Value::Int(next as i64));
             }
             Op::IterElem(dst, src, at) => {
                 let at = self.read_int(base, at);

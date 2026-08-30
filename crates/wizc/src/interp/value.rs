@@ -657,51 +657,70 @@ pub fn compare_values(desc: EnumId, a: &Value, b: &Value) -> Ordering {
 
 /// Insertion-ordered map: updating a key keeps its position; removing and
 /// reinserting moves it to the end (spec 03, guaranteed on every backend).
+///
+/// A removed entry leaves a tombstone so that every other entry keeps its
+/// position and removal is O(1) ([ADR-0095]). `live` is what `len` reports;
+/// `entries.len()` is the physical length, which iteration walks and nothing
+/// in Wizzy can observe.
 #[derive(Clone, Debug, Default)]
 pub struct WzMap {
-    entries: Vec<(MapKey, Value)>,
+    entries: Vec<Option<(MapKey, Value)>>,
     index: HashMap<MapKey, usize>,
+    live: usize,
 }
 
 impl WzMap {
     pub fn get(&self, key: &MapKey) -> Option<&Value> {
-        self.index.get(key).map(|&i| &self.entries[i].1)
+        let at = *self.index.get(key)?;
+        self.entries[at].as_ref().map(|(_, value)| value)
     }
 
     /// The value in place, which is what taking one out of a place needs:
     /// rewriting a key's value keeps its position, and this cannot move it.
     pub fn get_mut(&mut self, key: &MapKey) -> Option<&mut Value> {
-        let i = *self.index.get(key)?;
-        Some(&mut self.entries[i].1)
+        let at = *self.index.get(key)?;
+        self.entries[at].as_mut().map(|(_, value)| value)
     }
 
     pub fn insert(&mut self, key: MapKey, value: Value) {
         match self.index.get(&key) {
-            Some(&i) => self.entries[i].1 = value,
+            Some(&at) => self.entries[at] = Some((key, value)),
             None => {
                 self.index.insert(key.clone(), self.entries.len());
-                self.entries.push((key, value));
+                self.entries.push(Some((key, value)));
+                self.live += 1;
             }
         }
     }
 
     pub fn remove(&mut self, key: &MapKey) -> Option<Value> {
-        let i = self.index.remove(key)?;
-        let (_, value) = self.entries.remove(i);
-        for idx in self.index.values_mut() {
-            if *idx > i {
-                *idx -= 1;
-            }
-        }
+        let at = self.index.remove(key)?;
+        let (_, value) = self.entries[at].take()?;
+        self.live -= 1;
+        self.compact_if_mostly_dead();
         Some(value)
     }
 
+    /// Amortizes removal by bounding the physical length at about twice the
+    /// live count, which also bounds what iteration walks past.
+    fn compact_if_mostly_dead(&mut self) {
+        // `len > 2 * live` is exactly `dead > live`.
+        if self.entries.len() <= 2 * self.live {
+            return;
+        }
+        self.entries.retain(Option::is_some);
+        for (at, entry) in self.entries.iter().enumerate() {
+            let (key, _) = entry.as_ref().expect("compaction dropped every tombstone");
+            *self.index.get_mut(key).expect("a live entry is indexed") = at;
+        }
+    }
+
     pub fn len(&self) -> usize {
-        self.entries.len()
+        self.live
     }
 
     pub fn is_empty(&self) -> bool {
-        self.entries.is_empty()
+        self.live == 0
     }
 
     pub fn contains(&self, key: &MapKey) -> bool {
@@ -709,11 +728,30 @@ impl WzMap {
     }
 
     pub fn iter(&self) -> impl DoubleEndedIterator<Item = &(MapKey, Value)> {
-        self.entries.iter()
+        self.entries.iter().filter_map(Option::as_ref)
+    }
+
+    /// How many positions the iteration protocol walks, tombstones included.
+    pub(crate) fn physical_len(&self) -> usize {
+        self.entries.len()
+    }
+
+    /// The first live position at or after `at`, or the physical length when
+    /// there is none.
+    pub(crate) fn live_at_or_after(&self, at: usize) -> usize {
+        let mut at = at;
+        while self.entries.get(at).is_some_and(Option::is_none) {
+            at += 1;
+        }
+        at
+    }
+
+    pub(crate) fn entry_at(&self, at: usize) -> &(MapKey, Value) {
+        self.entries[at].as_ref().expect("a live position")
     }
 
     fn take_value_at(&mut self, at: usize) -> (MapKey, Value) {
-        let (key, value) = &mut self.entries[at];
+        let (key, value) = self.entries[at].as_mut().expect("a live position");
         (key.clone(), std::mem::replace(value, Value::unit()))
     }
 }
@@ -721,10 +759,21 @@ impl WzMap {
 pub(crate) fn iter_len(value: &Value) -> usize {
     match value {
         Value::List(items) => items.len(),
-        Value::Map(map) => map.len(),
+        // A map walks physical positions, tombstones included, and
+        // `iter_advance` steps past them ([ADR-0095]).
+        Value::Map(map) => map.physical_len(),
         Value::Set(set) => set.len(),
         Value::Deque(items) => items.len(),
         other => unreachable!("iterating {other:?} survived checking"),
+    }
+}
+
+/// The first position at or after `at` that holds an element. Only a map can
+/// answer anything but `at`, and the loop calls this only for a map.
+pub(crate) fn iter_advance(value: &Value, at: usize) -> usize {
+    match value {
+        Value::Map(map) => map.live_at_or_after(at),
+        _ => at,
     }
 }
 
@@ -732,7 +781,7 @@ pub(crate) fn iter_element(value: &Value, at: usize) -> Value {
     match value {
         Value::List(items) => items[at].clone(),
         Value::Map(map) => {
-            let (key, value) = map.iter().nth(at).expect("in range");
+            let (key, value) = map.entry_at(at);
             Value::Tuple(Heap::new(vec![key.to_value(), value.clone()]))
         }
         Value::Set(set) => set.iter().nth(at).expect("in range").to_value(),
@@ -939,13 +988,19 @@ impl HeapPayload for VecDeque<Value> {
 
 impl HeapPayload for WzMap {
     fn drain_into(&mut self, work: &mut Vec<Value>) {
-        work.extend(self.entries.drain(..).map(|(_, value)| value));
+        work.extend(
+            self.entries
+                .drain(..)
+                .filter_map(|entry| entry.map(|(_, value)| value)),
+        );
         self.index.clear();
+        self.live = 0;
     }
 
     fn reset(&mut self, mut value: Self) {
         self.entries.append(&mut value.entries);
         self.index.extend(value.index);
+        self.live += value.live;
     }
 }
 
@@ -1520,6 +1575,56 @@ mod tests {
 
     fn spec() -> FormatSpec {
         FormatSpec::default()
+    }
+
+    /// Removal writes a tombstone rather than shifting, so the physical length
+    /// runs ahead of the live count until compaction pulls it back
+    /// ([ADR-0095]). What matters is that neither the order nor the index
+    /// notices: every live key still finds its own value afterwards.
+    #[test]
+    fn a_map_compacts_once_the_dead_outnumber_the_live() {
+        let int = |value: &Value| match value {
+            Value::Int(n) => *n,
+            other => unreachable!("an Int, not {other:?}"),
+        };
+        let mut map = WzMap::default();
+        for n in 0..64 {
+            map.insert(key(Value::Int(n)), Value::Int(n * 10));
+        }
+        assert_eq!(map.physical_len(), 64);
+
+        // Level with the threshold: 32 dead against 32 live do not outnumber
+        // them, so nothing has moved.
+        for n in 0..32 {
+            assert_eq!(
+                map.remove(&key(Value::Int(n))).as_ref().map(int),
+                Some(n * 10)
+            );
+        }
+        assert_eq!(map.len(), 32);
+        assert_eq!(map.physical_len(), 64);
+
+        // The next one crosses it and the tombstones go.
+        assert_eq!(
+            map.remove(&key(Value::Int(32))).as_ref().map(int),
+            Some(320)
+        );
+        assert_eq!(map.len(), 31);
+        assert_eq!(map.physical_len(), 31);
+
+        // Order survived, and so did every key's own value.
+        let live: Vec<i64> = map.iter().map(|(k, _)| int(&k.to_value())).collect();
+        assert_eq!(live, (33..64).collect::<Vec<i64>>());
+        for n in 33..64 {
+            assert_eq!(map.get(&key(Value::Int(n))).map(int), Some(n * 10));
+        }
+        assert!(!map.contains(&key(Value::Int(32))));
+
+        // Reinserting a removed key puts it at the end, as the chapter says.
+        map.insert(key(Value::Int(0)), Value::Int(7));
+        let last = map.iter().next_back().expect("a live entry");
+        assert_eq!(int(&last.1), 7);
+        assert_eq!(int(&last.0.to_value()), 0);
     }
 
     #[test]
