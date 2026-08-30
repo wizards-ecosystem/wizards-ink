@@ -280,6 +280,9 @@ pub enum Value {
     Map(Heap<WzMap>),
     Set(Heap<WzSet>),
     Deque(Heap<VecDeque<Value>>),
+    /// A min-heap. The outer name is the language type; the inner is the
+    /// reference-counted box every payload sits in.
+    Heap(Heap<Vec<Value>>),
     Struct {
         id: StructId,
         fields: Heap<Vec<Value>>,
@@ -386,6 +389,7 @@ pub(crate) fn cleanup_plan(
                 }
             }
             Value::Deque(values) => push_children(&mut work, values.iter(), &[]),
+            Value::Heap(values) => push_children(&mut work, values.iter(), &[]),
             Value::Struct { id, fields } => {
                 let info = world.struct_info(id);
                 if info.is_resource {
@@ -864,6 +868,7 @@ fn drain_values_for(work: &mut Vec<Value>, budget: usize) -> usize {
                     Value::Map(map) => drain_heap(map, work),
                     Value::Set(set) => drain_heap(set, work),
                     Value::Deque(values) => drain_heap(values, work),
+                    Value::Heap(values) => drain_heap(values, work),
                     Value::Struct { fields, .. } => drain_heap(fields, work),
                     Value::Enum { payload, .. } => drain_heap(payload, work),
                     Value::Closure(closure) => drain_heap(closure, work),
@@ -1039,6 +1044,23 @@ pub fn values_equal(a: &Value, b: &Value) -> bool {
             (Value::Deque(x), Value::Deque(y)) => {
                 x.len() == y.len() && {
                     work.extend(x.iter().zip(y.iter()));
+                    true
+                }
+            }
+            // A heap's identity is the multiset it holds, not the array
+            // underneath it, exactly as a Set's is not its insertion vector.
+            // Canonicalising both sides needs one total order used on both and
+            // nothing more: which order it is cannot change whether the two
+            // multisets are equal, so `Desc` reversal is deliberately not
+            // applied and this needs no `World`.
+            (Value::Heap(x), Value::Heap(y)) => {
+                const CANONICAL: EnumId = EnumId(u32::MAX);
+                x.len() == y.len() && {
+                    let mut left: Vec<&Value> = x.iter().collect();
+                    let mut right: Vec<&Value> = y.iter().collect();
+                    left.sort_by(|a, b| compare_values(CANONICAL, a, b));
+                    right.sort_by(|a, b| compare_values(CANONICAL, a, b));
+                    work.extend(left.into_iter().zip(right));
                     true
                 }
             }
@@ -1255,6 +1277,17 @@ pub fn render_debug(value: &Value, world: &World) -> String {
                     work.push(Piece::Key(elements[index].root_ref()))
                 });
                 work.push(Piece::Text("Set(["));
+            }
+            // A heap's only observable order is the order things leave it in,
+            // so that is the order it renders in ([ADR-0094]).
+            Value::Heap(values) => {
+                let mut ordered: Vec<&Value> = values.iter().collect();
+                ordered.sort_by(|left, right| compare_values(world.desc, left, right));
+                work.push(Piece::Text("])"));
+                push_commas(&mut work, ordered.len(), |work, index| {
+                    work.push(Piece::Value(ordered[index]))
+                });
+                work.push(Piece::Text("Heap(["));
             }
             Value::Deque(deque) => {
                 work.push(Piece::Text("])"));

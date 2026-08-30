@@ -47,3 +47,11 @@ pub fn sort_by_key<T: Copy, K: Ord + Copy>(values: inout List<T>, key: fn(T) -> 
     }
     values = reordered
 }
+
+pub fn filled<T: Copy>(count: Int, value: T) -> List<T> {
+    var out = List<T>()
+    for _ in 0..count {
+        out.push(value)
+    }
+    out
+}

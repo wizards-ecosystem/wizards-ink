@@ -161,6 +161,7 @@ fn referenced_types(ty: &Ty) -> Vec<crate::check::types::StructId> {
             Ty::List(inner)
             | Ty::Set(inner)
             | Ty::Deque(inner)
+            | Ty::Heap(inner)
             | Ty::Task(inner)
             | Ty::Chan(inner) => pending.push(inner),
             Ty::Map(key, value) => {
@@ -1946,6 +1947,7 @@ fn matches(candidate: &Ty, expected: &Ty) -> bool {
         (Ty::List(a), Ty::List(b))
         | (Ty::Set(a), Ty::Set(b))
         | (Ty::Deque(a), Ty::Deque(b))
+        | (Ty::Heap(a), Ty::Heap(b))
         | (Ty::Task(a), Ty::Task(b))
         | (Ty::Chan(a), Ty::Chan(b)) => matches(a, b),
         (Ty::Map(ak, av), Ty::Map(bk, bv)) => matches(ak, bk) && matches(av, bv),

@@ -143,7 +143,7 @@ impl ResourceShapes {
                     | Ty::Str
                     | Ty::Var(_) => values.push(ResourceFormula::default()),
                     Ty::Param(index) => values.push(ResourceFormula::param(*index)),
-                    Ty::List(inner) | Ty::Set(inner) | Ty::Deque(inner) => {
+                    Ty::List(inner) | Ty::Set(inner) | Ty::Deque(inner) | Ty::Heap(inner) => {
                         steps.push(ResourceStep::Visit(inner))
                     }
                     Ty::Task(_) | Ty::Chan(_) | Ty::Fn(..) => {
@@ -455,11 +455,18 @@ pub enum Builtin {
     ListSort,
     ListGet,
     ListJoin,
+    ListConcat,
+    ListIndexOf,
+    ListInsertionPoint,
+    ListSorted,
+    ListMin,
+    ListMax,
     MapLen,
     MapContainsKey,
     MapRemove,
     MapKeys,
     MapValues,
+    MapFirst,
     SetAdd,
     SetRemove,
     SetLen,
@@ -474,6 +481,11 @@ pub enum Builtin {
     DequeFront,
     DequeBack,
     DequeLen,
+    HeapNew,
+    HeapPush,
+    HeapPop,
+    HeapPeek,
+    HeapLen,
     StrLen,
     StrByteCount,
     StrSlice,
@@ -492,6 +504,11 @@ pub enum Builtin {
     StrParseFloat,
     StrCodePoint,
     IntCharacter,
+    StrRepeat,
+    StrIsAsciiDigit,
+    StrIsAsciiAlpha,
+    StrIsAsciiAlphanumeric,
+    StrIsAsciiSpace,
     OptUnwrap,
     OptUnwrapOr,
     OptIsSome,
@@ -647,12 +664,17 @@ fn builtin_metadata(kind: Builtin) -> BuiltinMetadata {
             bounds: &[],
         },
         B::ListSort => pure(&[(0, Trait::Ord)]),
-        B::ListGet | B::DequeFront | B::DequeBack => pure(&[(0, Trait::Copy)]),
-        B::ListContains => pure(&[(0, Trait::Eq)]),
+        B::HeapPeek => pure(&[(0, Trait::Ord), (0, Trait::Copy)]),
+        B::HeapNew | B::HeapPush | B::HeapPop => pure(&[(0, Trait::Ord)]),
+        B::ListGet | B::DequeFront | B::DequeBack | B::ListMin | B::ListMax => {
+            pure(&[(0, Trait::Copy)])
+        }
+        B::ListSorted | B::ListInsertionPoint => pure(&[(0, Trait::Ord)]),
+        B::ListContains | B::ListIndexOf => pure(&[(0, Trait::Eq)]),
         B::MapNew | B::MapLen | B::MapContainsKey | B::MapRemove | B::MapKeys => {
             pure(&[(0, Trait::Hash), (0, Trait::Copy)])
         }
-        B::MapValues => pure(&[(0, Trait::Hash), (0, Trait::Copy), (1, Trait::Copy)]),
+        B::MapValues | B::MapFirst => pure(&[(0, Trait::Hash), (0, Trait::Copy), (1, Trait::Copy)]),
         B::SetNew
         | B::SetAdd
         | B::SetRemove
@@ -700,11 +722,18 @@ fn builtin_metadata(kind: Builtin) -> BuiltinMetadata {
         | B::ListLen
         | B::ListSwap
         | B::ListJoin
+        | B::ListConcat
+        | B::StrRepeat
+        | B::StrIsAsciiDigit
+        | B::StrIsAsciiAlpha
+        | B::StrIsAsciiAlphanumeric
+        | B::StrIsAsciiSpace
         | B::DequePushFront
         | B::DequePushBack
         | B::DequePopFront
         | B::DequePopBack
         | B::DequeLen
+        | B::HeapLen
         | B::StrLen
         | B::StrByteCount
         | B::StrSlice
@@ -806,6 +835,7 @@ pub const RESERVED_TYPE_NAMES: &[&str] = &[
     "Map",
     "Set",
     "Deque",
+    "Heap",
     "Option",
     "Result",
     "ParseError",
@@ -826,6 +856,7 @@ pub const PRELUDE_TYPE_NAMES: &[&str] = &[
     "Map",
     "Set",
     "Deque",
+    "Heap",
     "Option",
     "Result",
     "ParseError",
@@ -890,7 +921,9 @@ impl World {
         while let Some(ty) = work.pop() {
             match ty {
                 Ty::Tuple(parts) => work.extend(parts),
-                Ty::List(inner) | Ty::Set(inner) | Ty::Deque(inner) => work.push(*inner),
+                Ty::List(inner) | Ty::Set(inner) | Ty::Deque(inner) | Ty::Heap(inner) => {
+                    work.push(*inner)
+                }
                 Ty::Map(key, value) => {
                     work.push(*key);
                     work.push(*value);
@@ -1024,6 +1057,7 @@ impl World {
         let map = |k: Ty, v: Ty| Ty::Map(Box::new(k), Box::new(v));
         let set = |t: Ty| Ty::Set(Box::new(t));
         let deque = |t: Ty| Ty::Deque(Box::new(t));
+        let heap = |t: Ty| Ty::Heap(Box::new(t));
         let unit = Ty::unit();
 
         let option = EnumId(0);
@@ -1251,6 +1285,36 @@ impl World {
             ),
             sig_inout("sort", 1, vec![list(Param(0))], unit.clone(), B::ListSort),
             sig("join", 0, vec![list(Str), Str], Str, B::ListJoin),
+            sig(
+                "concat",
+                1,
+                vec![list(Param(0)), list(Param(0))],
+                list(Param(0)),
+                B::ListConcat,
+            ),
+            sig(
+                "index_of",
+                1,
+                vec![list(Param(0)), Param(0)],
+                opt(Int),
+                B::ListIndexOf,
+            ),
+            sig(
+                "insertion_point",
+                1,
+                vec![list(Param(0)), Param(0)],
+                Int,
+                B::ListInsertionPoint,
+            ),
+            sig(
+                "sorted",
+                1,
+                vec![list(Param(0))],
+                list(Param(0)),
+                B::ListSorted,
+            ),
+            sig("min", 1, vec![list(Param(0))], opt(Param(0)), B::ListMin),
+            sig("max", 1, vec![list(Param(0))], opt(Param(0)), B::ListMax),
             sig("len", 2, vec![map(Param(0), Param(1))], Int, B::MapLen),
             sig(
                 "contains_key",
@@ -1279,6 +1343,13 @@ impl World {
                 vec![map(Param(0), Param(1))],
                 list(Param(1)),
                 B::MapValues,
+            ),
+            sig(
+                "first_entry",
+                2,
+                vec![map(Param(0), Param(1))],
+                opt(Ty::Tuple(vec![Param(0), Param(1)])),
+                B::MapFirst,
             ),
             sig_inout(
                 "add",
@@ -1366,6 +1437,17 @@ impl World {
                 B::DequeBack,
             ),
             sig("len", 1, vec![deque(Param(0))], Int, B::DequeLen),
+            sig("Heap", 1, vec![], heap(Param(0)), B::HeapNew),
+            sig_inout(
+                "push",
+                1,
+                vec![heap(Param(0)), Param(0)],
+                unit.clone(),
+                B::HeapPush,
+            ),
+            sig_inout("pop", 1, vec![heap(Param(0))], opt(Param(0)), B::HeapPop),
+            sig("peek", 1, vec![heap(Param(0))], opt(Param(0)), B::HeapPeek),
+            sig("len", 1, vec![heap(Param(0))], Int, B::HeapLen),
             sig("len", 0, vec![Str], Int, B::StrLen),
             sig("byte_count", 0, vec![Str], Int, B::StrByteCount),
             sig(
@@ -1385,6 +1467,17 @@ impl World {
             sig("chars", 0, vec![Str], list(Str), B::StrChars),
             sig("code_point", 0, vec![Str], Int, B::StrCodePoint),
             sig("character", 0, vec![Int], opt(Str), B::IntCharacter),
+            sig("repeat", 0, vec![Str, Int], Str, B::StrRepeat),
+            sig("is_ascii_digit", 0, vec![Str], Bool, B::StrIsAsciiDigit),
+            sig("is_ascii_alpha", 0, vec![Str], Bool, B::StrIsAsciiAlpha),
+            sig(
+                "is_ascii_alphanumeric",
+                0,
+                vec![Str],
+                Bool,
+                B::StrIsAsciiAlphanumeric,
+            ),
+            sig("is_ascii_space", 0, vec![Str], Bool, B::StrIsAsciiSpace),
             sig("lines", 0, vec![Str], list(Str), B::StrLines),
             sig("split", 0, vec![Str, Str], list(Str), B::StrSplit),
             sig("trim", 0, vec![Str], Str, B::StrTrim),
@@ -1562,12 +1655,26 @@ impl World {
             "pop_back",
             "front",
             "back",
+            "Heap",
+            "peek",
+            "first_entry",
             "byte_count",
             "slice",
             "byte_slice",
             "chars",
             "code_point",
             "character",
+            "concat",
+            "index_of",
+            "insertion_point",
+            "sorted",
+            "min",
+            "max",
+            "repeat",
+            "is_ascii_digit",
+            "is_ascii_alpha",
+            "is_ascii_alphanumeric",
+            "is_ascii_space",
             "lines",
             "split",
             "trim",
@@ -2215,7 +2322,7 @@ impl World {
                     self.private_types_in(module_id, arg, out);
                 }
             }
-            Ty::List(inner) | Ty::Set(inner) | Ty::Deque(inner) => {
+            Ty::List(inner) | Ty::Set(inner) | Ty::Deque(inner) | Ty::Heap(inner) => {
                 self.private_types_in(module_id, inner, out)
             }
             Ty::Map(key, value) => {
@@ -2911,6 +3018,32 @@ impl World {
                             return Ty::Error;
                         }
                         return Ty::Deque(Box::new(args.into_iter().next().unwrap()));
+                    }
+                    "Heap" => {
+                        if !arity(1, "Heap", diagnostics) {
+                            return Ty::Error;
+                        }
+                        let elem = args.into_iter().next().unwrap();
+                        match checks {
+                            TypeCheckMode::Immediate => self.require_type_bound(
+                                TypeBoundScope { module_id, bounds },
+                                &elem,
+                                Trait::Ord,
+                                "Heap",
+                                span,
+                                diagnostics,
+                            ),
+                            TypeCheckMode::Deferred(checks) => {
+                                checks.push(SignatureTypeCheck::Bound {
+                                    arg: elem.clone(),
+                                    wanted: Trait::Ord,
+                                    outer: bounds.to_vec(),
+                                    owner: "Heap".to_string(),
+                                    span,
+                                });
+                            }
+                        }
+                        return Ty::Heap(Box::new(elem));
                     }
                     "Option" => {
                         if !arity(1, "Option", diagnostics) {

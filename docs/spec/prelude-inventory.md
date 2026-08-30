@@ -16,6 +16,8 @@ change until this file is regenerated and reviewed.
 | `prelude` | `Err` | `fn Err<T, U>(U) -> Result<T, U>` | variant | — | — | allowed |
 | `prelude` | `Float` | `fn Float(Int) -> Float` | primitive | — | — | allowed |
 | `prelude` | `Float` | `type Float` | type | — | — | allowed |
+| `prelude` | `Heap` | `fn Heap<T: Ord>() -> Heap<T>` | primitive | — | — | allowed |
+| `prelude` | `Heap` | `type Heap<T: Ord>` | type | — | — | allowed |
 | `prelude` | `Int` | `fn Int(Float) -> Int` | primitive | — | — | allowed |
 | `prelude` | `Int` | `type Int` | type | — | — | allowed |
 | `prelude` | `List` | `fn List<T>() -> List<T>` | primitive | — | — | allowed |
@@ -64,6 +66,7 @@ change until this file is regenerated and reviewed.
 | `prelude` | `checked_sub` | `fn checked_sub(Int, Int) -> Option<Int>` | primitive | — | — | allowed |
 | `prelude` | `close` | `fn close<T>(Channel<T>) -> ()` | primitive | — | state | one sender/close owner per channel |
 | `prelude` | `code_point` | `fn code_point(String) -> Int` | primitive | — | — | allowed |
+| `prelude` | `concat` | `fn concat<T>(List<T>, List<T>) -> List<T>` | primitive | — | — | allowed |
 | `prelude` | `contains` | `fn contains(String, String) -> Bool` | primitive | — | — | allowed |
 | `prelude` | `contains` | `fn contains<T: Eq>(List<T>, T) -> Bool` | primitive | — | — | allowed |
 | `prelude` | `contains` | `fn contains<T: Hash + Copy>(Set<T>, T) -> Bool` | primitive | — | — | allowed |
@@ -71,10 +74,18 @@ change until this file is regenerated and reviewed.
 | `prelude` | `difference` | `fn difference<T: Hash + Copy>(Set<T>, Set<T>) -> Set<T>` | primitive | — | — | allowed |
 | `prelude` | `ends_with` | `fn ends_with(String, String) -> Bool` | primitive | — | — | allowed |
 | `prelude` | `exit` | `fn exit(Int) -> Never` | primitive | proc | terminate | forbidden |
+| `prelude` | `filled` | `fn filled<T: Copy>(Int, T) -> List<T>` | Wizzy | — | — | allowed |
 | `prelude` | `filter` | `fn filter<T: Copy>(List<T>, fn(T) -> Bool) -> List<T>` | Wizzy | — | forwards callback | checked with the concrete callback |
+| `prelude` | `first_entry` | `fn first_entry<T: Hash + Copy, U: Copy>(Map<T, U>) -> Option<(T, U)>` | primitive | — | — | allowed |
 | `prelude` | `front` | `fn front<T: Copy>(Deque<T>) -> Option<T>` | primitive | — | — | allowed |
 | `prelude` | `get` | `fn get<T: Copy>(List<T>, Int) -> Option<T>` | primitive | — | — | allowed |
+| `prelude` | `index_of` | `fn index_of<T: Eq>(List<T>, T) -> Option<Int>` | primitive | — | — | allowed |
+| `prelude` | `insertion_point` | `fn insertion_point<T: Ord>(List<T>, T) -> Int` | primitive | — | — | allowed |
 | `prelude` | `intersect` | `fn intersect<T: Hash + Copy>(Set<T>, Set<T>) -> Set<T>` | primitive | — | — | allowed |
+| `prelude` | `is_ascii_alpha` | `fn is_ascii_alpha(String) -> Bool` | primitive | — | — | allowed |
+| `prelude` | `is_ascii_alphanumeric` | `fn is_ascii_alphanumeric(String) -> Bool` | primitive | — | — | allowed |
+| `prelude` | `is_ascii_digit` | `fn is_ascii_digit(String) -> Bool` | primitive | — | — | allowed |
+| `prelude` | `is_ascii_space` | `fn is_ascii_space(String) -> Bool` | primitive | — | — | allowed |
 | `prelude` | `is_err` | `fn is_err<T, U>(Result<T, U>) -> Bool` | primitive | — | — | allowed |
 | `prelude` | `is_none` | `fn is_none<T>(Option<T>) -> Bool` | primitive | — | — | allowed |
 | `prelude` | `is_ok` | `fn is_ok<T, U>(Result<T, U>) -> Bool` | primitive | — | — | allowed |
@@ -86,27 +97,34 @@ change until this file is regenerated and reviewed.
 | `prelude` | `len` | `fn len<T: Hash + Copy, U>(Map<T, U>) -> Int` | primitive | — | — | allowed |
 | `prelude` | `len` | `fn len<T: Hash + Copy>(Set<T>) -> Int` | primitive | — | — | allowed |
 | `prelude` | `len` | `fn len<T>(Deque<T>) -> Int` | primitive | — | — | allowed |
+| `prelude` | `len` | `fn len<T>(Heap<T>) -> Int` | primitive | — | — | allowed |
 | `prelude` | `len` | `fn len<T>(List<T>) -> Int` | primitive | — | — | allowed |
 | `prelude` | `lines` | `fn lines(String) -> List<String>` | primitive | — | — | allowed |
 | `prelude` | `map` | `fn map<T, U>(List<T>, fn(T) -> U) -> List<U>` | Wizzy | — | forwards callback | checked with the concrete callback |
 | `prelude` | `map` | `fn map<T, U>(Option<T>, fn(T) -> U) -> Option<U>` | Wizzy | — | forwards callback | checked with the concrete callback |
 | `prelude` | `max` | `fn max(Float, Float) -> Float` | primitive | — | — | allowed |
 | `prelude` | `max` | `fn max(Int, Int) -> Int` | primitive | — | — | allowed |
+| `prelude` | `max` | `fn max<T: Copy>(List<T>) -> Option<T>` | primitive | — | — | allowed |
 | `prelude` | `min` | `fn min(Float, Float) -> Float` | primitive | — | — | allowed |
 | `prelude` | `min` | `fn min(Int, Int) -> Int` | primitive | — | — | allowed |
+| `prelude` | `min` | `fn min<T: Copy>(List<T>) -> Option<T>` | primitive | — | — | allowed |
 | `prelude` | `panic` | `fn panic(String) -> Never` | primitive | — | — | allowed |
 | `prelude` | `parse_float` | `fn parse_float(String) -> Result<Float, ParseError>` | primitive | — | — | allowed |
 | `prelude` | `parse_int` | `fn parse_int(String) -> Result<Int, ParseError>` | primitive | — | — | allowed |
+| `prelude` | `peek` | `fn peek<T: Ord + Copy>(Heap<T>) -> Option<T>` | primitive | — | — | allowed |
+| `prelude` | `pop` | `fn pop<T: Ord>(inout Heap<T>) -> Option<T>` | primitive | — | — | allowed |
 | `prelude` | `pop` | `fn pop<T>(inout List<T>) -> Option<T>` | primitive | — | — | allowed |
 | `prelude` | `pop_back` | `fn pop_back<T>(inout Deque<T>) -> Option<T>` | primitive | — | — | allowed |
 | `prelude` | `pop_front` | `fn pop_front<T>(inout Deque<T>) -> Option<T>` | primitive | — | — | allowed |
 | `prelude` | `print` | `fn print(String) -> ()` | primitive | io | state | one runtime-driver owner |
+| `prelude` | `push` | `fn push<T: Ord>(inout Heap<T>, T) -> ()` | primitive | — | — | allowed |
 | `prelude` | `push` | `fn push<T>(inout List<T>, T) -> ()` | primitive | — | — | allowed |
 | `prelude` | `push_back` | `fn push_back<T>(inout Deque<T>, T) -> ()` | primitive | — | — | allowed |
 | `prelude` | `push_front` | `fn push_front<T>(inout Deque<T>, T) -> ()` | primitive | — | — | allowed |
 | `prelude` | `receive` | `fn receive<T>(Channel<T>) -> Option<T>` | primitive | — | state, suspend | one receiver owner per channel |
 | `prelude` | `remove` | `fn remove<T: Hash + Copy, U>(inout Map<T, U>, T) -> Option<U>` | primitive | — | — | allowed |
 | `prelude` | `remove` | `fn remove<T: Hash + Copy>(inout Set<T>, T) -> Bool` | primitive | — | — | allowed |
+| `prelude` | `repeat` | `fn repeat(String, Int) -> String` | primitive | — | — | allowed |
 | `prelude` | `replace` | `fn replace(String, String, String) -> String` | primitive | — | — | allowed |
 | `prelude` | `send` | `fn send<T>(Channel<T>, T) -> ()` | primitive | — | state, suspend | one sender/close owner per channel |
 | `prelude` | `shl` | `fn shl(Int, Int) -> Int` | primitive | — | — | allowed |
@@ -115,6 +133,7 @@ change until this file is regenerated and reviewed.
 | `prelude` | `slice` | `fn slice<T>(List<T>, Range) -> List<T>` | Wizzy | — | — | allowed |
 | `prelude` | `sort` | `fn sort<T: Ord>(inout List<T>) -> ()` | primitive | — | — | allowed |
 | `prelude` | `sort_by_key` | `fn sort_by_key<T: Copy, K: Ord + Copy>(inout List<T>, fn(T) -> K) -> ()` | Wizzy | — | forwards callback | checked with the concrete callback |
+| `prelude` | `sorted` | `fn sorted<T: Ord>(List<T>) -> List<T>` | primitive | — | — | allowed |
 | `prelude` | `split` | `fn split(String, String) -> List<String>` | primitive | — | — | allowed |
 | `prelude` | `sqrt` | `fn sqrt(Float) -> Float` | primitive | — | — | allowed |
 | `prelude` | `starts_with` | `fn starts_with(String, String) -> Bool` | primitive | — | — | allowed |

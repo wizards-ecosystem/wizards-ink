@@ -254,6 +254,7 @@ fn type_signature(name: &str) -> &'static str {
         "Map" => "type Map<K: Hash + Copy, V>",
         "Set" => "type Set<T: Hash + Copy>",
         "Deque" => "type Deque<T>",
+        "Heap" => "type Heap<T: Ord>",
         "Option" => "type Option<T>",
         "Result" => "type Result<T, E>",
         "ParseError" => "type ParseError",

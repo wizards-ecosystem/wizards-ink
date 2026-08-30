@@ -829,6 +829,47 @@ fn named_returned_and_stored_ranges_slice_everywhere() {
     );
 }
 
+/// The nine additions [ADR-0094] spends the graded catalogue's evidence on.
+/// `Heap` is a min-heap whose only observable order is pop order, so that is
+/// what `Show` renders and what equality ignores ([ADR-0094]).
+#[test]
+fn a_heap_answers_in_pop_order() {
+    let output = agree(
+        "heap",
+        include_str!("fixtures/embedded/programs/vm/a_heap_answers_in_pop_order-01.wzi"),
+    );
+    assert_eq!(
+        output,
+        "6 Some(1) Heap([1, 2, 3, 5, 8, 9])\n\
+         [1, 2, 3, 5, 8, 9] None 0 None\n\
+         Some(Desc(8)) Heap([Desc(8), Desc(5), Desc(3)])\n\
+         true false\n"
+    );
+}
+
+#[test]
+fn the_recorded_collection_surface_agrees() {
+    let output = agree(
+        "recorded collection surface",
+        include_str!("fixtures/embedded/programs/vm/the_recorded_collection_surface_agrees-01.wzi"),
+    );
+    assert_eq!(
+        output,
+        "[0, 0, 0] [\"x\", \"x\"] []\n\
+         [1, 2, 3, 4] [1, 2]\n\
+         Some(1) None\n\
+         1 3\n\
+         0 4\n\
+         [1, 2, 3] [3, 1, 2]\n\
+         Some(1) Some(3) None\n\
+         ababab \n\
+         Some((\"b\", 2)) None\n\
+         true true false\n\
+         false true true\n\
+         dorw\n"
+    );
+}
+
 #[test]
 fn raw_strings_agree() {
     let output = agree(

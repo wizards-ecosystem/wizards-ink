@@ -281,8 +281,14 @@ operator works on `Result` — failure handling belongs to `try`
   `xs.get(i)` returns `T?`. `List<T>()` constructs an empty list without needing an
   expected type; `[]` remains legal when context supplies `T`. Core functions
   (dot-callable via UFCS): `push`, `pop` (→ `T?`), `len`, `contains`, `map`, `filter`,
-  `swap(i, j)`, `sort()` (on `List<T: Ord>`), `sort_by_key(f)`, and on
-  `List<String>`: `join(sep)`.
+  `swap(i, j)`, `sort()` (on `List<T: Ord>`), `sort_by_key(f)`, `sorted()` (the same order
+  as a value), `concat(ys)`, `index_of(v)` (→ `Int?`), `insertion_point(v)`, `min()` and
+  `max()` (→ `T?`), and on `List<String>`: `join(sep)`.
+  `filled(count: n, value: v)` builds a list of `n` copies
+  ([ADR-0094](../decisions/0094-the-evidence-gated-collection-surface-lands.md)), and
+  `insertion_point` is the first index at which a value could be inserted keeping a sorted
+  list sorted, so membership is `xs.get(at) == Some(value)` and every binary search is
+  built from it.
 - **List slices**: `xs[range]` accepts any `Range` value; `a..b` and `a..=b` are
   ordinary inline cases. Pure reads also have the UFCS spelling `xs.slice(range)`. A
   slice is a **value** that shares the
@@ -294,7 +300,8 @@ operator works on `Result` — failure handling belongs to `try`
 - `Map<K, V>` — hash map, value semantics. Non-empty literal: `["a": 1, "b": 2]`;
   `Map<K, V>()` constructs an empty map. The former `[:]` spelling is a migration error.
   `m[k]` returns `V?`; `m[k] = v` inserts/updates (map must be `var`). Core
-  methods: `len`, `contains_key`, `remove`, `keys`, `values`.
+  methods: `len`, `contains_key`, `remove`, `keys`, `values`, and `first_entry()` (→ the oldest
+  entry as `(K, V)?`).
   **Iteration order is insertion order, guaranteed on every backend**: updating an
   existing key keeps its position; removing and reinserting moves it to the end. (The
   only order that is identical across interpreter/VM/Wasm/native by construction and
@@ -311,6 +318,17 @@ operator works on `Result` — failure handling belongs to `try`
   return `()`; the pops return `T?`. `front()` and `back()` inspect without mutation and
   return `T?`; `len()` reports the number of elements. Iteration is front to back. A deque
   has value semantics, not channel-like shared identity.
+- `Heap<T: Ord>` — a **min-heap** priority queue, constructed empty as `Heap<T>()`
+  ([ADR-0094](../decisions/0094-the-evidence-gated-collection-surface-lands.md)).
+  `push(value)` mutates and returns `()`; `pop()` removes and returns the smallest as
+  `T?`; `peek()` reads it without removing; `len()` counts. A **max-heap is
+  `Heap<Desc<T>>`**, because `Desc` already reverses a derived order
+  ([chapter 10](10-traits.md)).
+  A heap has one observable order and it is the order things leave it in, so it is **not
+  iterable** — `for x in h` is `not-iterable` rather than an order the type does not have —
+  and `Show` renders it in pop order. Equality is the multiset it holds, not the array
+  underneath, exactly as a `Set`'s is not its insertion vector. A heap derives no `Ord` and
+  no `Hash`, so it is neither sorted nor used as a map key or set element.
 
 Map keys are any type with a derived `Hash` ([chapter 10](10-traits.md)) — `Int`, `String`,
 `Bool`, `Range`, unit and tuples, lists, deques, sets, structs, enums, and maps composed of

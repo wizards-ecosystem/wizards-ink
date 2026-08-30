@@ -185,6 +185,8 @@ represented as a one-character `String`; there is no `Char` type. Core functions
 `byte_count()`, `slice(range)` by characters, `byte_slice(range)` by UTF-8 bytes,
 `lines()`, `split(sep)`, `trim()`, `contains(s)`, `starts_with(s)`, `ends_with(s)`,
 `replace(from, to)`, `to_upper()`, `to_lower()`, `code_point()`, `character()`,
+`repeat(n)`, `is_ascii_digit()`, `is_ascii_alpha()`, `is_ascii_alphanumeric()`,
+`is_ascii_space()`,
 `parse_int()` (→ `Result<Int, ParseError>`), `parse_float()`
 (→ `Result<Float, ParseError>`).
 Float parsing returns `Err(ParseError)` for NaN, either infinity, and a finite spelling
@@ -195,6 +197,14 @@ bound splits a code point. `len()` ultimately counts code points and is O(n), bu
 the one-release [ADR-0063](../decisions/0063-migration-mechanics.md) transition every
 `String.len()` is an error: write `text.chars().len()` to choose characters explicitly or
 `text.byte_count()` to choose bytes. Other collection `len()` calls are unaffected.
+
+An `is_ascii_*` predicate holds when the string is **non-empty and every character**
+satisfies it, so `"77".is_ascii_digit()` is true and `""` is false and no predicate panics
+([ADR-0094](../decisions/0094-the-evidence-gated-collection-surface-lands.md)). They are
+ASCII by name because Unicode-wide classification needs tables
+[ADR-0057](../decisions/0057-strings-count-characters.md) declined to ship, and because an
+unqualified `is_digit` followed by `code_point() - 48` is only correct for ASCII.
+`repeat(n)` repeats the whole string and panics on a negative count.
 
 ### Characters and code points
 

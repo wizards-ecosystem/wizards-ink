@@ -299,6 +299,69 @@ impl dyn Host + '_ {
                 items.sort_by(|left, right| compare_values(desc, left, right));
                 Ok((Value::unit(), Some(Value::List(items))))
             }
+            B::ListConcat => {
+                let (Value::List(left), Value::List(right)) = (&args[0], &args[1]) else {
+                    unreachable!()
+                };
+                let mut joined: Vec<Value> = left.iter().cloned().collect();
+                joined.extend(right.iter().cloned());
+                plain(Value::List(WzList::new(joined)))
+            }
+            B::ListIndexOf => {
+                let Value::List(items) = &args[0] else {
+                    unreachable!()
+                };
+                let found = items
+                    .iter()
+                    .position(|v| crate::interp::value::values_equal(v, &args[1]));
+                plain(self.checked_int(found.map(|at| at as i64)))
+            }
+            B::ListInsertionPoint => {
+                let Value::List(items) = &args[0] else {
+                    unreachable!()
+                };
+                let desc = self.world().desc;
+                let (mut low, mut high) = (0usize, items.len());
+                while low < high {
+                    let mid = low + (high - low) / 2;
+                    if compare_values(desc, &items[mid], &args[1]) == std::cmp::Ordering::Less {
+                        low = mid + 1;
+                    } else {
+                        high = mid;
+                    }
+                }
+                plain(Value::Int(low as i64))
+            }
+            B::ListSorted => {
+                let Value::List(mut items) = args.swap_remove(0) else {
+                    unreachable!()
+                };
+                let desc = self.world().desc;
+                items.sort_by(|left, right| compare_values(desc, left, right));
+                plain(Value::List(items))
+            }
+            B::ListMin | B::ListMax => {
+                let Value::List(items) = &args[0] else {
+                    unreachable!()
+                };
+                let desc = self.world().desc;
+                let wanted = if kind == B::ListMin {
+                    std::cmp::Ordering::Less
+                } else {
+                    std::cmp::Ordering::Greater
+                };
+                // Ties keep the earliest element, which is what `min` and
+                // `max` on two arguments already do.
+                let found = items.iter().fold(None::<&Value>, |best, item| match best {
+                    Some(best) if compare_values(desc, item, best) != wanted => Some(best),
+                    _ => Some(item),
+                });
+                plain(
+                    found
+                        .cloned()
+                        .map_or_else(|| self.builtin_none(), |value| self.some_value(value)),
+                )
+            }
             B::ListSwap => {
                 let Value::Int(j) = args[2] else {
                     unreachable!()
@@ -392,6 +455,15 @@ impl dyn Host + '_ {
                 )))
             }
 
+            B::MapFirst => {
+                let Value::Map(map) = &args[0] else {
+                    unreachable!()
+                };
+                let found = map.iter().next().map(|(key, value)| {
+                    Value::Tuple(Heap::new(vec![key.to_value(), value.clone()]))
+                });
+                plain(found.map_or_else(|| self.builtin_none(), |entry| self.some_value(entry)))
+            }
             B::SetAdd => {
                 let element = MapKey::of(&args[1]).expect("set element type survived checking");
                 let Value::Set(mut set) = args.swap_remove(0) else {
@@ -493,6 +565,81 @@ impl dyn Host + '_ {
                 plain(Value::Int(deque.len() as i64))
             }
 
+            B::HeapNew => plain(Value::Heap(Heap::new(Vec::new()))),
+            B::HeapPush => {
+                let value = args.pop().expect("arg");
+                let Value::Heap(mut items) = args.pop().expect("arg") else {
+                    unreachable!()
+                };
+                let desc = self.world().desc;
+                let heap = items.make_mut();
+                heap.push(value);
+                let mut at = heap.len() - 1;
+                while at > 0 {
+                    let parent = (at - 1) / 2;
+                    if compare_values(desc, &heap[at], &heap[parent]) != std::cmp::Ordering::Less {
+                        break;
+                    }
+                    heap.swap(at, parent);
+                    at = parent;
+                }
+                Ok((Value::unit(), Some(Value::Heap(items))))
+            }
+            B::HeapPop => {
+                let Value::Heap(mut items) = args.pop().expect("arg") else {
+                    unreachable!()
+                };
+                let desc = self.world().desc;
+                let heap = items.make_mut();
+                let smallest = if heap.is_empty() {
+                    None
+                } else {
+                    let last = heap.len() - 1;
+                    heap.swap(0, last);
+                    let taken = heap.pop();
+                    let mut at = 0;
+                    loop {
+                        let (left, right) = (2 * at + 1, 2 * at + 2);
+                        let mut least = at;
+                        for child in [left, right] {
+                            if child < heap.len()
+                                && compare_values(desc, &heap[child], &heap[least])
+                                    == std::cmp::Ordering::Less
+                            {
+                                least = child;
+                            }
+                        }
+                        if least == at {
+                            break;
+                        }
+                        heap.swap(at, least);
+                        at = least;
+                    }
+                    taken
+                };
+                let result = match smallest {
+                    Some(value) => self.some_value(value),
+                    None => self.builtin_none(),
+                };
+                Ok((result, Some(Value::Heap(items))))
+            }
+            B::HeapPeek => {
+                let Value::Heap(items) = &args[0] else {
+                    unreachable!()
+                };
+                plain(
+                    items
+                        .first()
+                        .cloned()
+                        .map_or_else(|| self.builtin_none(), |value| self.some_value(value)),
+                )
+            }
+            B::HeapLen => {
+                let Value::Heap(items) = &args[0] else {
+                    unreachable!()
+                };
+                plain(Value::Int(items.len() as i64))
+            }
             B::StrLen => {
                 let Value::Str(s) = &args[0] else {
                     unreachable!()
@@ -551,6 +698,32 @@ impl dyn Host + '_ {
                     Some(c) => self.some_value(Value::str(c.to_string())),
                     None => self.builtin_none(),
                 })
+            }
+            B::StrRepeat => {
+                let (Value::Str(s), Value::Int(count)) = (&args[0], &args[1]) else {
+                    unreachable!()
+                };
+                let times = usize::try_from(*count).map_err(|_| {
+                    self.panic_at(module, span, format!("repeat count {count} is negative"))
+                })?;
+                plain(Value::str(s.repeat(times)))
+            }
+            B::StrIsAsciiDigit
+            | B::StrIsAsciiAlpha
+            | B::StrIsAsciiAlphanumeric
+            | B::StrIsAsciiSpace => {
+                let Value::Str(s) = &args[0] else {
+                    unreachable!()
+                };
+                // Non-empty and every character, which is `str.isdigit()`'s
+                // shape: total, so no predicate has to panic.
+                let holds = |c: char| match kind {
+                    B::StrIsAsciiDigit => c.is_ascii_digit(),
+                    B::StrIsAsciiAlpha => c.is_ascii_alphabetic(),
+                    B::StrIsAsciiAlphanumeric => c.is_ascii_alphanumeric(),
+                    _ => c == ' ' || c == '\t' || c == '\n' || c == '\r',
+                };
+                plain(Value::Bool(!s.is_empty() && s.chars().all(holds)))
             }
             B::StrLines => {
                 let Value::Str(s) = &args[0] else {

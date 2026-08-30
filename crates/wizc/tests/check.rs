@@ -29,6 +29,34 @@ fn assert_code(source: &str, code: &str) {
     );
 }
 
+/// A heap has one observable order and it is pop order, so it is not iterable,
+/// not sorted, and not a key ([ADR-0094]).
+#[test]
+fn a_heap_is_not_iterable_sorted_or_a_key() {
+    for (source, code) in [
+        (
+            include_str!(
+                "fixtures/embedded/programs/check/a_heap_is_not_iterable_sorted_or_a_key-01.wzi"
+            ),
+            "not-iterable",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/check/a_heap_is_not_iterable_sorted_or_a_key-02.wzi"
+            ),
+            "map-key-type",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/check/a_heap_is_not_iterable_sorted_or_a_key-03.wzi"
+            ),
+            "missing-bound",
+        ),
+    ] {
+        assert_code(source, code);
+    }
+}
+
 #[test]
 fn parameter_binders_are_irrefutable_and_inout_is_a_plain_name() {
     assert_clean(include_str!(

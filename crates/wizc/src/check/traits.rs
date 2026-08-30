@@ -187,6 +187,10 @@ impl<'a> BlameNode<'a> {
             BlameNode::Borrowed(ty) => {
                 let next = match ty {
                     Ty::List(inner) | Ty::Deque(inner) => Some(BlameNode::Borrowed(inner.as_ref())),
+                    Ty::Heap(inner) if !matches!(wanted, Trait::Ord | Trait::Hash) => {
+                        Some(BlameNode::Borrowed(inner.as_ref()))
+                    }
+                    Ty::Heap(inner) if fails(inner) => Some(BlameNode::Borrowed(inner.as_ref())),
                     Ty::Set(inner) if wanted != Trait::Ord => {
                         Some(BlameNode::Borrowed(inner.as_ref()))
                     }
@@ -233,6 +237,11 @@ impl<'a> BlameNode<'a> {
             }
             BlameNode::Owned(ty) => match ty {
                 Ty::List(inner) | Ty::Deque(inner) => BlameDescent::Next(BlameNode::Owned(*inner)),
+                Ty::Heap(inner) if !matches!(wanted, Trait::Ord | Trait::Hash) => {
+                    BlameDescent::Next(BlameNode::Owned(*inner))
+                }
+                Ty::Heap(inner) if fails(&inner) => BlameDescent::Next(BlameNode::Owned(*inner)),
+                Ty::Heap(inner) => BlameDescent::Leaf(Ty::Heap(inner)),
                 Ty::Set(inner) if wanted != Trait::Ord => {
                     BlameDescent::Next(BlameNode::Owned(*inner))
                 }
@@ -440,7 +449,12 @@ impl Table {
                         steps.push(FormulaStep::Visit(key));
                     }
                     Ty::Set(_) if self.wanted == Trait::Ord => values.push(Formula::never()),
-                    Ty::Set(inner) | Ty::List(inner) | Ty::Deque(inner) => {
+                    // A heap has no language order, and its identity is the
+                    // multiset it holds rather than any key ([ADR-0094]).
+                    Ty::Heap(_) if matches!(self.wanted, Trait::Ord | Trait::Hash) => {
+                        values.push(Formula::never())
+                    }
+                    Ty::Set(inner) | Ty::List(inner) | Ty::Deque(inner) | Ty::Heap(inner) => {
                         steps.push(FormulaStep::Visit(inner));
                     }
                     Ty::Tuple(parts) => {

@@ -101,6 +101,7 @@ date nor untracked prose silently wins.
 | [0091](0091-raw-strings-are-a-word-prefix.md) | `raw` is a string prefix, and the only one the compiler owns |
 | [0092](0092-dot-calls-reach-the-type-s-home-module.md) | A dot-call reaches the receiver type's home module |
 | [0093](0093-an-import-may-name-a-type.md) | An import may name a type, which brings its variants into scope |
+| [0094](0094-the-evidence-gated-collection-surface-lands.md) | The evidence-gated collection surface lands, `Heap` included |
 
 ## Researched and not taken
 

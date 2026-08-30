@@ -6824,6 +6824,7 @@ fn contains_nominal(ty: &Ty, wanted: OpaqueNominal) -> bool {
             Ty::List(inner)
             | Ty::Set(inner)
             | Ty::Deque(inner)
+            | Ty::Heap(inner)
             | Ty::Task(inner)
             | Ty::Chan(inner) => pending.push(inner),
             Ty::Map(key, value) => {

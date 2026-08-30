@@ -1,0 +1,4 @@
+fn main() uses io {
+    var m = Map<Heap<Int>, Int>()
+    print("{m.len()}")
+}

@@ -97,6 +97,8 @@ impl MapKey {
                             work.push(Step::Visit(Source::Value(value)));
                         }
                     }
+                    // A `Heap` derives no `Hash`, so it never reaches a key.
+                    Value::Heap(_) => unreachable!("a Heap is not a map key"),
                     Value::Deque(values) => {
                         work.push(Step::Finish(Shape::Deque(values.len())));
                         for value in values.iter().rev() {

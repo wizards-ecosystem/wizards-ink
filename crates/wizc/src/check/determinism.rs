@@ -488,7 +488,11 @@ impl ChannelShapes {
         match ty {
             Ty::Chan(_) | Ty::Var(_) | Ty::Error => ChannelFormula::always(),
             Ty::Param(index) => ChannelFormula::param(*index),
-            Ty::List(inner) | Ty::Set(inner) | Ty::Deque(inner) | Ty::Task(inner) => self.of(inner),
+            Ty::List(inner)
+            | Ty::Set(inner)
+            | Ty::Deque(inner)
+            | Ty::Heap(inner)
+            | Ty::Task(inner) => self.of(inner),
             Ty::Map(key, value) => {
                 let mut found = self.of(key);
                 found.merge(self.of(value));
@@ -1387,7 +1391,7 @@ impl Checker<'_> {
                     );
                 }
             }
-            Ty::List(inner) | Ty::Set(inner) | Ty::Deque(inner) => {
+            Ty::List(inner) | Ty::Set(inner) | Ty::Deque(inner) | Ty::Heap(inner) => {
                 path.push(Projection::Element(IndexKey::Any));
                 self.collect_cleanup_leaves(inner, &[], path, active, leaves);
                 path.pop();
@@ -2631,7 +2635,7 @@ impl Checker<'_> {
                 },
             ),
             Ty::Param(_) | Ty::Var(_) | Ty::Error => value.insert_unknown(path.clone()),
-            Ty::List(inner) | Ty::Set(inner) | Ty::Deque(inner) => {
+            Ty::List(inner) | Ty::Set(inner) | Ty::Deque(inner) | Ty::Heap(inner) => {
                 path.push(Projection::Element(IndexKey::Any));
                 self.collect_external_channels(inner, site, path, active, value);
                 path.pop();
@@ -2751,6 +2755,7 @@ fn bind_type_args(template: &Ty, actual: &Ty, found: &mut [Option<Ty>]) {
         (Ty::List(left), Ty::List(right))
         | (Ty::Set(left), Ty::Set(right))
         | (Ty::Deque(left), Ty::Deque(right))
+        | (Ty::Heap(left), Ty::Heap(right))
         | (Ty::Task(left), Ty::Task(right))
         | (Ty::Chan(left), Ty::Chan(right)) => bind_type_args(left, right, found),
         (Ty::Map(left_key, left_value), Ty::Map(right_key, right_value)) => {
