@@ -34,7 +34,8 @@ Every file under `src/` is a module named by its filename. Imports:
 ```wzi
 import std.fs as fs                 // standard library — always std-qualified
 import std.env as environment
-import geometry as shapes          // project-local module (src/geometry.wzi)
+import geometry as shapes           // project-local module (src/geometry.wzi)
+import geometry.Shape as Shape      // a pub type inside that module
 ```
 
 - The **standard library is always `std.`-namespaced** (`std.fs`, `std.http`, …); bare
@@ -43,6 +44,31 @@ import geometry as shapes          // project-local module (src/geometry.wzi)
 - Every import explicitly names its binding after `as`: the path chooses the module and
   the binding is the qualifier used in this file. After `import std.env as environment`,
   use `environment.args()`.
+- **A path may end at a `pub` type instead of a module**
+  ([ADR-0093](../decisions/0093-an-import-may-name-a-type.md)), and the binding is then a
+  type name in this file. `Shape` is writable wherever a type is, `Shape(...)` constructs
+  it, and **an imported enum's variants become bare candidates exactly as a local enum's
+  are** ([chapter 6](06-pattern-matching.md)):
+
+  ```wzi
+  import lexer.TokenKind as TokenKind
+
+  fn describe(kind: TokenKind) -> String {
+      match kind {
+          Plus => "plus"
+          Minus => "minus"
+      }
+  }
+  ```
+
+  Every rule around bare variants is unchanged. Two in-scope enums sharing a variant name
+  is `error[ambiguous-variant]` naming both qualified spellings, an opaque type's variants
+  stay unconstructible outside their module, and a new import can turn a bare use into an
+  error but never into a different program. The module form still works, so
+  `lexer.TokenKind.Plus` needs no type import.
+- **Case is grammar in the path too.** A `snake_case` last segment names a module and an
+  `UpperCamel` one names a type, and the binding takes that segment's class:
+  `import lexer.TokenKind as tok` is a naming error.
 - A bare import is `missing-import-alias` with a machine-applicable insertion of the last
   path segment. There are no glob or selective imports.
 - Project module path components and their real `.wzi` filename stems are canonical

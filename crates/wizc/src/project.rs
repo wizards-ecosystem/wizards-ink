@@ -261,14 +261,25 @@ fn module_name(path: &Path) -> String {
         .unwrap_or_else(|| "main".to_string())
 }
 
+/// A project-local module named by an import, whether the path names the
+/// module or a type inside it ([ADR-0093]).
 fn local_imports(module: &ast::Module) -> Vec<String> {
     module
         .items
         .iter()
         .filter_map(|item| match item {
-            ast::Item::Import(import) if import.path.len() == 1 => {
-                Some(import.path[0].text.clone())
-            }
+            ast::Item::Import(import) => match import.path.as_slice() {
+                [name] => Some(name.text.clone()),
+                [name, ty]
+                    if crate::naming::is_canonical(
+                        &ty.text,
+                        crate::naming::NameClass::UpperCamel,
+                    ) =>
+                {
+                    Some(name.text.clone())
+                }
+                _ => None,
+            },
             _ => None,
         })
         .collect()

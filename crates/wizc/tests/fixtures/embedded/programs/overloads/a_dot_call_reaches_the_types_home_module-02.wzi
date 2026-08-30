@@ -1,0 +1,35 @@
+pub enum Kind {
+    Round
+    Square(Int)
+}
+
+pub struct Box {
+    side: Int
+}
+
+pub struct Crate {
+    side: Int
+}
+
+pub fn area(b: Box) -> Int {
+    b.side * b.side
+}
+
+pub fn area(c: Crate) -> Int {
+    c.side
+}
+
+pub fn name(k: Kind) -> String {
+    match k {
+        Round => "round"
+        Square(n) => "square {n}"
+    }
+}
+
+fn label(b: Box) -> String {
+    "private"
+}
+
+pub fn label(k: Kind) -> String {
+    "kind"
+}

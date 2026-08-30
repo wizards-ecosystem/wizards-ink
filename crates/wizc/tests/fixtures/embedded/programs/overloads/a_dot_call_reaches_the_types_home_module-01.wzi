@@ -1,0 +1,15 @@
+import shapes as shapes
+import helpers as helpers
+
+fn area(c: shapes.Crate) -> Int {
+    999
+}
+
+fn main() uses io {
+    let b = shapes.Box(side: 3)
+    print("{b.area()}")
+    let c = shapes.Crate(side: 3)
+    print("{c.area()} {helpers.twice(c)}")
+    let k = shapes.Kind.Square(2)
+    print("{k.name()} {k.label()}")
+}

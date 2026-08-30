@@ -137,15 +137,17 @@ enum Shape {
 let s = Shape.Circle(2.0)
 ```
 
-Variants may carry positional payloads or none. A variant declared in the current module
-or the prelude may be bare in expressions and patterns; imported variants remain qualified.
+Variants may carry positional payloads or none. A variant declared in the current module,
+in the prelude, or in an enum imported by name may be bare in expressions and patterns
+([ADR-0093](../decisions/0093-an-import-may-name-a-type.md)); a variant reached only
+through a module binding stays qualified.
 A payload-bearing variant is a first-class constructor, while a payload-free variant is a
 value and is never called: `Empty`, not `Empty()`
 ([ADR-0050](../decisions/0050-construction-and-patterns.md),
 [ADR-0076](../decisions/0076-nullary-variants-are-values-not-calls.md)). Qualification such
 as `Shape.Circle(2.0)` always works.
 
-Two local/prelude enums that expose the same bare variant make every bare use
+Two in-scope enums that expose the same bare variant make every bare use
 `ambiguous-variant`, even under an expected type; qualification is the only selection.
 When one struct and one variant share a name, explicit field labels or shorthand select
 the struct, qualification selects the variant, `Name()` selects a zero-field struct, and

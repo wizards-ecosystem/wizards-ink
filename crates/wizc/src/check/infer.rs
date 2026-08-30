@@ -2837,11 +2837,12 @@ impl<'a> Checker<'a> {
 
     /// The functions this name could mean, given a first argument.
     ///
-    /// A module's own definitions **shadow** the prelude's, the way a local
-    /// binding shadows an outer one. Without that rule a direct call and a
-    /// dot-call disagreed on the same arguments: the direct one picked the
-    /// local function silently while the dot-call called it ambiguous, and the
-    /// ambiguity was unqualifiable because there is no name for the prelude.
+    /// A module's own definitions **shadow** the prelude's and the receiver
+    /// type's home module, the way a local binding shadows an outer one.
+    /// Without that rule a direct call and a dot-call disagreed on the same
+    /// arguments: the direct one picked the local function silently while the
+    /// dot-call called it ambiguous, and the ambiguity was unqualifiable
+    /// because there is no name for the prelude.
     fn candidates_for(&self, name: &str, first_ty: &Ty) -> Vec<FnId> {
         if matches!(self.u.shallow(first_ty), Ty::Error) {
             return Vec::new();
@@ -2866,15 +2867,44 @@ impl<'a> Checker<'a> {
         if !local.is_empty() {
             return local;
         }
-        let prelude = self
-            .world
-            .prelude_fns
-            .get(name)
-            .cloned()
+        // The receiver's home module ([ADR-0092]): a function written beside
+        // the type it takes is callable on that type. Only `pub` crosses, and
+        // candidacy follows the type rather than the import list, so adding
+        // an import cannot change what an existing dot-call means.
+        let mut outer = self
+            .home_module(first_ty)
+            .filter(|home| *home != self.module_id)
+            .map(|home| {
+                self.world
+                    .module(home)
+                    .values
+                    .get(name)
+                    .map(|def| def.fns().to_vec())
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter(|id| self.world.fn_info(*id).is_pub)
+                    .collect::<Vec<_>>()
+            })
             .unwrap_or_default();
-        fits(self, prelude)
+        outer.extend(
+            self.world
+                .prelude_fns
+                .get(name)
+                .cloned()
+                .unwrap_or_default(),
+        );
+        fits(self, outer)
     }
 
+    /// The module a nominal type is declared in. A type parameter, a tuple, a
+    /// function type and every structural type have none.
+    fn home_module(&self, ty: &Ty) -> Option<ModuleId> {
+        match self.u.shallow(ty) {
+            Ty::Struct(id, _) => Some(self.world.struct_info(id).module),
+            Ty::Enum(id, _) => Some(self.world.enum_info(id).module),
+            _ => None,
+        }
+    }
     /// The argument that fills the first parameter, when it was written with
     /// a label rather than by position.
     ///

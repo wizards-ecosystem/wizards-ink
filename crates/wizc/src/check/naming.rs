@@ -6,11 +6,28 @@ pub(super) fn check_module(module: &ast::Module, diagnostics: &mut Vec<Diagnosti
     for item in &module.items {
         match item {
             ast::Item::Import(import) => {
-                for segment in &import.path {
+                // Case is grammar ([ADR-0055]): a snake_case last segment
+                // names a module and an UpperCamel one names a type, so the
+                // path says what is imported and the binding follows it.
+                let (last, prefix) = match import.path.split_last() {
+                    Some((last, prefix)) => (Some(last), prefix),
+                    None => (None, &import.path[..]),
+                };
+                for segment in prefix {
                     check_name(segment, NameClass::Snake, "module path", diagnostics);
                 }
+                let class = last.map_or(NameClass::Snake, |name| {
+                    if is_canonical(&name.text, NameClass::UpperCamel) {
+                        NameClass::UpperCamel
+                    } else {
+                        NameClass::Snake
+                    }
+                });
+                if let Some(last) = last {
+                    check_name(last, class, "module path", diagnostics);
+                }
                 if let Some(binding) = &import.binding {
-                    check_name(binding, NameClass::Snake, "import binding", diagnostics);
+                    check_name(binding, class, "import binding", diagnostics);
                 }
             }
             ast::Item::Struct(def) => {

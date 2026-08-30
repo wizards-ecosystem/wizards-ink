@@ -99,6 +99,8 @@ date nor untracked prose silently wins.
 | [0089](0089-characters-convert-to-code-points.md) | A character and its code point convert |
 | [0090](0090-integer-arithmetic-answers-on-request.md) | Every trapping numeric operation has a `checked_` partner |
 | [0091](0091-raw-strings-are-a-word-prefix.md) | `raw` is a string prefix, and the only one the compiler owns |
+| [0092](0092-dot-calls-reach-the-type-s-home-module.md) | A dot-call reaches the receiver type's home module |
+| [0093](0093-an-import-may-name-a-type.md) | An import may name a type, which brings its variants into scope |
 
 ## Researched and not taken
 

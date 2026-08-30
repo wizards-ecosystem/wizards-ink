@@ -229,6 +229,63 @@ fn program(sources: &[(&str, &str)]) -> Session {
     Session::from_modules(modules, 0)
 }
 
+/// A function written beside its type is callable on that type from anywhere
+/// ([ADR-0092]). Candidacy follows the receiver's type rather than the import
+/// list, so this module shadows, `pub` still gates, and no import can change
+/// what an existing dot-call means.
+#[test]
+fn a_dot_call_reaches_the_types_home_module() {
+    let session = program(&[
+        (
+            "main",
+            include_str!(
+                "fixtures/embedded/programs/overloads/a_dot_call_reaches_the_types_home_module-01.wzi"
+            ),
+        ),
+        (
+            "shapes",
+            include_str!(
+                "fixtures/embedded/programs/overloads/a_dot_call_reaches_the_types_home_module-02.wzi"
+            ),
+        ),
+        (
+            "helpers",
+            include_str!(
+                "fixtures/embedded/programs/overloads/a_dot_call_reaches_the_types_home_module-03.wzi"
+            ),
+        ),
+    ]);
+    let found = session.diagnostics();
+    assert!(found.is_empty(), "{found:?}");
+    // `b.area()` is the home module's; `c.area()` is this module's, which
+    // shadows the home module's for that type alone.
+    assert_eq!(run(&session), "9\n999 6\nsquare 2 kind\n");
+}
+
+#[test]
+fn a_private_function_does_not_leave_its_module_by_dot_call() {
+    let session = program(&[
+        (
+            "main",
+            include_str!(
+                "fixtures/embedded/programs/overloads/a_dot_call_reaches_the_types_home_module-04.wzi"
+            ),
+        ),
+        (
+            "shapes",
+            include_str!(
+                "fixtures/embedded/programs/overloads/a_dot_call_reaches_the_types_home_module-02.wzi"
+            ),
+        ),
+    ]);
+    let codes: Vec<&str> = session
+        .diagnostics()
+        .iter()
+        .map(|d| d.diagnostic.code)
+        .collect();
+    assert_eq!(codes, vec!["unknown-method"]);
+}
+
 #[test]
 fn a_qualified_call_resolves_inside_the_module_it_names() {
     // An adversarial audit found `m.f(x)` resolving among the *caller's*

@@ -28,6 +28,39 @@ fn codes(modules: &[ModuleData]) -> Vec<&'static str> {
         .collect()
 }
 
+const TYPE_IMPORT_MAIN: &str =
+    include_str!("fixtures/embedded/programs/imports/an_import_may_name_a_type-01.wzi");
+const TYPE_IMPORT_LEXER: &str =
+    include_str!("fixtures/embedded/programs/imports/an_import_may_name_a_type-02.wzi");
+const TYPE_IMPORT_PRIVATE: &str =
+    include_str!("fixtures/embedded/programs/imports/an_import_may_name_a_type-03.wzi");
+const TYPE_IMPORT_MISCASED: &str =
+    include_str!("fixtures/embedded/programs/imports/an_import_may_name_a_type-04.wzi");
+
+/// An import path may end at a `pub` type, and an enum imported that way puts
+/// its variants in scope the way a local enum's are ([ADR-0093]).
+#[test]
+fn an_import_may_name_a_type() {
+    let main = module("main", TYPE_IMPORT_MAIN);
+    let lexer = module("lexer", TYPE_IMPORT_LEXER);
+    assert!(codes(&[main, lexer]).is_empty());
+}
+
+#[test]
+fn a_private_type_does_not_cross_and_the_binding_takes_the_paths_case() {
+    let lexer = module("lexer", TYPE_IMPORT_LEXER);
+    let found = codes(&[module("main", TYPE_IMPORT_PRIVATE), lexer]);
+    assert_eq!(found.first(), Some(&"unknown-type"), "{found:?}");
+    let lexer = module("lexer", TYPE_IMPORT_LEXER);
+    assert_eq!(
+        codes(&[module("main", TYPE_IMPORT_MISCASED), lexer])
+            .into_iter()
+            .filter(|code| *code == "noncanonical-name")
+            .count(),
+        1
+    );
+}
+
 #[test]
 fn the_written_binding_is_the_only_qualifier() {
     let main = module("main", ALIAS_MAIN);

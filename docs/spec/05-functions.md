@@ -89,8 +89,23 @@ Rules:
 
 - Resolution is type-directed: after `x.`, exactly the in-scope functions accepting
   `x`'s type as first parameter are candidates (that is also what autocomplete shows).
-  Two in-scope candidates with the same name and matching first parameter is a compile
-  error asking for qualification (`geometry.area(x)`).
+  **In scope** means this module's functions, and the `pub` functions of the module that
+  declares `x`'s type — its **home module**
+  ([ADR-0092](../decisions/0092-dot-calls-reach-the-type-s-home-module.md)). A function
+  written beside the type it takes is therefore callable on that type from anywhere, and
+  the prelude is every value's fallback because the prelude declares `List`, `Map`,
+  `String` and the rest. A nominal `struct` or `enum` has one home module; a type
+  parameter, a tuple and a function type have none, so they see this module and the
+  prelude only. This module shadows: a fitting local function is the call, which is what
+  keeps `area(b)` and `b.area()` answering the same. Because a type has one home module,
+  overlapping functions inside a module are refused where they are declared, and this
+  module shadows, **a receiver never ends with two fitting candidates**. The qualified
+  spelling `geometry.area(x)` is how a reader names the module they mean, not how they
+  repair an ambiguity.
+
+  Candidacy follows the receiver's type, never the import list, so adding an import can
+  never change what an existing dot-call means. The cost is that a helper in a third
+  module is written `utils.twice(b)` rather than `b.twice()`.
 - **A name therefore carries several functions**, as long as no single argument could
   match two of them — `describe(p: Pixel)` and `describe(s: Sound)` coexist, and so do
   a `close` per resource in a module ([chapter 12](12-resources.md)). Two whose first

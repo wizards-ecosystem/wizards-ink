@@ -1,0 +1,6 @@
+import shapes as shapes
+
+fn main() uses io {
+    let b = shapes.Box(side: 3)
+    print("{b.label()}")
+}

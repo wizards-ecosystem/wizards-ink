@@ -1,0 +1,17 @@
+import lexer as lexer
+import lexer.TokenKind as TokenKind
+import lexer.Token as Token
+
+fn describe(t: Token) -> String {
+    match t.kind {
+        Plus => "plus"
+        Name(text) => "name {text}"
+        End => "end"
+    }
+}
+
+fn main() uses io {
+    let t = Token(kind: TokenKind.Name("x"), at: 1)
+    print("{describe(t)} {describe(lexer.end())}")
+    print("{TokenKind.Plus == lexer.TokenKind.Plus}")
+}

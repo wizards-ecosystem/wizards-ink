@@ -1,0 +1,5 @@
+import lexer.TokenKind as kind
+
+fn main() uses io {
+    print("{kind.Plus}")
+}

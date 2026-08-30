@@ -966,12 +966,32 @@ impl World {
         &self.modules[id.0 as usize]
     }
 
+    /// Whether a type may be named outside the module that declares it.
+    pub fn type_is_pub(&self, def: TypeDef) -> bool {
+        match def {
+            TypeDef::Struct(id) => self.struct_info(id).is_pub,
+            TypeDef::Enum(id) => self.enum_info(id).is_pub,
+        }
+    }
+
     pub fn bare_variants(&self, module: ModuleId, name: &str) -> Vec<(EnumId, u32)> {
         let mut found = self.modules[module.0 as usize]
             .variants
             .get(name)
             .cloned()
             .unwrap_or_default();
+        // An enum imported by name is in scope the way a local one is
+        // ([ADR-0093]); its own module's variants are already above.
+        for def in self.modules[module.0 as usize].types.values() {
+            let TypeDef::Enum(id) = def else { continue };
+            let info = self.enum_info(*id);
+            if info.module == module || info.is_opaque {
+                continue;
+            }
+            if let Some(index) = info.variants.iter().position(|(n, _)| n == name) {
+                found.push((*id, index as u32));
+            }
+        }
         if let Some(ValueDef::Variant(enm, variant)) = self.prelude_values.get(name) {
             let info = self.enum_info(*enm);
             if !info.is_opaque || info.module == module {
@@ -1879,7 +1899,20 @@ impl World {
                 continue;
             }
             let segments: Vec<&str> = import.path.iter().map(|n| n.text.as_str()).collect();
-            let resolved = match segments.as_slice() {
+            // A path may name a module or a `pub` type inside one ([ADR-0093]).
+            let (module_path, type_name) = match segments.split_last() {
+                Some((last, prefix))
+                    if !prefix.is_empty()
+                        && crate::naming::is_canonical(
+                            last,
+                            crate::naming::NameClass::UpperCamel,
+                        ) =>
+                {
+                    (prefix.to_vec(), Some(*last))
+                }
+                _ => (segments.clone(), None),
+            };
+            let resolved = match module_path.as_slice() {
                 ["std", name] => match self.std_module_id(name) {
                     Some(id) => Some(id),
                     None => {
@@ -1908,12 +1941,15 @@ impl World {
                     diagnostics.push(Diagnostic::error(
                         "unknown-module",
                         import.span,
-                        "imports are `import std.<module> as <name>` or `import <project_module> as <name>`",
+                        "imports are `import std.<module> as <name>`, `import <project_module> as <name>`, or either followed by `.<Type>`",
                     ));
                     None
                 }
             };
-            if let Some(id) = resolved {
+            let Some(id) = resolved else {
+                continue;
+            };
+            let Some(type_name) = type_name else {
                 assert!(
                     self.modules[module_id.0 as usize]
                         .imports
@@ -1921,7 +1957,22 @@ impl World {
                         .is_none(),
                     "an import binding was overwritten"
                 );
-            }
+                continue;
+            };
+            let found = self.modules[id.0 as usize].types.get(type_name).copied();
+            let Some(def) = found.filter(|def| self.type_is_pub(*def)) else {
+                let module_name = self.modules[id.0 as usize].name.clone();
+                diagnostics.push(Diagnostic::error(
+                    "unknown-type",
+                    import.span,
+                    match found {
+                        Some(_) => format!("`{type_name}` is not `pub` in `{module_name}`"),
+                        None => format!("`{module_name}` has no type `{type_name}`"),
+                    },
+                ));
+                continue;
+            };
+            self.modules[module_id.0 as usize].types.insert(alias, def);
         }
     }
 
