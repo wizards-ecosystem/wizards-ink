@@ -251,7 +251,7 @@ pub fn render(session: &Session, private: bool) -> String {
             }
             if entry.effects.is_empty() && entry.kind == "fn" {
                 page.push_str(
-                    "<p class=\"pure\">inferred: pure — the current body cannot touch the world</p>",
+                    "<p class=\"pure\">inferred: authority-free — the current body cannot touch the world</p>",
                 );
             } else if !entry.effects.is_empty() {
                 page.push_str(&format!(
@@ -261,7 +261,7 @@ pub fn render(session: &Session, private: bool) -> String {
             }
             if let Some(declared) = &entry.declared {
                 let declared = if declared.is_empty() {
-                    "pure".to_string()
+                    "authority-free".to_string()
                 } else {
                     format!("uses {}", escape(&declared.join(", ")))
                 };

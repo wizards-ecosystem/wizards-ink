@@ -487,7 +487,7 @@ fn verify_clauses(
             )
         } else if wanted.is_empty() {
             (
-                "drop the clause — a bare signature is a proof of purity".to_string(),
+                "drop the clause — a bare signature is a proof of authority freedom".to_string(),
                 Applicability::MachineApplicable,
             )
         } else {

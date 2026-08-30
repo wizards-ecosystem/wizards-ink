@@ -1582,7 +1582,7 @@ fn effects(file: Option<&Path>, json: bool) -> ExitCode {
             println!("{current}");
         }
         let mut shown = if row.effects.is_empty() {
-            "pure".to_string()
+            "authority-free".to_string()
         } else {
             row.effects.join(", ")
         };
