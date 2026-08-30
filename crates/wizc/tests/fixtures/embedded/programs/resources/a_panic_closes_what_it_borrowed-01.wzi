@@ -1,0 +1,10 @@
+fn rename(l: inout Ledger, to: String) uses io {
+    l.name = to
+    assert 1 == 2
+}
+
+fn main() uses io {
+    var ledger = open("held").unwrap()
+    rename(&ledger, "renamed")
+    close(ledger)
+}

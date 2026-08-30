@@ -25,12 +25,15 @@ fn open(name: String) -> Result<Ledger, String> {
     }
 }
 
-// `inout` borrows without consuming — the resource is used, not given up.
-fn record(l: inout Ledger, amount: Int) {
+// `inout` borrows without consuming: the resource is used, not given up. The
+// clause is the unwind path, and a design test for the rule: a frame that
+// panics while holding a borrowed resource never writes it back, so it closes
+// it, and closing a Ledger prints.
+fn record(l: inout Ledger, amount: Int) uses io {
     l.entries.push(amount)
 }
 
-fn total(l: inout Ledger) -> Int {
+fn total(l: inout Ledger) -> Int uses io {
     var sum = 0
     for amount in l.entries {
         sum += amount

@@ -1,0 +1,14 @@
+fn inner(l: inout Ledger, to: String) uses io {
+    l.name = to
+}
+
+fn outer(l: inout Ledger) uses io {
+    inner(&l, "renamed")
+    assert 1 == 2
+}
+
+fn main() uses io {
+    var ledger = open("held").unwrap()
+    outer(&ledger)
+    close(ledger)
+}

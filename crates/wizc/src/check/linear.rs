@@ -380,14 +380,18 @@ impl<'a> Walk<'a> {
         }
         for (slot, param) in info.params.iter().enumerate() {
             if param.inout && self.world.is_linear(info.module, &param.ty, &info.bounds) {
+                let slot = slot as u32;
                 self.state.insert(
-                    slot as u32,
+                    slot,
                     Status {
                         name: param.span,
                         ty: param.ty.clone(),
                         ownership: Ownership::Borrowed,
                     },
                 );
+                // In the block, so an unwind plan can find it: a frame that
+                // panics never writes back, so it owns what it took ([R-CALL]).
+                self.blocks.last_mut().expect("a block").push(slot);
             } else {
                 self.bind_pattern(param.pattern);
             }
@@ -610,10 +614,17 @@ impl<'a> Walk<'a> {
                 let Some(status) = self.state.get(slot) else {
                     continue;
                 };
-                if let Ownership::Live { moved } = &status.ownership {
+                let live_moves = match &status.ownership {
+                    Ownership::Live { moved } => Some(moved.keys().cloned().collect()),
+                    // A taken `inout` value is not written back on this path,
+                    // so the frame that took it closes it ([R-CALL] step 6).
+                    Ownership::Borrowed => Some(Vec::new()),
+                    _ => None,
+                };
+                if let Some(moved) = live_moves {
                     live.push(Drop {
                         slot: *slot,
-                        moved: moved.keys().cloned().collect(),
+                        moved,
                         ty: status.ty.clone(),
                     });
                 }

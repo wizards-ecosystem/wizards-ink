@@ -15,7 +15,7 @@ fn maybe(b: Bool) -> Result<Int, String> {
     if b { Ok(1) } else { Err("nope") }
 }
 
-fn note(h: inout Handle, n: Int) {
+fn note(h: inout Handle, n: Int) uses io {
     h.log.push(n)
 }
 

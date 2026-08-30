@@ -11,7 +11,7 @@ fn close(h: Handle) uses io {
     }
 }
 
-fn note(h: inout Handle, n: Int) -> Result<Int, String> {
+fn note(h: inout Handle, n: Int) -> Result<Int, String> uses io {
     if n < 0 {
         return Err("negative")
     }

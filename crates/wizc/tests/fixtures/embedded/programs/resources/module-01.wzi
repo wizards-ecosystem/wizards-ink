@@ -12,6 +12,6 @@ fn open(name: String) -> Result<Ledger, String> {
     if name.byte_count() == 0 { Err("empty") } else { Ok(Ledger(name: name)) }
 }
 
-fn label(l: inout Ledger) -> String {
+fn label(l: inout Ledger) -> String uses io {
     l.name
 }

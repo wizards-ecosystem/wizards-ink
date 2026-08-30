@@ -72,7 +72,10 @@ capture rule. Both now use real prelude operations (`sort` and `map`).
 
 ## The two hard bootstrap blockers
 
-Both found by the rehearsal, both reproduced independently, neither fixed here.
+Both found by the rehearsal, both reproduced independently. **Both are closed**, by
+[ADR-0089](../decisions/0089-characters-convert-to-code-points.md) and
+[ADR-0090](../decisions/0090-integer-arithmetic-answers-on-request.md); the diagnoses that
+follow are what those records were written against.
 
 **1. A Wizzy lexer cannot implement Wizzy's own lexical spec.** There is no conversion
 between a character and its code point. The prelude has `chars`, `byte_count`, and
@@ -99,20 +102,29 @@ its correctness budget.
 
 Softer, same family: guest recursion is capped at 4,000 frames on both backends and the cap
 is an uncatchable panic, so a self-hosted recursive-descent parser must count its own depth
-and refuse first. The limit is in no spec chapter.
+and refuse first. That limit is now normative in [spec/07](../spec/07-errors.md), which is
+what lets a parser budget beneath it.
 
 ## The worst friction, ranked
 
-**Always-on interpolation makes embedded source nearly unwritable, and fails badly.** A
-compiler is a program about programs, so it embeds source in tests, fixtures, and messages
-that quote code. Every `{` and `}` in all of it doubles, and there is no raw-string form by
-design ([spec/08](../spec/08-strings.md)). The failure mode is the problem: an unescaped
-brace does not report a brace. The lexer enters hole mode and parses the embedded program
-as Wizzy, so a missing `{` produced fourteen cascading errors including
-`error[no-semicolons]: Wizzy has no semicolons` pointing *inside a string literal*. It also
-reaches the lexer being written, where `"{"` is unwritable and the arm matching a brace
-must be spelled `"{{"`. Both independent passes raised this without seeing each other's
-work.
+**Always-on interpolation made embedded source nearly unwritable, and failed badly.**
+Closed by [ADR-0091](../decisions/0091-raw-strings-are-a-word-prefix.md). A compiler is a
+program about programs, so it embeds source in tests, fixtures, and messages that quote
+code. Every `{` and `}` in all of it doubled, and there was no raw-string form by design.
+The failure mode was the problem: an unescaped brace did not report a brace. The lexer
+entered hole mode and parsed the embedded program as Wizzy, so a missing `{` produced
+fourteen cascading errors including `error[no-semicolons]: Wizzy has no semicolons`
+pointing *inside a string literal*. It also reached the lexer being written, where `"{"`
+was unwritable and the arm matching a brace had to be spelled `"{{"`. Both independent
+passes raised this without seeing each other's work.
+
+`raw"..."` and `raw"""..."""` answer the unwritability, and the cascade with it wherever
+embedded source now lives. **The cascade itself is not fixed**: an unescaped brace in an
+ordinary interpolating string still opens a hole and still reports whatever the text
+inside it looks like. That is a defect against
+[ADR-0047](../decisions/0047-diagnostics-are-answerable.md) and it is still open; it is a
+smaller one now, because the text most likely to contain a stray brace has somewhere else
+to live.
 
 **UFCS stops at the module boundary.** `p.area()` resolves only against the current module
 and the prelude; an imported `pub fn` is never a dot-call candidate. This is deliberate
@@ -196,15 +208,28 @@ over the release-pass change.
    build progress there, so a clean build aborted the script. Native calls now run through
    one helper that judges them by exit code.
 2. **Cleanup-slot unification.** Done here.
-3. **A panic inside a callee holding an `inout` linear value leaks it in both frames.**
-   Found by the adversarial pass, reproduced, not fixed. The callee marks a linear `inout`
-   parameter `Ownership::Borrowed` and excludes it from its own unwind plan, correctly,
-   because the caller still owns it; the caller's register was moved out at the call, and
-   the writeback that fills the hole runs only on a normal return. The ownership threading
-   `x = f(x_owned)` has no unwind arm. Both backends agree, because the gap is
-   architectural rather than a backend choice. Narrow (it needs a panic while a
-   linear-containing value is threaded `inout`) but exactly what a self-hosted compiler
-   does with file handles.
-4. **The three blockers above**: `ord`/`chr`, catchable arithmetic, and a raw-string form.
-   The rehearsal's conclusion is that these three close both hard blockers and the worst
-   friction, and that everything else it found is real but survivable.
+3. **A panic inside a callee holding an `inout` linear value leaked it in both frames.
+   Done.** The callee marked a linear `inout` parameter `Ownership::Borrowed` and excluded
+   it from its own unwind plan, on the reasoning that the caller still owns it; the
+   caller's register was moved out at the call, and the writeback that fills the hole runs
+   only on a normal return. The ownership threading `x = f(x_owned)` had no unwind arm, so
+   neither frame closed the value. The Core relation already says which frame owns it:
+   `[R-CALL]` step 6 has an abnormal exit write nothing back, because "the taken values are
+   owned by this frame and its structural cleanup closes them while the caller is also
+   unwinding". A taken linear `inout` now joins the frame's block and its unwind plans, and
+   nothing else changed: normal exits still write back and still never clean it. One
+   consequence is visible in signatures, and it is the same one an owned linear parameter
+   has always had: a function that borrows a linear value carries its `close`'s authority,
+   because a panic there is the last frame holding it. Pinned by
+   `a_panic_closes_what_it_borrowed`, nested case included, through `run_both`.
+4. **The three blockers above. Done**, by
+   [ADR-0089](../decisions/0089-characters-convert-to-code-points.md) (`code_point` and
+   `character`), [ADR-0090](../decisions/0090-integer-arithmetic-answers-on-request.md) (a
+   `checked_` partner for every trapping numeric operation, and the call-depth limit made
+   normative), and [ADR-0091](../decisions/0091-raw-strings-are-a-word-prefix.md) (`raw` as
+   a string prefix). The rehearsal's conclusion was that these three close both hard
+   blockers and the worst friction, and that everything else it found is real but
+   survivable. What it found and this did not close is listed under the friction ranking
+   above, unchanged: the module boundary UFCS decision, imported-variant qualification,
+   `Map.remove`'s complexity, and the missing collection operations. None of them blocks
+   starting the self-hosted compiler; each will be met while writing it.

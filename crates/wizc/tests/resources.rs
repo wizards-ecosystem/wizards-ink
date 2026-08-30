@@ -723,6 +723,28 @@ fn a_failed_assertion_closes_what_it_leaves() {
     assert!(panic.contains("assertion failed: 1 == 2"), "{panic}");
 }
 
+/// A frame that panics never writes an `inout` back, so it owns what it took
+/// and its cleanup closes it ([R-CALL] step 6 of the Core relation). The
+/// callee marks the parameter borrowed and the caller's register was moved out
+/// at the call, so before this neither frame closed it and every such panic
+/// leaked.
+#[test]
+fn a_panic_closes_what_it_borrowed() {
+    let (out, panic) = run_both(include_str!(
+        "fixtures/embedded/programs/resources/a_panic_closes_what_it_borrowed-01.wzi"
+    ));
+    assert_eq!(out, "closed renamed\n");
+    assert!(panic.contains("assertion failed: 1 == 2"), "{panic}");
+
+    // Nested borrows close exactly once: the inner frame took it, so the
+    // outer frame's hole stays empty on the way out.
+    let (out, panic) = run_both(include_str!(
+        "fixtures/embedded/programs/resources/a_panic_closes_what_it_borrowed-02.wzi"
+    ));
+    assert_eq!(out, "closed renamed\n");
+    assert!(panic.contains("assertion failed: 1 == 2"), "{panic}");
+}
+
 #[test]
 fn a_trapping_store_closes_what_it_leaves() {
     let (out, panic) = run_both(include_str!(

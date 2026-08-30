@@ -113,6 +113,21 @@ capture summary. A `close` may not abandon its own argument back to implicit cle
 re-enter itself: returning without structurally consuming the argument is
 `resource-close-escape`. It has to consume it on every path.
 
+An `inout` argument is *taken* for the duration of the call and written back when the call
+returns ([ADR-0003](../decisions/0003-value-semantics-inout.md)). A panic, a cancellation,
+or a termination never returns, so it never writes back, and the frame that took the value
+is the one that closes it. That is why a function borrowing a linear value carries its
+`close`'s authority even when nothing on its ordinary path closes anything:
+
+```wzi
+fn record(l: inout Ledger, amount: Int) uses io {
+    l.entries.push(amount)      // and if this frame panics, it closes `l`
+}
+```
+
+The clause is not about the ordinary path. It is the honest statement that this frame can
+be the last one holding the ledger.
+
 ## Structural linearity
 
 A tuple, struct, enum, `List`, `Map`, or `Deque` is linear when any value it may contain is
