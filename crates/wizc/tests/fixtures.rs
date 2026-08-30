@@ -40,6 +40,10 @@ const UNPARSED_HOLE_TYPO: &str = include_str!(
     "fixtures/embedded/syntax-errors/strings/an_unparsed_hole_is_reported_at_its_brace-02.wzi"
 );
 
+const UNPARSED_HOLE_NESTED: &str = include_str!(
+    "fixtures/embedded/syntax-errors/strings/an_unparsed_hole_is_reported_at_its_brace-03.wzi"
+);
+
 fn fixture_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures")
 }
@@ -297,6 +301,9 @@ fn removed_collection_forms_name_their_replacements() {
 fn an_unparsed_hole_is_reported_at_its_brace() {
     assert_eq!(syntax_codes(UNPARSED_HOLE_EMBEDDED), vec!["unparsed-hole"]);
     assert_eq!(syntax_codes(UNPARSED_HOLE_TYPO), vec!["unparsed-hole"]);
+    // A string nested inside the hole carries holes of its own; the skip
+    // counts them rather than stopping at the first close it meets.
+    assert_eq!(syntax_codes(UNPARSED_HOLE_NESTED), vec!["unparsed-hole"]);
 
     // The fix-it makes the literal brace the author meant.
     let lexed = wizc::syntax::lexer::lex(UNPARSED_HOLE_TYPO);

@@ -1630,13 +1630,15 @@ impl<'s> Parser<'s> {
     /// ([ADR-0047](../../../../docs/decisions/0047-diagnostics-are-answerable.md)).
     fn unparsed_hole(&mut self, brace: Span, before: usize) {
         self.diagnostics.truncate(before);
+        // The lexer cannot close the enclosing string while a hole is open,
+        // so the only `"` this can meet belongs to a string nested inside the
+        // hole, and stopping there would leave the rest of it unread.
         let mut depth = 0u32;
         while !self.at_eof() {
             match self.nth(0) {
                 T::HoleOpen => depth += 1,
                 T::HoleClose if depth == 0 => break,
                 T::HoleClose => depth -= 1,
-                T::StringClose | T::Eof => break,
                 _ => {}
             }
             self.advance();
@@ -1666,8 +1668,13 @@ impl<'s> Parser<'s> {
                 Applicability::MaybeIncorrect,
             ),
         );
-        let end = self.cur_span().start.max(brace.end);
-        self.unparsed_holes.push(Span::new(brace.start, end));
+        // Only a hole whose close was found is claimed as text. Running to the
+        // end of the file means the boundary was never seen, and the lexer's
+        // own complaint about it is the useful one.
+        if self.at(T::HoleClose) {
+            self.unparsed_holes
+                .push(Span::new(brace.start, self.cur_span().start));
+        }
     }
 
     fn string_expr(&mut self) -> MarkClosed {
