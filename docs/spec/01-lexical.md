@@ -61,10 +61,18 @@ A line **continues** onto the next (the newline is not a terminator) if and only
 
 1. it ends inside an open delimiter — `(`, `[`, `{` of an expression context — or
 2. it ends with a binary operator, `=`, `=>`, or `,` — or
-3. it ends with `.`, or `?.`, or the **next** line's first token is `.` or `?.`
-   (field/call chains) — or
+3. it ends with `.`, or `?.`, or the **next** line's first token is `.`, `?.`, or **an
+   operator that cannot begin an expression**
+   ([ADR-0096](../decisions/0096-a-leading-operator-continues-its-line.md)) — or
 4. it is part of a `fn` or `test` header and the **next** line's first token is `->`, `uses`,
    or `{`
+
+Rule 3's leading operator set is every infix operator except `..` and `..=`, which are
+excluded because `..` can begin something: it is the rest-pattern marker, and a struct
+pattern separates its fields by newlines. `-` needs no exception, because the whitespace
+rule below already tells the two readings apart: a flush `-c` is negation and starts a
+statement, a spaced `- c` is subtraction and continues the line. `wzi fmt` writes the
+leading form for operators as it does for dots.
 
 Rule 4 covers headers only, and exists because a header has parts a body does not: a
 signature too long for one line breaks before its return type or its effects, and the `{`
@@ -74,8 +82,11 @@ takes its `{` on the line that introduces it, with no exception, because there i
 there to wrap.
 
 ```wzi
-let total = price +
-    tax                    // continues: line ended with `+`
+let total = price
+    + tax                  // continues: next line starts with `+`
+
+let ready = signed
+    && paid                // and `wzi fmt` writes this form
 
 let point = Point(
     x: 1.0,

@@ -181,6 +181,28 @@ impl<'s> Parser<'s> {
         self.nth(n)
     }
 
+    /// Whether the next line continues this one.
+    fn continues_past_newlines(&self) -> bool {
+        let mut ahead = 0;
+        while self.nth(ahead) == T::Newline {
+            ahead += 1;
+        }
+        continues_before(self.nth(ahead), self.flush_right_at(ahead))
+    }
+
+    /// The token `ahead` of the cursor ends flush against the next raw token.
+    fn flush_right_at(&self, ahead: usize) -> bool {
+        match self.sig.get(self.pos + ahead) {
+            Some(&i) => self.lexed.tokens.get(i + 1).is_some_and(|t| {
+                !matches!(
+                    t.kind,
+                    T::Whitespace | T::Newline | T::Comment | T::DocComment
+                )
+            }),
+            None => false,
+        }
+    }
+
     fn at_past_newlines(&self, kind: TokenKind) -> bool {
         self.peek_past_newlines() == kind
     }
@@ -1018,7 +1040,7 @@ impl<'s> Parser<'s> {
             }
             if self.nl_significant {
                 if self.at(T::Newline) {
-                    if continues_before(self.peek_past_newlines()) {
+                    if self.continues_past_newlines() {
                         self.skip_newlines();
                     } else {
                         break;
@@ -1947,8 +1969,18 @@ pub fn continues_after(kind: TokenKind) -> bool {
 
 /// Whether a line starting with this token continues the one before it
 /// ([spec/01](../../../../docs/spec/01-lexical.md) rule 3).
-pub fn continues_before(kind: TokenKind) -> bool {
+///
+/// Every infix operator except `..` and `..=`, which are excluded because `..`
+/// can begin something: it is the rest-pattern marker, and a struct pattern
+/// separates its fields by newlines ([ADR-0096]). `flush_right` is whether the
+/// token touches what follows it, which is what tells negation from
+/// subtraction; nothing else in the set has a prefix reading.
+pub fn continues_before(kind: TokenKind, flush_right: bool) -> bool {
+    if kind == T::Minus {
+        return !flush_right;
+    }
     matches!(kind, T::Dot | T::QuestionDot)
+        || (infix_bp(kind).is_some() && !matches!(kind, T::DotDot | T::DotDotEq))
 }
 
 fn infix_bp(kind: TokenKind) -> Option<(u8, u8)> {
@@ -2245,6 +2277,36 @@ mod tests {
     fn an_import_without_as_is_left_for_the_migration_diagnostic() {
         parse_ok("import std.fs\n");
         assert_eq!(parse_codes("import std.fs as\n"), vec!["expected"]);
+    }
+
+    /// A line beginning with an operator that cannot begin an expression
+    /// continues the one before it ([ADR-0096]). `..` is excluded because it
+    /// opens a rest-pattern, and a flush `-` is negation.
+    #[test]
+    fn a_leading_operator_continues_its_line() {
+        for operator in [
+            "&&", "||", "??", "==", "!=", "<", "<=", ">", ">=", "+", "*", "/", "%",
+        ] {
+            parse_ok(&format!(
+                "fn f() {{\n    let x = a\n        {operator} b\n}}\n"
+            ));
+        }
+        parse_ok("fn f() {\n    let x = a\n        - b\n}\n");
+        // Flush against its operand, `-b` is negation, so the line before it
+        // has already ended and the statement is `-b`.
+        assert_eq!(
+            parse_codes("fn f() {\n    let x = a\n        -b\n}\n"),
+            Vec::<&str>::new()
+        );
+        assert!(
+            parse_codes("fn f() {\n    let x = a\n        ..b\n}\n")
+                .contains(&"expected-expression"),
+            "`..` opens a rest-pattern and must not continue a line"
+        );
+        // The rest-pattern spelling the exclusion protects.
+        parse_ok(
+            "fn f(u: User) -> Int {\n    match u {\n        User(id: n,\n            ..) => n\n    }\n}\n",
+        );
     }
 
     #[test]

@@ -103,6 +103,7 @@ date nor untracked prose silently wins.
 | [0093](0093-an-import-may-name-a-type.md) | An import may name a type, which brings its variants into scope |
 | [0094](0094-the-evidence-gated-collection-surface-lands.md) | The evidence-gated collection surface lands, `Heap` included |
 | [0095](0095-removing-a-map-entry-is-constant-time.md) | Removing a map entry is constant time; a tombstone holds the order |
+| [0096](0096-a-leading-operator-continues-its-line.md) | A leading operator continues its line, and `wzi fmt` writes that form |
 
 ## Researched and not taken
 

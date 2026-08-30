@@ -1,0 +1,20 @@
+fn both_directions(signed: Bool, paid: Bool, refunded: Bool) -> Bool {
+    let trailing = signed &&
+        paid
+    let leading = signed
+        && paid
+    let commented = signed && // continue through this comment
+        paid
+    trailing && leading && commented && !refunded
+}
+
+fn arithmetic(price: Int, tax: Int) -> Int {
+    let sum = price
+        + tax
+    let difference = price
+        - tax
+    // Flush against its operand, `-tax` is negation and starts a statement.
+    let negated = price
+    let _ = -tax
+    sum + difference + negated
+}

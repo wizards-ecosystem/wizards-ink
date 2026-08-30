@@ -26,6 +26,13 @@ const TRAILING_TRIPLE_QUOTE: &str =
 const RAW_PREFIX_GAP: &str =
     include_str!("fixtures/embedded/syntax-errors/strings/raw_prefix_touches_its_quote-01.wzi");
 
+const LEADING_OPERATORS: &str = include_str!(
+    "fixtures/embedded/layout-inputs/line-continuation/a_leading_operator_continues_its_line-01.wzi"
+);
+const WIDE_CHAIN: &str = include_str!(
+    "fixtures/embedded/layout-inputs/line-continuation/a_leading_operator_continues_its_line-02.wzi"
+);
+
 fn fixture_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures")
 }
@@ -273,6 +280,29 @@ fn a_standalone_numeric_dot_is_an_int_followed_by_a_missing_field() {
 #[test]
 fn removed_collection_forms_name_their_replacements() {
     assert_eq!(syntax_codes(REMOVED_EMPTY_MAP), vec!["empty-map-literal"]);
+}
+
+/// Both continuation directions parse, and `wzi fmt` writes the leading one
+/// ([ADR-0096]).
+#[test]
+fn a_wrapped_operator_is_written_leading() {
+    assert!(syntax_codes(LEADING_OPERATORS).is_empty());
+    let canonical = wizc::fmt::format(WIDE_CHAIN).expect("a wide chain formats");
+    assert!(
+        canonical.contains("\n        && epsilon\n"),
+        "the operator leads its line:\n{canonical}"
+    );
+    assert_eq!(
+        wizc::fmt::format(&canonical).expect("idempotent"),
+        canonical
+    );
+    // The trailing form the author may type is accepted and rewritten.
+    let trailing = canonical.replace("\n        && epsilon", " &&\n        epsilon");
+    assert_ne!(trailing, canonical);
+    assert_eq!(
+        wizc::fmt::format(&trailing).expect("the trailing form formats"),
+        canonical
+    );
 }
 
 #[test]

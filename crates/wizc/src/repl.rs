@@ -117,12 +117,12 @@ impl Repl {
         // A leading continuation cannot be attached after the previous entry
         // has run. Use the accepted trailing form to keep the entry open.
         if !self.statements.is_empty()
-            && let Some(first) = first_kind(entry)
-            && crate::syntax::parser::continues_before(first)
+            && let Some((first, flush_right)) = first_kind(entry)
+            && crate::syntax::parser::continues_before(first, flush_right)
         {
             return Answer::Rejected(Rejection::bare(
                 "error: this line continues the entry before it, and that one has already run\n  \
-                 = help: end the previous line with `.` or `?.` so the session buffers the chain",
+                 = help: end the previous line with the operator so the session buffers it",
             ));
         }
         if is_item(entry) {
@@ -483,18 +483,20 @@ fn rename(entry: &str, from: &str, to: &str) -> String {
     out
 }
 
-fn first_kind(entry: &str) -> Option<crate::syntax::token::TokenKind> {
+/// The first significant token of an entry, and whether it touches what
+/// follows it, which is what tells a leading `-` from a negation.
+fn first_kind(entry: &str) -> Option<(crate::syntax::token::TokenKind, bool)> {
     use crate::syntax::token::TokenKind as T;
-    crate::syntax::lexer::lex(entry)
-        .tokens
-        .iter()
-        .map(|t| t.kind)
-        .find(|k| {
-            !matches!(
-                k,
-                T::Whitespace | T::Newline | T::Comment | T::DocComment | T::Eof
-            )
-        })
+    let significant = |k: &T| {
+        !matches!(
+            k,
+            T::Whitespace | T::Newline | T::Comment | T::DocComment | T::Eof
+        )
+    };
+    let tokens = crate::syntax::lexer::lex(entry).tokens;
+    let at = tokens.iter().position(|t| significant(&t.kind))?;
+    let flush_right = tokens.get(at + 1).is_some_and(|t| significant(&t.kind));
+    Some((tokens[at].kind, flush_right))
 }
 
 /// Whether an entry is still open — a brace, paren or bracket it has not
@@ -1152,10 +1154,18 @@ mod tests {
         printed(&mut repl, "let t = s");
         let report = rejected(&mut repl, "    .to_upper()");
         assert!(
-            report.contains("end the previous line with `.`"),
+            report.contains("end the previous line with the operator"),
             "{report}"
         );
         assert_eq!(printed(&mut repl, "t"), "hello\n");
         assert!(repl.source().contains("let t = s\n"), "{}", repl.source());
+
+        // A binary operator leads a line the same way ([ADR-0096]), and a
+        // flush `-` is negation, so it opens an entry rather than continuing
+        // one.
+        let mut numbers = Repl::new();
+        printed(&mut numbers, "let n = 5");
+        assert!(rejected(&mut numbers, "    && true").contains("continues the entry before it"));
+        assert_eq!(printed(&mut numbers, "-n"), "-5\n");
     }
 }

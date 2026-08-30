@@ -1519,6 +1519,9 @@ impl<'a> Builder<'a> {
         self.arena.concat(parts)
     }
 
+    /// `a && b` breaks with the operator **leading** its line ([ADR-0096]),
+    /// which is the form the parser accepts and the one a reader can add a
+    /// conjunct to without touching the line above.
     fn binary_expr(&mut self, node: NodeId) -> DocId {
         let kids = self.kids(node);
         let mut lhs = None;
@@ -1531,23 +1534,35 @@ impl<'a> Builder<'a> {
                 Kid::Tok(index) => op.push(index),
             }
         }
-        let mut parts = Vec::new();
+        let mut head = Vec::new();
         if let Some(lhs) = lhs {
             let doc = self.expr(lhs, false);
-            parts.push(doc);
+            head.push(doc);
         }
+        let mut operator = Vec::new();
         for index in op {
-            let space = self.arena.text(" ");
-            parts.push(space);
             let doc = self.tok(index);
-            parts.push(doc);
+            operator.push(doc);
         }
-        let head = self.arena.concat(parts);
-        let Some(rhs) = rhs else { return head };
+        let Some(rhs) = rhs else {
+            let mut parts = head;
+            for doc in operator {
+                let space = self.arena.text(" ");
+                parts.push(space);
+                parts.push(doc);
+            }
+            return self.arena.concat(parts);
+        };
         let value = self.expr(rhs, false);
         let line = self.arena.line();
-        let tail = self.arena.concat(vec![line, value]);
+        let space = self.arena.text(" ");
+        let mut tail = vec![line];
+        tail.extend(operator);
+        tail.push(space);
+        tail.push(value);
+        let tail = self.arena.concat(tail);
         let tail = self.arena.indent(tail);
+        let head = self.arena.concat(head);
         let all = self.arena.concat(vec![head, tail]);
         self.arena.group(all)
     }
