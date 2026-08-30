@@ -1,0 +1,122 @@
+// The typed syntax tree the parser builds and every later stage walks.
+
+import diagnostics as diag
+
+pub enum BinOp {
+    Add
+    Sub
+    Mul
+    Div
+    Rem
+    Eq
+    Ne
+    Lt
+    Le
+    Gt
+    Ge
+    And
+    Or
+}
+
+pub enum UnOp {
+    Neg
+    Not
+}
+
+pub enum Expr {
+    NumLit(Int, diag.Pos)
+    BoolLit(Bool, diag.Pos)
+    StrLit(String, diag.Pos)
+    Read(String, diag.Pos)
+    Unary(UnOp, Expr, diag.Pos)
+    Binary(BinOp, Expr, Expr, diag.Pos)
+    Call(String, List<Expr>, diag.Pos)
+}
+
+pub enum Stmt {
+    Let(String, Expr, diag.Pos)
+    Return(Expr, diag.Pos)
+    Branch(Expr, List<Stmt>, List<Stmt>, diag.Pos)
+}
+
+pub struct TypeRef {
+    name: String
+    pos: diag.Pos
+}
+
+pub struct Param {
+    name: String
+    ty: TypeRef
+    pos: diag.Pos
+}
+
+pub struct FnDecl {
+    name: String
+    params: List<Param>
+    result: TypeRef
+    body: List<Stmt>
+    pos: diag.Pos
+}
+
+pub struct Program {
+    functions: List<FnDecl>
+}
+
+pub fn pos_of(e: Expr) -> diag.Pos {
+    match e {
+        NumLit(_, pos) => pos
+        BoolLit(_, pos) => pos
+        StrLit(_, pos) => pos
+        Read(_, pos) => pos
+        Unary(_, _, pos) => pos
+        Binary(_, _, _, pos) => pos
+        Call(_, _, pos) => pos
+    }
+}
+
+pub fn pos_of(s: Stmt) -> diag.Pos {
+    match s {
+        Let(_, _, pos) => pos
+        Return(_, pos) => pos
+        Branch(_, _, _, pos) => pos
+    }
+}
+
+pub fn spelling(op: BinOp) -> String {
+    match op {
+        Add => "+"
+        Sub => "-"
+        Mul => "*"
+        Div => "/"
+        Rem => "%"
+        Eq => "=="
+        Ne => "!="
+        Lt => "<"
+        Le => "<="
+        Gt => ">"
+        Ge => ">="
+        And => "&&"
+        Or => "||"
+    }
+}
+
+pub fn spelling(op: UnOp) -> String {
+    match op {
+        Neg => "-"
+        Not => "!"
+    }
+}
+
+/// A parenthesised rendering, so a test can state the shape a parse produced
+/// without depending on how the tree is printed anywhere else.
+pub fn shape(e: Expr) -> String {
+    match e {
+        NumLit(n, _) => "{n}"
+        BoolLit(b, _) => "{b}"
+        StrLit(t, _) => "\"{t}\""
+        Read(name, _) => name
+        Unary(op, operand, _) => "({spelling(op)} {shape(operand)})"
+        Binary(op, left, right, _) => "({spelling(op)} {shape(left)} {shape(right)})"
+        Call(name, args, _) => "({name} {args.map(shape).join(" ")})"
+    }
+}

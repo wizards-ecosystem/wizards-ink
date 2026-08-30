@@ -89,8 +89,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo llvm-cov --workspace --summary-only
 
-  # Randomised: the generated-program differential gate and the long soak. Time
-  # spent here finds more than a fixed budget on every push would.
+  # The gates too slow for every push: the generated-program differential, the
+  # long soak, and the self-hosting rehearsal on both backends. Time spent here
+  # finds more than a fixed budget on every push would.
   soak:
     if: github.event_name == 'schedule'
     runs-on: ubuntu-latest

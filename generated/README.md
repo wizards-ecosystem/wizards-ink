@@ -73,6 +73,19 @@ A program that exposes a real defect does **not** move into `examples/` wholesal
 graduates individually, rewritten to the corpus's standard, with a human reason attached
 ([ADR-0016](../docs/decisions/0016-corpus-split-and-gates.md)).
 
+## The self-hosting rehearsal
+
+[`selfhost/`](selfhost/) is a compiler for a small language, written in Wizzy: lexer,
+parser, resolver and type checker, evaluator, and structured diagnostics, over nine
+modules. It exists to answer the question [ROADMAP.md](../ROADMAP.md)'s v0.4 actually
+asks, which a single algorithm problem cannot: whether the language carries a compiler at
+the shape and size of one. What it found is recorded in the
+[pre-bootstrap readiness report](../docs/research/pre-bootstrap-readiness-2026-08-29.md),
+including the two gaps that block the real bootstrap.
+
+Like the catalogue, it is evidence rather than acceptance corpus, so it stays here and
+nothing in it is promoted into [`examples/`](../examples/) wholesale.
+
 ## The graded problem catalogue
 
 [`problems/`](problems/) is the checked-in companion evidence source from

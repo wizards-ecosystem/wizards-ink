@@ -1,0 +1,42 @@
+// The whole compiler, end to end: source in, an answer or a list of diagnostics out.
+
+import diagnostics as diag
+import lexer as lex
+import parser as syntax
+import checker as sema
+import evaluator as vm
+
+pub fn compile_and_run(source: String) -> Result<String, List<diag.Diagnostic>> {
+    let tokens = try lex.tokenize(source)
+
+    let program = match syntax.parse(tokens) {
+        Ok(parsed) => parsed
+        Err(found) => return Err([found])
+    }
+
+    let problems = sema.check(program)
+    if problems.len() > 0 {
+        return Err(problems)
+    }
+
+    match vm.run(program) {
+        Ok(value) => Ok(vm.show(value))
+        Err(found) => Err([found])
+    }
+}
+
+/// The lines one sample contributes to the driver's output.
+pub fn transcript(name: String, source: String) -> List<String> {
+    var lines = ["== {name}"]
+
+    match compile_and_run(source) {
+        Ok(answer) => lines.push("   result: {answer}")
+        Err(problems) => {
+            for text in diag.render_all(problems) {
+                lines.push("   {text}")
+            }
+        }
+    }
+
+    lines
+}

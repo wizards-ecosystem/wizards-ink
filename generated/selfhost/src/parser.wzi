@@ -1,0 +1,408 @@
+// Recursive descent for declarations and statements, precedence climbing for
+// expressions.
+
+import diagnostics as diag
+import lexer as lex
+import ast as ast
+
+struct Parser {
+    tokens: List<lex.Token>
+    at: Int
+}
+
+pub fn parse(tokens: List<lex.Token>) -> Result<ast.Program, diag.Diagnostic> {
+    var parser = try open(tokens)
+    var functions = List<ast.FnDecl>()
+
+    for !at_end(parser) {
+        let decl = try parse_fn(&parser)
+        functions.push(decl)
+    }
+
+    Ok(ast.Program(functions))
+}
+
+/// One expression and nothing after it — what a test or a REPL line needs.
+pub fn parse_expression(tokens: List<lex.Token>) -> Result<ast.Expr, diag.Diagnostic> {
+    var parser = try open(tokens)
+    let e = try parse_expr(&parser, 0)
+
+    if !at_end(parser) {
+        let token = current(parser)
+        let found = lex.describe(token.kind)
+        return Err(diag.parse_error("expected end of input, found {found}", token.pos))
+    }
+
+    Ok(e)
+}
+
+fn open(tokens: List<lex.Token>) -> Result<Parser, diag.Diagnostic> {
+    if tokens.len() == 0 {
+        return Err(diag.parse_error("no tokens to parse", diag.Pos(line: 1, col: 1)))
+    }
+    Ok(Parser(tokens, at: 0))
+}
+
+fn current(p: Parser) -> lex.Token {
+    p.tokens.get(min(p.at, p.tokens.len() - 1)).unwrap()
+}
+
+fn at_end(p: Parser) -> Bool {
+    current(p).kind == lex.TokenKind.End
+}
+
+fn advance(p: inout Parser) {
+    if p.at < p.tokens.len() - 1 {
+        p.at += 1
+    }
+}
+
+fn eat(p: inout Parser, kind: lex.TokenKind) -> Bool {
+    if current(p).kind == kind {
+        advance(&p)
+        true
+    } else {
+        false
+    }
+}
+
+fn expect(
+    p: inout Parser,
+    kind: lex.TokenKind,
+    what: String,
+) -> Result<(), diag.Diagnostic> {
+    let token = current(p)
+    if token.kind == kind {
+        advance(&p)
+        return Ok(())
+    }
+    Err(diag.parse_error("expected {what}, found {lex.describe(token.kind)}", token.pos))
+}
+
+fn expect_name(p: inout Parser) -> Result<(String, diag.Pos), diag.Diagnostic> {
+    let token = current(p)
+    match token.kind {
+        lex.TokenKind.Name(name) => {
+            advance(&p)
+            Ok((name, token.pos))
+        }
+        _ =>
+            Err(
+                diag.parse_error(
+                    "expected a name, found {lex.describe(token.kind)}",
+                    token.pos,
+                ),
+            )
+    }
+}
+
+fn parse_fn(p: inout Parser) -> Result<ast.FnDecl, diag.Diagnostic> {
+    let token = current(p)
+    try expect(&p, lex.TokenKind.KwFn, "`fn`")
+    let (name, _) = try expect_name(&p)
+    try expect(&p, lex.TokenKind.ParenOpen, "an opening parenthesis")
+
+    var params = List<ast.Param>()
+    if current(p).kind != lex.TokenKind.ParenClose {
+        for {
+            let param = try parse_param(&p)
+            params.push(param)
+            if eat(&p, lex.TokenKind.Comma) {
+                continue
+            }
+            break
+        }
+    }
+
+    try expect(&p, lex.TokenKind.ParenClose, "a closing parenthesis")
+    try expect(&p, lex.TokenKind.Arrow, "`->` and a result type")
+    let result = try parse_type(&p)
+    let body = try parse_block(&p)
+
+    Ok(ast.FnDecl(name, params, result, body, pos: token.pos))
+}
+
+fn parse_param(p: inout Parser) -> Result<ast.Param, diag.Diagnostic> {
+    let (name, pos) = try expect_name(&p)
+    try expect(&p, lex.TokenKind.Colon, "`:` and a parameter type")
+    let ty = try parse_type(&p)
+    Ok(ast.Param(name, ty, pos))
+}
+
+fn parse_type(p: inout Parser) -> Result<ast.TypeRef, diag.Diagnostic> {
+    let (name, pos) = try expect_name(&p)
+    Ok(ast.TypeRef(name, pos))
+}
+
+fn parse_block(p: inout Parser) -> Result<List<ast.Stmt>, diag.Diagnostic> {
+    try expect(&p, lex.TokenKind.BraceOpen, "an opening brace")
+    var stmts = List<ast.Stmt>()
+
+    for {
+        if eat(&p, lex.TokenKind.BraceClose) {
+            break
+        }
+        if at_end(p) {
+            let token = current(p)
+            return Err(diag.parse_error("this block is never closed", token.pos))
+        }
+        let stmt = try parse_stmt(&p)
+        stmts.push(stmt)
+    }
+
+    Ok(stmts)
+}
+
+fn parse_stmt(p: inout Parser) -> Result<ast.Stmt, diag.Diagnostic> {
+    let token = current(p)
+    match token.kind {
+        lex.TokenKind.KwLet => {
+            advance(&p)
+            let (name, _) = try expect_name(&p)
+            try expect(&p, lex.TokenKind.Assign, "`=`")
+            let value = try parse_expr(&p, 0)
+            try expect(&p, lex.TokenKind.Semi, "`;`")
+            Ok(ast.Stmt.Let(name, value, token.pos))
+        }
+        lex.TokenKind.KwReturn => {
+            advance(&p)
+            let value = try parse_expr(&p, 0)
+            try expect(&p, lex.TokenKind.Semi, "`;`")
+            Ok(ast.Stmt.Return(value, token.pos))
+        }
+        lex.TokenKind.KwIf => {
+            advance(&p)
+            let condition = try parse_expr(&p, 0)
+            let taken = try parse_block(&p)
+            var skipped = List<ast.Stmt>()
+            if eat(&p, lex.TokenKind.KwElse) {
+                skipped = try parse_block(&p)
+            }
+            Ok(ast.Stmt.Branch(condition, taken, skipped, token.pos))
+        }
+        _ =>
+            Err(
+                diag.parse_error(
+                    "expected a statement, found {lex.describe(token.kind)}",
+                    token.pos,
+                ),
+            )
+    }
+}
+
+fn parse_expr(p: inout Parser, min_power: Int) -> Result<ast.Expr, diag.Diagnostic> {
+    var left = try parse_unary(&p)
+
+    for {
+        let token = current(p)
+        let op = match binary_op(token.kind) {
+            Some(found) => found
+            None => break
+        }
+
+        let power = binding_power(op)
+        if power < min_power {
+            break
+        }
+
+        advance(&p)
+        let right = try parse_expr(&p, power + 1)
+        left = ast.Expr.Binary(op, left, right, token.pos)
+    }
+
+    Ok(left)
+}
+
+fn parse_unary(p: inout Parser) -> Result<ast.Expr, diag.Diagnostic> {
+    let token = current(p)
+    match token.kind {
+        lex.TokenKind.Minus => {
+            advance(&p)
+            let operand = try parse_unary(&p)
+            Ok(ast.Expr.Unary(ast.UnOp.Neg, operand, token.pos))
+        }
+        lex.TokenKind.Bang => {
+            advance(&p)
+            let operand = try parse_unary(&p)
+            Ok(ast.Expr.Unary(ast.UnOp.Not, operand, token.pos))
+        }
+        _ => parse_primary(&p)
+    }
+}
+
+fn parse_primary(p: inout Parser) -> Result<ast.Expr, diag.Diagnostic> {
+    let token = current(p)
+    match token.kind {
+        lex.TokenKind.Num(n) => {
+            advance(&p)
+            Ok(ast.Expr.NumLit(n, token.pos))
+        }
+        lex.TokenKind.Truth(b) => {
+            advance(&p)
+            Ok(ast.Expr.BoolLit(b, token.pos))
+        }
+        lex.TokenKind.Text(t) => {
+            advance(&p)
+            Ok(ast.Expr.StrLit(t, token.pos))
+        }
+        lex.TokenKind.ParenOpen => {
+            advance(&p)
+            let inner = try parse_expr(&p, 0)
+            try expect(&p, lex.TokenKind.ParenClose, "a closing parenthesis")
+            Ok(inner)
+        }
+        lex.TokenKind.Name(name) => {
+            advance(&p)
+            if current(p).kind == lex.TokenKind.ParenOpen {
+                let args = try parse_args(&p)
+                return Ok(ast.Expr.Call(name, args, token.pos))
+            }
+            Ok(ast.Expr.Read(name, token.pos))
+        }
+        _ =>
+            Err(
+                diag.parse_error(
+                    "expected an expression, found {lex.describe(token.kind)}",
+                    token.pos,
+                ),
+            )
+    }
+}
+
+fn parse_args(p: inout Parser) -> Result<List<ast.Expr>, diag.Diagnostic> {
+    try expect(&p, lex.TokenKind.ParenOpen, "an opening parenthesis")
+    var args = List<ast.Expr>()
+
+    if eat(&p, lex.TokenKind.ParenClose) {
+        return Ok(args)
+    }
+
+    for {
+        let arg = try parse_expr(&p, 0)
+        args.push(arg)
+        if eat(&p, lex.TokenKind.Comma) {
+            continue
+        }
+        break
+    }
+
+    try expect(&p, lex.TokenKind.ParenClose, "a closing parenthesis")
+    Ok(args)
+}
+
+fn binary_op(kind: lex.TokenKind) -> ast.BinOp? {
+    match kind {
+        lex.TokenKind.Plus => Some(ast.BinOp.Add)
+        lex.TokenKind.Minus => Some(ast.BinOp.Sub)
+        lex.TokenKind.Star => Some(ast.BinOp.Mul)
+        lex.TokenKind.Slash => Some(ast.BinOp.Div)
+        lex.TokenKind.Percent => Some(ast.BinOp.Rem)
+        lex.TokenKind.EqEq => Some(ast.BinOp.Eq)
+        lex.TokenKind.BangEq => Some(ast.BinOp.Ne)
+        lex.TokenKind.Lt => Some(ast.BinOp.Lt)
+        lex.TokenKind.Le => Some(ast.BinOp.Le)
+        lex.TokenKind.Gt => Some(ast.BinOp.Gt)
+        lex.TokenKind.Ge => Some(ast.BinOp.Ge)
+        lex.TokenKind.AndAnd => Some(ast.BinOp.And)
+        lex.TokenKind.OrOr => Some(ast.BinOp.Or)
+        _ => None
+    }
+}
+
+fn binding_power(op: ast.BinOp) -> Int {
+    match op {
+        ast.BinOp.Or => 1
+        ast.BinOp.And => 2
+        ast.BinOp.Eq => 3
+        ast.BinOp.Ne => 3
+        ast.BinOp.Lt => 3
+        ast.BinOp.Le => 3
+        ast.BinOp.Gt => 3
+        ast.BinOp.Ge => 3
+        ast.BinOp.Add => 4
+        ast.BinOp.Sub => 4
+        ast.BinOp.Mul => 5
+        ast.BinOp.Div => 5
+        ast.BinOp.Rem => 5
+    }
+}
+
+fn shape_of(source: String) -> String {
+    let tokens = lex.tokenize(source).unwrap()
+    ast.shape(parse_expression(tokens).unwrap())
+}
+
+fn error_in(source: String) -> String {
+    let tokens = lex.tokenize(source).unwrap()
+    match parse(tokens) {
+        Ok(_) => panic("expected a parse failure for: {source}")
+        Err(found) => diag.render(found)
+    }
+}
+
+test "arithmetic precedence and left associativity" {
+    assert shape_of("1 + 2 * 3") == "(+ 1 (* 2 3))"
+    assert shape_of("1 * 2 + 3") == "(+ (* 1 2) 3)"
+    assert shape_of("1 - 2 - 3") == "(- (- 1 2) 3)"
+    assert shape_of("8 / 4 / 2") == "(/ (/ 8 4) 2)"
+    assert shape_of("1 + 2 % 3 * 4") == "(+ 1 (* (% 2 3) 4))"
+}
+
+test "parentheses override precedence" {
+    assert shape_of("(1 + 2) * 3") == "(* (+ 1 2) 3)"
+    assert shape_of("-(1 + 2)") == "(- (+ 1 2))"
+}
+
+test "comparison binds looser than arithmetic, tighter than the connectives" {
+    assert shape_of("1 + 2 < 4") == "(< (+ 1 2) 4)"
+    assert shape_of("a < 1 && b > 2") == "(&& (< a 1) (> b 2))"
+    assert shape_of("a || b && c") == "(|| a (&& b c))"
+    assert shape_of("!a || b") == "(|| (! a) b)"
+}
+
+test "unary minus binds tighter than every binary operator" {
+    assert shape_of("-1 * 2") == "(* (- 1) 2)"
+    assert shape_of("--3") == "(- (- 3))"
+}
+
+test "calls take an argument list and nest" {
+    assert shape_of("f()") == "(f )"
+    assert shape_of("f(1, g(2, 3))") == "(f 1 (g 2 3))"
+    assert shape_of("f(1) + 2") == "(+ (f 1) 2)"
+}
+
+test "declarations, blocks, and else" {
+    // Every brace of the embedded language is doubled: Wizzy strings always
+    // interpolate, so a lone `{` here would open a hole.
+    let source =
+        """
+        fn f(a: Int, b: Bool) -> Int {{
+            let c = a;
+            if b {{ return c; }} else {{ return 0; }}
+        }}
+        """
+    let program = parse(lex.tokenize(source).unwrap()).unwrap()
+
+    assert program.functions.len() == 1
+
+    let decl = program.functions.get(0).unwrap()
+    assert decl.name == "f"
+    assert decl.params.len() == 2
+    assert decl.params.get(1).unwrap().ty.name == "Bool"
+    assert decl.result.name == "Int"
+    assert decl.body.len() == 2
+}
+
+test "a syntax error is a diagnostic with the offending token" {
+    let missing_name = error_in("fn f() -> Int {{ let = 1; }}")
+    assert missing_name == "parse[1:21]: expected a name, found `=`"
+
+    let missing_semi = error_in("fn f() -> Int {{ return 1 }}")
+    assert missing_semi == "parse[1:26]: expected `;`, found `}}`"
+
+    let missing_paren = error_in("fn f() -> Int {{ return (1 + 2; }}")
+    assert missing_paren == "parse[1:30]: expected a closing parenthesis, found `;`"
+
+    let unclosed = error_in("fn f() -> Int {{ return 1; ")
+    assert unclosed == "parse[1:27]: this block is never closed"
+}

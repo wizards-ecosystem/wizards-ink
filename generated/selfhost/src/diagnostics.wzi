@@ -1,0 +1,63 @@
+// Structured diagnostics: every failure in this compiler is one of these values.
+
+pub struct Pos {
+    line: Int
+    col: Int
+}
+
+pub enum Stage {
+    Lex
+    Parse
+    Resolve
+    Check
+    Run
+}
+
+pub struct Diagnostic {
+    stage: Stage
+    message: String
+    pos: Pos
+}
+
+pub fn lex_error(message: String, pos: Pos) -> Diagnostic {
+    Diagnostic(stage: Lex, message, pos)
+}
+
+pub fn parse_error(message: String, pos: Pos) -> Diagnostic {
+    Diagnostic(stage: Parse, message, pos)
+}
+
+pub fn resolve_error(message: String, pos: Pos) -> Diagnostic {
+    Diagnostic(stage: Resolve, message, pos)
+}
+
+pub fn check_error(message: String, pos: Pos) -> Diagnostic {
+    Diagnostic(stage: Check, message, pos)
+}
+
+pub fn run_error(message: String, pos: Pos) -> Diagnostic {
+    Diagnostic(stage: Run, message, pos)
+}
+
+pub fn render(d: Diagnostic) -> String {
+    "{stage_name(d.stage)}[{d.pos.line}:{d.pos.col}]: {d.message}"
+}
+
+pub fn render_all(diagnostics: List<Diagnostic>) -> List<String> {
+    diagnostics.map(fn(d) { render(d) })
+}
+
+fn stage_name(stage: Stage) -> String {
+    match stage {
+        Lex => "lex"
+        Parse => "parse"
+        Resolve => "resolve"
+        Check => "type"
+        Run => "run"
+    }
+}
+
+test "a diagnostic renders its stage and position" {
+    let d = lex_error("unexpected character `#`", Pos(line: 3, col: 12))
+    assert d.render() == "lex[3:12]: unexpected character `#`"
+}

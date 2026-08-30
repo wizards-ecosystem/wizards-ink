@@ -1,0 +1,395 @@
+// Lexer for the toy language: integers, names, keywords, strings, operators,
+// line comments, and a line/column on every token.
+
+import diagnostics as diag
+
+pub enum TokenKind {
+    Num(Int)
+    Truth(Bool)
+    Text(String)
+    Name(String)
+    KwLet
+    KwIf
+    KwElse
+    KwFn
+    KwReturn
+    Plus
+    Minus
+    Star
+    Slash
+    Percent
+    Bang
+    Assign
+    EqEq
+    BangEq
+    Lt
+    Le
+    Gt
+    Ge
+    AndAnd
+    OrOr
+    Arrow
+    Colon
+    Comma
+    Semi
+    ParenOpen
+    ParenClose
+    BraceOpen
+    BraceClose
+    End
+}
+
+pub struct Token {
+    kind: TokenKind
+    pos: diag.Pos
+}
+
+struct Scan {
+    chars: List<String>
+    at: Int
+    line: Int
+    col: Int
+    tokens: List<Token>
+    diagnostics: List<diag.Diagnostic>
+}
+
+pub fn tokenize(source: String) -> Result<List<Token>, List<diag.Diagnostic>> {
+    var scan = Scan(
+        chars: source.chars(),
+        at: 0,
+        line: 1,
+        col: 1,
+        tokens: List<Token>(),
+        diagnostics: List<diag.Diagnostic>(),
+    )
+
+    for scan.at < scan.chars.len() {
+        scan_one(&scan)
+    }
+
+    let end = here(scan)
+    emit(&scan, End, end)
+
+    if scan.diagnostics.len() > 0 { Err(scan.diagnostics) } else { Ok(scan.tokens) }
+}
+
+pub fn describe(kind: TokenKind) -> String {
+    match kind {
+        Num(n) => "integer `{n}`"
+        Truth(b) => "`{b}`"
+        Text(t) => "string `{t}`"
+        Name(name) => "name `{name}`"
+        KwLet => "`let`"
+        KwIf => "`if`"
+        KwElse => "`else`"
+        KwFn => "`fn`"
+        KwReturn => "`return`"
+        Plus => "`+`"
+        Minus => "`-`"
+        Star => "`*`"
+        Slash => "`/`"
+        Percent => "`%`"
+        Bang => "`!`"
+        Assign => "`=`"
+        EqEq => "`==`"
+        BangEq => "`!=`"
+        Lt => "`<`"
+        Le => "`<=`"
+        Gt => "`>`"
+        Ge => "`>=`"
+        AndAnd => "`&&`"
+        OrOr => "`||`"
+        Arrow => "`->`"
+        Colon => "`:`"
+        Comma => "`,`"
+        Semi => "`;`"
+        ParenOpen => "`(`"
+        ParenClose => "`)`"
+        BraceOpen => "`{{`"
+        BraceClose => "`}}`"
+        End => "end of input"
+    }
+}
+
+fn here(scan: Scan) -> diag.Pos {
+    diag.Pos(line: scan.line, col: scan.col)
+}
+
+fn peek(scan: Scan) -> String {
+    scan.chars.get(scan.at) ?? ""
+}
+
+fn peek_at(scan: Scan, offset: Int) -> String {
+    scan.chars.get(scan.at + offset) ?? ""
+}
+
+fn advance(scan: inout Scan) {
+    let c = scan.chars.get(scan.at) ?? ""
+    scan.at += 1
+    if c == "\n" {
+        scan.line += 1
+        scan.col = 1
+    } else {
+        scan.col += 1
+    }
+}
+
+fn emit(scan: inout Scan, kind: TokenKind, pos: diag.Pos) {
+    scan.tokens.push(Token(kind, pos))
+}
+
+fn report(scan: inout Scan, message: String, pos: diag.Pos) {
+    scan.diagnostics.push(diag.lex_error(message, pos))
+}
+
+fn is_digit(c: String) -> Bool {
+    c >= "0" && c <= "9"
+}
+
+fn is_name_start(c: String) -> Bool {
+    (c >= "a" && c <= "z") || (c >= "A" && c <= "Z") || c == "_"
+}
+
+fn is_name_part(c: String) -> Bool {
+    is_name_start(c) || is_digit(c)
+}
+
+fn scan_one(scan: inout Scan) {
+    let start = here(scan)
+    let c = peek(scan)
+
+    if c == " " || c == "\t" || c == "\r" || c == "\n" {
+        advance(&scan)
+        return
+    }
+
+    if c == "/" && peek_at(scan, 1) == "/" {
+        skip_comment(&scan)
+        return
+    }
+
+    if is_digit(c) {
+        scan_number(&scan, start)
+        return
+    }
+
+    if is_name_start(c) {
+        scan_word(&scan, start)
+        return
+    }
+
+    if c == "\"" {
+        scan_text(&scan, start)
+        return
+    }
+
+    scan_operator(&scan, start)
+}
+
+fn skip_comment(scan: inout Scan) {
+    for peek(scan) != "" && peek(scan) != "\n" {
+        advance(&scan)
+    }
+}
+
+fn scan_number(scan: inout Scan, start: diag.Pos) {
+    var digits = List<String>()
+    for is_digit(peek(scan)) {
+        digits.push(peek(scan))
+        advance(&scan)
+    }
+
+    let text = digits.join("")
+    match text.parse_int() {
+        Ok(n) => emit(&scan, Num(n), start)
+        Err(_) => report(&scan, "integer literal `{text}` does not fit in Int", start)
+    }
+}
+
+fn scan_word(scan: inout Scan, start: diag.Pos) {
+    var letters = List<String>()
+    for is_name_part(peek(scan)) {
+        letters.push(peek(scan))
+        advance(&scan)
+    }
+
+    let word = letters.join("")
+    let kind = match word {
+        "let" => KwLet
+        "if" => KwIf
+        "else" => KwElse
+        "fn" => KwFn
+        "return" => KwReturn
+        "true" => Truth(true)
+        "false" => Truth(false)
+        _ => Name(word)
+    }
+    emit(&scan, kind, start)
+}
+
+fn scan_text(scan: inout Scan, start: diag.Pos) {
+    advance(&scan)
+    var parts = List<String>()
+
+    for {
+        let c = peek(scan)
+
+        if c == "" || c == "\n" {
+            report(&scan, "unterminated string literal", start)
+            return
+        }
+
+        if c == "\"" {
+            advance(&scan)
+            emit(&scan, Text(parts.join("")), start)
+            return
+        }
+
+        if c == "\\" {
+            let escape_at = here(scan)
+            advance(&scan)
+            let e = peek(scan)
+            match decode_escape(e) {
+                Some(decoded) => parts.push(decoded)
+                None => report(&scan, "unknown escape `\\{e}` in a string", escape_at)
+            }
+            advance(&scan)
+            continue
+        }
+
+        parts.push(c)
+        advance(&scan)
+    }
+}
+
+fn decode_escape(e: String) -> String? {
+    match e {
+        "n" => Some("\n")
+        "t" => Some("\t")
+        "\\" => Some("\\")
+        "\"" => Some("\"")
+        _ => None
+    }
+}
+
+fn scan_operator(scan: inout Scan, start: diag.Pos) {
+    let pair = "{peek(scan)}{peek_at(scan, 1)}"
+    match two_char(pair) {
+        Some(kind) => {
+            advance(&scan)
+            advance(&scan)
+            emit(&scan, kind, start)
+            return
+        }
+        None => {}
+    }
+
+    let c = peek(scan)
+    advance(&scan)
+    match one_char(c) {
+        Some(kind) => emit(&scan, kind, start)
+        None => report(&scan, "unexpected character `{c}`", start)
+    }
+}
+
+fn two_char(pair: String) -> TokenKind? {
+    match pair {
+        "==" => Some(EqEq)
+        "!=" => Some(BangEq)
+        "<=" => Some(Le)
+        ">=" => Some(Ge)
+        "&&" => Some(AndAnd)
+        "||" => Some(OrOr)
+        "->" => Some(Arrow)
+        _ => None
+    }
+}
+
+fn one_char(c: String) -> TokenKind? {
+    match c {
+        "+" => Some(Plus)
+        "-" => Some(Minus)
+        "*" => Some(Star)
+        "/" => Some(Slash)
+        "%" => Some(Percent)
+        "!" => Some(Bang)
+        "=" => Some(Assign)
+        "<" => Some(Lt)
+        ">" => Some(Gt)
+        ":" => Some(Colon)
+        "," => Some(Comma)
+        ";" => Some(Semi)
+        "(" => Some(ParenOpen)
+        ")" => Some(ParenClose)
+        "{{" => Some(BraceOpen)
+        "}}" => Some(BraceClose)
+        _ => None
+    }
+}
+
+test "positions are tracked across lines" {
+    let tokens = tokenize("let x = 1;\nx + 2\n").unwrap()
+
+    assert tokens.get(0).unwrap().pos == diag.Pos(line: 1, col: 1)
+    assert tokens.get(1).unwrap().pos == diag.Pos(line: 1, col: 5)
+    assert tokens.get(5).unwrap().pos == diag.Pos(line: 2, col: 1)
+    assert tokens.get(6).unwrap().pos == diag.Pos(line: 2, col: 3)
+}
+
+test "keywords, names, and literals are told apart" {
+    let tokens = tokenize("fn if else return let name true 42").unwrap()
+    let expected = [
+        KwFn,
+        KwIf,
+        KwElse,
+        KwReturn,
+        KwLet,
+        Name("name"),
+        Truth(true),
+        Num(42),
+        End,
+    ]
+
+    assert tokens.map(fn(t) { t.kind }) == expected
+}
+
+test "two-character operators win over one-character ones" {
+    let tokens = tokenize("== != <= >= && || -> < > = !").unwrap()
+    let expected = [EqEq, BangEq, Le, Ge, AndAnd, OrOr, Arrow, Lt, Gt, Assign, Bang, End]
+
+    assert tokens.map(fn(t) { t.kind }) == expected
+}
+
+test "comments run to end of line and produce no tokens" {
+    let tokens = tokenize("1 // a comment ; ( {{ \n2").unwrap()
+    let kinds = tokens.map(fn(t) { t.kind })
+
+    assert kinds == [Num(1), Num(2), End]
+}
+
+test "strings carry their escapes" {
+    let tokens = tokenize("\"a\\nb\\\"c\\\\d\"").unwrap()
+
+    assert tokens.get(0).unwrap().kind == Text("a\nb\"c\\d")
+}
+
+test "an unexpected character is a collected diagnostic, not a panic" {
+    match tokenize("let x = 1 # 2;") {
+        Ok(_) => panic("expected a lex failure")
+        Err(found) => {
+            assert found.len() == 1
+            let text = diag.render(found.get(0).unwrap())
+            assert text == "lex[1:11]: unexpected character `#`"
+        }
+    }
+}
+
+test "an unterminated string reports where it opened" {
+    match tokenize("let s = \"oops;") {
+        Ok(_) => panic("expected a lex failure")
+        Err(found) => {
+            let text = diag.render(found.get(0).unwrap())
+            assert text == "lex[1:9]: unterminated string literal"
+        }
+    }
+}

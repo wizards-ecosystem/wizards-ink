@@ -1,0 +1,495 @@
+// A tree walk over the checked program. Every runtime failure is a diagnostic,
+// so the driver never has to catch a panic it could not catch anyway.
+
+import diagnostics as diag
+import ast as ast
+import lexer as lex
+import parser as syntax
+import checker as sema
+
+let call_limit = 200
+
+let int_max = 9223372036854775807
+
+let int_min = 0 - int_max - 1
+
+pub enum Value {
+    IntVal(Int)
+    BoolVal(Bool)
+}
+
+enum Flow {
+    Fell
+    Returned(Value)
+}
+
+pub fn run(program: ast.Program) -> Result<Value, diag.Diagnostic> {
+    var functions = Map<String, ast.FnDecl>()
+    for decl in program.functions {
+        if !functions.contains_key(decl.name) {
+            functions[decl.name] = decl
+        }
+    }
+
+    let start = diag.Pos(line: 1, col: 1)
+    let entry = match functions["main"] {
+        Some(found) => found
+        None => return Err(diag.run_error("there is no `main` to run", start))
+    }
+
+    call(functions, entry, List<Value>(), 0)
+}
+
+pub fn show(value: Value) -> String {
+    match value {
+        IntVal(n) => "{n}"
+        BoolVal(b) => "{b}"
+    }
+}
+
+fn call(
+    functions: Map<String, ast.FnDecl>,
+    decl: ast.FnDecl,
+    args: List<Value>,
+    depth: Int,
+) -> Result<Value, diag.Diagnostic> {
+    if depth > call_limit {
+        let message = "recursion went deeper than {call_limit} calls in `{decl.name}`"
+        return Err(diag.run_error(message, decl.pos))
+    }
+
+    var env = Map<String, Value>()
+    for i in 0..decl.params.len() {
+        env[decl.params.get(i).unwrap().name] = args.get(i).unwrap()
+    }
+
+    let flow = try exec_block(functions, decl.body, &env, depth)
+    match flow {
+        Returned(value) => Ok(value)
+        Fell => Err(diag.run_error("`{decl.name}` finished without returning", decl.pos))
+    }
+}
+
+fn exec_block(
+    functions: Map<String, ast.FnDecl>,
+    stmts: List<ast.Stmt>,
+    env: inout Map<String, Value>,
+    depth: Int,
+) -> Result<Flow, diag.Diagnostic> {
+    for stmt in stmts {
+        match stmt {
+            ast.Stmt.Let(name, value, _) => {
+                let bound = try eval(functions, value, env, depth)
+                env[name] = bound
+            }
+            ast.Stmt.Return(value, _) => {
+                let answer = try eval(functions, value, env, depth)
+                return Ok(Returned(answer))
+            }
+            ast.Stmt.Branch(condition, taken, skipped, pos) => {
+                let tested = try eval(functions, condition, env, depth)
+                let yes = try as_bool(tested, pos)
+
+                // A block's bindings die with the copy the block ran on.
+                var inner = env
+                let branch = if yes { taken } else { skipped }
+                let flow = try exec_block(functions, branch, &inner, depth)
+
+                match flow {
+                    Returned(_) => return Ok(flow)
+                    Fell => {}
+                }
+            }
+        }
+    }
+
+    Ok(Fell)
+}
+
+fn eval(
+    functions: Map<String, ast.FnDecl>,
+    e: ast.Expr,
+    env: Map<String, Value>,
+    depth: Int,
+) -> Result<Value, diag.Diagnostic> {
+    match e {
+        ast.Expr.NumLit(n, _) => Ok(IntVal(n))
+        ast.Expr.BoolLit(b, _) => Ok(BoolVal(b))
+        ast.Expr.StrLit(_, pos) => Err(diag.run_error("a string has no value here", pos))
+        ast.Expr.Read(name, pos) => {
+            match env[name] {
+                Some(bound) => Ok(bound)
+                None => Err(diag.run_error("`{name}` is not bound", pos))
+            }
+        }
+        ast.Expr.Unary(op, operand, pos) => {
+            let inner = try eval(functions, operand, env, depth)
+            match op {
+                ast.UnOp.Neg => {
+                    let n = try as_int(inner, pos)
+                    wrap(checked_neg(n), "-", pos)
+                }
+                ast.UnOp.Not => {
+                    let b = try as_bool(inner, pos)
+                    Ok(BoolVal(!b))
+                }
+            }
+        }
+        ast.Expr.Binary(op, left, right, pos) => {
+            eval_binary(functions, op, left, right, pos, env, depth)
+        }
+        ast.Expr.Call(name, args, pos) =>
+            eval_call(functions, name, args, pos, env, depth)
+    }
+}
+
+fn eval_binary(
+    functions: Map<String, ast.FnDecl>,
+    op: ast.BinOp,
+    left: ast.Expr,
+    right: ast.Expr,
+    pos: diag.Pos,
+    env: Map<String, Value>,
+    depth: Int,
+) -> Result<Value, diag.Diagnostic> {
+    let lhs = try eval(functions, left, env, depth)
+
+    match short_circuit(op, lhs) {
+        Some(answer) => return Ok(answer)
+        None => {}
+    }
+
+    let rhs = try eval(functions, right, env, depth)
+    combine(op, lhs, rhs, pos)
+}
+
+fn short_circuit(op: ast.BinOp, lhs: Value) -> Value? {
+    match (op, lhs) {
+        (ast.BinOp.And, BoolVal(false)) => Some(BoolVal(false))
+        (ast.BinOp.Or, BoolVal(true)) => Some(BoolVal(true))
+        _ => None
+    }
+}
+
+fn combine(
+    op: ast.BinOp,
+    lhs: Value,
+    rhs: Value,
+    pos: diag.Pos,
+) -> Result<Value, diag.Diagnostic> {
+    match op {
+        ast.BinOp.Eq => Ok(BoolVal(lhs == rhs))
+        ast.BinOp.Ne => Ok(BoolVal(lhs != rhs))
+        ast.BinOp.And => {
+            let (a, b) = try both_bools(lhs, rhs, pos)
+            Ok(BoolVal(a && b))
+        }
+        ast.BinOp.Or => {
+            let (a, b) = try both_bools(lhs, rhs, pos)
+            Ok(BoolVal(a || b))
+        }
+        ast.BinOp.Add => {
+            let (a, b) = try both_ints(lhs, rhs, pos)
+            wrap(checked_add(a, b), "+", pos)
+        }
+        ast.BinOp.Sub => {
+            let (a, b) = try both_ints(lhs, rhs, pos)
+            wrap(checked_sub(a, b), "-", pos)
+        }
+        ast.BinOp.Mul => {
+            let (a, b) = try both_ints(lhs, rhs, pos)
+            wrap(checked_mul(a, b), "*", pos)
+        }
+        ast.BinOp.Div => {
+            let (a, b) = try both_ints(lhs, rhs, pos)
+            if b == 0 {
+                return Err(diag.run_error("division by zero", pos))
+            }
+            wrap(checked_div(a, b), "/", pos)
+        }
+        ast.BinOp.Rem => {
+            let (a, b) = try both_ints(lhs, rhs, pos)
+            if b == 0 {
+                return Err(diag.run_error("remainder by zero", pos))
+            }
+            if b == 0 - 1 {
+                return Ok(IntVal(0))
+            }
+            Ok(IntVal(a % b))
+        }
+        ast.BinOp.Lt => {
+            let (a, b) = try both_ints(lhs, rhs, pos)
+            Ok(BoolVal(a < b))
+        }
+        ast.BinOp.Le => {
+            let (a, b) = try both_ints(lhs, rhs, pos)
+            Ok(BoolVal(a <= b))
+        }
+        ast.BinOp.Gt => {
+            let (a, b) = try both_ints(lhs, rhs, pos)
+            Ok(BoolVal(a > b))
+        }
+        ast.BinOp.Ge => {
+            let (a, b) = try both_ints(lhs, rhs, pos)
+            Ok(BoolVal(a >= b))
+        }
+    }
+}
+
+fn eval_call(
+    functions: Map<String, ast.FnDecl>,
+    name: String,
+    args: List<ast.Expr>,
+    pos: diag.Pos,
+    env: Map<String, Value>,
+    depth: Int,
+) -> Result<Value, diag.Diagnostic> {
+    var values = List<Value>()
+    for arg in args {
+        let value = try eval(functions, arg, env, depth)
+        values.push(value)
+    }
+
+    let decl = match functions[name] {
+        Some(found) => found
+        None => return Err(diag.run_error("there is no function `{name}`", pos))
+    }
+
+    call(functions, decl, values, depth + 1)
+}
+
+// Int arithmetic traps on overflow and a trap is not catchable, so every
+// operation on target-program values is range-checked before it is performed.
+
+fn wrap(answer: Int?, op: String, pos: diag.Pos) -> Result<Value, diag.Diagnostic> {
+    match answer {
+        Some(n) => Ok(IntVal(n))
+        None => Err(diag.run_error("Int overflow in `{op}`", pos))
+    }
+}
+
+fn checked_add(a: Int, b: Int) -> Int? {
+    if b > 0 && a > int_max - b {
+        return None
+    }
+    if b < 0 && a < int_min - b {
+        return None
+    }
+    Some(a + b)
+}
+
+fn checked_sub(a: Int, b: Int) -> Int? {
+    if b < 0 && a > int_max + b {
+        return None
+    }
+    if b > 0 && a < int_min + b {
+        return None
+    }
+    Some(a - b)
+}
+
+fn checked_mul(a: Int, b: Int) -> Int? {
+    if a == 0 || b == 0 {
+        return Some(0)
+    }
+
+    let fits = if a > 0 {
+        if b > 0 { a <= int_max / b } else { b >= int_min / a }
+    } else {
+        if b > 0 { a >= int_min / b } else { a >= int_max / b }
+    }
+
+    if fits { Some(a * b) } else { None }
+}
+
+fn checked_div(a: Int, b: Int) -> Int? {
+    if a == int_min && b == 0 - 1 {
+        return None
+    }
+    Some(a / b)
+}
+
+fn checked_neg(a: Int) -> Int? {
+    if a == int_min { None } else { Some(0 - a) }
+}
+
+fn as_int(value: Value, pos: diag.Pos) -> Result<Int, diag.Diagnostic> {
+    match value {
+        IntVal(n) => Ok(n)
+        BoolVal(_) => Err(diag.run_error("this is a Bool where an Int was needed", pos))
+    }
+}
+
+fn as_bool(value: Value, pos: diag.Pos) -> Result<Bool, diag.Diagnostic> {
+    match value {
+        BoolVal(b) => Ok(b)
+        IntVal(_) => Err(diag.run_error("this is an Int where a Bool was needed", pos))
+    }
+}
+
+fn both_ints(
+    lhs: Value,
+    rhs: Value,
+    pos: diag.Pos,
+) -> Result<(Int, Int), diag.Diagnostic> {
+    let a = try as_int(lhs, pos)
+    let b = try as_int(rhs, pos)
+    Ok((a, b))
+}
+
+fn both_bools(
+    lhs: Value,
+    rhs: Value,
+    pos: diag.Pos,
+) -> Result<(Bool, Bool), diag.Diagnostic> {
+    let a = try as_bool(lhs, pos)
+    let b = try as_bool(rhs, pos)
+    Ok((a, b))
+}
+
+fn result_of(source: String) -> String {
+    let tokens = lex.tokenize(source).unwrap()
+    let program = syntax.parse(tokens).unwrap()
+    assert sema.check(program) == [], "this test program should check clean"
+
+    match run(program) {
+        Ok(value) => show(value)
+        Err(found) => diag.render(found)
+    }
+}
+
+test "arithmetic follows the precedence the parser gave it" {
+    let source =
+        """
+        fn main() -> Int {{ return 1 + 2 * 3 - 8 / 4; }}
+        """
+
+    assert result_of(source) == "5"
+}
+
+test "integer division truncates and remainder takes the dividend's sign" {
+    let source =
+        """
+        fn main() -> Int {{ return 0 - 7 / 2 * 10 + (0 - 7) % 2; }}
+        """
+
+    assert result_of(source) == "-31"
+}
+
+test "comparison and the connectives produce Bools" {
+    let source =
+        """
+        fn main() -> Bool {{
+            let a = 3;
+            return a < 4 && !(a == 4) || false;
+        }}
+        """
+
+    assert result_of(source) == "true"
+}
+
+test "recursion and user calls" {
+    let source =
+        """
+        fn fib(n: Int) -> Int {{
+            if n < 2 {{ return n; }}
+            return fib(n - 1) + fib(n - 2);
+        }}
+
+        fn main() -> Int {{ return fib(20); }}
+        """
+
+    assert result_of(source) == "6765"
+}
+
+test "branches choose, and their bindings do not leak" {
+    let source =
+        """
+        fn sign(n: Int) -> Int {{
+            if n < 0 {{
+                let answer = 0 - 1;
+                return answer;
+            }} else {{
+                if n == 0 {{ return 0; }}
+                return 1;
+            }}
+        }}
+
+        fn main() -> Int {{ return sign(0 - 9) * 100 + sign(0) * 10 + sign(9); }}
+        """
+
+    assert result_of(source) == "-99"
+}
+
+test "the right operand of a connective is not evaluated when it cannot matter" {
+    let source =
+        """
+        fn boom(n: Int) -> Bool {{ return n / 0 == 0; }}
+
+        fn main() -> Bool {{
+            let safe = false && boom(1);
+            return safe || true;
+        }}
+        """
+
+    assert result_of(source) == "true"
+}
+
+test "a runtime failure is a diagnostic with a position" {
+    let source =
+        """
+        fn main() -> Int {{
+            let d = 0;
+            return 10 / d;
+        }}
+        """
+
+    assert result_of(source) == "run[3:15]: division by zero"
+}
+
+test "target arithmetic that overflows is a diagnostic, not a host trap" {
+    let add =
+        """
+        fn main() -> Int {{ return 9223372036854775807 + 1; }}
+        """
+    assert result_of(add) == "run[1:47]: Int overflow in `+`"
+
+    let mul =
+        """
+        fn main() -> Int {{ return 4000000000 * 4000000000; }}
+        """
+    assert result_of(mul) == "run[1:38]: Int overflow in `*`"
+
+    let neg =
+        """
+        fn main() -> Int {{
+            let low = 0 - 9223372036854775807 - 1;
+            return -low;
+        }}
+        """
+    assert result_of(neg) == "run[3:12]: Int overflow in `-`"
+}
+
+test "the overflow guards pass arithmetic that fits, right up to the edge" {
+    let source =
+        """
+        fn main() -> Int {{
+            let big = 9223372036854775807;
+            let low = 0 - big - 1;
+            return big / 2 * 2 + 1 + low - low;
+        }}
+        """
+
+    assert result_of(source) == "9223372036854775807"
+}
+
+test "runaway recursion is reported, not a host stack overflow" {
+    let source =
+        """
+        fn down(n: Int) -> Int {{ return down(n + 1); }}
+
+        fn main() -> Int {{ return down(0); }}
+        """
+
+    assert result_of(source) == "run[1:1]: recursion went deeper than 200 calls in `down`"
+}

@@ -1,0 +1,12 @@
+// Compile and run every sample, printing the answer or the diagnostics.
+
+import pipeline as pipe
+import samples as corpus
+
+fn main() uses io {
+    for sample in corpus.all() {
+        for line in pipe.transcript(sample.name, sample.source) {
+            print(line)
+        }
+    }
+}
