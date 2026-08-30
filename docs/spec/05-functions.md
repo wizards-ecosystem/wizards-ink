@@ -207,8 +207,12 @@ owns that use.
   in a loop-style HOF just works:
 
   ```wzi
+  // fine: `map`'s callback parameter is non-escaping
   var total = 0
-  scores.for_each(fn(s) { total += s })    // fine: for_each's param is non-escaping
+  let running = scores.map(fn(s) {
+      total += s
+      total
+  })
   ```
 
 - An **escaping** closure (stored in a struct, returned, kept for later) captures

@@ -86,7 +86,7 @@ sort(&scores)          // scores is now [1, 2, 3]
 ```wzi
 heal(&party.members[i])        // mutate one element in place, through a call
 increment(&scores["ann"])      // a map entry
-reverse(&xs[2..8])             // a slice of a list
+sort(&xs[2..8])                // a slice of a list
 ```
 
 The compiler generates the projection (and, under the hood, copies-on-write any shared
