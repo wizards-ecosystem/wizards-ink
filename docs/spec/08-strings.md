@@ -1,15 +1,17 @@
 # Wizzy v0.1 Spec — 8. Strings and Interpolation
 
 Decisions: [ADR-0006 (always-on `{}` + tags)](../decisions/0006-string-interpolation.md),
-[ADR-0044 (triple-quoted strings)](../decisions/0044-multi-line-strings.md), and
-[ADR-0057 (strings count characters)](../decisions/0057-strings-count-characters.md).
+[ADR-0044 (triple-quoted strings)](../decisions/0044-multi-line-strings.md),
+[ADR-0057 (strings count characters)](../decisions/0057-strings-count-characters.md),
+[ADR-0089 (code points)](../decisions/0089-characters-convert-to-code-points.md), and
+[ADR-0091 (raw strings)](../decisions/0091-raw-strings-are-a-word-prefix.md).
 
-All of Wizzy's string power flows through one mechanism: `{}` holes.
+All of Wizzy's string power flows through one mechanism: `{}` holes. One prefix turns
+them off, and nothing else does.
 
 ## Always-on interpolation
 
-Every double-quoted string interpolates. There is no `f` prefix to forget, no second
-string syntax:
+Every double-quoted string interpolates. There is no `f` prefix to forget:
 
 ```wzi
 let msg = "Hello {user.name}, you have {count + 1} items"
@@ -40,7 +42,8 @@ let lit = "a literal {{brace}}"          // → a literal {brace}
 ## Multi-line strings
 
 Three quotes delimit a string that may span lines. It is the same interpolating,
-escaped string as the one-line form; there is no raw-string mode.
+escaped string as the one-line form. Spanning lines and suppressing escapes are
+independent: the `raw` prefix below composes with both forms.
 
 ```wzi
 fn usage(version: String) -> String {
@@ -73,6 +76,39 @@ a one-line string. `wzi fmt` treats the opening delimiter, body, and closing del
 one forced-break unit. It may place that unit in formatted surrounding code, but it does
 not reflow or reindent the text inside it; line-ending normalization is the sole
 content-preserving byte rewrite.
+
+## Raw strings
+
+`raw` immediately before an opening quote turns off escapes and holes
+([ADR-0091](../decisions/0091-raw-strings-are-a-word-prefix.md)). Everything between the
+delimiters is content:
+
+```wzi
+let brace = raw"{"                    // one character
+let path = raw"C:\Users\ada"          // no escape processing
+let program = raw"""
+    fn main() {
+        print("hi")
+    }
+    """
+```
+
+- Both forms take the prefix: `raw"..."` and `raw"""..."""`.
+- Inside a raw string there are no escapes, no `{}` holes, and no `{{`/`}}` doubling.
+  `\`, `{` and `}` are themselves.
+- A one-line raw string ends at the next `"` and still may not span lines. A raw `"""`
+  string ends at the next `"""`. Neither can contain its own closing delimiter.
+- **Rawness turns off escapes and holes; it does not turn off layout.** A raw
+  triple-quoted string keeps the whole contract above: the first line ending is not
+  content, the closing `"""` starts its line, its indentation is stripped from every
+  content line, and LF, CRLF and lone CR all become `\n`.
+- `raw` is **not a reserved word**. It is a prefix only when it touches the quote, so
+  `let raw = 5` is an ordinary binding. Written with a space, `raw "text"` is
+  `error[raw-prefix-touches-quote]` with a machine-applicable fix that removes it.
+
+`raw` is the one string prefix the compiler owns. A tag (below) is a library function that
+receives a literal after the lexer has found its holes, so no tag could ever decide not to
+look for them.
 
 ## Format specifications
 

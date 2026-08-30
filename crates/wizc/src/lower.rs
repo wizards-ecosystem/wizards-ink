@@ -1212,10 +1212,12 @@ impl<'s> Lowerer<'s> {
 
     fn string_parts(&mut self, node: NodeId) -> Vec<StrPart> {
         let mut parts = Vec::new();
-        let multiline = self
+        let open = self
             .tree
             .token_of(self.lexed, node, T::StringOpen)
-            .is_some_and(|token| token.span.text(self.source) == "\"\"\"");
+            .map(|token| token.span.text(self.source));
+        let multiline = open.is_some_and(|text| text.ends_with("\"\"\""));
+        let raw = open.is_some_and(|text| text.starts_with("raw"));
         let indent = multiline
             .then(|| self.multiline_string_indent(node))
             .flatten()
@@ -1227,17 +1229,20 @@ impl<'s> Lowerer<'s> {
                 Child::Token(t) => {
                     let token = self.lexed.tokens[t as usize];
                     if token.kind == T::StringText {
-                        let raw = token.span.text(self.source);
+                        let content = token.span.text(self.source);
                         let text = if multiline {
-                            let raw = if first_text {
-                                strip_first_line_ending(raw)
+                            let content = if first_text {
+                                strip_first_line_ending(content)
                             } else {
-                                raw
+                                content
                             };
-                            let stripped = strip_multiline_indent(raw, &indent, &mut at_line_start);
-                            unescape(&stripped)
+                            let stripped =
+                                strip_multiline_indent(content, &indent, &mut at_line_start);
+                            if raw { stripped } else { unescape(&stripped) }
+                        } else if raw {
+                            content.to_string()
                         } else {
-                            unescape(raw)
+                            unescape(content)
                         };
                         first_text = false;
                         parts.push(StrPart::Text(text));

@@ -1,0 +1,17 @@
+fn generated(name: String) -> String {
+    let body =
+        raw"""
+        fn main() {
+            print("hi")
+        }
+        """
+    "// {name}\n{body}"
+}
+
+fn main() uses io {
+    print(raw"{} \n \u{41} {{")
+    print(raw"C:\Users\ada")
+    print(generated("demo"))
+    let raw = 5
+    print("{raw} {raw"\t".byte_count()}")
+}

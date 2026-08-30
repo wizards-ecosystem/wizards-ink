@@ -830,6 +830,25 @@ fn named_returned_and_stored_ranges_slice_everywhere() {
 }
 
 #[test]
+fn raw_strings_agree() {
+    let output = agree(
+        "raw strings",
+        include_str!("fixtures/embedded/programs/vm/raw_strings_agree-01.wzi"),
+    );
+    assert_eq!(
+        output,
+        "{} \\n \\u{41} {{\n\
+         C:\\Users\\ada\n\
+         // demo\n\
+         fn main() {\n\
+         \x20   print(\"hi\")\n\
+         }\n\
+         \n\
+         5 2\n"
+    );
+}
+
+#[test]
 fn character_and_code_point_agree() {
     let output = agree(
         "code points",

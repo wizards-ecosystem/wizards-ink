@@ -3,6 +3,8 @@
 - Status: accepted
 - Date: 2026-08-25
 - Amends: [ADR-0006](0006-string-interpolation.md)
+- Superseded in part by: [ADR-0091](0091-raw-strings-are-a-word-prefix.md), which reopens
+  the raw form as the orthogonal prefix this record named
 
 ## Problem
 
@@ -43,7 +45,9 @@ fn usage(version: String) -> String {
 }
 ```
 
-**There is no raw string form.** Escape suppression is not added.
+**There is no raw string form.** Escape suppression is not added. Reopened by
+[ADR-0091](0091-raw-strings-are-a-word-prefix.md) on the evidence this record asked for;
+everything else here stands, including that rawness is never a property of `"""`.
 
 ## Rationale
 

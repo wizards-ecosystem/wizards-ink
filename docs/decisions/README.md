@@ -98,6 +98,7 @@ date nor untracked prose silently wins.
 | [0088](0088-deterministic-scopes-count-owners-by-task.md) | Deterministic-scope owners are counted by task, not by site |
 | [0089](0089-characters-convert-to-code-points.md) | A character and its code point convert |
 | [0090](0090-integer-arithmetic-answers-on-request.md) | Every trapping numeric operation has a `checked_` partner |
+| [0091](0091-raw-strings-are-a-word-prefix.md) | `raw` is a string prefix, and the only one the compiler owns |
 
 ## Researched and not taken
 

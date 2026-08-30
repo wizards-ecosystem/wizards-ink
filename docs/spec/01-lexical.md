@@ -183,7 +183,8 @@ other value ([ADR-0074](../decisions/0074-top-level-let-uses-value-case.md)).
 - Boolean: `true`, `false`.
 - String: double-quoted, always interpolating — see
   [chapter 8](08-strings.md). Escapes: `\n \t \\ \" \r \0 \u{XXXX}`; `{{` and `}}` for
-  literal braces.
+  literal braces. `"""` spans lines; a `raw` prefix (`raw"..."`, `raw"""..."""`) turns off
+  escapes and holes, so every character between the delimiters is content.
 
 ## Operators and punctuation
 

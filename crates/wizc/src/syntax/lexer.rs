@@ -19,6 +19,8 @@ enum Frame {
     Str {
         from_escape: bool,
         multiline: bool,
+        /// `raw"..."`: no escapes, no holes, no brace doubling.
+        raw: bool,
         opener_valid: bool,
         content_start: u32,
         line_starts: Vec<u32>,
@@ -162,36 +164,7 @@ impl<'s> Lexer<'s> {
             }
             '/' if self.peek() == Some('/') => self.comment(start),
             '/' if self.peek() == Some('*') => self.block_comment(start),
-            '"' => {
-                let multiline = self.rest().starts_with("\"\"");
-                if multiline {
-                    self.bump();
-                    self.bump();
-                }
-                self.emit(TokenKind::StringOpen, start);
-                let (content_start, opener_valid) = if multiline {
-                    match self.line_ending_len() {
-                        Some(len) => (self.pos + len, true),
-                        None => {
-                            self.error_span(
-                                "multiline-string-opener",
-                                Span::new(start, self.pos),
-                                "a triple-quoted string starts its content on the next line — put a newline after `\"\"\"`",
-                            );
-                            (self.pos, false)
-                        }
-                    }
-                } else {
-                    (self.pos, true)
-                };
-                self.stack.push(Frame::Str {
-                    from_escape: false,
-                    multiline,
-                    opener_valid,
-                    content_start,
-                    line_starts: multiline.then_some(content_start).into_iter().collect(),
-                });
-            }
+            '"' => self.open_string(start, false, false),
             'a'..='z' | 'A'..='Z' | '_' => self.ident(start),
             '0'..='9' => self.number(start),
             '{' => {
@@ -430,6 +403,7 @@ impl<'s> Lexer<'s> {
                 self.stack.push(Frame::Str {
                     from_escape: true,
                     multiline: false,
+                    raw: false,
                     opener_valid: true,
                     content_start: self.pos,
                     line_starts: Vec::new(),
@@ -522,6 +496,26 @@ impl<'s> Lexer<'s> {
         self.emit(TokenKind::Comment, start);
     }
 
+    /// `raw "text"`, where the prefix must touch its quote.
+    fn raw_prefix_gap(&mut self, at: u32, gap: u32) {
+        let span = Span::new(at, at + gap);
+        self.diagnostics.push(
+            Diagnostic::error(
+                "raw-prefix-touches-quote",
+                span,
+                "a raw string's `raw` touches its opening quote",
+            )
+            .with_fixit(
+                "remove the space",
+                vec![TextEdit {
+                    span,
+                    replacement: String::new(),
+                }],
+                Applicability::MachineApplicable,
+            ),
+        );
+    }
+
     /// `\"` where a bare `"` was meant, at `start`.
     fn escaped_quote(&mut self, start: u32) {
         let span = Span::new(start, start + 1);
@@ -567,11 +561,66 @@ impl<'s> Lexer<'s> {
         );
     }
 
+    /// The opening `"` is consumed; `start` is where the token begins, which
+    /// is the `raw` of a raw string.
+    fn open_string(&mut self, start: u32, from_escape: bool, raw: bool) {
+        let multiline = self.rest().starts_with("\"\"");
+        if multiline {
+            self.bump();
+            self.bump();
+        }
+        self.emit(TokenKind::StringOpen, start);
+        let (content_start, opener_valid) = if multiline {
+            match self.line_ending_len() {
+                Some(len) => (self.pos + len, true),
+                None => {
+                    self.error_span(
+                        "multiline-string-opener",
+                        Span::new(start, self.pos),
+                        "a triple-quoted string starts its content on the next line — put a newline after `\"\"\"`",
+                    );
+                    (self.pos, false)
+                }
+            }
+        } else {
+            (self.pos, true)
+        };
+        self.stack.push(Frame::Str {
+            from_escape,
+            multiline,
+            raw,
+            opener_valid,
+            content_start,
+            line_starts: multiline.then_some(content_start).into_iter().collect(),
+        });
+    }
+
+    /// How far past `raw` the opening quote of a raw string sits, if it does.
+    fn raw_string_gap(&self) -> Option<u32> {
+        let rest = self.rest();
+        let gap = rest.len() - rest.trim_start_matches([' ', '\t']).len();
+        rest[gap..].starts_with('"').then_some(gap as u32)
+    }
+
     fn ident(&mut self, start: u32) {
         while matches!(self.peek(), Some('a'..='z' | 'A'..='Z' | '0'..='9' | '_')) {
             self.bump();
         }
         let text = Span::new(start, self.pos).text(self.source);
+        // `raw` is an ordinary name everywhere except touching a quote, so
+        // nothing loses the name and the prefix needs no keyword.
+        if text == "raw"
+            && let Some(gap) = self.raw_string_gap()
+        {
+            if gap > 0 {
+                self.raw_prefix_gap(self.pos, gap);
+            }
+            for _ in 0..=gap {
+                self.bump();
+            }
+            self.open_string(start, false, true);
+            return;
+        }
         self.emit(keyword(text).unwrap_or(TokenKind::Ident), start);
     }
 
@@ -625,12 +674,13 @@ impl<'s> Lexer<'s> {
     }
 
     fn string_piece(&mut self) {
-        let (multiline, from_escape) = match self.stack.last() {
+        let (multiline, from_escape, raw) = match self.stack.last() {
             Some(Frame::Str {
                 multiline,
                 from_escape,
+                raw,
                 ..
-            }) => (*multiline, *from_escape),
+            }) => (*multiline, *from_escape, *raw),
             _ => unreachable!("string_piece called outside a string"),
         };
         let start = self.pos;
@@ -689,15 +739,15 @@ impl<'s> Lexer<'s> {
                     self.stack.pop();
                     return;
                 }
-                Some('{') if self.peek2() == Some('{') => {
+                Some('{') if !raw && self.peek2() == Some('{') => {
                     self.bump();
                     self.bump();
                 }
-                Some('}') if self.peek2() == Some('}') => {
+                Some('}') if !raw && self.peek2() == Some('}') => {
                     self.bump();
                     self.bump();
                 }
-                Some('{') => {
+                Some('{') if !raw => {
                     self.flush_text(start);
                     let brace = self.pos;
                     self.bump();
@@ -705,7 +755,7 @@ impl<'s> Lexer<'s> {
                     self.stack.push(Frame::Hole { nesting: 0 });
                     return;
                 }
-                Some('}') => {
+                Some('}') if !raw => {
                     let brace = self.pos;
                     self.bump();
                     self.error_span(
@@ -727,7 +777,7 @@ impl<'s> Lexer<'s> {
                     self.stack.pop();
                     return;
                 }
-                Some('\\') => self.escape(),
+                Some('\\') if !raw => self.escape(),
                 Some(_) => {
                     self.bump();
                 }
@@ -991,6 +1041,49 @@ mod tests {
     fn plain_string() {
         assert_eq!(
             kinds(r#""hello \n {{x}}""#),
+            vec![StringOpen, StringText, StringClose]
+        );
+    }
+
+    #[test]
+    fn a_raw_string_has_no_holes_and_no_escapes() {
+        assert_eq!(
+            kinds(r#"raw"{x} \n""#),
+            vec![StringOpen, StringText, StringClose]
+        );
+        assert_eq!(
+            kinds("raw\"\"\"\n{x} \n and a lone \" here\n\"\"\""),
+            vec![StringOpen, StringText, StringClose]
+        );
+        // The name is a name everywhere else, including right before a string
+        // that is not its own.
+        assert_eq!(
+            kinds(r#"let raw = "{x}""#),
+            vec![
+                Let,
+                Ident,
+                Eq,
+                StringOpen,
+                HoleOpen,
+                Ident,
+                HoleClose,
+                StringClose
+            ]
+        );
+    }
+
+    #[test]
+    fn a_raw_prefix_touches_its_quote() {
+        assert_eq!(codes(r#"raw  "{""#), vec!["raw-prefix-touches-quote"]);
+        // Reported, then read as what it plainly is, so the brace does not
+        // open a hole and the rest of the file lexes as written.
+        assert_eq!(
+            lex(r#"raw  "{""#)
+                .tokens
+                .into_iter()
+                .map(|t| t.kind)
+                .filter(|k| !matches!(k, Whitespace | Newline | Eof))
+                .collect::<Vec<_>>(),
             vec![StringOpen, StringText, StringClose]
         );
     }

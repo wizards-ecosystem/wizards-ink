@@ -2019,7 +2019,7 @@ impl<'a> Builder<'a> {
     fn string_expr(&mut self, node: NodeId) -> DocId {
         if let (Some(first), Some(last)) = (self.first_tok(node), self.last_tok(node))
             && self.kind(first) == T::StringOpen
-            && self.token_text(first) == "\"\"\""
+            && self.token_text(first).ends_with("\"\"\"")
         {
             let leading = self.gap_doc(first);
             let span = crate::span::Span::new(

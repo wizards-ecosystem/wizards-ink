@@ -23,6 +23,9 @@ const SHALLOW_TRIPLE_QUOTE: &str = include_str!(
 const TRAILING_TRIPLE_QUOTE: &str =
     include_str!("fixtures/embedded/syntax-errors/strings/triple_quote_closer_starts_line-01.wzi");
 
+const RAW_PREFIX_GAP: &str =
+    include_str!("fixtures/embedded/syntax-errors/strings/raw_prefix_touches_its_quote-01.wzi");
+
 fn fixture_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures")
 }
@@ -286,6 +289,14 @@ fn triple_quoted_string_layout_is_checked_at_its_boundaries() {
     assert_eq!(
         syntax_codes(TRAILING_TRIPLE_QUOTE),
         vec!["multiline-string-closer"]
+    );
+}
+
+#[test]
+fn a_raw_prefix_touches_its_quote() {
+    assert_eq!(
+        syntax_codes(RAW_PREFIX_GAP),
+        vec!["raw-prefix-touches-quote"]
     );
 }
 

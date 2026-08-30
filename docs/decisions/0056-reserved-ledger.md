@@ -3,7 +3,9 @@
 - Status: accepted
 - Date: 2026-08-25
 - Amends: [ADR-0018](0018-research-pass-refinements.md)
-- Amended by: [ADR-0078](0078-contracts-use-clauses-not-closed-syntax.md), which
+- Amended by: [ADR-0091](0091-raw-strings-are-a-word-prefix.md), which spends the word
+  `raw` in the string-prefix position and no character;
+  [ADR-0078](0078-contracts-use-clauses-not-closed-syntax.md), which
   explicitly resolves the `where` and `@nosuspend` conflicts without reopening either;
   [ADR-0081](0081-opaque-types-seal-construction.md) and
   [ADR-0083](0083-one-runtime-driver.md), which claim `opaque` and `deterministic`
@@ -34,6 +36,7 @@ headings, and nothing sits outside them.**
 | Reason | Words |
 | --- | --- |
 | **Claimed** — an ADR will spend it | `actor`, `shared`, `query`, `fip`, `component`, `requires`, `ensures`, `spec`, `opaque`, `deterministic` |
+| **Spent** — an ADR took it | `raw`, in the string-prefix position only ([ADR-0091](0091-raw-strings-are-a-word-prefix.md)) |
 | **Shut permanently** — held to give a good error | `while`, `do`, `loop`, `trait`, `impl`, `unsafe`, `extern`, **`where`**, **`defer`** |
 | **Unexamined** | — none |
 
@@ -84,11 +87,14 @@ and [ADR-0021](0021-calls-and-constants.md) already holds that operators are bui
 never run user code, so nothing is lost by making them functions that UFCS reads well.
 
 After that, no scheduled feature needs a character: attributes are refused outright
-([ADR-0047](0047-diagnostics-are-answerable.md)), raw strings are refused
-([ADR-0044](0044-multi-line-strings.md)), `Char` is refused
+([ADR-0047](0047-diagnostics-are-answerable.md)), `Char` is refused
 ([ADR-0057](0057-strings-count-characters.md)), interpolation is `{}`, tagged strings use
 identifier prefixes, and verification uses words. So the unexamined column empties rather
-than being emptied by fiat.
+than being emptied by fiat. Raw strings, refused here on
+[ADR-0044](0044-multi-line-strings.md)'s authority, were later reopened by
+[ADR-0091](0091-raw-strings-are-a-word-prefix.md) — and they took the word `raw` in that
+same identifier-prefix position rather than a character, which is why the punctuation set
+is still closed.
 
 Holding one or two characters as claimed-against-the-unforeseen was considered and refused.
 A claimed character produces a vaguer error than a shut one — "reserved for a future

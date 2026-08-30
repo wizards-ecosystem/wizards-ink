@@ -1,0 +1,4 @@
+fn main() uses io {
+    let brace = raw "{"
+    print("{brace}")
+}

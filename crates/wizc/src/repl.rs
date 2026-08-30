@@ -505,7 +505,7 @@ pub fn incomplete(text: &str) -> bool {
     let multiline_opens = lexed
         .tokens
         .iter()
-        .filter(|token| token.kind == T::StringOpen && token.span.text(text) == "\"\"\"")
+        .filter(|token| token.kind == T::StringOpen && token.span.text(text).ends_with("\"\"\""))
         .count();
     let multiline_closes = lexed
         .tokens
