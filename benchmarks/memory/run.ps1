@@ -16,6 +16,22 @@ function Get-Sha256([string]$Path) {
     (Get-FileHash -Algorithm SHA256 -LiteralPath $Path).Hash.ToLowerInvariant()
 }
 
+# Runs a native command for its standard output, leaving its exit code in
+# `$script:NativeExit`. Callers check that code: a tool writing to stderr is
+# not the same as a tool failing, and Windows PowerShell cannot tell them
+# apart on its own.
+function Invoke-Native([scriptblock]$Command) {
+    $prior = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        $output = & $Command
+        $script:NativeExit = $LASTEXITCODE
+        $output
+    } finally {
+        $ErrorActionPreference = $prior
+    }
+}
+
 if ($RequireGate -and -not $Out) {
     throw "-RequireGate requires -Out so the raw gate record is retained"
 }
@@ -50,8 +66,12 @@ if ($PrebuiltGoRunner) {
 
 Push-Location $root
 try {
-    $buildOutput = @(cargo build --release -p wizc --example memory_bench --message-format json)
-    $buildExit = $LASTEXITCODE
+    # Windows PowerShell turns anything a native command writes to stderr into
+    # a terminating error while `Stop` is in force, and cargo reports progress
+    # there, so a clean build looked like a failed one. The build is judged by
+    # its exit code, which is what the next line reads.
+    $buildOutput = Invoke-Native { cargo build --release -p wizc --example memory_bench --message-format json }
+    $buildExit = $script:NativeExit
     if ($buildExit -ne 0) {
         throw "Wizzy benchmark runner did not build"
     }
@@ -75,12 +95,13 @@ try {
         $target = Join-Path $root "target/memory-bench"
         New-Item -ItemType Directory -Path $target -Force | Out-Null
         $goRunner = Join-Path $target "go-reference.exe"
-        & $GoExe build -trimpath "-ldflags=-s -w" -o $goRunner (Join-Path $PSScriptRoot "reference.go")
-        if ($LASTEXITCODE -ne 0) {
+        $goSource = Join-Path $PSScriptRoot "reference.go"
+        Invoke-Native { & $GoExe build -trimpath "-ldflags=-s -w" -o $goRunner $goSource } | Out-Null
+        if ($script:NativeExit -ne 0) {
             throw "Go reference runner did not build"
         }
-        $goVersion = ((& $GoExe version) | Out-String).Trim()
-        if ($LASTEXITCODE -ne 0) {
+        $goVersion = (Invoke-Native { & $GoExe version } | Out-String).Trim()
+        if ($script:NativeExit -ne 0) {
             throw "Go compiler did not report its version"
         }
         $goOrigin = "built"
@@ -101,12 +122,12 @@ try {
     foreach ($case in $cases) {
         $source = Join-Path $PSScriptRoot "$case.wzi"
         foreach ($sample in 1..$Samples) {
-            $wizzy = (& $wizzyRunner $source | ConvertFrom-Json)
-            if ($LASTEXITCODE -ne 0) {
+            $wizzy = (Invoke-Native { & $wizzyRunner $source } | ConvertFrom-Json)
+            if ($script:NativeExit -ne 0) {
                 throw "Wizzy failed $case sample $sample"
             }
-            $go = (& $goRunner $case | ConvertFrom-Json)
-            if ($LASTEXITCODE -ne 0) {
+            $go = (Invoke-Native { & $goRunner $case } | ConvertFrom-Json)
+            if ($script:NativeExit -ne 0) {
                 throw "Go failed $case sample $sample"
             }
             if ($wizzy.output -ne $go.output) {
@@ -157,8 +178,8 @@ try {
         architecture = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString()
         cpu = $cpu.Trim()
         toolchains = [pscustomobject]@{
-            rustc = (rustc -V)
-            cargo = (cargo -V)
+            rustc = (Invoke-Native { rustc -V })
+            cargo = (Invoke-Native { cargo -V })
             go = $goVersion
         }
         artifacts = [pscustomobject]@{

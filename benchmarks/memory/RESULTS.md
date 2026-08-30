@@ -1,19 +1,70 @@
-# Historical memory gate summary — 2026-08-29
+# Memory gate results
 
-This file preserves the medians and counters reported for a five-sample native comparison.
-It is not a reproducible gate record: the raw per-sample JSON, executable hashes, and exact
-prebuilt Go reference were not committed. The repository therefore cannot independently
-verify this historical run, and this summary alone does not establish that the current
-revision holds the gate. New gate runs use the schema-2 output described in
-[README.md](README.md), retain every sample and source/tool hash, and write that record with
-`-Out`.
+## Reproducible run — 2026-08-30 (schema 2)
+
+**Six of seven rows hold; the gate does not.** Five samples, retained record in
+[gate-2026-08-30.json](gate-2026-08-30.json), which carries every raw sample, the toolchain
+versions, the executable hashes, and the hashes of `reference.go`, `run.ps1`, and each
+workload.
+
+| Workload | Wizzy native | Go | Ratio | 1.5× gate |
+| --- | ---: | ---: | ---: | --- |
+| recursive allocation churn | 4.559 ms | 2.511 ms | 1.816× | **fail** |
+| unique COW mutation | 0.472 ms | 0.380 ms | 1.243× | pass |
+| shared COW mutation | 1.467 ms | 4.062 ms | 0.361× | pass |
+| 100k green-thread fan-out | 49.286 ms | 55.862 ms | 0.882× | pass |
+| one-million-node deep drop | 5.425 ms | 16.398 ms | 0.331× | pass |
+| same-frame reuse | 10.110 ms | 7.476 ms | 1.352× | pass |
+| list/map churn | 2.802 ms | 1.917 ms | 1.462× | pass |
+
+Windows 10.0.26200 x64, 13th Gen Intel Core i7-13700KF, Rust 1.97.1, **Go 1.27.0**, five
+samples, checksums equal on every pair, every workload verified natively lowered before
+timing. All seven ran on the Cranelift tier; no row crossed the generic VM boundary.
+
+### Green-thread fan-out: a real regression, found and fixed
+
+The first run of this gate put fan-out at 126.754 ms, 2.286×, against a historical
+83.626 ms with Go unchanged. Bisection located it exactly: `cd619af` measures 81.7 ms and
+`7f122c9` measures 126.9 ms, so the structural-linearity tranche carried it, and every
+commit since has been equally slow.
+
+The cause was `retire`, which ran once per finishing thread and removed that thread from
+its scope's ledger with `children.retain(...)`, a full linear scan. This workload puts
+100,000 threads in one scope, so each of 100,000 retirements walked a ledger of up to
+100,000 entries. A retiring thread now clears its own place, and the holes are compacted
+once they outnumber the threads still live, which keeps cancellation order and memory
+exactly as they were. Removing the scan entirely as a probe gave 48 ms, and the shipped
+fix gives the same, so nothing else on that path was material.
+
+Fan-out is now **49.286 ms at 0.882×**, faster than the historical figure and faster than
+Go.
+
+### Recursive allocation churn: the yardstick moved, and one real gap
+
+Wizzy is *faster* here than the historical summary below (4.559 ms against 4.653 ms). Go
+went from 3.650 ms to 2.511 ms because the reference now builds with Go 1.27.0 where the
+historical run used Go 1.26.4. The row crossed the line because Go improved.
+
+The remaining distance is one measured thing rather than a mystery. The untimed counters
+report 614,002 allocations and **613,742 system allocations against 260 reuses**: the tree
+nodes outlive the frame that built them, so same-frame reuse cannot claim them and nearly
+every node becomes its own allocator call, against a Go nursery that bump-allocates them.
+Closing this row means a size-classed free list for heap objects that escape their frame.
+That is an engine addition, not a defect, and it is not attempted here.
+
+## Historical summary — 2026-08-29 (not reproducible)
+
+This preserves the medians and counters reported for an earlier five-sample native
+comparison. It is not a reproducible gate record: the raw per-sample JSON, executable
+hashes, and exact prebuilt Go reference were not committed, so the repository cannot
+independently verify it, and it does not establish that any revision held the gate.
 
 The contemporaneous note records Windows 10.0.26200 x64, a 13th Gen Intel Core i7-13700KF,
 Rust 1.97.1, Go 1.26.4, one Go logical processor, and five samples. It says the Go
 executable was a locally prebuilt copy of `reference.go`, but neither its hash nor its raw
 output survives, and the original script had no prebuilt-runner mode. That provenance
-cannot now be recovered from a timestamp. The reported procedure warmed both runners,
-timed only execution, ran for at least 250 ms when one iteration was shorter, checked equal
+cannot now be recovered from a timestamp. The reported procedure warmed both runners, timed
+only execution, ran for at least 250 ms when one iteration was shorter, checked equal
 outputs, and verified native hot-path coverage. Values below are the transcribed medians.
 
 | Workload | Wizzy native | Go | Ratio | 1.5× gate |
@@ -42,6 +93,5 @@ mechanisms:
 - every workload ended with zero live and zero pooled reclaimable cells.
 
 The original 2026-08-28 three-sample VM baseline was reported to miss the gate by 26×–790×
-and motivated moving general Cranelift lowering before packaging in ADR-0086. A fresh
-schema-2 run must be retained before the native result is treated as auditable evidence
-that the pre-package performance gate is held.
+and motivated moving general Cranelift lowering before packaging in
+[ADR-0086](../../docs/decisions/0086-native-execution-holds-the-performance-gate.md).
