@@ -6,6 +6,13 @@ asks for under "decided but not implemented", run as three independent passes ag
 spec plus a full compiler written in Wizzy. ADRs and normative design remain authoritative;
 this records evidence and state.
 
+> **Closed.** All four items under "What remains before the boundary" and five of the six
+> friction findings were taken on 2026-08-29 by
+> [ADR-0089](../decisions/0089-characters-convert-to-code-points.md) through
+> [ADR-0094](../decisions/0094-the-evidence-gated-collection-surface-lands.md) plus the
+> `inout` unwind fix. What is still open, and the design already done on it, is in the
+> [pre-bootstrap handoff](pre-bootstrap-handoff-2026-08-29.md).
+
 ## Method
 
 Four independent passes, none of them by the author of the code under test:
