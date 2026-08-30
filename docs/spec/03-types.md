@@ -62,7 +62,7 @@ The rule is complete, so there is no list of exceptions:
 | --- | --- |
 | `a + b`, `a - b`, `a * b` | `a.checked_add(b)`, `a.checked_sub(b)`, `a.checked_mul(b)` |
 | `a / b`, `a % b` | `a.checked_div(b)`, `a.checked_rem(b)` |
-| `0 - a`, `a.abs()` | `a.checked_neg()`, `a.checked_abs()` |
+| `-a`, `a.abs()` | `a.checked_neg()`, `a.checked_abs()` |
 | `n.shl(k)`, `n.shr(k)` | `n.checked_shl(k)`, `n.checked_shr(k)` |
 | `x.sqrt()` | `x.checked_sqrt()` |
 | `Int(x)` | `x.checked_int()` |
