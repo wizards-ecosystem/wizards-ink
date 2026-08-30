@@ -6,12 +6,13 @@ asks for under "decided but not implemented", run as three independent passes ag
 spec plus a full compiler written in Wizzy. ADRs and normative design remain authoritative;
 this records evidence and state.
 
-> **Closed.** All four items under "What remains before the boundary" and five of the six
-> friction findings were taken on 2026-08-29 by
+> **Closed.** Every item under "What remains before the boundary" and every friction
+> finding this project intends to take were taken on 2026-08-29 and 2026-08-30, by
 > [ADR-0089](../decisions/0089-characters-convert-to-code-points.md) through
-> [ADR-0094](../decisions/0094-the-evidence-gated-collection-surface-lands.md) plus the
-> `inout` unwind fix. What is still open, and the design already done on it, is in the
-> [pre-bootstrap handoff](pre-bootstrap-handoff-2026-08-29.md).
+> [ADR-0096](../decisions/0096-a-leading-operator-continues-its-line.md) plus the `inout`
+> unwind fix and the interpolation-hole recovery. The
+> [pre-bootstrap handoff](pre-bootstrap-handoff-2026-08-29.md) records which record closed
+> what, and what was deliberately refused.
 
 ## Method
 
@@ -126,12 +127,10 @@ was unwritable and the arm matching a brace had to be spelled `"{{"`. Both indep
 passes raised this without seeing each other's work.
 
 `raw"..."` and `raw"""..."""` answer the unwritability, and the cascade with it wherever
-embedded source now lives. **The cascade itself is not fixed**: an unescaped brace in an
-ordinary interpolating string still opens a hole and still reports whatever the text
-inside it looks like. That is a defect against
-[ADR-0047](../decisions/0047-diagnostics-are-answerable.md) and it is still open; it is a
-smaller one now, because the text most likely to contain a stray brace has somewhere else
-to live.
+embedded source now lives. **The cascade is closed too**: a hole the parser cannot read as
+an expression is now one `error[unparsed-hole]` at its brace, with a fix-it that doubles
+both, and the lexical complaints about the text it skipped go with the reading that
+produced them. The seven-error reproduction is one error.
 
 **UFCS stops at the module boundary.** `p.area()` resolves only against the current module
 and the prelude; an imported `pub fn` is never a dot-call candidate. This is deliberate
@@ -148,7 +147,9 @@ selective import and no per-type alias. In a compiler, cross-module enum matchin
 main text, not a corner case: a single rehearsal match arm ran to 89 columns of which 60
 were qualification.
 
-**`Map.remove` is Θ(n).** `WzMap` is a `Vec` of entries plus a `HashMap` index; removal
+**`Map.remove` was O(n).** Closed by
+[ADR-0095](../decisions/0095-removing-a-map-entry-is-constant-time.md), which is the
+representation change this paragraph asks for. `WzMap` is a `Vec` of entries plus a `HashMap` index; removal
 does `Vec::remove` and then walks every index entry to decrement the positions above the
 hole. Measured at a fixed 20,000 operations: 249 ms at 4,000 entries, 719 ms at 8,000,
 2,753 ms at 16,000. A scoped symbol table inserts and retracts constantly, so this makes it
@@ -236,10 +237,10 @@ over the release-pass change.
    normative), and [ADR-0091](../decisions/0091-raw-strings-are-a-word-prefix.md) (`raw` as
    a string prefix). The rehearsal's conclusion was that these three close both hard
    blockers and the worst friction, and that everything else it found is real but
-   survivable. What it found and this did not close is listed under the friction ranking
-   above, unchanged: the module boundary UFCS decision, imported-variant qualification,
-   `Map.remove`'s complexity, and the missing collection operations. None of them blocks
-   starting the self-hosted compiler; each will be met while writing it.
+   survivable. Everything else it found was taken the day after, and the
+   [handoff](pre-bootstrap-handoff-2026-08-29.md) records which record closed each: the
+   module boundary UFCS decision, imported-variant qualification, `Map.remove`'s
+   complexity, the missing collection operations, and the diagnostic cascade above.
 
 The rehearsal itself is untouched. It is evidence of what the language made hard to say,
 so its forty-five hand-written lines stay where they are; what the new surface deletes is
