@@ -233,3 +233,9 @@ over the release-pass change.
    above, unchanged: the module boundary UFCS decision, imported-variant qualification,
    `Map.remove`'s complexity, and the missing collection operations. None of them blocks
    starting the self-hosted compiler; each will be met while writing it.
+
+The rehearsal itself is untouched. It is evidence of what the language made hard to say,
+so its forty-five hand-written lines stay where they are; what the new surface deletes is
+the need to write them again. It does still build: a module that defines `checked_add`
+itself keeps its own, because the prelude is the fallback and never the winner, which is
+the compatibility question adding eleven names raises and answers.
