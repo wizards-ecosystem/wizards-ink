@@ -1,0 +1,40 @@
+{
+  "schema": 1,
+  "id": "longest_consecutive",
+  "problem": "Longest Consecutive Sequence",
+  "source": "LeetCode 128; hash-set reference",
+  "solution": "longest_consecutive.wzi",
+  "categories": [
+    {
+      "name": "hashing",
+      "justification": "Constant-time membership is the whole reason the scan is linear rather than sorted."
+    }
+  ],
+  "reference": {
+    "approach": "Walk a run only from a number whose predecessor is absent",
+    "time": "O(n)",
+    "space": "O(n)"
+  },
+  "achieved": {
+    "approach": "The same run-start test over a Set",
+    "time": "O(n)",
+    "space": "O(n)",
+    "machinery": [
+      "Set<Int> membership",
+      "Set iteration",
+      "Condition-form `for` as the run walk"
+    ]
+  },
+  "bound": "meets",
+  "reading": {
+    "python": {
+      "grade": "comparable",
+      "note": "Set iteration, `contains` and `continue` line up one for one with the Python reference."
+    },
+    "rust": {
+      "grade": "comparable",
+      "note": "Same shape as a HashSet solution, without the `&` and `iter().copied()` noise."
+    }
+  },
+  "bucket_three": []
+}

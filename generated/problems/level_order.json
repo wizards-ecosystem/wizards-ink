@@ -1,0 +1,40 @@
+{
+  "schema": 1,
+  "id": "level_order",
+  "problem": "Binary Tree Level Order Traversal",
+  "source": "LeetCode 102; breadth-first reference",
+  "solution": "level_order.wzi",
+  "categories": [
+    {
+      "name": "trees",
+      "justification": "Grouping by depth needs the frontier counted a level at a time, not a plain recursive walk."
+    }
+  ],
+  "reference": {
+    "approach": "Breadth-first search, taking the queue's current length as one level",
+    "time": "O(n)",
+    "space": "O(n)"
+  },
+  "achieved": {
+    "approach": "The same level-sized drain of a Deque frontier",
+    "time": "O(n)",
+    "space": "O(n)",
+    "machinery": [
+      "Deque<TreeNode> frontier",
+      "struct TreeNode with TreeNode? children",
+      "`?? return` to answer an absent root"
+    ]
+  },
+  "bound": "meets",
+  "reading": {
+    "python": {
+      "grade": "comparable",
+      "note": "Deque and the level-sized inner loop have the same shape as the collections.deque reference; the two child matches are longer than `if node.left`."
+    },
+    "rust": {
+      "grade": "better",
+      "note": "Nodes are carried by value into the queue, so none of Rust's Rc<RefCell<TreeNode>> borrowing appears."
+    }
+  },
+  "bucket_three": []
+}

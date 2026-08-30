@@ -1,0 +1,44 @@
+fn is_valid(text: String) -> Bool {
+    var expected = List<String>()
+
+    for character in text.chars() {
+        match character {
+            "(" => expected.push(")")
+            "[" => expected.push("]")
+            "{{" => expected.push("}}")
+            _ => {
+                let wanted = expected.pop() ?? return false
+                if character != wanted {
+                    return false
+                }
+            }
+        }
+    }
+
+    expected.len() == 0
+}
+
+test "the official examples" {
+    assert is_valid("()")
+    assert is_valid("()[]{{}}")
+    assert !is_valid("(]")
+    assert is_valid("([])")
+    assert !is_valid("([)]")
+}
+
+test "openers and closers must balance" {
+    assert is_valid("")
+    assert !is_valid("(")
+    assert !is_valid(")")
+    assert !is_valid("((")
+    assert !is_valid("))")
+    assert is_valid("{{[()]}}")
+    assert !is_valid("{{[(])}}")
+    assert is_valid("(((())))")
+}
+
+fn main() uses io {
+    for text in ["()", "()[]{{}}", "(]", "([)]", "{{[()]}}"] {
+        print("{text}: {is_valid(text)}")
+    }
+}

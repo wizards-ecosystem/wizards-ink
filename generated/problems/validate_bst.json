@@ -1,0 +1,46 @@
+{
+  "schema": 1,
+  "id": "validate_bst",
+  "problem": "Validate Binary Search Tree",
+  "source": "LeetCode 98; bounded recursive-descent reference",
+  "solution": "validate_bst.wzi",
+  "categories": [
+    {
+      "name": "trees",
+      "justification": "The invariant is a property of whole subtrees, so it needs bounds carried down a recursive walk rather than a local parent check."
+    }
+  ],
+  "reference": {
+    "approach": "Recurse carrying an open low and high bound, tightening one at each step",
+    "time": "O(n)",
+    "space": "O(n)"
+  },
+  "achieved": {
+    "approach": "The same walk with `Int?` bounds, an absent bound meaning unbounded",
+    "time": "O(n)",
+    "space": "O(n)",
+    "machinery": [
+      "struct TreeNode with TreeNode? children",
+      "Int? bounds instead of infinities",
+      "Option.map with a capturing closure to test an optional bound"
+    ]
+  },
+  "bound": "meets",
+  "reading": {
+    "python": {
+      "grade": "worse",
+      "note": "Python tests the whole range in one chained comparison against float infinities: `low < node.val < high`. Wizzy has neither, so the same test is two named booleans built through `Option.map`."
+    },
+    "rust": {
+      "grade": "comparable",
+      "note": "Rust reaches for `Option<i32>` bounds for the same reason, and the recursive `TreeNode?` costs no Box."
+    }
+  },
+  "bucket_three": [
+    {
+      "kind": "syntax",
+      "summary": "Comparisons do not chain and Int has no infinity, so a two-sided range test on an optional bound takes two lines and a closure.",
+      "evidence": "Against `low < node.val < high` the solution writes `let above_low = low.map(fn(bound) { node.value > bound }) ?? true` and a matching `below_high`, then tests `if !above_low || !below_high`."
+    }
+  ]
+}

@@ -1,0 +1,61 @@
+struct TreeNode {
+    value: Int
+    left: TreeNode?
+    right: TreeNode?
+}
+
+fn leaf(value: Int) -> TreeNode {
+    TreeNode(value: value, left: None, right: None)
+}
+
+fn level_order(root: TreeNode?) -> List<List<Int>> {
+    var levels = List<List<Int>>()
+    var queue = Deque<TreeNode>()
+    queue.push_back(root ?? return levels)
+
+    for queue.len() > 0 {
+        var level = List<Int>()
+
+        for _seat in 0..queue.len() {
+            let node = queue.pop_front() ?? break
+            level.push(node.value)
+
+            match node.left {
+                Some(child) => queue.push_back(child)
+                None => {}
+            }
+            match node.right {
+                Some(child) => queue.push_back(child)
+                None => {}
+            }
+        }
+
+        levels.push(level)
+    }
+
+    levels
+}
+
+fn example() -> TreeNode {
+    let right = TreeNode(value: 20, left: Some(leaf(15)), right: Some(leaf(7)))
+    TreeNode(value: 3, left: Some(leaf(9)), right: Some(right))
+}
+
+test "the official examples" {
+    assert level_order(Some(example())) == [[3], [9, 20], [15, 7]]
+    assert level_order(Some(leaf(1))) == [[1]]
+    assert level_order(None) == []
+}
+
+test "a spine yields one node per level" {
+    var spine = leaf(3)
+    for value in [2, 1] {
+        spine = TreeNode(value: value, left: None, right: Some(spine))
+    }
+    assert level_order(Some(spine)) == [[1], [2], [3]]
+}
+
+fn main() uses io {
+    print("{level_order(Some(example()))}")
+    print("{level_order(None)}")
+}

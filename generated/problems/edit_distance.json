@@ -1,0 +1,46 @@
+{
+  "schema": 1,
+  "id": "edit_distance",
+  "problem": "Edit Distance",
+  "source": "LeetCode 72; Levenshtein table reference",
+  "solution": "edit_distance.wzi",
+  "categories": [
+    {
+      "name": "dynamic_programming",
+      "justification": "The two-dimensional edit recurrence is the standard hard case of table dynamic programming."
+    }
+  ],
+  "reference": {
+    "approach": "Levenshtein table, kept to one rolling row",
+    "time": "O(n m)",
+    "space": "O(m)"
+  },
+  "achieved": {
+    "approach": "The same rolling row, the diagonal carried in one binding",
+    "time": "O(n m)",
+    "space": "O(m)",
+    "machinery": [
+      "List<Int> single row",
+      "A push loop standing in for a sized fill",
+      "A carried `corner` binding for the diagonal"
+    ]
+  },
+  "bound": "meets",
+  "reading": {
+    "python": {
+      "grade": "worse",
+      "note": "Beyond the missing row constructor, `min` is binary only, so the three-way choice is written `min(corner, min(costs[j], costs[j - 1]))` where Python writes `min(a, b, c)`."
+    },
+    "rust": {
+      "grade": "comparable",
+      "note": "Rust nests `min` the same way and also fills the row explicitly; the rolling-row logic reads alike in both."
+    }
+  },
+  "bucket_three": [
+    {
+      "kind": "standard_library",
+      "summary": "`min` and `max` take exactly two arguments and no list, so every three-way choice nests them.",
+      "evidence": "The recurrence writes `1 + min(corner, min(costs[j], costs[j - 1]))`, and the row still opens with a `for j in 0..=target.len() { costs.push(j) }` fill because no sized constructor exists."
+    }
+  ]
+}

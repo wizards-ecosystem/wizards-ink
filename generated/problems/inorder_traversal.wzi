@@ -1,0 +1,74 @@
+struct TreeNode {
+    value: Int
+    left: TreeNode?
+    right: TreeNode?
+}
+
+fn leaf(value: Int) -> TreeNode {
+    TreeNode(value: value, left: None, right: None)
+}
+
+fn inorder(root: TreeNode?) -> List<Int> {
+    match root {
+        Some(node) => {
+            var values = inorder(node.left)
+            values.push(node.value)
+            for value in inorder(node.right) {
+                values.push(value)
+            }
+            values
+        }
+        None => []
+    }
+}
+
+fn inorder_iterative(root: TreeNode?) -> List<Int> {
+    var values = List<Int>()
+    var pending = List<TreeNode>()
+    var next = root
+
+    for {
+        match next {
+            Some(node) => {
+                pending.push(node)
+                next = node.left
+            }
+            None => {
+                let node = pending.pop() ?? break
+                values.push(node.value)
+                next = node.right
+            }
+        }
+    }
+
+    values
+}
+
+fn example() -> TreeNode {
+    let right = TreeNode(value: 2, left: Some(leaf(3)), right: None)
+    TreeNode(value: 1, left: None, right: Some(right))
+}
+
+test "the official examples" {
+    assert inorder(Some(example())) == [1, 3, 2]
+    assert inorder(None) == []
+    assert inorder(Some(leaf(1))) == [1]
+}
+
+test "a search tree comes out sorted" {
+    let left = TreeNode(value: 3, left: Some(leaf(2)), right: Some(leaf(4)))
+    let right = TreeNode(value: 7, left: Some(leaf(6)), right: Some(leaf(8)))
+    let root = TreeNode(value: 5, left: Some(left), right: Some(right))
+    assert inorder(Some(root)) == [2, 3, 4, 5, 6, 7, 8]
+}
+
+test "both traversals agree" {
+    for root in [Some(example()), Some(leaf(9)), None] {
+        assert inorder(root) == inorder_iterative(root)
+    }
+}
+
+fn main() uses io {
+    print("{inorder(Some(example()))}")
+    print("{inorder_iterative(Some(example()))}")
+}

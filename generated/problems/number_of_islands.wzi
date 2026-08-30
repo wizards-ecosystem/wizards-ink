@@ -1,0 +1,73 @@
+fn flood(grid: List<String>, seen: inout Set<(Int, Int)>, row: Int, column: Int) {
+    var frontier = Deque<(Int, Int)>()
+    frontier.push_back((row, column))
+    seen.add((row, column))
+
+    for frontier.len() > 0 {
+        let (r, c) = frontier.pop_front() ?? break
+
+        for (dr, dc) in [(-1, 0), (1, 0), (0, -1), (0, 1)] {
+            let next = (r + dr, c + dc)
+            let (nr, nc) = next
+            if nr < 0 || nr >= grid.len() {
+                continue
+            }
+
+            let cells = grid[nr].chars()
+            if nc < 0 || nc >= cells.len() {
+                continue
+            }
+            if cells[nc] != "1" || seen.contains(next) {
+                continue
+            }
+
+            seen.add(next)
+            frontier.push_back(next)
+        }
+    }
+}
+
+fn count_islands(grid: List<String>) -> Int {
+    var seen = Set<(Int, Int)>()
+    var islands = 0
+
+    for row in 0..grid.len() {
+        let cells = grid[row].chars()
+        for column in 0..cells.len() {
+            if cells[column] != "1" || seen.contains((row, column)) {
+                continue
+            }
+            flood(grid, &seen, row, column)
+            islands += 1
+        }
+    }
+
+    islands
+}
+
+test "the official examples" {
+    let one = ["11110", "11010", "11000", "00000"]
+    assert count_islands(one) == 1
+
+    let three = ["11000", "11000", "00100", "00011"]
+    assert count_islands(three) == 3
+}
+
+test "shapes, diagonals and edges" {
+    assert count_islands([]) == 0
+    assert count_islands([""]) == 0
+    assert count_islands(["0"]) == 0
+    assert count_islands(["1"]) == 1
+    assert count_islands(["101"]) == 2
+    assert count_islands(["1", "0", "1"]) == 2
+    // Diagonal touching does not join two islands.
+    assert count_islands(["10", "01"]) == 2
+    assert count_islands(["111", "010", "111"]) == 1
+    assert count_islands(["1111", "1111"]) == 1
+}
+
+fn main() uses io {
+    print("{count_islands(["11110", "11010", "11000", "00000"])}")
+    print("{count_islands(["11000", "11000", "00100", "00011"])}")
+    print("{count_islands(["10", "01"])}")
+}

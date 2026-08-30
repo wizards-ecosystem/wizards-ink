@@ -1,0 +1,49 @@
+fn length_of_lis(numbers: List<Int>) -> Int {
+    // `piles[i]` is the smallest tail among increasing subsequences of
+    // length `i + 1`; patience sorting keeps it sorted.
+    var piles = List<Int>()
+
+    for number in numbers {
+        var low = 0
+        var high = piles.len()
+        for low < high {
+            let middle = low + (high - low) / 2
+            if piles[middle] < number {
+                low = middle + 1
+            } else {
+                high = middle
+            }
+        }
+
+        if low == piles.len() {
+            piles.push(number)
+        } else {
+            piles[low] = number
+        }
+    }
+
+    piles.len()
+}
+
+test "the official examples" {
+    assert length_of_lis([10, 9, 2, 5, 3, 7, 101, 18]) == 4
+    assert length_of_lis([0, 1, 0, 3, 2, 3]) == 4
+    assert length_of_lis([7, 7, 7, 7, 7, 7, 7]) == 1
+}
+
+test "edges, duplicates and monotone input" {
+    assert length_of_lis([]) == 0
+    assert length_of_lis([1]) == 1
+    assert length_of_lis([1, 2, 3, 4]) == 4
+    assert length_of_lis([4, 3, 2, 1]) == 1
+    assert length_of_lis([-2, -1]) == 2
+    // Strictly increasing: a repeat does not extend a run.
+    assert length_of_lis([1, 1, 2, 2, 3]) == 3
+    assert length_of_lis([3, 1, 2]) == 2
+}
+
+fn main() uses io {
+    print("{length_of_lis([10, 9, 2, 5, 3, 7, 101, 18])}")
+    print("{length_of_lis([0, 1, 0, 3, 2, 3])}")
+    print("{length_of_lis([7, 7, 7, 7, 7, 7, 7])}")
+}

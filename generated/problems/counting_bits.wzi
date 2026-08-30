@@ -1,0 +1,49 @@
+fn count_bits(limit: Int) -> List<Int> {
+    var counts = [0]
+
+    for n in 1..=limit {
+        // n with its lowest set bit cleared is a value already counted.
+        let fewer = counts[n.bit_and(n - 1)]
+        counts.push(fewer + 1)
+    }
+
+    counts.slice(0..limit + 1)
+}
+
+fn popcount(n: Int) -> Int {
+    var rest = n
+    var set = 0
+    for rest != 0 {
+        rest = rest.bit_and(rest - 1)
+        set += 1
+    }
+    set
+}
+
+test "the official examples" {
+    assert count_bits(2) == [0, 1, 1]
+    assert count_bits(5) == [0, 1, 1, 2, 1, 2]
+}
+
+test "edges and powers of two" {
+    assert count_bits(0) == [0]
+    assert count_bits(1) == [0, 1]
+    assert count_bits(8) == [0, 1, 1, 2, 1, 2, 2, 3, 1]
+    assert count_bits(16).slice(15..17) == [4, 1]
+}
+
+test "the table agrees with a direct count" {
+    let table = count_bits(64)
+    for n in 0..=64 {
+        assert table[n] == popcount(n)
+    }
+    assert popcount(255) == 8
+    assert popcount(256) == 1
+    assert popcount(0) == 0
+}
+
+fn main() uses io {
+    print("{count_bits(5)}")
+    print("{count_bits(8)}")
+    print("{popcount(255)} {popcount(256)}")
+}

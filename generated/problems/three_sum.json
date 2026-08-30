@@ -1,0 +1,44 @@
+{
+  "schema": 1,
+  "id": "three_sum",
+  "problem": "3Sum",
+  "source": "LeetCode 15; sort then two-pointer reference",
+  "solution": "three_sum.wzi",
+  "categories": [
+    {
+      "name": "two_pointers",
+      "justification": "Converging pointers over a sorted tail are what remove the third loop."
+    },
+    {
+      "name": "arrays",
+      "justification": "Correctness rests on sorting and on skipping equal neighbours, which are array-order properties rather than hashing."
+    }
+  ],
+  "reference": {
+    "approach": "Sort, then for each first element converge two pointers, skipping duplicate values",
+    "time": "O(n^2)",
+    "space": "O(n)"
+  },
+  "achieved": {
+    "approach": "The same sort and convergence, triples returned as tuples",
+    "time": "O(n^2)",
+    "space": "O(n)",
+    "machinery": [
+      "In-place sort on a copied List",
+      "List<(Int, Int, Int)> of results",
+      "Condition-form `for` as the convergence loop"
+    ]
+  },
+  "bound": "meets",
+  "reading": {
+    "python": {
+      "grade": "comparable",
+      "note": "The convergence and both duplicate skips read line for line as Python's; `var sorted = numbers` copies by value, so the caller's list is untouched without an explicit copy."
+    },
+    "rust": {
+      "grade": "comparable",
+      "note": "Value semantics removes the clone-or-borrow decision; the rest matches a Rust two-pointer solution."
+    }
+  },
+  "bucket_three": []
+}

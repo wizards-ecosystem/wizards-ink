@@ -1,0 +1,46 @@
+{
+  "schema": 1,
+  "id": "sliding_window_maximum",
+  "problem": "Sliding Window Maximum",
+  "source": "LeetCode 239; monotonic-deque reference",
+  "solution": "sliding_window_maximum.wzi",
+  "categories": [
+    {
+      "name": "sliding_window",
+      "justification": "Every window's maximum in linear total time is the defining monotonic-deque window problem."
+    }
+  ],
+  "reference": {
+    "approach": "Keep indices in a deque whose values decrease, dropping the expired front and the beaten back",
+    "time": "O(n)",
+    "space": "O(k)"
+  },
+  "achieved": {
+    "approach": "The same monotonic deque of indices",
+    "time": "O(n)",
+    "space": "O(k)",
+    "machinery": [
+      "Deque<Int> of indices",
+      "`?? break` to peek an empty end",
+      "`let _ = ...` to discard each pop"
+    ]
+  },
+  "bound": "meets",
+  "reading": {
+    "python": {
+      "grade": "worse",
+      "note": "Python's two drains are one line each: `while dq and dq[0] <= i - k: dq.popleft()`. Wizzy has no peek that is not an Option and no statement that may discard a result, so each drain is a five-line infinite `for` with a break."
+    },
+    "rust": {
+      "grade": "worse",
+      "note": "Rust writes `while let Some(&f) = dq.front() { if ... { break } dq.pop_front(); }`; the same loop here also needs `let _ =` on the pop because an unused result is an error, not a warning."
+    }
+  },
+  "bucket_three": [
+    {
+      "kind": "syntax",
+      "summary": "A 'pop while the end satisfies a predicate' loop takes five lines, because peeking returns an Option and discarding the pop's result is a compile error.",
+      "evidence": "Each drain is written `for { let oldest = candidates.front() ?? break then if oldest > i - width { break } then let _ = candidates.pop_front() }`. There is no combined conditional pop, `front()` is an Option even when the length was just tested, and `candidates.pop_front()` alone is `error[unused-result]`."
+    }
+  ]
+}

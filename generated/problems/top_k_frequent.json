@@ -1,0 +1,40 @@
+{
+  "schema": 1,
+  "id": "top_k_frequent",
+  "problem": "Top K Frequent Words",
+  "source": "LeetCode 692; sorting reference (editorial approach 1)",
+  "solution": "top_k_frequent.wzi",
+  "categories": [
+    {
+      "name": "hashing",
+      "justification": "Counting occurrences into a map is the first half, and the tie-break reads that map back as a sort key."
+    }
+  ],
+  "reference": {
+    "approach": "Count into a hash map, then sort the distinct words by descending count then alphabetically",
+    "time": "O(n log n)",
+    "space": "O(n)"
+  },
+  "achieved": {
+    "approach": "The same count and sort, the two-part order expressed as one tuple key",
+    "time": "O(n log n)",
+    "space": "O(n)",
+    "machinery": [
+      "Map<String, Int> counts",
+      "sort_by_key with a (Desc, String) tuple key",
+      "Range slice for the first k"
+    ]
+  },
+  "bound": "meets",
+  "reading": {
+    "python": {
+      "grade": "comparable",
+      "note": "`(Desc(count), word)` says descending-then-ascending as directly as Python's `(-count, word)`, and without relying on negation to reverse an order."
+    },
+    "rust": {
+      "grade": "better",
+      "note": "`Desc` in a tuple key replaces Rust's `sort_by` with a hand-written `b.cmp(a).then(x.cmp(y))` comparator."
+    }
+  },
+  "bucket_three": []
+}

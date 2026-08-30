@@ -1,0 +1,50 @@
+{
+  "schema": 1,
+  "id": "counting_bits",
+  "problem": "Counting Bits",
+  "source": "LeetCode 338; lowest-set-bit recurrence reference",
+  "solution": "counting_bits.wzi",
+  "categories": [
+    {
+      "name": "bit_manipulation",
+      "justification": "The whole method is that clearing the lowest set bit reaches a smaller already-counted value."
+    },
+    {
+      "name": "dynamic_programming",
+      "justification": "Each count is read from the table rather than recomputed, which is what makes the pass linear."
+    }
+  ],
+  "reference": {
+    "approach": "counts[n] = counts[n & (n - 1)] + 1 over one pass",
+    "time": "O(n)",
+    "space": "O(n)"
+  },
+  "achieved": {
+    "approach": "The same recurrence, checked against a direct pop count",
+    "time": "O(n)",
+    "space": "O(n)",
+    "machinery": [
+      "bit_and as a named function",
+      "List<Int> table",
+      "A temporary binding to satisfy exclusivity"
+    ]
+  },
+  "bound": "meets",
+  "reading": {
+    "python": {
+      "grade": "worse",
+      "note": "The recurrence is `counts[n & (n - 1)] + 1` in Python and `counts[n.bit_and(n - 1)] + 1` in Wizzy, and it cannot even be pushed directly because the list is being read while it is passed inout."
+    },
+    "rust": {
+      "grade": "worse",
+      "note": "Rust writes `n & (n - 1)` too, and `count_ones` makes the checking pop count a single call rather than a loop."
+    }
+  },
+  "bucket_three": [
+    {
+      "kind": "syntax",
+      "summary": "Bitwise operations are named functions, and a self-referential append is rejected by the exclusivity rule.",
+      "evidence": "`counts.push(counts[n.bit_and(n - 1)] + 1)` is `error[exclusivity]: `counts` is passed inout in this call, so it cannot also be read here`, so the value is lifted into `let fewer = counts[n.bit_and(n - 1)]` first. The masking itself reads as `rest.bit_and(rest - 1)` against `rest & (rest - 1)` in both references."
+    }
+  ]
+}

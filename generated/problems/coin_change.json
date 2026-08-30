@@ -1,0 +1,46 @@
+{
+  "schema": 1,
+  "id": "coin_change",
+  "problem": "Coin Change",
+  "source": "LeetCode 322; bottom-up reference",
+  "solution": "coin_change.wzi",
+  "categories": [
+    {
+      "name": "dynamic_programming",
+      "justification": "Every amount is solved once from smaller amounts, which is the unbounded-knapsack recurrence."
+    }
+  ],
+  "reference": {
+    "approach": "Fill a table of fewest coins for every amount up to the target",
+    "time": "O(n a)",
+    "space": "O(a)"
+  },
+  "achieved": {
+    "approach": "The same table, an unreachable amount held one above the target",
+    "time": "O(n a)",
+    "space": "O(a)",
+    "machinery": [
+      "List<Int> table",
+      "A push loop standing in for a sized fill",
+      "`Int?` for no solution rather than a sentinel"
+    ]
+  },
+  "bound": "meets",
+  "reading": {
+    "python": {
+      "grade": "worse",
+      "note": "Python sizes the table with `[big] * (amount + 1)`; Wizzy has no repeat constructor, so every DP table opens with a three-line push loop."
+    },
+    "rust": {
+      "grade": "comparable",
+      "note": "The recurrence body matches Rust's; `vec![big; n]` is tighter than the push loop, but returning `Int?` is cleaner than Rust's sentinel-then-check."
+    }
+  },
+  "bucket_three": [
+    {
+      "kind": "standard_library",
+      "summary": "A List cannot be created at a size with a repeated value, so every table-shaped algorithm opens with a fill loop.",
+      "evidence": "`var fewest = List<Int>()` then `for _slot in 0..=amount { fewest.push(unreachable) }` replaces `[amount + 1] * (amount + 1)`. The same three lines reappear in edit_distance, word_break and counting_bits."
+    }
+  ]
+}

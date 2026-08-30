@@ -1,0 +1,46 @@
+{
+  "schema": 1,
+  "id": "number_of_islands",
+  "problem": "Number of Islands",
+  "source": "LeetCode 200; in-place flood-fill reference",
+  "solution": "number_of_islands.wzi",
+  "categories": [
+    {
+      "name": "graphs",
+      "justification": "A grid is an implicit graph, and counting islands is counting its connected components."
+    }
+  ],
+  "reference": {
+    "approach": "Flood-fill each unvisited land cell, marking visited cells in the grid itself",
+    "time": "O(m n)",
+    "space": "O(min(m, n))"
+  },
+  "achieved": {
+    "approach": "The same flood fill with a separate visited set, leaving the caller's grid intact",
+    "time": "O(m n)",
+    "space": "O(m n)",
+    "machinery": [
+      "Set<(Int, Int)> visited",
+      "Deque<(Int, Int)> frontier",
+      "Tuple keys in a Set"
+    ]
+  },
+  "bound": "misses",
+  "reading": {
+    "python": {
+      "grade": "comparable",
+      "note": "The neighbour loop over a list of offsets and the tuple-keyed set read as Python's do; not mutating the input is arguably the better interface."
+    },
+    "rust": {
+      "grade": "comparable",
+      "note": "Tuples are Set keys without deriving Hash, and the frontier needs no index juggling."
+    }
+  },
+  "bucket_three": [
+    {
+      "kind": "complexity",
+      "summary": "The reference's O(min(m, n)) space depends on writing a character back into the grid, which no String supports.",
+      "evidence": "A grid row is a String, and a String has no character assignment, so a visited cell cannot be marked in place. Matching the reference needs the grid re-typed to `List<List<String>>` and taken `inout`, which meets the bound but destroys the caller's value; the solution instead carries a `Set<(Int, Int)>` and is O(m n) in space."
+    }
+  ]
+}

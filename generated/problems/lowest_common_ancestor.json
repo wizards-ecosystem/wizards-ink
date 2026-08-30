@@ -1,0 +1,39 @@
+{
+  "schema": 1,
+  "id": "lowest_common_ancestor",
+  "problem": "Lowest Common Ancestor of a Binary Tree",
+  "source": "LeetCode 236; single-pass recursive reference",
+  "solution": "lowest_common_ancestor.wzi",
+  "categories": [
+    {
+      "name": "trees",
+      "justification": "The answer is decided by combining what each subtree reports upward, which is the recursive tree pattern in its purest form."
+    }
+  ],
+  "reference": {
+    "approach": "Return the node when both subtrees report a target, otherwise pass the one report up",
+    "time": "O(n)",
+    "space": "O(n)"
+  },
+  "achieved": {
+    "approach": "The same walk, reporting `Int?` by value because nodes have no identity",
+    "time": "O(n)",
+    "space": "O(n)",
+    "machinery": [
+      "struct TreeNode with TreeNode? children",
+      "Tuple match over the two subtree reports"
+    ]
+  },
+  "bound": "meets",
+  "reading": {
+    "python": {
+      "grade": "comparable",
+      "note": "`match (left, right)` names the four cases where Python writes nested ifs, which is if anything clearer; targets are named by value because value semantics gives nodes no identity to compare."
+    },
+    "rust": {
+      "grade": "better",
+      "note": "No Rc, no RefCell and no pointer equality: the same walk without the reference-counting scaffolding Rust needs to express it."
+    }
+  },
+  "bucket_three": []
+}

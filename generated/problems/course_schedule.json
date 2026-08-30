@@ -1,0 +1,40 @@
+{
+  "schema": 1,
+  "id": "course_schedule",
+  "problem": "Course Schedule II",
+  "source": "LeetCode 210; Kahn topological-sort reference",
+  "solution": "course_schedule.wzi",
+  "categories": [
+    {
+      "name": "graphs",
+      "justification": "Ordering by prerequisite is topological sort, which is literally the dependency resolution a build or module loader performs."
+    }
+  ],
+  "reference": {
+    "approach": "Kahn's algorithm: drain the zero-indegree frontier and report a cycle when the order is short",
+    "time": "O(V + E)",
+    "space": "O(V + E)"
+  },
+  "achieved": {
+    "approach": "The same drain, absence of an order reported as None rather than an empty list",
+    "time": "O(V + E)",
+    "space": "O(V + E)",
+    "machinery": [
+      "Map<Int, List<Int>> adjacency",
+      "Map<Int, Int> indegree",
+      "Deque<Int> ready frontier"
+    ]
+  },
+  "bound": "meets",
+  "reading": {
+    "python": {
+      "grade": "comparable",
+      "note": "`?? 0` and `?? []` supply the defaults Python gets from defaultdict, and returning `List<Int>?` says 'no order' better than the reference's empty list."
+    },
+    "rust": {
+      "grade": "comparable",
+      "note": "The same maps and queue without borrow splitting; `for (course, needed) in prerequisites` destructures where Rust needs a pattern in the binding anyway."
+    }
+  },
+  "bucket_three": []
+}

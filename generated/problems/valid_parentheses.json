@@ -1,0 +1,46 @@
+{
+  "schema": 1,
+  "id": "valid_parentheses",
+  "problem": "Valid Parentheses",
+  "source": "LeetCode 20; stack reference",
+  "solution": "valid_parentheses.wzi",
+  "categories": [
+    {
+      "name": "stack",
+      "justification": "Matching nested brackets is the canonical last-in-first-out check."
+    }
+  ],
+  "reference": {
+    "approach": "Push the expected closer, pop and compare on every closer",
+    "time": "O(n)",
+    "space": "O(n)"
+  },
+  "achieved": {
+    "approach": "Push the expected closer onto a List, pop and compare on every closer",
+    "time": "O(n)",
+    "space": "O(n)",
+    "machinery": [
+      "List<String> as a stack",
+      "String match arms over chars()",
+      "`?? return false` for an empty pop"
+    ]
+  },
+  "bound": "meets",
+  "reading": {
+    "python": {
+      "grade": "worse",
+      "note": "Braces are interpolation syntax in every Wizzy string, so the brace cases read as `\"{{\" => expected.push(\"}}\")` where Python writes the character itself."
+    },
+    "rust": {
+      "grade": "worse",
+      "note": "Same doubled-brace spelling; Rust only pays it inside format! strings, not in ordinary char literals."
+    }
+  },
+  "bucket_three": [
+    {
+      "kind": "syntax",
+      "summary": "Always-on interpolation makes a literal brace unwritable as itself, which disfigures the one problem that is about braces.",
+      "evidence": "`\"{\" => expected.push(\"}\")` is a lex error; the solution must write `\"{{\" => expected.push(\"}}\")`, and every test string containing braces doubles them too, so `\"{[()]}\"` is written `\"{{[()]}}\"`."
+    }
+  ]
+}

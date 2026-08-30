@@ -1,0 +1,60 @@
+fn max_sliding_window(numbers: List<Int>, width: Int) -> List<Int> {
+    var maximums = List<Int>()
+    if width <= 0 || width > numbers.len() {
+        return maximums
+    }
+
+    // Indices, their values decreasing front to back: the front is the
+    // window's maximum.
+    var candidates = Deque<Int>()
+
+    for i in 0..numbers.len() {
+        for {
+            let oldest = candidates.front() ?? break
+            if oldest > i - width {
+                break
+            }
+            let _ = candidates.pop_front()
+        }
+
+        for {
+            let weakest = candidates.back() ?? break
+            if numbers[weakest] > numbers[i] {
+                break
+            }
+            let _ = candidates.pop_back()
+        }
+
+        candidates.push_back(i)
+
+        if i >= width - 1 {
+            maximums.push(numbers[candidates.front() ?? i])
+        }
+    }
+
+    maximums
+}
+
+test "the official examples" {
+    let numbers = [1, 3, -1, -3, 5, 3, 6, 7]
+    assert max_sliding_window(numbers, 3) == [3, 3, 5, 5, 6, 7]
+    assert max_sliding_window([1], 1) == [1]
+}
+
+test "widths, ties and monotone input" {
+    assert max_sliding_window([], 1) == []
+    assert max_sliding_window([1, 2, 3], 0) == []
+    assert max_sliding_window([1, 2, 3], 4) == []
+    assert max_sliding_window([1, 2, 3], 1) == [1, 2, 3]
+    assert max_sliding_window([1, 2, 3], 3) == [3]
+    assert max_sliding_window([3, 2, 1], 2) == [3, 2]
+    assert max_sliding_window([1, 2, 3], 2) == [2, 3]
+    assert max_sliding_window([2, 2, 2], 2) == [2, 2]
+    assert max_sliding_window([-7, -8, 7, 5, 7, 1, 6, 0], 4) == [7, 7, 7, 7, 7]
+    assert max_sliding_window([9, 8, 7, 6, 5], 2) == [9, 8, 7, 6]
+}
+
+fn main() uses io {
+    print("{max_sliding_window([1, 3, -1, -3, 5, 3, 6, 7], 3)}")
+    print("{max_sliding_window([9, 8, 7, 6, 5], 2)}")
+}

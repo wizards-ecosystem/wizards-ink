@@ -1,0 +1,41 @@
+fn longest_unique(text: String) -> Int {
+    let characters = text.chars()
+    var last_seen = Map<String, Int>()
+    var start = 0
+    var best = 0
+
+    for i in 0..characters.len() {
+        let character = characters[i]
+        let previous = last_seen[character] ?? -1
+        if previous >= start {
+            start = previous + 1
+        }
+
+        last_seen[character] = i
+        best = max(best, i - start + 1)
+    }
+
+    best
+}
+
+test "the official examples" {
+    assert longest_unique("abcabcbb") == 3
+    assert longest_unique("bbbbb") == 1
+    assert longest_unique("pwwkew") == 3
+}
+
+test "edges" {
+    assert longest_unique("") == 0
+    assert longest_unique("a") == 1
+    assert longest_unique("au") == 2
+    assert longest_unique(" ") == 1
+    assert longest_unique("dvdf") == 3
+    assert longest_unique("abcdefg") == 7
+    assert longest_unique("tmmzuxt") == 5
+}
+
+fn main() uses io {
+    for text in ["abcabcbb", "bbbbb", "pwwkew", "dvdf", ""] {
+        print("{text:10}{longest_unique(text)}")
+    }
+}

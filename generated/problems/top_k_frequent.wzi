@@ -1,0 +1,36 @@
+fn top_k_frequent(words: List<String>, k: Int) -> List<String> {
+    var counts = Map<String, Int>()
+    for word in words {
+        counts[word] = (counts[word] ?? 0) + 1
+    }
+
+    var unique = counts.keys()
+    unique.sort_by_key(fn(word) { (Desc(counts[word] ?? 0), word) })
+
+    unique[0..min(k, unique.len())]
+}
+
+test "the official examples" {
+    let words = ["i", "love", "leetcode", "i", "love", "coding"]
+    assert top_k_frequent(words, 2) == ["i", "love"]
+
+    let more = ["the", "day", "is", "sunny", "the", "the", "the", "sunny", "is", "is"]
+    assert top_k_frequent(more, 4) == ["the", "is", "sunny", "day"]
+}
+
+test "ties, k past the end, and edges" {
+    assert top_k_frequent([], 3) == []
+    assert top_k_frequent(["a"], 1) == ["a"]
+    assert top_k_frequent(["a", "b", "c"], 5) == ["a", "b", "c"]
+    assert top_k_frequent(["b", "a"], 2) == ["a", "b"]
+    assert top_k_frequent(["b", "a", "a"], 1) == ["a"]
+    assert top_k_frequent(["a", "b", "c"], 0) == []
+    // Frequency outranks the alphabet.
+    assert top_k_frequent(["z", "z", "a"], 1) == ["z"]
+}
+
+fn main() uses io {
+    let words = ["the", "day", "is", "sunny", "the", "the", "the", "sunny", "is", "is"]
+    print("{top_k_frequent(words, 4)}")
+    print("{top_k_frequent(["i", "love", "leetcode", "i", "love", "coding"], 2)}")
+}

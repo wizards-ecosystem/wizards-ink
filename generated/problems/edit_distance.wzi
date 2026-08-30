@@ -1,0 +1,53 @@
+fn min_distance(from: String, to: String) -> Int {
+    let source = from.chars()
+    let target = to.chars()
+
+    // One row of the table: `costs[j]` edits from `source[0..i]` to
+    // `target[0..j]`.
+    var costs = List<Int>()
+    for j in 0..=target.len() {
+        costs.push(j)
+    }
+
+    for i in 1..=source.len() {
+        var previous = costs[0]
+        costs[0] = i
+
+        for j in 1..=target.len() {
+            let corner = previous
+            previous = costs[j]
+            let edited = 1 + min(corner, min(costs[j], costs[j - 1]))
+            costs[j] = if source[i - 1] == target[j - 1] { corner } else { edited }
+        }
+    }
+
+    costs[target.len()]
+}
+
+test "the official examples" {
+    assert min_distance("horse", "ros") == 3
+    assert min_distance("intention", "execution") == 5
+}
+
+test "empty words, equality and single edits" {
+    assert min_distance("", "") == 0
+    assert min_distance("", "abc") == 3
+    assert min_distance("abc", "") == 3
+    assert min_distance("abc", "abc") == 0
+    assert min_distance("abc", "abd") == 1
+    assert min_distance("abc", "abcd") == 1
+    assert min_distance("abcd", "abc") == 1
+    assert min_distance("a", "b") == 1
+    assert min_distance("sunday", "saturday") == 3
+}
+
+test "distance is symmetric" {
+    assert min_distance("ros", "horse") == 3
+    assert min_distance("execution", "intention") == 5
+}
+
+fn main() uses io {
+    print("{min_distance("horse", "ros")}")
+    print("{min_distance("intention", "execution")}")
+    print("{min_distance("sunday", "saturday")}")
+}

@@ -1,0 +1,50 @@
+{
+  "schema": 1,
+  "id": "decode_string",
+  "problem": "Decode String",
+  "source": "LeetCode 394; recursive-descent reference",
+  "solution": "decode_string.wzi",
+  "categories": [
+    {
+      "name": "strings",
+      "justification": "`k[body]` is a small nested grammar, so decoding it is parsing rather than scanning."
+    },
+    {
+      "name": "stack",
+      "justification": "Nesting is unbounded, so the decoder needs a stack; recursion supplies it and the position is carried inout."
+    }
+  ],
+  "reference": {
+    "approach": "Recursive descent over the position, repeating each decoded body k times",
+    "time": "O(n)",
+    "space": "O(n)"
+  },
+  "achieved": {
+    "approach": "The same descent, the read position carried as an inout Int",
+    "time": "O(n)",
+    "space": "O(n)",
+    "machinery": [
+      "inout Int read position through recursion",
+      "parse_int on a one-character string as the digit test",
+      "A push loop and join standing in for string repetition"
+    ]
+  },
+  "bound": "meets",
+  "reading": {
+    "python": {
+      "grade": "worse",
+      "note": "Python repeats a body with `body * times` and reads a digit with `int(c)`; Wizzy needs a `repeated` helper that pushes into a List and joins it, and a `digit_value` helper built on `parse_int`."
+    },
+    "rust": {
+      "grade": "comparable",
+      "note": "`inout Int` carries the read position more plainly than threading `&mut usize` or an index-holding struct, which offsets Rust's having `str::repeat` and `to_digit`."
+    }
+  },
+  "bucket_three": [
+    {
+      "kind": "standard_library",
+      "summary": "Strings cannot be repeated, so `k[body]` is expanded by pushing k copies into a List and joining it.",
+      "evidence": "`fn repeated(text: String, times: Int) -> String` exists only to loop `copies.push(text)` and return `copies.join(\"\")`, because neither `text * times` nor a `repeat` function is available."
+    }
+  ]
+}

@@ -1,0 +1,40 @@
+{
+  "schema": 1,
+  "id": "non_overlapping_intervals",
+  "problem": "Non-overlapping Intervals",
+  "source": "LeetCode 435; earliest-finish greedy reference",
+  "solution": "non_overlapping_intervals.wzi",
+  "categories": [
+    {
+      "name": "intervals",
+      "justification": "The greedy proof is about interval end order, which is the interval-scheduling core."
+    }
+  ],
+  "reference": {
+    "approach": "Sort by end, keep each interval that starts at or after the last kept end",
+    "time": "O(n log n)",
+    "space": "O(n)"
+  },
+  "achieved": {
+    "approach": "The same sort by end and running kept end",
+    "time": "O(n log n)",
+    "space": "O(n)",
+    "machinery": [
+      "sort_by_key with a tuple-pattern parameter",
+      "Range slice over the tail",
+      "Tuple destructuring in the loop binder"
+    ]
+  },
+  "bound": "meets",
+  "reading": {
+    "python": {
+      "grade": "comparable",
+      "note": "`sort_by_key(fn((_start, end)) { end })` destructures in the parameter where Python writes `key=lambda i: i[1]`, which names the field rather than indexing it."
+    },
+    "rust": {
+      "grade": "comparable",
+      "note": "The same key sort and scan; the loop binder destructures the tuple without a closure argument pattern."
+    }
+  },
+  "bucket_three": []
+}

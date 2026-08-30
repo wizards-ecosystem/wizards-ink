@@ -1,0 +1,79 @@
+fn digit_value(character: String) -> Int? {
+    match character.parse_int() {
+        Ok(value) => Some(value)
+        Err(_) => None
+    }
+}
+
+fn calculate(text: String) -> Int {
+    let characters = text.chars()
+    var terms = List<Int>()
+    var pending = "+"
+    var at = 0
+
+    for at < characters.len() {
+        let character = characters[at]
+        at += 1
+
+        match digit_value(character) {
+            None => {
+                if character != " " {
+                    pending = character
+                }
+                continue
+            }
+            Some(first) => {
+                var number = first
+                for at < characters.len() {
+                    let digit = digit_value(characters[at]) ?? break
+                    number = number * 10 + digit
+                    at += 1
+                }
+
+                match pending {
+                    "+" => terms.push(number)
+                    "-" => terms.push(-number)
+                    "*" => {
+                        let left = terms.pop() ?? 0
+                        terms.push(left * number)
+                    }
+                    _ => {
+                        let left = terms.pop() ?? 0
+                        terms.push(left / number)
+                    }
+                }
+            }
+        }
+    }
+
+    var total = 0
+    for term in terms {
+        total += term
+    }
+    total
+}
+
+test "the official examples" {
+    assert calculate("3+2*2") == 7
+    assert calculate(" 3/2 ") == 1
+    assert calculate(" 3+5 / 2 ") == 5
+}
+
+test "precedence, spaces and multi-digit numbers" {
+    assert calculate("1") == 1
+    assert calculate("1+1") == 2
+    assert calculate("2-3-4") == -5
+    assert calculate("14-3/2") == 13
+    assert calculate("100000/1/2") == 50000
+    assert calculate(" 30 ") == 30
+    assert calculate("1*2*3*4") == 24
+    assert calculate("0*100+7") == 7
+    assert calculate("2*3+4*5") == 26
+    assert calculate("1-1+1") == 1
+}
+
+fn main() uses io {
+    for text in ["3+2*2", " 3/2 ", " 3+5 / 2 ", "2*3+4*5", "14-3/2"] {
+        print("{text:12}= {calculate(text)}")
+    }
+}

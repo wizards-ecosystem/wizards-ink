@@ -1,0 +1,77 @@
+fn digit_value(character: String) -> Int? {
+    match character.parse_int() {
+        Ok(value) => Some(value)
+        Err(_) => None
+    }
+}
+
+fn repeated(text: String, times: Int) -> String {
+    var copies = List<String>()
+    for _copy in 0..times {
+        copies.push(text)
+    }
+    copies.join("")
+}
+
+/// Decodes from `at` until the string ends or an unmatched `]` is reached,
+/// leaving `at` on that `]`.
+fn decode_run(characters: List<String>, at: inout Int) -> String {
+    var parts = List<String>()
+
+    for at < characters.len() {
+        let character = characters[at]
+        if character == "]" {
+            break
+        }
+
+        match digit_value(character) {
+            Some(_) => {
+                var times = 0
+                for at < characters.len() {
+                    let digit = digit_value(characters[at]) ?? break
+                    times = times * 10 + digit
+                    at += 1
+                }
+
+                at += 1 // the `[`
+                let body = decode_run(characters, &at)
+                at += 1 // the `]`
+                parts.push(repeated(body, times))
+            }
+            None => {
+                parts.push(character)
+                at += 1
+            }
+        }
+    }
+
+    parts.join("")
+}
+
+fn decode_string(text: String) -> String {
+    var at = 0
+    decode_run(text.chars(), &at)
+}
+
+test "the official examples" {
+    assert decode_string("3[a]2[bc]") == "aaabcbc"
+    assert decode_string("3[a2[c]]") == "accaccacc"
+    assert decode_string("2[abc]3[cd]ef") == "abcabccdcdcdef"
+}
+
+test "nesting, multi-digit counts and empty bodies" {
+    assert decode_string("") == ""
+    assert decode_string("abc") == "abc"
+    assert decode_string("1[a]") == "a"
+    assert decode_string("0[a]") == ""
+    assert decode_string("10[a]") == "aaaaaaaaaa"
+    assert decode_string("2[2[2[z]]]") == "zzzzzzzz"
+    assert decode_string("a2[b3[c]]d") == "abcccbcccd"
+    assert decode_string("2[]") == ""
+}
+
+fn main() uses io {
+    for text in ["3[a]2[bc]", "3[a2[c]]", "2[abc]3[cd]ef", "a2[b3[c]]d"] {
+        print("{text:16}{decode_string(text)}")
+    }
+}

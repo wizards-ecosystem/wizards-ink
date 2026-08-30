@@ -1,0 +1,51 @@
+{
+  "schema": 1,
+  "id": "string_to_integer",
+  "problem": "String to Integer (atoi)",
+  "source": "LeetCode 8; stated scanning rules",
+  "solution": "string_to_integer.wzi",
+  "categories": [
+    {
+      "name": "strings",
+      "justification": "The whole problem is a character scanner with stated rules for spaces, sign, digits and saturation."
+    }
+  ],
+  "reference": {
+    "approach": "Scan spaces, an optional sign and digits, clamping to the 32-bit range as it accumulates",
+    "time": "O(n)",
+    "space": "O(1)"
+  },
+  "achieved": {
+    "approach": "The same scan over a materialized character list, digits recognized by parsing each one-character string",
+    "time": "O(n)",
+    "space": "O(n)",
+    "machinery": [
+      "chars() materialized once for indexing",
+      "parse_int on a one-character string as the digit test",
+      "Clamp compared before multiplying, so no accumulator overflows"
+    ]
+  },
+  "bound": "misses",
+  "reading": {
+    "python": {
+      "grade": "worse",
+      "note": "Python asks `c.isdigit()` and converts with `int(c)`; Wizzy has neither test nor conversion, so a `digit_value` helper matches on `character.parse_int()` to do both at once."
+    },
+    "rust": {
+      "grade": "worse",
+      "note": "Rust has `char::is_ascii_digit` and `char::to_digit(10)`; the same work goes through a Result-returning whole-string parse."
+    }
+  },
+  "bucket_three": [
+    {
+      "kind": "complexity",
+      "summary": "A String cannot be indexed by character, so the idiomatic scan materializes the whole input and is O(n) in space where the reference is O(1).",
+      "evidence": "The scan begins `let characters = text.chars()`, which builds a List of one-character Strings. Constant space is reachable only by dropping to `byte_count` and `byte_slice(at..at + 1)`, which is correct for this problem's ASCII input but is a byte-level scan of a character-level type, and would silently mis-split any input outside ASCII."
+    },
+    {
+      "kind": "standard_library",
+      "summary": "There is no character type, no character classification and no digit conversion.",
+      "evidence": "Recognizing and converting a digit is written `match character.parse_int() { Ok(value) => Some(value), Err(_) => None }`, a fallible whole-string parse standing in for what both references spell as one predicate and one conversion."
+    }
+  ]
+}

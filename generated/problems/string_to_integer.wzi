@@ -1,0 +1,83 @@
+let int32_max = 2147483647
+
+let int32_min = -2147483648
+
+fn digit_value(character: String) -> Int? {
+    match character.parse_int() {
+        Ok(value) => Some(value)
+        Err(_) => None
+    }
+}
+
+fn my_atoi(text: String) -> Int {
+    let characters = text.chars()
+    var at = 0
+
+    for at < characters.len() && characters[at] == " " {
+        at += 1
+    }
+
+    var negative = false
+    match characters.get(at) {
+        Some("-") => {
+            negative = true
+            at += 1
+        }
+        Some("+") => {
+            at += 1
+        }
+        _ => {}
+    }
+
+    // Clamping as it accumulates: the digits may outrun any integer.
+    let ceiling = if negative { -int32_min } else { int32_max }
+    var value = 0
+
+    for at < characters.len() {
+        let digit = digit_value(characters[at]) ?? break
+        if value > (ceiling - digit) / 10 {
+            value = ceiling
+            break
+        }
+        value = value * 10 + digit
+        at += 1
+    }
+
+    if negative { -value } else { value }
+}
+
+test "the official examples" {
+    assert my_atoi("42") == 42
+    assert my_atoi(" -042") == -42
+    assert my_atoi("1337c0d3") == 1337
+    assert my_atoi("0-1") == 0
+    assert my_atoi("words and 987") == 0
+}
+
+test "signs, spaces and junk" {
+    assert my_atoi("") == 0
+    assert my_atoi("   ") == 0
+    assert my_atoi("+1") == 1
+    assert my_atoi("+-12") == 0
+    assert my_atoi("-+12") == 0
+    assert my_atoi("  0000000000012345678") == 12345678
+    assert my_atoi("3.14159") == 3
+    assert my_atoi("-") == 0
+    assert my_atoi(".1") == 0
+}
+
+test "clamping at the 32-bit edges" {
+    assert my_atoi("2147483647") == int32_max
+    assert my_atoi("2147483648") == int32_max
+    assert my_atoi("-2147483648") == int32_min
+    assert my_atoi("-2147483649") == int32_min
+    assert my_atoi("91283472332") == int32_max
+    assert my_atoi("-91283472332") == int32_min
+    assert my_atoi("99999999999999999999999999999999") == int32_max
+}
+
+fn main() uses io {
+    for text in ["42", " -042", "1337c0d3", "words and 987", "-91283472332"] {
+        print("[{text}] -> {my_atoi(text)}")
+    }
+}

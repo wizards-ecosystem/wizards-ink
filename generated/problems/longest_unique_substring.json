@@ -1,0 +1,44 @@
+{
+  "schema": 1,
+  "id": "longest_unique_substring",
+  "problem": "Longest Substring Without Repeating Characters",
+  "source": "LeetCode 3; sliding-window reference",
+  "solution": "longest_unique_substring.wzi",
+  "categories": [
+    {
+      "name": "sliding_window",
+      "justification": "The window's left edge jumps past a repeat rather than stepping, which is what makes the scan linear."
+    },
+    {
+      "name": "hashing",
+      "justification": "The jump target is the repeated character's last position, which only a map from character to index supplies."
+    }
+  ],
+  "reference": {
+    "approach": "Slide a window, moving its start past the last sighting of a repeat",
+    "time": "O(n)",
+    "space": "O(m)"
+  },
+  "achieved": {
+    "approach": "The same window over `chars()`, with last positions in a Map",
+    "time": "O(n)",
+    "space": "O(m)",
+    "machinery": [
+      "Map<String, Int> of last positions",
+      "chars() materialized once for indexing",
+      "`?? -1` for an unseen character"
+    ]
+  },
+  "bound": "meets",
+  "reading": {
+    "python": {
+      "grade": "comparable",
+      "note": "`last_seen[character] ?? -1` reads as `last.get(c, -1)` does, and the index loop is the same; `text.chars()` must be bound first because a String is not indexable."
+    },
+    "rust": {
+      "grade": "comparable",
+      "note": "`chars()` giving a List of one-character Strings avoids Rust's char/byte-index split entirely."
+    }
+  },
+  "bucket_three": []
+}

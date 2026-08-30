@@ -1,0 +1,51 @@
+{
+  "schema": 1,
+  "id": "word_break",
+  "problem": "Word Break",
+  "source": "LeetCode 139; reachability reference",
+  "solution": "word_break.wzi",
+  "categories": [
+    {
+      "name": "dynamic_programming",
+      "justification": "Reachability of each prefix end is computed once from earlier ends, which is the tokenizing recurrence a lexer shares."
+    },
+    {
+      "name": "strings",
+      "justification": "Each step tests a substring against a dictionary, so slicing and hashing strings is half the work."
+    }
+  ],
+  "reference": {
+    "approach": "Mark each cut point reachable if some earlier reachable point is followed by a dictionary word",
+    "time": "O(n^3)",
+    "space": "O(n)"
+  },
+  "achieved": {
+    "approach": "The same reachability scan, cut candidates bounded by the longest dictionary word",
+    "time": "O(n^3)",
+    "space": "O(n)",
+    "machinery": [
+      "Set<String> dictionary",
+      "List<Bool> reachability table",
+      "String slice by character range",
+      "A push loop standing in for a sized fill"
+    ]
+  },
+  "bound": "meets",
+  "reading": {
+    "python": {
+      "grade": "worse",
+      "note": "The scan itself matches Python's, but the table again opens with a push loop where Python writes `[False] * (n + 1)`."
+    },
+    "rust": {
+      "grade": "comparable",
+      "note": "`text.slice(start..end)` by character index is simpler than Rust's byte-offset slicing, which offsets the explicit table fill."
+    }
+  },
+  "bucket_three": [
+    {
+      "kind": "standard_library",
+      "summary": "A Bool table cannot be created at a size, so the reachability array is filled by a loop before the algorithm starts.",
+      "evidence": "`var reachable = List<Bool>()` then `for _slot in 0..=characters.len() { reachable.push(false) }` replaces `[False] * (n + 1)`."
+    }
+  ]
+}

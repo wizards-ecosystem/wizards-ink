@@ -1,0 +1,58 @@
+struct TreeNode {
+    value: Int
+    left: TreeNode?
+    right: TreeNode?
+}
+
+fn leaf(value: Int) -> TreeNode {
+    TreeNode(value: value, left: None, right: None)
+}
+
+fn lowest_common_ancestor(root: TreeNode?, first: Int, second: Int) -> Int? {
+    let node = match root {
+        Some(n) => n
+        None => return None
+    }
+
+    if node.value == first || node.value == second {
+        return Some(node.value)
+    }
+
+    let left = lowest_common_ancestor(node.left, first, second)
+    let right = lowest_common_ancestor(node.right, first, second)
+
+    match (left, right) {
+        (Some(_), Some(_)) => Some(node.value)
+        (Some(found), None) => Some(found)
+        (None, Some(found)) => Some(found)
+        (None, None) => None
+    }
+}
+
+fn example() -> TreeNode {
+    let left_right = TreeNode(value: 2, left: Some(leaf(7)), right: Some(leaf(4)))
+    let left = TreeNode(value: 5, left: Some(leaf(6)), right: Some(left_right))
+    let right = TreeNode(value: 1, left: Some(leaf(0)), right: Some(leaf(8)))
+    TreeNode(value: 3, left: Some(left), right: Some(right))
+}
+
+test "the official examples" {
+    assert lowest_common_ancestor(Some(example()), 5, 1) == Some(3)
+    assert lowest_common_ancestor(Some(example()), 5, 4) == Some(5)
+
+    let two = TreeNode(value: 1, left: Some(leaf(2)), right: None)
+    assert lowest_common_ancestor(Some(two), 1, 2) == Some(1)
+}
+
+test "cousins meet at the root, and absence answers None" {
+    assert lowest_common_ancestor(Some(example()), 6, 8) == Some(3)
+    assert lowest_common_ancestor(Some(example()), 7, 4) == Some(2)
+    assert lowest_common_ancestor(Some(leaf(1)), 1, 1) == Some(1)
+    assert lowest_common_ancestor(None, 1, 2) == None
+}
+
+fn main() uses io {
+    print("{lowest_common_ancestor(Some(example()), 5, 1)}")
+    print("{lowest_common_ancestor(Some(example()), 5, 4)}")
+    print("{lowest_common_ancestor(Some(example()), 6, 8)}")
+}

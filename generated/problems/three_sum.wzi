@@ -1,0 +1,73 @@
+fn three_sum(numbers: List<Int>) -> List<(Int, Int, Int)> {
+    var sorted = numbers
+    sorted.sort()
+
+    var triples = List<(Int, Int, Int)>()
+
+    for first in 0..sorted.len() {
+        if first > 0 && sorted[first] == sorted[first - 1] {
+            continue
+        }
+
+        var low = first + 1
+        var high = sorted.len() - 1
+
+        for low < high {
+            let total = sorted[first] + sorted[low] + sorted[high]
+            if total < 0 {
+                low += 1
+                continue
+            }
+            if total > 0 {
+                high -= 1
+                continue
+            }
+
+            triples.push((sorted[first], sorted[low], sorted[high]))
+            low += 1
+            high -= 1
+            for low < high && sorted[low] == sorted[low - 1] {
+                low += 1
+            }
+        }
+    }
+
+    triples
+}
+
+test "the official examples" {
+    assert three_sum([-1, 0, 1, 2, -1, -4]) == [(-1, -1, 2), (-1, 0, 1)]
+    assert three_sum([0, 1, 1]) == []
+    assert three_sum([0, 0, 0]) == [(0, 0, 0)]
+}
+
+test "duplicates collapse and short input has no triple" {
+    assert three_sum([]) == []
+    assert three_sum([0]) == []
+    assert three_sum([0, 0]) == []
+    assert three_sum([0, 0, 0, 0]) == [(0, 0, 0)]
+    assert three_sum([-2, 0, 1, 1, 2]) == [(-2, 0, 2), (-2, 1, 1)]
+    assert three_sum([1, 2, 3]) == []
+}
+
+test "a wider input finds every distinct triple, in sorted order" {
+    let found = three_sum([-1, 0, 1, 2, -1, -4, -2, -3, 3, 0, 4])
+    let expected = [
+        (-4, 0, 4),
+        (-4, 1, 3),
+        (-3, -1, 4),
+        (-3, 0, 3),
+        (-3, 1, 2),
+        (-2, -1, 3),
+        (-2, 0, 2),
+        (-1, -1, 2),
+        (-1, 0, 1),
+    ]
+    assert found == expected
+}
+
+fn main() uses io {
+    print("{three_sum([-1, 0, 1, 2, -1, -4])}")
+    print("{three_sum([0, 1, 1])}")
+    print("{three_sum([-2, 0, 1, 1, 2])}")
+}

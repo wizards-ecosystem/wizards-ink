@@ -1,0 +1,53 @@
+fn word_break(text: String, dictionary: List<String>) -> Bool {
+    var words = Set<String>()
+    var longest = 0
+    for word in dictionary {
+        words.add(word)
+        longest = max(longest, word.chars().len())
+    }
+
+    let characters = text.chars()
+    var reachable = List<Bool>()
+    for _slot in 0..=characters.len() {
+        reachable.push(false)
+    }
+    reachable[0] = true
+
+    for end in 1..=characters.len() {
+        for start in max(0, end - longest)..end {
+            if !reachable[start] {
+                continue
+            }
+            if words.contains(text.slice(start..end)) {
+                reachable[end] = true
+                break
+            }
+        }
+    }
+
+    reachable[characters.len()]
+}
+
+test "the official examples" {
+    assert word_break("leetcode", ["leet", "code"])
+    assert word_break("applepenapple", ["apple", "pen"])
+    assert !word_break("catsandog", ["cats", "dog", "sand", "and", "cat"])
+}
+
+test "greedy cuts, reuse and edges" {
+    assert word_break("", ["a"])
+    assert !word_break("a", [])
+    assert word_break("a", ["a"])
+    assert !word_break("ab", ["a"])
+    assert word_break("aaaaaaa", ["aaaa", "aaa"])
+    // The first cut that fits is not always the one that works.
+    assert word_break("cars", ["car", "ca", "rs"])
+    assert word_break("abcd", ["a", "abc", "b", "cd"])
+    assert !word_break("abcd", ["ab", "cdx"])
+}
+
+fn main() uses io {
+    print("{word_break("leetcode", ["leet", "code"])}")
+    print("{word_break("applepenapple", ["apple", "pen"])}")
+    print("{word_break("catsandog", ["cats", "dog", "sand", "and", "cat"])}")
+}

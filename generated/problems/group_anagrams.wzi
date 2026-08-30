@@ -1,0 +1,42 @@
+fn anagram_key(word: String) -> String {
+    var letters = word.chars()
+    letters.sort()
+    letters.join("")
+}
+
+fn group_anagrams(words: List<String>) -> List<List<String>> {
+    var groups = Map<String, List<String>>()
+
+    for word in words {
+        let key = anagram_key(word)
+        var group = groups[key] ?? []
+        group.push(word)
+        groups[key] = group
+    }
+
+    groups.values()
+}
+
+test "the official examples" {
+    let grouped = group_anagrams(["eat", "tea", "tan", "ate", "nat", "bat"])
+    assert grouped == [["eat", "tea", "ate"], ["tan", "nat"], ["bat"]]
+
+    assert group_anagrams([""]) == [[""]]
+    assert group_anagrams(["a"]) == [["a"]]
+}
+
+test "insertion order, duplicates and edges" {
+    assert group_anagrams([]) == []
+    assert group_anagrams(["ab", "ab"]) == [["ab", "ab"]]
+    assert group_anagrams(["ab", "ba", "abc"]) == [["ab", "ba"], ["abc"]]
+    // Same letters, different counts: not anagrams.
+    assert group_anagrams(["aab", "abb"]) == [["aab"], ["abb"]]
+    assert anagram_key("tea") == anagram_key("eat")
+    assert anagram_key("café") == "acfé"
+}
+
+fn main() uses io {
+    for group in group_anagrams(["eat", "tea", "tan", "ate", "nat", "bat"]) {
+        print("{group}")
+    }
+}

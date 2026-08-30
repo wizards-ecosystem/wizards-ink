@@ -1,0 +1,50 @@
+{
+  "schema": 1,
+  "id": "group_anagrams",
+  "problem": "Group Anagrams",
+  "source": "LeetCode 49; sorted-key hash reference",
+  "solution": "group_anagrams.wzi",
+  "categories": [
+    {
+      "name": "hashing",
+      "justification": "Grouping is a map from a canonical key to its members, which is the symbol-table shape a compiler uses constantly."
+    },
+    {
+      "name": "strings",
+      "justification": "The canonical key is built by sorting a word's characters, so the problem is equally about string decomposition."
+    }
+  ],
+  "reference": {
+    "approach": "Key each word by its sorted characters and collect into a hash map",
+    "time": "O(n k log k)",
+    "space": "O(n k)"
+  },
+  "achieved": {
+    "approach": "The same sorted-character key into a Map of Lists",
+    "time": "O(n k log k)",
+    "space": "O(n k)",
+    "machinery": [
+      "Map<String, List<String>> of groups",
+      "chars() then in-place sort then join",
+      "`?? []` to start an absent group"
+    ]
+  },
+  "bound": "meets",
+  "reading": {
+    "python": {
+      "grade": "worse",
+      "note": "Python writes the key as `\"\".join(sorted(w))` and the insert as `groups[key].append(w)` on a defaultdict; Wizzy needs a three-line helper for the key and a read-modify-write for the insert."
+    },
+    "rust": {
+      "grade": "comparable",
+      "note": "Rust also sorts a collected Vec<char> in place; its `entry(key).or_default().push(w)` is tighter than the read-modify-write, and its lifetimes are noisier."
+    }
+  },
+  "bucket_three": [
+    {
+      "kind": "standard_library",
+      "summary": "`sort` is inout-only and there is no map entry API, so a sorted key and a grouped insert each cost three lines instead of one.",
+      "evidence": "The key is `var letters = word.chars()` then `letters.sort()` then `letters.join(\"\")`, because no value-returning `sorted` exists; the insert is `var group = groups[key] ?? []`, `group.push(word)`, `groups[key] = group`, because a group cannot be appended to in place."
+    }
+  ]
+}

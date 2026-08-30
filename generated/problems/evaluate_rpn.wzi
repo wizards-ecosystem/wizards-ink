@@ -1,0 +1,60 @@
+enum RpnError {
+    NotEnoughOperands(String)
+    NotOneResult(Int)
+    DivideByZero
+}
+
+fn apply(operator: String, left: Int, right: Int) -> Result<Int, RpnError> {
+    match operator {
+        "+" => Ok(left + right)
+        "-" => Ok(left - right)
+        "*" => Ok(left * right)
+        _ => if right == 0 { Err(RpnError.DivideByZero) } else { Ok(left / right) }
+    }
+}
+
+fn evaluate(tokens: List<String>) -> Result<Int, RpnError> {
+    var stack = List<Int>()
+
+    for token in tokens {
+        match token.parse_int() {
+            Ok(number) => stack.push(number)
+            Err(_) => {
+                let right = stack.pop() ?? return Err(RpnError.NotEnoughOperands(token))
+                let left = stack.pop() ?? return Err(RpnError.NotEnoughOperands(token))
+                stack.push(try apply(token, left, right))
+            }
+        }
+    }
+
+    if stack.len() != 1 {
+        return Err(RpnError.NotOneResult(stack.len()))
+    }
+    Ok(stack.pop() ?? 0)
+}
+
+test "the official examples" {
+    assert evaluate(["2", "1", "+", "3", "*"]) == Ok(9)
+    assert evaluate(["4", "13", "5", "/", "+"]) == Ok(6)
+
+    let long = ["10", "6", "9", "3", "+", "-11", "*", "/", "*", "17", "+", "5", "+"]
+    assert evaluate(long) == Ok(22)
+}
+
+test "negatives, truncation and malformed input" {
+    assert evaluate(["3"]) == Ok(3)
+    assert evaluate(["-3"]) == Ok(-3)
+    assert evaluate(["7", "2", "/"]) == Ok(3)
+    assert evaluate(["-7", "2", "/"]) == Ok(-3)
+    assert evaluate(["5", "0", "/"]) == Err(RpnError.DivideByZero)
+    assert evaluate(["1", "+"]) == Err(RpnError.NotEnoughOperands("+"))
+    assert evaluate([]) == Err(RpnError.NotOneResult(0))
+    assert evaluate(["1", "2"]) == Err(RpnError.NotOneResult(2))
+}
+
+fn main() uses io {
+    let long = ["10", "6", "9", "3", "+", "-11", "*", "/", "*", "17", "+", "5", "+"]
+    for tokens in [["2", "1", "+", "3", "*"], ["4", "13", "5", "/", "+"], long] {
+        print("{tokens.join(" ")} => {evaluate(tokens)}")
+    }
+}

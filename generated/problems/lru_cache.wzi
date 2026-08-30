@@ -1,0 +1,86 @@
+struct LruCache {
+    capacity: Int
+    entries: Map<Int, Int>
+}
+
+fn lru_cache(capacity: Int) -> LruCache {
+    LruCache(capacity: capacity, entries: Map<Int, Int>())
+}
+
+/// Reinsertion is what marks a key as newest: rewriting a key in place
+/// keeps its position, so recency needs a remove first.
+fn touch(cache: inout LruCache, key: Int, value: Int) {
+    let _ = cache.entries.remove(key)
+    cache.entries[key] = value
+}
+
+fn get(cache: inout LruCache, key: Int) -> Int? {
+    let value = cache.entries[key] ?? return None
+    cache.touch(key, value)
+    Some(value)
+}
+
+fn put(cache: inout LruCache, key: Int, value: Int) {
+    cache.touch(key, value)
+
+    if cache.entries.len() > cache.capacity {
+        var oldest = key
+        for (stale, _) in cache.entries {
+            oldest = stale
+            break
+        }
+        let _ = cache.entries.remove(oldest)
+    }
+}
+
+fn keys(cache: LruCache) -> List<Int> {
+    cache.entries.keys()
+}
+
+test "the official example" {
+    var cache = lru_cache(2)
+    cache.put(1, 1)
+    cache.put(2, 2)
+    assert cache.get(1) == Some(1)
+    cache.put(3, 3) // evicts 2
+    assert cache.get(2) == None
+    cache.put(4, 4) // evicts 1
+    assert cache.get(1) == None
+    assert cache.get(3) == Some(3)
+    assert cache.get(4) == Some(4)
+}
+
+test "reading and rewriting both renew a key" {
+    var cache = lru_cache(2)
+    cache.put(1, 1)
+    cache.put(2, 2)
+    let _ = cache.get(1)
+    cache.put(3, 3)
+    assert cache.keys() == [1, 3]
+
+    var rewritten = lru_cache(2)
+    rewritten.put(1, 1)
+    rewritten.put(2, 2)
+    rewritten.put(1, 9)
+    rewritten.put(3, 3)
+    assert rewritten.keys() == [1, 3]
+    assert rewritten.get(1) == Some(9)
+}
+
+test "a capacity of one keeps only the newest" {
+    var cache = lru_cache(1)
+    cache.put(1, 1)
+    cache.put(2, 2)
+    assert cache.get(1) == None
+    assert cache.get(2) == Some(2)
+    assert cache.keys() == [2]
+}
+
+fn main() uses io {
+    var cache = lru_cache(2)
+    cache.put(1, 1)
+    cache.put(2, 2)
+    print("{cache.get(1)}")
+    cache.put(3, 3)
+    print("{cache.get(2)} {cache.keys()}")
+}

@@ -1,0 +1,40 @@
+{
+  "schema": 1,
+  "id": "evaluate_rpn",
+  "problem": "Evaluate Reverse Polish Notation",
+  "source": "LeetCode 150; operand-stack reference",
+  "solution": "evaluate_rpn.wzi",
+  "categories": [
+    {
+      "name": "stack",
+      "justification": "Postfix evaluation is the defining use of an operand stack."
+    }
+  ],
+  "reference": {
+    "approach": "Push operands, pop two and apply on each operator",
+    "time": "O(n)",
+    "space": "O(n)"
+  },
+  "achieved": {
+    "approach": "The same stack, with malformed input reported as a Result rather than assumed away",
+    "time": "O(n)",
+    "space": "O(n)",
+    "machinery": [
+      "List<Int> operand stack",
+      "parse_int's Result as the operand/operator discriminator",
+      "enum RpnError with `try` propagation"
+    ]
+  },
+  "bound": "meets",
+  "reading": {
+    "python": {
+      "grade": "better",
+      "note": "`match token.parse_int()` splits operand from operator in the same step that converts, where Python needs a separate membership test or a try/except; `?? return Err(...)` makes an exhausted stack an ordinary case."
+    },
+    "rust": {
+      "grade": "comparable",
+      "note": "The same Result-driven shape as Rust, with `try` in prefix position and without turbofish or explicit error conversion."
+    }
+  },
+  "bucket_three": []
+}

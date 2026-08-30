@@ -1,0 +1,50 @@
+{
+  "schema": 1,
+  "id": "basic_calculator",
+  "problem": "Basic Calculator II",
+  "source": "LeetCode 227; deferred-term reference",
+  "solution": "basic_calculator.wzi",
+  "categories": [
+    {
+      "name": "strings",
+      "justification": "Numbers and operators are lexed straight from characters, which is the tokenizing half of any expression evaluator."
+    },
+    {
+      "name": "stack",
+      "justification": "Precedence is handled by folding a pending term back into the top of a term stack rather than by a parser."
+    }
+  ],
+  "reference": {
+    "approach": "Push additive terms, folding multiplicative ones into the last term, then sum",
+    "time": "O(n)",
+    "space": "O(n)"
+  },
+  "achieved": {
+    "approach": "The same deferred-term fold over a List of terms",
+    "time": "O(n)",
+    "space": "O(n)",
+    "machinery": [
+      "List<Int> of pending terms",
+      "chars() materialized once for indexing",
+      "parse_int on a one-character string as the digit test"
+    ]
+  },
+  "bound": "meets",
+  "reading": {
+    "python": {
+      "grade": "worse",
+      "note": "The number lexer is the whole difference: Python tests `c.isdigit()` and accumulates `int(c)`, while Wizzy matches an Option from `parse_int` and re-enters an inner loop to finish the literal."
+    },
+    "rust": {
+      "grade": "comparable",
+      "note": "Rust's byte matching and `(b - b'0')` arithmetic is no clearer than the Option match, and the term fold reads the same in both."
+    }
+  },
+  "bucket_three": [
+    {
+      "kind": "standard_library",
+      "summary": "Lexing a multi-digit number has no character-level support, so the digit test doubles as the conversion and forces a nested loop.",
+      "evidence": "Each number is read by `match digit_value(character)`, then an inner `for at < characters.len() { let digit = digit_value(characters[at]) ?? break ... }`, where the references test one predicate and accumulate inline."
+    }
+  ]
+}

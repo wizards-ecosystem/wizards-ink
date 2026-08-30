@@ -1,0 +1,59 @@
+struct TreeNode {
+    value: Int
+    left: TreeNode?
+    right: TreeNode?
+}
+
+fn leaf(value: Int) -> TreeNode {
+    TreeNode(value: value, left: None, right: None)
+}
+
+fn within(root: TreeNode?, low: Int?, high: Int?) -> Bool {
+    let node = root ?? return true
+
+    let above_low = low.map(fn(bound) { node.value > bound }) ?? true
+    let below_high = high.map(fn(bound) { node.value < bound }) ?? true
+    if !above_low || !below_high {
+        return false
+    }
+
+    let here = Some(node.value)
+    within(node.left, low, here) && within(node.right, here, high)
+}
+
+fn is_valid_bst(root: TreeNode?) -> Bool {
+    within(root, None, None)
+}
+
+test "the official examples" {
+    let valid = TreeNode(value: 2, left: Some(leaf(1)), right: Some(leaf(3)))
+    assert is_valid_bst(Some(valid))
+
+    let right = TreeNode(value: 4, left: Some(leaf(3)), right: Some(leaf(6)))
+    let invalid = TreeNode(value: 5, left: Some(leaf(1)), right: Some(right))
+    assert !is_valid_bst(Some(invalid))
+}
+
+test "a bound must reach the whole subtree" {
+    // 10 / (5, 15 / (6, 20)): 6 beats its parent but not its grandparent.
+    let right = TreeNode(value: 15, left: Some(leaf(6)), right: Some(leaf(20)))
+    let root = TreeNode(value: 10, left: Some(leaf(5)), right: Some(right))
+    assert !is_valid_bst(Some(root))
+}
+
+test "edges" {
+    assert is_valid_bst(None)
+    assert is_valid_bst(Some(leaf(0)))
+    // Equal values are not allowed on either side.
+    assert !is_valid_bst(Some(TreeNode(value: 1, left: Some(leaf(1)), right: None)))
+    assert !is_valid_bst(Some(TreeNode(value: 1, left: None, right: Some(leaf(1)))))
+}
+
+fn main() uses io {
+    let valid = TreeNode(value: 2, left: Some(leaf(1)), right: Some(leaf(3)))
+    print("{is_valid_bst(Some(valid))}")
+
+    let right = TreeNode(value: 4, left: Some(leaf(3)), right: Some(leaf(6)))
+    let invalid = TreeNode(value: 5, left: Some(leaf(1)), right: Some(right))
+    print("{is_valid_bst(Some(invalid))}")
+}
