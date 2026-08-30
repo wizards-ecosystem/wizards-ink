@@ -1,0 +1,30 @@
+fn hex_value(digit: String) -> Int? {
+    let c = digit.code_point()
+    match c {
+        48..=57 => Some(c - 48)
+        97..=102 => Some(c - 87)
+        65..=70 => Some(c - 55)
+        _ => None
+    }
+}
+
+fn unescape(hex: String) -> String? {
+    var value = 0
+    for digit in hex.chars() {
+        match hex_value(digit) {
+            Some(d) => {
+                value = value * 16 + d
+            }
+            None => return None
+        }
+    }
+    value.character()
+}
+
+fn main() uses io {
+    let text = "Aé界"
+    print("{text.chars().map(code_point)}")
+    print("{65.character()} {48.character()} {(-1).character()}")
+    print("{55296.character()} {1114112.character()} {1114111.character().is_some()}")
+    print("{unescape("0041")} {unescape("00e9")} {unescape("d800")} {unescape("zz")}")
+}

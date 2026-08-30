@@ -96,6 +96,8 @@ date nor untracked prose silently wins.
 | [0086](0086-native-execution-holds-the-performance-gate.md) | Native execution holds the performance gate; optimized RC remains the memory model |
 | [0087](0087-public-opaque-types-carry-the-copy-contract.md) | A public ordinary opaque type's hidden representation must be structurally `Copy` |
 | [0088](0088-deterministic-scopes-count-owners-by-task.md) | Deterministic-scope owners are counted by task, not by site |
+| [0089](0089-characters-convert-to-code-points.md) | A character and its code point convert |
+| [0090](0090-integer-arithmetic-answers-on-request.md) | Every trapping numeric operation has a `checked_` partner |
 
 ## Researched and not taken
 

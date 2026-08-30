@@ -73,6 +73,22 @@ Convenience methods on `Result` (prelude): `.unwrap()` (panic on `Err` — for p
 where `Err` is a bug), `.unwrap_or(default)`, `.is_ok()`, `.is_err()`. On `Option`:
 `.unwrap()`, `.unwrap_or(default)`, `.map(f)`, `.is_some()`, `.is_none()`.
 
+## When a trap is the wrong answer
+
+A panic is for a bug, so a program that reads its numbers from a file, a socket, or a
+user's expression must not reach one on bad input. Every trapping numeric operation has a
+`checked_` partner that returns `Option` instead
+([chapter 3](03-types.md), [ADR-0090](../decisions/0090-integer-arithmetic-answers-on-request.md)),
+and the same pairing runs through the rest of the surface: `xs[i]` traps where `xs.get(i)`
+answers, `unwrap` traps where `unwrap_or` answers, and `code_point` traps on text that is
+not one character where the caller can count characters first.
+
+One limit has no answering form. **A guest call stack deeper than 4,000 frames panics with
+`call depth limit reached`**, on every backend, and no `checked_` form exists because the
+failure belongs to the call rather than to a value. A recursive-descent parser reading
+untrusted text therefore counts its own nesting and refuses deep input before the runtime
+does. The limit is fixed, not a tuning knob.
+
 ## `panic` and `assert`
 
 ```wzi

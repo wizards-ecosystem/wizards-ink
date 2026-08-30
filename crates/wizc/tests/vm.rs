@@ -830,6 +830,67 @@ fn named_returned_and_stored_ranges_slice_everywhere() {
 }
 
 #[test]
+fn character_and_code_point_agree() {
+    let output = agree(
+        "code points",
+        include_str!("fixtures/embedded/programs/vm/character_and_code_point_agree-01.wzi"),
+    );
+    assert_eq!(
+        output,
+        "[65, 233, 30028]\n\
+         Some(\"A\") Some(\"0\") None\n\
+         None None true\n\
+         Some(\"A\") Some(\"\u{e9}\") None None\n"
+    );
+}
+
+#[test]
+fn code_point_needs_exactly_one_character() {
+    for (source, found) in [
+        (
+            include_str!("fixtures/embedded/programs/vm/code_point_needs_one_character-01.wzi"),
+            2,
+        ),
+        (
+            include_str!("fixtures/embedded/programs/vm/code_point_needs_one_character-02.wzi"),
+            0,
+        ),
+    ] {
+        let (walked, compiled) = both(
+            vec![("main".to_string(), source.to_string())],
+            vec!["main.wzi".to_string()],
+        );
+        assert_eq!(walked, compiled);
+        assert!(
+            walked.1.starts_with(&format!(
+                "panic: code_point expects one character, found {found}"
+            )),
+            "{walked:?}"
+        );
+    }
+}
+
+#[test]
+fn checked_arithmetic_agrees() {
+    let output = agree(
+        "checked arithmetic",
+        include_str!("fixtures/embedded/programs/vm/checked_arithmetic_agrees-01.wzi"),
+    );
+    assert_eq!(
+        output,
+        "None Some(9223372036854775807) None\n\
+         None Some(-3) Some(-1)\n\
+         None None None\n\
+         Some(0) None None\n\
+         None Some(-9223372036854775808) None Some(2)\n\
+         None None None\n\
+         Some(1.75) None Some(3.0)\n\
+         None Some(2) Some(-2)\n\
+         Ok(5) Err(\"sum does not fit in Int\")\n"
+    );
+}
+
+#[test]
 fn string_range_failures_agree() {
     for (label, source, message) in [
         (

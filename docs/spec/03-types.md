@@ -52,6 +52,45 @@ leave the pattern; right shift sign-extends. A shift count outside `0..63` panic
 bit operations, not arithmetic operators: multiplication remains checked for overflow, and
 there is no bitwise punctuation or implicit unsigned type.
 
+## Arithmetic that answers
+
+Every numeric operation that traps on a value has a `checked_` partner that returns
+`Option` instead ([ADR-0090](../decisions/0090-integer-arithmetic-answers-on-request.md)).
+The rule is complete, so there is no list of exceptions:
+
+| Traps | Answers |
+| --- | --- |
+| `a + b`, `a - b`, `a * b` | `a.checked_add(b)`, `a.checked_sub(b)`, `a.checked_mul(b)` |
+| `a / b`, `a % b` | `a.checked_div(b)`, `a.checked_rem(b)` |
+| `0 - a`, `a.abs()` | `a.checked_neg()`, `a.checked_abs()` |
+| `n.shl(k)`, `n.shr(k)` | `n.checked_shl(k)`, `n.checked_shr(k)` |
+| `x.sqrt()` | `x.checked_sqrt()` |
+| `Int(x)` | `x.checked_int()` |
+
+`checked_add`, `checked_sub`, `checked_mul`, `checked_div` and `checked_rem` each have an
+`Int` form and a `Float` form. `checked_neg`, `checked_abs`, `checked_shl` and
+`checked_shr` are `Int` only, and `checked_sqrt` and `checked_int` are `Float` only,
+because the missing forms cannot fail.
+
+`None` means the operation has no answer of that type: an `Int` result outside 64 bits, a
+division or remainder by zero, a shift count outside `0..=63`, a square root of a negative,
+a `Float` result that is not a real number, or a `Float` outside the `Int` range. On every
+input where the trapping form returns, the two agree.
+
+```wzi
+fn fold(a: Int, b: Int) -> Result<Int, String> {
+    match a.checked_add(b) {
+        Some(sum) => Ok(sum)
+        None => Err("sum does not fit in Int")
+    }
+}
+```
+
+Reach for a `checked_` form when the numbers come from somewhere the program does not
+control: a parsed file, a network message, a user's expression. Arithmetic on numbers the
+program computed itself stays plain, because an overflow there is a bug and
+[chapter 7](07-errors.md) says a bug panics.
+
 ## No null
 
 No reference is implicitly nullable. Absence is `T?` (the canonical spelling of

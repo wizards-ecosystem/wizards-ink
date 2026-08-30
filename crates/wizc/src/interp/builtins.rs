@@ -4,12 +4,13 @@
 //! so the tree-walker and the bytecode VM run byte-for-byte the same `print`,
 //! the same `parse_int`, and the same collection operations.
 
+use crate::ast::BinOp;
 use crate::check::types::ModuleId;
 use crate::check::world::{Builtin, World};
 use crate::interp::Panic;
 use crate::interp::value::{
-    Heap, MapKey, Value, WzList, byte_slice_string, checked_float, compare_values, render_debug,
-    slice_string,
+    Heap, MapKey, Value, WzList, byte_slice_string, checked_float, compare_values, float_binary,
+    render_debug, slice_string,
 };
 use crate::span::Span;
 
@@ -175,6 +176,85 @@ impl dyn Host + '_ {
                     *value >> shift
                 };
                 plain(Value::Int(shifted))
+            }
+
+            B::CheckedAddInt
+            | B::CheckedSubInt
+            | B::CheckedMulInt
+            | B::CheckedDivInt
+            | B::CheckedRemInt => {
+                let (Value::Int(a), Value::Int(b)) = (&args[0], &args[1]) else {
+                    unreachable!()
+                };
+                let (a, b) = (*a, *b);
+                let answer = match kind {
+                    B::CheckedAddInt => a.checked_add(b),
+                    B::CheckedSubInt => a.checked_sub(b),
+                    B::CheckedMulInt => a.checked_mul(b),
+                    B::CheckedDivInt => a.checked_div(b),
+                    // `MIN % -1` is 0, which fits, so only a zero divisor has
+                    // no answer. This is the pairing `a % b` already makes.
+                    _ => (b != 0).then(|| a.wrapping_rem(b)),
+                };
+                plain(self.checked_int(answer))
+            }
+            B::CheckedAddFloat
+            | B::CheckedSubFloat
+            | B::CheckedMulFloat
+            | B::CheckedDivFloat
+            | B::CheckedRemFloat => {
+                let (Value::Float(a), Value::Float(b)) = (&args[0], &args[1]) else {
+                    unreachable!()
+                };
+                let op = match kind {
+                    B::CheckedAddFloat => BinOp::Add,
+                    B::CheckedSubFloat => BinOp::Sub,
+                    B::CheckedMulFloat => BinOp::Mul,
+                    B::CheckedDivFloat => BinOp::Div,
+                    _ => BinOp::Rem,
+                };
+                plain(self.checked_float_value(float_binary(op, *a, *b).ok()))
+            }
+            B::CheckedNegInt | B::CheckedAbsInt => {
+                let Value::Int(n) = args[0] else {
+                    unreachable!()
+                };
+                let answer = if kind == B::CheckedNegInt {
+                    n.checked_neg()
+                } else {
+                    n.checked_abs()
+                };
+                plain(self.checked_int(answer))
+            }
+            B::CheckedShl | B::CheckedShr => {
+                let (Value::Int(value), Value::Int(count)) = (&args[0], &args[1]) else {
+                    unreachable!()
+                };
+                let answer = u32::try_from(*count)
+                    .ok()
+                    .filter(|count| *count < i64::BITS)
+                    .map(|shift| {
+                        if kind == B::CheckedShl {
+                            (*value as u64).wrapping_shl(shift) as i64
+                        } else {
+                            *value >> shift
+                        }
+                    });
+                plain(self.checked_int(answer))
+            }
+            B::CheckedSqrt => {
+                let Value::Float(f) = args[0] else {
+                    unreachable!()
+                };
+                plain(self.checked_float_value(checked_float(f.sqrt()).ok()))
+            }
+            B::CheckedIntOf => {
+                let Value::Float(f) = args[0] else {
+                    unreachable!()
+                };
+                let t = f.trunc();
+                let fits = t.is_finite() && t >= i64::MIN as f64 && t < i64::MAX as f64;
+                plain(self.checked_int(fits.then_some(t as i64)))
             }
 
             B::ListPush => {
@@ -444,6 +524,33 @@ impl dyn Host + '_ {
                 plain(Value::List(WzList::new(
                     s.chars().map(|c| Value::str(c.to_string())).collect(),
                 )))
+            }
+            B::StrCodePoint => {
+                let Value::Str(s) = &args[0] else {
+                    unreachable!()
+                };
+                let mut chars = s.chars();
+                let (Some(c), None) = (chars.next(), chars.next()) else {
+                    return Err(self.panic_at(
+                        module,
+                        span,
+                        format!(
+                            "code_point expects one character, found {}",
+                            s.chars().count()
+                        ),
+                    ));
+                };
+                plain(Value::Int(i64::from(c as u32)))
+            }
+            B::IntCharacter => {
+                let Value::Int(n) = args[0] else {
+                    unreachable!()
+                };
+                let found = u32::try_from(n).ok().and_then(char::from_u32);
+                plain(match found {
+                    Some(c) => self.some_value(Value::str(c.to_string())),
+                    None => self.builtin_none(),
+                })
             }
             B::StrLines => {
                 let Value::Str(s) = &args[0] else {
@@ -726,6 +833,20 @@ impl dyn Host + '_ {
             id: self.world().option,
             variant: 0,
             payload: Heap::new(vec![inner]),
+        }
+    }
+
+    fn checked_int(&self, answer: Option<i64>) -> Value {
+        match answer {
+            Some(v) => self.some_value(Value::Int(v)),
+            None => self.builtin_none(),
+        }
+    }
+
+    fn checked_float_value(&self, answer: Option<f64>) -> Value {
+        match answer {
+            Some(v) => self.some_value(Value::Float(v)),
+            None => self.builtin_none(),
         }
     }
 

@@ -431,6 +431,22 @@ pub enum Builtin {
     BitNot,
     Shl,
     Shr,
+    CheckedAddInt,
+    CheckedAddFloat,
+    CheckedSubInt,
+    CheckedSubFloat,
+    CheckedMulInt,
+    CheckedMulFloat,
+    CheckedDivInt,
+    CheckedDivFloat,
+    CheckedRemInt,
+    CheckedRemFloat,
+    CheckedNegInt,
+    CheckedAbsInt,
+    CheckedShl,
+    CheckedShr,
+    CheckedSqrt,
+    CheckedIntOf,
     ListPush,
     ListPop,
     ListLen,
@@ -474,6 +490,8 @@ pub enum Builtin {
     StrToLower,
     StrParseInt,
     StrParseFloat,
+    StrCodePoint,
+    IntCharacter,
     OptUnwrap,
     OptUnwrapOr,
     OptIsSome,
@@ -661,6 +679,22 @@ fn builtin_metadata(kind: Builtin) -> BuiltinMetadata {
         | B::BitNot
         | B::Shl
         | B::Shr
+        | B::CheckedAddInt
+        | B::CheckedAddFloat
+        | B::CheckedSubInt
+        | B::CheckedSubFloat
+        | B::CheckedMulInt
+        | B::CheckedMulFloat
+        | B::CheckedDivInt
+        | B::CheckedDivFloat
+        | B::CheckedRemInt
+        | B::CheckedRemFloat
+        | B::CheckedNegInt
+        | B::CheckedAbsInt
+        | B::CheckedShl
+        | B::CheckedShr
+        | B::CheckedSqrt
+        | B::CheckedIntOf
         | B::ListPush
         | B::ListPop
         | B::ListLen
@@ -687,6 +721,8 @@ fn builtin_metadata(kind: Builtin) -> BuiltinMetadata {
         | B::StrToLower
         | B::StrParseInt
         | B::StrParseFloat
+        | B::StrCodePoint
+        | B::IntCharacter
         | B::OptUnwrap
         | B::OptUnwrapOr
         | B::OptIsSome
@@ -1117,6 +1153,52 @@ impl World {
             sig("bit_not", 0, vec![Int], Int, B::BitNot),
             sig("shl", 0, vec![Int, Int], Int, B::Shl),
             sig("shr", 0, vec![Int, Int], Int, B::Shr),
+            sig("checked_add", 0, vec![Int, Int], opt(Int), B::CheckedAddInt),
+            sig(
+                "checked_add",
+                0,
+                vec![Float, Float],
+                opt(Float),
+                B::CheckedAddFloat,
+            ),
+            sig("checked_sub", 0, vec![Int, Int], opt(Int), B::CheckedSubInt),
+            sig(
+                "checked_sub",
+                0,
+                vec![Float, Float],
+                opt(Float),
+                B::CheckedSubFloat,
+            ),
+            sig("checked_mul", 0, vec![Int, Int], opt(Int), B::CheckedMulInt),
+            sig(
+                "checked_mul",
+                0,
+                vec![Float, Float],
+                opt(Float),
+                B::CheckedMulFloat,
+            ),
+            sig("checked_div", 0, vec![Int, Int], opt(Int), B::CheckedDivInt),
+            sig(
+                "checked_div",
+                0,
+                vec![Float, Float],
+                opt(Float),
+                B::CheckedDivFloat,
+            ),
+            sig("checked_rem", 0, vec![Int, Int], opt(Int), B::CheckedRemInt),
+            sig(
+                "checked_rem",
+                0,
+                vec![Float, Float],
+                opt(Float),
+                B::CheckedRemFloat,
+            ),
+            sig("checked_neg", 0, vec![Int], opt(Int), B::CheckedNegInt),
+            sig("checked_abs", 0, vec![Int], opt(Int), B::CheckedAbsInt),
+            sig("checked_shl", 0, vec![Int, Int], opt(Int), B::CheckedShl),
+            sig("checked_shr", 0, vec![Int, Int], opt(Int), B::CheckedShr),
+            sig("checked_sqrt", 0, vec![Float], opt(Float), B::CheckedSqrt),
+            sig("checked_int", 0, vec![Float], opt(Int), B::CheckedIntOf),
             sig_inout(
                 "push",
                 1,
@@ -1281,6 +1363,8 @@ impl World {
                 B::StrByteSlice,
             ),
             sig("chars", 0, vec![Str], list(Str), B::StrChars),
+            sig("code_point", 0, vec![Str], Int, B::StrCodePoint),
+            sig("character", 0, vec![Int], opt(Str), B::IntCharacter),
             sig("lines", 0, vec![Str], list(Str), B::StrLines),
             sig("split", 0, vec![Str, Str], list(Str), B::StrSplit),
             sig("trim", 0, vec![Str], Str, B::StrTrim),
@@ -1423,6 +1507,17 @@ impl World {
             "bit_not",
             "shl",
             "shr",
+            "checked_add",
+            "checked_sub",
+            "checked_mul",
+            "checked_div",
+            "checked_rem",
+            "checked_neg",
+            "checked_abs",
+            "checked_shl",
+            "checked_shr",
+            "checked_sqrt",
+            "checked_int",
             "push",
             "pop",
             "len",
@@ -1451,6 +1546,8 @@ impl World {
             "slice",
             "byte_slice",
             "chars",
+            "code_point",
+            "character",
             "lines",
             "split",
             "trim",

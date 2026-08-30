@@ -44,8 +44,26 @@ change until this file is regenerated and reviewed.
 | `prelude` | `byte_count` | `fn byte_count(String) -> Int` | primitive | — | — | allowed |
 | `prelude` | `byte_slice` | `fn byte_slice(String, Range) -> String` | primitive | — | — | allowed |
 | `prelude` | `channel` | `fn channel<T: Data>(Int) -> Channel<T>` | primitive | — | state | allowed |
+| `prelude` | `character` | `fn character(Int) -> Option<String>` | primitive | — | — | allowed |
 | `prelude` | `chars` | `fn chars(String) -> List<String>` | primitive | — | — | allowed |
+| `prelude` | `checked_abs` | `fn checked_abs(Int) -> Option<Int>` | primitive | — | — | allowed |
+| `prelude` | `checked_add` | `fn checked_add(Float, Float) -> Option<Float>` | primitive | — | — | allowed |
+| `prelude` | `checked_add` | `fn checked_add(Int, Int) -> Option<Int>` | primitive | — | — | allowed |
+| `prelude` | `checked_div` | `fn checked_div(Float, Float) -> Option<Float>` | primitive | — | — | allowed |
+| `prelude` | `checked_div` | `fn checked_div(Int, Int) -> Option<Int>` | primitive | — | — | allowed |
+| `prelude` | `checked_int` | `fn checked_int(Float) -> Option<Int>` | primitive | — | — | allowed |
+| `prelude` | `checked_mul` | `fn checked_mul(Float, Float) -> Option<Float>` | primitive | — | — | allowed |
+| `prelude` | `checked_mul` | `fn checked_mul(Int, Int) -> Option<Int>` | primitive | — | — | allowed |
+| `prelude` | `checked_neg` | `fn checked_neg(Int) -> Option<Int>` | primitive | — | — | allowed |
+| `prelude` | `checked_rem` | `fn checked_rem(Float, Float) -> Option<Float>` | primitive | — | — | allowed |
+| `prelude` | `checked_rem` | `fn checked_rem(Int, Int) -> Option<Int>` | primitive | — | — | allowed |
+| `prelude` | `checked_shl` | `fn checked_shl(Int, Int) -> Option<Int>` | primitive | — | — | allowed |
+| `prelude` | `checked_shr` | `fn checked_shr(Int, Int) -> Option<Int>` | primitive | — | — | allowed |
+| `prelude` | `checked_sqrt` | `fn checked_sqrt(Float) -> Option<Float>` | primitive | — | — | allowed |
+| `prelude` | `checked_sub` | `fn checked_sub(Float, Float) -> Option<Float>` | primitive | — | — | allowed |
+| `prelude` | `checked_sub` | `fn checked_sub(Int, Int) -> Option<Int>` | primitive | — | — | allowed |
 | `prelude` | `close` | `fn close<T>(Channel<T>) -> ()` | primitive | — | state | one sender/close owner per channel |
+| `prelude` | `code_point` | `fn code_point(String) -> Int` | primitive | — | — | allowed |
 | `prelude` | `contains` | `fn contains(String, String) -> Bool` | primitive | — | — | allowed |
 | `prelude` | `contains` | `fn contains<T: Eq>(List<T>, T) -> Bool` | primitive | — | — | allowed |
 | `prelude` | `contains` | `fn contains<T: Hash + Copy>(Set<T>, T) -> Bool` | primitive | — | — | allowed |

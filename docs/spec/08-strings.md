@@ -148,8 +148,9 @@ represented as a one-character `String`; there is no `Char` type. Core functions
 (dot-callable via UFCS, [chapter 5](05-functions.md)): `chars()` (→ `List<String>`),
 `byte_count()`, `slice(range)` by characters, `byte_slice(range)` by UTF-8 bytes,
 `lines()`, `split(sep)`, `trim()`, `contains(s)`, `starts_with(s)`, `ends_with(s)`,
-`replace(from, to)`, `to_upper()`, `to_lower()`, `parse_int()`
-(→ `Result<Int, ParseError>`), `parse_float()` (→ `Result<Float, ParseError>`).
+`replace(from, to)`, `to_upper()`, `to_lower()`, `code_point()`, `character()`,
+`parse_int()` (→ `Result<Int, ParseError>`), `parse_float()`
+(→ `Result<Float, ParseError>`).
 Float parsing returns `Err(ParseError)` for NaN, either infinity, and a finite spelling
 whose magnitude overflows binary64; those are not Float values.
 
@@ -158,6 +159,40 @@ bound splits a code point. `len()` ultimately counts code points and is O(n), bu
 the one-release [ADR-0063](../decisions/0063-migration-mechanics.md) transition every
 `String.len()` is an error: write `text.chars().len()` to choose characters explicitly or
 `text.byte_count()` to choose bytes. Other collection `len()` calls are unaffected.
+
+### Characters and code points
+
+Two functions cross between a character and its number
+([ADR-0089](../decisions/0089-characters-convert-to-code-points.md)):
+
+```wzi
+"A".code_point()      // 65
+65.character()        // Some("A")
+55296.character()     // None — a surrogate is not a character
+```
+
+- `code_point(c)` is the Unicode code point of a one-character string. It **panics** when
+  its argument is not exactly one character, empty included, which is the same class of
+  caller mistake as an out-of-range `xs[i]`. Characters read out of `chars()` satisfy it by
+  construction.
+- `character(value)` is the one-character string a code point names, or `None` for a
+  negative value, a value above `0x10FFFF`, and a surrogate in `0xD800..=0xDFFF`. Those are
+  the values a `\u{...}` escape can carry out of untrusted text, so this direction answers
+  rather than traps ([chapter 7](07-errors.md)).
+
+Digit conversion and character classification are written on top of them:
+
+```wzi
+fn hex_value(digit: String) -> Int? {
+    let c = digit.code_point()
+    match c {
+        48..=57 => Some(c - 48)
+        97..=102 => Some(c - 87)
+        65..=70 => Some(c - 55)
+        _ => None
+    }
+}
+```
 
 **There is no string `+`** ([ADR-0020](../decisions/0020-simplicity-triple.md)) — `+` is
 purely numeric. Strings are built exactly two ways, and both are the right way:
