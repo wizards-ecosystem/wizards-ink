@@ -23,6 +23,15 @@ fn unescape(hex: String) -> String? {
 
 fn main() uses io {
     let text = "Aé界"
+    assert "\u{0}".code_point() == 0
+    assert 0.character() == Some("\u{0}")
+    assert 55295.character().is_some()
+    assert 55296.character() == None
+    assert 57343.character() == None
+    assert 57344.character().is_some()
+    assert 1114111.character().is_some()
+    assert 1114112.character() == None
+    assert (-1).character() == None
     print("{text.chars().map(code_point)}")
     print("{65.character()} {48.character()} {(-1).character()}")
     print("{55296.character()} {1114112.character()} {1114111.character().is_some()}")

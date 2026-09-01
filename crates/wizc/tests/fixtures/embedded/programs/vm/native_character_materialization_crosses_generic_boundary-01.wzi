@@ -1,0 +1,28 @@
+fn increment(value: Int) -> Int {
+    value + 1
+}
+
+fn next_code_point(text: String) -> Int {
+    increment(text.code_point())
+}
+
+fn shift(value: Int) -> Int {
+    value + 1
+}
+
+fn materialize_character(value: Int) -> String? {
+    let shifted = shift(value)
+    (shifted - 1).character()
+}
+
+fn main() uses io {
+    print(
+        "{next_code_point("A")} {next_code_point("\u{E9}")} {next_code_point("\u{754C}")}",
+    )
+    print(
+        "{materialize_character(65)} {materialize_character(233)} {materialize_character(30028)}",
+    )
+    print(
+        "{materialize_character(55296)} {materialize_character(1114112)} {materialize_character(-1)}",
+    )
+}

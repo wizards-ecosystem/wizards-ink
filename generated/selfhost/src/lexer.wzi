@@ -105,8 +105,8 @@ pub fn describe(kind: TokenKind) -> String {
         Semi => "`;`"
         ParenOpen => "`(`"
         ParenClose => "`)`"
-        BraceOpen => "`{{`"
-        BraceClose => "`}}`"
+        BraceOpen => raw"`{`"
+        BraceClose => raw"`}`"
         End => "end of input"
     }
 }
@@ -248,12 +248,10 @@ fn scan_text(scan: inout Scan, start: diag.Pos) {
         if c == "\\" {
             let escape_at = here(scan)
             advance(&scan)
-            let e = peek(scan)
-            match decode_escape(e) {
-                Some(decoded) => parts.push(decoded)
-                None => report(&scan, "unknown escape `\\{e}` in a string", escape_at)
+            match decode_escape(&scan) {
+                Ok(decoded) => parts.push(decoded)
+                Err(message) => report(&scan, message, escape_at)
             }
-            advance(&scan)
             continue
         }
 
@@ -262,12 +260,85 @@ fn scan_text(scan: inout Scan, start: diag.Pos) {
     }
 }
 
-fn decode_escape(e: String) -> String? {
+fn decode_escape(scan: inout Scan) -> Result<String, String> {
+    let e = peek(scan)
     match e {
-        "n" => Some("\n")
-        "t" => Some("\t")
-        "\\" => Some("\\")
-        "\"" => Some("\"")
+        "n" => {
+            advance(&scan)
+            Ok("\n")
+        }
+        "t" => {
+            advance(&scan)
+            Ok("\t")
+        }
+        "\\" => {
+            advance(&scan)
+            Ok("\\")
+        }
+        "\"" => {
+            advance(&scan)
+            Ok("\"")
+        }
+        "u" => decode_unicode_escape(&scan)
+        _ => {
+            advance(&scan)
+            Err("unknown escape `\\{e}` in a string")
+        }
+    }
+}
+
+fn decode_unicode_escape(scan: inout Scan) -> Result<String, String> {
+    advance(&scan)
+    if peek(scan) != raw"{" {
+        return Err(raw"Unicode escape needs `{` after `\u`")
+    }
+    advance(&scan)
+
+    var value = 0
+    var digits = 0
+    var valid = true
+    while peek(scan) != raw"}" && peek(scan) != "" && peek(scan) != "\n" {
+        match hex_value(peek(scan)) {
+            Some(digit) => {
+                if digits == 6 {
+                    valid = false
+                } else {
+                    digits += 1
+                    value = match value.checked_mul(16) {
+                        Some(shifted) => match shifted.checked_add(digit) {
+                            Some(next) => next
+                            None => return Err("Unicode escape value does not fit in Int")
+                        }
+                        None => return Err("Unicode escape value does not fit in Int")
+                    }
+                }
+            }
+            None => {
+                valid = false
+            }
+        }
+        advance(&scan)
+    }
+
+    if peek(scan) != raw"}" {
+        return Err("Unicode escape is never closed")
+    }
+    advance(&scan)
+    if digits == 0 || !valid {
+        return Err("Unicode escape needs one to six hexadecimal digits")
+    }
+    match value.character() {
+        Some(character) => Ok(character)
+        None => Err("Unicode escape does not name a character")
+    }
+}
+
+fn hex_value(digit: String) -> Int? {
+    let value = digit.code_point()
+    match value {
+        48..=57 => Some(value - 48)
+        97..=102 => Some(value - 87)
+        65..=70 => Some(value - 55)
         _ => None
     }
 }
@@ -321,8 +392,8 @@ fn one_char(c: String) -> TokenKind? {
         ";" => Some(Semi)
         "(" => Some(ParenOpen)
         ")" => Some(ParenClose)
-        "{{" => Some(BraceOpen)
-        "}}" => Some(BraceClose)
+        raw"{" => Some(BraceOpen)
+        raw"}" => Some(BraceClose)
         _ => None
     }
 }
@@ -361,7 +432,8 @@ test "two-character operators win over one-character ones" {
 }
 
 test "comments run to end of line and produce no tokens" {
-    let tokens = tokenize("1 // a comment ; ( {{ \n2").unwrap()
+    let source = [raw"1 // a comment ; ( {", "\n2"].join("")
+    let tokens = tokenize(source).unwrap()
     let kinds = tokens.map(fn(t) { t.kind })
 
     assert kinds == [Num(1), Num(2), End]
@@ -371,6 +443,54 @@ test "strings carry their escapes" {
     let tokens = tokenize("\"a\\nb\\\"c\\\\d\"").unwrap()
 
     assert tokens.get(0).unwrap().kind == Text("a\nb\"c\\d")
+}
+
+test "Unicode escapes decode every scalar boundary" {
+    let source =
+        raw"""
+        "\u{0}\u{41}\u{E9}\u{1F600}\u{10FFFF}"
+        """
+    let tokens = tokenize(source).unwrap()
+    let text = match tokens.get(0).unwrap().kind {
+        Text(found) => found
+        _ => panic("expected text")
+    }
+
+    assert text.chars().map(code_point) == [0, 65, 233, 128512, 1114111]
+}
+
+fn first_error(source: String) -> String {
+    match tokenize(source) {
+        Ok(_) => panic("expected a lex failure")
+        Err(found) => diag.render(found.get(0).unwrap())
+    }
+}
+
+test "hostile Unicode escapes are diagnostics, not host traps" {
+    let surrogate =
+        raw"""
+        "\u{D800}"
+        """
+    let above_range =
+        raw"""
+        "\u{110000}"
+        """
+    let bad_digit =
+        raw"""
+        "\u{41x}"
+        """
+    let too_long =
+        raw"""
+        "\u{1234567}"
+        """
+
+    assert first_error(surrogate) == "lex[1:2]: Unicode escape does not name a character"
+    assert first_error(above_range)
+        == "lex[1:2]: Unicode escape does not name a character"
+    assert first_error(bad_digit)
+        == "lex[1:2]: Unicode escape needs one to six hexadecimal digits"
+    assert first_error(too_long)
+        == "lex[1:2]: Unicode escape needs one to six hexadecimal digits"
 }
 
 test "an unexpected character is a collected diagnostic, not a panic" {

@@ -1,0 +1,46 @@
+fn int_or(value: Int?, fallback: Int) -> Int {
+    match value {
+        Some(answer) => answer + 0
+        None => fallback + 0
+    }
+}
+
+fn float_or(value: Float?, fallback: Float) -> Float {
+    match value {
+        Some(answer) => answer + 0.0
+        None => fallback + 0.0
+    }
+}
+
+fn probe(big: Int, small: Int) uses io {
+    print(
+        "{(big + 0).checked_add(1)} {(small + 0).checked_sub(1)} {(small + 0).checked_mul(-1)}",
+    )
+    print(
+        "{(small + 0).checked_div(-1)} {1.checked_div(0)} {1.checked_rem(0)} {small.checked_rem(-1)}",
+    )
+    print(
+        "{small.checked_neg()} {small.checked_abs()} {1.checked_shl(63)} {1.checked_shl(64)}",
+    )
+    print("{8.checked_shr(2)} {1.checked_shr(-1)}")
+    print(
+        "{(1.25 + 0.0).checked_add(0.5)} {1.25.checked_sub(0.5)} {(-3.0).checked_mul(2.0)}",
+    )
+    let float_quotient = (-7.0).checked_div(2.0)
+    let float_remainder = (-7.0).checked_rem(2.0)
+    let float_overflow = 1e308.checked_mul(10.0)
+    print("{float_quotient} {float_remainder} {float_overflow}")
+    print("{1.0.checked_div(0.0)} {1.0.checked_rem(0.0)}")
+    print("{9.0.checked_sqrt()} {(-1.0).checked_sqrt()}")
+    print("{2.75.checked_int()} {(-2.75).checked_int()} {1e30.checked_int()}")
+    let product_or = int_or((2 + 0).checked_mul(3), -1)
+    let overflow_or = int_or(big.checked_add(1), -1)
+    print("{product_or} {overflow_or}")
+    print(
+        "{float_or((8.0 + 0.0).checked_div(2.0), -1.0)} {float_or(1.0.checked_div(0.0), -1.0)}",
+    )
+}
+
+fn main() uses io {
+    probe(9223372036854775807, -9223372036854775807 - 1)
+}

@@ -9,10 +9,6 @@ import checker as sema
 
 let call_limit = 200
 
-let int_max = 9223372036854775807
-
-let int_min = 0 - int_max - 1
-
 pub enum Value {
     IntVal(Int)
     BoolVal(Bool)
@@ -127,7 +123,7 @@ fn eval(
             match op {
                 ast.UnOp.Neg => {
                     let n = try as_int(inner, pos)
-                    wrap(checked_neg(n), "-", pos)
+                    wrap(n.checked_neg(), "-", pos)
                 }
                 ast.UnOp.Not => {
                     let b = try as_bool(inner, pos)
@@ -190,32 +186,29 @@ fn combine(
         }
         ast.BinOp.Add => {
             let (a, b) = try both_ints(lhs, rhs, pos)
-            wrap(checked_add(a, b), "+", pos)
+            wrap(a.checked_add(b), "+", pos)
         }
         ast.BinOp.Sub => {
             let (a, b) = try both_ints(lhs, rhs, pos)
-            wrap(checked_sub(a, b), "-", pos)
+            wrap(a.checked_sub(b), "-", pos)
         }
         ast.BinOp.Mul => {
             let (a, b) = try both_ints(lhs, rhs, pos)
-            wrap(checked_mul(a, b), "*", pos)
+            wrap(a.checked_mul(b), "*", pos)
         }
         ast.BinOp.Div => {
             let (a, b) = try both_ints(lhs, rhs, pos)
             if b == 0 {
                 return Err(diag.run_error("division by zero", pos))
             }
-            wrap(checked_div(a, b), "/", pos)
+            wrap(a.checked_div(b), "/", pos)
         }
         ast.BinOp.Rem => {
             let (a, b) = try both_ints(lhs, rhs, pos)
             if b == 0 {
                 return Err(diag.run_error("remainder by zero", pos))
             }
-            if b == 0 - 1 {
-                return Ok(IntVal(0))
-            }
-            Ok(IntVal(a % b))
+            wrap(a.checked_rem(b), "%", pos)
         }
         ast.BinOp.Lt => {
             let (a, b) = try both_ints(lhs, rhs, pos)
@@ -258,59 +251,11 @@ fn eval_call(
     call(functions, decl, values, depth + 1)
 }
 
-// Int arithmetic traps on overflow and a trap is not catchable, so every
-// operation on target-program values is range-checked before it is performed.
-
 fn wrap(answer: Int?, op: String, pos: diag.Pos) -> Result<Value, diag.Diagnostic> {
     match answer {
         Some(n) => Ok(IntVal(n))
         None => Err(diag.run_error("Int overflow in `{op}`", pos))
     }
-}
-
-fn checked_add(a: Int, b: Int) -> Int? {
-    if b > 0 && a > int_max - b {
-        return None
-    }
-    if b < 0 && a < int_min - b {
-        return None
-    }
-    Some(a + b)
-}
-
-fn checked_sub(a: Int, b: Int) -> Int? {
-    if b < 0 && a > int_max + b {
-        return None
-    }
-    if b > 0 && a < int_min + b {
-        return None
-    }
-    Some(a - b)
-}
-
-fn checked_mul(a: Int, b: Int) -> Int? {
-    if a == 0 || b == 0 {
-        return Some(0)
-    }
-
-    let fits = if a > 0 {
-        if b > 0 { a <= int_max / b } else { b >= int_min / a }
-    } else {
-        if b > 0 { a >= int_min / b } else { a >= int_max / b }
-    }
-
-    if fits { Some(a * b) } else { None }
-}
-
-fn checked_div(a: Int, b: Int) -> Int? {
-    if a == int_min && b == 0 - 1 {
-        return None
-    }
-    Some(a / b)
-}
-
-fn checked_neg(a: Int) -> Int? {
-    if a == int_min { None } else { Some(0 - a) }
 }
 
 fn as_int(value: Value, pos: diag.Pos) -> Result<Int, diag.Diagnostic> {
@@ -360,8 +305,8 @@ fn result_of(source: String) -> String {
 
 test "arithmetic follows the precedence the parser gave it" {
     let source =
-        """
-        fn main() -> Int {{ return 1 + 2 * 3 - 8 / 4; }}
+        raw"""
+        fn main() -> Int { return 1 + 2 * 3 - 8 / 4; }
         """
 
     assert result_of(source) == "5"
@@ -369,8 +314,8 @@ test "arithmetic follows the precedence the parser gave it" {
 
 test "integer division truncates and remainder takes the dividend's sign" {
     let source =
-        """
-        fn main() -> Int {{ return 0 - 7 / 2 * 10 + (0 - 7) % 2; }}
+        raw"""
+        fn main() -> Int { return 0 - 7 / 2 * 10 + (0 - 7) % 2; }
         """
 
     assert result_of(source) == "-31"
@@ -378,11 +323,11 @@ test "integer division truncates and remainder takes the dividend's sign" {
 
 test "comparison and the connectives produce Bools" {
     let source =
-        """
-        fn main() -> Bool {{
+        raw"""
+        fn main() -> Bool {
             let a = 3;
             return a < 4 && !(a == 4) || false;
-        }}
+        }
         """
 
     assert result_of(source) == "true"
@@ -390,13 +335,13 @@ test "comparison and the connectives produce Bools" {
 
 test "recursion and user calls" {
     let source =
-        """
-        fn fib(n: Int) -> Int {{
-            if n < 2 {{ return n; }}
+        raw"""
+        fn fib(n: Int) -> Int {
+            if n < 2 { return n; }
             return fib(n - 1) + fib(n - 2);
-        }}
+        }
 
-        fn main() -> Int {{ return fib(20); }}
+        fn main() -> Int { return fib(20); }
         """
 
     assert result_of(source) == "6765"
@@ -404,18 +349,18 @@ test "recursion and user calls" {
 
 test "branches choose, and their bindings do not leak" {
     let source =
-        """
-        fn sign(n: Int) -> Int {{
-            if n < 0 {{
+        raw"""
+        fn sign(n: Int) -> Int {
+            if n < 0 {
                 let answer = 0 - 1;
                 return answer;
-            }} else {{
-                if n == 0 {{ return 0; }}
+            } else {
+                if n == 0 { return 0; }
                 return 1;
-            }}
-        }}
+            }
+        }
 
-        fn main() -> Int {{ return sign(0 - 9) * 100 + sign(0) * 10 + sign(9); }}
+        fn main() -> Int { return sign(0 - 9) * 100 + sign(0) * 10 + sign(9); }
         """
 
     assert result_of(source) == "-99"
@@ -423,13 +368,13 @@ test "branches choose, and their bindings do not leak" {
 
 test "the right operand of a connective is not evaluated when it cannot matter" {
     let source =
-        """
-        fn boom(n: Int) -> Bool {{ return n / 0 == 0; }}
+        raw"""
+        fn boom(n: Int) -> Bool { return n / 0 == 0; }
 
-        fn main() -> Bool {{
+        fn main() -> Bool {
             let safe = false && boom(1);
             return safe || true;
-        }}
+        }
         """
 
     assert result_of(source) == "true"
@@ -437,11 +382,11 @@ test "the right operand of a connective is not evaluated when it cannot matter" 
 
 test "a runtime failure is a diagnostic with a position" {
     let source =
-        """
-        fn main() -> Int {{
+        raw"""
+        fn main() -> Int {
             let d = 0;
             return 10 / d;
-        }}
+        }
         """
 
     assert result_of(source) == "run[3:15]: division by zero"
@@ -449,35 +394,77 @@ test "a runtime failure is a diagnostic with a position" {
 
 test "target arithmetic that overflows is a diagnostic, not a host trap" {
     let add =
-        """
-        fn main() -> Int {{ return 9223372036854775807 + 1; }}
+        raw"""
+        fn main() -> Int { return 9223372036854775807 + 1; }
         """
     assert result_of(add) == "run[1:47]: Int overflow in `+`"
 
     let mul =
-        """
-        fn main() -> Int {{ return 4000000000 * 4000000000; }}
+        raw"""
+        fn main() -> Int { return 4000000000 * 4000000000; }
         """
     assert result_of(mul) == "run[1:38]: Int overflow in `*`"
 
     let neg =
-        """
-        fn main() -> Int {{
+        raw"""
+        fn main() -> Int {
             let low = 0 - 9223372036854775807 - 1;
             return -low;
-        }}
+        }
         """
     assert result_of(neg) == "run[3:12]: Int overflow in `-`"
+
+    let sub =
+        raw"""
+        fn main() -> Int {
+            let low = 0 - 9223372036854775807 - 1;
+            return low - 1;
+        }
+        """
+    assert result_of(sub).contains("Int overflow in `-`")
+
+    let min_times_negative_one =
+        raw"""
+        fn main() -> Int {
+            let low = 0 - 9223372036854775807 - 1;
+            return low * (0 - 1);
+        }
+        """
+    assert result_of(min_times_negative_one).contains("Int overflow in `*`")
+
+    let min_div_negative_one =
+        raw"""
+        fn main() -> Int {
+            let low = 0 - 9223372036854775807 - 1;
+            return low / (0 - 1);
+        }
+        """
+    assert result_of(min_div_negative_one).contains("Int overflow in `/`")
+
+    let min_rem_negative_one =
+        raw"""
+        fn main() -> Int {
+            let low = 0 - 9223372036854775807 - 1;
+            return low % (0 - 1);
+        }
+        """
+    assert result_of(min_rem_negative_one) == "0"
+
+    let rem_zero =
+        raw"""
+        fn main() -> Int { return 1 % 0; }
+        """
+    assert result_of(rem_zero).contains("remainder by zero")
 }
 
-test "the overflow guards pass arithmetic that fits, right up to the edge" {
+test "checked arithmetic accepts results that fit, right up to the edge" {
     let source =
-        """
-        fn main() -> Int {{
+        raw"""
+        fn main() -> Int {
             let big = 9223372036854775807;
             let low = 0 - big - 1;
             return big / 2 * 2 + 1 + low - low;
-        }}
+        }
         """
 
     assert result_of(source) == "9223372036854775807"
@@ -485,10 +472,10 @@ test "the overflow guards pass arithmetic that fits, right up to the edge" {
 
 test "runaway recursion is reported, not a host stack overflow" {
     let source =
-        """
-        fn down(n: Int) -> Int {{ return down(n + 1); }}
+        raw"""
+        fn down(n: Int) -> Int { return down(n + 1); }
 
-        fn main() -> Int {{ return down(0); }}
+        fn main() -> Int { return down(0); }
         """
 
     assert result_of(source) == "run[1:1]: recursion went deeper than 200 calls in `down`"

@@ -5,9 +5,12 @@ import diagnostics as diag
 import lexer as lex
 import ast as ast
 
+let nesting_limit = 256
+
 struct Parser {
     tokens: List<lex.Token>
     at: Int
+    depth: Int
 }
 
 pub fn parse(tokens: List<lex.Token>) -> Result<ast.Program, diag.Diagnostic> {
@@ -40,7 +43,7 @@ fn open(tokens: List<lex.Token>) -> Result<Parser, diag.Diagnostic> {
     if tokens.len() == 0 {
         return Err(diag.parse_error("no tokens to parse", diag.Pos(line: 1, col: 1)))
     }
-    Ok(Parser(tokens, at: 0))
+    Ok(Parser(tokens, at: 0, depth: 0))
 }
 
 fn current(p: Parser) -> lex.Token {
@@ -96,6 +99,24 @@ fn expect_name(p: inout Parser) -> Result<(String, diag.Pos), diag.Diagnostic> {
     }
 }
 
+fn descend(p: inout Parser) -> Result<(), diag.Diagnostic> {
+    if p.depth >= nesting_limit {
+        let token = current(p)
+        return Err(
+            diag.parse_error(
+                "nesting goes deeper than {nesting_limit} levels",
+                token.pos,
+            ),
+        )
+    }
+    p.depth += 1
+    Ok(())
+}
+
+fn ascend(p: inout Parser) {
+    p.depth -= 1
+}
+
 fn parse_fn(p: inout Parser) -> Result<ast.FnDecl, diag.Diagnostic> {
     let token = current(p)
     try expect(&p, lex.TokenKind.KwFn, "`fn`")
@@ -136,6 +157,7 @@ fn parse_type(p: inout Parser) -> Result<ast.TypeRef, diag.Diagnostic> {
 
 fn parse_block(p: inout Parser) -> Result<List<ast.Stmt>, diag.Diagnostic> {
     try expect(&p, lex.TokenKind.BraceOpen, "an opening brace")
+    try descend(&p)
     var stmts = List<ast.Stmt>()
 
     loop {
@@ -150,6 +172,7 @@ fn parse_block(p: inout Parser) -> Result<List<ast.Stmt>, diag.Diagnostic> {
         stmts.push(stmt)
     }
 
+    ascend(&p)
     Ok(stmts)
 }
 
@@ -191,6 +214,7 @@ fn parse_stmt(p: inout Parser) -> Result<ast.Stmt, diag.Diagnostic> {
 }
 
 fn parse_expr(p: inout Parser, min_power: Int) -> Result<ast.Expr, diag.Diagnostic> {
+    try descend(&p)
     var left = try parse_unary(&p)
 
     loop {
@@ -210,6 +234,7 @@ fn parse_expr(p: inout Parser, min_power: Int) -> Result<ast.Expr, diag.Diagnost
         left = ast.Expr.Binary(op, left, right, token.pos)
     }
 
+    ascend(&p)
     Ok(left)
 }
 
@@ -218,12 +243,16 @@ fn parse_unary(p: inout Parser) -> Result<ast.Expr, diag.Diagnostic> {
     match token.kind {
         lex.TokenKind.Minus => {
             advance(&p)
+            try descend(&p)
             let operand = try parse_unary(&p)
+            ascend(&p)
             Ok(ast.Expr.Unary(ast.UnOp.Neg, operand, token.pos))
         }
         lex.TokenKind.Bang => {
             advance(&p)
+            try descend(&p)
             let operand = try parse_unary(&p)
+            ascend(&p)
             Ok(ast.Expr.Unary(ast.UnOp.Not, operand, token.pos))
         }
         _ => parse_primary(&p)
@@ -372,14 +401,12 @@ test "calls take an argument list and nest" {
 }
 
 test "declarations, blocks, and else" {
-    // Every brace of the embedded language is doubled: Wizzy strings always
-    // interpolate, so a lone `{` here would open a hole.
     let source =
-        """
-        fn f(a: Int, b: Bool) -> Int {{
+        raw"""
+        fn f(a: Int, b: Bool) -> Int {
             let c = a;
-            if b {{ return c; }} else {{ return 0; }}
-        }}
+            if b { return c; } else { return 0; }
+        }
         """
     let program = parse(lex.tokenize(source).unwrap()).unwrap()
 
@@ -394,15 +421,32 @@ test "declarations, blocks, and else" {
 }
 
 test "a syntax error is a diagnostic with the offending token" {
-    let missing_name = error_in("fn f() -> Int {{ let = 1; }}")
+    let missing_name = error_in(raw"fn f() -> Int { let = 1; }")
     assert missing_name == "parse[1:21]: expected a name, found `=`"
 
-    let missing_semi = error_in("fn f() -> Int {{ return 1 }}")
-    assert missing_semi == "parse[1:26]: expected `;`, found `}}`"
+    let missing_semi = error_in(raw"fn f() -> Int { return 1 }")
+    assert missing_semi == raw"parse[1:26]: expected `;`, found `}`"
 
-    let missing_paren = error_in("fn f() -> Int {{ return (1 + 2; }}")
+    let missing_paren = error_in(raw"fn f() -> Int { return (1 + 2; }")
     assert missing_paren == "parse[1:30]: expected a closing parenthesis, found `;`"
 
-    let unclosed = error_in("fn f() -> Int {{ return 1; ")
+    let unclosed = error_in(raw"fn f() -> Int { return 1; ")
     assert unclosed == "parse[1:27]: this block is never closed"
+}
+
+fn nested_expression(depth: Int) -> String {
+    [raw"(".repeat(depth), "1", raw")".repeat(depth)].join("")
+}
+
+test "pathological nesting is refused below the guest call-depth limit" {
+    let _ = parse_expression(lex.tokenize(nested_expression(64)).unwrap()).unwrap()
+
+    let tokens = lex.tokenize(nested_expression(nesting_limit)).unwrap()
+    match parse_expression(tokens) {
+        Ok(_) => panic("expected a nesting failure")
+        Err(found) => {
+            assert diag.render(found)
+                == "parse[1:257]: nesting goes deeper than {nesting_limit} levels"
+        }
+    }
 }

@@ -75,5 +75,5 @@ fn the_rehearsal_passes_its_own_tests_on_both_backends() {
     let walked_names: Vec<&str> = walked.tests.iter().map(|t| t.name.as_str()).collect();
     let compiled_names: Vec<&str> = compiled.tests.iter().map(|t| t.name.as_str()).collect();
     assert_eq!(walked_names, compiled_names, "the backends disagreed");
-    assert!(walked.tests.len() >= 40, "{} tests ran", walked.tests.len());
+    assert!(walked.tests.len() >= 47, "{} tests ran", walked.tests.len());
 }

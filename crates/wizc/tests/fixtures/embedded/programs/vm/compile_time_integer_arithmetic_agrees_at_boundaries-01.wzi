@@ -1,0 +1,13 @@
+let high = 9223372036854775807 + 0
+
+let low = 0 - 9223372036854775807 - 1
+
+let product = -7 * -3
+
+let quotient = -7 / 2
+
+let remainder = low % -1
+
+fn main() uses io {
+    print("{high} {low} {product} {quotient} {remainder}")
+}

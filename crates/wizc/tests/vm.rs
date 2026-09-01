@@ -295,6 +295,93 @@ fn native_scalar_regions_cross_generic_vm_boundaries() {
 
 #[cfg(not(target_family = "wasm"))]
 #[test]
+fn native_checked_primitives_cross_generic_boundaries() {
+    let source = include_str!(
+        "fixtures/embedded/programs/vm/native_checked_primitives_cross_generic_boundaries-01.wzi"
+    );
+    let native = native_run_counted(source, "probe", false);
+    let vm = vm_run_counted(source);
+    assert_eq!(native.0, vm.0);
+    assert_eq!(native.1, vm.1);
+    assert_eq!(
+        native.0,
+        (
+            concat!(
+                "None None None\n",
+                "None None None Some(0)\n",
+                "None None Some(-9223372036854775808) None\n",
+                "Some(2) None\n",
+                "Some(1.75) Some(0.75) Some(-6.0)\n",
+                "Some(-3.5) Some(-1.0) None\n",
+                "None None\n",
+                "Some(3.0) None\n",
+                "Some(2) Some(-2) None\n",
+                "6 -1\n",
+                "4.0 -1.0\n",
+            )
+            .to_string(),
+            String::new(),
+        )
+    );
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[test]
+fn native_character_options_materialize_across_generic_boundaries() {
+    let source = include_str!(
+        "fixtures/embedded/programs/vm/native_character_materialization_crosses_generic_boundary-01.wzi"
+    );
+    let native = native_run_counted(source, "materialize_character", false);
+    let vm = vm_run_counted(source);
+    assert_eq!(native.0, vm.0);
+    assert_eq!(native.1, vm.1);
+    assert_eq!(
+        native.0,
+        (
+            concat!(
+                "66 234 30029\n",
+                "Some(\"A\") Some(\"é\") Some(\"界\")\n",
+                "None None None\n",
+            )
+            .to_string(),
+            String::new(),
+        )
+    );
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[test]
+fn native_code_point_panics_cross_a_generic_boundary() {
+    for (source, found) in [
+        (
+            include_str!(
+                "fixtures/embedded/programs/vm/native_code_point_panic_crosses_generic_boundary-01.wzi"
+            ),
+            2,
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/vm/native_code_point_panic_crosses_generic_boundary-02.wzi"
+            ),
+            0,
+        ),
+    ] {
+        let native = native_run_counted(source, "code_after_boundary", false);
+        let vm = vm_run_counted(source);
+        assert_eq!(native.0, vm.0);
+        assert_eq!(native.1, vm.1);
+        assert!(
+            native.0.1.starts_with(&format!(
+                "panic: code_point expects one character, found {found}"
+            )),
+            "{:?}",
+            native.0
+        );
+    }
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[test]
 fn native_returns_publish_inout_writebacks() {
     let source = include_str!(
         "fixtures/embedded/programs/vm/native_returns_publish_inout_writebacks-01.wzi"
@@ -684,6 +771,139 @@ fn native_scalar_traps_keep_the_vm_site_and_stack() {
         native_call(source, "overflow"),
         only_vm(vec![("main".to_string(), source.to_string())], Vec::new(),)
     );
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[test]
+fn native_integer_edges_agree_with_the_vm() {
+    enum Expected {
+        Value(&'static str),
+        Panic(&'static str),
+    }
+
+    let cases = [
+        (
+            "addition overflow",
+            "a: Int, b: Int",
+            "a + b",
+            "9223372036854775807, 1",
+            Expected::Panic("Int overflow in `+`"),
+        ),
+        (
+            "subtraction overflow",
+            "a: Int, b: Int",
+            "a - b",
+            "-9223372036854775808, 1",
+            Expected::Panic("Int overflow in `-`"),
+        ),
+        (
+            "multiplication overflow",
+            "a: Int, b: Int",
+            "a * b",
+            "-9223372036854775808, -1",
+            Expected::Panic("Int overflow in `*`"),
+        ),
+        (
+            "division overflow",
+            "a: Int, b: Int",
+            "a / b",
+            "-9223372036854775808, -1",
+            Expected::Panic("Int overflow in `/`"),
+        ),
+        (
+            "division by zero",
+            "a: Int, b: Int",
+            "a / b",
+            "1, 0",
+            Expected::Panic("division by zero"),
+        ),
+        (
+            "remainder by zero",
+            "a: Int, b: Int",
+            "a % b",
+            "1, 0",
+            Expected::Panic("modulo by zero"),
+        ),
+        (
+            "negation overflow",
+            "a: Int",
+            "-a",
+            "-9223372036854775808",
+            Expected::Panic("Int overflow in negation"),
+        ),
+        (
+            "minimum remainder negative one",
+            "a: Int, b: Int",
+            "a % b",
+            "-9223372036854775808, -1",
+            Expected::Value("0\n"),
+        ),
+        (
+            "negative divided by positive",
+            "a: Int, b: Int",
+            "a / b",
+            "-7, 2",
+            Expected::Value("-3\n"),
+        ),
+        (
+            "positive divided by negative",
+            "a: Int, b: Int",
+            "a / b",
+            "7, -2",
+            Expected::Value("-3\n"),
+        ),
+        (
+            "negative divided by negative",
+            "a: Int, b: Int",
+            "a / b",
+            "-7, -2",
+            Expected::Value("3\n"),
+        ),
+        (
+            "negative remainder positive",
+            "a: Int, b: Int",
+            "a % b",
+            "-7, 2",
+            Expected::Value("-1\n"),
+        ),
+        (
+            "positive remainder negative",
+            "a: Int, b: Int",
+            "a % b",
+            "7, -2",
+            Expected::Value("1\n"),
+        ),
+        (
+            "negative remainder negative",
+            "a: Int, b: Int",
+            "a % b",
+            "-7, -2",
+            Expected::Value("-1\n"),
+        ),
+    ];
+
+    for (label, params, expression, arguments, expected) in cases {
+        let source = include_str!(
+            "fixtures/embedded/templates/vm/native_integer_edges_agree_with_the_vm-01.wzi"
+        )
+        .replace("$PARAMS", params)
+        .replace("$EXPRESSION", expression)
+        .replace("$ARGUMENTS", arguments);
+        let native = native_call(&source, "edge");
+        let vm = only_vm(vec![("main".to_string(), source)], Vec::new());
+        assert_eq!(native, vm, "{label}");
+        match expected {
+            Expected::Value(output) => assert_eq!(native, (output.to_string(), String::new())),
+            Expected::Panic(message) => {
+                assert!(native.0.is_empty(), "{label}: {:?}", native.0);
+                assert!(
+                    native.1.starts_with(&format!("panic: {message}\n")),
+                    "{label}: {}",
+                    native.1
+                );
+            }
+        }
+    }
 }
 
 #[cfg(not(target_family = "wasm"))]
@@ -1315,6 +1535,58 @@ fn checked_integer_arithmetic_matches_64_bit_boundary_operations() {
     .replace("    // generated cases\n", &statements);
 
     assert_eq!(agree("checked integer boundaries", &source), expected);
+}
+
+#[test]
+fn compile_time_integer_arithmetic_agrees_at_boundaries() {
+    let source = include_str!(
+        "fixtures/embedded/programs/vm/compile_time_integer_arithmetic_agrees_at_boundaries-01.wzi"
+    );
+    assert_eq!(
+        agree("compile-time integer boundary successes", source),
+        "9223372036854775807 -9223372036854775808 21 -3 0\n"
+    );
+
+    for (label, expression, message) in [
+        ("addition", "9223372036854775807 + 1", "Int overflow in `+`"),
+        (
+            "subtraction",
+            "(0 - 9223372036854775807 - 1) - 1",
+            "Int overflow in `-`",
+        ),
+        (
+            "multiplication",
+            "(0 - 9223372036854775807 - 1) * -1",
+            "Int overflow in `*`",
+        ),
+        (
+            "division overflow",
+            "(0 - 9223372036854775807 - 1) / -1",
+            "Int overflow in `/`",
+        ),
+        ("division by zero", "1 / 0", "division by zero"),
+        ("remainder by zero", "1 % 0", "modulo by zero"),
+        (
+            "negation",
+            "-(0 - 9223372036854775807 - 1)",
+            "Int overflow in negation",
+        ),
+    ] {
+        let source = include_str!(
+            "fixtures/embedded/templates/vm/compile_time_integer_arithmetic_agrees_at_boundaries-02.wzi"
+        )
+        .replace("$EXPRESSION", expression);
+        let (walked, compiled) = both(
+            vec![("main".to_string(), source)],
+            vec!["main.wzi".to_string()],
+        );
+        assert_eq!(walked, compiled, "compile-time {label}");
+        assert!(
+            walked.1.contains(message),
+            "compile-time {label} reported {:?}",
+            walked.1
+        );
+    }
 }
 
 #[test]

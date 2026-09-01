@@ -331,16 +331,16 @@ fn errors_in(source: String) -> List<String> {
 
 test "a well-typed program has nothing to report" {
     let source =
-        """
-        fn fib(n: Int) -> Int {{
-            if n < 2 {{ return n; }}
+        raw"""
+        fn fib(n: Int) -> Int {
+            if n < 2 { return n; }
             return fib(n - 1) + fib(n - 2);
-        }}
+        }
 
-        fn main() -> Int {{
+        fn main() -> Int {
             let big = fib(10) > 50;
-            if big {{ return 1; }} else {{ return 0; }}
-        }}
+            if big { return 1; } else { return 0; }
+        }
         """
 
     assert errors_in(source) == []
@@ -348,11 +348,11 @@ test "a well-typed program has nothing to report" {
 
 test "unknown names are resolve errors at their position" {
     let source =
-        """
-        fn main() -> Int {{
+        raw"""
+        fn main() -> Int {
             let a = 1;
             return a + b;
-        }}
+        }
         """
 
     assert errors_in(source) == ["resolve[3:16]: cannot find `b`"]
@@ -360,11 +360,11 @@ test "unknown names are resolve errors at their position" {
 
 test "a binding does not escape the block that made it" {
     let source =
-        """
-        fn main() -> Int {{
-            if true {{ let inner = 1; }}
+        raw"""
+        fn main() -> Int {
+            if true { let inner = 1; }
             return inner;
-        }}
+        }
         """
 
     assert errors_in(source) == ["resolve[3:12]: cannot find `inner`"]
@@ -372,10 +372,10 @@ test "a binding does not escape the block that made it" {
 
 test "unknown functions and unknown types are resolve errors" {
     let source =
-        """
-        fn f(x: Str) -> Int {{ return 0; }}
+        raw"""
+        fn f(x: Str) -> Int { return 0; }
 
-        fn main() -> Int {{ return g(1); }}
+        fn main() -> Int { return g(1); }
         """
     let found = errors_in(source)
 
@@ -389,14 +389,14 @@ test "unknown functions and unknown types are resolve errors" {
 
 test "operands and conditions are type checked" {
     let source =
-        """
-        fn main() -> Int {{
+        raw"""
+        fn main() -> Int {
             let flag = true;
             let bad = flag + 1;
-            if 3 {{ return 0; }}
+            if 3 { return 0; }
             let n = 1;
             return !n;
-        }}
+        }
         """
     let found = errors_in(source)
 
@@ -411,13 +411,13 @@ test "operands and conditions are type checked" {
 
 test "arity and argument types are checked against the signature" {
     let source =
-        """
-        fn add(a: Int, b: Int) -> Int {{ return a + b; }}
+        raw"""
+        fn add(a: Int, b: Int) -> Int { return a + b; }
 
-        fn main() -> Int {{
+        fn main() -> Int {
             let x = add(1);
             return add(1, true);
-        }}
+        }
         """
     let found = errors_in(source)
 
@@ -431,8 +431,8 @@ test "arity and argument types are checked against the signature" {
 
 test "a returned type must match the declared result" {
     let source =
-        """
-        fn main() -> Bool {{ return 1; }}
+        raw"""
+        fn main() -> Bool { return 1; }
         """
 
     assert errors_in(source) == ["type[1:28]: expected Bool, found Int"]
@@ -440,8 +440,8 @@ test "a returned type must match the declared result" {
 
 test "a missing return and a missing main are reported" {
     let source =
-        """
-        fn f() -> Int {{ let x = 1; }}
+        raw"""
+        fn f() -> Int { let x = 1; }
         """
     let found = errors_in(source)
 
@@ -455,8 +455,8 @@ test "a missing return and a missing main are reported" {
 
 test "a string literal has no type in this language" {
     let source =
-        """
-        fn main() -> Int {{ return "hello"; }}
+        raw"""
+        fn main() -> Int { return "hello"; }
         """
     let found = errors_in(source)
 
@@ -469,8 +469,8 @@ test "a string literal has no type in this language" {
 
 test "one error does not cascade into a second" {
     let source =
-        """
-        fn main() -> Int {{ return nope + 1 * nope; }}
+        raw"""
+        fn main() -> Int { return nope + 1 * nope; }
         """
 
     assert errors_in(source).len() == 2
