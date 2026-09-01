@@ -265,6 +265,16 @@ fn a_field_read_borrows_without_consuming() {
 }
 
 #[test]
+fn a_declared_resource_is_one_linear_leaf() {
+    assert_eq!(
+        codes(include_str!(
+            "fixtures/embedded/programs/resources/a_declared_resource_is_one_linear_leaf-01.wzi"
+        )),
+        vec!["resource-field".to_string()]
+    );
+}
+
+#[test]
 fn a_callable_field_borrows_its_resource() {
     assert_eq!(
         output(include_str!(

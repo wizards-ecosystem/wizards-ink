@@ -35,9 +35,10 @@ Guarantees:
 
 - **Non-copyable**: assignment and argument passing *move*; use-after-move is a compile
   error with a note pointing at the move.
-- **Structural linearity**: tuples, structs, enums, and collections are linear exactly
-  when one of their reachable components is linear. Pattern binding and extraction move
-  ownership by place; no wrapper or prelude type is privileged.
+- **Structural linearity**: tuples, ordinary structs, enums, and collections are linear
+  exactly when one of their reachable components is linear. Extraction from those
+  aggregates moves ownership by place; no wrapper or prelude type is privileged. A
+  declared resource is the leaf itself, so only a consuming pattern may decompose it.
 - **Deterministic cleanup**: normal scope end, `return`, failing `try`, `break`,
   `continue`, panic, cancellation, and process termination use the same explicit unwind
   state machine. It closes expression intermediates and bindings in one reverse

@@ -17,9 +17,12 @@ resource Ledger {
 }
 ```
 
-A `resource` is a struct in every other way: same fields, same constructor
-(`Ledger(name: "x", entries: [])`), same `.field` access, same pattern matching. The
-keyword is deliberately rare — ordinary data never needs it.
+A `resource` has the ordinary struct surface: fields, construction
+(`Ledger(name: "x", entries: [])`), field reads, and pattern matching. Its ownership
+boundary is different: the declared resource is one linear leaf. A direct field access
+may copy a `Copy` field, but cannot move a linear field out separately. A consuming
+pattern takes the whole resource first and may then transfer its fields. The keyword is
+deliberately rare — ordinary data never needs it.
 
 ## Non-copyable: using it by value moves it
 
@@ -33,7 +36,8 @@ close(l)            // error[use-after-move]: this resource was already moved
 Passing a resource to a function that takes it **by value** gives it away. So does
 binding it to another name, returning it, or matching on it. What does *not* move it:
 
-- reading a `Copy` field — `l.name`; extracting a linear field is a partial move
+- reading a `Copy` field — `l.name`; moving one of a resource's linear fields directly
+  is rejected because the resource is one closeable leaf
 - passing it `inout` — `record(&l, 10)`, or the receiver of a dot-call whose first
   parameter is `inout`
 
@@ -143,11 +147,13 @@ linear. `Option` and `Result` follow this ordinary enum rule; they are not check
 exceptions. A linear aggregate moves on a by-value use and cannot satisfy `Copy` or any
 operation trait its resource leaves do not satisfy.
 
-Pattern binding and matching transfer ownership to the bound pieces. Extracting a linear
-field or element is a partial move tracked by its place; it cannot be read again until the
-whole value is reassembled. A `for` over a linear iterable consumes it and moves each
-element into the binder. Operations such as `pop` and `remove` transfer ownership rather
-than copying.
+Pattern binding and matching transfer ownership to the bound pieces. In an ordinary
+structural aggregate, extracting a linear field or element is a partial move tracked by
+its place; it cannot be read again until the whole value is reassembled. A declared
+resource remains one linear leaf: direct extraction of one of its linear fields is
+rejected, while a consuming pattern first takes the whole resource and then transfers its
+fields. A `for` over a linear iterable consumes it and moves each element into the binder.
+Operations such as `pop` and `remove` transfer ownership rather than copying.
 
 Assignment may restore the exact linear place that was moved. It cannot overwrite a live
 linear place or replace an ancestor when only some descendants were moved: consume or

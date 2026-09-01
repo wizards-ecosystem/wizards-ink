@@ -1,0 +1,15 @@
+resource Vault {
+    ledger: Ledger
+}
+
+fn close(vault: Vault) uses io {
+    match vault {
+        Vault(ledger: ledger) => close(ledger)
+    }
+}
+
+fn main() uses io {
+    let vault = Vault(ledger: Ledger(name: "audit"))
+    let ledger = vault.ledger
+    close(ledger)
+}
