@@ -3,7 +3,7 @@ fn shortest_path(graph: List<List<Int>>, start: Int, goal: Int) -> Int? {
     var frontier = Deque<Int>()
     distances[start] = 0
     frontier.push_back(start)
-    for frontier.len() > 0 {
+    while frontier.len() > 0 {
         let node = frontier.pop_front() ?? break
         let distance = distances[node] ?? break
         if node == goal {

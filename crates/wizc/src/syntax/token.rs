@@ -29,6 +29,8 @@ pub enum TokenKind {
     If,
     Else,
     For,
+    While,
+    Loop,
     In,
     Break,
     Continue,
@@ -118,6 +120,8 @@ impl TokenKind {
                 | Self::If
                 | Self::Else
                 | Self::For
+                | Self::While
+                | Self::Loop
                 | Self::In
                 | Self::Break
                 | Self::Continue
@@ -154,6 +158,8 @@ pub fn keyword(text: &str) -> Option<TokenKind> {
         "if" => If,
         "else" => Else,
         "for" => For,
+        "while" => While,
+        "loop" => Loop,
         "in" => In,
         "break" => Break,
         "continue" => Continue,
@@ -173,9 +179,10 @@ pub fn keyword(text: &str) -> Option<TokenKind> {
         "scope" => Scope,
         "resource" => Resource,
         "opaque" => Opaque,
-        "trait" | "impl" | "actor" | "shared" | "unsafe" | "extern" | "where" | "defer"
-        | "while" | "do" | "loop" | "query" | "requires" | "ensures" | "spec" | "fip"
-        | "component" | "deterministic" => Reserved,
+        "trait" | "impl" | "actor" | "shared" | "unsafe" | "extern" | "where" | "defer" | "do"
+        | "query" | "requires" | "ensures" | "spec" | "fip" | "component" | "deterministic" => {
+            Reserved
+        }
         _ => return None,
     })
 }

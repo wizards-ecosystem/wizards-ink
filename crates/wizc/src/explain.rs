@@ -594,18 +594,32 @@ write the common case.
 See docs/spec/08-strings.md.",
     ),
     (
-        "one-loop",
+        "while-needs-condition",
         "\
-Wizzy has one loop keyword.
+`while` checks one `Bool` condition before every pass.
 
-`for` covers all three shapes, and the shape is whatever follows it:
+Write `while condition { }`. If repetition has no entry condition, write `loop { }`
+instead.
 
-    for item in items { }        // iterate
-    for count < limit { }        // while
-    for { }                      // forever
+See docs/spec/04-expressions-and-control-flow.md.",
+    ),
+    (
+        "loop-has-condition",
+        "\
+`loop` starts its body without an entry condition.
 
-`while`, `do` and `loop` are reserved words solely so this message can exist
-instead of `unknown name`. One mechanism per job.
+Write `loop { }` when the exit is inside the body, or `while condition { }` when a
+condition decides whether each pass starts.
+
+See docs/spec/04-expressions-and-control-flow.md.",
+    ),
+    (
+        "no-do-while",
+        "\
+Wizzy has no `do while` form.
+
+Write `loop { }` and put a `break` at the point where the repeated work should stop.
+This keeps the exit condition next to the exit it controls.
 
 See docs/spec/04-expressions-and-control-flow.md.",
     ),

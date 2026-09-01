@@ -91,9 +91,9 @@ Guarded arms don't count toward exhaustiveness (the compiler can't evaluate guar
 Unreachable arms (already fully covered above) are compile errors, not warnings — dead
 patterns are bugs.
 
-## `if let` — deliberately absent
+## `if let` and `while let` — deliberately absent
 
-v0.1 has no `if let` sugar (and no `while let` — there is no `while`,
-[spec/04](04-expressions-and-control-flow.md)). `match` with a `_` arm covers the need;
-sugar is added only if the example corpus shows it earning its complexity (see
-[CONTRIBUTING.md](../../CONTRIBUTING.md) rule 4).
+v0.1 has neither form. `while` takes exactly one `Bool` condition
+([spec/04](04-expressions-and-control-flow.md)); it does not add a pattern-driven mismatch
+rule. `match` with a `_` arm covers the need. Sugar is added only if the example corpus
+shows it earning its complexity (see [CONTRIBUTING.md](../../CONTRIBUTING.md) rule 4).

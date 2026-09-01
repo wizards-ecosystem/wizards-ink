@@ -65,7 +65,7 @@ fn sum_squares(upto: Int) -> Int {
     var total = 0
     scope {
         let producer = spawn produce(ch, upto)
-        for {
+        loop {
             match ch.receive() {
                 Some(n) => {
                     total += n
@@ -102,7 +102,7 @@ fn race() -> List<String> {
         b.join()
         log.close()
     }
-    for {
+    loop {
         match log.receive() {
             Some(line) => {
                 lines.push(line)

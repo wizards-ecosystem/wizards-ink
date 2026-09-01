@@ -677,10 +677,10 @@ fn returns_from_main(module: &crate::ast::Module) -> bool {
             S::Expr(expr) | S::Assign { value: expr, .. } | S::Let { value: expr, .. } => {
                 in_expr(module, *expr)
             }
-            S::For(loop_) => {
-                use crate::ast::ForLoop as F;
+            S::Loop(loop_) => {
+                use crate::ast::LoopKind as L;
                 let body = match loop_ {
-                    F::Iter { body, .. } | F::While { body, .. } | F::Infinite { body } => *body,
+                    L::Iter { body, .. } | L::While { body, .. } | L::Infinite { body } => *body,
                 };
                 in_expr(module, body)
             }

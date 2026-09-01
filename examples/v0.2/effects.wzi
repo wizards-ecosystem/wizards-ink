@@ -22,7 +22,7 @@ fn cached(path: String) -> Bool uses fs.read {
 // and its bare-looking `fn() -> Bool` parameter is polymorphic, not pure.
 fn retry(times: Int, attempt: fn() -> Bool) -> Bool uses time {
     var left = times
-    for left > 1 {
+    while left > 1 {
         if attempt() {
             return true
         }

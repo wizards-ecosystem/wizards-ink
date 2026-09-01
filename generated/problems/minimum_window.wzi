@@ -4,7 +4,7 @@ fn minimum_window(target: Int, nums: List<Int>) -> Int {
     var best = nums.len() + 1
     for right in 0..nums.len() {
         total += nums[right]
-        for total >= target {
+        while total >= target {
             let width = right - left + 1
             best = min(best, width)
             total -= nums[left]

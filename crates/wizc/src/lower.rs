@@ -272,26 +272,6 @@ impl<'s> Lowerer<'s> {
             .find(|n| is_expr_kind(self.tree.kind(*n)) && self.span(*n).start >= at)
     }
 
-    /// Where the loop keyword ends, whichever word was written.
-    ///
-    /// `while` and `loop` are parsed as `for`, with the diagnostic already
-    /// given, so the keyword token is a reserved word rather than `T::For`.
-    /// Looking only for `T::For` found nothing and dropped the condition — so
-    /// `while tick() { .. }` became an infinite loop over no condition at all,
-    /// and `wzi effects` and `wzi capabilities` answered about a program that
-    /// was not the one on disk. `wzi check` then offered to delete the `uses`
-    /// clause the condition needed.
-    fn loop_keyword_end(&self, node: NodeId) -> Option<u32> {
-        self.tree
-            .tokens(self.lexed, node)
-            .find(|t| {
-                t.kind == T::For
-                    || (t.kind == T::Reserved
-                        && matches!(t.span.text(self.source), "while" | "loop"))
-            })
-            .map(|t| t.span.end)
-    }
-
     fn expr_children(&self, node: NodeId) -> Vec<NodeId> {
         self.tree
             .child_nodes(node)
@@ -694,6 +674,8 @@ impl<'s> Lowerer<'s> {
                     Some(StmtKind::Expr(expr))
                 }
                 N::ForStmt => self.for_stmt(child),
+                N::WhileStmt => self.while_stmt(child),
+                N::LoopStmt => self.loop_stmt(child),
                 // A jump in statement position is an expression statement,
                 // because a jump is an expression
                 // ([ADR-0045](../../../docs/decisions/0045-never-expressions.md)).
@@ -795,30 +777,43 @@ impl<'s> Lowerer<'s> {
             Some(block) => self.lower_expr(block),
             None => self.missing_expr(span),
         };
-        if self.has(node, T::In) {
-            let inout = self.has(node, T::Inout);
-            let pat = match self.pat_child(node) {
-                Some(p) => self.lower_pat(p),
-                None => self.alloc_pat(PatKind::Missing, span),
-            };
-            let iterable = self.lower_expr_opt(self.expr_after(node, T::In), span);
-            return Some(StmtKind::For(ForLoop::Iter {
-                inout,
-                pat,
-                iterable,
-                body,
-            }));
-        }
-        let cond = self
-            .expr_after_offset(node, self.loop_keyword_end(node))
-            .filter(|n| self.tree.kind(*n) != N::Block);
-        match cond {
-            Some(c) => {
-                let cond = self.lower_expr(c);
-                Some(StmtKind::For(ForLoop::While { cond, body }))
-            }
-            None => Some(StmtKind::For(ForLoop::Infinite { body })),
-        }
+        let inout = self.has(node, T::Inout);
+        let pat = match self.pat_child(node) {
+            Some(p) => self.lower_pat(p),
+            None => self.alloc_pat(PatKind::Missing, span),
+        };
+        let iterable = self.lower_expr_opt(self.expr_after(node, T::In), span);
+        Some(StmtKind::Loop(LoopKind::Iter {
+            inout,
+            pat,
+            iterable,
+            body,
+        }))
+    }
+
+    fn while_stmt(&mut self, node: NodeId) -> Option<StmtKind> {
+        let span = self.span(node);
+        let body = match self.tree.node_of(node, N::Block) {
+            Some(block) => self.lower_expr(block),
+            None => self.missing_expr(span),
+        };
+        let condition_node = self.tree.child_nodes(node).find(|child| {
+            is_expr_kind(self.tree.kind(*child)) && self.tree.kind(*child) != N::Block
+        });
+        let condition = match condition_node {
+            Some(expr) => self.lower_expr(expr),
+            None => self.missing_expr(span),
+        };
+        Some(StmtKind::Loop(LoopKind::While { condition, body }))
+    }
+
+    fn loop_stmt(&mut self, node: NodeId) -> Option<StmtKind> {
+        let span = self.span(node);
+        let body = match self.tree.node_of(node, N::Block) {
+            Some(block) => self.lower_expr(block),
+            None => self.missing_expr(span),
+        };
+        Some(StmtKind::Loop(LoopKind::Infinite { body }))
     }
 
     // ---- expressions ----
@@ -2076,9 +2071,9 @@ mod tests {
     }
 
     #[test]
-    fn for_forms_lower() {
+    fn loop_forms_lower_to_one_neutral_model() {
         let module = lower_ok(
-            "fn f() {\n    for x in xs {\n    }\n    for inout x in &xs {\n    }\n    for i < 3 {\n    }\n    for {\n        break\n    }\n}\n",
+            "fn f() {\n    for x in xs {\n    }\n    for inout x in &xs {\n    }\n    while i < 3 {\n    }\n    loop {\n        break\n    }\n}\n",
         );
         let Item::Fn(f) = &module.items[0] else {
             panic!()
@@ -2088,19 +2083,19 @@ mod tests {
         };
         assert!(matches!(
             &block.stmts[0].kind,
-            StmtKind::For(ForLoop::Iter { inout: false, .. })
+            StmtKind::Loop(LoopKind::Iter { inout: false, .. })
         ));
         assert!(matches!(
             &block.stmts[1].kind,
-            StmtKind::For(ForLoop::Iter { inout: true, .. })
+            StmtKind::Loop(LoopKind::Iter { inout: true, .. })
         ));
         assert!(matches!(
             &block.stmts[2].kind,
-            StmtKind::For(ForLoop::While { .. })
+            StmtKind::Loop(LoopKind::While { .. })
         ));
         assert!(matches!(
             &block.stmts[3].kind,
-            StmtKind::For(ForLoop::Infinite { .. })
+            StmtKind::Loop(LoopKind::Infinite { .. })
         ));
     }
 

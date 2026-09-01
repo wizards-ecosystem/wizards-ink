@@ -115,12 +115,12 @@ variant therefore fails compilation until its stable key is mapped here.
 | `stmt.let` | `E-STMT`, `S-BIND` | `crates/wizc/tests/check.rs` |
 | `stmt.assign` | `E-STMT`, `S-BIND` | `crates/wizc/tests/in_place.rs` |
 | `stmt.expr` | `E-STMT`, `R-CONTEXT` | `crates/wizc/tests/run.rs` |
-| `stmt.for` | `E-STMT`, `S-CONTROL`, `R-CONTROL` | `crates/wizc/tests/range.rs` |
+| `stmt.loop` | `E-STMT`, `S-CONTROL`, `R-CONTROL` | `crates/wizc/tests/vm.rs` |
 | `stmt.assert` | `E-STMT`, `E-SUGAR` | `crates/wizc/tests/run.rs` |
-| `for.iter` | `E-STMT`, `R-CONTROL` | `crates/wizc/tests/range.rs` |
-| `for.inout_iter` | `E-FOR-INOUT`, `S-FOR-INOUT`, `R-FOR-INOUT` | `crates/wizc/tests/check.rs`, `crates/wizc/tests/vm.rs`, `crates/wizc/tests/resources.rs` |
-| `for.while_recovery` | `E-STMT`, `S-MARK` | `crates/wizc/tests/resilience.rs` |
-| `for.infinite_recovery` | `E-STMT`, `S-MARK` | `crates/wizc/tests/resilience.rs` |
+| `loop.iter` | `E-STMT`, `R-CONTROL` | `crates/wizc/tests/range.rs` |
+| `loop.inout_iter` | `E-FOR-INOUT`, `S-FOR-INOUT`, `R-FOR-INOUT` | `crates/wizc/tests/check.rs`, `crates/wizc/tests/vm.rs`, `crates/wizc/tests/resources.rs` |
+| `loop.while` | `E-STMT`, `S-CONTROL`, `R-CONTROL` | `crates/wizc/tests/check.rs`, `crates/wizc/tests/vm.rs` |
+| `loop.infinite` | `E-STMT`, `S-CONTROL`, `R-CONTROL` | `crates/wizc/tests/vm.rs`, `crates/wizc/tests/concurrency.rs` |
 | `pat.missing` | `E-PATTERN`, `S-MARK` | `crates/wizc/tests/resilience.rs` |
 | `pat.wildcard` | `E-PATTERN`, `G-PATTERN` | `crates/wizc/tests/check.rs` |
 | `pat.path` | `E-PATTERN`, `G-PATTERN` | `crates/wizc/tests/check.rs` |

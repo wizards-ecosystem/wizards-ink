@@ -1889,7 +1889,7 @@ impl<'a> Compiler<'a> {
                 self.expr_temp(*expr);
                 self.abandon(span);
             }
-            ast::StmtKind::For(for_loop) => self.for_loop(for_loop, span),
+            ast::StmtKind::Loop(loop_kind) => self.loop_stmt(loop_kind, span),
             ast::StmtKind::Assert { cond, message } => {
                 // A comparison with no message of its own keeps its two sides,
                 // so a failure can say what they were — the reference
@@ -2178,9 +2178,9 @@ impl<'a> Compiler<'a> {
         self.release(mark);
     }
 
-    fn for_loop(&mut self, for_loop: &ast::ForLoop, span: Span) {
-        match for_loop {
-            ast::ForLoop::Iter {
+    fn loop_stmt(&mut self, loop_kind: &ast::LoopKind, span: Span) {
+        match loop_kind {
+            ast::LoopKind::Iter {
                 inout,
                 pat,
                 iterable,
@@ -2334,7 +2334,10 @@ impl<'a> Compiler<'a> {
                     self.patch(jump, step);
                 }
             }
-            ast::ForLoop::While { cond, body } => {
+            ast::LoopKind::While {
+                condition: cond,
+                body,
+            } => {
                 let top = self.here();
                 let mark = self.mark();
                 let test = self.expr_temp(*cond);
@@ -2363,7 +2366,7 @@ impl<'a> Compiler<'a> {
                     self.patch(jump, top);
                 }
             }
-            ast::ForLoop::Infinite { body } => {
+            ast::LoopKind::Infinite { body } => {
                 let top = self.here();
                 let scopes = self.frame().scopes;
                 self.frame().loops.push(LoopCtx {

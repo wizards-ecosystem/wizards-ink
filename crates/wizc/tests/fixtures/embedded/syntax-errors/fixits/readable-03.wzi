@@ -1,5 +1,0 @@
-fn f(n: Int) {
-    while n < 3 {
-        let _ = n
-    }
-}

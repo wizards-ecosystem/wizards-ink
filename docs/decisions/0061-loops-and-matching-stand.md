@@ -2,7 +2,8 @@
 
 - Status: accepted
 - Date: 2026-08-25
-- Amended by: [ADR-0067](0067-set-and-deque.md) (iterable inventory)
+- Amended by: [ADR-0067](0067-set-and-deque.md) (iterable inventory) and
+  [ADR-0117](0117-one-spelling-per-loop-intent.md) (one spelling per loop intent)
 
 ## Problem
 
@@ -14,7 +15,7 @@ control flow.
 of these in 230 lines:
 
 ```wzi
-for {
+loop {
     if i >= cs.len() { break }
     let c = cs[i]
 }
@@ -27,7 +28,7 @@ deeper.
 the eight programs"* while noting *"it reads fine"*:
 
 ```wzi
-for {
+loop {
     match inbox.receive() {
         Some(msg) => handle(msg)
         None => break
@@ -43,22 +44,23 @@ corpus now exists, so the condition is live rather than rhetorical.
 
 **Both stand. Nothing is added.**
 
-**1. The loop set stays at three forms** ([ADR-0019](0019-one-loop.md)): iteration,
-condition, infinite. No fourth form, and **no diagnostic** suggesting the condition form.
+**1. The loop set stays at three intents**: iteration, condition, infinite. ADR-0117
+later assigned them the canonical `for`, `while`, and `loop` spellings. No fourth form is
+added.
 
-The entry's own diagnosis was wrong and correcting it is most of the finding. It offered "a
-superseding ADR admitting `for cond { }`" as an option, and `for cond { }` is
-ADR-0019's **form 2** — specified, taught in
-[04](../spec/04-expressions-and-control-flow.md), and running. `for i < cs.len() { }` is
-exactly what those five loops could have said. So nothing there was a syntax fork.
+The entry's own diagnosis was wrong and correcting it is most of the finding. It offered a
+condition loop as an option, but that control-flow intent already existed. In the current
+surface, `while i < cs.len() { }` is exactly what those five loops can say. ADR-0117
+changed the intent's spelling on broader readability evidence; it added no control flow.
 
-What remained was a proposal to lint: name form 2 when a `for { }` opens with
+What remained was a proposal to lint: name the condition form when a `loop { }` opens with
 `if cond { break }`. [ADR-0047](0047-diagnostics-are-answerable.md) forecloses it. There is
-no way to write *I meant form 3* — a loop with two exit conditions legitimately wants the
+no way to write *I meant `loop`* — a loop with two exit conditions legitimately wants the
 guard — so it cannot be a warning, and it plainly cannot be an error.
 
 **2. There is no `if let` and no `while let`.** `match` with a `_` arm covers the need.
-`while let` presupposes a `while` that [ADR-0019](0019-one-loop.md) deleted.
+ADR-0117 spends `while` only for a `Bool` condition; it does not decide the mismatch and
+ownership behavior of a pattern-driven repetition form.
 
 **3. `Channel` does not become iterable.** `for` iterates `List`, `Map` and `Range`, and
 that set is not widened here.
@@ -71,10 +73,9 @@ who already knew the language — the entry itself records the standing as *weak
 drain came with the generator's own verdict that it reads fine, which is a complaint about
 line count, not about expressiveness.
 
-For the loop entry, the useful reading is that it is evidence about **which form the
-language leads an author to**, not about which forms the language has. That is a
-documentation finding, and if a second-model run reproduces it, the fix belongs in
-[04](../spec/04-expressions-and-control-flow.md).
+For the loop entry, the useful reading was that it supplied evidence about **which intent
+the language leads an author to**, not about missing expressive power. Later corpus
+evidence reproduced the scanning cost and led to ADR-0117's spelling change.
 
 For the matching entry, two things had changed since it was filed.
 [ADR-0045](0045-never-expressions.md) gives the common non-loop case — the one `if let`
@@ -97,9 +98,8 @@ change.
 
 ## Revisit if
 
-**For loops:** a second-model run reproduces the guard-and-break pattern where form 2 fits.
-That is documentation evidence first; a language change would need a program form 2 cannot
-express.
+**For loops:** representative programs need a control-flow intent that iteration, a
+pre-test condition, and an internal exit cannot express clearly.
 
 **For matching:** user-written trait implementations arrive. At that point iterability
 becomes a trait rather than a privilege, `Channel` implements it like anything else, and

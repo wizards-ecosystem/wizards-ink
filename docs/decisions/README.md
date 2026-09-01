@@ -26,7 +26,7 @@ date nor untracked prose silently wins.
 | [0016](0016-corpus-split-and-gates.md) | Example corpus split; evidence-gated roadmap |
 | [0017](0017-call-syntax-constructors.md) | Call-syntax constructors `Point(x: 1)` |
 | [0018](0018-research-pass-refinements.md) | Research-pass refinements (batch amendment) |
-| [0019](0019-one-loop.md) | One loop: unified `for`; plain break/continue; no while/do-while |
+| [0019](0019-one-loop.md) | Superseded one-keyword loop surface |
 | [0020](0020-simplicity-triple.md) | No string `+`; UFCS (`a.f(b)` ≡ `f(a, b)`); tuples stay minimal |
 | [0021](0021-calls-and-constants.md) | No operator overloading; optional labels; constant defaults; top-level `let` |
 | [0022](0022-shortcuts.md) | `??` and `?.` Option sugar; tuple assignment; no `++`; `List` confirmed |
@@ -124,6 +124,7 @@ date nor untracked prose silently wins.
 | [0114](0114-portable-bytecode-is-a-closed-runtime-contract.md) | Portable bytecode is a closed, canonical contract executed by a compiler-independent `no_std + alloc` runtime |
 | [0115](0115-portable-images-are-verified-and-budgeted.md) | Portable images carry exact imports and scalar signatures, validate before effects, and execute within explicit budgets |
 | [0116](0116-map-literal-collisions-are-explicit-abandonment.md) | Map literal collisions retain displaced values for ordered structural cleanup before result delivery |
+| [0117](0117-one-spelling-per-loop-intent.md) | One canonical spelling per loop intent: `for`, `while`, `loop` |
 
 ## Researched and not taken
 

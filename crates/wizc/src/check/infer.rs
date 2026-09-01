@@ -3428,8 +3428,8 @@ impl<'a> Checker<'a> {
                 missing
             }
             ast::StmtKind::Expr(expr) => self.recover_input_expr(expr, bindings, uses),
-            ast::StmtKind::For(loop_) => match loop_ {
-                ast::ForLoop::Iter {
+            ast::StmtKind::Loop(loop_) => match loop_ {
+                ast::LoopKind::Iter {
                     pat,
                     iterable,
                     body,
@@ -3443,12 +3443,15 @@ impl<'a> Checker<'a> {
                     bindings.pop_scope();
                     missing
                 }
-                ast::ForLoop::While { cond, body } => {
+                ast::LoopKind::While {
+                    condition: cond,
+                    body,
+                } => {
                     let mut missing = self.recover_input_expr(cond, bindings, uses);
                     missing |= self.recover_input_expr(body, bindings, uses);
                     missing
                 }
-                ast::ForLoop::Infinite { body } => self.recover_input_expr(body, bindings, uses),
+                ast::LoopKind::Infinite { body } => self.recover_input_expr(body, bindings, uses),
             },
             ast::StmtKind::Assert { cond, message } => {
                 let mut missing = self.recover_input_expr(cond, bindings, uses);
@@ -5644,8 +5647,8 @@ impl<'a> Checker<'a> {
                 }
                 matches!(self.u.shallow(&ty), Ty::Never)
             }
-            ast::StmtKind::For(for_loop) => {
-                self.check_for(for_loop);
+            ast::StmtKind::Loop(loop_kind) => {
+                self.check_loop(loop_kind);
                 false
             }
             ast::StmtKind::Assert { cond, message } => {
@@ -5660,9 +5663,9 @@ impl<'a> Checker<'a> {
         }
     }
 
-    fn check_for(&mut self, for_loop: &ast::ForLoop) {
-        match for_loop {
-            ast::ForLoop::Iter {
+    fn check_loop(&mut self, loop_kind: &ast::LoopKind) {
+        match loop_kind {
+            ast::LoopKind::Iter {
                 inout,
                 pat,
                 iterable,
@@ -5742,13 +5745,16 @@ impl<'a> Checker<'a> {
                     );
                 }
             }
-            ast::ForLoop::While { cond, body } => {
+            ast::LoopKind::While {
+                condition: cond,
+                body,
+            } => {
                 let span = self.ast.expr(*cond).span;
                 let c = self.infer_expr(*cond, None);
-                self.unify_at(&c, &Ty::Bool, span, "a `for` condition");
+                self.unify_at(&c, &Ty::Bool, span, "a `while` condition");
                 self.check_loop_body(*body);
             }
-            ast::ForLoop::Infinite { body } => {
+            ast::LoopKind::Infinite { body } => {
                 self.check_loop_body(*body);
             }
         }
@@ -6769,18 +6775,21 @@ fn collect_recovery_marks_in_stmt(
             collect_recovery_marks(ast, *target, holes, missing);
             collect_recovery_marks(ast, *value, holes, missing);
         }
-        S::For(loop_) => {
-            use ast::ForLoop as F;
+        S::Loop(loop_) => {
+            use ast::LoopKind as L;
             match loop_ {
-                F::Iter { iterable, body, .. } => {
+                L::Iter { iterable, body, .. } => {
                     collect_recovery_marks(ast, *iterable, holes, missing);
                     collect_recovery_marks(ast, *body, holes, missing);
                 }
-                F::While { cond, body } => {
+                L::While {
+                    condition: cond,
+                    body,
+                } => {
                     collect_recovery_marks(ast, *cond, holes, missing);
                     collect_recovery_marks(ast, *body, holes, missing);
                 }
-                F::Infinite { body } => collect_recovery_marks(ast, *body, holes, missing),
+                L::Infinite { body } => collect_recovery_marks(ast, *body, holes, missing),
             }
         }
     }
@@ -6927,18 +6936,21 @@ fn collect_in_stmt(
             collect_accesses(ast, tables, *target, f);
             collect_accesses(ast, tables, *value, f);
         }
-        S::For(loop_) => {
-            use ast::ForLoop as F;
+        S::Loop(loop_) => {
+            use ast::LoopKind as L;
             match loop_ {
-                F::Iter { iterable, body, .. } => {
+                L::Iter { iterable, body, .. } => {
                     collect_accesses(ast, tables, *iterable, f);
                     collect_accesses(ast, tables, *body, f);
                 }
-                F::While { cond, body } => {
+                L::While {
+                    condition: cond,
+                    body,
+                } => {
                     collect_accesses(ast, tables, *cond, f);
                     collect_accesses(ast, tables, *body, f);
                 }
-                F::Infinite { body } => collect_accesses(ast, tables, *body, f),
+                L::Infinite { body } => collect_accesses(ast, tables, *body, f),
             }
         }
     }

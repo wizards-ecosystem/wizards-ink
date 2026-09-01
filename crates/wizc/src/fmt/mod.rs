@@ -1153,7 +1153,7 @@ impl<'a> Builder<'a> {
         };
         matches!(
             self.tree.kind(inner),
-            K::MatchExpr | K::Block | K::ForStmt | K::IfExpr
+            K::MatchExpr | K::Block | K::ForStmt | K::WhileStmt | K::LoopStmt | K::IfExpr
         )
     }
 
@@ -1161,7 +1161,7 @@ impl<'a> Builder<'a> {
         match self.tree.kind(node) {
             K::LetStmt => self.let_stmt(node),
             K::AssignStmt => self.assign_stmt(node),
-            K::ForStmt => self.for_stmt(node),
+            K::ForStmt | K::WhileStmt | K::LoopStmt => self.loop_stmt(node),
             K::ReturnStmt => self.keyword_stmt(node),
             K::AssertStmt => self.assert_stmt(node),
             K::BreakStmt | K::ContinueStmt => self.keyword_stmt(node),
@@ -1286,7 +1286,7 @@ impl<'a> Builder<'a> {
         self.arena.concat(parts)
     }
 
-    fn for_stmt(&mut self, node: NodeId) -> DocId {
+    fn loop_stmt(&mut self, node: NodeId) -> DocId {
         let mut parts = Vec::new();
         let mut body: Option<NodeId> = None;
         let mut flush_next = false;
@@ -1297,7 +1297,7 @@ impl<'a> Builder<'a> {
         for (i, kid) in kids.into_iter().enumerate() {
             match kid {
                 Kid::Tok(index) => match self.kind(index) {
-                    T::For => {
+                    T::For | T::While | T::Loop => {
                         let doc = self.tok(index);
                         parts.push(doc);
                     }

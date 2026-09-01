@@ -13,7 +13,7 @@ fn level_order(root: TreeNode?) -> List<List<Int>> {
     var queue = Deque<TreeNode>()
     queue.push_back(root ?? return levels)
 
-    for queue.len() > 0 {
+    while queue.len() > 0 {
         var level = List<Int>()
 
         for _seat in 0..queue.len() {

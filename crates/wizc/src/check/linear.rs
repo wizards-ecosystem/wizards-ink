@@ -258,16 +258,19 @@ fn collect_body_exprs(ast: &ast::Module, expr: ExprId, found: &mut Vec<ExprId>) 
                         collect_body_exprs(ast, value, found);
                     }
                     StmtKind::Expr(expr) => collect_body_exprs(ast, expr, found),
-                    StmtKind::For(loop_) => match loop_ {
-                        ast::ForLoop::Iter { iterable, body, .. } => {
+                    StmtKind::Loop(loop_) => match loop_ {
+                        ast::LoopKind::Iter { iterable, body, .. } => {
                             collect_body_exprs(ast, iterable, found);
                             collect_body_exprs(ast, body, found);
                         }
-                        ast::ForLoop::While { cond, body } => {
+                        ast::LoopKind::While {
+                            condition: cond,
+                            body,
+                        } => {
                             collect_body_exprs(ast, cond, found);
                             collect_body_exprs(ast, body, found);
                         }
-                        ast::ForLoop::Infinite { body } => {
+                        ast::LoopKind::Infinite { body } => {
                             collect_body_exprs(ast, body, found);
                         }
                     },
@@ -1304,8 +1307,8 @@ impl<'a> Walk<'a> {
                 self.discard_result(*expr, stmt.span);
                 flow
             }
-            StmtKind::For(loop_) => {
-                self.for_loop(loop_, stmt.span);
+            StmtKind::Loop(loop_) => {
+                self.loop_stmt(loop_, stmt.span);
                 Flow::Normal
             }
             StmtKind::Assert { cond, message } => {
@@ -1448,9 +1451,9 @@ impl<'a> Walk<'a> {
         }
     }
 
-    fn for_loop(&mut self, loop_: &ast::ForLoop, span: Span) {
+    fn loop_stmt(&mut self, loop_: &ast::LoopKind, span: Span) {
         let (body, binder, iterator, inout) = match loop_ {
-            ast::ForLoop::Iter {
+            ast::LoopKind::Iter {
                 inout,
                 pat,
                 iterable,
@@ -1473,18 +1476,21 @@ impl<'a> Walk<'a> {
                     });
                 (*body, Some(*pat), iterator, *inout)
             }
-            ast::ForLoop::While { cond, body } => {
+            ast::LoopKind::While {
+                condition: cond,
+                body,
+            } => {
                 self.expr(*cond);
                 (*body, None, None, false)
             }
-            ast::ForLoop::Infinite { body } => (*body, None, None, false),
+            ast::LoopKind::Infinite { body } => (*body, None, None, false),
         };
         let floor = self.blocks.len();
         if let Some((slot, ty, at)) = &iterator {
             self.open_block();
             self.declare(*slot, *at, ty.clone());
         }
-        if let ast::ForLoop::Iter {
+        if let ast::LoopKind::Iter {
             inout: false,
             iterable,
             ..
@@ -1515,7 +1521,7 @@ impl<'a> Walk<'a> {
         // anything on; the exit joins the entry state (a zero-turn run, unless
         // the loop is infinite) with what each break path left behind.
         let repeatable = matches!(flow, Flow::Normal | Flow::Continue);
-        let zero_run = !matches!(loop_, ast::ForLoop::Infinite { .. });
+        let zero_run = !matches!(loop_, ast::LoopKind::Infinite { .. });
         let mut post = (zero_run || (!repeatable && breaks.is_empty())).then(|| before.clone());
         let mut flagged = Vec::new();
         if repeatable {

@@ -1,6 +1,6 @@
 # Wizzy v0.1 Spec — 4. Expressions and Control Flow
 
-Decisions: [ADR-0019](../decisions/0019-one-loop.md),
+Decisions: [ADR-0117](../decisions/0117-one-spelling-per-loop-intent.md),
 [ADR-0061](../decisions/0061-loops-and-matching-stand.md), and
 [ADR-0106](../decisions/0106-mutating-iteration-is-an-exclusive-element-projection.md).
 
@@ -67,10 +67,10 @@ let area = match shape {
 }
 ```
 
-## The loop — there is exactly one
+## Loops — one spelling per intent
 
-Wizzy has a single loop keyword, `for`, with three forms
-([ADR-0019](../decisions/0019-one-loop.md)); `while` and do-while do not exist:
+Wizzy has three loop forms and one canonical spelling for each intent. They lower to one
+shared loop mechanism ([ADR-0117](../decisions/0117-one-spelling-per-loop-intent.md)):
 
 ```wzi
 // 1. Iteration — by far the most common form
@@ -82,22 +82,27 @@ for i in 0..10 {       // range: 0,1,...,9 (end-exclusive). `..=` is end-inclusi
     print("{i}")
 }
 
-// 2. Condition loop — check before each pass (what `while` is elsewhere)
+// 2. Condition loop — check before each pass
 var count = 0
-for count < limit {
+while count < limit {
     count += 1
 }
 
 // 3. Infinite loop — exit from the middle with break
-for {
+loop {
     let msg = inbox.receive()
     if msg.is_done() { break }
     handle(msg)
 }
 ```
 
-Form 3 with a `break` in the middle also covers everything do-while ever did
-(run-body-first loops), more readably.
+`for` must have a pattern, `in`, an iterable expression, and a block. `while` must have
+one `Bool` condition and a block; it checks the condition before the first pass and again
+after every continuing pass. `loop` must be followed immediately by its block. There is
+no truthiness, `while let`, or `do while`. An internal `break` covers a post-test exit.
+
+Condition-form and bare `for` are outside the grammar. They are not aliases,
+compatibility forms, or special migration cases in the parser.
 
 `for x in e` iterates a `List<T>`, `Set<T>`, or `Deque<T>` (binding each element by
 value), a range, or a `Map<K, V>` (binding `(key, value)` in insertion order — see tuple
@@ -164,8 +169,8 @@ or iterator type; it is the per-element ownership threading specified by
 ## `break` and `continue`
 
 - `break` exits the nearest enclosing loop.
-- `continue` skips to the next pass (in a condition loop, the condition is re-checked;
-  in iteration, the next element is bound).
+- `continue` skips to the next pass: iteration advances to the next element, `while`
+  rechecks its condition, and `loop` starts its next pass.
 - `break`, `continue` and `return` are **expressions of type `Never`**
   ([ADR-0045](../decisions/0045-never-expressions.md)). They produce no value, so they
   unify with whatever type the position wants — which is why a match arm needs no block

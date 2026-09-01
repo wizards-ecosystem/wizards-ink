@@ -1,7 +1,7 @@
 fn binary_search(nums: List<Int>, target: Int) -> Int? {
     var low = 0
     var high = nums.len()
-    for low < high {
+    while low < high {
         let middle = low + (high - low) / 2
         if nums[middle] < target {
             low = middle + 1

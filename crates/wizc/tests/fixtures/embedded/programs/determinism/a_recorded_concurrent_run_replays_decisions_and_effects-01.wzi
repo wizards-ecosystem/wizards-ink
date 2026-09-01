@@ -10,7 +10,7 @@ fn main() uses io {
     var total = 0
     scope deterministic {
         let producer = spawn produce(ch)
-        for {
+        loop {
             match ch.receive() {
                 Some(n) => {
                     total += n

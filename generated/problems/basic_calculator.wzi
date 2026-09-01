@@ -12,7 +12,7 @@ fn calculate(text: String) -> Int {
     var pending = "+"
     var at = 0
 
-    for at < characters.len() {
+    while at < characters.len() {
         let character = characters[at]
         at += 1
 
@@ -25,7 +25,7 @@ fn calculate(text: String) -> Int {
             }
             Some(first) => {
                 var number = first
-                for at < characters.len() {
+                while at < characters.len() {
                     let digit = digit_value(characters[at]) ?? break
                     number = number * 10 + digit
                     at += 1

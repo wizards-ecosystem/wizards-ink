@@ -12,7 +12,7 @@ fn longest_consecutive(numbers: List<Int>) -> Int {
         }
 
         var length = 1
-        for present.contains(number + length) {
+        while present.contains(number + length) {
             length += 1
         }
         best = max(best, length)

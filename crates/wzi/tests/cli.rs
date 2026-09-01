@@ -407,7 +407,7 @@ fn a_missing_file_is_a_message_and_not_a_stack_trace() {
 }
 
 #[test]
-fn fix_applies_a_syntax_fix_and_then_the_semantic_ones() {
+fn fix_applies_a_syntax_fix_before_running_the_program() {
     // `fix` used to skip any file that did not parse, which is precisely the
     // file whose fixes are certain: the parser had already written the edit
     // and printed it, and nothing ever applied it.
@@ -415,14 +415,14 @@ fn fix_applies_a_syntax_fix_and_then_the_semantic_ones() {
     let main = root.join("src/main.wzi");
     std::fs::write(
         &main,
-        "fn main() uses io {\n    var i = 0\n    while i < 2 {\n        i = i + 1\n        print(\"tick\")\n    }\n}\n",
+        "fn main() uses io {\n    var i = 0\n    while i < 2 {\n        i = i + 1;\n        print(\"tick\")\n    }\n}\n",
     )
     .expect("write");
     let output = wzi(&root, &["fix"]);
     assert!(output.status.success(), "{}", out(&output));
     let fixed = std::fs::read_to_string(&main).expect("read");
-    assert!(fixed.contains("for i < 2 {"), "{fixed}");
-    assert!(!fixed.contains("while"), "{fixed}");
+    assert!(fixed.contains("i = i + 1"), "{fixed}");
+    assert!(!fixed.contains(';'), "{fixed}");
 
     let checked = wzi(&root, &["check"]);
     assert!(checked.status.success(), "{}", out(&checked));
@@ -435,7 +435,7 @@ fn fix_applies_a_syntax_fix_and_then_the_semantic_ones() {
 fn fix_check_reports_a_syntax_fix_without_writing_it() {
     let root = project("fixcheck");
     let main = root.join("src/main.wzi");
-    let before = "fn main() {\n    while true {\n        break\n    }\n}\n";
+    let before = "fn main() {\n    let value = 1;\n}\n";
     std::fs::write(&main, before).expect("write");
     let output = wzi(&root, &["fix", "--check"]);
     assert_eq!(output.status.code(), Some(1), "{}", out(&output));
@@ -960,14 +960,14 @@ fn fix_leaves_a_maybe_incorrect_fixit_and_still_succeeds() {
     let main = root.join("src/main.wzi");
     std::fs::write(
         &main,
-        "fn main() uses io {\n    var n = 0\n    n++\n    while n < 3 {\n        print(\"{n}\")\n        n += 1\n    }\n}\n",
+        "fn main() uses io {\n    var n = 0;\n    n++\n    while n < 3 {\n        print(\"{n}\")\n        n += 1\n    }\n}\n",
     )
     .expect("write");
     let output = wzi(&root, &["fix"]);
     assert!(output.status.success(), "{}", out(&output));
     let fixed = std::fs::read_to_string(&main).expect("read");
-    // The certain fix was applied; the guess was not.
-    assert!(fixed.contains("for n < 3 {"), "{fixed}");
+    // The certain punctuation fix was applied; the guess was not.
+    assert!(!fixed.contains("0;"), "{fixed}");
     assert!(fixed.contains("n++"), "{fixed}");
     let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
 }

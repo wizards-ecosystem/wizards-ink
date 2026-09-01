@@ -10,11 +10,11 @@ fn is_palindrome(text: String) -> Bool {
     }
     var left = 0
     var right = text.byte_count() - 1
-    for left < right {
-        for left < right && !ascii_at(text, left).is_ascii_alphanumeric() {
+    while left < right {
+        while left < right && !ascii_at(text, left).is_ascii_alphanumeric() {
             left += 1
         }
-        for left < right && !ascii_at(text, right).is_ascii_alphanumeric() {
+        while left < right && !ascii_at(text, right).is_ascii_alphanumeric() {
             right -= 1
         }
         if ascii_at(text, left) != ascii_at(text, right) {

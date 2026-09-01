@@ -110,8 +110,8 @@ impl Walk<'_> {
                     self.expr(*value);
                 }
                 StmtKind::Expr(e) => self.expr(*e),
-                StmtKind::For(loop_) => match loop_ {
-                    ast::ForLoop::Iter {
+                StmtKind::Loop(loop_) => match loop_ {
+                    ast::LoopKind::Iter {
                         pat,
                         iterable,
                         body,
@@ -121,11 +121,14 @@ impl Walk<'_> {
                         self.binds(*pat);
                         self.expr(*body);
                     }
-                    ast::ForLoop::While { cond, body } => {
+                    ast::LoopKind::While {
+                        condition: cond,
+                        body,
+                    } => {
                         self.expr(*cond);
                         self.expr(*body);
                     }
-                    ast::ForLoop::Infinite { body } => self.expr(*body),
+                    ast::LoopKind::Infinite { body } => self.expr(*body),
                 },
                 StmtKind::Assert { cond, message } => {
                     self.expr(*cond);

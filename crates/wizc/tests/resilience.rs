@@ -3,9 +3,8 @@
 //! [ADR-0029](../../../docs/decisions/0029-marked-core.md) says errors are
 //! marks, not walls. Two things had grown that contradicted it: the semantic
 //! half of a file's diagnostics was thrown away whenever the syntactic half
-//! was non-empty, and a word that means a loop was parsed as an error tree, so
-//! one wrong keyword became four diagnostics and a file that stopped making
-//! sense partway down.
+//! was non-empty, and malformed current loop syntax used to stop the rest of
+//! a file from making sense.
 
 use wizc::api::Session;
 use wizc::syntax::{lexer, parser};
@@ -57,64 +56,39 @@ fn an_item_after_a_broken_one_is_still_checked() {
 }
 
 #[test]
-fn while_is_one_diagnostic_and_the_loop_still_checks() {
-    // The word is wrong and the loop is not: `while` parses as the `for` it
-    // means, so what follows is checked instead of resynchronised past.
+fn a_type_error_inside_a_canonical_while_body_is_reported() {
     let found = codes(include_str!(
-        "fixtures/embedded/syntax-errors/resilience/while_is_one_diagnostic_and_the_loop_still_checks-01.wzi"
+        "fixtures/embedded/programs/resilience/a_type_error_inside_a_while_body_is_reported-01.wzi"
     ));
-    assert_eq!(found, vec!["one-loop"]);
+    assert_eq!(found, vec!["type-mismatch"]);
 }
 
 #[test]
-fn a_type_error_inside_a_while_body_is_reported() {
-    let found = codes(include_str!(
-        "fixtures/embedded/syntax-errors/resilience/a_type_error_inside_a_while_body_is_reported-01.wzi"
-    ));
-    assert!(found.contains(&"one-loop"), "{found:?}");
-    assert!(found.contains(&"type-mismatch"), "{found:?}");
-}
-
-#[test]
-fn loop_is_the_for_with_no_condition() {
-    let found = codes(include_str!(
-        "fixtures/embedded/syntax-errors/resilience/loop_is_the_for_with_no_condition-01.wzi"
-    ));
-    assert_eq!(found, vec!["one-loop"]);
-}
-
-#[test]
-fn both_misspelled_loops_carry_a_machine_applicable_edit() {
-    for source in [
-        include_str!(
-            "fixtures/embedded/syntax-errors/resilience/both_misspelled_loops_carry_a_machine_applicable_edit-01.wzi"
+fn malformed_new_loop_shapes_are_one_diagnostic_each() {
+    for (source, code) in [
+        (
+            include_str!(
+                "fixtures/embedded/syntax-errors/resilience/malformed_new_loop_shapes_are_one_diagnostic_each-01.wzi"
+            ),
+            "while-needs-condition",
         ),
-        include_str!(
-            "fixtures/embedded/syntax-errors/resilience/both_misspelled_loops_carry_a_machine_applicable_edit-02.wzi"
+        (
+            include_str!(
+                "fixtures/embedded/syntax-errors/resilience/malformed_new_loop_shapes_are_one_diagnostic_each-02.wzi"
+            ),
+            "loop-has-condition",
         ),
     ] {
-        let found = session(source).diagnostics();
-        let fixit = found
-            .iter()
-            .find(|e| e.diagnostic.code == "one-loop")
-            .and_then(|e| e.diagnostic.fixits.first())
-            .expect("a fix for the keyword");
-        assert_eq!(
-            fixit.applicability,
-            wizc::diagnostics::Applicability::MachineApplicable
-        );
-        assert_eq!(fixit.edits[0].replacement, "for");
+        assert_eq!(codes(source), vec![code], "{source}");
     }
 }
 
 #[test]
 fn do_has_no_loop_to_recover_into() {
-    // `do { } while` is a different shape, not a misspelt `for`, so it stays
-    // an error tree rather than being bent into one.
     let found = codes(include_str!(
         "fixtures/embedded/syntax-errors/resilience/do_has_no_loop_to_recover_into-01.wzi"
     ));
-    assert!(found.contains(&"one-loop"), "{found:?}");
+    assert!(found.contains(&"no-do-while"), "{found:?}");
 }
 
 fn deep(n: usize) -> String {
@@ -229,19 +203,17 @@ fn an_import_of_a_reserved_word_says_which_word() {
 
 #[test]
 fn a_loop_keyword_is_still_not_a_name() {
-    // `while` and `loop` are the loop they mean; `do` is a shape Wizzy does
-    // not have, so there is nothing to read it as.
     assert_eq!(
         codes(include_str!(
             "fixtures/embedded/syntax-errors/resilience/a_loop_keyword_is_still_not_a_name-01.wzi"
         )),
-        vec!["one-loop"]
+        vec!["keyword-name"]
     );
-    assert!(
+    assert_eq!(
         codes(include_str!(
             "fixtures/embedded/syntax-errors/resilience/a_loop_keyword_is_still_not_a_name-02.wzi"
-        ))
-        .contains(&"one-loop")
+        )),
+        vec!["keyword-name"]
     );
 }
 

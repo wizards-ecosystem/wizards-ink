@@ -3,6 +3,7 @@
 - Status: accepted
 - Date: 2026-08-25
 - Amends: [ADR-0019](0019-one-loop.md)
+- Preserved by: [ADR-0117](0117-one-spelling-per-loop-intent.md)
 
 ## Problem
 
@@ -39,7 +40,7 @@ statement position is not a discarded value.
 
 Nothing else about the three changes. They still take no value of their own, still carry no
 labels, and `break`/`continue` still bind to the nearest enclosing loop
-([ADR-0019](0019-one-loop.md)).
+([ADR-0117](0117-one-spelling-per-loop-intent.md)).
 
 ## Rationale
 

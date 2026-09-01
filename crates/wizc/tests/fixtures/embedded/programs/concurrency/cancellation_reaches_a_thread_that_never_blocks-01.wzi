@@ -11,7 +11,7 @@ fn main() {
 }
 
 fn forever() -> Int {
-    for {
+    loop {
         let _ = 1
     }
     0

@@ -916,7 +916,7 @@ Subject to the targeted corrections above, these foundations remain strong:
   the recovery boundary is made honest.
 - Newline termination and canonical leading-dot continuation.
 - Structs/enums/protocol direction without inheritance.
-- The three unified `for` forms and evidence-gated additional loop syntax.
+- The canonical `for`, `while`, and `loop` forms and evidence-gated additional loop syntax.
 - Lazy `??`, optional chaining, tuple assignment, and ranges as lazy ordinary values.
 - Stable key sorting with one key computation per element, after its failure semantics and
   lawful order model are fixed.

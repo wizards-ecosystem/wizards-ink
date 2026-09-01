@@ -16,7 +16,7 @@ fn documented() {}
 ```
 
 There are no block comments. `/* ... */` is a compile error naming itself, the way
-`while` and `++` are — every language a newcomer arrives from has one, and read as the
+`do while` and `++` are — every language a newcomer arrives from has one, and read as the
 two arithmetic operators it otherwise is, it produces errors about anything but itself:
 
 ```text
@@ -77,7 +77,8 @@ leading form for operators as it does for dots.
 Rule 4 covers headers only, and exists because a header has parts a body does not: a
 signature too long for one line breaks before its return type or its effects, and the `{`
 then reads as the start of the body rather than as the tail of a wrapped line. Everything
-that opens a block *inside* a body — `if`, `else`, `for`, `match`, `scope`, a closure —
+that opens a block *inside* a body — `if`, `else`, `for`, `while`, `loop`, `match`,
+`scope`, a closure —
 takes its `{` on the line that introduces it, with no exception, because there is nothing
 there to wrap.
 
@@ -137,7 +138,7 @@ separator does not exist.)
 Reserved in v0.1:
 
 ```
-fn let var struct enum match if else for in break continue
+fn let var struct enum match if else for while loop in break continue
 return try import as pub inout true false test assert uses effect
 spawn scope resource opaque
 ```
@@ -151,22 +152,17 @@ actor shared query fip component requires ensures spec deterministic
 Shut permanently and reserved only to power a direct diagnostic:
 
 ```
-while do loop trait impl unsafe extern where defer
+do trait impl unsafe extern where defer
 ```
 
 `???` is a typed hole ([chapter 4](04-expressions-and-control-flow.md)). A single `?`
 is the optional-type suffix in a type position; in an expression it is an error that
 points to `??`, `?.`, or prefix `try` as appropriate.
 
-`while`, `do`, and `loop` are reserved **solely to power the diagnostic** — Wizzy has
-exactly one loop ([spec/04](04-expressions-and-control-flow.md)), and writing
-`while cond {` produces:
-
-```text
-error: Wizzy has one loop keyword
-   3 │ while count < limit {
-       ^^^^^ write `for count < limit {`
-```
+`for`, `while`, and `loop` are distinct keywords for the three loop intents
+([spec/04](04-expressions-and-control-flow.md)). `for` has only the iteration grammar;
+condition-form and bare `for` are not compatibility forms and receive no migration
+fix-it. `do` remains permanently shut because Wizzy has no post-test loop form.
 
 ## Identifiers
 

@@ -333,32 +333,10 @@ impl<'s> Parser<'s> {
         let text = self.cur_text();
         let span = self.cur_span();
         match text {
-            "while" => Diagnostic::error("one-loop", span, "Wizzy has one loop keyword")
-                .with_fixit(
-                    "write `for` — a `for` with just a condition is Wizzy's while loop",
-                    vec![TextEdit {
-                        span,
-                        replacement: "for".into(),
-                    }],
-                    Applicability::MachineApplicable,
-                ),
-            "loop" => Diagnostic::error(
-                "one-loop",
-                span,
-                "Wizzy has one loop keyword — every loop is `for`, and a `for` with no condition never ends",
-            )
-            .with_fixit(
-                "write `for`",
-                vec![TextEdit {
-                    span,
-                    replacement: "for".into(),
-                }],
-                Applicability::MachineApplicable,
-            ),
             "do" => Diagnostic::error(
-                "one-loop",
+                "no-do-while",
                 span,
-                "Wizzy has one loop keyword — `do` does not exist, every loop is `for`",
+                "Wizzy has no `do while` loop — use `loop` with an internal `break`",
             ),
             "where" => Diagnostic::error(
                 "no-where-clause",
@@ -551,7 +529,6 @@ impl<'s> Parser<'s> {
             // does not have, so the whole construct is what is refused. Taking
             // only the word left `Foo {` to be reported as a missing newline
             // and the closing `}` as a bad item: one refusal, three sentences.
-            // This is what the statement-level `while`/`loop` arm already does.
             T::Reserved => {
                 let diagnostic = self.reserved_diagnostic();
                 self.diagnostics.push(diagnostic);
@@ -899,6 +876,8 @@ impl<'s> Parser<'s> {
         match self.nth(0) {
             T::Let | T::Var => self.let_stmt(),
             T::For => self.for_stmt(),
+            T::While => self.while_stmt(),
+            T::Loop => self.loop_stmt(),
             T::Break | T::Continue | T::Return => {
                 self.jump();
             }
@@ -912,20 +891,7 @@ impl<'s> Parser<'s> {
                 }
                 self.close(m, AssertStmt);
             }
-            // `while` and `loop` are `for` with and without a condition. The
-            // word is wrong and the loop is not, so the diagnostic is the whole
-            // of the damage: parsing it as anything else turns one mistake into
-            // a paragraph of them.
-            T::Reserved if matches!(self.cur_text(), "while" | "loop") => {
-                let diagnostic = self.reserved_diagnostic();
-                self.diagnostics.push(diagnostic);
-                let m = self.open();
-                self.advance();
-                self.for_rest(m);
-            }
-            // `do` is a shape Wizzy does not have, so there is nothing to
-            // read it as. Every other reserved word is one somebody meant as
-            // a name, and falls through to be read as one.
+            // `do` is a shape Wizzy does not have, so there is nothing to read it as.
             T::Reserved if self.cur_text() == "do" => {
                 self.reserved_error();
             }
@@ -949,62 +915,63 @@ impl<'s> Parser<'s> {
     fn for_stmt(&mut self) {
         let m = self.open();
         self.expect(T::For);
-        self.for_rest(m);
-    }
-
-    fn for_rest(&mut self, m: MarkOpened) {
-        if self.at(T::LBrace) {
-            self.block();
-        } else if self.for_is_iteration() {
-            let inout = self.eat(T::Inout);
-            self.pattern();
-            self.expect(T::In);
-            if inout {
-                if self.at(T::Amp) {
-                    if !self.flush_right() {
-                        self.err_here(
-                            "amp-spacing",
-                            "`&` must be flush against the collection it mutates",
-                        );
-                    }
-                    self.advance();
-                } else {
+        let inout = self.eat(T::Inout);
+        self.pattern();
+        self.expect(T::In);
+        if inout {
+            if self.at(T::Amp) {
+                if !self.flush_right() {
                     self.err_here(
-                        "inout-needs-ref",
-                        "mutating iteration needs `&` before its collection place",
+                        "amp-spacing",
+                        "`&` must be flush against the collection it mutates",
                     );
                 }
+                self.advance();
+            } else {
+                self.err_here(
+                    "inout-needs-ref",
+                    "mutating iteration needs `&` before its collection place",
+                );
             }
-            self.expr(0);
-            self.block();
-        } else {
-            self.expr(0);
-            self.block();
         }
+        self.expr(0);
+        self.block();
         self.close(m, ForStmt);
     }
 
-    /// Whether this `for` walks something, rather than testing a condition.
-    ///
-    /// A reserved word counts as a name: `expect(T::Ident)` takes one and
-    /// reports it, so refusing to see one here sent `for spec in xs` down the
-    /// condition branch and produced a type error about a loop that is not a
-    /// condition and two complaints about a name the reader was told is
-    /// reserved.
-    fn for_is_iteration(&self) -> bool {
-        let mut depth = 0_u32;
-        let mut n = 0;
-        loop {
-            match self.nth(n) {
-                T::LParen | T::LBracket => depth += 1,
-                T::RParen | T::RBracket => depth = depth.saturating_sub(1),
-                T::In if depth == 0 => return true,
-                T::LBrace if depth == 0 => return false,
-                T::Eof => return false,
-                _ => {}
-            }
-            n += 1;
+    fn while_stmt(&mut self) {
+        let m = self.open();
+        self.expect(T::While);
+        if self.at(T::LBrace) {
+            self.err_here(
+                "while-needs-condition",
+                "`while` needs a `Bool` condition before its block",
+            );
+        } else {
+            self.expr(0);
         }
+        self.block();
+        self.close(m, WhileStmt);
+    }
+
+    fn loop_stmt(&mut self) {
+        let m = self.open();
+        self.expect(T::Loop);
+        if !self.at(T::LBrace) {
+            self.err_here(
+                "loop-has-condition",
+                "`loop` takes no condition — use `while condition` for a pre-test loop",
+            );
+            if !self.at_eof() {
+                self.expr(0);
+            }
+        }
+        if self.at(T::LBrace) {
+            self.block();
+        } else {
+            self.expect(T::LBrace);
+        }
+        self.close(m, LoopStmt);
     }
 
     fn expr_or_assign_stmt(&mut self) {
@@ -1264,11 +1231,11 @@ impl<'s> Parser<'s> {
             // name, and the parser takes it as a name where one is declared.
             // Reading it as one here too is what lets `where + 1` stay a
             // single expression instead of splitting into two statements and
-            // three more diagnostics. A loop keyword is nobody's variable, so
-            // it stays an error tree.
+            // three more diagnostics. `do` is nobody's variable, so it stays
+            // an error tree.
             T::Reserved | T::Opaque => {
                 let text = self.cur_text().to_string();
-                let is_loop = matches!(text.as_str(), "while" | "loop" | "do");
+                let is_do = text == "do";
                 let diagnostic = self.reserved_diagnostic();
                 self.diagnostics.push(diagnostic);
                 let m = self.open();
@@ -1281,7 +1248,7 @@ impl<'s> Parser<'s> {
                     self.expr(PREFIX_BP);
                     self.close(m, ErrorTree)
                 } else {
-                    self.close(m, if is_loop { ErrorTree } else { NameExpr })
+                    self.close(m, if is_do { ErrorTree } else { NameExpr })
                 }
             }
             T::Return | T::Break | T::Continue => self.jump(),
@@ -1823,11 +1790,9 @@ impl<'s> Parser<'s> {
                 }
                 self.close(m, PathPat)
             }
-            // A reserved word binds, like the name it plainly is. As an
-            // error tree it vanished from the pattern instead, so
-            // `for (spec, b) in pairs` destructured a one-element tuple.
-            T::Reserved | T::Opaque => {
-                let diagnostic = self.reserved_diagnostic();
+            // A keyword in a binder remains a recovered name, so its use does not vanish.
+            word if word.is_word() => {
+                let diagnostic = self.name_keyword_diagnostic();
                 self.diagnostics.push(diagnostic);
                 let m = self.open();
                 self.advance();
@@ -2134,6 +2099,8 @@ fn token_name(kind: TokenKind) -> &'static str {
         T::If => "`if`",
         T::Fn => "`fn`",
         T::For => "`for`",
+        T::While => "`while`",
+        T::Loop => "`loop`",
         T::Let => "`let`",
         T::Import => "`import`",
         T::As => "`as`",
@@ -2448,14 +2415,14 @@ mod tests {
     }
 
     #[test]
-    fn one_loop_forms() {
+    fn loop_forms_have_one_spelling_each() {
         parse_ok("fn f() {\n    for user in users {\n        print(user)\n    }\n}\n");
         parse_ok(
             "fn f() {\n    for inout user in &users {\n        user.active = true\n    }\n}\n",
         );
         parse_ok("fn f() {\n    for i in 0..10 {\n        print(\"{i}\")\n    }\n}\n");
-        parse_ok("fn f() {\n    for count < limit {\n        count += 1\n    }\n}\n");
-        parse_ok("fn f() {\n    for {\n        break\n    }\n}\n");
+        parse_ok("fn f() {\n    while count < limit {\n        count += 1\n    }\n}\n");
+        parse_ok("fn f() {\n    loop {\n        break\n    }\n}\n");
         parse_ok("fn f() {\n    for (k, v) in pairs {\n        continue\n    }\n}\n");
         assert_eq!(
             parse_codes("fn f() {\n    for inout x in xs {\n    }\n}\n"),
@@ -2535,8 +2502,38 @@ mod tests {
     }
 
     #[test]
-    fn while_gets_one_loop_diagnostic() {
-        assert!(parse_codes("fn f() {\n    while x < 3 {\n    }\n}\n").contains(&"one-loop"));
+    fn malformed_loop_shapes_are_rejected_once() {
+        for (source, code) in [
+            ("fn f() {\n    while {\n    }\n}\n", "while-needs-condition"),
+            (
+                "fn f() {\n    loop x < 3 {\n    }\n}\n",
+                "loop-has-condition",
+            ),
+        ] {
+            assert_eq!(parse_codes(source), vec![code], "{source}");
+            reconstructs(source);
+        }
+    }
+
+    #[test]
+    fn for_requires_an_iteration_header() {
+        for source in [
+            "fn f() {\n    for x < 3 {\n    }\n}\n",
+            "fn f() {\n    for {\n    }\n}\n",
+        ] {
+            let lexed = lex(source);
+            let parsed = parse(source, &lexed);
+            assert!(!parsed.diagnostics.is_empty(), "{source}");
+            assert!(
+                parsed
+                    .diagnostics
+                    .iter()
+                    .all(|diagnostic| diagnostic.fixits.is_empty()),
+                "{source}: {:?}",
+                parsed.diagnostics
+            );
+            assert_eq!(parsed.tree.reconstruct(&lexed, source), source, "lossless");
+        }
     }
 
     #[test]

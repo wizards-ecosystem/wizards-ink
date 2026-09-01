@@ -63,7 +63,7 @@ pub fn tokenize(source: String) -> Result<List<Token>, List<diag.Diagnostic>> {
         diagnostics: List<diag.Diagnostic>(),
     )
 
-    for scan.at < scan.chars.len() {
+    while scan.at < scan.chars.len() {
         scan_one(&scan)
     }
 
@@ -187,14 +187,14 @@ fn scan_one(scan: inout Scan) {
 }
 
 fn skip_comment(scan: inout Scan) {
-    for peek(scan) != "" && peek(scan) != "\n" {
+    while peek(scan) != "" && peek(scan) != "\n" {
         advance(&scan)
     }
 }
 
 fn scan_number(scan: inout Scan, start: diag.Pos) {
     var digits = List<String>()
-    for is_digit(peek(scan)) {
+    while is_digit(peek(scan)) {
         digits.push(peek(scan))
         advance(&scan)
     }
@@ -208,7 +208,7 @@ fn scan_number(scan: inout Scan, start: diag.Pos) {
 
 fn scan_word(scan: inout Scan, start: diag.Pos) {
     var letters = List<String>()
-    for is_name_part(peek(scan)) {
+    while is_name_part(peek(scan)) {
         letters.push(peek(scan))
         advance(&scan)
     }
@@ -231,7 +231,7 @@ fn scan_text(scan: inout Scan, start: diag.Pos) {
     advance(&scan)
     var parts = List<String>()
 
-    for {
+    loop {
         let c = peek(scan)
 
         if c == "" || c == "\n" {

@@ -27,7 +27,7 @@ words has one stated exception, and this is it.
 
 ```wzi
 if p > 0 && p < 65536 { Ok(p) } else { Err(ConfigError.BadPort(text)) }
-for j > 0 && list[j - 1] > list[j] { swap(list, j, j - 1) }
+while j > 0 && list[j - 1] > list[j] { swap(list, j, j - 1) }
 if !done && (retries < 3 || urgent) { attempt() }
 ```
 

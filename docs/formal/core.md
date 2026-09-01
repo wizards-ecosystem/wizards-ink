@@ -138,11 +138,13 @@ e ::= v | read(p) | move(p) | mark(tau)
     | block(stmt*, e) | closure(f, captures)
     | call(e, value-args*; place-args*) | primitive(b, value-args*; place-args*)
     | return(e) | break | continue
-    | for(q, e, e) | for_inout(x, p, e) | loop(e)
+    | loop(lk, e)
     | spawn(e) | scope(mode, e)
 
 stmt ::= bind(immutable | mutable, q, e)
        | assign(p, e) | evaluate(e) | assert(e, e?)
+
+lk ::= iterate(q, e) | iterate_inout(x, p) | pretest(e) | infinite
 
 mode ::= ordinary | deterministic
 ```
@@ -253,12 +255,13 @@ abandoned. Branches join only when their live/moved shapes agree; a diverging br
 not constrain the continuing branch.
 
 `[S-CONTROL]` `if` requires `Bool`; `match` checks each reachable guard as `Bool` and each
-body against one result type. `for` requires `List`, `Deque`, `Set`, `Map`, or `Range`;
-a linear iterable is consumed and each element is moved to the binder. `break`,
-`continue`, and `return` have `Never`. A loop back-edge requires every place declared
-outside it to have its entry ownership state.
+body against one result type. `loop(iterate(q, xs), body)` requires `xs` to be `List`,
+`Deque`, `Set`, `Map`, or `Range`; a linear iterable is consumed and each element is moved
+to the binder. `loop(pretest(c), body)` requires `c : Bool`; `loop(infinite, body)` has no
+entry condition. `break`, `continue`, and `return` have `Never`. A loop back-edge requires
+every place declared outside it to have its entry ownership state.
 
-`[S-FOR-INOUT]` `for_inout(x, p, body)` requires a mutable/inout place
+`[S-FOR-INOUT]` `loop(iterate_inout(x, p), body)` requires a mutable/inout place
 `p : List(tau)` and one fresh mutable binder `x : tau`. The collection value is borrowed,
 not consumed; a linear element is borrowed by `x` for normal ownership checking and owned
 by the active loop frame only for abnormal cleanup. Every place in `Reads(body)`, every
@@ -455,11 +458,19 @@ in temporaries are expressions, not places.
 `[E-STMT]` `let`/`var` become `bind`; plain/compound assignment becomes one assignment
 whose old value is read exactly once for the compound operation; an expression statement
 becomes `evaluate`; `assert c, m` becomes `if(c, (), panic(m))`, with the compiler's
-standard comparison message when absent. `for q in xs` becomes `for`; recovery-only
-lowered `While`/`Infinite` nodes become marks because accepted source has no such loop.
+standard comparison message when absent. The three loop surfaces elaborate explicitly:
+
+```text
+for q in xs { body }  => loop(iterate(q, E(xs)), E(body))
+while c { body }      => loop(pretest(E(c)), E(body))
+loop { body }         => loop(infinite, E(body))
+```
+
+The Core loop kind records control intent and does not retain the surface keyword.
 
 `[E-FOR-INOUT]` Checked `for inout x in &p { body }` becomes
-`for_inout(x, E-PLACE(p), E(body))`. The surface binder is already proven to be one name.
+`loop(iterate_inout(x, E-PLACE(p)), E(body))`. The surface binder is already proven to be
+one name.
 All index expressions in `p` retain their written left-to-right order and are evaluated
 once when the loop frame is initialized, not once per turn.
 
@@ -487,7 +498,8 @@ E ::= []
     | if(E,e,e) | match(E,arms)
     | call(E,e*;p*) | call(v,v*,E,e*;p*)
     | primitive(b,v*,E,e*;p*)
-    | return(E) | for(q,E,e) | spawn(E-thunk only at child start)
+    | return(E) | loop(iterate(q,E),e) | loop(pretest(E),e)
+    | spawn(E-thunk only at child start)
 ```
 
 Blocks evaluate statements in order and then their tail. Guards run only after their
@@ -516,14 +528,25 @@ before that failure propagates.
 `[R-CONTROL]` `if(true,a,b) -> a`, `if(false,a,b) -> b`. A match chooses the first arm
 whose pattern succeeds and guard evaluates true, extends the environment with its
 bindings, and evaluates the body. `return`, `break`, and `continue` become their signal.
-A `for` obtains the next item in the iterable's specified order, binds it, runs the body,
-and repeats; `continue` advances, `break` returns `()`, and `return`/panic/cancel/terminate
-propagate. An inclusive range at `Int.MAX` finishes after yielding it without incrementing.
+`loop(iterate(q, xs), body)` obtains the next item in the iterable's specified order,
+binds it, and runs the body. A body value or `continue` consumes one loop-back-edge fuel
+unit, checks cancellation, and advances. `break` returns `()`;
+`return`/panic/cancel/terminate propagate. An inclusive range at `Int.MAX` finishes after
+yielding it without incrementing.
 
-`[R-FOR-INOUT]` Initializing `for_inout(x, p, body)` evaluates and fixes `p` once, reads
-its `List` length `n`, and pushes `inout-loop(p, x, body, 0, n, absent)`. When `next = n`,
-the frame returns `()`. Otherwise it takes `p.index(next)`, leaving a hole, binds the value
-to `x`, records `taken`, and evaluates `body`.
+`loop(pretest(c), body)` evaluates `c` before the first pass. `false` returns `()`;
+`true` evaluates the body. A body value or `continue` consumes one loop-back-edge fuel
+unit, checks cancellation, and evaluates `c` again. `loop(infinite, body)` starts the body
+immediately; a body value or `continue` consumes that same fuel unit and starts the next
+pass. In either kind, `break` returns `()` and other abrupt signals propagate. Cleanup of
+scopes left by any signal follows `[R-CLEAN]` and `[R-UNWIND]` before the signal reaches
+the enclosing loop frame.
+
+`[R-FOR-INOUT]` Initializing `loop(iterate_inout(x, p), body)` evaluates and fixes `p`
+once, reads its `List` length `n`, and pushes
+`inout-loop(p, x, body, 0, n, absent)`. When `next = n`, the frame returns `()`. Otherwise
+it takes `p.index(next)`, leaving a hole, binds the value to `x`, records `taken`, and
+evaluates `body`.
 
 - On body value or `continue`, take the final `x`, write it to the fixed element place,
   clear `taken`, increment `next`, consume one loop-back-edge fuel unit, and repeat.

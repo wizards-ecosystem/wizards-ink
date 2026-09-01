@@ -2277,8 +2277,8 @@ impl Machine<'_, '_> {
                 self.conts.push(Cont::Discard(stmt.span));
                 Action::Eval(expr)
             }
-            ast::StmtKind::For(loop_) => match loop_ {
-                ast::ForLoop::Iter {
+            ast::StmtKind::Loop(loop_) => match loop_ {
+                ast::LoopKind::Iter {
                     inout,
                     pat,
                     iterable,
@@ -2302,10 +2302,11 @@ impl Machine<'_, '_> {
                     });
                     Action::Eval(iterable)
                 }
-                ast::ForLoop::While { cond, body } => {
-                    self.next_loop(LoopState::While { cond, body })
-                }
-                ast::ForLoop::Infinite { body } => self.next_loop(LoopState::Infinite { body }),
+                ast::LoopKind::While {
+                    condition: cond,
+                    body,
+                } => self.next_loop(LoopState::While { cond, body }),
+                ast::LoopKind::Infinite { body } => self.next_loop(LoopState::Infinite { body }),
             },
             ast::StmtKind::Assert { cond, message } => {
                 let compared = match &self.interp.ast(module).expr(cond).kind {

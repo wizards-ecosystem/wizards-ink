@@ -1,6 +1,6 @@
 # ADR-0019: One Loop
 
-- Status: accepted (amends ADR-0016's control-flow list and the v0.1 spec)
+- Status: superseded by [ADR-0117](0117-one-spelling-per-loop-intent.md)
 - Date: 2026-08-23
 
 ## Problem

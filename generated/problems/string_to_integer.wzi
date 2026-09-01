@@ -14,7 +14,7 @@ fn my_atoi(text: String) -> Int {
     let characters = text.chars()
     var at = 0
 
-    for at < characters.len() && characters[at] == " " {
+    while at < characters.len() && characters[at] == " " {
         at += 1
     }
 
@@ -34,7 +34,7 @@ fn my_atoi(text: String) -> Int {
     let ceiling = if negative { -int32_min } else { int32_max }
     var value = 0
 
-    for at < characters.len() {
+    while at < characters.len() {
         let digit = digit_value(characters[at]) ?? break
         if value > (ceiling - digit) / 10 {
             value = ceiling

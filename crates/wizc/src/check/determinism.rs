@@ -96,16 +96,19 @@ fn collect_exprs_deep(ast: &ast::Module, root: ExprId, found: &mut Vec<ExprId>) 
                             work.push(value);
                         }
                         ast::StmtKind::Expr(expr) => work.push(expr),
-                        ast::StmtKind::For(loop_) => match loop_ {
-                            ast::ForLoop::Iter { iterable, body, .. } => {
+                        ast::StmtKind::Loop(loop_) => match loop_ {
+                            ast::LoopKind::Iter { iterable, body, .. } => {
                                 work.push(iterable);
                                 work.push(body);
                             }
-                            ast::ForLoop::While { cond, body } => {
+                            ast::LoopKind::While {
+                                condition: cond,
+                                body,
+                            } => {
                                 work.push(cond);
                                 work.push(body);
                             }
-                            ast::ForLoop::Infinite { body } => work.push(body),
+                            ast::LoopKind::Infinite { body } => work.push(body),
                         },
                         ast::StmtKind::Assert { cond, message } => {
                             work.push(cond);
@@ -1631,10 +1634,10 @@ impl Checker<'_> {
             StmtKind::Expr(expr) => {
                 self.walk_expr(module, *expr, env, owner, state);
             }
-            StmtKind::For(loop_kind) => {
+            StmtKind::Loop(loop_kind) => {
                 state.loops.push(Site::new(module, stmt.span));
                 match loop_kind {
-                    ast::ForLoop::Iter {
+                    ast::LoopKind::Iter {
                         inout,
                         pat,
                         iterable,
@@ -1669,7 +1672,10 @@ impl Checker<'_> {
                         inside.merge(&before);
                         *env = inside;
                     }
-                    ast::ForLoop::While { cond, body } => {
+                    ast::LoopKind::While {
+                        condition: cond,
+                        body,
+                    } => {
                         self.walk_expr(module, *cond, env, owner, state);
                         let before = env.clone();
                         let mut inside = before.clone();
@@ -1677,7 +1683,7 @@ impl Checker<'_> {
                         inside.merge(&before);
                         *env = inside;
                     }
-                    ast::ForLoop::Infinite { body } => {
+                    ast::LoopKind::Infinite { body } => {
                         self.walk_expr(module, *body, env, owner, state);
                     }
                 }

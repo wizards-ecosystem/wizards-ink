@@ -73,8 +73,6 @@ fn callable_ambiguity_offers_choices_but_no_automatic_edits() {
 const BROKEN: &[&str] = &[
     include_str!("fixtures/embedded/syntax-errors/fixits/readable-01.wzi"),
     include_str!("fixtures/embedded/syntax-errors/fixits/readable-02.wzi"),
-    include_str!("fixtures/embedded/syntax-errors/fixits/readable-03.wzi"),
-    include_str!("fixtures/embedded/syntax-errors/fixits/readable-04.wzi"),
     include_str!("fixtures/embedded/syntax-errors/fixits/readable-05.wzi"),
     include_str!("fixtures/embedded/syntax-errors/fixits/readable-06.wzi"),
     include_str!("fixtures/embedded/syntax-errors/fixits/readable-07.wzi"),

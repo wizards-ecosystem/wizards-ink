@@ -13,7 +13,7 @@ fn count_bits(limit: Int) -> List<Int> {
 fn popcount(n: Int) -> Int {
     var rest = n
     var set = 0
-    for rest != 0 {
+    while rest != 0 {
         rest = rest.bit_and(rest - 1)
         set += 1
     }

@@ -10,7 +10,7 @@ fn main() uses io {
     let ch: Channel<Int> = channel(0)
     scope {
         let p = spawn produce(ch)
-        for {
+        loop {
             match ch.receive() {
                 Some(n) => {
                     print("got {n}")

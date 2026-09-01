@@ -8,7 +8,8 @@
   [ADR-0078](0078-contracts-use-clauses-not-closed-syntax.md), which
   explicitly resolves the `where` and `@nosuspend` conflicts without reopening either;
   [ADR-0081](0081-opaque-types-seal-construction.md) and
-  [ADR-0083](0083-one-runtime-driver.md), which claim `opaque` and `deterministic`
+  [ADR-0083](0083-one-runtime-driver.md), which claim `opaque` and `deterministic`;
+  [ADR-0117](0117-one-spelling-per-loop-intent.md), which spends `while` and `loop`
 
 ## Problem
 
@@ -36,8 +37,8 @@ headings, and nothing sits outside them.**
 | Reason | Words |
 | --- | --- |
 | **Claimed** — an ADR will spend it | `actor`, `shared`, `query`, `fip`, `component`, `requires`, `ensures`, `spec`, `opaque`, `deterministic` |
-| **Spent** — an ADR took it | `raw`, in the string-prefix position only ([ADR-0091](0091-raw-strings-are-a-word-prefix.md)) |
-| **Shut permanently** — held to give a good error | `while`, `do`, `loop`, `trait`, `impl`, `unsafe`, `extern`, **`where`**, **`defer`** |
+| **Spent** — an ADR took it | `raw`, in the string-prefix position only ([ADR-0091](0091-raw-strings-are-a-word-prefix.md)); `while`, `loop` ([ADR-0117](0117-one-spelling-per-loop-intent.md)) |
+| **Shut permanently** — held to give a good error | `do`, `trait`, `impl`, `unsafe`, `extern`, **`where`**, **`defer`** |
 | **Unexamined** | — none |
 
 `where` and `defer` join the shut row. `defer` is closed by
@@ -73,11 +74,10 @@ carries the error it can give rather than a generic refusal.
 
 ## Rationale
 
-A permanently shut word or character is not a loss — it is how `while count < limit {`
-teaches `for count < limit {` instead of saying "unknown identifier". That is the whole
-value of the shut row, and it is why releasing a shut name is usually the worse trade: it
-returns a name almost nobody wants and gives up an error everybody arriving from another
-language will hit.
+A permanently shut word or character is not a loss: it produces a direct teaching error
+instead of saying "unknown identifier". ADR-0117 later supplied corpus evidence strong
+enough to spend `while` and `loop`; `do` remains shut because no accepted loop form uses it.
+That evidence-bearing amendment is the intended cost of reopening this ledger.
 
 The characters resolved themselves once two facts were noticed. `&` is the caller-side
 `inout` marker and `|` is the or-pattern separator, so bitwise `&` and `|` were impossible

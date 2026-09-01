@@ -13,6 +13,12 @@
 > historical text below disagrees with a record, **the record governs**. The problem
 > statements are retained as evidence for the decisions and migration, not as open work.
 >
+> [ADR-0117](../decisions/0117-one-spelling-per-loop-intent.md) later superseded the
+> one-keyword conclusion: current source uses `for` for iteration, `while` for pre-test
+> repetition, and `loop` for internal-exit repetition. The E1/E2 text and old snippets
+> below remain unchanged as the historical evidence that led through ADR-0061 to that
+> later decision.
+>
 > An audit pass over the decided set found eleven interactions no single entry had
 > considered — an interop escape that [ADR-0055](../decisions/0055-naming-is-checked.md)
 > needed, a scope leak between
@@ -302,7 +308,7 @@ A3-gated*.** [ADR-0019](../decisions/0019-one-loop.md) unified looping on `for`.
 [examples/v0.1/](../../examples/v0.1/) is an iteration and supports it. A hand-written lexer is
 the first program to disagree:
 
-```wzi
+```wzi no-parse
 for {
     if i >= cs.len() { break }
     let c = cs[i]

@@ -27,6 +27,8 @@ pub enum NodeKind {
     LetStmt,
     AssignStmt,
     ForStmt,
+    WhileStmt,
+    LoopStmt,
     BreakStmt,
     ContinueStmt,
     ReturnStmt,

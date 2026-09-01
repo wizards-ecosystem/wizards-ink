@@ -14,7 +14,7 @@ pub fn parse(tokens: List<lex.Token>) -> Result<ast.Program, diag.Diagnostic> {
     var parser = try open(tokens)
     var functions = List<ast.FnDecl>()
 
-    for !at_end(parser) {
+    while !at_end(parser) {
         let decl = try parse_fn(&parser)
         functions.push(decl)
     }
@@ -104,7 +104,7 @@ fn parse_fn(p: inout Parser) -> Result<ast.FnDecl, diag.Diagnostic> {
 
     var params = List<ast.Param>()
     if current(p).kind != lex.TokenKind.ParenClose {
-        for {
+        loop {
             let param = try parse_param(&p)
             params.push(param)
             if eat(&p, lex.TokenKind.Comma) {
@@ -138,7 +138,7 @@ fn parse_block(p: inout Parser) -> Result<List<ast.Stmt>, diag.Diagnostic> {
     try expect(&p, lex.TokenKind.BraceOpen, "an opening brace")
     var stmts = List<ast.Stmt>()
 
-    for {
+    loop {
         if eat(&p, lex.TokenKind.BraceClose) {
             break
         }
@@ -193,7 +193,7 @@ fn parse_stmt(p: inout Parser) -> Result<ast.Stmt, diag.Diagnostic> {
 fn parse_expr(p: inout Parser, min_power: Int) -> Result<ast.Expr, diag.Diagnostic> {
     var left = try parse_unary(&p)
 
-    for {
+    loop {
         let token = current(p)
         let op = match binary_op(token.kind) {
             Some(found) => found
@@ -277,7 +277,7 @@ fn parse_args(p: inout Parser) -> Result<List<ast.Expr>, diag.Diagnostic> {
         return Ok(args)
     }
 
-    for {
+    loop {
         let arg = try parse_expr(&p, 0)
         args.push(arg)
         if eat(&p, lex.TokenKind.Comma) {

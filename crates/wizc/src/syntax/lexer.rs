@@ -217,9 +217,10 @@ impl<'s> Lexer<'s> {
                     self.bump();
                     // Held shut rather than merely unused: a reserved token
                     // earns its reservation by giving a good error, which is
-                    // how `while` teaches `for`. It used to reach the parser
-                    // and come back as "expected a newline to end the
-                    // statement", which names neither the token nor the fix.
+                    // how a shut spelling teaches its replacement. It used to
+                    // reach the parser and come back as "expected a newline
+                    // to end the statement", which names neither the token
+                    // nor the fix.
                     let span = Span::new(start, self.pos);
                     self.diagnostics.push(
                         Diagnostic::error(
@@ -984,7 +985,10 @@ mod tests {
             kinds("import std.fs as files"),
             vec![Import, Ident, Dot, Ident, As, Ident]
         );
-        assert_eq!(kinds("while do loop trait"), vec![Reserved; 4]);
+        assert_eq!(
+            kinds("while do loop trait"),
+            vec![While, Reserved, Loop, Reserved]
+        );
     }
 
     #[test]

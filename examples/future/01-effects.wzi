@@ -29,7 +29,7 @@ fn retry(times: Int, attempt: fn() -> Result<(), SyncError>) -> Result<(), SyncE
     uses time
 {
     var left = times
-    for left > 1 {
+    while left > 1 {
         match attempt() {
             Ok(_) => { return Ok(()) }
             Err(_) => time.sleep_ms(100)

@@ -442,7 +442,7 @@ pub enum StmtKind {
         value: ExprId,
     },
     Expr(ExprId),
-    For(ForLoop),
+    Loop(LoopKind),
     Assert {
         cond: ExprId,
         message: Option<ExprId>,
@@ -450,7 +450,7 @@ pub enum StmtKind {
 }
 
 #[derive(Clone, Debug)]
-pub enum ForLoop {
+pub enum LoopKind {
     Iter {
         inout: bool,
         pat: PatId,
@@ -458,7 +458,7 @@ pub enum ForLoop {
         body: ExprId,
     },
     While {
-        cond: ExprId,
+        condition: ExprId,
         body: ExprId,
     },
     Infinite {

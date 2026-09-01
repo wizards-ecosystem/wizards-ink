@@ -1,5 +1,1 @@
-fn main() uses io {
-    do {
-        print("x")
-    }
-}
+fn f(loop: Int) {}

@@ -180,7 +180,7 @@ fn binary_search(sorted: List<Int>, target: Int) -> Int? {
     var low = 0
     var high = sorted.len()
 
-    for low < high {
+    while low < high {
         let middle = low + (high - low) / 2
         if sorted[middle] == target { return Some(middle) }
         if sorted[middle] < target { low = middle + 1 } else { high = middle }
@@ -256,7 +256,7 @@ fn is_palindrome(text: String) -> Bool {
     var low = 0
     var high = cleaned.len() - 1
 
-    for low < high {
+    while low < high {
         if cleaned[low] != cleaned[high] { return false }
         low += 1
         high -= 1
@@ -287,7 +287,7 @@ fn decode(text: String) -> Result<List<String>, String> {
     var words = List<String>()
     var at = 0
 
-    for at < text.len() {
+    while at < text.len() {
         let marker = text.index_of("#", at) ?? return Err("no length marker at {at}")
         let length = text.slice(at..marker).to_int() ?? return Err("bad length at {at}")
 
@@ -319,7 +319,7 @@ fn longest_consecutive(numbers: List<Int>) -> Int {
         if present.contains(number - 1) { continue }
 
         var length = 1
-        for present.contains(number + length) {
+        while present.contains(number + length) {
             length += 1
         }
         if length > best { best = length }
@@ -349,7 +349,7 @@ fn level_order(root: TreeNode?) -> List<List<Int>> {
     var queue = Deque<TreeNode>()
     queue.push_back(root ?? return levels)
 
-    for queue.len() > 0 {
+    while queue.len() > 0 {
         var level = List<Int>()
 
         for _seat in 0..queue.len() {

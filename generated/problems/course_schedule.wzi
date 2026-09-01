@@ -17,7 +17,7 @@ fn find_order(courses: Int, prerequisites: List<(Int, Int)>) -> List<Int>? {
     }
 
     var order = List<Int>()
-    for ready.len() > 0 {
+    while ready.len() > 0 {
         let course = ready.pop_front() ?? break
         order.push(course)
 

@@ -1,5 +1,0 @@
-fn f(n: Int) {
-    loop {
-        let _ = n
-    }
-}

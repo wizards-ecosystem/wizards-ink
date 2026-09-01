@@ -3,7 +3,7 @@ fn flood(cells: List<List<String>>, seen: inout Set<(Int, Int)>, row: Int, colum
     frontier.push_back((row, column))
     seen.add((row, column))
 
-    for frontier.len() > 0 {
+    while frontier.len() > 0 {
         let (r, c) = frontier.pop_front() ?? break
 
         for (dr, dc) in [(-1, 0), (1, 0), (0, -1), (0, 1)] {

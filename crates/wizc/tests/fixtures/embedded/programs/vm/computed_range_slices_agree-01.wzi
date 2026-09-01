@@ -9,7 +9,7 @@ fn tail() -> Range {
 fn rev(segment: inout List<Int>) {
     var out: List<Int> = []
     var i = segment.len()
-    for i > 0 {
+    while i > 0 {
         i -= 1
         out.push(segment[i])
     }

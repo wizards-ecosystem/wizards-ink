@@ -30,7 +30,7 @@ fn inorder_iterative(root: TreeNode?) -> List<Int> {
     var pending = List<TreeNode>()
     var next = root
 
-    for {
+    loop {
         match next {
             Some(node) => {
                 pending.push(node)

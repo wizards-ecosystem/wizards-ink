@@ -1128,16 +1128,19 @@ impl<'a> Walker<'a> {
                 }
             }
             StmtKind::Expr(expr) => self.expr(*expr, Position::Value),
-            StmtKind::For(loop_kind) => match loop_kind {
-                ast::ForLoop::Iter { iterable, body, .. } => {
+            StmtKind::Loop(loop_kind) => match loop_kind {
+                ast::LoopKind::Iter { iterable, body, .. } => {
                     self.expr(*iterable, Position::Value);
                     self.expr(*body, Position::Value);
                 }
-                ast::ForLoop::While { cond, body } => {
+                ast::LoopKind::While {
+                    condition: cond,
+                    body,
+                } => {
                     self.expr(*cond, Position::Value);
                     self.expr(*body, Position::Value);
                 }
-                ast::ForLoop::Infinite { body } => self.expr(*body, Position::Value),
+                ast::LoopKind::Infinite { body } => self.expr(*body, Position::Value),
             },
             StmtKind::Assert { cond, message } => {
                 self.expr(*cond, Position::Value);

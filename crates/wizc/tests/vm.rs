@@ -1470,7 +1470,10 @@ fn control_flow_agrees() {
         "every loop form, break, continue",
         include_str!("fixtures/embedded/programs/vm/control_flow_agrees-01.wzi"),
     );
-    assert_eq!(out, "a\nb\n[0, 2, 3, 4, 5, 6, 10, 30, 100, 200, 1, 2]\n");
+    assert_eq!(
+        out,
+        "a\nb\n[0, 2, 3, 4, 5, 6, 10, 30, 100, 200, 1002, 2002, 1, 2]\n"
+    );
 }
 
 #[test]

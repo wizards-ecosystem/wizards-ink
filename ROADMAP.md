@@ -60,7 +60,8 @@ its exact current implementation status are indexed by the syntax-lock handoff):
   migration, and struct construction shorthand, all shared through compiler queries
 - Bare local/prelude enum variants with qualification-stable ambiguity and nullary
   value semantics; imported variants remain explicitly module-bound
-- Control flow: `if`/`else` and `match` as expressions, one unified `for` loop with `break`/`continue` (ADR-0019)
+- Control flow: `if`/`else` and `match` as expressions; `for`, `while`, and `loop` are one
+  lowered mechanism with one spelling per intent and plain `break`/`continue` (ADR-0117)
 - **UFCS**: an ordinary `a.f(b)` is `f(a, b)` when that is its sole viable interpretation;
   callable fields add ADR-0049's explicit ambiguity rule. There is no separate method
   concept; string `+` is removed (`+` is numeric only).

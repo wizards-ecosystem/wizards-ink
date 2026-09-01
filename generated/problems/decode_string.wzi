@@ -6,7 +6,7 @@ fn digit_value(character: String) -> Int? {
 }
 
 fn decode_run(characters: List<String>, at: inout Int, decoded: inout List<String>) {
-    for at < characters.len() {
+    while at < characters.len() {
         let character = characters[at]
         if character == "]" {
             break
@@ -15,7 +15,7 @@ fn decode_run(characters: List<String>, at: inout Int, decoded: inout List<Strin
         match digit_value(character) {
             Some(_) => {
                 var times = 0
-                for at < characters.len() {
+                while at < characters.len() {
                     let digit = digit_value(characters[at]) ?? break
                     times = times * 10 + digit
                     at += 1

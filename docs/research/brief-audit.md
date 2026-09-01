@@ -78,10 +78,10 @@ prefix ([ADR-0004](../decisions/0004-try-prefix-errors.md)).
 nondeterminism only via declared effects ([vision.md](../vision.md)).
 
 **14. Control flow absent from the MVP list** even though §44/§46 examples needed loops.
-→ Explicitly in v0.1: `if`/`match` as expressions and **one unified `for` loop** with
-`break`/`continue` — `while`/do-while deleted entirely
+→ Explicitly in v0.1: `if`/`match` as expressions and one lowered loop mechanism with
+canonical `for`/`while`/`loop` intent spellings and plain `break`/`continue`; no do-while
 ([spec/04](../spec/04-expressions-and-control-flow.md),
-[ADR-0019](../decisions/0019-one-loop.md)).
+[ADR-0117](../decisions/0117-one-spelling-per-loop-intent.md)).
 
 **15. `ai.ask<Category>(...)` implied runtime reflection §27 restricted**, and `ai` as a
 built-in effect contradicted §20's AI-as-library stance. → Effects are

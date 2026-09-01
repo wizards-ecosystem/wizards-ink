@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use wizc::ast::{ExprKind, ForLoop, Item, PatKind, StmtKind, TypeRefKind};
+use wizc::ast::{ExprKind, Item, LoopKind, PatKind, StmtKind, TypeRefKind};
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -112,15 +112,15 @@ surface_map!(stmt_key, StmtKind, STMT_KEYS, {
     StmtKind::Let { .. } => "stmt.let",
     StmtKind::Assign { .. } => "stmt.assign",
     StmtKind::Expr(..) => "stmt.expr",
-    StmtKind::For(..) => "stmt.for",
+    StmtKind::Loop(..) => "stmt.loop",
     StmtKind::Assert { .. } => "stmt.assert",
 });
 
-surface_map!(for_key, ForLoop, FOR_KEYS, {
-    ForLoop::Iter { inout: false, .. } => "for.iter",
-    ForLoop::Iter { inout: true, .. } => "for.inout_iter",
-    ForLoop::While { .. } => "for.while_recovery",
-    ForLoop::Infinite { .. } => "for.infinite_recovery",
+surface_map!(loop_key, LoopKind, LOOP_KEYS, {
+    LoopKind::Iter { inout: false, .. } => "loop.iter",
+    LoopKind::Iter { inout: true, .. } => "loop.inout_iter",
+    LoopKind::While { .. } => "loop.while",
+    LoopKind::Infinite { .. } => "loop.infinite",
 });
 
 surface_map!(pattern_key, PatKind, PATTERN_KEYS, {
@@ -218,7 +218,7 @@ fn every_lowered_surface_variant_is_indexed() {
         .iter()
         .chain(EXPR_KEYS)
         .chain(STMT_KEYS)
-        .chain(FOR_KEYS)
+        .chain(LOOP_KEYS)
         .chain(PATTERN_KEYS)
         .chain(TYPE_KEYS)
         .copied()
@@ -228,7 +228,7 @@ fn every_lowered_surface_variant_is_indexed() {
     let _item_match: fn(&Item) -> &'static str = item_key;
     let _expr_match: fn(&ExprKind) -> &'static str = expr_key;
     let _stmt_match: fn(&StmtKind) -> &'static str = stmt_key;
-    let _for_match: fn(&ForLoop) -> &'static str = for_key;
+    let _loop_match: fn(&LoopKind) -> &'static str = loop_key;
     let _pattern_match: fn(&PatKind) -> &'static str = pattern_key;
     let _type_match: fn(&TypeRefKind) -> &'static str = type_key;
 }

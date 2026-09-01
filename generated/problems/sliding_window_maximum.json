@@ -29,7 +29,7 @@
   "reading": {
     "python": {
       "grade": "worse",
-      "note": "Python's two drains are one line each: `while dq and dq[0] <= i - k: dq.popleft()`. Wizzy has no peek that is not an Option and no statement that may discard a result, so each drain is a five-line infinite `for` with a break."
+      "note": "Python's two drains are one line each: `while dq and dq[0] <= i - k: dq.popleft()`. Wizzy has no peek that is not an Option and no statement that may discard a result, so each drain is a five-line `loop` with a break."
     },
     "rust": {
       "grade": "worse",
@@ -40,7 +40,7 @@
     {
       "kind": "syntax",
       "summary": "A 'pop while the end satisfies a predicate' loop takes five lines, because peeking returns an Option and discarding the pop's result is a compile error.",
-      "evidence": "Each drain is written `for { let oldest = candidates.front() ?? break then if oldest > i - width { break } then let _ = candidates.pop_front() }`. There is no combined conditional pop, `front()` is an Option even when the length was just tested, and `candidates.pop_front()` alone is `error[unused-result]`.",
+      "evidence": "Each drain is written `loop { let oldest = candidates.front() ?? break then if oldest > i - width { break } then let _ = candidates.pop_front() }`. There is no combined conditional pop, `front()` is an Option even when the length was just tested, and `candidates.pop_front()` alone is `error[unused-result]`.",
       "checks": {
         "absent": [
           {

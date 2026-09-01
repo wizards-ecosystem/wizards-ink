@@ -16,19 +16,19 @@
     "space": "O(1)"
   },
   "achieved": {
-    "approach": "Expand in a for loop and shrink in a condition-form for loop",
+    "approach": "Expand in a for loop and shrink in a while loop",
     "time": "O(n)",
     "space": "O(1)",
     "machinery": [
       "List random access",
-      "Condition-form for loop"
+      "While loop"
     ]
   },
   "bound": "meets",
   "reading": {
     "python": {
       "grade": "comparable",
-      "note": "The condition-form for loop occupies the same role as Python's while loop."
+      "note": "The while loop directly names the same pre-test intent as Python's while loop."
     },
     "rust": {
       "grade": "comparable",

@@ -77,7 +77,7 @@ Every foundational fork has been decided and recorded, see
 | Bindings | `let` / `var` always required; immutable by default |
 | Data model | Value semantics + explicit `inout`; no shared mutable aliasing by accident |
 | Errors | `Result` + `try` prefix; panics for bugs, untracked |
-| Loops | One unified `for` (iterate / condition / infinite) + plain `break`/`continue`; no while/do-while |
+| Loops | One shared mechanism with one spelling per intent: `for` iteration, pre-test `while`, infinite `loop`; plain `break`/`continue`; no do-while |
 | Calls | UFCS: `a.f(b)` ≡ `f(a, b)`, methods and functions are one mechanism; optional labels + constant defaults; one name per first-parameter type; no string `+`; tuples minimal |
 | Operators | Never run user code: arithmetic is built-in numeric; comparison is derived structural Eq/Ord; constants are top-level `let`; no `++` |
 | Option sugar | `a ?? b` or-else and `?.` chaining (flattening); tuple assignment `(a, b) = (b, a)` |
