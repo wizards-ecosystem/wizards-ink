@@ -18,6 +18,11 @@ Bikeshedding is spent once, here, never again.
 It computes every requested rewrite before staging any of them. An unreadable or
 unformattable member aborts the whole write, and installation uses the same stale-source
 check and rollback transaction as `wzi fix`; `--check` runs the virtual half only.
+That transaction rejects duplicate physical sources, locks each source during preflight,
+moves it to a rollback name before verifying its analyzed bytes, and installs each staged
+identity with a no-clobber link. A concurrent replacement is preserved; if its path blocks
+restoration, the original remains at the rollback path named by the failure.
+`wzi fix` refuses an unresolved symbolic-link source rather than replacing the link itself.
 Recursive discovery does not follow symbolic links. An explicitly named source link is
 preserved while its canonical target is staged, and aliases of one target are edited once.
 An `if`/`else if`/`else` chain is one layout group: all single-expression branches are

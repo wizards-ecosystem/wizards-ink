@@ -1485,206 +1485,418 @@ struct CommitChange {
 
 struct StagedChange<'a> {
     change: &'a CommitChange,
+    source: same_file::Handle,
     staged: PathBuf,
-    backup: PathBuf,
+    removed: PathBuf,
+    removed_claim: Option<std::fs::File>,
     staged_exists: bool,
     installed: bool,
-    backup_exists: bool,
-    old_removed: bool,
+    removed_exists: bool,
+    source_removed: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CommitPoint {
+    BeforeSourceMove(usize),
+    DestinationInstalled(usize),
 }
 
 fn commit_changes(changes: &[CommitChange]) -> Result<(), Failure> {
+    commit_changes_with(changes, |_| {})
+}
+
+fn commit_changes_with(
+    changes: &[CommitChange],
+    mut at: impl FnMut(CommitPoint),
+) -> Result<(), Failure> {
     use std::io::Write;
 
     let mut staged = Vec::with_capacity(changes.len());
-    for (index, change) in changes.iter().enumerate() {
-        // staged beside its destination: the installing rename must not cross filesystems
-        let staged_path = unused_sibling(&change.new_path, "wzi-stage", index);
-        let backup = unused_sibling(&change.old_path, "wzi-backup", index);
-        let mut file = match std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&staged_path)
-        {
-            Ok(file) => file,
+    for change in changes {
+        let metadata = match std::fs::symlink_metadata(&change.old_path) {
+            Ok(metadata) => metadata,
             Err(error) => {
-                let _ = cleanup_staged(&mut staged);
-                return Err(unwritable(&staged_path, &error));
+                let rollback = rollback_changes(&mut staged);
+                return Err(commit_failure(&change.old_path, error, rollback));
             }
         };
-        let result = file
-            .write_all(change.source.as_bytes())
-            .and_then(|()| file.sync_all());
-        if let Err(error) = result {
-            let _ = std::fs::remove_file(&staged_path);
-            let _ = cleanup_staged(&mut staged);
-            return Err(unwritable(&staged_path, &error));
+        if metadata.file_type().is_symlink() {
+            let rollback = rollback_changes(&mut staged);
+            return Err(Failure {
+                code: "source-symlink",
+                message: format!(
+                    "{} is a symbolic link; {}; no edits were committed",
+                    change.old_path.display(),
+                    rollback_summary(&rollback)
+                ),
+            });
         }
-        if let Ok(metadata) = std::fs::metadata(&change.old_path)
-            && let Err(error) = std::fs::set_permissions(&staged_path, metadata.permissions())
+        if !metadata.is_file() {
+            let rollback = rollback_changes(&mut staged);
+            return Err(Failure {
+                code: "source-not-regular",
+                message: format!(
+                    "{} is not a regular file; {}; no edits were committed",
+                    change.old_path.display(),
+                    rollback_summary(&rollback)
+                ),
+            });
+        }
+        let source = match same_file::Handle::from_path(&change.old_path) {
+            Ok(source) => source,
+            Err(error) => {
+                let rollback = rollback_changes(&mut staged);
+                return Err(commit_failure(&change.old_path, error, rollback));
+            }
+        };
+        if staged
+            .iter()
+            .any(|item: &StagedChange<'_>| item.source == source)
         {
-            let _ = std::fs::remove_file(&staged_path);
-            let _ = cleanup_staged(&mut staged);
-            return Err(unwritable(&staged_path, &error));
+            let rollback = rollback_changes(&mut staged);
+            return Err(Failure {
+                code: "duplicate-source",
+                message: format!(
+                    "{} is named by more than one edit; {}; no edits were committed",
+                    change.old_path.display(),
+                    rollback_summary(&rollback)
+                ),
+            });
         }
+        match source.as_file().try_lock() {
+            Ok(()) => {}
+            Err(std::fs::TryLockError::WouldBlock) => {
+                let rollback = rollback_changes(&mut staged);
+                return Err(Failure {
+                    code: "source-busy",
+                    message: format!(
+                        "{} is locked by another edit; {}; no edits were committed",
+                        change.old_path.display(),
+                        rollback_summary(&rollback)
+                    ),
+                });
+            }
+            Err(std::fs::TryLockError::Error(error)) => {
+                let rollback = rollback_changes(&mut staged);
+                return Err(commit_failure(&change.old_path, error, rollback));
+            }
+        }
+
+        let permissions = match source.as_file().metadata() {
+            Ok(metadata) => metadata.permissions(),
+            Err(error) => {
+                let rollback = rollback_changes(&mut staged);
+                return Err(commit_failure(&change.old_path, error, rollback));
+            }
+        };
+        if permissions.readonly() {
+            let rollback = rollback_changes(&mut staged);
+            return Err(Failure {
+                code: "source-read-only",
+                message: format!(
+                    "{} is read-only; {}; no edits were committed",
+                    change.old_path.display(),
+                    rollback_summary(&rollback)
+                ),
+            });
+        }
+        let (staged_path, mut file) = match claim_sibling(&change.new_path, "stage") {
+            Ok(claim) => claim,
+            Err(error) => {
+                let rollback = rollback_changes(&mut staged);
+                return Err(commit_failure(&change.new_path, error, rollback));
+            }
+        };
+        let prepared = file
+            .write_all(change.source.as_bytes())
+            .and_then(|()| std::fs::set_permissions(&staged_path, permissions))
+            .and_then(|()| file.sync_all());
+        drop(file);
+        if let Err(error) = prepared {
+            let mut rollback = rollback_changes(&mut staged);
+            remove_for_rollback(&staged_path, &mut rollback);
+            return Err(commit_failure(&staged_path, error, rollback));
+        }
+        let (removed, removed_claim) = match claim_sibling(&change.old_path, "rollback") {
+            Ok(claim) => claim,
+            Err(error) => {
+                let mut rollback = rollback_changes(&mut staged);
+                remove_for_rollback(&staged_path, &mut rollback);
+                return Err(commit_failure(&change.old_path, error, rollback));
+            }
+        };
         staged.push(StagedChange {
             change,
+            source,
             staged: staged_path,
-            backup,
+            removed,
+            removed_claim: Some(removed_claim),
             staged_exists: true,
             installed: false,
-            backup_exists: false,
-            old_removed: false,
+            removed_exists: true,
+            source_removed: false,
         });
     }
 
     for index in 0..staged.len() {
+        if let Err(error) = staged[index].source.as_file().unlock() {
+            let path = staged[index].change.old_path.clone();
+            let rollback = rollback_changes(&mut staged);
+            return Err(commit_failure(&path, error, rollback));
+        }
+        at(CommitPoint::BeforeSourceMove(index));
         let item = &mut staged[index];
-        if let Err(error) = copy_backup(item) {
+        let claim = item
+            .removed_claim
+            .take()
+            .expect("a source not yet moved has its rollback claim");
+        let moved = std::fs::rename(&item.change.old_path, &item.removed);
+        drop(claim);
+        if let Err(error) = moved {
             let path = item.change.old_path.clone();
             let rollback = rollback_changes(&mut staged);
             return Err(commit_failure(&path, error, rollback));
         }
-        match std::fs::read(&item.backup) {
-            Ok(source) if source == item.change.original.as_bytes() => {}
-            Ok(_) => {
+        item.source_removed = true;
+        match item.source.as_file().try_lock() {
+            Ok(()) => {}
+            Err(std::fs::TryLockError::WouldBlock) => {
                 let path = item.change.old_path.clone();
                 let rollback = rollback_changes(&mut staged);
                 return Err(Failure {
-                    code: "stale-source",
+                    code: "source-busy",
                     message: format!(
-                        "{} changed while edits were being prepared; {}; no edits were committed",
+                        "{} changed lock ownership at the commit boundary; {}; no edits were committed",
                         path.display(),
                         rollback_summary(&rollback)
                     ),
                 });
             }
-            Err(error) => {
-                let path = item.backup.clone();
+            Err(std::fs::TryLockError::Error(error)) => {
+                let path = item.change.old_path.clone();
                 let rollback = rollback_changes(&mut staged);
                 return Err(commit_failure(&path, error, rollback));
             }
         }
-        if let Err(error) = std::fs::remove_file(&item.change.old_path) {
-            let path = item.change.old_path.clone();
-            let rollback = rollback_changes(&mut staged);
-            return Err(commit_failure(&path, error, rollback));
+        match removed_matches(item) {
+            Ok(true) => {}
+            Ok(false) => {
+                let path = item.change.old_path.clone();
+                let rollback = rollback_changes(&mut staged);
+                return Err(stale_source(&path, rollback));
+            }
+            Err(error) => {
+                let path = item.removed.clone();
+                let rollback = rollback_changes(&mut staged);
+                return Err(commit_failure(&path, error, rollback));
+            }
         }
-        item.old_removed = true;
     }
     for index in 0..staged.len() {
         let item = &mut staged[index];
-        // claim the destination first: a bare rename would replace an occupied one
-        let claim = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&item.change.new_path)
-            .map(drop);
-        if let Err(error) = claim {
+        if let Err(error) = std::fs::hard_link(&item.staged, &item.change.new_path) {
             let path = item.change.new_path.clone();
             let rollback = rollback_changes(&mut staged);
             return Err(commit_failure(&path, error, rollback));
         }
         item.installed = true;
-        if let Err(error) = std::fs::rename(&item.staged, &item.change.new_path) {
-            let path = item.change.new_path.clone();
-            let rollback = rollback_changes(&mut staged);
-            return Err(commit_failure(&path, error, rollback));
-        }
-        item.staged_exists = false;
+        at(CommitPoint::DestinationInstalled(index));
     }
-    for item in &staged {
-        if let Err(error) = std::fs::remove_file(&item.backup) {
-            return Err(Failure {
-                code: "cannot-clean-backup",
-                message: format!(
-                    "edits were committed, but backup {} could not be removed: {error}",
-                    item.backup.display()
-                ),
-            });
-        }
-    }
-    Ok(())
-}
 
-fn copy_backup(item: &mut StagedChange<'_>) -> std::io::Result<()> {
-    copy_no_clobber(&item.change.old_path, &item.backup)?;
-    item.backup_exists = true;
-    Ok(())
-}
-
-/// Copies `from` into a freshly claimed `to`; never replaces an existing `to`.
-fn copy_no_clobber(from: &Path, to: &Path) -> std::io::Result<()> {
-    let mut claimed = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(to)?;
-    let copied = std::fs::File::open(from).and_then(|mut source| {
-        std::io::copy(&mut source, &mut claimed)?;
-        claimed.sync_all()?;
-        let permissions = source.metadata()?.permissions();
-        std::fs::set_permissions(to, permissions)
-    });
-    if let Err(error) = copied {
-        drop(claimed);
-        let _ = std::fs::remove_file(to);
-        return Err(error);
+    for index in 0..staged.len() {
+        match removed_matches(&staged[index]) {
+            Ok(true) => {}
+            Ok(false) => {
+                let path = staged[index].change.old_path.clone();
+                let rollback = rollback_changes(&mut staged);
+                return Err(stale_source(&path, rollback));
+            }
+            Err(error) => {
+                let path = staged[index].removed.clone();
+                let rollback = rollback_changes(&mut staged);
+                return Err(commit_failure(&path, error, rollback));
+            }
+        }
     }
-    Ok(())
+
+    let mut cleanup = Vec::new();
+    for item in &mut staged {
+        if item.staged_exists {
+            match std::fs::remove_file(&item.staged) {
+                Ok(()) => item.staged_exists = false,
+                Err(error) => cleanup.push(format!("remove {}: {error}", item.staged.display())),
+            }
+        }
+        if item.removed_exists {
+            match std::fs::remove_file(&item.removed) {
+                Ok(()) => {
+                    item.removed_exists = false;
+                    item.source_removed = false;
+                }
+                Err(error) => cleanup.push(format!("remove {}: {error}", item.removed.display())),
+            }
+        }
+    }
+    if cleanup.is_empty() {
+        Ok(())
+    } else {
+        Err(Failure {
+            code: "cannot-clean-transaction",
+            message: format!(
+                "edits were committed, but transaction files remain: {}",
+                cleanup.join("; ")
+            ),
+        })
+    }
 }
 
 fn rollback_changes(staged: &mut [StagedChange<'_>]) -> Vec<String> {
     let mut failures = Vec::new();
-    for item in staged.iter_mut().rev() {
+    for (index, item) in staged.iter_mut().enumerate().rev() {
         if item.installed {
-            match std::fs::remove_file(&item.change.new_path) {
-                Ok(()) => item.installed = false,
-                Err(error) => failures.push(format!(
-                    "remove {}: {error}",
-                    item.change.new_path.display()
-                )),
+            withdraw_install(item, index, &mut failures);
+        }
+    }
+    for item in staged.iter_mut().rev() {
+        if item.removed_exists && item.source_removed {
+            match std::fs::hard_link(&item.removed, &item.change.old_path) {
+                Ok(()) => {
+                    item.source_removed = false;
+                    remove_removed_copy(item, &mut failures);
+                }
+                Err(error) => match same_file::is_same_file(&item.removed, &item.change.old_path) {
+                    Ok(true) => {
+                        item.source_removed = false;
+                        remove_removed_copy(item, &mut failures);
+                    }
+                    _ => failures.push(format!(
+                        "restore {}: {error}; original retained at {}",
+                        item.change.old_path.display(),
+                        item.removed.display()
+                    )),
+                },
             }
         }
     }
     failures.extend(cleanup_staged(staged));
-    for item in staged.iter_mut().rev() {
-        if item.backup_exists && item.old_removed {
-            match copy_no_clobber(&item.backup, &item.change.old_path) {
-                Ok(()) => {
-                    item.old_removed = false;
-                    match std::fs::remove_file(&item.backup) {
-                        Ok(()) => item.backup_exists = false,
-                        Err(error) => {
-                            failures.push(format!("remove {}: {error}", item.backup.display()))
-                        }
-                    }
-                }
-                Err(error) => failures.push(format!(
-                    "restore {}: {error}",
-                    item.change.old_path.display()
-                )),
-            }
-        } else if item.backup_exists {
-            match std::fs::remove_file(&item.backup) {
-                Ok(()) => item.backup_exists = false,
-                Err(error) => failures.push(format!("remove {}: {error}", item.backup.display())),
-            }
-        }
-    }
     failures
 }
 
 fn cleanup_staged(staged: &mut [StagedChange<'_>]) -> Vec<String> {
     let mut failures = Vec::new();
     for item in staged {
+        item.removed_claim.take();
         if item.staged_exists {
-            match std::fs::remove_file(&item.staged) {
-                Ok(()) => item.staged_exists = false,
-                Err(error) => failures.push(format!("remove {}: {error}", item.staged.display())),
-            }
+            remove_staged(item, &mut failures);
+        }
+        if item.removed_exists && !item.source_removed {
+            remove_removed_copy(item, &mut failures);
         }
     }
     failures
+}
+
+fn withdraw_install(item: &mut StagedChange<'_>, index: usize, failures: &mut Vec<String>) {
+    let (displaced, claim) = match claim_sibling(&item.change.new_path, "withdraw") {
+        Ok(claim) => claim,
+        Err(error) => {
+            failures.push(format!(
+                "withdraw {}: {error}",
+                item.change.new_path.display()
+            ));
+            return;
+        }
+    };
+    let moved = std::fs::rename(&item.change.new_path, &displaced);
+    drop(claim);
+    if let Err(error) = moved {
+        remove_for_rollback(&displaced, failures);
+        if error.kind() == std::io::ErrorKind::NotFound {
+            item.installed = false;
+        }
+        failures.push(format!(
+            "withdraw {} at edit {index}: {error}",
+            item.change.new_path.display()
+        ));
+        return;
+    }
+    item.installed = false;
+    match same_file::is_same_file(&displaced, &item.staged) {
+        Ok(true) => remove_for_rollback(&displaced, failures),
+        identity => {
+            let detail = match identity {
+                Ok(false) => "destination changed after installation".to_string(),
+                Err(error) => format!("cannot verify installed identity: {error}"),
+                Ok(true) => unreachable!(),
+            };
+            match std::fs::hard_link(&displaced, &item.change.new_path) {
+                Ok(()) => {
+                    remove_for_rollback(&displaced, failures);
+                    failures.push(format!(
+                        "preserve {}: {detail}",
+                        item.change.new_path.display()
+                    ));
+                }
+                Err(error) => failures.push(format!(
+                    "preserve {}: {detail}; concurrent file retained at {} after restore failed: {error}",
+                    item.change.new_path.display(),
+                    displaced.display()
+                )),
+            }
+        }
+    }
+}
+
+fn removed_matches(item: &StagedChange<'_>) -> std::io::Result<bool> {
+    use std::io::{Read, Seek};
+
+    if std::fs::symlink_metadata(&item.removed)?
+        .file_type()
+        .is_symlink()
+    {
+        return Ok(false);
+    }
+    let removed = same_file::Handle::from_path(&item.removed)?;
+    if removed != item.source {
+        return Ok(false);
+    }
+    let mut source = item.source.as_file();
+    source.seek(std::io::SeekFrom::Start(0))?;
+    let mut bytes = Vec::new();
+    source.read_to_end(&mut bytes)?;
+    source.seek(std::io::SeekFrom::Start(0))?;
+    Ok(bytes == item.change.original.as_bytes())
+}
+
+fn remove_staged(item: &mut StagedChange<'_>, failures: &mut Vec<String>) {
+    match std::fs::remove_file(&item.staged) {
+        Ok(()) => item.staged_exists = false,
+        Err(error) => failures.push(format!("remove {}: {error}", item.staged.display())),
+    }
+}
+
+fn remove_removed_copy(item: &mut StagedChange<'_>, failures: &mut Vec<String>) {
+    match std::fs::remove_file(&item.removed) {
+        Ok(()) => item.removed_exists = false,
+        Err(error) => failures.push(format!("remove {}: {error}", item.removed.display())),
+    }
+}
+
+fn remove_for_rollback(path: &Path, failures: &mut Vec<String>) {
+    if let Err(error) = std::fs::remove_file(path) {
+        failures.push(format!("remove {}: {error}", path.display()));
+    }
+}
+
+fn stale_source(path: &Path, rollback: Vec<String>) -> Failure {
+    Failure {
+        code: "stale-source",
+        message: format!(
+            "{} changed while edits were being prepared; {}; no edits were committed",
+            path.display(),
+            rollback_summary(&rollback)
+        ),
+    }
 }
 
 fn commit_failure(path: &Path, error: std::io::Error, rollback: Vec<String>) -> Failure {
@@ -1706,20 +1918,30 @@ fn rollback_summary(failures: &[String]) -> String {
     }
 }
 
-fn unused_sibling(path: &Path, purpose: &str, index: usize) -> PathBuf {
+fn claim_sibling(path: &Path, purpose: &str) -> std::io::Result<(PathBuf, std::fs::File)> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static NEXT_SIBLING: AtomicU64 = AtomicU64::new(0);
+
     let parent = path.parent().unwrap_or_else(|| Path::new("."));
-    let name = path
-        .file_name()
-        .map(|name| name.to_string_lossy())
-        .unwrap_or_default();
     let process = std::process::id();
-    for nonce in 0_u32.. {
-        let candidate = parent.join(format!(".{name}.{purpose}-{process}-{index}-{nonce}"));
-        if !candidate.exists() {
-            return candidate;
+    for _ in 0..64 {
+        let nonce = NEXT_SIBLING.fetch_add(1, Ordering::Relaxed);
+        let candidate = parent.join(format!(".wzi-{purpose}-{process}-{nonce}"));
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&candidate)
+        {
+            Ok(file) => return Ok((candidate, file)),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error),
         }
     }
-    unreachable!()
+    Err(std::io::Error::new(
+        std::io::ErrorKind::AlreadyExists,
+        "cannot reserve a transaction filename",
+    ))
 }
 
 fn same_path(left: &Path, right: &Path) -> bool {
@@ -2067,9 +2289,7 @@ fn new_project(name: &str) -> ExitCode {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        CommitChange, StagedArtifact, StagedChange, commit_changes, copy_backup, rollback_changes,
-    };
+    use super::{CommitChange, CommitPoint, StagedArtifact, commit_changes, commit_changes_with};
 
     #[test]
     fn a_primary_artifact_failure_reports_a_cleanup_failure_too() {
@@ -2188,9 +2408,9 @@ mod tests {
     }
 
     #[test]
-    fn a_backup_never_replaces_an_occupied_sibling() {
+    fn a_locked_source_refuses_a_competing_transaction() {
         let unique = format!(
-            "wizzy-fix-backup-no-clobber-{}-{}",
+            "wizzy-fix-source-lock-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -2199,40 +2419,262 @@ mod tests {
         );
         let root = std::env::temp_dir().join(unique);
         std::fs::create_dir(&root).expect("scratch");
-        let old = root.join("main.wzi");
-        let backup = root.join("backup.wzi");
-        std::fs::write(&old, "original").expect("original");
-        std::fs::write(&backup, "newcomer").expect("newcomer");
-        let change = CommitChange {
-            old_path: old.clone(),
-            new_path: old.clone(),
+        let path = root.join("main.wzi");
+        std::fs::write(&path, "original").expect("original");
+        let held = std::fs::File::open(&path).expect("held source");
+        held.try_lock().expect("source lock");
+
+        let error = commit_changes(&[CommitChange {
+            old_path: path.clone(),
+            new_path: path.clone(),
             original: "original".to_string(),
             source: "fixed".to_string(),
-        };
-        let mut staged = StagedChange {
-            change: &change,
-            staged: root.join("stage.wzi"),
-            backup: backup.clone(),
-            staged_exists: false,
-            installed: false,
-            backup_exists: false,
-            old_removed: false,
-        };
+        }])
+        .expect_err("a competing edit must fail");
+        assert_eq!(error.code, "source-busy");
+        drop(held);
+        assert_eq!(std::fs::read_to_string(&path).expect("source"), "original");
+        std::fs::remove_dir_all(&root).expect("cleanup");
+    }
 
-        assert!(copy_backup(&mut staged).is_err());
-        assert!(!staged.backup_exists);
-        assert_eq!(std::fs::read_to_string(&old).expect("original"), "original");
+    #[test]
+    fn a_read_only_source_is_never_moved() {
+        let unique = format!(
+            "wizzy-fix-read-only-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
+        );
+        let root = std::env::temp_dir().join(unique);
+        std::fs::create_dir(&root).expect("scratch");
+        let path = root.join("main.wzi");
+        std::fs::write(&path, "original").expect("original");
+        let original_permissions = std::fs::metadata(&path).expect("metadata").permissions();
+        let mut read_only = original_permissions.clone();
+        read_only.set_readonly(true);
+        std::fs::set_permissions(&path, read_only).expect("read-only source");
+
+        let error = commit_changes(&[CommitChange {
+            old_path: path.clone(),
+            new_path: path.clone(),
+            original: "original".to_string(),
+            source: "fixed".to_string(),
+        }])
+        .expect_err("a read-only source must fail");
+        assert_eq!(error.code, "source-read-only");
+        assert_eq!(std::fs::read_to_string(&path).expect("source"), "original");
+        std::fs::set_permissions(&path, original_permissions).expect("restore permissions");
+        std::fs::remove_dir_all(&root).expect("cleanup");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_unresolved_source_symlink_is_never_replaced() {
+        use std::os::unix::fs::symlink;
+
+        let unique = format!(
+            "wizzy-fix-source-symlink-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
+        );
+        let root = std::env::temp_dir().join(unique);
+        std::fs::create_dir(&root).expect("scratch");
+        let target = root.join("target.wzi");
+        let link = root.join("main.wzi");
+        std::fs::write(&target, "original").expect("target");
+        symlink(&target, &link).expect("source link");
+
+        let error = commit_changes(&[CommitChange {
+            old_path: link.clone(),
+            new_path: link.clone(),
+            original: "original".to_string(),
+            source: "fixed".to_string(),
+        }])
+        .expect_err("an unresolved source link must fail");
+        assert_eq!(error.code, "source-symlink");
+        assert!(
+            std::fs::symlink_metadata(&link)
+                .expect("link metadata")
+                .file_type()
+                .is_symlink()
+        );
         assert_eq!(
-            std::fs::read_to_string(&backup).expect("newcomer"),
-            "newcomer"
+            std::fs::read_to_string(&target).expect("target"),
+            "original"
+        );
+        std::fs::remove_dir_all(&root).expect("cleanup");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlink_introduced_at_the_commit_boundary_is_restored() {
+        use std::os::unix::fs::symlink;
+
+        let unique = format!(
+            "wizzy-fix-source-symlink-race-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
+        );
+        let root = std::env::temp_dir().join(unique);
+        std::fs::create_dir(&root).expect("scratch");
+        let path = root.join("main.wzi");
+        let alias = root.join("original.wzi");
+        std::fs::write(&path, "original").expect("source");
+        std::fs::hard_link(&path, &alias).expect("source alias");
+
+        let error = commit_changes_with(
+            &[CommitChange {
+                old_path: path.clone(),
+                new_path: path.clone(),
+                original: "original".to_string(),
+                source: "fixed".to_string(),
+            }],
+            |point| {
+                if point == CommitPoint::BeforeSourceMove(0) {
+                    std::fs::remove_file(&path).expect("withdraw source name");
+                    symlink(&alias, &path).expect("racing source link");
+                }
+            },
+        )
+        .expect_err("a racing source link must fail");
+        assert_eq!(error.code, "stale-source");
+        assert!(
+            std::fs::symlink_metadata(&path)
+                .expect("link metadata")
+                .file_type()
+                .is_symlink(),
+            "{}",
+            error.message
+        );
+        assert_eq!(std::fs::read_to_string(&path).expect("source"), "original");
+        assert_eq!(std::fs::read_to_string(&alias).expect("alias"), "original");
+        std::fs::remove_dir_all(&root).expect("cleanup");
+    }
+
+    #[test]
+    fn a_source_replaced_at_the_commit_boundary_is_never_overwritten() {
+        let unique = format!(
+            "wizzy-fix-source-race-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
+        );
+        let root = std::env::temp_dir().join(unique);
+        std::fs::create_dir(&root).expect("scratch");
+        let path = root.join("main.wzi");
+        let replacement = root.join("replacement");
+        std::fs::write(&path, "original").expect("original");
+        let error = commit_changes_with(
+            &[CommitChange {
+                old_path: path.clone(),
+                new_path: path.clone(),
+                original: "original".to_string(),
+                source: "fixed".to_string(),
+            }],
+            |point| {
+                if point == CommitPoint::BeforeSourceMove(0) {
+                    std::fs::write(&replacement, "newcomer").expect("replacement");
+                    std::fs::rename(&replacement, &path).expect("race source");
+                }
+            },
+        )
+        .expect_err("a stale source must fail");
+        assert_eq!(error.code, "stale-source");
+        assert_eq!(std::fs::read_to_string(&path).expect("source"), "newcomer");
+        let names: Vec<_> = std::fs::read_dir(&root)
+            .expect("directory")
+            .map(|entry| entry.expect("entry").file_name())
+            .collect();
+        assert_eq!(names, ["main.wzi"]);
+        std::fs::remove_dir_all(&root).expect("cleanup");
+    }
+
+    #[test]
+    fn rollback_preserves_a_destination_replaced_after_installation() {
+        let unique = format!(
+            "wizzy-fix-destination-race-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
+        );
+        let root = std::env::temp_dir().join(unique);
+        std::fs::create_dir(&root).expect("scratch");
+        let first = root.join("first.wzi");
+        let second = root.join("second.wzi");
+        let occupied = root.join("occupied.wzi");
+        let replacement = root.join("replacement");
+        std::fs::write(&first, "first before").expect("first");
+        std::fs::write(&second, "second before").expect("second");
+        std::fs::write(&occupied, "occupied").expect("occupied");
+        let changes = [
+            CommitChange {
+                old_path: first.clone(),
+                new_path: first.clone(),
+                original: "first before".to_string(),
+                source: "first after".to_string(),
+            },
+            CommitChange {
+                old_path: second.clone(),
+                new_path: occupied.clone(),
+                original: "second before".to_string(),
+                source: "second after".to_string(),
+            },
+        ];
+
+        let error = commit_changes_with(&changes, |point| {
+            if point == CommitPoint::DestinationInstalled(0) {
+                std::fs::write(&replacement, "newcomer").expect("replacement");
+                std::fs::rename(&replacement, &first).expect("race destination");
+            }
+        })
+        .expect_err("the occupied destination must fail");
+        assert_eq!(error.code, "cannot-commit-edits");
+        assert_eq!(
+            std::fs::read_to_string(&first).expect("newcomer"),
+            "newcomer",
+            "{}",
+            error.message
+        );
+        assert_eq!(
+            std::fs::read_to_string(&second).expect("second"),
+            "second before"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&occupied).expect("occupied"),
+            "occupied"
+        );
+        let retained: Vec<_> = std::fs::read_dir(&root)
+            .expect("directory")
+            .map(|entry| entry.expect("entry").path())
+            .filter(|path| {
+                path.file_name()
+                    .is_some_and(|name| name.to_string_lossy().starts_with(".wzi-rollback-"))
+            })
+            .collect();
+        assert_eq!(retained.len(), 1, "{retained:?}");
+        assert_eq!(
+            std::fs::read_to_string(&retained[0]).expect("retained original"),
+            "first before"
         );
         std::fs::remove_dir_all(&root).expect("cleanup");
     }
 
     #[test]
-    fn rollback_keeps_a_recreated_original_and_its_backup() {
+    fn duplicate_source_aliases_are_rejected_before_any_move() {
         let unique = format!(
-            "wizzy-fix-restore-no-clobber-{}-{}",
+            "wizzy-fix-duplicate-source-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -2242,41 +2684,28 @@ mod tests {
         let root = std::env::temp_dir().join(unique);
         std::fs::create_dir(&root).expect("scratch");
         let old = root.join("main.wzi");
-        let new = root.join("renamed.wzi");
-        let staged_path = root.join("stage.wzi");
-        let backup = root.join("backup.wzi");
-        std::fs::write(&backup, "original").expect("backup");
-        std::fs::write(&staged_path, "fixed").expect("stage");
-        std::fs::write(&new, "fixed").expect("installed");
-        std::fs::write(&old, "newcomer").expect("raced original");
-        let change = CommitChange {
-            old_path: old.clone(),
-            new_path: new.clone(),
-            original: "original".to_string(),
-            source: "fixed".to_string(),
-        };
-        let mut staged = [StagedChange {
-            change: &change,
-            staged: staged_path.clone(),
-            backup: backup.clone(),
-            staged_exists: true,
-            installed: true,
-            backup_exists: true,
-            old_removed: true,
-        }];
+        let alias = root.join("alias.wzi");
+        std::fs::write(&old, "original").expect("original");
+        std::fs::hard_link(&old, &alias).expect("source alias");
+        let changes = [
+            CommitChange {
+                old_path: old.clone(),
+                new_path: old.clone(),
+                original: "original".to_string(),
+                source: "first".to_string(),
+            },
+            CommitChange {
+                old_path: alias.clone(),
+                new_path: alias.clone(),
+                original: "original".to_string(),
+                source: "second".to_string(),
+            },
+        ];
 
-        let failures = rollback_changes(&mut staged);
-        assert!(
-            failures.iter().any(|failure| failure.contains("restore")),
-            "{failures:?}"
-        );
-        assert_eq!(std::fs::read_to_string(&old).expect("newcomer"), "newcomer");
-        assert_eq!(
-            std::fs::read_to_string(&backup).expect("backup"),
-            "original"
-        );
-        assert!(!new.exists());
-        assert!(!staged_path.exists());
+        let error = commit_changes(&changes).expect_err("aliases must be rejected");
+        assert_eq!(error.code, "duplicate-source");
+        assert_eq!(std::fs::read_to_string(&old).expect("source"), "original");
+        assert_eq!(std::fs::read_to_string(&alias).expect("alias"), "original");
         std::fs::remove_dir_all(&root).expect("cleanup");
     }
 }
