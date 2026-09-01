@@ -10,6 +10,10 @@ readme = "README.md"
 keywords = ["wizzy", "compiler", "language", "effects", "type-checker"]
 categories = ["compilers", "development-tools"]
 
+[[example]]
+name = "memory_bench"
+path = "examples/memory_bench.rs"
+
 [dependencies]
 wizrt.workspace = true
 salsa.workspace = true

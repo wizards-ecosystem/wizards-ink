@@ -66,6 +66,22 @@ if ($PrebuiltGoRunner) {
 
 Push-Location $root
 try {
+    $repositoryCommit = (Invoke-Native { git rev-parse --verify HEAD } | Out-String).Trim()
+    if ($script:NativeExit -ne 0 -or $repositoryCommit -notmatch "^[0-9a-f]{40}$") {
+        throw "Git did not report the source commit"
+    }
+    $repositoryTree = (Invoke-Native { git rev-parse "HEAD^{tree}" } | Out-String).Trim()
+    if ($script:NativeExit -ne 0 -or $repositoryTree -notmatch "^[0-9a-f]{40}$") {
+        throw "Git did not report the source tree"
+    }
+    $repositoryChanges = @(Invoke-Native { git status --porcelain=v1 --untracked-files=all })
+    if ($script:NativeExit -ne 0) {
+        throw "Git did not report the source status"
+    }
+    if ($RequireGate -and $repositoryChanges.Count -ne 0) {
+        throw "-RequireGate requires a clean source checkout"
+    }
+
     # Windows PowerShell turns anything a native command writes to stderr into
     # a terminating error while `Stop` is in force, and cargo reports progress
     # there, so a clean build looked like a failed one. The build is judged by
@@ -172,8 +188,13 @@ try {
         }
     }
     $report = [pscustomobject]@{
-        schema = 2
+        schema = 3
         measured_at_utc = [DateTime]::UtcNow.ToString("o")
+        repository = [pscustomobject]@{
+            commit = $repositoryCommit
+            tree = $repositoryTree
+            clean = $repositoryChanges.Count -eq 0
+        }
         os = [System.Runtime.InteropServices.RuntimeInformation]::OSDescription
         architecture = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString()
         cpu = $cpu.Trim()
@@ -203,10 +224,14 @@ try {
         results = @($results)
         gate_held = -not ($results | Where-Object { -not $_.gate_1_5x })
     }
-    $json = $report | ConvertTo-Json -Depth 12
+    $json = ($report | ConvertTo-Json -Depth 12) -replace "`r`n?", "`n"
     if ($Out) {
         $destination = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Out)
-        $json | Set-Content -Encoding utf8 -LiteralPath $destination
+        [System.IO.File]::WriteAllText(
+            $destination,
+            "$json`n",
+            [System.Text.UTF8Encoding]::new($false)
+        )
     }
     $json
     if ($RequireGate -and -not $report.gate_held) {
