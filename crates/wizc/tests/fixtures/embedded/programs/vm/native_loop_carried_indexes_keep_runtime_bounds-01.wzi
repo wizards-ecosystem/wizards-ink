@@ -1,0 +1,10 @@
+fn main() uses io {
+    let values = [10]
+    var index = 0
+    var total = 0
+    for index < 2 {
+        total += values[index]
+        index += 1
+    }
+    print("{total}")
+}

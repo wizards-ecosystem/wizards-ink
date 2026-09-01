@@ -566,6 +566,19 @@ fn native_regions_mutate_unique_integer_lists_with_exact_counters() {
 
 #[cfg(not(target_family = "wasm"))]
 #[test]
+fn native_loop_carried_indexes_keep_runtime_bounds() {
+    let source = include_str!(
+        "fixtures/embedded/programs/vm/native_loop_carried_indexes_keep_runtime_bounds-01.wzi"
+    );
+    let native = native_regions(source, "main");
+    let vm = only_vm(vec![("main".to_string(), source.to_string())], Vec::new());
+    assert_eq!(native, vm);
+    assert!(native.0.is_empty());
+    assert!(native.1.contains("index 1 is out of bounds (length 1)"));
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[test]
 fn native_regions_mutate_integer_maps_with_exact_counters() {
     let source = include_str!(
         "fixtures/embedded/programs/vm/native_regions_mutate_integer_maps_with_exact_counters-01.wzi"

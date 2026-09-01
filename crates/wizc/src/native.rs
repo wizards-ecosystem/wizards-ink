@@ -5268,7 +5268,9 @@ fn direct_parameter_analysis(program: &Program, direct_bodies: &[bool]) -> Direc
             }
             visiting.push((body_id, before, reg));
             let Some((pc, op)) = unique_reaching_assignment(body, before, reg) else {
-                return (reg < body.params)
+                return reaching_assignments(body, before, reg).is_empty()
+                    && entry_reaches_without_assignment(body, before, reg)
+                    && (reg < body.params)
                     && parameters[body_id.0 as usize][reg as usize] == DirectParameterKind::Tree;
             };
             match op {
@@ -5753,42 +5755,6 @@ fn op_successors(body: &Body, pc: usize) -> Vec<usize> {
     }
 }
 
-fn defined_reg(op: Op) -> Option<Reg> {
-    Some(match op {
-        Op::Int(dst, _)
-        | Op::Float(dst, _)
-        | Op::Bool(dst, _)
-        | Op::Str(dst, _)
-        | Op::Unit(dst)
-        | Op::Dup(dst, _)
-        | Op::Move(dst, _)
-        | Op::Load(dst, _)
-        | Op::Borrow(dst, _)
-        | Op::TakeLoad(dst, _)
-        | Op::AddInt(dst, _, _)
-        | Op::SubInt(dst, _, _)
-        | Op::MulInt(dst, _, _)
-        | Op::DivInt(dst, _, _)
-        | Op::RemInt(dst, _, _)
-        | Op::AddIntImm(dst, _, _)
-        | Op::SubIntImm(dst, _, _)
-        | Op::MulIntImm(dst, _, _)
-        | Op::DivIntImm(dst, _, _)
-        | Op::RemIntImm(dst, _, _)
-        | Op::NegInt(dst, _)
-        | Op::IncrementInt(dst, _)
-        | Op::Not(dst, _)
-        | Op::Eq(dst, _, _)
-        | Op::Ne(dst, _, _)
-        | Op::Lt(dst, _, _)
-        | Op::Le(dst, _, _)
-        | Op::Gt(dst, _, _)
-        | Op::Ge(dst, _, _) => dst,
-        Op::Store(Root::Local(dst), _) | Op::TakeStore(Root::Local(dst), _) => dst,
-        _ => return None,
-    })
-}
-
 fn assigned_reg(op: Op) -> Option<Reg> {
     op.assigned_reg()
 }
@@ -5817,13 +5783,19 @@ fn scalar_kind_at(body: &Body, before: usize, reg: Reg) -> Option<ScalarKind> {
         }
         visiting.push((before, reg));
         let definitions = reaching_assignments(body, before, reg);
-        if definitions.is_empty() {
-            visiting.pop();
-            return (reg < body.params)
-                .then(|| body.scalar_types[reg as usize].map(ScalarKind::from))
-                .flatten();
-        }
-        let mut found = None;
+        let mut found = if entry_reaches_without_assignment(body, before, reg) {
+            if reg >= body.params {
+                visiting.pop();
+                return None;
+            }
+            let Some(kind) = body.scalar_types[reg as usize] else {
+                visiting.pop();
+                return None;
+            };
+            Some(kind.into())
+        } else {
+            None
+        };
         for (at, op) in definitions {
             let kind = if let Some(kind) = body.scalar_results[at] {
                 kind.into()
@@ -5904,6 +5876,10 @@ fn reaches_without_assignment(body: &Body, from: usize, target: usize, reg: Reg)
         work.extend(op_successors(body, pc));
     }
     false
+}
+
+fn entry_reaches_without_assignment(body: &Body, before: usize, reg: Reg) -> bool {
+    reaches_without_assignment(body, 0, before, reg)
 }
 
 fn preserved_registers(body: &Body, program: &Program) -> Vec<Vec<bool>> {
@@ -6049,23 +6025,13 @@ fn preserved_registers(body: &Body, program: &Program) -> Vec<Vec<bool>> {
     states
 }
 
-fn latest_definition(body: &Body, before: usize, reg: Reg) -> Option<(usize, Op)> {
-    body.code[..before]
-        .iter()
-        .copied()
-        .enumerate()
-        .rev()
-        .find(|(_, op)| defined_reg(*op) == Some(reg))
-}
-
 fn reaching_assignments(body: &Body, before: usize, reg: Reg) -> Vec<(usize, Op)> {
     body.code
         .iter()
         .copied()
         .enumerate()
         .filter(|(at, op)| {
-            *at < before
-                && assigned_reg(*op) == Some(reg)
+            assigned_reg(*op) == Some(reg)
                 && op_successors(body, *at)
                     .into_iter()
                     .any(|successor| reaches_without_assignment(body, successor, before, reg))
@@ -6074,6 +6040,9 @@ fn reaching_assignments(body: &Body, before: usize, reg: Reg) -> Vec<(usize, Op)
 }
 
 fn unique_reaching_assignment(body: &Body, before: usize, reg: Reg) -> Option<(usize, Op)> {
+    if entry_reaches_without_assignment(body, before, reg) {
+        return None;
+    }
     let assignments = reaching_assignments(body, before, reg);
     let [assignment] = assignments.as_slice() else {
         return None;
@@ -6126,48 +6095,18 @@ fn guaranteed_tree_value(
     false
 }
 
-fn reaches_without_definition(body: &Body, from: usize, target: usize, reg: Reg) -> bool {
-    let mut seen = vec![false; body.code.len()];
-    let mut work = vec![from];
-    while let Some(pc) = work.pop() {
-        if pc == target {
-            return true;
-        }
-        if pc >= body.code.len() || std::mem::replace(&mut seen[pc], true) {
-            continue;
-        }
-        if defined_reg(body.code[pc]) == Some(reg) {
-            continue;
-        }
-        work.extend(op_successors(body, pc));
-    }
-    false
-}
-
 fn nonnegative_at(body: &Body, before: usize, reg: Reg) -> bool {
     fn visit(body: &Body, before: usize, reg: Reg, visiting: &mut Vec<(usize, Reg)>) -> bool {
-        if visiting.contains(&(before, reg)) {
+        if entry_reaches_without_assignment(body, before, reg) {
             return false;
         }
+        if visiting.contains(&(before, reg)) {
+            return true;
+        }
         visiting.push((before, reg));
-        let Some((at, op)) = latest_definition(body, before, reg) else {
-            visiting.pop();
-            return false;
-        };
-        let later_preserves = body.code[at + 1..]
-            .iter()
-            .copied()
-            .enumerate()
-            .filter(|(_, later)| defined_reg(*later) == Some(reg))
-            .all(|(offset, later)| {
-                let pc = at + 1 + offset;
-                !op_successors(body, pc)
-                    .into_iter()
-                    .any(|successor| reaches_without_definition(body, successor, before, reg))
-                    || matches!(later, Op::IncrementInt(_, _))
-            });
-        let result = later_preserves
-            && match op {
+        let definitions = reaching_assignments(body, before, reg);
+        let result = !definitions.is_empty()
+            && definitions.into_iter().all(|(at, op)| match op {
                 Op::Int(_, value) => value >= 0,
                 Op::Dup(_, src)
                 | Op::Move(_, src)
@@ -6186,7 +6125,7 @@ fn nonnegative_at(body: &Body, before: usize, reg: Reg) -> bool {
                 Op::SubIntImm(_, src, value) if value <= 0 => visit(body, at, src, visiting),
                 Op::RemIntImm(_, src, divisor) if divisor > 0 => visit(body, at, src, visiting),
                 _ => false,
-            };
+            });
         visiting.pop();
         result
     }
@@ -6201,31 +6140,44 @@ fn nonnegative_remainder_bound(body: &Body, before: usize, reg: Reg) -> Option<u
         reg: Reg,
         visiting: &mut Vec<(usize, Reg)>,
     ) -> Option<u64> {
-        if visiting.contains(&(before, reg)) {
+        if visiting.contains(&(before, reg)) || entry_reaches_without_assignment(body, before, reg)
+        {
             return None;
         }
         visiting.push((before, reg));
-        let (at, op) = latest_definition(body, before, reg)?;
-        let result = match op {
-            Op::Int(_, value) if value >= 0 => Some(value as u64),
-            Op::RemIntImm(_, src, divisor) if divisor > 0 && nonnegative_at(body, at, src) => {
-                Some(divisor as u64 - 1)
-            }
-            Op::AddIntImm(_, src, immediate) if immediate >= 0 => visit(body, at, src, visiting)
-                .and_then(|bound| bound.checked_add(immediate as u64))
-                .filter(|bound| *bound <= i64::MAX as u64),
-            Op::MulIntImm(_, src, immediate) if immediate >= 0 => visit(body, at, src, visiting)
-                .and_then(|bound| bound.checked_mul(immediate as u64))
-                .filter(|bound| *bound <= i64::MAX as u64),
-            Op::Dup(_, src)
-            | Op::Move(_, src)
-            | Op::Load(_, Root::Local(src))
-            | Op::Borrow(_, Root::Local(src))
-            | Op::TakeLoad(_, Root::Local(src))
-            | Op::Store(Root::Local(_), src)
-            | Op::TakeStore(Root::Local(_), src) => visit(body, at, src, visiting),
-            _ => None,
-        };
+        let definitions = reaching_assignments(body, before, reg);
+        let mut result = None;
+        for (at, op) in definitions {
+            let bound = match op {
+                Op::Int(_, value) if value >= 0 => Some(value as u64),
+                Op::RemIntImm(_, src, divisor) if divisor > 0 && nonnegative_at(body, at, src) => {
+                    Some(divisor as u64 - 1)
+                }
+                Op::AddIntImm(_, src, immediate) if immediate >= 0 => {
+                    visit(body, at, src, visiting)
+                        .and_then(|bound| bound.checked_add(immediate as u64))
+                        .filter(|bound| *bound <= i64::MAX as u64)
+                }
+                Op::MulIntImm(_, src, immediate) if immediate >= 0 => {
+                    visit(body, at, src, visiting)
+                        .and_then(|bound| bound.checked_mul(immediate as u64))
+                        .filter(|bound| *bound <= i64::MAX as u64)
+                }
+                Op::Dup(_, src)
+                | Op::Move(_, src)
+                | Op::Load(_, Root::Local(src))
+                | Op::Borrow(_, Root::Local(src))
+                | Op::TakeLoad(_, Root::Local(src))
+                | Op::Store(Root::Local(_), src)
+                | Op::TakeStore(Root::Local(_), src) => visit(body, at, src, visiting),
+                _ => None,
+            };
+            let Some(bound) = bound else {
+                visiting.pop();
+                return None;
+            };
+            result = Some(result.map_or(bound, |current: u64| current.max(bound)));
+        }
         visiting.pop();
         result
     }
@@ -6265,7 +6217,10 @@ fn borrowed_list_origin(body: &Body, before: usize, reg: Reg) -> Option<(usize, 
             return None;
         }
         visiting.push((before, reg));
-        let (at, op) = latest_definition(body, before, reg)?;
+        let Some((at, op)) = unique_reaching_assignment(body, before, reg) else {
+            visiting.pop();
+            return None;
+        };
         let origin = match op {
             Op::Borrow(_, Root::Local(owner)) => Some((at, owner)),
             Op::Dup(_, src) | Op::Move(_, src) => visit(body, at, src, visiting),
@@ -11357,6 +11312,103 @@ mod tests {
             }],
             ..Program::default()
         }
+    }
+
+    #[test]
+    fn range_proofs_merge_every_control_flow_predecessor() {
+        let body = program(
+            vec![
+                Op::Bool(1, true),
+                Op::Int(0, -1),
+                Op::JumpIfTrue(1, 5),
+                Op::Int(0, 0),
+                Op::Jump(5),
+                Op::DivIntImm(2, 0, 2),
+                Op::Return(2),
+            ],
+            3,
+        )
+        .bodies
+        .pop()
+        .expect("body");
+
+        assert!(!nonnegative_at(&body, 5, 0));
+        assert_eq!(nonnegative_remainder_bound(&body, 5, 0), None);
+    }
+
+    #[test]
+    fn reaching_assignments_include_loop_backedges_and_entry_paths() {
+        let loop_body = program(
+            vec![
+                Op::Int(0, 0),
+                Op::AddIntImm(1, 0, 1),
+                Op::IncrementInt(0, 1),
+                Op::Return(1),
+            ],
+            2,
+        )
+        .bodies
+        .pop()
+        .expect("loop body");
+        let assignments = reaching_assignments(&loop_body, 1, 0)
+            .into_iter()
+            .map(|(pc, _)| pc)
+            .collect::<Vec<_>>();
+        assert_eq!(assignments, [0, 2]);
+        assert!(nonnegative_at(&loop_body, 1, 0));
+        assert_eq!(nonnegative_remainder_bound(&loop_body, 1, 0), None);
+
+        let mut branch_body = program(vec![Op::JumpIfTrue(1, 2), Op::Int(0, 0), Op::Return(0)], 2)
+            .bodies
+            .pop()
+            .expect("branch body");
+        branch_body.params = 2;
+        assert!(entry_reaches_without_assignment(&branch_body, 2, 0));
+        assert_eq!(unique_reaching_assignment(&branch_body, 2, 0), None);
+
+        branch_body.scalar_types[0] = None;
+        branch_body.scalar_results[1] = Some(ScalarType::Float);
+        branch_body.code[1] = Op::Float(0, 0.0);
+        assert!(scalar_kind_at(&branch_body, 2, 0).is_none());
+    }
+
+    #[test]
+    fn loop_derived_remainders_keep_finite_bounds() {
+        let body = program(
+            vec![
+                Op::Int(0, 0),
+                Op::RemIntImm(1, 0, 128),
+                Op::AddIntImm(2, 1, 1),
+                Op::IncrementInt(0, 1),
+                Op::Return(2),
+            ],
+            3,
+        )
+        .bodies
+        .pop()
+        .expect("body");
+
+        assert!(nonnegative_at(&body, 1, 0));
+        assert_eq!(nonnegative_remainder_bound(&body, 2, 1), Some(127));
+    }
+
+    #[test]
+    fn borrowed_list_origins_merge_control_flow_predecessors() {
+        let body = program(
+            vec![
+                Op::Borrow(2, Root::Local(0)),
+                Op::JumpIfTrue(3, 4),
+                Op::Borrow(2, Root::Local(1)),
+                Op::Jump(4),
+                Op::Return(2),
+            ],
+            4,
+        )
+        .bodies
+        .pop()
+        .expect("body");
+
+        assert_eq!(borrowed_list_origin(&body, 4, 2), None);
     }
 
     #[test]
