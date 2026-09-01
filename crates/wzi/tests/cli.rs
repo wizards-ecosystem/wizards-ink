@@ -547,6 +547,113 @@ fn overlapping_format_roots_edit_each_file_once() {
     let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
 }
 
+#[cfg(unix)]
+#[test]
+fn format_does_not_follow_a_directory_symlink_cycle() {
+    use std::os::unix::fs::symlink;
+
+    let root = project("fmt-directory-cycle");
+    symlink(".", root.join("src/loop")).expect("directory cycle");
+
+    let output = wzi(&root, &["fmt", "--check", "src"]);
+    assert!(output.status.success(), "{}", out(&output));
+    let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
+}
+
+#[cfg(unix)]
+#[test]
+fn recursive_format_does_not_follow_a_directory_symlink() {
+    use std::os::unix::fs::symlink;
+
+    let root = project("fmt-directory-symlink");
+    let external = root.parent().expect("parent").join("external-sources");
+    let source = external.join("outside.wzi");
+    let before = "pub fn outside()->Int {1}\n";
+    std::fs::create_dir(&external).expect("external directory");
+    std::fs::write(&source, before).expect("external source");
+    symlink(&external, root.join("src/external")).expect("directory symlink");
+
+    let output = wzi(&root, &["fmt", "src"]);
+    assert!(output.status.success(), "{}", out(&output));
+    assert_eq!(
+        std::fs::read_to_string(&source).expect("external source"),
+        before
+    );
+    let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
+}
+
+#[cfg(unix)]
+#[test]
+fn format_preserves_a_direct_source_symlink() {
+    use std::os::unix::fs::symlink;
+
+    let root = project("fmt-file-symlink");
+    let target = root.join("linked-target");
+    let link = root.join("src/linked.wzi");
+    let before = "pub fn linked()->Int {1}\n";
+    std::fs::write(&target, before).expect("target source");
+    symlink(&target, &link).expect("source symlink");
+
+    let output = wzi(&root, &["fmt", "src/linked.wzi"]);
+    assert!(output.status.success(), "{}", out(&output));
+    assert!(
+        std::fs::symlink_metadata(&link)
+            .expect("source symlink")
+            .file_type()
+            .is_symlink()
+    );
+    assert_eq!(
+        std::fs::read_to_string(&target).expect("formatted target"),
+        wizc::fmt::format(before).expect("canonical source")
+    );
+    let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
+}
+
+#[cfg(unix)]
+#[test]
+fn format_deduplicates_source_symlink_aliases() {
+    use std::os::unix::fs::symlink;
+
+    let root = project("fmt-file-alias");
+    let target = root.join("src/main.wzi");
+    let link = root.join("src/alias.wzi");
+    let before = "fn main() uses io {print(\"Hello, world!\")}\n";
+    std::fs::write(&target, before).expect("target source");
+    symlink(&target, &link).expect("source symlink");
+
+    let output = wzi(&root, &["fmt", "--json", "src/main.wzi", "src/alias.wzi"]);
+    assert!(output.status.success(), "{}", out(&output));
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).expect("format report");
+    assert_eq!(report["checked"], 1);
+    assert_eq!(report["changed"].as_array().expect("changed").len(), 1);
+    assert_eq!(report["applied"], true);
+    assert!(
+        std::fs::symlink_metadata(&link)
+            .expect("source symlink")
+            .file_type()
+            .is_symlink()
+    );
+    assert_eq!(
+        std::fs::read_to_string(&target).expect("formatted target"),
+        wizc::fmt::format(before).expect("canonical source")
+    );
+    let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
+}
+
+#[test]
+fn format_rejects_a_directory_without_sources() {
+    let root = project("fmt-empty-directory");
+    let empty = root.join("empty");
+    std::fs::create_dir(&empty).expect("empty directory");
+
+    let output = wzi(&root, &["fmt", "--json", "empty"]);
+    assert_eq!(output.status.code(), Some(1), "{}", out(&output));
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).expect("format failure");
+    assert_eq!(report["error"]["code"], "no-sources");
+    assert!(output.stderr.is_empty(), "{}", out(&output));
+    let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
+}
+
 /// A caller that asked for JSON gets JSON when the tool fails.
 ///
 /// It used to get prose on stderr and an empty stdout, so the only way to learn

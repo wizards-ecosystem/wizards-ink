@@ -18,6 +18,8 @@ Bikeshedding is spent once, here, never again.
 It computes every requested rewrite before staging any of them. An unreadable or
 unformattable member aborts the whole write, and installation uses the same stale-source
 check and rollback transaction as `wzi fix`; `--check` runs the virtual half only.
+Recursive discovery does not follow symbolic links. An explicitly named source link is
+preserved while its canonical target is staged, and aliases of one target are edited once.
 An `if`/`else if`/`else` chain is one layout group: all single-expression branches are
 inline only when the complete chain fits; otherwise every branch is multiline
 ([ADR-0108](../decisions/0108-a-conditional-has-one-layout.md)).

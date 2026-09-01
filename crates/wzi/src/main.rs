@@ -1816,18 +1816,38 @@ fn wzi_files(paths: &[PathBuf]) -> Result<Vec<PathBuf>, Failure> {
     if roots.is_empty() {
         return Err(Failure {
             code: "no-sources",
-            message: "no src/ or tests/ here — pass files or directories to format".into(),
+            message: "no .wzi source files found — pass files or directories to format".into(),
         });
     }
     let mut out = Vec::new();
-    let mut stack = roots;
-    while let Some(path) = stack.pop() {
-        if path.is_dir() {
+    let mut stack: Vec<_> = roots.into_iter().map(|path| (path, true)).collect();
+    let mut directories = std::collections::HashSet::new();
+    while let Some((path, explicit)) = stack.pop() {
+        let metadata = std::fs::symlink_metadata(&path).map_err(|e| unreadable(&path, &e))?;
+        if metadata.file_type().is_symlink() && !explicit {
+            continue;
+        }
+        let metadata = if metadata.file_type().is_symlink() {
+            std::fs::metadata(&path).map_err(|e| unreadable(&path, &e))?
+        } else {
+            metadata
+        };
+        if metadata.is_dir() {
+            let identity = std::fs::canonicalize(&path).map_err(|e| unreadable(&path, &e))?;
+            if !directories.insert(identity) {
+                continue;
+            }
             let entries = std::fs::read_dir(&path).map_err(|e| unreadable(&path, &e))?;
             for entry in entries {
-                stack.push(entry.map_err(|e| unreadable(&path, &e))?.path());
+                stack.push((entry.map_err(|e| unreadable(&path, &e))?.path(), false));
             }
         } else if path.extension().is_some_and(|e| e == "wzi") {
+            if !metadata.is_file() {
+                return Err(Failure {
+                    code: "not-regular-file",
+                    message: format!("{} is not a regular source file", path.display()),
+                });
+            }
             out.push(path);
         }
     }
@@ -1835,7 +1855,18 @@ fn wzi_files(paths: &[PathBuf]) -> Result<Vec<PathBuf>, Failure> {
     out.dedup_by(|left, right| {
         project::same_file(&left.to_string_lossy(), &right.to_string_lossy())
     });
-    Ok(out)
+    if out.is_empty() {
+        Err(Failure {
+            code: "no-sources",
+            message: "no .wzi source files found — pass files or directories to format".into(),
+        })
+    } else {
+        Ok(out)
+    }
+}
+
+fn format_target(path: &Path) -> Result<PathBuf, Failure> {
+    std::fs::canonicalize(path).map_err(|error| unreadable(path, &error))
 }
 
 fn fmt(paths: &[PathBuf], check_only: bool, json: bool) -> ExitCode {
@@ -1846,10 +1877,31 @@ fn fmt(paths: &[PathBuf], check_only: bool, json: bool) -> ExitCode {
     let mut changed: Vec<String> = Vec::new();
     let mut changes: Vec<CommitChange> = Vec::new();
     let mut problems: Vec<serde_json::Value> = Vec::new();
+    let mut targets = std::collections::HashSet::new();
+    let mut checked = 0;
     let mut failed = false;
     for path in &files {
         let name = path.display().to_string();
-        let source = match std::fs::read_to_string(path) {
+        let target = match format_target(path) {
+            Ok(target) => target,
+            Err(error) => {
+                checked += 1;
+                failed = true;
+                let message = error.message;
+                problems.push(
+                    serde_json::json!({ "file": name, "code": error.code, "error": message.clone() }),
+                );
+                if !json {
+                    eprintln!("error: {message}");
+                }
+                continue;
+            }
+        };
+        if !targets.insert(target.clone()) {
+            continue;
+        }
+        checked += 1;
+        let source = match std::fs::read_to_string(&target) {
             Ok(source) => source,
             Err(err) => {
                 failed = true;
@@ -1867,8 +1919,8 @@ fn fmt(paths: &[PathBuf], check_only: bool, json: bool) -> ExitCode {
             Ok(formatted) => {
                 changed.push(name.clone());
                 changes.push(CommitChange {
-                    old_path: path.clone(),
-                    new_path: path.clone(),
+                    old_path: target.clone(),
+                    new_path: target,
                     original: source,
                     source: formatted,
                 });
@@ -1900,7 +1952,7 @@ fn fmt(paths: &[PathBuf], check_only: bool, json: bool) -> ExitCode {
         println!(
             "{}",
             serde_json::to_string_pretty(&serde_json::json!({
-                "checked": files.len(),
+                "checked": checked,
                 "changed": changed,
                 "applied": !check_only && !failed,
                 "problems": problems,
@@ -1925,8 +1977,8 @@ fn fmt(paths: &[PathBuf], check_only: bool, json: bool) -> ExitCode {
             println!(
                 "formatted {} of {} file{}",
                 changed.len(),
-                files.len(),
-                if files.len() == 1 { "" } else { "s" }
+                checked,
+                if checked == 1 { "" } else { "s" }
             );
         }
     }
