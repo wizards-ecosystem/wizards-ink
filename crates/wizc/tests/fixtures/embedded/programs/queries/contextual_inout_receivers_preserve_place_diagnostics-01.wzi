@@ -1,0 +1,5 @@
+fn mutate(_values: inout List<Int>) {}
+
+fn main() {
+    [].mutate()
+}

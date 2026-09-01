@@ -918,6 +918,26 @@ fn a_program_cannot_do_what_it_was_not_allowed() {
     let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
 }
 
+#[test]
+fn an_empty_capability_report_claims_no_authority_not_purity() {
+    let root = project("authority-free-wording");
+    std::fs::write(
+        root.join("src/main.wzi"),
+        "fn main() {\n    let _ = 1 + 1\n}\n",
+    )
+    .expect("write");
+
+    let output = wzi(&root, &["capabilities"]);
+    assert!(output.status.success(), "{}", out(&output));
+    let text = out(&output);
+    assert!(
+        text.contains("nothing — no compiler-reported authority"),
+        "{text}"
+    );
+    assert!(!text.contains("pure"), "{text}");
+    let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
+}
+
 /// `wzi explain` answers for every code it lists, and says so honestly for one
 /// it does not have.
 #[test]

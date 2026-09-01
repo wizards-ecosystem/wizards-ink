@@ -1,0 +1,7 @@
+pub struct RemoteUser {
+    name: String
+}
+
+pub struct RemoteBox<T> {
+    value: T
+}

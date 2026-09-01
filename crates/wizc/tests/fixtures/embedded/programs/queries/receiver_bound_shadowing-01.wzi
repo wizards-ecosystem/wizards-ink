@@ -1,0 +1,9 @@
+fn contains<T: Hash>(_values: List<T>, _value: T) -> Bool {
+    false
+}
+
+fn main() {
+    let floats = [1.0]
+    let _ = contains(floats, 1.0)
+    let _ = floats.contains(1.0)
+}

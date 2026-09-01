@@ -70,7 +70,7 @@ fn the_page_documents_what_is_public() {
     assert!(page.contains("Second paragraph."));
     assert!(page.contains("(a: Int, b: Int) -&gt; Int"));
     assert!(page.contains("inferred: uses io"));
-    assert!(page.contains("inferred: authority-free — the current body cannot touch the world"));
+    assert!(page.contains("inferred authority: none — this does not imply purity"));
     assert!(!page.contains("hidden"), "a private item is not published");
     assert!(!page.contains("<script"), "no scripts, no assets");
 }
@@ -86,12 +86,18 @@ fn public_docs_separate_inferred_behavior_from_reserved_authority() {
         .flat_map(|module| &module.items)
         .find(|item| item.name == "sync")
         .expect("sync is documented");
-    assert!(sync.effects.is_empty(), "the current body is pure");
+    assert!(
+        sync.effects.is_empty(),
+        "the current body exercises no authority"
+    );
     assert_eq!(sync.declared, Some(vec!["io".to_string()]));
     assert_eq!(sync.reserved, vec!["io".to_string()]);
 
     let page = wizc::docgen::render(&session, false);
-    assert!(page.contains("inferred: authority-free"), "{page}");
+    assert!(
+        page.contains("inferred authority: none — this does not imply purity"),
+        "{page}"
+    );
     assert!(page.contains("declared ceiling: uses io"), "{page}");
     assert!(page.contains("reserved headroom: io"), "{page}");
 }

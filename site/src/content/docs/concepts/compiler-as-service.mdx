@@ -17,13 +17,14 @@ At `???`, the checker knows the expected `Int`, emits one warning, and keeps che
 `fits` query can rank expressions that satisfy the type and surrounding authority budget.
 Expected-type queries also work at a cursor where no literal hole is present.
 
-The same dispatch reaches:
+The same compiler-owned model reaches:
 
 - `wzi check`, JSON, and SARIF diagnostics;
 - `wzi serve` JSON-line queries;
-- `wzi lsp` editor protocol;
-- `wzi mcp` agent protocol;
+- the editor operations mapped by `wzi lsp`;
+- the shared service catalogue exposed by `wzi mcp`;
 - semantic rename, formatting, docs, and long-form explanations.
 
-No AI system is required. An agent gets the same compiler-owned facts as any other tool,
-and the same compiler checks can validate proposed edits before they are committed.
+No AI system is required. An agent and an editor receive compiler-owned facts through
+their supported protocol operations, and the same compiler checks can validate proposed
+edits before they are committed.

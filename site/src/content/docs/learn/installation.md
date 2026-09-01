@@ -6,8 +6,8 @@ sidebar:
 ---
 
 There are no public Wizzy binaries or released crates today. The repository is private,
-its only GitHub release is an unpublished draft, and crates.io contains name reservations
-rather than installable releases. Do not use `cargo install wzi`.
+its only GitHub release is an unpublished draft, and the intended crates.io names remain
+unreserved. Do not use `cargo install wzi`.
 
 For contributors with repository access:
 

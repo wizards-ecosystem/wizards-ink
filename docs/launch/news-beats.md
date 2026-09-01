@@ -90,7 +90,7 @@ independent reproduction or artifact review.
 
 - "Testing whether compiler-derived package authority conservatively predicts runtime
   behavior"
-- "One query contract for incomplete programs across CLI, LSP and MCP"
+- "One compiler query model across the service catalogue, mapped LSP operations and MCP"
 - "A source-bound performance record for value semantics across three platforms"
 
 **Audience and targets:** PL and software-security researchers, compiler engineers,

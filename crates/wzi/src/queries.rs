@@ -1,10 +1,9 @@
-//! One dispatch table, shared by every frontend.
+//! The compiler-question catalogue shared by the plain service and MCP.
 //!
-//! The CLI, the JSON-RPC service, the LSP server and the MCP server are four
-//! thin clients of the same queries ([docs/design/compiler-architecture.md]).
-//! Making them literally share this table is what stops them drifting: a query
-//! added here is available to all four, and none of them can answer a question
-//! the others cannot.
+//! The CLI, JSON-RPC service, LSP server, and MCP server are thin clients of one
+//! compiler query engine ([docs/design/compiler-architecture.md]). The service
+//! and MCP literally share this catalogue. LSP maps the editor operations it
+//! supports through [`Service`], rather than exposing every catalogue entry.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -179,8 +178,8 @@ pub const QUERIES: &[Query] = &[
     Query {
         kind: QueryKind::Members,
         name: "members",
-        summary: "What can follow a `.` here: the receiver's fields, then every \
-                  function in scope whose first parameter it fits.",
+        summary: "What can follow a member or path access here: public module items, \
+                  legal fields or variants, and receiver-callable functions.",
         params: &[
             text("file", ParamRule::Required, "path"),
             position("line", "zero-based line"),
@@ -298,6 +297,14 @@ impl Service {
     /// The session that knows a file, if any.
     pub fn session_of(&self, file: &str) -> Option<&Session> {
         self.find(file).map(|index| &self.programs[index].session)
+    }
+
+    pub fn member_context(
+        &self,
+        file: &str,
+        offset: u32,
+    ) -> Result<Option<Vec<wizc::api::Symbol>>, String> {
+        Ok(self.for_file(file)?.member_context(file, offset))
     }
 
     /// Every open program, so a whole-workspace answer misses nothing.

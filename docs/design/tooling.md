@@ -8,7 +8,7 @@ runner, and doc generator ship with v0.1, not "eventually".
 | Command | Does |
 | --- | --- |
 | `wzi new <name>` | Scaffold `wzi.toml` + `src/main.wzi` + `tests/` |
-| `wzi run [file]` | Type-check and execute (tree-walking interpreter) |
+| `wzi run [file]` | Type-check and execute. The v0.1 checkpoint used the tree walker; the VM is now the default and `--tree-walk` selects the reference backend. |
 | `wzi check` | Type-check only; structured diagnostics |
 | `wzi test` | Run every `test "..."` block; structured results. `--filter <text>` runs the ones whose name contains it, and a filter nothing matches is a failure rather than a clean run of no tests |
 | `wzi fmt` | Canonical formatting, idempotent, zero config |
@@ -133,12 +133,13 @@ fuzzing.
    emitter, so a caller may write either; when both are written, `--format` is what was
    asked for. It had a default of `human`, which made a written `--format human`
    indistinguishable from an absent one — so `--json --format human` gave JSON.
-2. Anything the compiler knows, a tool can query — no private knowledge. The CLI, the
-   JSON-RPC service, the LSP server, and the MCP server are four thin frontends over the
-   same query database ([compiler-architecture.md](compiler-architecture.md)). They share
-   one dispatch table in the source, so a query added for one is available to all four
-   and none can answer a question the others cannot: the MCP tool list is *generated*
-   from that table rather than written beside it.
+2. Anything exposed to a tool comes from the compiler query database — no frontend owns
+   separate language knowledge. The CLI, JSON-RPC service, LSP server, and MCP server are
+   thin clients of that engine ([compiler-architecture.md](compiler-architecture.md)).
+   The service catalogue and MCP tools literally share one dispatch table, and the MCP
+   tool list is generated from it. LSP maps the editor operations its protocol advertises
+   into the same engine; it does not expose every catalogue-only question. Mapped
+   operations share compiler answers rather than parallel semantic implementations.
    Their stdio transports share one byte-bounded reader: JSON messages are capped at
    64 MiB, and LSP additionally caps a header line at 8 KiB and a header block at 64 KiB.
    A refused frame is drained before the next one is read, so malformed input cannot either
@@ -206,7 +207,7 @@ accepted, not mitigated.
 | Channel | State |
 | --- | --- |
 | GitHub Releases | Six native targets (Linux gnu/musl x64, Linux arm64, macOS x64/arm64, Windows x64) built on `v*` tags by `.github/workflows/release.yml`. **Shipped, unexercised**: no tag has run it yet. |
-| crates.io | `cargo install wzi`, and a docs.rs page for the `wizc` API. Both crates carry the metadata to publish. **Gated on the repository going public**; names unreserved. |
+| crates.io | `cargo install wzi`, the detached `wizrun` runner, the `wizc` compiler library, and the `wizrt` portable runtime. All four crates carry publication metadata. **Gated on the repository going public**; names unreserved. |
 | Script installer, package managers | Deferred. Neither is worth owning before the first tagged release proves the archives are right. |
 
 **The crate version names a language milestone.** `0.1.0` means the v0.1 exit gate in
@@ -217,10 +218,11 @@ meaning CI already checks rather than a label applied by hand. A published versi
 never be renumbered or withdrawn, so spending `0.1.0` before the gate closes would leave
 nothing to say when it does.
 
-`wizc` publishes before `wzi`, because `wzi` depends on it and the registry resolves a path
-dependency by its version. That version is written literally in the workspace dependency
-table, because Cargo has no way to inherit the workspace version into a dependency requirement,
-so a version bump touches both places.
+The first publication follows dependency order: `wizrt`, `wizc`, `wizrun`, then `wzi`.
+The registry resolves path dependencies by their versions, which are written literally in
+the workspace dependency table because Cargo cannot inherit the workspace version into a
+dependency requirement. A version bump therefore touches the workspace version and every
+literal inter-crate requirement together.
 
 **Publishing is tokenless.** crates.io Trusted Publishing exchanges GitHub's OIDC identity
 for a registry token that expires in minutes and is revoked when the job ends, so no

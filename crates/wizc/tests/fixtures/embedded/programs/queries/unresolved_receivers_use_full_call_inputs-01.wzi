@@ -1,0 +1,112 @@
+struct Box<T> {
+    value: T
+}
+
+enum Wrap<T> {
+    Wrap(T)
+    Empty
+}
+
+struct Maker {
+    value: Int
+}
+
+struct CallbackBox<T> {
+    callback: fn(T) -> Int
+}
+
+enum Choice {
+    Maker(Int)
+    Other
+}
+
+fn list_choose<T>(_items: List<T>, sample: T) -> T {
+    sample
+}
+
+fn list_pick<T>(_items: List<T>) -> T {
+    panic("not run")
+}
+
+fn len(_items: List<Int>) -> Int {
+    99
+}
+
+fn option_choose<T>(_item: T?, sample: T) -> T {
+    sample
+}
+
+fn map_choose<K: Hash + Copy, V>(_items: Map<K, V>, _key: K, sample: V) -> V {
+    sample
+}
+
+fn box_kind<T>(_make: fn(T) -> Box<T>, _sample: T) -> String {
+    "box"
+}
+
+fn ordered<T: Ord>(_make: fn(T) -> Box<T>, _sample: T) -> Int {
+    1
+}
+
+fn impossible_bound<T: Eq, U>(_make: fn(T) -> CallbackBox<U>) -> Int {
+    1
+}
+
+fn callback_kind(_make: fn(fn(Int) -> Int) -> CallbackBox<Int>) -> Int {
+    1
+}
+
+fn wrap_kind<T>(_make: fn(T) -> Wrap<T>, _sample: T) -> String {
+    "wrap"
+}
+
+fn apply<T, U>(operation: fn(T) -> U, value: T) -> U {
+    operation(value)
+}
+
+fn struct_kind(_make: fn(Int) -> Maker) -> String {
+    "struct"
+}
+
+fn variant_kind(_make: fn(Int) -> Choice) -> String {
+    "variant"
+}
+
+fn expected_result_infers_receiver() {
+    let _picked: Int = [].list_pick()
+}
+
+fn unrelated_caller<U>(_value: U) {
+    let _ = Box.ordered(1)
+}
+
+fn main() uses io {
+    let list_direct = list_choose([], 1)
+    let list_dot = [].list_choose(1)
+    let local_direct = len([])
+    let local_dot = [].len()
+    let option_direct = option_choose(None, 2)
+    let option_dot = None.option_choose(2)
+    let map_direct = map_choose(Map(), "key", 3)
+    let map_dot = Map().map_choose("key", 3)
+    let box_direct = box_kind(Box, 4)
+    let box_dot = Box.box_kind(4)
+    let _ = ordered(Box, 4)
+    let _ = Box.ordered(4)
+    let _ = callback_kind(CallbackBox)
+    let _ = CallbackBox.callback_kind()
+    let wrap_direct = wrap_kind(Wrap, 5)
+    let wrap_dot = Wrap.wrap_kind(5)
+    let closure_direct = apply(fn(value) { value }, 6)
+    let closure_dot = (fn(value) { value }).apply(7)
+    let struct_direct = struct_kind(Maker)
+    let struct_dot = Maker.struct_kind()
+    let variant_direct = variant_kind(Maker)
+    let variant_dot = Maker.variant_kind()
+    print(
+        "{list_direct} {list_dot} {local_direct} {local_dot} {option_direct} {option_dot} {map_direct} {map_dot}",
+    )
+    print("{box_direct} {box_dot} {wrap_direct} {wrap_dot}")
+    print("{closure_direct} {closure_dot}")
+    print("{struct_direct} {struct_dot} {variant_direct} {variant_dot}")
+}

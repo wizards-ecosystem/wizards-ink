@@ -2,9 +2,10 @@
 //!
 //! An agent's loop is generate → compile → read structured diagnostics → fix,
 //! so the tools it needs are the ones an IDE needs, in a different envelope
-//! ([docs/design/compiler-architecture.md]). Every compiler question is one
-//! entry in [`crate::queries::QUERIES`], so a query the CLI gains is a tool the
-//! agent gains. The modern protocol adds only its explicit workspace release.
+//! ([docs/design/compiler-architecture.md]). Every catalogued compiler question
+//! is one entry in [`crate::queries::QUERIES`], so the plain service and MCP tool
+//! list stay in lockstep. The modern protocol adds only its explicit workspace
+//! release.
 
 use std::io::{BufRead, Write};
 

@@ -5,8 +5,9 @@ sidebar:
   order: 6
 ---
 
-`wzi lsp` is one frontend over the compiler's shared query dispatch. It serves the tested
-protocol surface over stdin/stdout and keeps editor buffers as first-class program input.
+`wzi lsp` maps its supported editor operations into the compiler's shared query engine. It
+serves the tested protocol surface over stdin/stdout and keeps editor buffers as first-class
+program input.
 
 Current capabilities include diagnostics, hover, go-to-definition, completion, formatting,
 and rename/edit negotiation. Structured diagnostic data comes from the same model used by

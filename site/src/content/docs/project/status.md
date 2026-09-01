@@ -43,8 +43,9 @@ self-hosting stability interval begins. See the
   checks every supported example through the public CLI.
 - Nightly soak runs generated differential and both-backend rehearsal tests.
 - The retained [memory record](../../design/evidence/memory-results/) contains five samples
-  for seven workloads on one Windows machine at older commit `d2291cd`; it is not a current
-  HEAD or general performance claim.
+  for seven workloads on one Windows machine at commit `b7b248a` and source tree
+  `61d4ba7`, which was clean when measured; it is source-bound evidence, not a claim about
+  the later integration tree or general performance.
 - Portable bytecode tests verify a closed scalar contract and detached runner.
 
 ## What unlocks publication

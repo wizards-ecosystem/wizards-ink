@@ -16,12 +16,14 @@ use salsa::Setter;
 use serde::Serialize;
 
 use crate::ast::{self, ExprId};
-use crate::check::types::{FnId, StructId, Ty, display};
-use crate::check::world::ValueDef;
-use crate::check::{CallTarget, Checked, NameRes, PatRes};
+use crate::check::traits::Trait;
+use crate::check::types::{EnumId, FnId, ModuleId, StructId, Ty, display};
+use crate::check::world::{ReceiverUse, TypeDef, ValueDef};
+use crate::check::{CallTarget, CaptureSource, Checked, IndexKind, NameRes, PatRes};
 use crate::diagnostics::Diagnostic;
 use crate::project::{self, ModuleData};
 use crate::span::Span;
+use crate::syntax::token::TokenKind;
 use crate::{ModuleFile, Program, QueryCounts, RootDatabase, SourceFile};
 
 mod rename;
@@ -150,6 +152,28 @@ pub struct Fit {
 
 /// What is written into a program to ask it what belongs at a position.
 const HOLE: &str = "???";
+
+#[derive(Clone)]
+struct MemberAccess {
+    receiver_start: u32,
+    receiver_end: u32,
+    operator: Span,
+    optional: bool,
+    qualifier: Option<MemberQualifier>,
+}
+
+#[derive(Clone)]
+struct MemberQualifier {
+    module: Option<(String, u32)>,
+    name: String,
+    at: u32,
+}
+
+struct MapPlaceProjection {
+    ty: Ty,
+    direct: bool,
+    mutable: bool,
+}
 
 /// Every struct a type mentions, outermost first.
 fn referenced_types(ty: &Ty) -> Vec<crate::check::types::StructId> {
@@ -685,7 +709,7 @@ impl Session {
             if info.module != module_id {
                 continue;
             }
-            let span = self.modules[index].lowered.module.expr(info.body).span;
+            let span = info.span;
             if span.start > offset || span.end < offset {
                 continue;
             }
@@ -819,13 +843,26 @@ impl Session {
         if !self.value_position(index, offset) {
             return None;
         }
+        self.with_inserted(file, offset, HOLE, |probe, file, at| {
+            ask(probe, file, at + 1)
+        })
+    }
+
+    fn with_inserted<T>(
+        &self,
+        file: &str,
+        offset: u32,
+        inserted: &str,
+        ask: impl Fn(&Session, &str, u32) -> Option<T>,
+    ) -> Option<T> {
+        let index = self.index_of(file)?;
         let source = &self.modules[index].source;
         let at = offset as usize;
         if at > source.len() || !source.is_char_boundary(at) {
             return None;
         }
         let mut probed = source.clone();
-        probed.insert_str(at, HOLE);
+        probed.insert_str(at, inserted);
         let modules: Vec<ModuleData> = self
             .modules
             .iter()
@@ -840,7 +877,7 @@ impl Session {
             })
             .collect();
         let probe = Session::from_modules(modules, self.entry);
-        ask(&probe, file, offset + 1)
+        ask(&probe, file, offset)
     }
 
     /// What a function written here is allowed to do: the enclosing function's
@@ -1000,6 +1037,430 @@ impl Session {
         out
     }
 
+    fn extend_fields(&self, module: ModuleId, receiver: &Ty, out: &mut Vec<Symbol>) {
+        let Ty::Struct(id, args) = receiver else {
+            return;
+        };
+        let info = self.checked.world.struct_info(*id);
+        if info.is_opaque && info.module != module {
+            return;
+        }
+        for (name, field) in &info.fields {
+            out.push(Symbol {
+                name: name.clone(),
+                kind: SymbolKind::Binding,
+                ty: Some(self.show(&field.instantiate(args))),
+                assignable: false,
+                effects: Vec::new(),
+                declared_at: None,
+            });
+        }
+    }
+
+    fn member_enum_qualifier(&self, index: usize, qualifier: &MemberQualifier) -> Option<EnumId> {
+        let current = module_id(index);
+        let id = match &qualifier.module {
+            None => {
+                if self.visible_binding(index, &qualifier.name, qualifier.at) {
+                    return None;
+                }
+                match self
+                    .checked
+                    .world
+                    .field_type_qualifier(current, &qualifier.name)
+                {
+                    Some(TypeDef::Enum(id)) => id,
+                    Some(TypeDef::Struct(_)) => return None,
+                    None => return None,
+                }
+            }
+            Some((alias, at)) => {
+                let info = self.checked.world.module(current);
+                if self.visible_binding(index, alias, *at) || info.values.contains_key(alias) {
+                    return None;
+                }
+                let target = *info.imports.get(alias)?;
+                match self.checked.world.declared_type(target, &qualifier.name) {
+                    Some(TypeDef::Enum(id)) => id,
+                    _ => return None,
+                }
+            }
+        };
+        let info = self.checked.world.enum_info(id);
+        (info.module == current || info.is_pub && !info.is_opaque).then_some(id)
+    }
+
+    fn visible_binding(&self, index: usize, name: &str, at: u32) -> bool {
+        self.checked.module_tables[index]
+            .bindings
+            .iter()
+            .any(|binding| {
+                binding.name == name
+                    && binding.visible_from <= at
+                    && binding.over.start <= at
+                    && at <= binding.over.end
+            })
+    }
+
+    fn member_module_qualifier(
+        &self,
+        index: usize,
+        qualifier: &MemberQualifier,
+    ) -> Option<ModuleId> {
+        if qualifier.module.is_some() || self.visible_binding(index, &qualifier.name, qualifier.at)
+        {
+            return None;
+        }
+        let current = self.checked.world.module(module_id(index));
+        if current.values.contains_key(&qualifier.name) {
+            return None;
+        }
+        current.imports.get(&qualifier.name).copied()
+    }
+
+    fn member_qualifier_value_types(&self, index: usize, qualifier: &MemberQualifier) -> Vec<Ty> {
+        let world = &self.checked.world;
+        let current = module_id(index);
+        let mut out = Vec::new();
+        match &qualifier.module {
+            None => {
+                if self.visible_binding(index, &qualifier.name, qualifier.at) {
+                    return out;
+                }
+                let variants = world.bare_variants(current, &qualifier.name);
+                if variants.len() > 1 {
+                    return out;
+                }
+                if let Some(TypeDef::Struct(id)) = world.module(current).types.get(&qualifier.name)
+                {
+                    let info = world.struct_info(*id);
+                    if info.module == current || info.is_pub && !info.is_opaque {
+                        let args: Vec<_> = (0..info.generics).map(Ty::Var).collect();
+                        out.push(world.struct_value_type(*id, &args));
+                    }
+                }
+                if let [(id, variant)] = variants.as_slice() {
+                    let info = world.enum_info(*id);
+                    if info.module == current || info.is_pub && !info.is_opaque {
+                        let args: Vec<_> = (0..info.generics).map(Ty::Var).collect();
+                        out.push(world.variant_value_type(*id, *variant, &args));
+                    }
+                }
+            }
+            Some((alias, at)) => {
+                let module = world.module(current);
+                if self.visible_binding(index, alias, *at) || module.values.contains_key(alias) {
+                    return out;
+                }
+                let Some(target) = module.imports.get(alias) else {
+                    return out;
+                };
+                let Some(TypeDef::Struct(id)) = world.declared_type(*target, &qualifier.name)
+                else {
+                    return out;
+                };
+                let info = world.struct_info(id);
+                if info.is_pub && !info.is_opaque {
+                    let args: Vec<_> = (0..info.generics).map(Ty::Var).collect();
+                    out.push(world.struct_value_type(id, &args));
+                }
+            }
+        }
+        out
+    }
+
+    fn type_position(&self, index: usize, at: u32) -> bool {
+        let module = &self.modules[index].lowered.module;
+        module
+            .types
+            .iter()
+            .any(|ty| ty.span.start <= at && at <= ty.span.end)
+            || module
+                .pats
+                .iter()
+                .any(|pat| pat.span.start <= at && at <= pat.span.end)
+    }
+
+    fn module_members(&self, target: ModuleId, types_only: bool) -> Vec<Symbol> {
+        let world = &self.checked.world;
+        let module = world.module(target);
+        let mut out = Vec::new();
+        for (name, definition) in &module.types {
+            if world.declared_type(target, name) != Some(*definition) {
+                continue;
+            }
+            let visible = match definition {
+                TypeDef::Struct(id) => world.struct_info(*id).is_pub,
+                TypeDef::Enum(id) => world.enum_info(*id).is_pub,
+            };
+            if visible && !crate::check::world::is_anonymous(name) {
+                out.push(self.type_symbol(name, *definition));
+            }
+        }
+        if !types_only {
+            for (name, definition) in &module.values {
+                if crate::check::world::is_anonymous(name) {
+                    continue;
+                }
+                match definition {
+                    ValueDef::Fns(functions) => {
+                        if let Some(id) = functions.iter().find(|id| world.fn_info(**id).is_pub) {
+                            out.push(self.function_member(*id));
+                        }
+                    }
+                    ValueDef::Const(id) if world.const_info(*id).is_pub => {
+                        out.push(self.value_symbol(name, definition));
+                    }
+                    ValueDef::Variant(id, _)
+                        if {
+                            let info = world.enum_info(*id);
+                            info.is_pub && !info.is_opaque
+                        } =>
+                    {
+                        out.push(self.value_symbol(name, definition))
+                    }
+                    ValueDef::Builtins(_) | ValueDef::Const(_) | ValueDef::Variant(_, _) => {}
+                }
+            }
+        }
+        let mut seen = std::collections::HashSet::new();
+        out.retain(|symbol| seen.insert((symbol.name.clone(), symbol.kind)));
+        out.sort_by(|left, right| left.name.cmp(&right.name));
+        out
+    }
+
+    fn member_receiver(&self, index: usize, access: &MemberAccess) -> Option<ExprId> {
+        let module = &self.modules[index].lowered.module;
+        if let Some(base) = module.exprs.iter().find_map(|expr| match &expr.kind {
+            ast::ExprKind::MethodCall {
+                base,
+                access_span: Some(span),
+                ..
+            } if *span == access.operator => Some(*base),
+            _ => None,
+        }) {
+            return Some(base);
+        }
+
+        let data = &self.modules[index];
+        let tree = &data.parsed.tree;
+        let operator_kind = if access.optional {
+            TokenKind::QuestionDot
+        } else {
+            TokenKind::Dot
+        };
+        let base_span = tree
+            .nodes
+            .iter()
+            .enumerate()
+            .filter(|(_, node)| node.kind == crate::syntax::kind::NodeKind::FieldExpr)
+            .filter_map(|(index, _)| {
+                let id = crate::syntax::tree::NodeId(index as u32);
+                (tree
+                    .token_of(&data.lexed, id, operator_kind)
+                    .map(|token| token.span)
+                    == Some(access.operator))
+                .then_some(id)
+            })
+            .min_by_key(|id| {
+                let span = tree.node(*id).span;
+                span.end - span.start
+            })
+            .and_then(|field| {
+                tree.child_nodes(field)
+                    .filter(|child| tree.node(*child).span.end <= access.operator.start)
+                    .max_by_key(|child| tree.node(*child).span.end)
+            })
+            .map(|base| tree.node(base).span);
+        if let Some(base_span) = base_span
+            && let Some(expr) = module
+                .exprs
+                .iter()
+                .enumerate()
+                .filter(|(_, expr)| {
+                    base_span.start <= expr.span.start
+                        && expr.span.end <= base_span.end
+                        && expr.span.end > expr.span.start
+                })
+                .max_by_key(|(_, expr)| expr.span.end - expr.span.start)
+                .map(|(index, _)| ExprId(index as u32))
+        {
+            return Some(expr);
+        }
+
+        module
+            .exprs
+            .iter()
+            .enumerate()
+            .filter(|(_, expr)| {
+                expr.span.end == access.receiver_end
+                    && expr.span.end > expr.span.start
+                    && !matches!(expr.kind, ast::ExprKind::Missing)
+            })
+            .max_by_key(|(_, expr)| expr.span.end - expr.span.start)
+            .map(|(index, _)| ExprId(index as u32))
+            .or_else(|| {
+                self.expr_at(index, access.receiver_start)
+                    .filter(|expr| !matches!(module.expr(*expr).kind, ast::ExprKind::Missing))
+            })
+            .or_else(|| {
+                self.widening(index, access.receiver_start)
+                    .find(|expr| !matches!(module.expr(*expr).kind, ast::ExprKind::Missing))
+            })
+    }
+
+    fn map_place_projection_type(&self, index: usize, expr: ExprId) -> Option<MapPlaceProjection> {
+        let module = &self.modules[index].lowered.module;
+        let tables = &self.checked.module_tables[index];
+        let (ty, derived) = self.place_projection_type(index, expr)?;
+        if !derived {
+            return None;
+        }
+        let mutable = self.mutable_place(index, expr);
+        let direct = match module.expr(expr).kind {
+            ast::ExprKind::Index { base, .. } => self
+                .place_projection_type(index, base)
+                .is_some_and(|(ty, derived)| {
+                    !derived
+                        && matches!(ty, Ty::Map(_, _))
+                        && matches!(tables.index_kind.get(&expr), Some(IndexKind::MapKey) | None)
+                }),
+            _ => false,
+        };
+        Some(MapPlaceProjection {
+            ty,
+            direct,
+            mutable,
+        })
+    }
+
+    fn place_projection_type(&self, index: usize, expr: ExprId) -> Option<(Ty, bool)> {
+        let module = &self.modules[index].lowered.module;
+        let tables = &self.checked.module_tables[index];
+        match &module.expr(expr).kind {
+            ast::ExprKind::Name(name) => {
+                let at = module.expr(expr).span.start;
+                let found = tables.expr_tys.get(&expr).cloned().or_else(|| {
+                    self.binding_at(index, name, at)
+                        .map(|binding| binding.ty.clone())
+                });
+                found.map(|ty| (ty, false))
+            }
+            ast::ExprKind::Field {
+                base,
+                name,
+                optional: false,
+            } => {
+                let (base_ty, derived) = self.place_projection_type(index, *base)?;
+                let Ty::Struct(id, args) = base_ty else {
+                    return None;
+                };
+                let info = self.checked.world.struct_info(id);
+                info.fields
+                    .iter()
+                    .find(|(field, _)| field == &name.text)
+                    .map(|(_, ty)| (ty.instantiate(&args), derived))
+            }
+            ast::ExprKind::Index { base, .. } => {
+                let (base_ty, derived) = self.place_projection_type(index, *base)?;
+                match (base_ty, tables.index_kind.get(&expr)) {
+                    (Ty::List(element), Some(IndexKind::ListIndex)) => Some((*element, derived)),
+                    (Ty::List(element), Some(IndexKind::ListSlice)) => {
+                        Some((Ty::List(element), derived))
+                    }
+                    (Ty::Map(_, value), Some(IndexKind::MapKey) | None) => Some((*value, true)),
+                    _ => None,
+                }
+            }
+            _ => tables.expr_tys.get(&expr).cloned().map(|ty| (ty, false)),
+        }
+    }
+
+    fn mutable_place(&self, index: usize, expr: ExprId) -> bool {
+        let module = &self.modules[index].lowered.module;
+        let tables = &self.checked.module_tables[index];
+        match &module.expr(expr).kind {
+            ast::ExprKind::Name(name) => {
+                let at = module.expr(expr).span.start;
+                match tables.name_res.get(&expr) {
+                    Some(NameRes::Local(_)) => self.binding_assignable(index, name, at),
+                    Some(NameRes::Capture(capture)) => {
+                        self.mutable_capture(index, name, at, *capture)
+                    }
+                    None if !tables.closures.keys().any(|closure| {
+                        let span = module.expr(*closure).span;
+                        span.start <= at && at <= span.end
+                    }) =>
+                    {
+                        self.binding_assignable(index, name, at)
+                    }
+                    _ => false,
+                }
+            }
+            ast::ExprKind::Field {
+                base,
+                optional: false,
+                ..
+            }
+            | ast::ExprKind::Index { base, .. } => self.mutable_place(index, *base),
+            _ => false,
+        }
+    }
+
+    fn binding_assignable(&self, index: usize, name: &str, at: u32) -> bool {
+        self.binding_at(index, name, at)
+            .is_some_and(|binding| binding.assignable)
+    }
+
+    fn binding_at(&self, index: usize, name: &str, at: u32) -> Option<&crate::check::Binding> {
+        self.checked.module_tables[index]
+            .bindings
+            .iter()
+            .filter(|binding| {
+                binding.name == name
+                    && binding.visible_from <= at
+                    && binding.over.start <= at
+                    && at <= binding.over.end
+            })
+            .min_by_key(|binding| binding.over.end - binding.over.start)
+    }
+
+    fn mutable_capture(&self, index: usize, name: &str, at: u32, capture: u32) -> bool {
+        let module = &self.modules[index].lowered.module;
+        let tables = &self.checked.module_tables[index];
+        let mut closures: Vec<ExprId> = tables
+            .closures
+            .keys()
+            .copied()
+            .filter(|closure| {
+                let span = module.expr(*closure).span;
+                span.start <= at && at <= span.end
+            })
+            .collect();
+        closures.sort_by_key(|closure| {
+            let span = module.expr(*closure).span;
+            span.end - span.start
+        });
+
+        let mut source = CaptureSource::Capture(capture);
+        for closure in closures {
+            let CaptureSource::Capture(capture) = source else {
+                break;
+            };
+            let Some(info) = tables.closures.get(&closure) else {
+                return false;
+            };
+            if info.escaping {
+                return false;
+            }
+            let Some(next) = info.captures.get(capture as usize) else {
+                return false;
+            };
+            source = *next;
+        }
+        matches!(source, CaptureSource::Local(_)) && self.binding_assignable(index, name, at)
+    }
+
     fn value_symbol(&self, name: &str, def: &ValueDef) -> Symbol {
         let world = &self.checked.world;
         let (kind, ty, effects) = match def {
@@ -1045,13 +1506,7 @@ impl Session {
     fn variant_symbol(&self, name: &str, id: crate::check::types::EnumId, variant: u32) -> Symbol {
         let info = self.checked.world.enum_info(id);
         let args: Vec<Ty> = (0..info.generics).map(Ty::Param).collect();
-        let result = Ty::Enum(id, args);
-        let payload = &info.variants[variant as usize].1;
-        let ty = if payload.is_empty() {
-            result
-        } else {
-            Ty::Fn(payload.clone(), Box::new(result))
-        };
+        let ty = self.checked.world.variant_value_type(id, variant, &args);
         Symbol {
             name: name.to_string(),
             kind: SymbolKind::Variant,
@@ -1091,127 +1546,258 @@ impl Session {
         }
     }
 
-    /// What can follow a `.` here: the receiver's own fields, then every
-    /// function in scope whose first parameter it fits.
+    /// What can follow a member or path access here: public module items,
+    /// accessible fields or variants, and legal receiver-callable functions.
     ///
     /// There are no methods in Wizzy — `x.f(y)` *is* `f(x, y)` — so this is
-    /// not a separate namespace to maintain. It is the same UFCS resolution
-    /// the checker does, asked one token early.
+    /// not a separate namespace to maintain. Qualifiers, receiver modes,
+    /// bounds, and UFCS candidates use the checker's laws one token early.
     pub fn members(&self, file: &str, offset: u32) -> Vec<Symbol> {
-        let Some(index) = self.index_of(file) else {
-            return Vec::new();
-        };
-        let source = self.source(file).unwrap_or_default();
-        // The cursor sits just after the dot, or after the first characters
-        // of the name being typed. Nowhere else is a member position: the
-        // nearest dot *anywhere* behind the cursor answered about an
-        // expression lines away, and confidently.
-        let Some(head) = source.get(..offset.min(source.len() as u32) as usize) else {
-            return Vec::new();
-        };
-        let name = head.trim_end_matches(|c: char| c.is_alphanumeric() || c == '_');
-        let Some(dot) = name.strip_suffix('.').map(|before| before.len() as u32) else {
-            return Vec::new();
-        };
-        let module = &self.modules[index].lowered.module;
-        let tables = &self.checked.module_tables[index];
-        let receiver = module
-            .exprs
-            .iter()
-            .enumerate()
-            .filter(|(_, expr)| expr.span.end == dot && expr.span.end > expr.span.start)
-            .max_by_key(|(_, expr)| expr.span.end - expr.span.start)
-            .map(|(i, _)| ast::ExprId(i as u32));
-        let Some(ty) = receiver.and_then(|expr| tables.expr_tys.get(&expr)) else {
-            return Vec::new();
-        };
-
-        let mut out = Vec::new();
-        if let Ty::Struct(id, args) = ty {
-            let info = self.checked.world.struct_info(*id);
-            if !info.is_opaque || info.module == module_id(index) {
-                for (name, field) in &info.fields {
-                    out.push(Symbol {
-                        name: name.clone(),
-                        kind: SymbolKind::Binding,
-                        ty: Some(self.show(&field.instantiate(args))),
-                        assignable: false,
-                        effects: Vec::new(),
-                        declared_at: None,
-                    });
-                }
-            }
-        }
-        for symbol in self.symbols(file, offset) {
-            if let Some(candidate) = self.dot_candidate(module_id(index), &symbol, ty) {
-                out.push(candidate);
-            }
-        }
-        out
+        self.member_context(file, offset).unwrap_or_default()
     }
 
-    /// The candidate under this name that a dot-call on `receiver` would
-    /// reach, described as itself.
-    ///
-    /// A name carries as many functions as can be told apart by their first
-    /// parameter ([ADR-0037](../../../docs/decisions/0037-surface-forks.md) §2),
-    /// so asking for "the" first parameter under a name answered for whichever
-    /// was declared first: `sound.describe()` was not offered at all when
-    /// `describe(Pixel)` came before `describe(Sound)`, and the one that was
-    /// offered was shown with the wrong signature.
-    fn dot_candidate(
+    /// A member position and its legal candidates, including an empty set.
+    pub fn member_context(&self, file: &str, offset: u32) -> Option<Vec<Symbol>> {
+        self.member_context_inner(file, offset, true)
+    }
+
+    fn member_context_inner(
         &self,
-        module: crate::check::types::ModuleId,
-        symbol: &Symbol,
+        file: &str,
+        offset: u32,
+        allow_probe: bool,
+    ) -> Option<Vec<Symbol>> {
+        let index = self.index_of(file)?;
+        let source = self.source(file)?;
+        let access = member_access(source, offset)?;
+        let tables = &self.checked.module_tables[index];
+        let mut out = Vec::new();
+        let mut enum_qualifier = false;
+        if !access.optional
+            && let Some(qualifier) = &access.qualifier
+            && let Some(target) = self.member_module_qualifier(index, qualifier)
+        {
+            return Some(
+                self.module_members(target, self.type_position(index, access.operator.start)),
+            );
+        }
+        if !access.optional
+            && let Some(qualifier) = &access.qualifier
+            && let Some(enm) = self.member_enum_qualifier(index, qualifier)
+        {
+            enum_qualifier = true;
+            let info = self.checked.world.enum_info(enm);
+            out.extend(
+                info.variants
+                    .iter()
+                    .enumerate()
+                    .map(|(variant, (name, _))| self.variant_symbol(name, enm, variant as u32)),
+            );
+        }
+        let qualifier_value_tys = access
+            .qualifier
+            .as_ref()
+            .map(|qualifier| self.member_qualifier_value_types(index, qualifier))
+            .unwrap_or_default();
+        if !qualifier_value_tys.is_empty() {
+            let caller_bounds = self
+                .fn_at(index, offset)
+                .map(|id| self.checked.world.fn_info(id).bounds.as_slice())
+                .unwrap_or(&[]);
+            for ty in qualifier_value_tys {
+                for name in self.checked.world.ufcs_names(module_id(index), &ty) {
+                    out.extend(self.dot_candidates(
+                        module_id(index),
+                        &name,
+                        &ty,
+                        ReceiverUse::Read,
+                        caller_bounds,
+                    ));
+                }
+            }
+            let variant_names: std::collections::HashSet<String> = out
+                .iter()
+                .filter(|symbol| symbol.kind == SymbolKind::Variant)
+                .map(|symbol| symbol.name.clone())
+                .collect();
+            out.retain(|symbol| {
+                symbol.kind == SymbolKind::Variant || !variant_names.contains(&symbol.name)
+            });
+            let mut seen = std::collections::HashSet::new();
+            out.retain(|symbol| seen.insert((symbol.name.clone(), symbol.kind, symbol.ty.clone())));
+            out.sort_by(|left, right| left.name.cmp(&right.name).then(left.ty.cmp(&right.ty)));
+            return Some(out);
+        }
+        if enum_qualifier {
+            out.sort_by(|a, b| a.name.cmp(&b.name));
+            return Some(out);
+        }
+        let receiver = self.member_receiver(index, &access);
+        let Some(receiver) = receiver else {
+            if allow_probe && out.is_empty() {
+                return self.probe_member_context(file, offset);
+            }
+            out.sort_by(|a, b| a.name.cmp(&b.name));
+            return Some(out);
+        };
+
+        let map_place = (!access.optional)
+            .then(|| self.map_place_projection_type(index, receiver))
+            .flatten();
+        let mut ty = match tables.expr_tys.get(&receiver).cloned().or_else(|| {
+            self.place_projection_type(index, receiver)
+                .map(|(ty, _)| ty)
+        }) {
+            Some(ty) => ty,
+            None => match &map_place {
+                Some(place) if place.direct => self.checked.world.option_of(place.ty.clone()),
+                Some(place) => place.ty.clone(),
+                None => {
+                    if allow_probe {
+                        return self.probe_member_context(file, offset);
+                    }
+                    out.sort_by(|a, b| a.name.cmp(&b.name));
+                    return Some(out);
+                }
+            },
+        };
+        if access.optional {
+            let Ty::Enum(id, args) = &ty else {
+                return Some(Vec::new());
+            };
+            if *id != self.checked.world.option || args.len() != 1 {
+                return Some(Vec::new());
+            }
+            ty = args[0].clone();
+        }
+        let place_only = map_place.as_ref().is_some_and(|place| !place.direct);
+        if map_place
+            .as_ref()
+            .is_some_and(|place| !place.direct && !place.mutable)
+        {
+            return Some(out);
+        }
+        if place_only {
+            ty = map_place
+                .as_ref()
+                .map(|place| place.ty.clone())
+                .unwrap_or(ty);
+        }
+        self.extend_fields(module_id(index), &ty, &mut out);
+        let receiver_use = if place_only {
+            ReceiverUse::Inout
+        } else if access.optional || map_place.is_some() {
+            ReceiverUse::Read
+        } else if self.mutable_place(index, receiver) {
+            ReceiverUse::Any
+        } else {
+            ReceiverUse::Read
+        };
+        let caller_bounds = self
+            .fn_at(index, offset)
+            .map(|id| self.checked.world.fn_info(id).bounds.as_slice())
+            .unwrap_or(&[]);
+        for name in self.checked.world.ufcs_names(module_id(index), &ty) {
+            out.extend(self.dot_candidates(
+                module_id(index),
+                &name,
+                &ty,
+                receiver_use,
+                caller_bounds,
+            ));
+        }
+        if let Some(place) = map_place.filter(|place| place.direct && place.mutable) {
+            self.extend_fields(module_id(index), &place.ty, &mut out);
+            for name in self.checked.world.ufcs_names(module_id(index), &place.ty) {
+                out.extend(self.dot_candidates(
+                    module_id(index),
+                    &name,
+                    &place.ty,
+                    ReceiverUse::Inout,
+                    caller_bounds,
+                ));
+            }
+        }
+        let variant_names: std::collections::HashSet<String> = out
+            .iter()
+            .filter(|symbol| symbol.kind == SymbolKind::Variant)
+            .map(|symbol| symbol.name.clone())
+            .collect();
+        out.retain(|symbol| {
+            symbol.kind == SymbolKind::Variant || !variant_names.contains(&symbol.name)
+        });
+        let mut seen = std::collections::HashSet::new();
+        out.retain(|symbol| {
+            let declared_at = symbol.declared_at.as_ref().map(|location| {
+                (
+                    location.file.clone(),
+                    location.span.start,
+                    location.span.end,
+                )
+            });
+            seen.insert((
+                symbol.name.clone(),
+                symbol.kind,
+                symbol.ty.clone(),
+                symbol.effects.clone(),
+                declared_at,
+            ))
+        });
+        out.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.ty.cmp(&b.ty)));
+        Some(out)
+    }
+
+    fn probe_member_context(&self, file: &str, offset: u32) -> Option<Vec<Symbol>> {
+        self.with_inserted(file, offset, "member_probe", |probe, file, at| {
+            probe.member_context_inner(file, at, false)
+        })
+    }
+
+    fn dot_candidates(
+        &self,
+        module: ModuleId,
+        name: &str,
         receiver: &Ty,
-    ) -> Option<Symbol> {
+        receiver_use: ReceiverUse,
+        caller_bounds: &[BTreeSet<Trait>],
+    ) -> Vec<Symbol> {
         let world = &self.checked.world;
-        match symbol.kind {
-            SymbolKind::Function => {
-                // The candidates are the ones a call here could reach: this
-                // module's, then the prelude's. Searching `world.fns` by name
-                // offered a function from another module that the checker then
-                // refuses — and printed its signature, which for a private
-                // function is not the reader's to see.
-                let id = world
-                    .module(module)
-                    .values
-                    .get(&symbol.name)
-                    .map(|def| def.fns().to_vec())
-                    .unwrap_or_default()
-                    .into_iter()
-                    .chain(
-                        world
-                            .prelude_fns
-                            .get(&symbol.name)
-                            .cloned()
-                            .unwrap_or_default(),
-                    )
-                    .find(|id| {
-                        world
-                            .fn_info(*id)
-                            .params
-                            .first()
-                            .is_some_and(|p| matches(&p.ty, receiver))
-                    })?;
-                let info = world.fn_info(id);
-                let params: Vec<Ty> = info.params.iter().map(|p| p.ty.clone()).collect();
-                Some(Symbol {
-                    ty: Some(self.show_fn(id, &Ty::Fn(params, Box::new(info.ret.clone())))),
-                    effects: self.render_effects(&info.declared_effects),
-                    ..symbol.clone()
-                })
-            }
-            SymbolKind::Builtin => {
-                let sig = world.builtins.iter().find(|b| {
-                    b.name == symbol.name && b.params.first().is_some_and(|t| matches(t, receiver))
-                })?;
-                Some(Symbol {
+        let found =
+            world.ufcs_candidates_for_use(module, name, receiver, receiver_use, caller_bounds);
+        if !found.functions.is_empty() {
+            return found
+                .functions
+                .into_iter()
+                .map(|id| self.function_member(id))
+                .collect();
+        }
+        found
+            .builtins
+            .into_iter()
+            .map(|id| {
+                let sig = world.builtin(id);
+                Symbol {
+                    name: name.to_string(),
+                    kind: SymbolKind::Builtin,
                     ty: Some(self.show(&Ty::Fn(sig.params.clone(), Box::new(sig.ret.clone())))),
-                    ..symbol.clone()
-                })
-            }
-            _ => None,
+                    assignable: false,
+                    effects: Vec::new(),
+                    declared_at: None,
+                }
+            })
+            .collect()
+    }
+
+    fn function_member(&self, id: FnId) -> Symbol {
+        let info = self.checked.world.fn_info(id);
+        let params: Vec<Ty> = info.params.iter().map(|param| param.ty.clone()).collect();
+        Symbol {
+            name: info.name.clone(),
+            kind: SymbolKind::Function,
+            ty: Some(self.show_fn(id, &Ty::Fn(params, Box::new(info.ret.clone())))),
+            assignable: false,
+            effects: self.render_effects(&info.declared_effects),
+            declared_at: self.openable(info.module, info.name_span),
         }
     }
 
@@ -1632,7 +2218,7 @@ impl Session {
             let Some(ty) = self.lookup_ty(index, symbol) else {
                 continue;
             };
-            if matches(&ty, expected) {
+            if hole_shape_matches(&ty, expected) {
                 exact.push(Fit {
                     text: symbol.name.clone(),
                     kind: "exact",
@@ -1645,7 +2231,7 @@ impl Session {
             // the call is small enough to read.
             if let Ty::Fn(params, ret) = &ty
                 && params.len() <= 2
-                && matches(ret, expected)
+                && hole_shape_matches(ret, expected)
             {
                 let holes: Vec<&str> = params.iter().map(|_| "_").collect();
                 // Fewer arguments first, then fewer effects: the smallest and
@@ -1905,6 +2491,98 @@ fn module_id(index: usize) -> crate::check::types::ModuleId {
     crate::check::types::ModuleId((index + crate::check::world::STD_MODULES) as u32)
 }
 
+fn member_access(source: &str, offset: u32) -> Option<MemberAccess> {
+    let head = source.get(..offset as usize)?;
+    let lexed = crate::syntax::lexer::lex(head);
+    let mut index = lexed.tokens.len();
+    let mut trailing_trivia = false;
+    let mut newline_after = false;
+    while index > 0 {
+        match lexed.tokens[index - 1].kind {
+            TokenKind::Eof => index -= 1,
+            TokenKind::Newline => {
+                trailing_trivia = true;
+                newline_after = true;
+                index -= 1;
+            }
+            TokenKind::Whitespace => {
+                trailing_trivia = true;
+                index -= 1;
+            }
+            TokenKind::Comment | TokenKind::DocComment => {
+                if !newline_after {
+                    return None;
+                }
+                trailing_trivia = true;
+                index -= 1;
+            }
+            _ => break,
+        }
+    }
+    if !trailing_trivia && index > 0 && lexed.tokens[index - 1].kind == TokenKind::Ident {
+        index -= 1;
+        while index > 0 && member_trivia(lexed.tokens[index - 1].kind) {
+            index -= 1;
+        }
+    }
+    let operator = lexed.tokens.get(index.checked_sub(1)?)?;
+    let optional = match operator.kind {
+        TokenKind::Dot => false,
+        TokenKind::QuestionDot => true,
+        _ => return None,
+    };
+    index -= 1;
+    while index > 0 && member_trivia(lexed.tokens[index - 1].kind) {
+        index -= 1;
+    }
+    let receiver = lexed.tokens.get(index.checked_sub(1)?)?;
+    let qualifier = if receiver.kind == TokenKind::Ident {
+        let name = head
+            .get(receiver.span.start as usize..receiver.span.end as usize)?
+            .to_string();
+        let mut before = index - 1;
+        while before > 0 && member_trivia(lexed.tokens[before - 1].kind) {
+            before -= 1;
+        }
+        let module = if before > 0 && lexed.tokens[before - 1].kind == TokenKind::Dot {
+            before -= 1;
+            while before > 0 && member_trivia(lexed.tokens[before - 1].kind) {
+                before -= 1;
+            }
+            let alias = lexed.tokens.get(before.checked_sub(1)?)?;
+            (alias.kind == TokenKind::Ident).then(|| {
+                (
+                    head[alias.span.start as usize..alias.span.end as usize].to_string(),
+                    alias.span.start,
+                )
+            })
+        } else {
+            None
+        };
+        Some(MemberQualifier {
+            module,
+            name,
+            at: receiver.span.start,
+        })
+    } else {
+        None
+    };
+    Some(MemberAccess {
+        receiver_start: receiver.span.start,
+        receiver_end: receiver.span.end,
+        operator: operator.span,
+        optional,
+        qualifier,
+    })
+}
+
+fn member_trivia(kind: TokenKind) -> bool {
+    matches!(
+        kind,
+        TokenKind::Whitespace | TokenKind::Newline | TokenKind::Comment | TokenKind::DocComment
+    )
+}
+
 /// Every diagnostic in a checked program, syntax first: a file that does not
 /// parse gets no type errors, because they would be about a tree nobody wrote.
 ///
@@ -2086,9 +2764,7 @@ fn sarif_results(found: &[FileDiagnostic], sources: &[(String, String)]) -> Vec<
         .collect()
 }
 
-/// Whether a candidate type would satisfy an expected one. A type parameter in
-/// the candidate stands for anything, because instantiating it is free.
-fn matches(candidate: &Ty, expected: &Ty) -> bool {
+fn hole_shape_matches(candidate: &Ty, expected: &Ty) -> bool {
     match (candidate, expected) {
         (Ty::Param(_), _) | (_, Ty::Param(_)) | (Ty::Error, _) | (_, Ty::Error) => true,
         (Ty::List(a), Ty::List(b))
@@ -2096,19 +2772,27 @@ fn matches(candidate: &Ty, expected: &Ty) -> bool {
         | (Ty::Deque(a), Ty::Deque(b))
         | (Ty::Heap(a), Ty::Heap(b))
         | (Ty::Task(a), Ty::Task(b))
-        | (Ty::Chan(a), Ty::Chan(b)) => matches(a, b),
-        (Ty::Map(ak, av), Ty::Map(bk, bv)) => matches(ak, bk) && matches(av, bv),
+        | (Ty::Chan(a), Ty::Chan(b)) => hole_shape_matches(a, b),
+        (Ty::Map(ak, av), Ty::Map(bk, bv)) => {
+            hole_shape_matches(ak, bk) && hole_shape_matches(av, bv)
+        }
         (Ty::Tuple(a), Ty::Tuple(b)) => {
-            a.len() == b.len() && a.iter().zip(b).all(|(a, b)| matches(a, b))
+            a.len() == b.len() && a.iter().zip(b).all(|(a, b)| hole_shape_matches(a, b))
         }
         (Ty::Fn(ap, ar), Ty::Fn(bp, br)) => {
-            ap.len() == bp.len() && ap.iter().zip(bp).all(|(a, b)| matches(a, b)) && matches(ar, br)
+            ap.len() == bp.len()
+                && ap.iter().zip(bp).all(|(a, b)| hole_shape_matches(a, b))
+                && hole_shape_matches(ar, br)
         }
         (Ty::Struct(a, aa), Ty::Struct(b, ba)) => {
-            a == b && aa.len() == ba.len() && aa.iter().zip(ba).all(|(a, b)| matches(a, b))
+            a == b
+                && aa.len() == ba.len()
+                && aa.iter().zip(ba).all(|(a, b)| hole_shape_matches(a, b))
         }
         (Ty::Enum(a, aa), Ty::Enum(b, ba)) => {
-            a == b && aa.len() == ba.len() && aa.iter().zip(ba).all(|(a, b)| matches(a, b))
+            a == b
+                && aa.len() == ba.len()
+                && aa.iter().zip(ba).all(|(a, b)| hole_shape_matches(a, b))
         }
         _ => candidate == expected,
     }

@@ -364,8 +364,10 @@ An effectful function value is being stored, returned, or otherwise kept.
 
 A bare `fn` type in *parameter* position is effect-polymorphic: `map(xs, f)` has
 whatever effects `f` has, and neither signature says a word about it. But a bare
-`fn` type in *data* means pure, so a function value that escapes — into a
-struct, a list, a return — has to be one.
+`fn` type in *data* means authority-free, so a function value that escapes — into
+a struct, a list, a return — must not exercise authority. That does not mean
+referentially pure: state, suspension, termination, determinism, and uncertainty
+are separate behavior facets.
 
     fn later() -> fn() {
         fn() { print(\"hi\") }      // error: this closure uses io

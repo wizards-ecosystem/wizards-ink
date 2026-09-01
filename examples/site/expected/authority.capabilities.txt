@@ -3,7 +3,7 @@ running it can:
   io
 
 calling its public API can:
-  nothing — this cannot touch the world
+  nothing — no compiler-reported authority
 
 running its tests can:
   fs.read

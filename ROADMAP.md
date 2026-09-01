@@ -98,14 +98,22 @@ insertion/elision, and reuse remain v0.2 VM-engine work.
   `Value`/`Heap` underneath, and one shared builtin implementation. It is the default
   backend for `wzi run` and `wzi test`; `--tree-walk` selects the reference one.
   ~2.1x faster than the tree-walker on call- and arithmetic-heavy code, before any
-  memory-engine work. Gate held by a **differential test**: every corpus program,
-  every test block, and eighteen semantics probes must produce byte-identical output
-  on both backends, including the text and stack trace of every panic.
-- **Memory engine and native performance tier (done; retained gate held)**: WIR-M owns
+  memory-engine work. Gate held by a **differential test**: every corpus program and
+  test block in the shared non-concurrent subset, plus eighteen semantics probes, must
+  produce byte-identical output on both backends, including the text and stack trace of
+  every panic. VM-only structured concurrency is outside that overlap; the tree walker
+  refuses it explicitly.
+- **Memory engine and native performance tier (performance gate held; v0.4 conformance
+  gate open)**: WIR-M owns
   explicit duplicate, borrow, transfer, and CFG-edge release operations; raw non-atomic
   headers, immortal literal strings, COW uniqueness, exact-type same-frame reuse, and
-  budgeted per-green-thread deferred destruction are implemented and counter-tested.
-  Miri holds the raw allocator paths. Representation-specialized slots, borrowed
+  budgeted per-green-thread deferred destruction on scheduler ticks are implemented and
+  counter-tested. Task finalization still drains its remaining queue synchronously and
+  without the accepted per-turn bound; this is the remaining memory-model conformance
+  blocker for v0.4, even though it leaves no live objects
+  ([readiness audit](docs/research/self-hosting-readiness-2026-09-01.md)). Targeted nightly
+  Miri tests hold the raw allocator, reuse, and deferred paths. Representation-specialized
+  slots, borrowed
   projections, typed loop/immediate operations, reusable payload storage, active-frame
   pooling, and heap-object-only deferred budgets materially reduce the first measurements,
   while the historical allocation-free bytecode baseline still missed native Go by
@@ -190,11 +198,12 @@ insertion/elision, and reuse remain v0.2 VM-engine work.
 - **Compiler query API (done)** ([design/compiler-architecture.md](docs/design/compiler-architecture.md),
   [design/tooling.md](docs/design/tooling.md)): `wizc::api::Session` answers
   `diagnostics`, `typeAt`, `expectedType`, `allowedEffects`, `symbols`, `hover`,
-  `definition`, `effects`, `format` and `explain`, and three frontends sit on one shared
-  dispatch table: `wzi serve` (a JSON object per line), `wzi lsp` (diagnostics, hover,
-  go-to-definition, completion ranked by what would fit, formatting) and `wzi mcp`
-  (whose tool list is generated
-  from the table). `wzi explain <code>` carries the long-form answer for the codes a
+  `definition`, `effects`, `format` and `explain`. Three frontends use that query engine:
+  `wzi serve` is a JSON object per line; `wzi mcp` exposes the same catalogue through a
+  tool list generated from their shared dispatch table; and `wzi lsp` maps diagnostics,
+  hover, go-to-definition, completion, formatting, and its other supported editor
+  operations into the engine. `wzi explain <code>` carries the long-form answer for the
+  codes a
   newcomer trips over, gated by a test that every explained code is one the compiler
   still emits, and `wzi check --format sarif` emits SARIF 2.1.0 for code scanning.
   `expectedType` answers **between tokens** on recovered expression paths too: the
@@ -238,7 +247,9 @@ value out of its place rather than reading a copy beside it. Reading it out was 
 It left the slot holding a second reference, so `Rc::make_mut` copied every time and the
 copy-on-write behaviour memory.md asks this placeholder to make real from day one was
 not real at all. 200k pushes went from 3m0.6s to 0.26s, and the differential gate, which
-runs every corpus program on both backends, is no longer the slowest thing in the suite.
+runs every shared non-concurrent corpus program on both backends and separately checks
+explicit tree-walker refusal plus VM execution for concurrency, is no longer the slowest
+thing in the suite.
 
 The first comparison failed honestly: the published VM medians were 26×–790× Go even
 where counters proved no hot-loop allocation or near-total reuse. That evidence moved
@@ -414,9 +425,10 @@ five were decided the same day; what follows is the work they schedule, not the 
 
 - **The generated corpus harness** ([ADR-0041](docs/decisions/0041-evidence-source.md)):
   agents write Wizzy against the spec and the compiler's own queries with no examples in
-  context, everything runs on both backends, and what fails is triaged into a compiler
-  bug, a diagnostic that did not teach, or *the language made this hard to say*. Only the
-  third reopens a decision. It is v0.2 work because the exit gate is the first
+  context, every case in the backends' shared supported subset runs on both, and what fails
+  is triaged into a compiler bug, a diagnostic that did not teach, or *the language made
+  this hard to say*. Only the third reopens a decision. It is v0.2 work because the exit
+  gate is the first
   interpretation of [ADR-0016](docs/decisions/0016-corpus-split-and-gates.md) with real
   weight, and it should not be the first one made with no evidence behind it
 - `wzi fix` stops writing inferred clauses, and hover, `wzi effects` and the doc renderer
@@ -459,5 +471,7 @@ Unchanged from the vision: not a C replacement for kernels; no dependent types,
 quantifiers, or proof authoring, [ADR-0036](docs/decisions/0036-verification-dial.md)
 draws the line at decidable quantifier-free refinements, and everything past it stays
 out; no mandatory AI anywhere in the toolchain; an LLM is never required to parse,
-compile, or run Wizzy. Determinism is a *scoped goal*: builds are reproducible, and runtime nondeterminism
-enters only through declared effects (`random`, `time`, `net`, concurrency).
+compile, or run Wizzy. Determinism is a *scoped goal*: reproducible builds remain a v0.4
+gate, while the current scheduler is reproducible under controlled inputs. Runtime
+behavior may vary through declared host effects (including I/O, filesystem, environment,
+time, randomness, network, and host behavior) and through concurrency.

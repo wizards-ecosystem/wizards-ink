@@ -467,25 +467,30 @@ pub fn run(input: &mut dyn BufRead, out: &mut dyn Write) -> std::io::Result<()> 
                         continue;
                     }
                 };
-                // After a `.`, offer what can follow it; everywhere else, offer
-                // everything nameable. `members` answers with nothing when the
-                // cursor is not after a dot, which is the same test.
-                let members = match at(&mut service, &position, "members") {
-                    Ok(value) => match value.as_array() {
-                        Some(members) => members.clone(),
-                        None => {
-                            request_failed(out, id, "members query returned no array")?;
-                            continue;
-                        }
-                    },
+                // After a `.`, offer only what can follow it; everywhere else,
+                // offer everything nameable. A real member position may have
+                // no legal candidates, which is distinct from being elsewhere.
+                let member_context = match member_context(&service, &position) {
+                    Ok(context) => context,
                     Err(message) => {
                         invalid_params(out, id, &message)?;
                         continue;
                     }
                 };
+                let is_member_context = member_context.is_some();
+                let members = match serde_json::to_value(member_context.unwrap_or_default()) {
+                    Ok(Value::Array(members)) => members,
+                    Ok(_) => unreachable!("a symbol list serializes as an array"),
+                    Err(error) => {
+                        request_failed(out, id, &format!("cannot encode members: {error}"))?;
+                        continue;
+                    }
+                };
                 // Away from a dot, the compiler already knows what belongs
                 // here — a cursor is a hole — so what would fit sorts first.
-                let ranked = if members.is_empty() {
+                let ranked = if is_member_context {
+                    Vec::new()
+                } else {
                     match fitting(&mut service, &position) {
                         Ok(ranked) => ranked,
                         Err(message) => {
@@ -493,10 +498,10 @@ pub fn run(input: &mut dyn BufRead, out: &mut dyn Write) -> std::io::Result<()> 
                             continue;
                         }
                     }
-                } else {
-                    Vec::new()
                 };
-                let symbols = if members.is_empty() {
+                let symbols = if is_member_context {
+                    members
+                } else {
                     match at(&mut service, &position, "symbols") {
                         Ok(value) => match value.as_array() {
                             Some(symbols) => symbols.clone(),
@@ -510,8 +515,6 @@ pub fn run(input: &mut dyn BufRead, out: &mut dyn Write) -> std::io::Result<()> 
                             continue;
                         }
                     }
-                } else {
-                    members
                 };
                 match completion_items(&symbols, &ranked, client_capabilities) {
                     Ok(items) => {
@@ -821,17 +824,32 @@ fn at(service: &mut Service, position: &LspPosition, method: &str) -> Result<Val
     )
 }
 
+fn member_context(
+    service: &Service,
+    position: &LspPosition,
+) -> Result<Option<Vec<wizc::api::Symbol>>, String> {
+    let offset = query_offset(service, position)?;
+    service.member_context(&position.path, offset)
+}
+
 fn query_column(service: &Service, position: &LspPosition) -> Result<u32, String> {
+    let offset = query_offset(service, position)?;
     let Some(session) = service.session_of(&position.path) else {
         return Ok(position.character);
     };
-    let offset = session
-        .offset_of_utf16(&position.path, position.line, position.character)
-        .ok_or("position does not fall on a UTF-16 boundary in the document")?;
     session
         .at(&position.path, offset)
         .map(|at| at.column)
         .ok_or_else(|| "position does not fall in the document".to_string())
+}
+
+fn query_offset(service: &Service, position: &LspPosition) -> Result<u32, String> {
+    let Some(session) = service.session_of(&position.path) else {
+        return Ok(position.character);
+    };
+    session
+        .offset_of_utf16(&position.path, position.line, position.character)
+        .ok_or_else(|| "position does not fall on a UTF-16 boundary in the document".to_string())
 }
 
 fn rename_at(service: &mut Service, params: &Value) -> Result<Value, String> {

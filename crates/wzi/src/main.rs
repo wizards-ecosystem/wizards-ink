@@ -834,7 +834,7 @@ fn capabilities(file: Option<&Path>, json: bool) -> ExitCode {
     let show = |title: &str, requirements: &[wizc::authority::Requirement]| {
         println!("{title}");
         if requirements.is_empty() {
-            println!("  nothing — this cannot touch the world");
+            println!("  nothing — no compiler-reported authority");
             return;
         }
         for requirement in requirements {

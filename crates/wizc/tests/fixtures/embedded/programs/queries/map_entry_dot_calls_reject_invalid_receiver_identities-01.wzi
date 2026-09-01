@@ -1,0 +1,5 @@
+fn main() {
+    var groups = Map<String, List<Int>>()
+    groups["k"] = []
+    let _ = groups["k"].len()
+}

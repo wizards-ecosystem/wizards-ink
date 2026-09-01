@@ -155,7 +155,8 @@ weak-reference or cycle-detector fallback; see [memory.md](memory.md).
 ## Automatic parallelism: an experiment, not a promise
 
 The dependency graph of a straight-line body (`profile`/`orders`/`friends` all depend
-only on `id`) is fully visible to the compiler, and pure calls are provably reorderable —
-auto-parallelizing them is a **research experiment** for after v0.3, gated on
-demonstrated wins in determinism, debuggability, and real performance. Until then,
-parallelism is what `spawn` says it is.
+only on `id`) is fully visible to the compiler. Calls that satisfy the full query-safe
+predicate may become candidates for reordering after dependency and alias checks; an
+empty `uses` projection is not enough. Auto-parallelizing them is a **research
+experiment** for after v0.3, gated on demonstrated wins in determinism, debuggability,
+and real performance. Until then, parallelism is what `spawn` says it is.

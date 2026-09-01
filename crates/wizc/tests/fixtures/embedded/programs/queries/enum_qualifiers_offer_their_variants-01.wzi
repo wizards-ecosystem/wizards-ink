@@ -1,0 +1,95 @@
+import types as types
+import types.TokenKind as Kind
+import types.Wrapped as Wrapped
+
+enum LocalKind {
+    Ready
+    Failed(String)
+}
+
+enum LocalWrapped {
+    LocalWrapped(Int)
+    Empty
+}
+
+enum Marker {
+    Marker
+    Other
+}
+
+enum Packet {
+    Packet(Int)
+    Other
+}
+
+fn from_option(value: Int?) -> Int {
+    match value {
+        Option.Some(item) => item
+        Option.None => 0
+    }
+}
+
+fn from_result(value: Result<Int, String>) -> Int {
+    match value {
+        Result.Ok(item) => item
+        Result.Err(_) => 0
+    }
+}
+
+fn from_desc(value: Desc<Int>) -> Int {
+    match value {
+        Desc.Desc(item) => item
+    }
+}
+
+fn from_local_wrapped(value: LocalWrapped) -> Int {
+    match value {
+        LocalWrapped.LocalWrapped(item) => item
+        LocalWrapped.Empty => 0
+    }
+}
+
+fn from_wrapped(value: Wrapped) -> Int {
+    match value {
+        Wrapped.Wrapped(item) => item
+        Wrapped.Empty => 0
+    }
+}
+
+fn from_module_wrapped(value: types.Wrapped) -> Int {
+    match value {
+        types.Wrapped.Wrapped(item) => item
+        types.Wrapped.Empty => 0
+    }
+}
+
+fn label(_marker: Marker) -> String {
+    "marker"
+}
+
+fn kind(_make: fn(Int) -> Packet) -> String {
+    "packet"
+}
+
+fn main() {
+    let _ = LocalKind.Ready
+    let _ = Kind.Word("wizzy")
+    let _ = types.TokenKind.End
+    let option: Int? = Option.Some(1)
+    let result: Result<Int, String> = Result.Ok(1)
+    let desc: Desc<Int> = Desc.Desc(1)
+    let local_wrapped: LocalWrapped = LocalWrapped.LocalWrapped(1)
+    let wrapped: Wrapped = Wrapped.Wrapped(1)
+    let module_wrapped: types.Wrapped = types.Wrapped.Wrapped(2)
+    let _: Marker = Marker.Marker
+    let _ = Marker.label()
+    let _ = kind(Packet)
+    let _ = Packet.kind()
+    let _ = ParseError.Invalid("not a number")
+    let _ = from_option(option)
+    let _ = from_result(result)
+    let _ = from_desc(desc)
+    let _ = from_local_wrapped(local_wrapped)
+    let _ = from_wrapped(wrapped)
+    let _ = from_module_wrapped(module_wrapped)
+}

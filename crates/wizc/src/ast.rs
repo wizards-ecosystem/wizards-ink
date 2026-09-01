@@ -527,7 +527,7 @@ pub enum TypeRefKind {
         params: Vec<TypeId>,
         ret: Option<TypeId>,
         /// A written effect row. Bare in parameter position means
-        /// effect-polymorphic; bare anywhere else means pure.
+        /// effect-polymorphic; bare anywhere else means authority-free.
         uses: Option<UsesClause>,
     },
 }

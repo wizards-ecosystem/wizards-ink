@@ -21,7 +21,7 @@ pub struct Entry {
     pub kind: &'static str,
     pub name: String,
     pub signature: String,
-    /// What the current body is inferred to do.
+    /// Authority the current body is inferred to exercise.
     pub effects: Vec<String>,
     /// The written authority ceiling, when the source has one.
     pub declared: Option<Vec<String>>,
@@ -251,7 +251,7 @@ pub fn render(session: &Session, private: bool) -> String {
             }
             if entry.effects.is_empty() && entry.kind == "fn" {
                 page.push_str(
-                    "<p class=\"pure\">inferred: authority-free — the current body cannot touch the world</p>",
+                    "<p class=\"authority-free\">inferred authority: none — this does not imply purity</p>",
                 );
             } else if !entry.effects.is_empty() {
                 page.push_str(&format!(
@@ -354,7 +354,7 @@ pre { font: 14px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; margin: .4r
       padding: .7rem .9rem; background: color-mix(in srgb, var(--ink) 5%, transparent);
       border-radius: 6px; overflow-x: auto }
 p { margin: .5rem 0 }
-.uses, .pure, .contract { font: 13px ui-monospace, SFMono-Regular, Menlo, monospace;
+.uses, .authority-free, .contract { font: 13px ui-monospace, SFMono-Regular, Menlo, monospace;
                           color: var(--dim) }
 .undocumented, .empty { color: var(--dim); font-style: italic }
 @media (max-width: 44rem) {

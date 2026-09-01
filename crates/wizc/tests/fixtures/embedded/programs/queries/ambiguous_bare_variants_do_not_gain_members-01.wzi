@@ -1,0 +1,27 @@
+enum First {
+    Same(Int)
+}
+
+enum Second {
+    Same(String)
+}
+
+struct Same {
+    value: Bool
+}
+
+fn first_kind(_make: fn(Int) -> First) -> String {
+    "first"
+}
+
+fn second_kind(_make: fn(String) -> Second) -> String {
+    "second"
+}
+
+fn struct_kind(_make: fn(Bool) -> Same) -> String {
+    "struct"
+}
+
+fn main() {
+    let _ = Same.first_kind()
+}

@@ -9,8 +9,9 @@
 //! polymorphic rather than a claim of purity (docs/design/effects.md).
 //!
 //! The rank-1 boundary is where a function value stops being an argument: a
-//! function value that is stored, returned, or otherwise escapes must be pure,
-//! because a bare `fn` type in data means pure. Effect rows in types — the
+//! function value that is stored, returned, or otherwise escapes must be
+//! authority-free, because a bare `fn` type in data constrains authority, not
+//! the other behavior facets. Effect rows in types — the
 //! escape hatch for storing an effectful callback — arrive with v0.3.
 
 use std::collections::{BTreeSet, HashMap};
@@ -515,10 +516,10 @@ fn tables_mut(tables: &mut [ModuleTables], module: ModuleId) -> &mut ModuleTable
 }
 
 /// Where a function-valued expression sits, which decides whether it may carry
-/// effects at all.
+/// authority at all.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Position {
-    /// Any ordinary value position: a function value here must be pure.
+    /// Any ordinary value position: a function value here must be authority-free.
     Value,
     /// An argument to an effect-polymorphic parameter: effects flow to us.
     PolyArg,
@@ -543,8 +544,8 @@ struct Scope {
 /// This is carried **across** walks of the same function and only ever grows,
 /// which is what makes the analysis flow-insensitive rather than
 /// source-order-sensitive: a slot assigned late in a loop body is still known
-/// to be effectful when the loop runs again. A single linear walk would call it
-/// pure, and a bare signature would then be a lie.
+/// to exercise authority when the loop runs again. A single linear walk would call it
+/// authority-free, and a bare signature would then be a lie.
 pub type SlotEffects = HashMap<(Option<ExprId>, u32), FnEffects>;
 
 /// What one walk of one body learned.
@@ -1003,7 +1004,7 @@ impl<'a> Walker<'a> {
     }
 
     /// A function value has landed somewhere. Only three landing places may
-    /// carry effects; everywhere else, a bare `fn` type means pure.
+    /// carry authority; everywhere else, a bare `fn` type means authority-free.
     fn place_fn_value(&mut self, expr: ExprId, position: Position, found: FnEffects) {
         if found.is_empty() {
             return;

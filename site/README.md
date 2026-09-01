@@ -157,10 +157,12 @@ Before the first public deployment, a maintainer must:
 2. connect the repository and preview builds in that host's UI;
 3. choose the public domain and set the exact `SITE_URL` (and `BASE_PATH` if needed);
 4. set the repository homepage after the site is public;
-5. rasterize `public/social-card.svg` to a 1200 by 630 PNG, update both metadata paths,
-   and set the repository social preview, because major social crawlers do not reliably
-   accept SVG preview images; and
-6. decide whether GitHub Discussions should be enabled before adding any Discussions
+5. rasterize `public/social-card.svg` to a 1200 by 630 PNG for the site's Open Graph
+   metadata and update both metadata paths, because major social crawlers do not reliably
+   accept SVG preview images;
+6. rasterize the same canonical artwork to a separate 1280 by 640 PNG and set it as the
+   GitHub repository social preview; and
+7. decide whether GitHub Discussions should be enabled before adding any Discussions
    link. The current Community page uses Contributions and Issues only.
 
 These are external publication decisions, not build blockers. No credentials or paid

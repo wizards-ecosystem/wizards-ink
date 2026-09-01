@@ -1,0 +1,90 @@
+import types as types
+import types.RemoteUser as ImportedUser
+
+struct User {
+    name: String
+}
+
+struct Bucket {
+    items: List<Int>
+}
+
+enum Marker {
+    Marker
+    Other
+}
+
+enum Packet {
+    Packet(Int)
+    Other
+}
+
+fn describe(user: User) -> String { user.name }
+
+fn rename(user: inout User) {
+    user.name = "renamed"
+}
+
+fn same<T>(_pair: (T, T)) -> Bool { true }
+
+fn label(_marker: Marker) -> String { "marker" }
+
+fn packet_kind(_make: fn(Int) -> Packet) -> String { "packet" }
+
+fn constructor_kind(_make: fn(String) -> User) -> String { "local" }
+
+fn remote_kind(_make: fn(String) -> types.RemoteUser) -> String { "remote" }
+
+fn takes_remote(_user: types.RemoteUser) -> Int { 1 }
+
+fn touch(_entry: List<Int>?) -> Int { 10 }
+
+fn touch(items: inout List<Int>, value: Int) -> Int {
+    items.push(value)
+    items.len()
+}
+
+fn from_option(value: User?) -> String {
+    match value {
+        Option.Some(user) => user.name
+        Option.None => "none"
+    }
+}
+
+fn main() uses io {
+    var user = User(name: "Ada")
+    let shown = user // trivia stays inside the continuation
+        .describe()
+    let maybe: Option<User> = Some(user)
+    let pattern = from_option(maybe)
+    let _: User? = Option.Some(user)
+    let _: Desc<Int> = Desc.Desc(1)
+    let marker: Marker = Marker.Marker
+    let marker_label = marker.label()
+    let packet_direct = packet_kind(Packet)
+    let packet_dot = Packet.packet_kind()
+    let constructor_direct = constructor_kind(User)
+    let constructor_local = User.constructor_kind()
+    let constructor_imported_direct = remote_kind(ImportedUser)
+    let constructor_imported = ImportedUser.remote_kind()
+    let constructor_qualified_direct = remote_kind(types.RemoteUser)
+    let constructor_qualified = types.RemoteUser.remote_kind()
+    let module_value = types.exported_value()
+    let optional = maybe?.
+        name
+    let hetero = (1, "one")
+    let _ = hetero.same()
+    var groups = Map<String, List<Int>>()
+    groups["k"] = []
+    let read = groups["k"].touch()
+    let placed = groups["k"].touch(1)
+    var buckets = Map<String, Bucket>()
+    buckets["k"] = Bucket(items: [])
+    buckets["k"].items.push(2)
+    var outer = Map<String, Map<String, List<Int>>>()
+    outer["a"] = ["b": []]
+    outer["a"]["b"].push(3)
+    print(
+        "{shown} {pattern} {optional.unwrap_or("none")} {marker_label} {packet_direct} {packet_dot} {constructor_direct} {constructor_local} {constructor_imported_direct} {constructor_imported} {constructor_qualified_direct} {constructor_qualified} {module_value} {read} {placed}",
+    )
+}

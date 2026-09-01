@@ -1,0 +1,15 @@
+fn run_now(action: fn()) {
+    action()
+}
+
+fn replace(entry: inout List<Int>?) {
+    entry = None
+}
+
+fn main() {
+    var groups = Map<String, List<Int>>()
+    groups["k"] = []
+    run_now(fn() { groups["k"].push(1) })
+    let later = fn() { groups["k"].push(2) }
+    later()
+}

@@ -6,7 +6,7 @@ use crate::check::types::*;
 use std::collections::BTreeSet;
 
 use crate::check::traits::{self, Trait};
-use crate::check::world::{Builtin, TypeDef, ValueDef, World};
+use crate::check::world::{Builtin, ReceiverUse, TypeDef, ValueDef, World};
 use crate::check::{
     ArgSource, Binding, BodyInfo, CallRes, CallTarget, CaptureSource, ClosureInfo, IndexKind,
     ModuleTables, NameRes, PatRes, StorageRoot,
@@ -224,6 +224,11 @@ struct MethodReceiver {
     expr: ExprId,
     ty: Ty,
     optional: bool,
+}
+
+enum CallReceiver {
+    Known(ExprId, Ty),
+    Contextual(ExprId),
 }
 
 struct Checkpoint {
@@ -1019,12 +1024,39 @@ impl<'a> Checker<'a> {
     // ---- name resolution ----
 
     fn resolve_name(&mut self, name: &str) -> Resolved {
+        if let Some(local) = self.resolve_local_name(name) {
+            return local;
+        }
+        self.resolve_nonlocal_name(name)
+    }
+
+    fn resolve_field_base_name(&mut self, name: &str, member: &str) -> Resolved {
+        if let Some(local) = self.resolve_local_name(name) {
+            return local;
+        }
+        if let Some(def) = self
+            .world
+            .field_type_qualifier_for_member(self.module_id, name, member)
+        {
+            return match def {
+                TypeDef::Enum(id) => Resolved::EnumType(id),
+                TypeDef::Struct(id) => Resolved::StructType(id),
+            };
+        }
+        self.resolve_nonlocal_name(name)
+    }
+
+    fn resolve_local_name(&mut self, name: &str) -> Option<Resolved> {
         if let Some((res, ty, _, is_fn_param, _)) = self.lookup_local(name) {
             if is_fn_param && !self.allow_fn_param {
                 // Reported at the use site by the caller via Resolved::Value check.
             }
-            return Resolved::Value(res, ty);
+            return Some(Resolved::Value(res, ty));
         }
+        None
+    }
+
+    fn resolve_nonlocal_name(&mut self, name: &str) -> Resolved {
         let module = self.world.module(self.module_id);
         if let Some(def) = module.values.get(name) {
             return self.value_def_to_resolved(def.clone());
@@ -1058,12 +1090,8 @@ impl<'a> Checker<'a> {
                 TypeDef::Struct(id) => Resolved::StructType(id),
             };
         }
-        match name {
-            "Option" => return Resolved::EnumType(self.world.option),
-            "Result" => return Resolved::EnumType(self.world.result),
-            "ParseError" => return Resolved::EnumType(self.world.parse_error),
-            "Desc" => return Resolved::EnumType(self.world.desc),
-            _ => {}
+        if let Some(id) = self.world.prelude_enum(name) {
+            return Resolved::EnumType(id);
         }
         Resolved::Unknown
     }
@@ -1122,17 +1150,7 @@ impl<'a> Checker<'a> {
                 let bounds = info.bounds.clone();
                 let what = info.name.clone();
                 let args = self.instantiate(&bounds, &what);
-                let payload: Vec<Ty> = info.variants[idx as usize]
-                    .1
-                    .iter()
-                    .map(|t| t.instantiate(&args))
-                    .collect();
-                let enum_ty = Ty::Enum(enm, args);
-                let ty = if payload.is_empty() {
-                    enum_ty
-                } else {
-                    Ty::Fn(payload, Box::new(enum_ty))
-                };
+                let ty = self.world.variant_value_type(enm, idx, &args);
                 Resolved::Value(NameRes::Variant(enm, idx), ty)
             }
         }
@@ -1155,15 +1173,18 @@ impl<'a> Checker<'a> {
     /// `Int` either — and `send` suggested `len` right back.
     fn suggest_for(&mut self, name: &str, receiver: &Ty) -> Option<String> {
         let mut best: Option<(usize, String)> = None;
-        for candidate in self.nameable() {
+        for candidate in self.world.ufcs_names(self.module_id, receiver) {
             let Some(distance) = near(&candidate, name) else {
                 continue;
             };
             // Nothing is better than a suggestion that does not compile: the
             // message this decorates is *about* the first-parameter test, so
             // the suggestion has to pass it.
-            let fits = !self.candidates_for(&candidate, receiver).is_empty()
-                || self.builtin_takes_first(&candidate, receiver);
+            let known = self.u.known(receiver);
+            let fits = !self
+                .world
+                .ufcs_candidates(self.module_id, &candidate, &known, &self.param_bounds)
+                .is_empty();
             if !fits {
                 continue;
             }
@@ -1175,25 +1196,6 @@ impl<'a> Checker<'a> {
             }
         }
         best.map(|(_, name)| name)
-    }
-
-    /// Whether a builtin under this name takes such a receiver.
-    fn builtin_takes_first(&self, name: &str, receiver: &Ty) -> bool {
-        let Some(ValueDef::Builtins(set)) = self.world.prelude_values.get(name).cloned() else {
-            return false;
-        };
-        set.iter().any(|id| {
-            let sig = self.world.builtin(*id);
-            let params = sig.params.clone();
-            let generics = sig.generics as usize;
-            let receiver = self.u.known(receiver);
-            let mut probe = Unifier::default();
-            let args = probe.fresh_many(generics);
-            match params.first() {
-                Some(first) => probe.unify(&receiver, &first.instantiate(&args)).is_ok(),
-                None => false,
-            }
-        })
     }
 
     /// Every name a program could write here.
@@ -1682,7 +1684,7 @@ impl<'a> Checker<'a> {
         if let ExprKind::Name(base_name) = &self.ast.expr(base).kind
             && !optional
         {
-            match self.resolve_name(base_name) {
+            match self.resolve_field_base_name(base_name, &name.text) {
                 Resolved::Module(id) => {
                     return self.module_member(expr, id, name, span);
                 }
@@ -1799,7 +1801,7 @@ impl<'a> Checker<'a> {
         let Resolved::Module(module) = self.resolve_name(&module_name) else {
             return None;
         };
-        match self.world.module(module).types.get(&type_name).copied() {
+        match self.world.declared_type(module, &type_name) {
             Some(TypeDef::Enum(id)) => {
                 self.check_type_visibility(
                     TypeDef::Enum(id),
@@ -1902,7 +1904,7 @@ impl<'a> Checker<'a> {
         span: Span,
     ) -> Ty {
         let module_name = self.world.module(module).name.clone();
-        match self.world.module(module).types.get(&name.text).copied() {
+        match self.world.declared_type(module, &name.text) {
             Some(TypeDef::Struct(id)) => {
                 self.check_type_visibility(TypeDef::Struct(id), &module_name, span);
                 if self.sealed_struct(id, span) {
@@ -2030,12 +2032,7 @@ impl<'a> Checker<'a> {
         let bounds = info.bounds.clone();
         let what = info.name.clone();
         let args = self.instantiate(&bounds, &what);
-        let fields: Vec<Ty> = info
-            .fields
-            .iter()
-            .map(|(_, ty)| ty.instantiate(&args))
-            .collect();
-        Ty::Fn(fields, Box::new(Ty::Struct(id, args)))
+        self.world.struct_value_type(id, &args)
     }
 
     fn resolved_variant_value(&mut self, expr: ExprId, enm: EnumId, variant: u32) -> Ty {
@@ -2047,17 +2044,7 @@ impl<'a> Checker<'a> {
         let bounds = info.bounds.clone();
         let what = info.name.clone();
         let args = self.instantiate(&bounds, &what);
-        let payload: Vec<Ty> = info.variants[variant as usize]
-            .1
-            .iter()
-            .map(|ty| ty.instantiate(&args))
-            .collect();
-        let enum_ty = Ty::Enum(enm, args);
-        if payload.is_empty() {
-            enum_ty
-        } else {
-            Ty::Fn(payload, Box::new(enum_ty))
-        }
+        self.world.variant_value_type(enm, variant, &args)
     }
 
     fn struct_constructor_fits(&self, id: StructId, expected: &Ty) -> bool {
@@ -2078,17 +2065,7 @@ impl<'a> Checker<'a> {
         let info = self.world.enum_info(enm);
         let mut probe = Unifier::default();
         let args = probe.fresh_many(info.generics as usize);
-        let payload: Vec<Ty> = info.variants[variant as usize]
-            .1
-            .iter()
-            .map(|ty| ty.instantiate(&args))
-            .collect();
-        let enum_ty = Ty::Enum(enm, args);
-        let candidate = if payload.is_empty() {
-            enum_ty
-        } else {
-            Ty::Fn(payload, Box::new(enum_ty))
-        };
+        let candidate = self.world.variant_value_type(enm, variant, &args);
         probe.unify(&candidate, &self.u.resolve(expected)).is_ok()
     }
 
@@ -2527,7 +2504,7 @@ impl<'a> Checker<'a> {
         expr: ExprId,
         target: CallTarget,
         args: &[ast::Arg],
-        receiver: Option<(ExprId, Ty)>,
+        receiver: Option<CallReceiver>,
         span: Span,
     ) -> Ty {
         struct ParamView {
@@ -2604,12 +2581,26 @@ impl<'a> Checker<'a> {
         // Map arguments to parameters: positional first, then labeled in any order.
         let offset = usize::from(receiver.is_some());
         let mut filled: Vec<Option<ArgSource>> = vec![None; params.len()];
-        if let Some((recv_expr, recv_ty)) = &receiver {
+        if let Some(receiver) = &receiver {
             if params.is_empty() {
                 self.error("arity", span, "this function takes no arguments");
             } else {
-                let recv_span = self.ast.expr(*recv_expr).span;
-                self.unify_at(recv_ty, &params[0].ty.clone(), recv_span, "the receiver");
+                match receiver {
+                    CallReceiver::Known(recv_expr, recv_ty) => {
+                        let recv_span = self.ast.expr(*recv_expr).span;
+                        self.unify_at(recv_ty, &params[0].ty.clone(), recv_span, "the receiver");
+                    }
+                    CallReceiver::Contextual(recv_expr) => {
+                        let param = &params[0];
+                        let recv_span = self.ast.expr(*recv_expr).span;
+                        if param.inout {
+                            let place_ty = self.check_place(*recv_expr, true);
+                            self.unify_at(&place_ty, &param.ty, recv_span, "the receiver");
+                        } else {
+                            self.infer_arg(*recv_expr, Some(&param.ty), param.nonescaping);
+                        }
+                    }
+                }
                 filled[0] = Some(ArgSource::Receiver);
             }
         }
@@ -2743,7 +2734,9 @@ impl<'a> Checker<'a> {
         let held_receiver = receiver
             .as_ref()
             .filter(|_| params.first().is_some_and(|p| p.inout))
-            .map(|(e, _)| *e);
+            .map(|receiver| match receiver {
+                CallReceiver::Known(expr, _) | CallReceiver::Contextual(expr) => *expr,
+            });
         self.check_exclusivity(args, held_receiver, span);
         self.insert_call_res(
             expr,
@@ -2820,20 +2813,31 @@ impl<'a> Checker<'a> {
             }
             return Ty::Error;
         }
-        let mut fits: Vec<FnId> = Vec::new();
-        for id in set {
-            let label_fits = first.label.as_ref().is_none_or(|label| {
-                self.world
-                    .fn_info(*id)
-                    .params
-                    .first()
-                    .and_then(|param| param.label.as_deref())
-                    == Some(label.text.as_str())
-            });
-            if label_fits && self.fn_takes_first(*id, &first_ty) {
-                fits.push(*id);
-            }
-        }
+        let known_first = self.u.known(&first_ty);
+        let label_fits: Vec<FnId> = set
+            .iter()
+            .copied()
+            .filter(|id| {
+                first.label.as_ref().is_none_or(|label| {
+                    self.world
+                        .fn_info(*id)
+                        .params
+                        .first()
+                        .and_then(|param| param.label.as_deref())
+                        == Some(label.text.as_str())
+                })
+            })
+            .collect();
+        let fits = self
+            .world
+            .function_candidates(
+                self.module_id,
+                &label_fits,
+                &known_first,
+                &self.param_bounds,
+            )
+            .for_checking()
+            .functions;
         match fits.as_slice() {
             [id] => self.check_fn_call(expr, CallTarget::Fn(*id), args, None, span),
             [] => {
@@ -2872,76 +2876,6 @@ impl<'a> Checker<'a> {
             )
     }
 
-    /// The functions this name could mean, given a first argument.
-    ///
-    /// A module's own definitions **shadow** the prelude's and the receiver
-    /// type's home module, the way a local binding shadows an outer one.
-    /// Without that rule a direct call and a dot-call disagreed on the same
-    /// arguments: the direct one picked the local function silently while the
-    /// dot-call called it ambiguous, and the ambiguity was unqualifiable
-    /// because there is no name for the prelude.
-    fn candidates_for(&self, name: &str, first_ty: &Ty) -> Vec<FnId> {
-        if matches!(self.u.shallow(first_ty), Ty::Error) {
-            return Vec::new();
-        }
-        let fits = |checker: &Self, set: Vec<FnId>| -> Vec<FnId> {
-            let mut out: Vec<FnId> = Vec::new();
-            for id in set {
-                if checker.fn_takes_first(id, first_ty) && !out.contains(&id) {
-                    out.push(id);
-                }
-            }
-            out
-        };
-        let local = self
-            .world
-            .module(self.module_id)
-            .values
-            .get(name)
-            .map(|def| def.fns().to_vec())
-            .unwrap_or_default();
-        let local = fits(self, local);
-        if !local.is_empty() {
-            return local;
-        }
-        // The receiver's home module ([ADR-0092]): a function written beside
-        // the type it takes is callable on that type. Only `pub` crosses, and
-        // candidacy follows the type rather than the import list, so adding
-        // an import cannot change what an existing dot-call means.
-        let mut outer = self
-            .home_module(first_ty)
-            .filter(|home| *home != self.module_id)
-            .map(|home| {
-                self.world
-                    .module(home)
-                    .values
-                    .get(name)
-                    .map(|def| def.fns().to_vec())
-                    .unwrap_or_default()
-                    .into_iter()
-                    .filter(|id| self.world.fn_info(*id).is_pub)
-                    .collect::<Vec<_>>()
-            })
-            .unwrap_or_default();
-        outer.extend(
-            self.world
-                .prelude_fns
-                .get(name)
-                .cloned()
-                .unwrap_or_default(),
-        );
-        fits(self, outer)
-    }
-
-    /// The module a nominal type is declared in. A type parameter, a tuple, a
-    /// function type and every structural type have none.
-    fn home_module(&self, ty: &Ty) -> Option<ModuleId> {
-        match self.u.shallow(ty) {
-            Ty::Struct(id, _) => Some(self.world.struct_info(id).module),
-            Ty::Enum(id, _) => Some(self.world.enum_info(id).module),
-            _ => None,
-        }
-    }
     /// The argument that fills the first parameter, when it was written with
     /// a label rather than by position.
     ///
@@ -3750,41 +3684,155 @@ impl<'a> Checker<'a> {
 
     /// Every function and builtin whose first parameter takes this receiver.
     fn dot_candidates(&self, name: &str, recv_ty: &Ty) -> Vec<CallTarget> {
-        let functions = self.candidates_for(name, recv_ty);
-        if !functions.is_empty() {
-            return functions.into_iter().map(CallTarget::Fn).collect();
-        }
-        let mut candidates = Vec::new();
-        if let Some(ValueDef::Builtins(set)) = self.world.prelude_values.get(name) {
-            for id in set.clone() {
-                let sig = self.world.builtin(id);
-                if let Some(first) = sig.params.first().cloned() {
-                    let recv_ty = self.u.known(recv_ty);
-                    let mut probe = Unifier::default();
-                    let generic_args = probe.fresh_many(sig.generics as usize);
-                    if probe
-                        .unify(&recv_ty, &first.instantiate(&generic_args))
-                        .is_ok()
-                    {
-                        candidates.push(CallTarget::Builtin(id));
-                    }
-                }
-            }
-        }
-        candidates
+        self.dot_candidates_for_use(name, recv_ty, ReceiverUse::Any)
     }
 
-    /// Whether a function's first parameter accepts this type.
-    fn fn_takes_first(&self, id: FnId, first_ty: &Ty) -> bool {
-        let info = self.world.fn_info(id);
-        let generics = info.generics as usize;
-        let Some(first) = info.params.first().map(|p| p.ty.clone()) else {
-            return false;
+    fn dot_candidates_for_use(
+        &self,
+        name: &str,
+        recv_ty: &Ty,
+        receiver_use: ReceiverUse,
+    ) -> Vec<CallTarget> {
+        let receiver = self.u.known(recv_ty);
+        let found = self
+            .world
+            .ufcs_candidates_for_use(
+                self.module_id,
+                name,
+                &receiver,
+                receiver_use,
+                &self.param_bounds,
+            )
+            .for_checking();
+        found
+            .functions
+            .into_iter()
+            .map(CallTarget::Fn)
+            .chain(found.builtins.into_iter().map(CallTarget::Builtin))
+            .collect()
+    }
+
+    fn contextual_receiver_expected(&mut self, target: CallTarget) -> Option<(Ty, bool, bool)> {
+        match target {
+            CallTarget::Fn(id) => {
+                let info = self.world.fn_info(id);
+                let first = info.params.first()?;
+                let args = self.u.fresh_many(info.bounds.len());
+                Some((first.ty.instantiate(&args), first.nonescaping, first.inout))
+            }
+            CallTarget::Builtin(id) => {
+                let sig = self.world.builtin(id);
+                let first = sig.params.first()?;
+                let args = self.u.fresh_many(sig.generics as usize);
+                Some((first.instantiate(&args), false, sig.first_inout))
+            }
+            _ => None,
+        }
+    }
+
+    fn contextual_receiver_selects(
+        &mut self,
+        target: CallTarget,
+        base: ExprId,
+        name: &str,
+    ) -> bool {
+        self.probe_call(|checker| {
+            let Some((expected, nonescaping, inout)) = checker.contextual_receiver_expected(target)
+            else {
+                return;
+            };
+            let receiver = if inout {
+                let receiver = checker.check_place(base, true);
+                checker.unify_at(
+                    &receiver,
+                    &expected,
+                    checker.ast.expr(base).span,
+                    "the receiver",
+                );
+                receiver
+            } else {
+                checker.infer_arg(base, Some(&expected), nonescaping)
+            };
+            let receiver = checker.u.known(&receiver);
+            let found = checker
+                .world
+                .ufcs_candidates(checker.module_id, name, &receiver, &checker.param_bounds)
+                .for_checking();
+            let selected = match target {
+                CallTarget::Fn(id) => found.functions.contains(&id),
+                CallTarget::Builtin(id) => found.builtins.contains(&id),
+                _ => false,
+            };
+            if !selected {
+                checker.error(
+                    "unknown-method",
+                    checker.ast.expr(base).span,
+                    "receiver mismatch",
+                );
+            }
+        })
+        .is_possible()
+    }
+
+    fn try_contextual_method_call(
+        &mut self,
+        expr: ExprId,
+        base: ExprId,
+        name: &str,
+        args: &[ast::Arg],
+        span: Span,
+    ) -> Option<Ty> {
+        let pool = self.world.ufcs_candidate_pool(self.module_id, name);
+        let targets: Vec<_> = pool
+            .functions
+            .into_iter()
+            .map(CallTarget::Fn)
+            .chain(pool.builtins.into_iter().map(CallTarget::Builtin))
+            .collect();
+        let selected: Vec<_> = targets
+            .into_iter()
+            .filter(|target| self.contextual_receiver_selects(*target, base, name))
+            .collect();
+        let [target] = selected.as_slice() else {
+            return None;
         };
-        let first_ty = self.u.known(first_ty);
-        let mut probe = Unifier::default();
-        let args = probe.fresh_many(generics);
-        probe.unify(&first_ty, &first.instantiate(&args)).is_ok()
+        Some(self.check_fn_call(
+            expr,
+            *target,
+            args,
+            Some(CallReceiver::Contextual(base)),
+            span,
+        ))
+    }
+
+    fn probe_method_candidates(
+        &mut self,
+        expr: ExprId,
+        args: &[ast::Arg],
+        receiver: &MethodReceiver,
+        span: Span,
+        candidates: &[CallTarget],
+    ) -> Vec<(CallTarget, ProbeOutcome)> {
+        candidates
+            .iter()
+            .copied()
+            .map(|target| {
+                let probe = self.probe_call(|checker| {
+                    checker.check_method_ufcs_call(
+                        expr,
+                        target,
+                        args,
+                        MethodReceiver {
+                            expr: receiver.expr,
+                            ty: receiver.ty.clone(),
+                            optional: receiver.optional,
+                        },
+                        span,
+                    );
+                });
+                (target, probe)
+            })
+            .collect()
     }
 
     /// An overloaded name resolves on the type of its first argument, whether
@@ -3797,10 +3845,6 @@ impl<'a> Checker<'a> {
         receiver: Option<(ExprId, Ty)>,
         span: Span,
     ) -> Ty {
-        let set: Vec<BuiltinId> = match self.world.prelude_values.get(name) {
-            Some(ValueDef::Builtins(set)) => set.clone(),
-            _ => Vec::new(),
-        };
         let first = match args.first() {
             Some(arg) if arg.label.is_none() => Some(arg),
             // A label is the parameter's real name and may be written
@@ -3848,35 +3892,6 @@ impl<'a> Checker<'a> {
                 }
             },
         };
-        if !self.u.is_resolved(&first_ty) {
-            self.error(
-                "cannot-infer",
-                span,
-                format!(
-                    "the type here isn't known yet, so `{name}` can't be resolved — annotate it"
-                ),
-            );
-            if let Some(before) = before {
-                self.commit(before);
-            }
-            return Ty::Error;
-        }
-        let known_first = self.u.known(&first_ty);
-        let matches: Vec<BuiltinId> = set
-            .iter()
-            .copied()
-            .filter(|id| {
-                let sig = self.world.builtin(*id);
-                let mut probe = Unifier::default();
-                let probe_args = probe.fresh_many(sig.generics as usize);
-                match sig.params.first() {
-                    Some(p) => probe
-                        .unify(&known_first, &p.instantiate(&probe_args))
-                        .is_ok(),
-                    None => false,
-                }
-            })
-            .collect();
         // Functions under this name are candidates on the same footing —
         // the module's own, then the prelude's. A builtin and a function can
         // share a name (`map` is a builtin on `Option` and a prelude function
@@ -3899,7 +3914,22 @@ impl<'a> Checker<'a> {
             }
             return Ty::Error;
         }
-        let fn_matches = self.candidates_for(name, &first_ty);
+        let unresolved_first = !self.u.is_resolved(&first_ty);
+        let known_first = self.u.known(&first_ty);
+        let found = if receiver.is_some() {
+            self.world
+                .ufcs_candidates(self.module_id, name, &known_first, &self.param_bounds)
+        } else {
+            self.world.direct_receiver_candidates(
+                self.module_id,
+                name,
+                &known_first,
+                &self.param_bounds,
+            )
+        }
+        .for_checking();
+        let fn_matches = found.functions;
+        let matches = found.builtins;
         if let [id] = fn_matches.as_slice() {
             // Asking what the first argument is, to find out which function
             // this is, is not checking it: `check_fn_call` infers it again
@@ -3909,16 +3939,32 @@ impl<'a> Checker<'a> {
             if let Some(before) = before {
                 self.restore(before);
             }
-            return self.check_fn_call(expr, CallTarget::Fn(*id), args, receiver, span);
+            return self.check_fn_call(
+                expr,
+                CallTarget::Fn(*id),
+                args,
+                receiver.map(|(expr, ty)| CallReceiver::Known(expr, ty)),
+                span,
+            );
         }
         if fn_matches.len() > 1 {
             self.error(
-                "ambiguous-call",
+                if unresolved_first {
+                    "cannot-infer"
+                } else {
+                    "ambiguous-call"
+                },
                 span,
-                format!(
-                    "`{name}` is several functions here, and more than one takes {} first",
-                    self.show(&first_ty)
-                ),
+                if unresolved_first {
+                    format!(
+                        "the type here isn't known yet, so `{name}` can't be resolved — annotate it"
+                    )
+                } else {
+                    format!(
+                        "`{name}` is several functions here, and more than one takes {} first",
+                        self.show(&first_ty)
+                    )
+                },
             );
             if let Some(before) = before {
                 self.commit(before);
@@ -3947,9 +3993,13 @@ impl<'a> Checker<'a> {
             [id] => {
                 let id = *id;
                 match receiver {
-                    Some(r) => {
-                        self.check_fn_call(expr, CallTarget::Builtin(id), args, Some(r), span)
-                    }
+                    Some(r) => self.check_fn_call(
+                        expr,
+                        CallTarget::Builtin(id),
+                        args,
+                        Some(CallReceiver::Known(r.0, r.1)),
+                        span,
+                    ),
                     None => {
                         // First argument is already inferred; re-run mapping with the rest.
                         let sig = self.world.builtin(id);
@@ -4023,9 +4073,19 @@ impl<'a> Checker<'a> {
             }
             _ => {
                 self.error(
-                    "ambiguous-call",
+                    if unresolved_first {
+                        "cannot-infer"
+                    } else {
+                        "ambiguous-call"
+                    },
                     span,
-                    format!("`{name}` is ambiguous here — qualify or annotate the argument"),
+                    if unresolved_first {
+                        format!(
+                            "the type here isn't known yet, so `{name}` can't be resolved — annotate it"
+                        )
+                    } else {
+                        format!("`{name}` is ambiguous here — qualify or annotate the argument")
+                    },
                 );
                 Ty::Error
             }
@@ -4054,10 +4114,10 @@ impl<'a> Checker<'a> {
         if let ExprKind::Name(base_name) = self.ast.expr(base).kind.clone()
             && !optional
         {
-            match self.resolve_name(&base_name) {
+            match self.resolve_field_base_name(&base_name, &name.text) {
                 Resolved::Module(module) => {
                     let module_name = self.world.module(module).name.clone();
-                    match self.world.module(module).types.get(&name.text).copied() {
+                    match self.world.declared_type(module, &name.text) {
                         Some(TypeDef::Struct(id)) => {
                             self.check_type_visibility(TypeDef::Struct(id), &module_name, span);
                             return self.check_struct_call(expr, id, args, span);
@@ -4134,14 +4194,6 @@ impl<'a> Checker<'a> {
                         }
                     }
                 }
-                Resolved::StructType(_) => {
-                    self.error(
-                        "type-as-value",
-                        span,
-                        format!("`{base_name}` is a struct type — construct it with labels"),
-                    );
-                    return Ty::Error;
-                }
                 _ => {}
             }
         }
@@ -4166,8 +4218,34 @@ impl<'a> Checker<'a> {
         }
 
         // UFCS: candidates are in-scope functions whose first parameter fits.
-        let base_ty = self.infer_expr(base, None);
+        let map_place = (!optional)
+            .then(|| self.map_place_receiver_type(base))
+            .flatten();
+        let place_only = map_place
+            .as_ref()
+            .is_some_and(|(_, direct_entry)| !direct_entry);
+        let contextual_receiver =
+            self.candidate_probe.is_none() && !optional && map_place.is_none();
+        let base_diagnostics = self.tables.diagnostics.len();
+        let mut base_checkpoint = contextual_receiver.then(|| self.checkpoint());
+        let base_ty = if place_only {
+            map_place
+                .as_ref()
+                .map(|(ty, _)| ty.clone())
+                .unwrap_or(Ty::Error)
+        } else {
+            self.infer_expr(base, None)
+        };
         if matches!(self.u.shallow(&base_ty), Ty::Error) {
+            if let Some(checkpoint) = base_checkpoint {
+                self.restore(checkpoint);
+                if let Some(result) =
+                    self.try_contextual_method_call(expr, base, &name.text, args, span)
+                {
+                    return result;
+                }
+                self.infer_expr(base, None);
+            }
             for arg in args {
                 self.infer_arg(arg.value, None, false);
             }
@@ -4189,35 +4267,132 @@ impl<'a> Checker<'a> {
             }
             return Ty::Error;
         }
-        if !self.u.is_resolved(&recv_ty) {
+        let mut recv_ty = recv_ty;
+        let mut field_allowed = true;
+        let mut candidates = if let Some((place_ty, direct_entry)) = map_place {
+            if direct_entry {
+                let read = self.dot_candidates_for_use(&name.text, &recv_ty, ReceiverUse::Read);
+                let place = self.dot_candidates_for_use(&name.text, &place_ty, ReceiverUse::Inout);
+                if !read.is_empty() && !place.is_empty() {
+                    if let Some(probe) = &mut self.candidate_probe {
+                        probe.potential = true;
+                        probe.potential_events += 1;
+                        return Ty::Error;
+                    }
+                    if self.recover_call_inputs(expr, args) {
+                        return Ty::Error;
+                    }
+                    let read_probes = self.probe_method_candidates(
+                        expr,
+                        args,
+                        &MethodReceiver {
+                            expr: base,
+                            ty: recv_ty.clone(),
+                            optional,
+                        },
+                        span,
+                        &read,
+                    );
+                    let place_probes = self.probe_method_candidates(
+                        expr,
+                        args,
+                        &MethodReceiver {
+                            expr: base,
+                            ty: place_ty.clone(),
+                            optional,
+                        },
+                        span,
+                        &place,
+                    );
+                    if read_probes.iter().any(|(_, probe)| probe.missing)
+                        || place_probes.iter().any(|(_, probe)| probe.missing)
+                    {
+                        let mut used = read_probes
+                            .iter()
+                            .chain(&place_probes)
+                            .flat_map(|(_, probe)| probe.used.iter().copied())
+                            .collect::<Vec<_>>();
+                        used.sort_unstable();
+                        used.dedup();
+                        self.apply_used(&used);
+                        return Ty::Error;
+                    }
+                    if read_probes.iter().any(|(_, probe)| probe.is_possible()) {
+                        read
+                    } else if place_probes.iter().any(|(_, probe)| probe.is_possible()) {
+                        recv_ty = place_ty;
+                        field_allowed = false;
+                        place
+                    } else {
+                        read
+                    }
+                } else if !read.is_empty() {
+                    read
+                } else if !place.is_empty() {
+                    recv_ty = place_ty;
+                    field_allowed = false;
+                    place
+                } else {
+                    Vec::new()
+                }
+            } else {
+                recv_ty = place_ty;
+                field_allowed = false;
+                self.dot_candidates_for_use(&name.text, &recv_ty, ReceiverUse::Inout)
+            }
+        } else {
+            self.dot_candidates(&name.text, &recv_ty)
+        };
+
+        let receiver_needs_context =
+            !self.u.is_resolved(&recv_ty) || self.tables.diagnostics.len() > base_diagnostics;
+        if candidates.len() == 1
+            && receiver_needs_context
+            && !self.method_receiver_is_inout(candidates[0])
+            && let Some(checkpoint) = base_checkpoint.take()
+        {
+            let target = candidates[0];
+            self.restore(checkpoint);
+            let Some((expected, nonescaping, inout)) = self.contextual_receiver_expected(target)
+            else {
+                return Ty::Error;
+            };
+            recv_ty = if inout {
+                let receiver = self.check_place(base, true);
+                self.unify_at(
+                    &receiver,
+                    &expected,
+                    self.ast.expr(base).span,
+                    "the receiver",
+                );
+                receiver
+            } else {
+                self.infer_arg(base, Some(&expected), nonescaping)
+            };
+            candidates = self.dot_candidates(&name.text, &recv_ty);
+        }
+        if let Some(checkpoint) = base_checkpoint.take() {
+            self.commit(checkpoint);
+        }
+
+        if candidates.len() > 1 && !self.u.is_resolved(&recv_ty) {
             self.error(
                 "cannot-infer",
                 span,
-                "the receiver's type isn't known yet — add an annotation",
+                format!(
+                    "the receiver's type isn't known yet, so `{}` can't be resolved — annotate it",
+                    name.text
+                ),
             );
+            for arg in args {
+                self.infer_arg(arg.value, None, false);
+            }
             return Ty::Error;
         }
 
-        let mut candidates = self.dot_candidates(&name.text, &recv_ty);
-        // `m[k]` denotes two things, and the spec says both: a lookup, which
-        // is `Option<V>`, and a place, which is the `V`. Reading it only as
-        // the lookup broke the identity `a.f(b)` is `f(a, b)` — `push(&m[k], 1)`
-        // worked and `m[k].push(1)` did not — so when nothing takes what it
-        // reads as, the place is asked. `m[k].unwrap()` still finds the
-        // `Option`, because the lookup is asked first.
-        let mut recv_ty = recv_ty;
-        if candidates.is_empty() && !optional {
-            let as_place = self.place_type_only(base);
-            if !matches!(as_place, Ty::Error) && as_place != recv_ty {
-                let found = self.dot_candidates(&name.text, &as_place);
-                if !found.is_empty() {
-                    candidates = found;
-                    recv_ty = as_place;
-                }
-            }
-        }
-
-        let field = self.fn_field(&recv_ty, &name.text);
+        let field = field_allowed
+            .then(|| self.fn_field(&recv_ty, &name.text))
+            .flatten();
         if field.is_some()
             && !candidates.is_empty()
             && let Some(probe) = &mut self.candidate_probe
@@ -4247,26 +4422,17 @@ impl<'a> Checker<'a> {
         };
         let field_viable = field_probe.as_ref().is_some_and(ProbeOutcome::is_possible);
         let candidate_probes: Vec<(CallTarget, ProbeOutcome)> = if field.is_some() {
-            candidates
-                .iter()
-                .copied()
-                .map(|target| {
-                    let probe = self.probe_call(|checker| {
-                        checker.check_method_ufcs_call(
-                            expr,
-                            target,
-                            args,
-                            MethodReceiver {
-                                expr: base,
-                                ty: recv_ty.clone(),
-                                optional,
-                            },
-                            span,
-                        );
-                    });
-                    (target, probe)
-                })
-                .collect()
+            self.probe_method_candidates(
+                expr,
+                args,
+                &MethodReceiver {
+                    expr: base,
+                    ty: recv_ty.clone(),
+                    optional,
+                },
+                span,
+                &candidates,
+            )
         } else {
             Vec::new()
         };
@@ -4501,7 +4667,13 @@ impl<'a> Checker<'a> {
                 self.check_place(base, true);
             }
         }
-        self.check_fn_call(expr, target, args, Some((base, recv_ty)), span)
+        self.check_fn_call(
+            expr,
+            target,
+            args,
+            Some(CallReceiver::Known(base, recv_ty)),
+            span,
+        )
     }
 
     /// Infers an argument, given whether a closure written here dies with the
@@ -5099,10 +5271,7 @@ impl<'a> Checker<'a> {
         if segments.len() == 2 {
             let candidate = self
                 .world
-                .module(self.module_id)
-                .types
-                .get(&segments[0].text)
-                .copied();
+                .field_type_qualifier(self.module_id, &segments[0].text);
             if let Some(TypeDef::Enum(enm)) = candidate {
                 self.bind_selected_variant_pattern(pat, enm, &segments[1], args, expected, shared);
                 return;
@@ -5112,13 +5281,7 @@ impl<'a> Checker<'a> {
                 .module(self.module_id)
                 .imports
                 .get(&segments[0].text)
-                .and_then(|module| {
-                    self.world
-                        .module(*module)
-                        .types
-                        .get(&segments[1].text)
-                        .copied()
-                });
+                .and_then(|module| self.world.declared_type(*module, &segments[1].text));
             if let Some(TypeDef::Struct(structure)) = imported {
                 self.check_type_visibility(
                     TypeDef::Struct(structure),
@@ -5164,13 +5327,8 @@ impl<'a> Checker<'a> {
                 .imports
                 .get(&binding.text)
                 .copied();
-            let candidate = module.and_then(|module| {
-                self.world
-                    .module(module)
-                    .types
-                    .get(&enum_name.text)
-                    .copied()
-            });
+            let candidate =
+                module.and_then(|module| self.world.declared_type(module, &enum_name.text));
             let Some(TypeDef::Enum(enm)) = candidate else {
                 self.error(
                     "pattern-type",
@@ -5980,6 +6138,45 @@ impl<'a> Checker<'a> {
         self.infer_index_with_base(expr, base_ty, index, true, span)
     }
 
+    fn map_place_receiver_type(&mut self, expr: ExprId) -> Option<(Ty, bool)> {
+        let checkpoint = self.checkpoint();
+        let diagnostics = self.tables.diagnostics.len();
+        let ty = self.check_place(expr, false);
+        let direct = self.tables.index_kind.get(&expr) == Some(&IndexKind::MapKey)
+            && match self.ast.expr(expr).kind {
+                ExprKind::Index { base, .. } => !self.place_path_contains_map(base),
+                _ => false,
+            };
+        let derived = self.place_path_contains_map(expr);
+        let clean = !self.tables.diagnostics[diagnostics..]
+            .iter()
+            .any(|diagnostic| diagnostic.severity == Severity::Error);
+        if !derived || !clean || !self.u.is_resolved(&ty) || matches!(ty, Ty::Error) {
+            self.restore(checkpoint);
+            return None;
+        }
+        let ty = self.u.known(&ty);
+        if direct {
+            self.restore(checkpoint);
+        } else {
+            self.commit(checkpoint);
+            self.expr_tys.push((expr, ty.clone()));
+        }
+        Some((ty, direct))
+    }
+
+    fn place_path_contains_map(&self, expr: ExprId) -> bool {
+        if self.tables.index_kind.get(&expr) == Some(&IndexKind::MapKey) {
+            return true;
+        }
+        match self.ast.expr(expr).kind {
+            ExprKind::Field { base, .. } | ExprKind::Index { base, .. } => {
+                self.place_path_contains_map(base)
+            }
+            _ => false,
+        }
+    }
+
     fn place_type_only(&mut self, expr: ExprId) -> Ty {
         match self.ast.expr(expr).kind.clone() {
             ExprKind::Name(name) => match self.resolve_name(&name) {
@@ -6187,14 +6384,7 @@ impl<'a> Checker<'a> {
 
     /// The bounds of one builtin's type parameters, in parameter order.
     fn builtin_bounds(&self, id: BuiltinId) -> Vec<BTreeSet<Trait>> {
-        let sig = self.world.builtin(id);
-        let mut out = vec![BTreeSet::new(); sig.generics as usize];
-        for &(index, wanted) in crate::check::world::builtin_bounds(sig.kind) {
-            if let Some(slot) = out.get_mut(index as usize) {
-                slot.extend(traits::close([wanted]));
-            }
-        }
-        out
+        self.world.builtin_param_bounds(id)
     }
 
     fn verify_bounds(&mut self) {

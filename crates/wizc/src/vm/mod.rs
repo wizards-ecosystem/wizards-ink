@@ -3,8 +3,9 @@
 //! The VM and the tree-walker are two backends over one meaning. The spec plus
 //! the decided designs define what a program does; a backend only changes how
 //! fast it does it ([docs/design/compiler-architecture.md]). That pledge is
-//! kept by a differential gate, not by hope: every corpus program and every
-//! semantics probe must produce byte-identical output on both.
+//! kept by a differential gate, not by hope: the shared non-concurrent corpus
+//! and semantics probes must produce byte-identical output on both. VM-only
+//! concurrency must run there while the tree walker refuses it explicitly.
 
 pub mod code;
 mod compile;

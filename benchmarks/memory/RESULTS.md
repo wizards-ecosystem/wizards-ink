@@ -1,5 +1,42 @@
 # Memory gate results
 
+## Source-bound run — 2026-09-01 (schema 3)
+
+**All seven rows hold.** Five samples, retained record in
+[gate-2026-09-01.json](gate-2026-09-01.json), measured at
+`2026-09-01T15:42:39.1502204Z` from clean commit
+`b7b248ae86e93b9fd33917fdcb9c88740abd4fc3` and tree
+`61d4ba70907b3438535d76919a2d90b8ec0099fd`. The record carries every raw sample,
+source identity and cleanliness, toolchain versions, executable hashes, and hashes of the
+runner and workload sources. Its SHA-256 is
+`5610e66aff43c53f3eae949de54f2a715991c3bca893f87f6d93c71a5e61b088`.
+
+| Workload | Wizzy native | Go | Ratio | 1.5× gate |
+| --- | ---: | ---: | ---: | --- |
+| recursive allocation churn | 2.073365 ms | 2.647718 ms | 0.783× | pass |
+| unique COW mutation | 0.477832 ms | 0.382942 ms | 1.248× | pass |
+| shared COW mutation | 1.474214 ms | 4.089074 ms | 0.361× | pass |
+| 100k green-thread fan-out | 49.098833 ms | 57.484320 ms | 0.854× | pass |
+| one-million-node deep drop | 3.715179 ms | 16.437181 ms | 0.226× | pass |
+| same-frame reuse | 10.505383 ms | 7.042472 ms | 1.492× | pass |
+| list/map churn | 2.520614 ms | 1.940379 ms | 1.299× | pass |
+
+Windows 10.0.26200 x64, 13th Gen Intel Core i7-13700KF,
+`rustc 1.97.1 (8bab26f4f 2026-07-14)`,
+`cargo 1.97.1 (c980f4866 2026-06-30)`, and
+`go version go1.27.0 windows/amd64`, with five samples. Checksums and exact counters
+matched, every workload ended with zero live objects, and the runner verified the
+mechanically native hot-path boundary. Same-frame
+reuse is only 0.008× inside the threshold, so this is source-bound evidence on one machine,
+not a general speed or variance claim.
+
+The later Batch 6 working-tree changes affect compiler candidate-selection and query code,
+tests, and public wording only; they do not change the memory engine, native hot paths,
+benchmark sources, or runner bound by this record. The record also does not close the known task-finalization
+conformance gap: finalization still drains a remaining deferred-drop queue without the
+accepted per-turn bound. Zero-live counters and a performance pass do not establish that
+latency law ([readiness audit](../../docs/research/self-hosting-readiness-2026-09-01.md)).
+
 ## Source-bound run — 2026-08-31 (schema 3)
 
 **All seven rows hold.** Five samples, retained record in

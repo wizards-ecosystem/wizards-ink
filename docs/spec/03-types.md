@@ -217,10 +217,10 @@ may supply all of them explicitly: `callee<T1, ..., Tn>(arguments...)`
 ([ADR-0079](../decisions/0079-one-explicit-type-application.md)). This is one call form for
 generic functions, struct and payload-variant constructors, and compiler-provided generic
 callables. It is never a partially specialized value, and supplying only some arguments is
-an error. `List<T>()`, `Map<K, V>()`, `Set<T>()`, and `Deque<T>()` are ordinary
-zero-argument uses of that form.
+an error. `List<T>()`, `Map<K, V>()`, `Set<T>()`, `Deque<T>()`, and `Heap<T>()` are
+ordinary zero-argument uses of that form.
 
-The parser, formatter, checker, tree walker, and VM implement this one call form. The four
+The parser, formatter, checker, tree walker, and VM implement this one call form. The five
 collection names are ordinary generic builtins; the expression grammar does not recognize
 them specially.
 

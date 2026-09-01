@@ -1,0 +1,11 @@
+struct Holder {
+    act: fn(Int) -> Int
+}
+
+fn act(_holder: Holder, value: Int) -> Int {
+    value
+}
+
+fn main() {
+    let _ = ???.act(1)
+}

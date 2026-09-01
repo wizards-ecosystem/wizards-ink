@@ -1,0 +1,7 @@
+pub struct Box {
+    value: Int
+}
+
+pub fn map(_box: Box, value: Int) -> Int {
+    value
+}

@@ -1,0 +1,9 @@
+fn mutate(entry: inout List<Int>?) {
+    entry = None
+}
+
+fn main() {
+    var groups = Map<String, List<Int>>()
+    groups["k"] = []
+    groups["k"].mutate()
+}

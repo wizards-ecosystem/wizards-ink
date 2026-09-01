@@ -1,16 +1,17 @@
 # Wizzy Vision
 
-> **Wizzy is a statically typed language that gives the compiler deep knowledge of effects,
-> resources, authority, and concurrency so humans can write simple code and machines can
-> write code safely.**
+> **Wizzy is a programming language for readable systems software. It combines value
+> semantics, structured concurrency, inferred effects, explicit authority, and a
+> query-oriented compiler in source intended to stay small and direct.**
 
-The best of Go, Rust, and Python, readable by humans *and* AI:
+Wizzy is experimental and pre-release. Its design philosophy is **Simple source.
+Sophisticated compiler.** It explores one connected contract:
 
-- from **Go**: colorless concurrency, small surface area, fast tooling, one obvious way
-- from **Rust**: enums + exhaustive matching, `Result`-based failure, memory and data-race
-  safety, zero-tolerance for undefined behavior, *without* the programmer-facing
-  ownership and lifetime bookkeeping
-- from **Python**: code that reads like what it means, interpolated strings, low ceremony
+- value semantics make ownership the ordinary case without lifetime syntax;
+- structured concurrency keeps task lifetime and cancellation inside visible scopes;
+- effects make important behavior available to compiler tools;
+- current authority can be reported and narrowed at the whole-program launch boundary;
+- capability values, package approval, and runtime attenuation remain the v0.3 target.
 
 ## Core thesis
 
@@ -21,11 +22,11 @@ programmer writes almost none of that down.
 > Humans should not have to prove mundane things the compiler can infer, and machines
 > should not be trusted with things the compiler can prove.
 
-This asymmetry is the product: the programmer sees a simple program; the compiler sees a
-rich, machine-checkable model of everything that program can do. In a world where a large
-share of code is written or modified by AI agents, the language that wins is the one whose
-compiler can *answer questions* ("what can legally appear here?", "what does this function
-touch?") instead of forcing every reader, human or machine, to guess.
+This asymmetry is the product: the programmer sees a small program while the compiler sees
+a richer, machine-checkable model. Query answers such as "what can legally appear here?"
+and "what authority can this function exercise?" serve human tools and generated edits
+without making AI a dependency. Generated and human edits face the same contracts; passing
+those contracts is not proof that either edit is correct.
 
 ## Theory-first, adoption-agnostic
 
@@ -40,17 +41,20 @@ than averaging incumbent conventions. Adoption is welcome, never steering.
 
 ## Goals
 
-Statically typed · aggressively inferred · memory safe · data-race safe · pleasant to
-read · fast enough for serious applications · capable of self-hosting its compiler ·
-explicit about dangerous effects and authority · easy to tool · portable (interpreter,
-bytecode VM, WebAssembly, native via Cranelift).
+Design goals: statically typed · aggressively inferred · memory-safe at the language
+boundary · no shared mutable aliases in the current task model · pleasant to read · fast
+enough for serious applications · capable of self-hosting its compiler · explicit about
+dangerous effects and authority · easy to tool · portable (interpreter, bytecode VM,
+WebAssembly, native via Cranelift).
 
 The language favors **simple source + sophisticated compiler** over sophisticated source +
 simple compiler.
 
-**Determinism is a scoped goal:** builds are reproducible; runtime nondeterminism enters a
-program only through declared effects (`random`, `time`, `net`, concurrency). Swapping
-effect handlers makes traditionally-hard testing (fake clocks, recorded network) ordinary.
+**Determinism is a scoped goal:** reproducible builds remain a v0.4 gate, while the current
+scheduler is reproducible under controlled inputs. Runtime behavior may vary through
+declared host effects, including I/O, filesystem, environment, time, randomness, network,
+and host behavior, and through concurrency. Swapping effect handlers is intended to make
+traditionally hard testing, such as fake clocks and recorded network responses, ordinary.
 
 ## Non-goals
 
@@ -83,10 +87,10 @@ Every foundational fork has been decided and recorded, see
 | Option sugar | `a ?? b` or-else and `?.` chaining (flattening); tuple assignment `(a, b) = (b, a)` |
 | Concurrency | Colorless (no async/await); green threads; `spawn` + structured `scope` |
 | Strings | Always-on `{}` interpolation; tag prefixes hand structure to libraries |
-| Effects | Machine-maintained `uses` clauses on every effectful signature; bare = pure |
-| Authority | Effects (static) · capability values (runtime) · launch flags (sandbox) · derived manifests |
+| Effects | Machine-maintained `uses` clauses project authority; bare = authority-free, not referentially pure |
+| Authority | Current compiler reports + whole-program launch allow-list; capability values, package approval, and runtime attenuation are v0.3 |
 | Memory | Compiler-optimized RC + reuse analysis (Perceus/Lean engine, Swift surface) |
-| Object model | Structs + traits + ADTs; no classes |
+| Object model | Structs + ADTs + six structurally derived operation traits/bounds; user-defined traits are deferred; no classes |
 
 ## Evaluation criteria
 

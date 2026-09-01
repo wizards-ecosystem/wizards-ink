@@ -2,8 +2,8 @@
 //!
 //! One JSON object per line in, one per line out. No framing to get wrong, no
 //! transport to install: a shell pipeline, a test, or an agent can all speak it
-//! with `echo`. The LSP and MCP frontends are the same queries in the shapes
-//! those two protocols expect.
+//! with `echo`. MCP exposes this catalogue in its protocol envelope; LSP maps
+//! its supported editor operations through the same compiler service.
 
 use std::io::{BufRead, Write};
 

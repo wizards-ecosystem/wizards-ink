@@ -1,0 +1,36 @@
+import types as types
+import types.RemoteUser as ImportedUser
+import types.RemoteBox as ImportedBox
+
+struct User {
+    name: String
+}
+
+fn local_kind(_make: fn(String) -> User) -> String {
+    "local"
+}
+
+fn remote_kind(_make: fn(String) -> types.RemoteUser) -> String {
+    "remote"
+}
+
+fn generic_remote_kind<T>(_make: fn(T) -> types.RemoteBox<T>, _sample: T) -> String {
+    "generic"
+}
+
+fn main() uses io {
+    let direct = local_kind(User)
+    let dotted = User.local_kind()
+    let imported_direct = remote_kind(ImportedUser)
+    let imported = ImportedUser.remote_kind()
+    let qualified_direct = remote_kind(types.RemoteUser)
+    let qualified = types.RemoteUser.remote_kind()
+    let generic_imported_direct = generic_remote_kind(ImportedBox, 1)
+    let generic_imported = ImportedBox.generic_remote_kind(1)
+    let generic_qualified_direct = generic_remote_kind(types.RemoteBox, 2)
+    let generic_qualified = types.RemoteBox.generic_remote_kind(2)
+    print("{direct} {dotted} {imported_direct} {imported} {qualified_direct} {qualified}")
+    print(
+        "{generic_imported_direct} {generic_imported} {generic_qualified_direct} {generic_qualified}",
+    )
+}

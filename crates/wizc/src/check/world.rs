@@ -407,6 +407,112 @@ pub struct BuiltinSig {
     pub kind: Builtin,
 }
 
+#[derive(Clone, Debug, Default)]
+pub struct UfcsCandidates {
+    pub functions: Vec<FnId>,
+    pub builtins: Vec<BuiltinId>,
+    rejected_functions: Vec<FnId>,
+    rejected_builtins: Vec<BuiltinId>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReceiverUse {
+    Any,
+    Read,
+    Inout,
+}
+
+impl ReceiverUse {
+    fn accepts(self, inout: bool) -> bool {
+        match self {
+            Self::Any => true,
+            Self::Read => !inout,
+            Self::Inout => inout,
+        }
+    }
+}
+
+impl UfcsCandidates {
+    pub fn is_empty(&self) -> bool {
+        self.functions.is_empty() && self.builtins.is_empty()
+    }
+
+    pub fn for_checking(mut self) -> Self {
+        if self.is_empty() {
+            self.functions = std::mem::take(&mut self.rejected_functions);
+            self.builtins = std::mem::take(&mut self.rejected_builtins);
+        }
+        self
+    }
+
+    fn has_receiver_match(&self) -> bool {
+        !self.functions.is_empty()
+            || !self.builtins.is_empty()
+            || !self.rejected_functions.is_empty()
+            || !self.rejected_builtins.is_empty()
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ReceiverViability {
+    Mismatch,
+    MissingBound,
+    Viable,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ReceiverCandidateScope {
+    Direct,
+    Dot,
+}
+
+fn remap_inference_vars(ty: &Ty, probe: &mut Unifier, remapped: &mut HashMap<u32, Ty>) -> Ty {
+    match ty {
+        Ty::Var(var) => remapped
+            .entry(*var)
+            .or_insert_with(|| probe.fresh())
+            .clone(),
+        Ty::Tuple(parts) => Ty::Tuple(
+            parts
+                .iter()
+                .map(|part| remap_inference_vars(part, probe, remapped))
+                .collect(),
+        ),
+        Ty::List(inner) => Ty::List(Box::new(remap_inference_vars(inner, probe, remapped))),
+        Ty::Map(key, value) => Ty::Map(
+            Box::new(remap_inference_vars(key, probe, remapped)),
+            Box::new(remap_inference_vars(value, probe, remapped)),
+        ),
+        Ty::Set(inner) => Ty::Set(Box::new(remap_inference_vars(inner, probe, remapped))),
+        Ty::Deque(inner) => Ty::Deque(Box::new(remap_inference_vars(inner, probe, remapped))),
+        Ty::Heap(inner) => Ty::Heap(Box::new(remap_inference_vars(inner, probe, remapped))),
+        Ty::Fn(params, result) => Ty::Fn(
+            params
+                .iter()
+                .map(|param| remap_inference_vars(param, probe, remapped))
+                .collect(),
+            Box::new(remap_inference_vars(result, probe, remapped)),
+        ),
+        Ty::Task(inner) => Ty::Task(Box::new(remap_inference_vars(inner, probe, remapped))),
+        Ty::Chan(inner) => Ty::Chan(Box::new(remap_inference_vars(inner, probe, remapped))),
+        Ty::Struct(id, args) => Ty::Struct(
+            *id,
+            args.iter()
+                .map(|arg| remap_inference_vars(arg, probe, remapped))
+                .collect(),
+        ),
+        Ty::Enum(id, args) => Ty::Enum(
+            *id,
+            args.iter()
+                .map(|arg| remap_inference_vars(arg, probe, remapped))
+                .collect(),
+        ),
+        Ty::Int | Ty::Float | Ty::Bool | Ty::Str | Ty::Never | Ty::Error | Ty::Param(_) => {
+            ty.clone()
+        }
+    }
+}
+
 /// Interpreter dispatch tag — one per builtin implementation.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Builtin {
@@ -1013,6 +1119,31 @@ impl World {
         &self.enums[id.0 as usize]
     }
 
+    pub fn struct_value_type(&self, id: StructId, args: &[Ty]) -> Ty {
+        let info = self.struct_info(id);
+        let fields = info
+            .fields
+            .iter()
+            .map(|(_, ty)| ty.instantiate(args))
+            .collect();
+        Ty::Fn(fields, Box::new(Ty::Struct(id, args.to_vec())))
+    }
+
+    pub fn variant_value_type(&self, id: EnumId, variant: u32, args: &[Ty]) -> Ty {
+        let info = self.enum_info(id);
+        let result = Ty::Enum(id, args.to_vec());
+        let payload: Vec<_> = info.variants[variant as usize]
+            .1
+            .iter()
+            .map(|ty| ty.instantiate(args))
+            .collect();
+        if payload.is_empty() {
+            result
+        } else {
+            Ty::Fn(payload, Box::new(result))
+        }
+    }
+
     pub fn fn_info(&self, id: FnId) -> &FnInfo {
         &self.fns[id.0 as usize]
     }
@@ -1031,6 +1162,332 @@ impl World {
 
     pub fn module(&self, id: ModuleId) -> &ModuleInfo {
         &self.modules[id.0 as usize]
+    }
+
+    pub fn declared_type(&self, module: ModuleId, name: &str) -> Option<TypeDef> {
+        let def = self.module(module).types.get(name).copied()?;
+        let owner = match def {
+            TypeDef::Struct(id) => self.struct_info(id).module,
+            TypeDef::Enum(id) => self.enum_info(id).module,
+        };
+        (owner == module).then_some(def)
+    }
+
+    pub fn exported_type(&self, module: ModuleId, name: &str) -> Option<TypeDef> {
+        self.declared_type(module, name)
+            .filter(|def| self.type_is_pub(*def))
+    }
+
+    pub fn prelude_enum(&self, name: &str) -> Option<EnumId> {
+        self.enums
+            .iter()
+            .position(|info| info.module == ModuleId(0) && info.name == name)
+            .map(|index| EnumId(index as u32))
+    }
+
+    pub fn field_type_qualifier(&self, module: ModuleId, name: &str) -> Option<TypeDef> {
+        let module = self.module(module);
+        if let Some(def) = module.types.get(name) {
+            return Some(*def);
+        }
+        if module.values.contains_key(name) || module.imports.contains_key(name) {
+            return None;
+        }
+        self.prelude_enum(name).map(TypeDef::Enum)
+    }
+
+    pub fn field_type_qualifier_for_member(
+        &self,
+        module: ModuleId,
+        type_name: &str,
+        member: &str,
+    ) -> Option<TypeDef> {
+        let def = self.field_type_qualifier(module, type_name)?;
+        let TypeDef::Enum(id) = def else {
+            return None;
+        };
+        if self.enum_info(id).variant(member).is_some() {
+            return Some(def);
+        }
+        self.bare_variants(module, type_name)
+            .is_empty()
+            .then_some(def)
+    }
+
+    /// The callable a dot-call or first-argument overload can reach.
+    ///
+    /// A fitting definition in the current module shadows the receiver type's
+    /// public home-module definitions and the prelude. Functions shadow
+    /// builtins only when one actually fits.
+    pub fn ufcs_candidates(
+        &self,
+        module: ModuleId,
+        name: &str,
+        receiver: &Ty,
+        caller_bounds: &[BTreeSet<Trait>],
+    ) -> UfcsCandidates {
+        self.receiver_candidates(
+            module,
+            name,
+            receiver,
+            caller_bounds,
+            ReceiverCandidateScope::Dot,
+        )
+    }
+
+    pub fn direct_receiver_candidates(
+        &self,
+        module: ModuleId,
+        name: &str,
+        receiver: &Ty,
+        caller_bounds: &[BTreeSet<Trait>],
+    ) -> UfcsCandidates {
+        self.receiver_candidates(
+            module,
+            name,
+            receiver,
+            caller_bounds,
+            ReceiverCandidateScope::Direct,
+        )
+    }
+
+    fn receiver_candidates(
+        &self,
+        module: ModuleId,
+        name: &str,
+        receiver: &Ty,
+        caller_bounds: &[BTreeSet<Trait>],
+        scope: ReceiverCandidateScope,
+    ) -> UfcsCandidates {
+        if matches!(receiver, Ty::Error) {
+            return UfcsCandidates::default();
+        }
+        let local = self
+            .module(module)
+            .values
+            .get(name)
+            .map(ValueDef::fns)
+            .map(|set| self.function_candidates(module, set, receiver, caller_bounds))
+            .unwrap_or_default();
+        if local.has_receiver_match() {
+            return local;
+        }
+
+        let mut outer = if scope == ReceiverCandidateScope::Dot {
+            self.receiver_home_module(receiver)
+                .filter(|home| *home != module)
+                .and_then(|home| self.module(home).values.get(name))
+                .map(ValueDef::fns)
+                .unwrap_or_default()
+                .iter()
+                .copied()
+                .filter(|id| self.fn_info(*id).is_pub)
+                .collect::<Vec<_>>()
+        } else {
+            Vec::new()
+        };
+        if let Some(prelude) = self.prelude_fns.get(name) {
+            for id in prelude {
+                if !outer.contains(id) {
+                    outer.push(*id);
+                }
+            }
+        }
+        let outer = self.function_candidates(module, &outer, receiver, caller_bounds);
+        if outer.has_receiver_match() {
+            return outer;
+        }
+
+        let mut builtins = UfcsCandidates::default();
+        if let Some(ValueDef::Builtins(set)) = self.prelude_values.get(name) {
+            for id in set.iter().copied() {
+                let sig = self.builtin(id);
+                let Some(first) = sig.params.first() else {
+                    continue;
+                };
+                match self.receiver_viability(
+                    module,
+                    receiver,
+                    first,
+                    &self.builtin_param_bounds(id),
+                    caller_bounds,
+                ) {
+                    ReceiverViability::Mismatch => {}
+                    ReceiverViability::MissingBound => builtins.rejected_builtins.push(id),
+                    ReceiverViability::Viable => builtins.builtins.push(id),
+                }
+            }
+        }
+        builtins
+    }
+
+    pub fn ufcs_candidates_for_use(
+        &self,
+        module: ModuleId,
+        name: &str,
+        receiver: &Ty,
+        receiver_use: ReceiverUse,
+        caller_bounds: &[BTreeSet<Trait>],
+    ) -> UfcsCandidates {
+        let mut found = self.ufcs_candidates(module, name, receiver, caller_bounds);
+        found.functions.retain(|id| {
+            receiver_use.accepts(
+                self.fn_info(*id)
+                    .params
+                    .first()
+                    .is_some_and(|param| param.inout),
+            )
+        });
+        found
+            .builtins
+            .retain(|id| receiver_use.accepts(self.builtin(*id).first_inout));
+        found.rejected_functions.retain(|id| {
+            receiver_use.accepts(
+                self.fn_info(*id)
+                    .params
+                    .first()
+                    .is_some_and(|param| param.inout),
+            )
+        });
+        found
+            .rejected_builtins
+            .retain(|id| receiver_use.accepts(self.builtin(*id).first_inout));
+        found
+    }
+
+    pub fn ufcs_candidate_pool(&self, module: ModuleId, name: &str) -> UfcsCandidates {
+        let mut found = UfcsCandidates::default();
+        for info in &self.modules {
+            let Some(definition) = info.values.get(name) else {
+                continue;
+            };
+            for id in definition.fns() {
+                let function = self.fn_info(*id);
+                if (function.module == module || function.is_pub) && !found.functions.contains(id) {
+                    found.functions.push(*id);
+                }
+            }
+        }
+        if let Some(prelude) = self.prelude_fns.get(name) {
+            for id in prelude {
+                if !found.functions.contains(id) {
+                    found.functions.push(*id);
+                }
+            }
+        }
+        if let Some(ValueDef::Builtins(builtins)) = self.prelude_values.get(name) {
+            found.builtins.extend(builtins.iter().copied());
+        }
+        found
+    }
+
+    pub fn function_candidates(
+        &self,
+        module: ModuleId,
+        set: &[FnId],
+        receiver: &Ty,
+        caller_bounds: &[BTreeSet<Trait>],
+    ) -> UfcsCandidates {
+        let mut out = UfcsCandidates::default();
+        if matches!(receiver, Ty::Error) {
+            return out;
+        }
+        for id in set.iter().copied() {
+            let info = self.fn_info(id);
+            let Some(first) = info.params.first() else {
+                continue;
+            };
+            match self.receiver_viability(module, receiver, &first.ty, &info.bounds, caller_bounds)
+            {
+                ReceiverViability::Mismatch => {}
+                ReceiverViability::MissingBound if !out.rejected_functions.contains(&id) => {
+                    out.rejected_functions.push(id);
+                }
+                ReceiverViability::Viable if !out.functions.contains(&id) => {
+                    out.functions.push(id);
+                }
+                ReceiverViability::MissingBound | ReceiverViability::Viable => {}
+            }
+        }
+        out
+    }
+
+    fn receiver_viability(
+        &self,
+        module: ModuleId,
+        receiver: &Ty,
+        candidate: &Ty,
+        bounds: &[BTreeSet<Trait>],
+        caller_bounds: &[BTreeSet<Trait>],
+    ) -> ReceiverViability {
+        let mut probe = Unifier::default();
+        let args = probe.fresh_many(bounds.len());
+        let receiver = remap_inference_vars(receiver, &mut probe, &mut HashMap::new());
+        if probe
+            .unify(&receiver, &candidate.instantiate(&args))
+            .is_err()
+        {
+            return ReceiverViability::Mismatch;
+        }
+        for (arg, wanted) in args.iter().zip(bounds) {
+            let arg = probe.known(arg);
+            if wanted
+                .iter()
+                .any(|wanted| !traits::holds_from(self, module, &arg, *wanted, caller_bounds))
+            {
+                return ReceiverViability::MissingBound;
+            }
+        }
+        ReceiverViability::Viable
+    }
+
+    pub fn builtin_param_bounds(&self, id: BuiltinId) -> Vec<BTreeSet<Trait>> {
+        let sig = self.builtin(id);
+        let mut out = vec![BTreeSet::new(); sig.generics as usize];
+        for &(index, wanted) in builtin_bounds(sig.kind) {
+            if let Some(slot) = out.get_mut(index as usize) {
+                slot.extend(traits::close([wanted]));
+            }
+        }
+        out
+    }
+
+    pub fn ufcs_names(&self, module: ModuleId, receiver: &Ty) -> BTreeSet<String> {
+        let mut names = BTreeSet::new();
+        names.extend(
+            self.module(module)
+                .values
+                .iter()
+                .filter(|(_, def)| !def.fns().is_empty())
+                .map(|(name, _)| name.clone()),
+        );
+        if let Some(home) = self.receiver_home_module(receiver)
+            && home != module
+        {
+            names.extend(
+                self.module(home)
+                    .values
+                    .iter()
+                    .filter(|(_, def)| def.fns().iter().any(|id| self.fn_info(*id).is_pub))
+                    .map(|(name, _)| name.clone()),
+            );
+        }
+        names.extend(self.prelude_fns.keys().cloned());
+        names.extend(
+            self.prelude_values
+                .iter()
+                .filter(|(_, def)| matches!(def, ValueDef::Builtins(set) if !set.is_empty()))
+                .map(|(name, _)| name.clone()),
+        );
+        names
+    }
+
+    fn receiver_home_module(&self, receiver: &Ty) -> Option<ModuleId> {
+        match receiver {
+            Ty::Struct(id, _) => Some(self.struct_info(*id).module),
+            Ty::Enum(id, _) => Some(self.enum_info(*id).module),
+            _ => None,
+        }
     }
 
     /// Whether a type may be named outside the module that declares it.
@@ -2100,7 +2557,7 @@ impl World {
                 );
                 continue;
             };
-            let found = self.modules[id.0 as usize].types.get(type_name).copied();
+            let found = self.declared_type(id, type_name);
             let Some(def) = found.filter(|def| self.type_is_pub(*def)) else {
                 let module_name = self.modules[id.0 as usize].name.clone();
                 diagnostics.push(Diagnostic::error(
@@ -3185,9 +3642,9 @@ impl World {
                     ));
                     return Ty::Error;
                 };
-                match self.module(target).types.get(&type_name.text) {
+                match self.declared_type(target, &type_name.text) {
                     Some(def) => {
-                        let visible = match *def {
+                        let visible = match def {
                             TypeDef::Struct(id) => self.struct_info(id).is_pub,
                             TypeDef::Enum(id) => self.enum_info(id).is_pub,
                         };
@@ -3203,7 +3660,7 @@ impl World {
                         }
                         self.check_def_arity(
                             TypeBoundScope { module_id, bounds },
-                            *def,
+                            def,
                             args,
                             span,
                             diagnostics,

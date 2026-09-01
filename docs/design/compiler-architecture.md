@@ -27,10 +27,12 @@ MLIR's lesson, applied: **don't erase semantic information prematurely** — dia
 security audits (`wzi effects`, `wzi capabilities`), `wzi explain-memory`, and AI tooling
 all read WIR-H. Backend order: tree-walking interpreter over typed AST (v0.1) → bytecode
 VM (v0.2, **shipped**) → Cranelift native (pre-package gate, **shipped**) → WebAssembly
-(v0.3; LLVM not planned). **Semantics never depend on the backend** — the spec plus decided designs
-define one meaning; backends only change speed. That is enforced, not promised: a
-differential test runs every corpus program and every semantics probe on both live
-backends and requires byte-identical output, panic text and stack trace included.
+(v0.3; LLVM not planned). **A supported semantic surface never depends on the backend** —
+the spec plus decided designs define one meaning, and each backend must implement it or
+refuse the unsupported program explicitly. The shared non-concurrent corpus and semantics
+probes run on both live backends and require byte-identical output, panic text and stack
+trace included. VM-only concurrency cases instead require the tree-walker's named refusal
+and successful VM execution.
 The tree-walker is **frozen at the v0.1 language** and serves as that oracle: green
 threads need frames that are data, which is the VM's design and not the walker's, so a
 program using `spawn`/`scope`/`Channel` is refused there in as many words. The gate reads
@@ -111,7 +113,8 @@ its first commit** ([research/syntax-tooling.md](../research/syntax-tooling.md))
   bytecode); environments are per-frame slot vectors resolved at check time (which *is*
   the VM's register model). v0.1 carries into v0.2 instead of being thrown away.
 - One library crate; the `wzi` CLI, the persistent JSON-RPC service, the LSP server, and
-  an **MCP server** are four thin frontends over identical queries.
+  an **MCP server** are thin frontends over one compiler query engine. Each protocol maps
+  the operations it supports; their wire-level catalogues are not identical.
 
 Execution is a fallible transition, not a convention between those queries and a backend.
 Only a diagnostic-free check bound to the exact analyzed module order can compile or run;
@@ -120,8 +123,9 @@ bytecode is privately tied to that check, and native code to that bytecode. Inva
 indices, stale units, and cross-program backend objects are structured preparation errors
 ([ADR-0100](../decisions/0100-only-bound-clean-programs-execute.md)).
 
-The service API (same engine the CLI uses), **shipped in v0.2** as `wzi serve`,
-`wzi lsp` and `wzi mcp` over one dispatch table:
+The catalogue API (same engine the CLI uses), **shipped in v0.2** through `wzi serve`
+and `wzi mcp` over one dispatch table; `wzi lsp` maps its supported editor operations
+into the same engine:
 
 ```text
 open(file|root)                  edit(file, source)
@@ -151,10 +155,13 @@ dispatcher come from one typed catalogue; the modern wrapper adds only workspace
 ([ADR-0110](../decisions/0110-tool-protocol-state-and-query-schemas-are-one-contract.md),
 [ADR-0113](../decisions/0113-mcp-eras-and-application-state-are-explicit.md)).
 
-`members` is what can follow a `.`: the receiver's own fields, then every function in
-scope whose first parameter it fits. There are no methods in Wizzy, so this is not a
-second namespace to maintain — it is the checker's own UFCS resolution, asked one token
-early.
+`members` is what can follow a member or path access: public items after a module binding,
+variants after a type qualifier, or accessible field/place continuations and
+receiver-callable functions after a value. There are no methods in Wizzy, so this is not
+a second namespace to maintain. Qualifier visibility, local/home/prelude shadowing,
+generic substitutions and bounds, optional reads, and mutable `inout` places use the
+checker's own laws one token early. A real access with no legal candidates remains an
+empty member context rather than falling back to unrelated global symbols.
 
 `possible_tokens(position)` is still last, for the reason below. `expectedType` answers
 from the checker's own result today; the version that answers *between* tokens arrives

@@ -1107,9 +1107,9 @@ impl Session {
     }
 
     fn module_type_identity(&self, module: ModuleId, name: &str) -> Option<Identity> {
-        match self.checked.world.module(module).types.get(name)? {
-            TypeDef::Struct(id) => Some(Identity::Struct(*id)),
-            TypeDef::Enum(id) => Some(Identity::Enum(*id)),
+        match self.checked.world.declared_type(module, name)? {
+            TypeDef::Struct(id) => Some(Identity::Struct(id)),
+            TypeDef::Enum(id) => Some(Identity::Enum(id)),
         }
     }
 
