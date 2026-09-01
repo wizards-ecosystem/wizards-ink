@@ -1,8 +1,10 @@
-# Rust (future compiler workspace)
+# Rust workspace
 /target/
 **/*.rs.bk
+__pycache__/
+*.py[cod]
 
-# Wizzy build outputs (future)
+# Wizzy build outputs
 /build/
 *.wzb
 

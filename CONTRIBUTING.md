@@ -21,28 +21,32 @@ than most projects'.
 
 ## Getting set up
 
-You need a recent stable [Rust toolchain](https://rustup.rs/).
+Install [rustup](https://rustup.rs/). The checked-in
+[`rust-toolchain.toml`](rust-toolchain.toml) selects the exact compiler and components used
+by CI and releases. Cargo metadata declares Rust 1.95 as the consumer floor, and CI checks
+the complete target set on that version separately.
 
 ```sh
 git clone https://github.com/wizards-ecosystem/wizards-ink
 cd wizards-ink
-cargo build
-cargo test
+cargo build --locked
+cargo test --locked
 ```
 
 Before opening a pull request, make sure the tree is clean:
 
 ```sh
 cargo fmt --all
-cargo clippy --all-targets -- -D warnings
-cargo test
+cargo clippy --all-targets --locked -- -D warnings
+cargo test --locked
 ```
 
 CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs those three, then runs
 the tests again on Linux, macOS, and Windows, because the two backends are gated to produce
 byte-identical output and diagnostics are rendered to a fixed width, and neither promise
-survives being checked on one platform. It also checks and formats every example through
-the `wzi` binary rather than through the library, because that is the path a user takes.
+survives being checked on one platform. It also verifies the crates.io tarballs, the
+WebAssembly build, the live RustSec advisory set, and every example through the `wzi`
+binary rather than through the library, because that is the path a user takes.
 The gates too slow for every push (the generated-program differential, the long soak, and
 the self-hosting rehearsal on both backends) run nightly, where time on them buys more than
 a slice of every push would.
