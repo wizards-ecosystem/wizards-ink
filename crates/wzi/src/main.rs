@@ -948,76 +948,16 @@ fn build(file: Option<&Path>, output: &Path) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let installation = match install_artifact(output, &bytes) {
-        Ok(installation) => installation,
-        Err(error) => {
-            eprintln!("error: cannot write {}: {error}", output.display());
+    let publication = match output::publish_new(output, &bytes) {
+        Ok(publication) => publication,
+        Err(failure) => {
+            eprintln!("error: {}", failure.message);
             return ExitCode::FAILURE;
         }
     };
-    installation.report(output);
+    publication.report();
     println!("wrote {} bytes to {}", bytes.len(), output.display());
     ExitCode::SUCCESS
-}
-
-fn install_artifact(path: &Path, bytes: &[u8]) -> std::io::Result<ArtifactInstallation> {
-    use std::io::Write;
-    use std::sync::atomic::{AtomicU64, Ordering};
-
-    static NEXT_STAGE: AtomicU64 = AtomicU64::new(0);
-
-    let parent = path
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
-    if path.file_name().is_none() {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
-            "missing filename",
-        ));
-    }
-    let parent_directory = open_parent_directory(parent)?;
-    let mut stage = None;
-    for _ in 0..64 {
-        let nonce = NEXT_STAGE.fetch_add(1, Ordering::Relaxed);
-        let candidate = parent.join(format!(".wizbuild-{}-{nonce}", std::process::id()));
-        match std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&candidate)
-        {
-            Ok(file) => {
-                stage = Some((candidate, file));
-                break;
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
-            Err(error) => return Err(error),
-        }
-    }
-    let (stage_path, mut file) = stage.ok_or_else(|| {
-        std::io::Error::new(
-            std::io::ErrorKind::AlreadyExists,
-            "cannot reserve a staging filename",
-        )
-    })?;
-    let mut cleanup = StagedArtifact(Some(stage_path));
-    if let Err(error) = file.write_all(bytes).and_then(|()| file.sync_all()) {
-        drop(file);
-        return Err(cleanup.abandon(error));
-    }
-    if let Err(error) = std::fs::hard_link(cleanup.path(), path) {
-        drop(file);
-        return Err(cleanup.abandon(error));
-    }
-    let artifact_sync_error = file.sync_all().err();
-    drop(file);
-    let cleanup_error = cleanup.remove().err();
-    let directory_sync_error = parent_directory.and_then(|directory| directory.sync_all().err());
-    Ok(ArtifactInstallation {
-        artifact_sync_error,
-        cleanup_error,
-        directory_sync_error,
-    })
 }
 
 #[cfg(unix)]
@@ -1028,70 +968,6 @@ fn open_parent_directory(parent: &Path) -> std::io::Result<Option<std::fs::File>
 #[cfg(not(unix))]
 fn open_parent_directory(_parent: &Path) -> std::io::Result<Option<std::fs::File>> {
     Ok(None)
-}
-
-struct ArtifactInstallation {
-    artifact_sync_error: Option<std::io::Error>,
-    cleanup_error: Option<std::io::Error>,
-    directory_sync_error: Option<std::io::Error>,
-}
-
-impl ArtifactInstallation {
-    fn report(self, path: &Path) {
-        if let Some(error) = self.artifact_sync_error {
-            eprintln!(
-                "warning: {} was installed, but its committed metadata could not be synchronized: {error}",
-                path.display()
-            );
-        }
-        if let Some(error) = self.cleanup_error {
-            eprintln!(
-                "warning: {} was installed, but its staging name could not be removed: {error}",
-                path.display()
-            );
-        }
-        if let Some(error) = self.directory_sync_error {
-            eprintln!(
-                "warning: {} was installed, but its directory could not be synchronized: {error}",
-                path.display()
-            );
-        }
-    }
-}
-
-struct StagedArtifact(Option<PathBuf>);
-
-impl StagedArtifact {
-    fn path(&self) -> &Path {
-        self.0.as_deref().expect("a live stage has a path")
-    }
-
-    fn remove(&mut self) -> std::io::Result<()> {
-        std::fs::remove_file(self.path())?;
-        self.0 = None;
-        Ok(())
-    }
-
-    fn abandon(&mut self, primary: std::io::Error) -> std::io::Error {
-        match self.remove() {
-            Ok(()) => primary,
-            Err(cleanup) => std::io::Error::new(
-                primary.kind(),
-                format!(
-                    "{primary}; cannot remove staging file {}: {cleanup}",
-                    self.path().display()
-                ),
-            ),
-        }
-    }
-}
-
-impl Drop for StagedArtifact {
-    fn drop(&mut self) {
-        if let Some(path) = self.0.take() {
-            let _ = std::fs::remove_file(path);
-        }
-    }
 }
 
 /// Whether anything this program can reach draws from `std.random`.
@@ -2300,34 +2176,7 @@ fn new_project(name: &str) -> ExitCode {
 
 #[cfg(test)]
 mod tests {
-    use super::{CommitChange, CommitPoint, StagedArtifact, commit_changes, commit_changes_with};
-
-    #[test]
-    fn a_primary_artifact_failure_reports_a_cleanup_failure_too() {
-        let unique = format!(
-            "wizzy-build-cleanup-error-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .expect("clock")
-                .as_nanos()
-        );
-        let root = std::env::temp_dir().join(unique);
-        let stage = root.join("stage-directory");
-        std::fs::create_dir_all(&stage).expect("scratch");
-        let mut staged = StagedArtifact(Some(stage.clone()));
-        let error = staged.abandon(std::io::Error::new(
-            std::io::ErrorKind::BrokenPipe,
-            "staged write failed",
-        ));
-        assert_eq!(error.kind(), std::io::ErrorKind::BrokenPipe);
-        let message = error.to_string();
-        assert!(message.contains("staged write failed"), "{message}");
-        assert!(message.contains("cannot remove staging file"), "{message}");
-        drop(staged);
-        assert!(stage.is_dir());
-        std::fs::remove_dir_all(&root).expect("cleanup");
-    }
+    use super::{CommitChange, CommitPoint, commit_changes, commit_changes_with};
 
     #[test]
     fn a_failed_staged_fix_restores_every_original() {

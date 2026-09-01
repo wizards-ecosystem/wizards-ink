@@ -10,6 +10,10 @@ pub(super) fn publish(
     publish_with(path, contents, expected, |_| {})
 }
 
+pub(super) fn publish_new(path: &Path, contents: &[u8]) -> Result<Publication, Failure> {
+    publish_new_with(path, contents, |_| {})
+}
+
 #[derive(Debug)]
 pub(super) struct Publication {
     warnings: Vec<String>,
@@ -74,6 +78,22 @@ fn publish_with(
         Some(original) => replace(path, expected, &parent, original, stage, &mut at),
         None => install_new(path, &parent, stage, &mut at),
     }
+}
+
+fn publish_new_with(
+    path: &Path,
+    contents: &[u8],
+    mut at: impl FnMut(Point),
+) -> Result<Publication, Failure> {
+    let parent = Parent::open(path)?;
+    match std::fs::symlink_metadata(path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Ok(_) => return Err(cannot_write(path, "the output path already exists")),
+        Err(error) => return Err(io_failure(path, error, Vec::new())),
+    }
+    let stage = prepare_stage(path, contents, None)?;
+    at(Point::Staged);
+    install_new(path, &parent, stage, &mut at)
 }
 
 struct Parent {
@@ -583,7 +603,7 @@ fn io_failure(path: &Path, error: std::io::Error, cleanup: Vec<String>) -> Failu
 
 #[cfg(test)]
 mod tests {
-    use super::{Point, publish, publish_with};
+    use super::{Point, publish, publish_new, publish_new_with, publish_with};
 
     struct Scratch {
         root: std::path::PathBuf,
@@ -630,6 +650,77 @@ mod tests {
         assert_eq!(
             std::fs::read_dir(&scratch.root).expect("entries").count(),
             1
+        );
+    }
+
+    #[test]
+    fn a_new_only_output_refuses_every_occupied_path() {
+        let scratch = Scratch::new("new-only-occupied");
+        let file = scratch.path("file.wzb");
+        let directory = scratch.path("directory.wzb");
+        std::fs::write(&file, "keep me").expect("file");
+        std::fs::create_dir(&directory).expect("directory");
+
+        for path in [&file, &directory] {
+            let error = publish_new(path, b"artifact").expect_err("occupied output");
+            assert!(
+                error.message.contains("already exists"),
+                "{}",
+                error.message
+            );
+        }
+        assert_eq!(std::fs::read_to_string(&file).expect("file"), "keep me");
+        assert!(directory.is_dir());
+    }
+
+    #[test]
+    fn new_only_cleanup_never_deletes_a_replacement_stage() {
+        let scratch = Scratch::new("stage-cleanup-race");
+        let path = scratch.path("artifact.wzb");
+        let withdrawn = scratch.path("withdrawn-stage");
+        let publication = publish_new_with(&path, b"artifact", |point| {
+            if point == Point::Installed {
+                let stage = std::fs::read_dir(&scratch.root)
+                    .expect("entries")
+                    .map(|entry| entry.expect("entry").path())
+                    .find(|entry| {
+                        entry
+                            .file_name()
+                            .expect("filename")
+                            .to_string_lossy()
+                            .starts_with(".wzi-output-")
+                    })
+                    .expect("stage");
+                std::fs::rename(&stage, &withdrawn).expect("withdraw stage");
+                std::fs::write(&stage, "newcomer").expect("replacement stage");
+            }
+        })
+        .unwrap_or_else(|failure| panic!("{}", failure.message));
+
+        assert_eq!(std::fs::read(&path).expect("artifact"), b"artifact");
+        assert_eq!(
+            std::fs::read_to_string(
+                std::fs::read_dir(&scratch.root)
+                    .expect("entries")
+                    .map(|entry| entry.expect("entry").path())
+                    .find(|entry| {
+                        entry
+                            .file_name()
+                            .expect("filename")
+                            .to_string_lossy()
+                            .starts_with(".wzi-output-")
+                    })
+                    .expect("replacement stage")
+            )
+            .expect("newcomer"),
+            "newcomer"
+        );
+        assert_eq!(std::fs::read(&withdrawn).expect("withdrawn"), b"artifact");
+        assert!(
+            publication
+                .warnings
+                .iter()
+                .any(|warning| warning.contains("changed identity"))
         );
     }
 

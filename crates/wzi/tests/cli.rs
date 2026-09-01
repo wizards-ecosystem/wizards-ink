@@ -23,11 +23,12 @@ fn out(output: &Output) -> String {
 
 fn assert_no_build_stage(path: &Path) {
     assert!(std::fs::read_dir(path).expect("directory").all(|entry| {
-        !entry
+        let name = entry
             .expect("entry")
             .file_name()
             .to_string_lossy()
-            .starts_with(".wizbuild-")
+            .into_owned();
+        !name.starts_with(".wzi-output-") && !name.starts_with(".wizbuild-")
     }));
 }
 
@@ -165,13 +166,7 @@ fn build_emits_a_valid_new_artifact_and_never_replaces_it() {
     let repeated = wzi(&root, &["build", "--output", path]);
     assert_eq!(repeated.status.code(), Some(1), "{}", out(&repeated));
     assert_eq!(std::fs::read(&artifact).expect("artifact"), bytes);
-    assert!(std::fs::read_dir(&root).expect("project").all(|entry| {
-        !entry
-            .expect("entry")
-            .file_name()
-            .to_string_lossy()
-            .contains(".wizbuild-")
-    }));
+    assert_no_build_stage(&root);
     let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
 }
 
@@ -344,13 +339,7 @@ fn a_refused_build_leaves_no_artifact_or_stage() {
     );
     assert_eq!(output.status.code(), Some(1), "{}", out(&output));
     assert!(!artifact.exists());
-    assert!(std::fs::read_dir(&root).expect("project").all(|entry| {
-        !entry
-            .expect("entry")
-            .file_name()
-            .to_string_lossy()
-            .contains(".wizbuild-")
-    }));
+    assert_no_build_stage(&root);
     let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
 }
 
