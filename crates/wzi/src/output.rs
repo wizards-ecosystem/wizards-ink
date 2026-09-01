@@ -25,6 +25,7 @@ impl Publication {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Point {
+    OriginalClaimed,
     Staged,
     BeforeWithdraw,
     BeforeMove,
@@ -40,6 +41,29 @@ fn publish_with(
 ) -> Result<Publication, Failure> {
     let parent = Parent::open(path)?;
     let original = Original::open(path, expected)?;
+    if original.is_some() {
+        at(Point::OriginalClaimed);
+    }
+    if let Some(original) = &original {
+        match exact_contents(original.file.identity.as_file(), contents) {
+            Ok(true) => {
+                if let Err(error) = original.file.verify() {
+                    return Err(io_failure(path, error, Vec::new()));
+                }
+                match exact_contents(original.file.identity.as_file(), contents) {
+                    Ok(true) => {
+                        return Ok(Publication {
+                            warnings: Vec::new(),
+                        });
+                    }
+                    Ok(false) => {}
+                    Err(error) => return Err(io_failure(path, error, Vec::new())),
+                }
+            }
+            Ok(false) => {}
+            Err(error) => return Err(io_failure(path, error, Vec::new())),
+        }
+    }
     let permissions = original
         .as_ref()
         .map(|original| original.permissions.clone());
@@ -146,8 +170,24 @@ impl Original {
         if !metadata.is_file() {
             return Err(cannot_write(path, "the output path is not a regular file"));
         }
-        let identity = same_file::Handle::from_path(path)
+        if metadata.permissions().readonly() {
+            return Err(cannot_write(path, "the output file is read-only"));
+        }
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(path)
             .map_err(|error| io_failure(path, error, Vec::new()))?;
+        let identity = same_file::Handle::from_file(file)
+            .map_err(|error| io_failure(path, error, Vec::new()))?;
+        let permissions = identity
+            .as_file()
+            .metadata()
+            .map_err(|error| io_failure(path, error, Vec::new()))?
+            .permissions();
+        if permissions.readonly() {
+            return Err(cannot_write(path, "the output file is read-only"));
+        }
         match identity.as_file().try_lock() {
             Ok(()) => {}
             Err(std::fs::TryLockError::WouldBlock) => {
@@ -156,14 +196,6 @@ impl Original {
             Err(std::fs::TryLockError::Error(error)) => {
                 return Err(io_failure(path, error, Vec::new()));
             }
-        }
-        let permissions = identity
-            .as_file()
-            .metadata()
-            .map_err(|error| io_failure(path, error, Vec::new()))?
-            .permissions();
-        if permissions.readonly() {
-            return Err(cannot_write(path, "the output file is read-only"));
         }
         let file = ClaimedFile {
             path: path.to_path_buf(),
@@ -616,6 +648,77 @@ mod tests {
         assert_eq!(
             std::fs::read_dir(&scratch.root).expect("entries").count(),
             1
+        );
+    }
+
+    #[test]
+    fn an_identical_output_keeps_its_physical_file() {
+        let scratch = Scratch::new("identical");
+        let path = scratch.path("page.html");
+        std::fs::write(&path, "same").expect("original");
+        let before = same_file::Handle::from_path(&path).expect("original identity");
+
+        match publish(&path, b"same", Some(b"same")) {
+            Ok(publication) => publication.report(),
+            Err(failure) => panic!("{}", failure.message),
+        }
+
+        let after = same_file::Handle::from_path(&path).expect("result identity");
+        assert_eq!(before, after);
+        assert_eq!(
+            std::fs::read_dir(&scratch.root).expect("entries").count(),
+            1
+        );
+    }
+
+    #[test]
+    fn an_identical_original_replaced_after_claim_is_not_a_false_success() {
+        let scratch = Scratch::new("identical-race");
+        let path = scratch.path("page.html");
+        let withdrawn = scratch.path("withdrawn");
+        std::fs::write(&path, "same").expect("original");
+
+        let error = publish_with(&path, b"same", Some(b"same"), |point| {
+            if point == Point::OriginalClaimed {
+                std::fs::rename(&path, &withdrawn).expect("withdraw original");
+                std::fs::write(&path, "newcomer").expect("newcomer");
+            }
+        })
+        .expect_err("the claimed path changed");
+
+        assert_eq!(
+            std::fs::read_to_string(&path).expect("newcomer"),
+            "newcomer"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&withdrawn).expect("original"),
+            "same"
+        );
+        assert!(error.message.contains("changed identity"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn replacement_preserves_the_existing_mode() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let scratch = Scratch::new("mode");
+        let path = scratch.path("page.html");
+        std::fs::write(&path, "before").expect("original");
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o640)).expect("mode");
+
+        match publish(&path, b"after", Some(b"before")) {
+            Ok(publication) => publication.report(),
+            Err(failure) => panic!("{}", failure.message),
+        }
+
+        assert_eq!(
+            std::fs::metadata(&path)
+                .expect("metadata")
+                .permissions()
+                .mode()
+                & 0o777,
+            0o640
         );
     }
 

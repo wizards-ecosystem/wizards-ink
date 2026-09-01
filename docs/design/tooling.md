@@ -164,6 +164,10 @@ fuzzing.
    `dead-effect` error
    ([ADR-0103](../decisions/0103-uses-merge-is-base-aware.md))); CI treats effect-*added* as a
    human-ack change (like a lockfile) and effect-*removed* as auto-clean.
+   Both the semantic result and Git's ordinary three-way fallback render in memory before the
+   shared output transaction publishes them. When the destination is `%A` or a physical alias,
+   publication requires the exact bytes the driver analyzed; Git never truncates the worktree
+   path in place, and a stale, linked, non-regular, read-only, or busy target is retained.
 
    Canonical-name migration is compiler-owned semantic rename, not a collection of text
    fix-its. `wzi fix` computes every cross-file edit and module filename change in memory,

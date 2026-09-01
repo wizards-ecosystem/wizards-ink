@@ -459,15 +459,16 @@ fn merge(base: &Path, ours: &Path, theirs: &Path, out: Option<&Path>) -> ExitCod
             return ExitCode::FAILURE;
         }
     };
+    let target = out.unwrap_or(ours);
+    let target_is_ours =
+        same_path(target, ours) || same_file::is_same_file(target, ours).is_ok_and(|same| same);
+    let expected = target_is_ours.then_some(ours_text.as_bytes());
     match wizc::merge::merge(&base_text, &ours_text, &theirs_text) {
         wizc::merge::Outcome::Merged(text) => {
-            let target = out.unwrap_or(ours);
-            match std::fs::write(target, text) {
-                Ok(()) => ExitCode::SUCCESS,
-                Err(error) => {
-                    eprintln!("error: {}: {error}", target.display());
-                    ExitCode::FAILURE
-                }
+            if publish_merge(target, text.as_bytes(), expected) {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
             }
         }
         // Declining is not the same as doing nothing. Git marks the path
@@ -476,48 +477,93 @@ fn merge(base: &Path, ours: &Path, theirs: &Path, out: Option<&Path>) -> ExitCod
         // branch's work missing from it.
         wizc::merge::Outcome::Conflict(why) => {
             eprintln!("wzi merge: {why}");
-            let target = out.unwrap_or(ours);
-            if let Err(error) = std::fs::write(target, &ours_text) {
-                eprintln!("error: {}: {error}", target.display());
+            let (text, clean) = fallback_merge(base, ours, theirs, &ours_text, &theirs_text);
+            if !publish_merge(target, &text, expected) {
                 return ExitCode::FAILURE;
             }
-            // `git merge-file` is what git's own default driver runs, and git
-            // is by definition present: it is what invoked this.
-            let merged = std::process::Command::new("git")
-                .arg("merge-file")
-                .arg("-L")
-                .arg("ours")
-                .arg("-L")
-                .arg("base")
-                .arg("-L")
-                .arg("theirs")
-                .arg(target)
-                .arg(base)
-                .arg(theirs)
-                .status();
-            // A three-way merge that comes out clean is a merge: declining to
-            // rewrite a clause is not a reason to make the user resolve a
-            // conflict that is not there.
-            if let Ok(status) = &merged
-                && status.success()
-            {
-                return ExitCode::SUCCESS;
+            if clean {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
             }
-            if merged.is_err() {
-                // No git to fall back on: mark the whole file rather than lose
-                // half of it.
-                let markers = format!(
-                    "<<<<<<< ours\n{}=======\n{}>>>>>>> theirs\n",
-                    ending(&ours_text),
-                    ending(&theirs_text),
-                );
-                if let Err(error) = std::fs::write(target, markers) {
-                    eprintln!("error: {}: {error}", target.display());
-                }
-            }
-            ExitCode::FAILURE
         }
     }
+}
+
+fn publish_merge(target: &Path, text: &[u8], expected: Option<&[u8]>) -> bool {
+    match output::publish(target, text, expected) {
+        Ok(publication) => {
+            publication.report();
+            true
+        }
+        Err(failure) => {
+            eprintln!("error: {}", failure.message);
+            false
+        }
+    }
+}
+
+fn fallback_merge(
+    base: &Path,
+    ours: &Path,
+    theirs: &Path,
+    ours_text: &str,
+    theirs_text: &str,
+) -> (Vec<u8>, bool) {
+    let merged = std::process::Command::new("git")
+        .arg("merge-file")
+        .arg("--stdout")
+        .arg("-L")
+        .arg("ours")
+        .arg("-L")
+        .arg("base")
+        .arg("-L")
+        .arg("theirs")
+        .arg(ours)
+        .arg(base)
+        .arg(theirs)
+        .output();
+    match merged {
+        Ok(merged) if merged.status.success() => {
+            if !merged.stderr.is_empty() {
+                eprint!("{}", String::from_utf8_lossy(&merged.stderr));
+            }
+            (merged.stdout, true)
+        }
+        Ok(merged)
+            if merged
+                .status
+                .code()
+                .is_some_and(|code| (1..=127).contains(&code))
+                && !merged.stdout.is_empty() =>
+        {
+            if !merged.stderr.is_empty() {
+                eprint!("{}", String::from_utf8_lossy(&merged.stderr));
+            }
+            (merged.stdout, false)
+        }
+        Ok(merged) => {
+            eprintln!(
+                "wzi merge: git merge-file failed with {}: {}",
+                merged.status,
+                String::from_utf8_lossy(&merged.stderr).trim()
+            );
+            (whole_file_markers(ours_text, theirs_text), false)
+        }
+        Err(error) => {
+            eprintln!("wzi merge: git merge-file is unavailable: {error}");
+            (whole_file_markers(ours_text, theirs_text), false)
+        }
+    }
+}
+
+fn whole_file_markers(ours: &str, theirs: &str) -> Vec<u8> {
+    format!(
+        "<<<<<<< ours\n{}=======\n{}>>>>>>> theirs\n",
+        ending(ours),
+        ending(theirs),
+    )
+    .into_bytes()
 }
 
 /// Text with a trailing newline, so a conflict marker starts its own line.

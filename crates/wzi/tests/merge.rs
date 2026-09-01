@@ -17,6 +17,14 @@ fn wzi(args: &[&str]) -> Output {
         .expect("the toolchain runs")
 }
 
+fn wzi_without_git(args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_wzi"))
+        .args(args)
+        .env("PATH", "")
+        .output()
+        .expect("the toolchain runs")
+}
+
 /// A scratch directory holding the three sides git would pass.
 struct Sides {
     dir: PathBuf,
@@ -156,6 +164,62 @@ fn declining_still_leaves_something_on_disk() {
     );
 }
 
+#[test]
+fn ordinary_nonconflicting_changes_fall_back_without_touching_the_target_in_place() {
+    let base = "fn first() -> Int {\n    1\n}\n\nfn second() -> Int {\n    2\n}\n";
+    let ours = "fn first() -> Int {\n    10\n}\n\nfn second() -> Int {\n    2\n}\n";
+    let theirs = "fn first() -> Int {\n    1\n}\n\nfn second() -> Int {\n    20\n}\n";
+    let sides = Sides::new("clean-fallback", base, ours, theirs);
+
+    let output = sides.run();
+
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let merged = sides.ours_now();
+    assert!(merged.contains("    10"), "{merged}");
+    assert!(merged.contains("    20"), "{merged}");
+    assert!(
+        std::fs::read_dir(&sides.dir)
+            .expect("merge directory")
+            .all(|entry| {
+                !entry
+                    .expect("entry")
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with(".wzi-output-")
+            })
+    );
+}
+
+#[test]
+fn a_missing_git_fallback_still_publishes_both_sides() {
+    let sides = Sides::new(
+        "no-git",
+        PURE,
+        "fn work(n: Int) -> Int {\n    n + 100\n}\n",
+        "fn work(n: Int) -> Int {\n    n - 7\n}\n",
+    );
+    let output = wzi_without_git(&[
+        "merge",
+        &sides.base.display().to_string(),
+        &sides.ours.display().to_string(),
+        &sides.theirs.display().to_string(),
+    ]);
+
+    assert!(!output.status.success());
+    let merged = sides.ours_now();
+    assert!(merged.contains("100"), "{merged}");
+    assert!(merged.contains("- 7"), "{merged}");
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("unavailable"),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
 /// A side the lexer cannot read is a conflict, not a crash — and the file is
 /// still left with both sides in it.
 #[test]
@@ -169,6 +233,67 @@ fn a_side_that_does_not_lex_is_a_conflict() {
     let output = sides.run();
     assert!(!output.status.success());
     assert!(!sides.ours_now().is_empty(), "it wrote nothing");
+}
+
+#[test]
+fn a_read_only_merge_target_is_never_replaced() {
+    let sides = Sides::new(
+        "read-only-target",
+        PURE,
+        "fn work(n: Int) -> Int uses io {\n    n + 1\n}\n",
+        "fn work(n: Int) -> Int uses fs.read {\n    n + 1\n}\n",
+    );
+    let before = sides.ours_now();
+    let permissions = std::fs::metadata(&sides.ours)
+        .expect("metadata")
+        .permissions();
+    let mut read_only = permissions.clone();
+    read_only.set_readonly(true);
+    std::fs::set_permissions(&sides.ours, read_only).expect("read-only target");
+
+    let output = sides.run();
+
+    std::fs::set_permissions(&sides.ours, permissions).expect("writable cleanup");
+    assert!(!output.status.success());
+    assert_eq!(sides.ours_now(), before);
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("read-only"),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn an_explicit_merge_output_link_is_never_followed() {
+    use std::os::unix::fs::symlink;
+
+    let sides = Sides::new(
+        "output-link",
+        PURE,
+        "fn work(n: Int) -> Int uses io {\n    n + 1\n}\n",
+        "fn work(n: Int) -> Int uses fs.read {\n    n + 1\n}\n",
+    );
+    let target = sides.dir.join("precious.wzi");
+    let linked = sides.dir.join("result.wzi");
+    std::fs::write(&target, "keep me").expect("target");
+    symlink(&target, &linked).expect("result link");
+    let output = wzi(&[
+        "merge",
+        &sides.base.display().to_string(),
+        &sides.ours.display().to_string(),
+        &sides.theirs.display().to_string(),
+        &linked.display().to_string(),
+    ]);
+
+    assert!(!output.status.success());
+    assert_eq!(std::fs::read_to_string(&target).expect("target"), "keep me");
+    assert!(
+        std::fs::symlink_metadata(&linked)
+            .expect("result link")
+            .file_type()
+            .is_symlink()
+    );
 }
 
 /// `%A` is where git expects the answer, and a fourth argument overrides it.
