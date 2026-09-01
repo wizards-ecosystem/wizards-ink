@@ -503,6 +503,50 @@ fn a_name_collision_rejects_the_entire_fix_transaction() {
     let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
 }
 
+#[test]
+fn one_unformattable_file_aborts_the_whole_format_transaction() {
+    let root = project("fmt-transaction");
+    let formattable = root.join("src/formattable.wzi");
+    let broken = root.join("src/broken.wzi");
+    let formattable_before = "pub fn helper()->Int {1}\n";
+    let broken_before = "fn broken(\n";
+    std::fs::write(&formattable, formattable_before).expect("formattable source");
+    std::fs::write(&broken, broken_before).expect("broken source");
+
+    let output = wzi(&root, &["fmt", "src"]);
+    assert_eq!(output.status.code(), Some(1), "{}", out(&output));
+    assert!(
+        out(&output).contains("no files were changed"),
+        "{}",
+        out(&output)
+    );
+    assert_eq!(
+        std::fs::read_to_string(&formattable).expect("formattable source"),
+        formattable_before
+    );
+    assert_eq!(
+        std::fs::read_to_string(&broken).expect("broken source"),
+        broken_before
+    );
+    let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
+}
+
+#[test]
+fn overlapping_format_roots_edit_each_file_once() {
+    let root = project("fmt-overlap");
+    let main = root.join("src/main.wzi");
+    let before = "fn main() uses io {print(\"Hello, world!\")}\n";
+    std::fs::write(&main, before).expect("source");
+
+    let output = wzi(&root, &["fmt", "src", "src/main.wzi"]);
+    assert!(output.status.success(), "{}", out(&output));
+    assert_eq!(
+        std::fs::read_to_string(&main).expect("formatted source"),
+        wizc::fmt::format(before).expect("canonical source")
+    );
+    let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
+}
+
 /// A caller that asked for JSON gets JSON when the tool fails.
 ///
 /// It used to get prose on stderr and an empty stdout, so the only way to learn

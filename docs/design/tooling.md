@@ -15,6 +15,9 @@ runner, and doc generator ship with v0.1, not "eventually".
 
 `wzi fmt` has **no options**: one canonical style (the style of this repo's examples).
 Bikeshedding is spent once, here, never again.
+It computes every requested rewrite before staging any of them. An unreadable or
+unformattable member aborts the whole write, and installation uses the same stale-source
+check and rollback transaction as `wzi fix`; `--check` runs the virtual half only.
 An `if`/`else if`/`else` chain is one layout group: all single-expression branches are
 inline only when the complete chain fits; otherwise every branch is multiline
 ([ADR-0108](../decisions/0108-a-conditional-has-one-layout.md)).

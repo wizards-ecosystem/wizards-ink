@@ -1318,7 +1318,7 @@ fn fix(file: Option<&Path>, check_only: bool, json: bool) -> ExitCode {
         .map(|change| change.new_path.display().to_string())
         .collect();
 
-    if !check_only && let Err(error) = commit_fix(&changes) {
+    if !check_only && let Err(error) = commit_changes(&changes) {
         return fail(format, error);
     }
 
@@ -1493,7 +1493,7 @@ struct StagedChange<'a> {
     old_removed: bool,
 }
 
-fn commit_fix(changes: &[CommitChange]) -> Result<(), Failure> {
+fn commit_changes(changes: &[CommitChange]) -> Result<(), Failure> {
     use std::io::Write;
 
     let mut staged = Vec::with_capacity(changes.len());
@@ -1542,18 +1542,18 @@ fn commit_fix(changes: &[CommitChange]) -> Result<(), Failure> {
         let item = &mut staged[index];
         if let Err(error) = copy_backup(item) {
             let path = item.change.old_path.clone();
-            let rollback = rollback_fix(&mut staged);
+            let rollback = rollback_changes(&mut staged);
             return Err(commit_failure(&path, error, rollback));
         }
         match std::fs::read(&item.backup) {
             Ok(source) if source == item.change.original.as_bytes() => {}
             Ok(_) => {
                 let path = item.change.old_path.clone();
-                let rollback = rollback_fix(&mut staged);
+                let rollback = rollback_changes(&mut staged);
                 return Err(Failure {
                     code: "stale-source",
                     message: format!(
-                        "{} changed while fixes were being prepared; {}; no fixes were committed",
+                        "{} changed while edits were being prepared; {}; no edits were committed",
                         path.display(),
                         rollback_summary(&rollback)
                     ),
@@ -1561,13 +1561,13 @@ fn commit_fix(changes: &[CommitChange]) -> Result<(), Failure> {
             }
             Err(error) => {
                 let path = item.backup.clone();
-                let rollback = rollback_fix(&mut staged);
+                let rollback = rollback_changes(&mut staged);
                 return Err(commit_failure(&path, error, rollback));
             }
         }
         if let Err(error) = std::fs::remove_file(&item.change.old_path) {
             let path = item.change.old_path.clone();
-            let rollback = rollback_fix(&mut staged);
+            let rollback = rollback_changes(&mut staged);
             return Err(commit_failure(&path, error, rollback));
         }
         item.old_removed = true;
@@ -1582,13 +1582,13 @@ fn commit_fix(changes: &[CommitChange]) -> Result<(), Failure> {
             .map(drop);
         if let Err(error) = claim {
             let path = item.change.new_path.clone();
-            let rollback = rollback_fix(&mut staged);
+            let rollback = rollback_changes(&mut staged);
             return Err(commit_failure(&path, error, rollback));
         }
         item.installed = true;
         if let Err(error) = std::fs::rename(&item.staged, &item.change.new_path) {
             let path = item.change.new_path.clone();
-            let rollback = rollback_fix(&mut staged);
+            let rollback = rollback_changes(&mut staged);
             return Err(commit_failure(&path, error, rollback));
         }
         item.staged_exists = false;
@@ -1598,7 +1598,7 @@ fn commit_fix(changes: &[CommitChange]) -> Result<(), Failure> {
             return Err(Failure {
                 code: "cannot-clean-backup",
                 message: format!(
-                    "fixes were committed, but backup {} could not be removed: {error}",
+                    "edits were committed, but backup {} could not be removed: {error}",
                     item.backup.display()
                 ),
             });
@@ -1633,7 +1633,7 @@ fn copy_no_clobber(from: &Path, to: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-fn rollback_fix(staged: &mut [StagedChange<'_>]) -> Vec<String> {
+fn rollback_changes(staged: &mut [StagedChange<'_>]) -> Vec<String> {
     let mut failures = Vec::new();
     for item in staged.iter_mut().rev() {
         if item.installed {
@@ -1690,9 +1690,9 @@ fn cleanup_staged(staged: &mut [StagedChange<'_>]) -> Vec<String> {
 fn commit_failure(path: &Path, error: std::io::Error, rollback: Vec<String>) -> Failure {
     let rollback = rollback_summary(&rollback);
     Failure {
-        code: "cannot-commit-fixes",
+        code: "cannot-commit-edits",
         message: format!(
-            "cannot commit fixes at {}: {error}; {rollback}",
+            "cannot commit edits at {}: {error}; {rollback}",
             path.display()
         ),
     }
@@ -1831,7 +1831,10 @@ fn wzi_files(paths: &[PathBuf]) -> Result<Vec<PathBuf>, Failure> {
             out.push(path);
         }
     }
-    out.sort();
+    out.sort_by_cached_key(|path| project::file_key(&path.to_string_lossy()));
+    out.dedup_by(|left, right| {
+        project::same_file(&left.to_string_lossy(), &right.to_string_lossy())
+    });
     Ok(out)
 }
 
@@ -1841,6 +1844,7 @@ fn fmt(paths: &[PathBuf], check_only: bool, json: bool) -> ExitCode {
         Err(failure) => return fail(Format::of(json), failure),
     };
     let mut changed: Vec<String> = Vec::new();
+    let mut changes: Vec<CommitChange> = Vec::new();
     let mut problems: Vec<serde_json::Value> = Vec::new();
     let mut failed = false;
     for path in &files {
@@ -1862,15 +1866,12 @@ fn fmt(paths: &[PathBuf], check_only: bool, json: bool) -> ExitCode {
             Ok(formatted) if formatted == source => {}
             Ok(formatted) => {
                 changed.push(name.clone());
-                if !check_only && let Err(err) = std::fs::write(path, formatted) {
-                    failed = true;
-                    problems.push(
-                        serde_json::json!({ "file": name, "code": "cannot-write", "error": err.to_string() }),
-                    );
-                    if !json {
-                        eprintln!("error: cannot write {name}: {err}");
-                    }
-                }
+                changes.push(CommitChange {
+                    old_path: path.clone(),
+                    new_path: path.clone(),
+                    original: source,
+                    source: formatted,
+                });
             }
             Err(diagnostics) => {
                 failed = true;
@@ -1888,21 +1889,33 @@ fn fmt(paths: &[PathBuf], check_only: bool, json: bool) -> ExitCode {
         }
     }
 
+    if !check_only
+        && !failed
+        && let Err(error) = commit_changes(&changes)
+    {
+        return fail(Format::of(json), error);
+    }
+
     if json {
         println!(
             "{}",
             serde_json::to_string_pretty(&serde_json::json!({
                 "checked": files.len(),
                 "changed": changed,
+                "applied": !check_only && !failed,
                 "problems": problems,
             }))
             .expect("fmt report serializes")
         );
     } else {
-        for path in &changed {
-            println!("{path}");
+        if check_only || !failed {
+            for path in &changed {
+                println!("{path}");
+            }
         }
-        if check_only && !changed.is_empty() {
+        if failed && !check_only {
+            eprintln!("no files were changed");
+        } else if check_only && !changed.is_empty() {
             eprintln!(
                 "{} file{} would be reformatted",
                 changed.len(),
@@ -2003,7 +2016,7 @@ fn new_project(name: &str) -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::{
-        CommitChange, StagedArtifact, StagedChange, commit_fix, copy_backup, rollback_fix,
+        CommitChange, StagedArtifact, StagedChange, commit_changes, copy_backup, rollback_changes,
     };
 
     #[test]
@@ -2066,7 +2079,7 @@ mod tests {
                 source: "second after".to_string(),
             },
         ];
-        assert!(commit_fix(&changes).is_err());
+        assert!(commit_changes(&changes).is_err());
         assert_eq!(
             std::fs::read_to_string(&first).expect("first"),
             "first before"
@@ -2102,7 +2115,7 @@ mod tests {
         std::fs::create_dir(&root).expect("scratch");
         let path = root.join("main.wzi");
         std::fs::write(&path, "edited after analysis").expect("source");
-        let error = commit_fix(&[CommitChange {
+        let error = commit_changes(&[CommitChange {
             old_path: path.clone(),
             new_path: path.clone(),
             original: "analyzed source".to_string(),
@@ -2200,7 +2213,7 @@ mod tests {
             old_removed: true,
         }];
 
-        let failures = rollback_fix(&mut staged);
+        let failures = rollback_changes(&mut staged);
         assert!(
             failures.iter().any(|failure| failure.contains("restore")),
             "{failures:?}"
