@@ -23,10 +23,13 @@ Bikeshedding is spent once, here, never again.
 It computes every requested rewrite before staging any of them. An unreadable or
 unformattable member aborts the whole write, and installation uses the same stale-source
 check and rollback transaction as `wzi fix`; `--check` runs the virtual half only.
-That transaction rejects duplicate physical sources, locks each source during preflight,
-moves it to a rollback name before verifying its analyzed bytes, and installs each staged
-identity with a no-clobber link. A concurrent replacement is preserved; if its path blocks
-restoration, the original remains at the rollback path named by the failure.
+That transaction rejects duplicate physical sources and occupied or duplicate destinations
+before moving a source. It locks each source during preflight, uses random create-new stage
+and rollback names, rechecks exact bytes and physical identities at every commit boundary,
+and installs each stage with a no-clobber link. Cleanup removes only the identity it claimed.
+Supported directory metadata is synchronized after withdrawal, installation, and cleanup.
+A concurrent replacement is preserved; if its path blocks restoration, the original remains
+at the rollback path named by the failure.
 `wzi fix` refuses an unresolved symbolic-link source rather than replacing the link itself.
 Recursive discovery does not follow symbolic links. An explicitly named source link is
 preserved while its canonical target is staged, and aliases of one target are edited once.
