@@ -1,0 +1,22 @@
+---
+title: Structured concurrency
+description: Start green tasks inside a scope and join them without async function coloring.
+sidebar:
+  order: 4
+---
+
+import WizzyExample from "../../../components/WizzyExample.astro";
+
+<WizzyExample name="concurrency" />
+
+`spawn` is valid only inside `scope`. A task handle is an ordinary value, but a task cannot
+outlive the scope that owns it. Leaving the scope normally, returning, or propagating a
+failure waits or unwinds according to the same structured rule.
+
+The scheduler runs green tasks on one host thread with fuel-based preemption. The first
+child panic cancels siblings and propagates outward. This is not OS-thread parallelism, and
+reproducible scheduling under controlled inputs is not a blanket claim that every program
+is deterministic.
+
+Concurrency runs on the bytecode VM. `wzi run --tree-walk` refuses it clearly. See the
+[full concurrency design](../../concepts/colorless-concurrency/).

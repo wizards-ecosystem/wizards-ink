@@ -1,0 +1,108 @@
+name: site
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/site.yml"
+      - ".github/workflows/ci.yml"
+      - "site/**"
+      - "docs/**"
+      - "examples/**"
+      - "benchmarks/memory/**"
+      - "crates/wizc/**"
+      - "crates/wizrt/**"
+      - "crates/wizrun/**"
+      - "crates/wzi/**"
+      - "Cargo.lock"
+      - "Cargo.toml"
+      - "CONTRIBUTING.md"
+      - "LICENSE-APACHE"
+      - "LICENSE-MIT"
+      - "ROADMAP.md"
+      - "rust-toolchain.toml"
+  pull_request:
+    paths:
+      - ".github/workflows/site.yml"
+      - ".github/workflows/ci.yml"
+      - "site/**"
+      - "docs/**"
+      - "examples/**"
+      - "benchmarks/memory/**"
+      - "crates/wizc/**"
+      - "crates/wizrt/**"
+      - "crates/wizrun/**"
+      - "crates/wzi/**"
+      - "Cargo.lock"
+      - "Cargo.toml"
+      - "CONTRIBUTING.md"
+      - "LICENSE-APACHE"
+      - "LICENSE-MIT"
+      - "ROADMAP.md"
+      - "rust-toolchain.toml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: site-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  BASE_PATH: /wizards-ink
+  NODE_VERSION: "24.20.0"
+  PNPM_VERSION: "11.25.0"
+  RUST_VERSION: "1.97.1"
+  SITE_URL: https://wizards-ecosystem.github.io
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - uses: dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c # stable
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+      - uses: Swatinem/rust-cache@49a0bdc70d2e1b713ca9e2869b211fcce03d3c1c # v2
+      - name: Build the public CLI
+        run: cargo build --release --locked -p wzi
+
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: Enable the pinned package manager
+        run: |
+          corepack enable
+          corepack prepare "pnpm@${PNPM_VERSION}" --activate
+          test "$(pnpm --version)" = "$PNPM_VERSION"
+      - name: Install pinned site dependencies
+        working-directory: site
+        run: pnpm install --frozen-lockfile
+
+      - name: Verify real Wizzy examples and compiler artifacts
+        working-directory: site
+        run: pnpm examples:verify -- --wzi ../target/release/wzi
+      - name: Check site formatting
+        working-directory: site
+        run: pnpm format:check
+      - name: Check content, staging, highlighting, and types
+        working-directory: site
+        run: pnpm check
+      - name: Build the static production site
+        working-directory: site
+        run: pnpm build
+      - name: Validate internal links and static accessibility invariants
+        working-directory: site
+        run: pnpm links:internal
+      - name: Probe external links without blocking the build
+        continue-on-error: true
+        working-directory: site
+        run: pnpm links:external
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: wizzy-site
+          path: site/dist
+          if-no-files-found: error
+          retention-days: 7

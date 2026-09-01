@@ -1,0 +1,28 @@
+[
+  {
+    "file": "examples/site/diagnostics/typed_hole.wzi",
+    "start": {
+      "line": 5,
+      "column": 20
+    },
+    "end": {
+      "line": 5,
+      "column": 23
+    },
+    "code": "hole",
+    "severity": "warning",
+    "span": {
+      "start": 116,
+      "end": 119
+    },
+    "message": "`???` here is Int",
+    "labels": [],
+    "fixits": [
+      {
+        "message": "`wzi serve` and `wzi mcp` answer `fits` with what would go here",
+        "edits": [],
+        "applicability": "maybe_incorrect"
+      }
+    ]
+  }
+]

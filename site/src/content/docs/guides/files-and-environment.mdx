@@ -1,0 +1,26 @@
+---
+title: Files and environment
+description: Use the current std.fs and std.env primitives with explicit authority.
+sidebar:
+  order: 3
+---
+
+import WizzyExample from "../../../components/WizzyExample.astro";
+
+`std.fs` provides current read and write primitives. `std.env` exposes program arguments
+and environment access. Their authority appears in `uses` and in the compiler's capability
+report.
+
+<WizzyExample name="authority" />
+
+Inspect before running:
+
+```sh
+wzi capabilities examples/site/authority.wzi
+wzi run examples/site/authority.wzi --allow io --allow fs.read
+```
+
+`--allow fs` grants its current child authorities, while `--deny-all` grants nothing. The
+current boundary does not narrow by path or hostname and does not replace process-level
+sandboxing. See the normative [effects reference](../../reference/effects/) and the
+[authority design](../../concepts/authority/).

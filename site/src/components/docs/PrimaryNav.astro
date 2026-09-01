@@ -1,0 +1,37 @@
+---
+import Default from "@astrojs/starlight/components/SocialIcons.astro";
+import { sitePath } from "../../lib/urls";
+---
+
+<nav class="wiz-doc-nav" aria-label="Primary">
+  <a href={sitePath("learn/")}>Learn</a>
+  <a href={sitePath("reference/")}>Docs</a>
+  <a href={sitePath("project/status/")}>Status</a>
+  <a href={sitePath("community/")}>Community</a>
+</nav>
+<Default {...Astro.props}><slot /></Default>
+
+<style>
+  .wiz-doc-nav {
+    display: flex;
+    align-items: center;
+    gap: clamp(0.55rem, 1.6vw, 1rem);
+    font-size: 0.84rem;
+    font-weight: 680;
+  }
+
+  .wiz-doc-nav a {
+    color: var(--sl-color-gray-2);
+    text-decoration: none;
+  }
+
+  .wiz-doc-nav a:hover {
+    color: var(--sl-color-accent-high);
+  }
+
+  @media (max-width: 50rem) {
+    .wiz-doc-nav {
+      display: none;
+    }
+  }
+</style>

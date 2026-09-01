@@ -1,0 +1,268 @@
+import { readdir } from "node:fs/promises";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+export const siteRoot = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  "..",
+);
+export const repoRoot = path.resolve(siteRoot, "..");
+
+const exactRoutes = [
+  ["ROADMAP.md", "project/roadmap", "Roadmap"],
+  ["CONTRIBUTING.md", "project/contributing", "Contributing"],
+  ["docs/vision.md", "design/vision", "Vision"],
+  [
+    "docs/os-userland.md",
+    "design/os-userland",
+    "Operating systems and userland",
+  ],
+  ["docs/design/authority.md", "concepts/authority", "Authority"],
+  [
+    "docs/design/compiler-architecture.md",
+    "design/architecture",
+    "Compiler architecture",
+  ],
+  [
+    "docs/design/concurrency.md",
+    "concepts/colorless-concurrency",
+    "Colorless concurrency",
+  ],
+  ["docs/design/effects.md", "reference/effects", "Effects"],
+  ["docs/design/formal.md", "design/formal", "Formal model"],
+  ["docs/design/memory.md", "concepts/memory-model", "Memory model"],
+  [
+    "docs/design/portable-bytecode.md",
+    "reference/portable-bytecode",
+    "Portable bytecode",
+  ],
+  ["docs/design/resources.md", "concepts/resources", "Resources"],
+  ["docs/design/tooling.md", "reference/tooling", "Tooling"],
+  ["docs/launch/README.md", "project/launch/index", "Launch strategy"],
+  ["docs/launch/claims.md", "project/launch/claims", "Public claims matrix"],
+  ["docs/launch/positioning.md", "project/launch/positioning", "Positioning"],
+  ["docs/launch/readiness.md", "project/launch/readiness", "Launch readiness"],
+  ["benchmarks/memory/README.md", "design/evidence/memory", "Memory evidence"],
+  [
+    "benchmarks/memory/RESULTS.md",
+    "design/evidence/memory-results",
+    "Memory gate results",
+  ],
+];
+
+const routeGroups = [
+  {
+    directory: "docs/spec",
+    routeDirectory: "reference/spec",
+    indexTitle: "Language specification",
+    searchable: true,
+  },
+  {
+    directory: "docs/decisions",
+    routeDirectory: "design/decisions",
+    indexTitle: "Architecture decisions",
+    searchable: true,
+  },
+  {
+    directory: "docs/formal",
+    routeDirectory: "design/formal",
+    indexTitle: "Formal core",
+    searchable: true,
+  },
+  {
+    directory: "docs/research",
+    routeDirectory: "design/research",
+    indexTitle: "Research record",
+    searchable: false,
+  },
+];
+
+const anchorAliases = new Map([
+  [
+    "docs/formal/core.md",
+    [
+      {
+        alias: "8-stated-properties",
+        target: "8-stated-propositions",
+      },
+    ],
+  ],
+  [
+    "docs/research/audit-2026-08-26-foundations.md",
+    [
+      {
+        alias: "r04-floats-ord-and-eq-disagree",
+        target: "r04-floats-ord-and-eq-disagreed--resolved-by-adr-0069",
+      },
+    ],
+  ],
+]);
+
+const excludedExact = new Map([
+  ["AGENTS.md", "contributor operating instructions, not reader documentation"],
+  ["CLAUDE.md", "tool-specific contributor instructions"],
+  [
+    "README.md",
+    "repository landing copy is linked as evidence but is not the site status source",
+  ],
+  ["CONSIDERATIONS.md", "historical notebook superseded by accepted ADRs"],
+  ["loop_keyword_split.md", "historical migration note"],
+  ["generated/README.md", "generated-workspace instructions"],
+  ["generated/problems/README.md", "generated benchmark instructions"],
+  ["generated/tasks.md", "generated internal task ledger"],
+  ["examples/site/README.md", "site fixture maintenance instructions"],
+]);
+
+const excludedPrefixes = [
+  ["crates/", "crate-local package documentation remains on GitHub"],
+  ["generated/runs/", "generated run logs remain repository evidence"],
+  [
+    "inbox_notes/",
+    "git-excluded maintainer prompt inputs are not project documentation",
+  ],
+  [
+    "site/",
+    "site implementation and authored pages are loaded directly, not staged as canonical docs",
+  ],
+];
+
+const auditSkippedPrefixes = [
+  ".git/",
+  "target/",
+  "site/.astro/",
+  "site/dist/",
+  "site/node_modules/",
+  "site/public/canonical-assets/",
+  "site/src/content/docs/canonical/",
+  "site/src/generated/",
+];
+
+for (const name of [
+  "earned-media.md",
+  "news-beats.md",
+  "outlets.md",
+  "press-kit.md",
+  "social.md",
+]) {
+  excludedExact.set(
+    `docs/launch/${name}`,
+    "maintainer launch operations remain reachable in the repository, not site navigation",
+  );
+}
+
+export function toPosix(value) {
+  return value.split(path.sep).join("/");
+}
+
+async function markdownFiles(directory, skippedPrefixes = []) {
+  const absolute = path.join(repoRoot, directory);
+  const entries = await readdir(absolute, { withFileTypes: true });
+  const files = [];
+  for (const entry of entries.sort((left, right) =>
+    left.name.localeCompare(right.name),
+  )) {
+    const relative = path.posix.join(directory, entry.name);
+    const directoryPrefix = `${relative}/`;
+    if (
+      entry.isDirectory() &&
+      skippedPrefixes.some((prefix) => directoryPrefix.startsWith(prefix))
+    ) {
+      continue;
+    }
+    if (entry.isDirectory()) {
+      files.push(...(await markdownFiles(relative, skippedPrefixes)));
+    } else if (entry.isFile() && entry.name.toLowerCase().endsWith(".md")) {
+      files.push(relative);
+    }
+  }
+  return files;
+}
+
+function groupRoute(group, source) {
+  const relative = path.posix.relative(group.directory, source);
+  const withoutExtension = relative.slice(0, -3);
+  if (withoutExtension.toLowerCase() === "readme") {
+    return `${group.routeDirectory}/index`;
+  }
+  return path.posix.join(group.routeDirectory, withoutExtension);
+}
+
+export async function buildRouteManifest() {
+  const routes = exactRoutes.map(([source, route, title]) => ({
+    source,
+    route,
+    title,
+    anchorAliases: anchorAliases.get(source),
+    searchable: !route.startsWith("project/launch/"),
+  }));
+  for (const group of routeGroups) {
+    for (const source of await markdownFiles(group.directory)) {
+      routes.push({
+        source,
+        route: groupRoute(group, source),
+        title: source.endsWith("/README.md") ? group.indexTitle : undefined,
+        anchorAliases: anchorAliases.get(source),
+        searchable: group.searchable,
+      });
+    }
+  }
+  routes.sort((left, right) => left.route.localeCompare(right.route));
+  validateRouteManifest(routes);
+  return routes;
+}
+
+export function validateRouteManifest(routes) {
+  const sources = new Set();
+  const publicRoutes = new Set();
+  for (const entry of routes) {
+    if (sources.has(entry.source)) {
+      throw new Error(`duplicate canonical source: ${entry.source}`);
+    }
+    const publicRoute = routeHref(entry.route);
+    if (publicRoutes.has(publicRoute)) {
+      throw new Error(`duplicate public route: ${publicRoute}`);
+    }
+    sources.add(entry.source);
+    publicRoutes.add(publicRoute);
+  }
+}
+
+export async function auditedMarkdownFiles() {
+  return markdownFiles("", auditSkippedPrefixes);
+}
+
+export function exclusionReason(source) {
+  const exact = excludedExact.get(source);
+  if (exact) return exact;
+  const prefix = excludedPrefixes.find(([candidate]) =>
+    source.startsWith(candidate),
+  );
+  return prefix?.[1];
+}
+
+export async function assertManifestCoverage(routes) {
+  const mapped = new Set(routes.map((entry) => entry.source));
+  const omissions = [];
+  for (const source of await auditedMarkdownFiles()) {
+    if (!mapped.has(source) && !exclusionReason(source)) omissions.push(source);
+  }
+  if (omissions.length > 0) {
+    throw new Error(
+      `unmapped Markdown:\n${omissions.map((file) => `  ${file}`).join("\n")}`,
+    );
+  }
+}
+
+export function routeHref(route) {
+  const normalized = route.endsWith("/index")
+    ? route.slice(0, -5)
+    : `${route}/`;
+  return `/${normalized}`.replace(/\/+/g, "/");
+}
+
+export const githubBlobBase =
+  "https://github.com/wizards-ecosystem/wizards-ink/blob/main/";
+export const githubTreeBase =
+  "https://github.com/wizards-ecosystem/wizards-ink/tree/main/";
+export const githubEditBase =
+  "https://github.com/wizards-ecosystem/wizards-ink/edit/main/";

@@ -1,0 +1,17 @@
+struct Endpoint {
+    host: String
+    port: Int
+}
+
+fn local_endpoint(port: Int) -> Endpoint {
+    Endpoint(host: "127.0.0.1", port: port)
+}
+
+fn main() uses io {
+    let endpoint = local_endpoint(8080)
+    print("{endpoint.host}:{endpoint.port}")
+}
+
+test "the query target is a valid program" {
+    assert local_endpoint(443).port == 443
+}

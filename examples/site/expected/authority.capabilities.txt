@@ -1,0 +1,10 @@
+running it can:
+  fs.read
+  io
+
+calling its public API can:
+  nothing — this cannot touch the world
+
+running its tests can:
+  fs.read
+      via test "a missing cache is cold"

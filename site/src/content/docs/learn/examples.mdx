@@ -1,0 +1,43 @@
+---
+title: Checked examples
+description: Browse the acceptance corpus and the executable source behind every website program.
+sidebar:
+  order: 5
+---
+
+import WizzyExample from "../../../components/WizzyExample.astro";
+
+Every complete program shown by this website comes from `examples/site/`. CI formats and
+checks each runnable file with warnings denied, runs its test blocks, compares deterministic
+stdout, and compares VM/tree-walker output where both backends support the program.
+
+## Introductory value semantics
+
+<WizzyExample name="intro" />
+
+## Effects and authority
+
+<WizzyExample name="authority" />
+
+## Structured concurrency
+
+<WizzyExample name="concurrency" />
+
+This program is intentionally VM-only because green threads are not implemented by the
+reference tree walker.
+
+## Structural resources
+
+<WizzyExample name="resources" />
+
+Ledger is a demonstration resource. The standard library has no resource handles yet.
+
+## Compiler query target
+
+<WizzyExample name="query_target" />
+
+The larger acceptance corpus lives in
+[`examples/v0.1`](https://github.com/wizards-ecosystem/wizards-ink/tree/main/examples/v0.1)
+and
+[`examples/v0.2`](https://github.com/wizards-ecosystem/wizards-ink/tree/main/examples/v0.2).
+Files under `examples/future/` are syntax sketches, not runnable programs.

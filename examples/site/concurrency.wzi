@@ -1,0 +1,19 @@
+fn square(value: Int) -> Int {
+    value * value
+}
+
+fn square_pair(left: Int, right: Int) -> List<Int> {
+    scope {
+        let a = spawn square(left)
+        let b = spawn square(right)
+        [a.join(), b.join()]
+    }
+}
+
+fn main() uses io {
+    print("{square_pair(6, 7)}")
+}
+
+test "a scope joins both tasks" {
+    assert square_pair(3, 4) == [9, 16]
+}

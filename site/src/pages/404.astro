@@ -1,0 +1,25 @@
+---
+import BaseLayout from "../layouts/BaseLayout.astro";
+import { sitePath } from "../lib/urls";
+---
+
+<BaseLayout
+  title="Page not found | Wizzy"
+  description="The requested Wizzy page does not exist."
+>
+  <section class="section">
+    <div class="shell">
+      <p class="section-kicker">404 · Unresolved name</p>
+      <h1>This page is not in scope.</h1>
+      <p class="section-intro">
+        The route may have moved, or it may belong to a later language phase.
+      </p>
+      <div class="actions">
+        <a class="button primary" href={sitePath("")}>Return home</a>
+        <a class="button secondary" href={sitePath("reference/")}
+          >Browse the docs</a
+        >
+      </div>
+    </div>
+  </section>
+</BaseLayout>

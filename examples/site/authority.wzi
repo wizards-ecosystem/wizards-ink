@@ -1,0 +1,13 @@
+import std.fs as fs
+
+fn cache_state(path: String) -> String uses fs.read {
+    if fs.exists(path) { "warm" } else { "cold" }
+}
+
+fn main() uses fs.read, io {
+    print("cache: {cache_state("wizzy.cache")}")
+}
+
+test "a missing cache is cold" {
+    assert cache_state("this-site-fixture-does-not-exist.cache") == "cold"
+}

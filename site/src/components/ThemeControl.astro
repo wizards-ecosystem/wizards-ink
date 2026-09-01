@@ -1,0 +1,26 @@
+<div class="theme-control">
+  <label for="wiz-theme">Color theme</label>
+  <select id="wiz-theme" aria-label="Color theme">
+    <option value="auto">System</option>
+    <option value="light">Light</option>
+    <option value="dark">Dark</option>
+  </select>
+</div>
+
+<script>
+  const select = document.querySelector("#wiz-theme");
+  if (select instanceof HTMLSelectElement) {
+    const saved = localStorage.getItem("starlight-theme");
+    select.value = saved === "light" || saved === "dark" ? saved : "auto";
+    select.addEventListener("change", () => {
+      const theme = select.value;
+      if (theme === "auto") {
+        localStorage.removeItem("starlight-theme");
+        document.documentElement.removeAttribute("data-theme");
+      } else {
+        localStorage.setItem("starlight-theme", theme);
+        document.documentElement.dataset.theme = theme;
+      }
+    });
+  }
+</script>

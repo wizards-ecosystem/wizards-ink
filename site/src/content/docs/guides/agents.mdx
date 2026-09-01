@@ -1,0 +1,30 @@
+---
+title: Compiler queries for agents
+description: Use the same compiler-owned facts through JSON-line or MCP stdio protocols.
+sidebar:
+  order: 7
+---
+
+import WizzyExample from "../../../components/WizzyExample.astro";
+
+Tools and agents can query the compiler without receiving authority to change language
+law. `wzi serve` speaks one JSON object per line; `wzi mcp` exposes the same closed dispatch
+through the Model Context Protocol.
+
+```sh
+wzi serve
+wzi mcp
+```
+
+The service advertises its query names and schemas. Queries include diagnostics, type and
+expected type at a position, symbols, members, definition, holes, ranked fits, effects,
+formatting, explanation, and SARIF. Invalid requests are answered as protocol errors rather
+than terminating the host.
+
+<WizzyExample name="typed_hole" title="typed_hole.wzi" />
+
+This program deliberately carries one warning. CI captures its real JSON diagnostic and
+checks the artifact for drift. The other site examples must pass with warnings denied.
+
+An LLM is optional. The compiler remains the authority on syntax, types, effects, and
+edits. See [Tooling reference](../../reference/tooling/) for the shared architecture.

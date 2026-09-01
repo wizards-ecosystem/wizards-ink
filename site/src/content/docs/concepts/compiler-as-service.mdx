@@ -1,0 +1,29 @@
+---
+title: The compiler is a service
+description: One query model powers CLI diagnostics, typed holes, LSP, MCP, and editor-safe edits.
+sidebar:
+  order: 6
+---
+
+import WizzyExample from "../../../components/WizzyExample.astro";
+
+The compiler library owns parsing, checking, authority, formatting, documentation, and
+query answers. Frontends are thin clients of that model rather than separate sources of
+language truth.
+
+<WizzyExample name="typed_hole" />
+
+At `???`, the checker knows the expected `Int`, emits one warning, and keeps checking. The
+`fits` query can rank expressions that satisfy the type and surrounding authority budget.
+Expected-type queries also work at a cursor where no literal hole is present.
+
+The same dispatch reaches:
+
+- `wzi check`, JSON, and SARIF diagnostics;
+- `wzi serve` JSON-line queries;
+- `wzi lsp` editor protocol;
+- `wzi mcp` agent protocol;
+- semantic rename, formatting, docs, and long-form explanations.
+
+No AI system is required. An agent gets the same compiler-owned facts as any other tool,
+and the same compiler checks can validate proposed edits before they are committed.

@@ -1,0 +1,24 @@
+struct Service {
+    name: String
+    ports: List<Int>
+}
+
+fn exposed(service: Service, port: Int) -> Service {
+    var next = service
+    next.ports.push(port)
+    next
+}
+
+fn main() uses io {
+    let private = Service(name: "ledger", ports: [7000])
+    let public = exposed(private, 443)
+    print("private: {private.ports}")
+    print("public: {public.ports}")
+}
+
+test "changing a value leaves the original alone" {
+    let first = Service(name: "api", ports: [8080])
+    let second = exposed(first, 8443)
+    assert first.ports == [8080]
+    assert second.ports == [8080, 8443]
+}

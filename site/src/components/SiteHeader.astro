@@ -1,0 +1,29 @@
+---
+import ThemeControl from "./ThemeControl.astro";
+import { sitePath } from "../lib/urls";
+---
+
+<header class="site-header">
+  <div class="shell header-inner">
+    <a class="wordmark" href={sitePath("")} aria-label="Wizzy home">
+      <svg class="wordmark-mark" viewBox="0 0 24 24" aria-hidden="true">
+        <path
+          d="M2 5l4.3 14L12 9l5.7 10L22 5"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2.4"
+          stroke-linecap="round"
+          stroke-linejoin="round"></path>
+      </svg>
+      Wizzy
+    </a>
+    <nav class="primary-nav" aria-label="Primary">
+      <a href={sitePath("learn/")}>Learn</a>
+      <a href={sitePath("reference/")}>Docs</a>
+      <a href={sitePath("project/status/")}>Status</a>
+      <a href={sitePath("community/")}>Community</a>
+      <a href="https://github.com/wizards-ecosystem/wizards-ink">GitHub</a>
+    </nav>
+    <ThemeControl />
+  </div>
+</header>

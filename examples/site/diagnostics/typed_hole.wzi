@@ -1,0 +1,8 @@
+fn default_port(secure: Bool) -> Int {
+    if secure { 443 } else { 80 }
+}
+
+fn main() uses io {
+    let port: Int = ???
+    print("port {port}")
+}

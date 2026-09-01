@@ -1,0 +1,34 @@
+/// A lexical-highlighting fixture, not a public runnable example.
+effect fs.read
+effect io
+
+struct Box<T> {
+    value: T
+}
+
+struct Callbacks {
+    callback: fn() uses io
+    value: Int
+}
+
+fn choose<T>(value: T?, fallback: T) -> T {
+    value ?? fallback
+}
+
+fn render<T>(items: List<T>, price: Float) -> String
+    uses fs.read,
+        io
+{
+    let untouched = raw"{{not_a_hole}}"
+    let literal_braces = "{{escaped}}"
+    let wrapped_hole = "{{{price}}}"
+    let nested = "{items.map(fn(item) { item })}"
+    let formatted = "{price:.2}"
+    "{untouched} {literal_braces} {wrapped_hole} {nested} {formatted}"
+}
+
+fn invoke<T>(callback: fn(T?) -> T uses (fs.read, io), value: T?) -> T? {
+    let selected: fn() uses io = callback
+    // Typed holes remain valid work-in-progress syntax.
+    ???
+}

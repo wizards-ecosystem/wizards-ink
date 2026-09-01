@@ -25,3 +25,11 @@ desktop.ini
 .env.*
 *.pem
 *.key
+
+# Static documentation site
+/site/node_modules/
+/site/dist/
+/site/.astro/
+/site/src/content/docs/canonical/
+/site/src/generated/
+/site/public/canonical-assets/

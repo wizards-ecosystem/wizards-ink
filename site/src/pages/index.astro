@@ -1,0 +1,371 @@
+---
+import { Code } from "@astrojs/starlight/components";
+import WizzyExample from "../components/WizzyExample.astro";
+import BaseLayout from "../layouts/BaseLayout.astro";
+import { exampleArtifacts } from "../generated/examples.mjs";
+import { sitePath } from "../lib/urls";
+const { capabilities, denied, typedHole } = exampleArtifacts;
+
+const capabilityTranscript = `$ wzi capabilities examples/site/authority.wzi\n${capabilities.trimEnd()}`;
+const denialTranscript = `$ wzi run examples/site/authority.wzi --allow io\n${denied.trimEnd()}`;
+const typedHoleCommand =
+  "$ wzi check --format json examples/site/diagnostics/typed_hole.wzi";
+---
+
+<BaseLayout
+  title="Wizzy | Readable systems programming"
+  description="Wizzy is an experimental language for readable systems software, with value semantics, structured concurrency, and compiler-checked authority."
+>
+  <section class="hero" aria-labelledby="hero-title">
+    <div class="shell hero-grid">
+      <div>
+        <p class="eyebrow">Wizzy · Wizards Ink</p>
+        <h1 id="hero-title">
+          Readable systems software, <span>without the source-code tax.</span>
+        </h1>
+        <p class="hero-lede">
+          Build CLIs, services, infrastructure, databases, and developer tools
+          with value semantics, structured concurrency, and authority the
+          compiler can see. The hard reasoning belongs in the toolchain, not in
+          every line you write.
+        </p>
+        <p class="status-line">
+          Experimental · pre-0.1 · source-only · not for production
+        </p>
+        <div class="actions">
+          <a class="button primary" href={sitePath("learn/tour/")}
+            >Read the 10-minute tour</a
+          >
+          <a
+            class="button secondary"
+            href="https://github.com/wizards-ecosystem/wizards-ink"
+            >View on GitHub</a
+          >
+        </div>
+      </div>
+      <WizzyExample name="intro" title="value_semantics.wzi" />
+    </div>
+  </section>
+
+  <section class="section" aria-labelledby="pillars-title">
+    <div class="shell">
+      <p class="section-kicker">What you get</p>
+      <h2 id="pillars-title">Serious guarantees, readable source.</h2>
+      <p class="section-intro">
+        Wizzy is designed for the space between pleasant scripting and systems
+        work that has to hold up under failure. It is early, but these
+        foundations execute today.
+      </p>
+      <div class="pillars">
+        <article class="pillar">
+          <h3>Modern guarantees without the tax</h3>
+          <p>
+            Wizzy is designed and checked for memory safety at its experimental
+            language boundary, without lifetime syntax. Values do not mutate at
+            a distance, inference carries routine type detail, bindings are
+            immutable by default, and mutation stays visible. Failures use{" "}
+            <code>Result</code> and prefix <code>try</code>, matches are
+            exhaustive, and one formatter owns canonical style. On the current
+            VM, green tasks use{" "}
+            <code>spawn</code> inside <code>scope</code>, without <code
+              >async</code
+            >/<code>await</code>
+            {" "}coloring, and a child panic propagates cancellation to its
+            siblings.
+          </p>
+        </article>
+        <article class="pillar">
+          <h3>Behavior stays honest</h3>
+          <p>
+            Authority means what code is permitted to access or cause. The
+            compiler infers it across calls, <code>wzi fix</code> maintains <code
+              >uses</code
+            >{" "}clauses,{" "}
+            <code>wzi capabilities</code> reports a program's reach, and
+            {" "}<code>wzi run --allow</code> can reject authority outside the launch
+            allow-list before{" "}
+            <code>main</code> starts. Structural resource ownership routes normal
+            exit, failure, and cancellation through one cleanup mechanism.
+          </p>
+          <span class="road-ahead">Road ahead</span>
+          <p>
+            Package approval, dependency authority diffs, scoped capability
+            values, and full runtime attenuation are v0.3 work, not current
+            security claims.
+          </p>
+        </article>
+        <article class="pillar">
+          <h3>The compiler is a service</h3>
+          <p>
+            Structured diagnostics, typed holes, expected-type queries, ranked
+            fits, semantic rename, JSON and SARIF, documentation generation, a
+            REPL, LSP, MCP, and a line-oriented query service share one compiler
+            model. Editors, scripts, and agents ask it instead of guessing. No
+            LLM is required to write, compile, or run Wizzy.
+          </p>
+          <a href="#typed-hole-demo">See the compiler answer a typed hole</a>
+        </article>
+      </div>
+      <div class="compiler-demo" id="typed-hole-demo">
+        <div>
+          <p class="section-kicker">Compiler-owned answer</p>
+          <h3>A useful hole, not a cascade.</h3>
+          <p>
+            The checked source leaves an intentional <code>???</code>. The
+            current compiler reports its expected <code>Int</code> type in machine-readable
+            output and points tools to the same <code>fits</code> query they can invoke
+            through the service protocols.
+          </p>
+          <a href={sitePath("concepts/compiler-as-service/")}
+            >How compiler queries fit together</a
+          >
+        </div>
+        <div class="code-card">
+          <Code code={typedHoleCommand} lang="sh" title="query" />
+          <Code
+            code={typedHole.trimEnd()}
+            lang="json"
+            title="verified typed-hole diagnostic"
+          />
+          <p class="terminal-note">
+            Stored from the real CLI and checked for exact drift in CI.
+          </p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section soft" aria-labelledby="demo-title">
+    <div class="shell">
+      <p class="section-kicker">Show, don't tell</p>
+      <h2 id="demo-title">Authority is compiler output.</h2>
+      <p class="section-intro">
+        This checked program reads filesystem state and prints a result. The
+        report is derived from the call graph. Granting only <code>io</code> refuses
+        the missing <code>fs.read</code>
+        {" "}authority before the program runs.
+      </p>
+      <div class="demo-grid">
+        <WizzyExample name="authority" title="authority.wzi" />
+        <div class="code-card">
+          <Code
+            code={capabilityTranscript}
+            lang="text"
+            title="compiler report"
+          />
+          <Code code={denialTranscript} lang="text" title="attenuated launch" />
+          <p class="terminal-note">
+            Both transcripts are captured from the current CLI and checked for
+            drift in CI. This is whole-program preflight enforcement, not an
+            operating-system sandbox.
+          </p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" aria-labelledby="proof-title">
+    <div class="shell">
+      <p class="section-kicker">Proof, not promises</p>
+      <h2 id="proof-title">Keep the evidence close.</h2>
+      <p class="section-intro">
+        Every number and status claim below points back to retained source,
+        tests, or records. Passing a project gate is evidence about that gate,
+        not a production-readiness claim.
+      </p>
+      <div class="proof-grid">
+        <article class="proof">
+          <h3><strong>Checked corpus</strong></h3>
+          <p>
+            The v0.1 and v0.2 acceptance programs run in the compiler suite
+            across Linux, macOS, and Windows. An Ubuntu CLI gate separately
+            checks formatting and warnings. Site examples add output and backend
+            checks. <a href={sitePath("learn/examples/")}
+              >Inspect the examples</a
+            >{" "}and the <a
+              href="https://github.com/wizards-ecosystem/wizards-ink/blob/main/.github/workflows/ci.yml"
+              >cross-platform workflow</a
+            >.
+          </p>
+        </article>
+        <article class="proof">
+          <h3><strong>Differential and adversarial gates</strong></h3>
+          <p>
+            Shared VM and tree-walker behavior is compared where both backends
+            support the program. VM-only concurrency is called out explicitly.
+            Formatter idempotence, generated programs, deep stacks, and nightly
+            soak cases are retained in the{" "}
+            <a
+              href="https://github.com/wizards-ecosystem/wizards-ink/blob/main/crates/wizc/tests/differential.rs"
+              >differential harness</a
+            >,{" "}
+            <a
+              href="https://github.com/wizards-ecosystem/wizards-ink/blob/main/crates/wizc/src/fmt/tests.rs"
+              >formatter tests</a
+            >, and the <a
+              href="https://github.com/wizards-ecosystem/wizards-ink/blob/main/.github/workflows/ci.yml#L212"
+              >scheduled soak gate</a
+            >.
+          </p>
+        </article>
+        <article class="proof">
+          <h3><strong>Measured, scoped performance</strong></h3>
+          <p>
+            All seven workloads held the project's 1.5x gate in one
+            source-bound, five-sample Windows schema-3 record at commit <code
+              >d2291cd</code
+            >. It used a 13th Gen Intel Core i7-13700KF, Rust 1.97.1, and Go
+            1.27.0. This native-tier result is not a general speed claim.
+            {" "}<a href={sitePath("design/evidence/memory-results/")}
+              >Read every row</a
+            >.
+          </p>
+        </article>
+        <article class="proof">
+          <h3><strong>Bootstrap rehearsal</strong></h3>
+          <p>
+            A checked-in Wizzy compiler-shaped rehearsal runs on both supported
+            non-concurrent backends in the soak gate. It is preparation for
+            self-hosting, not a self-hosted compiler. <a
+              href={sitePath(
+                "design/research/self-hosting-readiness-2026-09-01/",
+              )}>Read the audit</a
+            >.
+          </p>
+        </article>
+        <article class="proof">
+          <h3><strong>Portable contract</strong></h3>
+          <p>
+            Versioned bytecode has a verified, budgeted scalar-v1 contract and a
+            detached runner. Its closed subset excludes aggregates, resources,
+            concurrency, and other unsupported forms.{" "}
+            <a href={sitePath("reference/portable-bytecode/")}
+              >See the boundary</a
+            >.
+          </p>
+        </article>
+        <article class="proof">
+          <h3><strong>Repository-native review</strong></h3>
+          <p>
+            Language law lives in accepted decision records and the spec. The
+            site stages those files without changing their canonical source, and
+            every generated page links back to edit the original. <a
+              href={sitePath("design/decisions/")}>Read the decisions</a
+            >.
+          </p>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <section class="section soft" aria-labelledby="status-title">
+    <div class="shell">
+      <p class="section-kicker">Honest status</p>
+      <h2 id="status-title">Substantial foundation. Experimental boundary.</h2>
+      <p class="section-intro">
+        Wizzy programs run today, but there are no public release artifacts or
+        package ecosystem, and a known deferred-drop pause conformance gap
+        remains open.
+      </p>
+      <div class="status-grid">
+        <article class="status-card">
+          <h3>Core language</h3><p>
+            <strong>Held checkpoint.</strong> Accepted syntax, types, value semantics,
+            errors, matching, and formatter.
+          </p>
+        </article>
+        <article class="status-card">
+          <h3>Bytecode VM</h3><p>
+            <strong>Default runner.</strong> Register VM with green-task scheduling
+            and differential coverage.
+          </p>
+        </article>
+        <article class="status-card">
+          <h3>Tree walker</h3><p>
+            <strong>Reference backend.</strong> Shared subset only; structured concurrency
+            is refused.
+          </p>
+        </article>
+        <article class="status-card">
+          <h3>Native tier</h3><p>
+            <strong>Experimental.</strong> Cranelift hot regions exist internally,
+            not as a native-output CLI.
+          </p>
+        </article>
+        <article class="status-card">
+          <h3>Effects and authority</h3><p>
+            <strong>Compiler reporting and launch preflight.</strong> Capability values
+            and package approval are future.
+          </p>
+        </article>
+        <article class="status-card">
+          <h3>Resources</h3><p>
+            <strong>Structural linearity and unwind.</strong> No standard-library
+            resource handles yet.
+          </p>
+        </article>
+        <article class="status-card">
+          <h3>Tooling</h3><p>
+            <strong>Broad protocol surface.</strong> CLI, query service, LSP, MCP,
+            docs, REPL, JSON, and SARIF.
+          </p>
+        </article>
+        <article class="status-card">
+          <h3>Packages</h3><p class="future">
+            <strong>Not built.</strong> Resolver, integrity, approval diffs, and runtime
+            capability path target v0.3.
+          </p>
+        </article>
+        <article class="status-card">
+          <h3>Self-hosting</h3><p class="future">
+            <strong>Rehearsal only.</strong> Real bootstrap waits on a stable proving
+            version and memory conformance.
+          </p>
+        </article>
+        <article class="status-card">
+          <h3>Production</h3><p class="future">
+            <strong>Not ready.</strong> Pre-0.1, source-only, not independently audited,
+            and unpublished.
+          </p>
+        </article>
+      </div>
+      <div class="actions">
+        <a class="button primary" href={sitePath("project/status/")}
+          >Read the full status</a
+        >
+        <a class="button secondary" href={sitePath("project/roadmap/")}
+          >View the roadmap</a
+        >
+      </div>
+    </div>
+  </section>
+
+  <section class="section" aria-labelledby="invitation-title">
+    <div class="shell invitation">
+      <div>
+        <p class="section-kicker">Open source, open questions</p>
+        <h2 id="invitation-title">
+          Challenge the language where it is weakest.
+        </h2>
+        <p class="section-intro">
+          Read the decisions, report compiler defects, improve the executable
+          examples, find a contradiction in the spec, or make the documentation
+          clearer. Contributions are licensed under MIT or Apache-2.0.
+        </p>
+      </div>
+      <nav class="invitation-links" aria-label="Contribute to Wizzy">
+        <a href={sitePath("design/decisions/")}
+          >Read the architecture decisions</a
+        >
+        <a href={sitePath("reference/spec/")}>Challenge the specification</a>
+        <a href={sitePath("project/contributing/")}
+          >Follow the contribution guide</a
+        >
+        <a href="https://github.com/wizards-ecosystem/wizards-ink/issues"
+          >Report an issue on GitHub</a
+        >
+        <a href={sitePath("community/")}>Find the current community routes</a>
+      </nav>
+    </div>
+  </section>
+</BaseLayout>

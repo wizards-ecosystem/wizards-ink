@@ -1,0 +1,33 @@
+---
+title: Testing Wizzy programs
+description: Run test blocks, make warnings fatal, and keep source in canonical form.
+sidebar:
+  order: 2
+---
+
+import WizzyExample from "../../../components/WizzyExample.astro";
+
+Wizzy test blocks are named and live beside the code they exercise. This complete program
+is a checked source fixture used by the site:
+
+<WizzyExample name="query_target" />
+
+Run one file or a project:
+
+```sh
+wzi test src/main.wzi
+wzi test
+wzi test --filter query
+wzi test --json
+```
+
+The pre-commit path also rejects formatting drift and warnings:
+
+```sh
+wzi fmt --check
+wzi check --deny-warnings
+wzi test
+```
+
+`wzi test --tree-walk` selects the reference interpreter for the shared subset. Do not use
+it for structured-concurrency programs; those are explicitly VM-only.

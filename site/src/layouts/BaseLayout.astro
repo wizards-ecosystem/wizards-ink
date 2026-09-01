@@ -1,0 +1,67 @@
+---
+import SiteHeader from "../components/SiteHeader.astro";
+import { sitePath } from "../lib/urls";
+import "../styles/tokens.css";
+import "../styles/homepage.css";
+
+interface Props {
+  title: string;
+  description: string;
+}
+
+const { title, description } = Astro.props;
+const canonical = Astro.site
+  ? new URL(Astro.url.pathname, Astro.site)
+  : undefined;
+const socialCard = Astro.site
+  ? new URL(sitePath("social-card.svg"), Astro.site)
+  : sitePath("social-card.svg");
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width" />
+    <meta name="generator" content={Astro.generator} />
+    <meta name="description" content={description} />
+    <meta name="theme-color" content="#241345" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Wizzy" />
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={description} />
+    <meta property="og:image" content={socialCard.toString()} />
+    <meta name="twitter:card" content="summary_large_image" />
+    {canonical && <link rel="canonical" href={canonical} />}
+    <link rel="icon" href={sitePath("favicon.svg")} type="image/svg+xml" />
+    <title>{title}</title>
+    <script is:inline>
+      (() => {
+        const saved = localStorage.getItem("starlight-theme");
+        if (saved === "light" || saved === "dark")
+          document.documentElement.dataset.theme = saved;
+      })();
+    </script>
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to content</a>
+    <SiteHeader />
+    <main id="main"><slot /></main>
+    <footer class="site-footer">
+      <div class="shell">
+        <span>Wizzy is the language. Wizards Ink is the project.</span>
+        <span>
+          Dual-licensed under{" "}
+          <a
+            href="https://github.com/wizards-ecosystem/wizards-ink/blob/main/LICENSE-MIT"
+            >MIT</a
+          >{" "}or{" "}
+          <a
+            href="https://github.com/wizards-ecosystem/wizards-ink/blob/main/LICENSE-APACHE"
+            >Apache-2.0</a
+          >.
+        </span>
+      </div>
+    </footer>
+  </body>
+</html>

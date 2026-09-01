@@ -1,0 +1,40 @@
+---
+title: Capabilities and current enforcement
+description: Separate compiler-reported authority and launch preflight from the future package capability boundary.
+sidebar:
+  order: 6
+---
+
+import WizzyExample from "../../../components/WizzyExample.astro";
+
+Authority is what code is permitted to access or cause. Today, Wizzy derives a conservative
+whole-program report from compiler capture summaries and can reject a launch whose allow-list
+does not cover that report.
+
+<WizzyExample name="authority" />
+
+```sh
+wzi capabilities examples/site/authority.wzi
+wzi run examples/site/authority.wzi --allow io --allow fs.read
+```
+
+## What exists
+
+- effect and authority inference across the current call graph;
+- checked public `uses` ceilings and exact private clauses;
+- `wzi capabilities` reports for running, public API, and tests;
+- `wzi run --allow` and `--deny-all` whole-program preflight before `main`;
+- one runtime driver for host effects and deterministic simulation.
+
+## What does not exist
+
+- general capability values or an `ambient` adapter;
+- path, host, or resource-instance grant narrowing;
+- package manifests, dependency approval state, or authority diffs;
+- artifact-integrity integration with package approval;
+- complete runtime attenuation tied to a resolved package graph;
+- an operating-system sandbox.
+
+Those missing pieces are the v0.3 package/authority exit gate. Read the canonical
+[authority design](../../concepts/authority/) and [launch readiness](../../project/launch/readiness/)
+before making a security claim.

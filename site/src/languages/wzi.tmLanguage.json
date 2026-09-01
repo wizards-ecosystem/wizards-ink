@@ -1,0 +1,236 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "wzi",
+  "displayName": "Wizzy",
+  "scopeName": "source.wzi",
+  "fileTypes": ["wzi"],
+  "aliases": ["wizzy"],
+  "patterns": [
+    { "include": "#comments" },
+    { "include": "#raw-strings" },
+    { "include": "#strings" },
+    { "include": "#typed-holes" },
+    { "include": "#declarations" },
+    { "include": "#uses-clauses" },
+    { "include": "#future-keywords" },
+    { "include": "#shut-keywords" },
+    { "include": "#keywords" },
+    { "include": "#builtins" },
+    { "include": "#calls" },
+    { "include": "#types" },
+    { "include": "#numbers" },
+    { "include": "#labels" },
+    { "include": "#closed-operators" },
+    { "include": "#operators" }
+  ],
+  "repository": {
+    "comments": {
+      "patterns": [
+        { "name": "comment.line.documentation.wzi", "match": "///(?!/).*$" },
+        { "name": "comment.line.double-slash.wzi", "match": "//.*$" }
+      ]
+    },
+    "raw-strings": {
+      "patterns": [
+        {
+          "name": "string.quoted.triple.raw.wzi",
+          "begin": "\\braw(\\\"\\\"\\\")",
+          "beginCaptures": {
+            "1": { "name": "punctuation.definition.string.begin.wzi" }
+          },
+          "end": "\\\"\\\"\\\"",
+          "endCaptures": {
+            "0": { "name": "punctuation.definition.string.end.wzi" }
+          }
+        },
+        {
+          "name": "string.quoted.double.raw.wzi",
+          "begin": "\\braw(\\\")",
+          "beginCaptures": {
+            "1": { "name": "punctuation.definition.string.begin.wzi" }
+          },
+          "end": "\\\"|(?=\\r?\\n|\\r|$)",
+          "endCaptures": {
+            "0": { "name": "punctuation.definition.string.end.wzi" }
+          }
+        }
+      ]
+    },
+    "strings": {
+      "patterns": [
+        {
+          "name": "string.quoted.triple.wzi",
+          "begin": "\\\"\\\"\\\"",
+          "end": "\\\"\\\"\\\"",
+          "patterns": [
+            {
+              "name": "constant.character.escape.wzi",
+              "match": "\\\\(?:[0\\\\nrt\\\"]|u\\{[0-9A-Fa-f]{1,6}\\})"
+            },
+            { "include": "#escaped-braces" },
+            { "include": "#interpolation" }
+          ]
+        },
+        {
+          "name": "string.quoted.double.wzi",
+          "begin": "\\\"",
+          "end": "\\\"|(?=\\r?\\n|\\r|$)",
+          "patterns": [
+            {
+              "name": "constant.character.escape.wzi",
+              "match": "\\\\(?:[0\\\\nrt\\\"]|u\\{[0-9A-Fa-f]{1,6}\\})"
+            },
+            { "include": "#escaped-braces" },
+            { "include": "#interpolation" }
+          ]
+        }
+      ]
+    },
+    "escaped-braces": {
+      "name": "constant.character.escape.brace.wzi",
+      "match": "\\{\\{|\\}\\}"
+    },
+    "interpolation": {
+      "name": "meta.interpolation.wzi",
+      "begin": "\\{",
+      "beginCaptures": {
+        "0": { "name": "punctuation.section.interpolation.begin.wzi" }
+      },
+      "end": "\\}",
+      "endCaptures": {
+        "0": { "name": "punctuation.section.interpolation.end.wzi" }
+      },
+      "patterns": [
+        { "include": "#format-spec" },
+        { "include": "#code-braces" },
+        { "include": "$self" }
+      ]
+    },
+    "code-braces": {
+      "name": "meta.block.wzi",
+      "begin": "\\{",
+      "beginCaptures": {
+        "0": { "name": "punctuation.section.block.begin.wzi" }
+      },
+      "end": "\\}",
+      "endCaptures": { "0": { "name": "punctuation.section.block.end.wzi" } },
+      "patterns": [{ "include": "#code-braces" }, { "include": "$self" }]
+    },
+    "format-spec": {
+      "name": "meta.format-spec.wzi",
+      "match": ":[<>^]?\\+?0?[0-9]*,?(?:\\.[0-9]+)?[xXbe%]?(?=})"
+    },
+    "typed-holes": {
+      "name": "constant.other.typed-hole.wzi",
+      "match": "\\?\\?\\?"
+    },
+    "declarations": {
+      "patterns": [
+        {
+          "match": "\\b(fn)\\s+([a-z][a-z0-9]*(?:_[a-z][a-z0-9]*)*)",
+          "captures": {
+            "1": { "name": "storage.type.function.wzi" },
+            "2": { "name": "entity.name.function.wzi" }
+          }
+        },
+        {
+          "match": "\\b(struct|enum|resource|opaque)\\s+([A-Z](?:[a-z0-9]+[A-Z]?)*)\\b",
+          "captures": {
+            "1": { "name": "storage.type.wzi" },
+            "2": { "name": "entity.name.type.wzi" }
+          }
+        },
+        {
+          "match": "\\b(effect)\\s+([a-z][a-z0-9]*(?:[._][a-z][a-z0-9]*)*)",
+          "captures": {
+            "1": { "name": "storage.type.effect.wzi" },
+            "2": { "name": "entity.name.namespace.effect.wzi" }
+          }
+        }
+      ]
+    },
+    "uses-clauses": {
+      "patterns": [
+        {
+          "name": "meta.effects.type.wzi",
+          "begin": "\\b(uses)(\\s*)(\\()",
+          "beginCaptures": {
+            "1": { "name": "keyword.control.uses.wzi" },
+            "3": { "name": "punctuation.section.group.begin.wzi" }
+          },
+          "end": "\\)",
+          "endCaptures": {
+            "0": { "name": "punctuation.section.group.end.wzi" }
+          },
+          "patterns": [
+            { "include": "#comments" },
+            {
+              "name": "entity.name.namespace.effect.wzi",
+              "match": "\\b[a-z][a-z0-9]*(?:[._][a-z][a-z0-9]*)*\\b"
+            }
+          ]
+        },
+        {
+          "name": "meta.effects.item.wzi",
+          "begin": "\\b(uses)\\b(?=[^\\r\\n]*(?:,|\\{))",
+          "beginCaptures": { "1": { "name": "keyword.control.uses.wzi" } },
+          "end": "(?=\\{)",
+          "patterns": [
+            { "include": "#comments" },
+            {
+              "name": "entity.name.namespace.effect.wzi",
+              "match": "\\b[a-z][a-z0-9]*(?:[._][a-z][a-z0-9]*)*\\b"
+            }
+          ]
+        },
+        {
+          "match": "\\b(uses)(\\s+)([a-z][a-z0-9]*(?:[._][a-z][a-z0-9]*)*)",
+          "captures": {
+            "1": { "name": "keyword.control.uses.wzi" },
+            "3": { "name": "entity.name.namespace.effect.wzi" }
+          }
+        }
+      ]
+    },
+    "keywords": {
+      "name": "keyword.control.wzi",
+      "match": "\\b(?:fn|let|var|struct|enum|match|if|else|for|while|loop|in|break|continue|return|try|import|as|pub|inout|true|false|test|assert|uses|effect|spawn|scope|resource|opaque)\\b"
+    },
+    "future-keywords": {
+      "name": "keyword.other.future-reserved.wzi",
+      "match": "\\b(?:actor|shared|query|fip|component|requires|ensures|spec|deterministic)\\b"
+    },
+    "shut-keywords": {
+      "name": "invalid.illegal.shut-keyword.wzi",
+      "match": "\\b(?:do|trait|impl|unsafe|extern|where|defer)\\b"
+    },
+    "builtins": {
+      "name": "support.function.builtin.wzi",
+      "match": "\\b(?:print|panic|assert|channel|send|receive|close|exit|code_point|character|checked_abs|checked_add|checked_sub|checked_mul|checked_div|checked_int|checked_rem|checked_neg|checked_shl|checked_shr|checked_sqrt)\\b"
+    },
+    "calls": {
+      "name": "entity.name.function.call.wzi",
+      "match": "\\b[a-z][a-z0-9]*(?:_[a-z][a-z0-9]*)*(?=\\s*\\()"
+    },
+    "types": {
+      "name": "support.type.wzi",
+      "match": "\\b(?:Int|Float|Bool|String|List|Map|Set|Deque|Option|Result|Task|Channel|Ok|Err|Some|None|[A-Z](?:[a-z0-9]+[A-Z]?)*)\\b"
+    },
+    "numbers": {
+      "name": "constant.numeric.wzi",
+      "match": "(?<![A-Za-z0-9_])[0-9](?:_?[0-9])*(?:\\.[0-9](?:_?[0-9])*)?(?:[eE][+-]?[0-9](?:_?[0-9])*)?(?![A-Za-z0-9_])"
+    },
+    "labels": {
+      "name": "variable.other.label.wzi",
+      "match": "\\b[a-z][a-z0-9]*(?:_[a-z][a-z0-9]*)*(?=:)"
+    },
+    "closed-operators": {
+      "name": "invalid.illegal.closed-operator.wzi",
+      "match": "\\+\\+|--|<<|>>|\\^|::"
+    },
+    "operators": {
+      "name": "keyword.operator.wzi",
+      "match": "\\?\\?|\\?\\.|\\?|\\.\\.=|\\.\\.|->|=>|==|!=|<=|>=|&&|\\|\\||\\+=|-=|\\*=|/=|%=|[-+*/%<>=!&|.]"
+    }
+  }
+}
