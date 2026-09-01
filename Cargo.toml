@@ -12,7 +12,7 @@ repository = "https://github.com/wizards-ecosystem/wizards-ink"
 [workspace.dependencies]
 wizc = { path = "crates/wizc", version = "0.0.1" }
 wizrt = { path = "crates/wizrt", version = "0.0.1" }
-salsa = "0.24"
+salsa = "0.28"
 line-index = "0.1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
