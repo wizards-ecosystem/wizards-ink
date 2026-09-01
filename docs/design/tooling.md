@@ -30,6 +30,10 @@ restoration, the original remains at the rollback path named by the failure.
 `wzi fix` refuses an unresolved symbolic-link source rather than replacing the link itself.
 Recursive discovery does not follow symbolic links. An explicitly named source link is
 preserved while its canonical target is staged, and aliases of one target are edited once.
+`wzi doc --out` publishes through a synchronized create-new stage, refuses symbolic links,
+non-regular files, read-only files, and stale physical identities, and never truncates the
+previous page in place. A concurrent destination is retained; if it prevents restoration,
+the failure names the verified rollback file that keeps the previous page reachable.
 An `if`/`else if`/`else` chain is one layout group: all single-expression branches are
 inline only when the complete chain fits; otherwise every branch is multiline
 ([ADR-0108](../decisions/0108-a-conditional-has-one-layout.md)).

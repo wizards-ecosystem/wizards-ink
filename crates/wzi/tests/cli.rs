@@ -107,6 +107,52 @@ fn a_scaffolded_project_says_hello_and_passes_its_test() {
 }
 
 #[test]
+fn documentation_output_replaces_one_complete_regular_file() {
+    let root = project("doc-output");
+    let page = root.join("page.html");
+    std::fs::write(&page, "incomplete").expect("old page");
+
+    let output = wzi(&root, &["doc", "--out", "page.html"]);
+
+    assert!(output.status.success(), "{}", out(&output));
+    let html = std::fs::read_to_string(&page).expect("page");
+    assert!(html.contains("<html"), "{html}");
+    assert!(!html.contains("incomplete"), "{html}");
+    assert!(std::fs::read_dir(&root).expect("project").all(|entry| {
+        !entry
+            .expect("entry")
+            .file_name()
+            .to_string_lossy()
+            .starts_with(".wzi-output-")
+    }));
+    let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
+}
+
+#[cfg(unix)]
+#[test]
+fn documentation_output_never_writes_through_a_symbolic_link() {
+    use std::os::unix::fs::symlink;
+
+    let root = project("doc-link");
+    let target = root.join("target.html");
+    let page = root.join("page.html");
+    std::fs::write(&target, "keep me").expect("target");
+    symlink(&target, &page).expect("page link");
+
+    let output = wzi(&root, &["doc", "--out", "page.html"]);
+
+    assert_eq!(output.status.code(), Some(1), "{}", out(&output));
+    assert_eq!(std::fs::read_to_string(&target).expect("target"), "keep me");
+    assert!(
+        std::fs::symlink_metadata(&page)
+            .expect("page link")
+            .file_type()
+            .is_symlink()
+    );
+    let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
+}
+
+#[test]
 fn build_emits_a_valid_new_artifact_and_never_replaces_it() {
     let root = project("build");
     let artifact = root.join("hello.wzb");

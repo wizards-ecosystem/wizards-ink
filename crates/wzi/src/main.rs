@@ -1,5 +1,6 @@
 mod lsp;
 mod mcp;
+mod output;
 mod queries;
 mod scaffold;
 mod serve;
@@ -70,13 +71,6 @@ fn unreadable(path: &Path, error: &std::io::Error) -> Failure {
     Failure {
         code: "cannot-read",
         message: format!("cannot read {}: {error}", path.display()),
-    }
-}
-
-fn unwritable(path: &Path, error: &std::io::Error) -> Failure {
-    Failure {
-        code: "cannot-write",
-        message: format!("cannot write {}: {error}", path.display()),
     }
 }
 
@@ -435,12 +429,13 @@ fn doc(file: Option<&Path>, out: Option<&Path>, private: bool, json: bool) -> Ex
         wizc::docgen::render(&session, private)
     };
     match out {
-        Some(path) => match std::fs::write(path, page) {
-            Ok(()) => {
+        Some(path) => match output::publish(path, page.as_bytes(), None) {
+            Ok(publication) => {
+                publication.report();
                 println!("{}", path.display());
                 ExitCode::SUCCESS
             }
-            Err(error) => fail(Format::of(json), unwritable(path, &error)),
+            Err(failure) => fail(Format::of(json), failure),
         },
         None => {
             print!("{page}");
