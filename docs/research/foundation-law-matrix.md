@@ -60,8 +60,8 @@ The four dependency-ordered foundations before capability values are held:
 
 The semantic foundation and ADR-0086/0107 native implementation are held: general native
 lowering, VM differential coverage, pointwise representation proofs, isolated aggregate
-arenas, and mechanically native hot paths pass. The retained five-sample schema-2 record
-holds all seven 1.5x Go rows. Capability values, package/self-packaging work, and the outer
-library ring follow it. Information flow remains open but does not pretend authority checking
-proves it. Its
-runtime work starts only with the source/sink capability values it describes.
+arenas, and mechanically native hot paths pass. The retained, source-bound five-sample
+schema-3 record holds all seven 1.5x Go rows. Capability values, package/self-packaging
+work, and the outer library ring follow it. Information flow remains open but does not
+pretend authority checking proves it. Its runtime work starts only with the source/sink
+capability values it describes.

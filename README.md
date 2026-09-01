@@ -77,9 +77,10 @@ and `wzi fmt`, one canonical style with no options. Programs import project-loca
 clean. Later accepted syntax and migration work is incorporated; the syntax-lock handoff
 is retained as historical evidence.
 
-**The v0.2 semantic foundation and native performance implementation are held.** The
-measured performance gate still needs its retained schema-2 rerun; the package boundary
-follows that checkpoint and is not part of this tranche.
+**The v0.2 semantic foundation and native performance gate are held.** The retained,
+source-bound five-sample schema-3 record holds all seven workloads within 1.5× Go with
+matching output, exact counters, artifact identities, and mechanically native hot paths.
+The package boundary is the next tranche.
 
 - **Authority is enforced.** `uses` clauses are inferred across the call graph (private
   clauses checked in both directions, public clauses held as canonical authority
@@ -158,30 +159,32 @@ tested the way it is used: a scaffolded project, every command against it three 
 (inside it, by path, and on a single file), and the messages it gives when a file is
 missing, has no `main`, or does not check.
 
-**Next.** General Cranelift lowering and the mechanical native-hot-path check are in place.
-A historical five-sample comparison reported all seven rows within 1.5× Go, but its raw
-samples and executable hashes were not retained ([evidence limitation](benchmarks/memory/RESULTS.md)).
-The immediate release checkpoint is a retained schema-2 rerun; capability values,
-packaging, and the outer library ring follow it.
+**Next.** General Cranelift lowering, the mechanical native-hot-path check, and the retained
+performance gate are in place ([raw record and analysis](benchmarks/memory/RESULTS.md)).
+Capability values, packaging, and the outer library ring follow them.
 See [ROADMAP.md](ROADMAP.md) for the path from v0.1 through self-hosting.
 
 ## Getting started
 
-You need a recent stable [Rust toolchain](https://rustup.rs/). On Windows, clone somewhere
-shallow or run `git config --global core.longpaths true` first: fixtures are named after
+Install [rustup](https://rustup.rs/); the repository selects the exact release toolchain,
+and the published crates are continuously checked on their declared Rust 1.95 minimum. On
+Windows, clone somewhere shallow or run `git config --global core.longpaths true` first:
+fixtures are named after
 what they prove, the longest path here is 139 characters, and git's default limit of 260
 is reached by a deep enough parent directory. Over it, the checkout is silently empty.
 
 ```sh
 git clone https://github.com/wizards-ecosystem/wizards-ink
 cd wizards-ink
-cargo build
-cargo test
+cargo build --locked
+cargo test --locked
 
 # What works today:
 cargo run -p wzi -- run examples/v0.1/fizzbuzz.wzi
 cargo run -p wzi -- test examples/v0.1/tests.wzi
 cargo run -p wzi -- check examples/v0.1/errors.wzi --json
+cargo run -p wzi -- build examples/v0.1/hello.wzi --output hello.wzb
+cargo run -p wizrun -- hello.wzb
 cargo run -p wzi -- new my_project
 cargo run -p wzi -- fmt --check examples/v0.1
 cargo run -p wzi -- effects examples/v0.1/read_file.wzi
@@ -200,6 +203,12 @@ Inside a project scaffolded by `wzi new`, every command works without a file arg
 and `wzi check`, `wzi fmt`, `wzi fix`, `wzi effects`, `wzi doc`, `wzi capabilities` and
 `wzi explain-memory` take the whole project. `wzi fmt` takes
 no style options: one canonical style, decided once.
+
+`wzi build` currently emits the closed scalar `wizzy.bytecode-v1` format. `wizrun`
+executes it without linking the compiler. Unsupported aggregates, resources, generic
+signatures, defaults, and concurrency fail explicitly instead of falling back to another
+runtime; the exact boundary is documented in
+[portable-bytecode.md](docs/design/portable-bytecode.md).
 
 To use Wizzy from an editor, point it at `wzi lsp`; to give an agent the compiler, point it
 at `wzi mcp`. Both speak their protocol over stdio and need no configuration.

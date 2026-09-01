@@ -1,6 +1,6 @@
-﻿{
+{
     "schema":  2,
-    "measured_at_utc":  "2026-08-30T00:53:56.1710566Z",
+    "measured_at_utc":  "2026-08-30T15:10:18.5461735Z",
     "os":  "Microsoft Windows 10.0.26200 ",
     "architecture":  "X64",
     "cpu":  "13th Gen Intel(R) Core(TM) i7-13700KF",
@@ -12,7 +12,7 @@
     "artifacts":  {
                       "wizzy_runner":  {
                                            "cargo_target":  "wizc example memory_bench",
-                                           "sha256":  "6914557cd3733a1dffa230696270f2d0a08b2d23409eed781eaa9c0af85c59fe"
+                                           "sha256":  "b773c8962c25a582429919ac83604d35e3ee07838b8ef7df10942dc9d45ec35a"
                                        },
                       "go_runner":  {
                                         "origin":  "built",
@@ -22,7 +22,7 @@
                   },
     "sources":  {
                     "reference_go_sha256":  "6bd23a12170e980551b8a8b8d630624923f1ea85f3c859883134f28a4183528c",
-                    "run_ps1_sha256":  "1c10cfdbf84013000439cae7d6fcfd89db01a66116c35e6f159674b2ea74ddac",
+                    "run_ps1_sha256":  "d3fd3c942e4d42493991c9110f8259e3a4c027680a1c2ecdf96ee2b2328ebcd4",
                     "workloads":  [
                                       {
                                           "case":  "alloc_churn",
@@ -61,8 +61,8 @@
                              "sample":  1,
                              "wizzy":  {
                                            "implementation":  "wizzy-native",
-                                           "elapsed_ns":  4541935,
-                                           "iterations":  56,
+                                           "elapsed_ns":  2075651,
+                                           "iterations":  121,
                                            "output":  "7060302700\n",
                                            "counters":  {
                                                             "allocations":  614002,
@@ -89,8 +89,8 @@
                                        },
                              "go":  {
                                         "implementation":  "go",
-                                        "elapsed_ns":  2404016,
-                                        "iterations":  104,
+                                        "elapsed_ns":  2952769,
+                                        "iterations":  85,
                                         "output":  "7060302700\n"
                                     }
                          },
@@ -99,8 +99,8 @@
                              "sample":  2,
                              "wizzy":  {
                                            "implementation":  "wizzy-native",
-                                           "elapsed_ns":  4582312,
-                                           "iterations":  55,
+                                           "elapsed_ns":  2074409,
+                                           "iterations":  121,
                                            "output":  "7060302700\n",
                                            "counters":  {
                                                             "allocations":  614002,
@@ -127,7 +127,7 @@
                                        },
                              "go":  {
                                         "implementation":  "go",
-                                        "elapsed_ns":  2341066,
+                                        "elapsed_ns":  2344981,
                                         "iterations":  107,
                                         "output":  "7060302700\n"
                                     }
@@ -137,8 +137,8 @@
                              "sample":  3,
                              "wizzy":  {
                                            "implementation":  "wizzy-native",
-                                           "elapsed_ns":  4517896,
-                                           "iterations":  56,
+                                           "elapsed_ns":  2017490,
+                                           "iterations":  124,
                                            "output":  "7060302700\n",
                                            "counters":  {
                                                             "allocations":  614002,
@@ -165,18 +165,56 @@
                                        },
                              "go":  {
                                         "implementation":  "go",
-                                        "elapsed_ns":  2510559,
+                                        "elapsed_ns":  2704887,
+                                        "iterations":  93,
+                                        "output":  "7060302700\n"
+                                    }
+                         },
+                         {
+                             "case":  "alloc_churn",
+                             "sample":  4,
+                             "wizzy":  {
+                                           "implementation":  "wizzy-native",
+                                           "elapsed_ns":  2068945,
+                                           "iterations":  121,
+                                           "output":  "7060302700\n",
+                                           "counters":  {
+                                                            "allocations":  614002,
+                                                            "system_allocations":  613742,
+                                                            "reuses":  260,
+                                                            "retains":  2456000,
+                                                            "releases":  3070002,
+                                                            "logical_frees":  614002,
+                                                            "system_frees":  613742,
+                                                            "cow_clones":  0,
+                                                            "immortal_allocations":  0,
+                                                            "immortal_hits":  0,
+                                                            "live":  0,
+                                                            "peak_live":  345002,
+                                                            "pooled":  0,
+                                                            "peak_pooled":  31,
+                                                            "deferred":  0,
+                                                            "peak_deferred":  1997,
+                                                            "deferred_enqueued":  3000,
+                                                            "deferred_drained":  409000,
+                                                            "deferred_turns":  254,
+                                                            "max_deferred_batch":  256
+                                                        }
+                                       },
+                             "go":  {
+                                        "implementation":  "go",
+                                        "elapsed_ns":  2519981,
                                         "iterations":  100,
                                         "output":  "7060302700\n"
                                     }
                          },
                          {
                              "case":  "alloc_churn",
-                             "sample":  4,
+                             "sample":  5,
                              "wizzy":  {
                                            "implementation":  "wizzy-native",
-                                           "elapsed_ns":  4567103,
-                                           "iterations":  55,
+                                           "elapsed_ns":  2087553,
+                                           "iterations":  120,
                                            "output":  "7060302700\n",
                                            "counters":  {
                                                             "allocations":  614002,
@@ -203,46 +241,8 @@
                                        },
                              "go":  {
                                         "implementation":  "go",
-                                        "elapsed_ns":  2760343,
-                                        "iterations":  91,
-                                        "output":  "7060302700\n"
-                                    }
-                         },
-                         {
-                             "case":  "alloc_churn",
-                             "sample":  5,
-                             "wizzy":  {
-                                           "implementation":  "wizzy-native",
-                                           "elapsed_ns":  4559058,
-                                           "iterations":  55,
-                                           "output":  "7060302700\n",
-                                           "counters":  {
-                                                            "allocations":  614002,
-                                                            "system_allocations":  613742,
-                                                            "reuses":  260,
-                                                            "retains":  2456000,
-                                                            "releases":  3070002,
-                                                            "logical_frees":  614002,
-                                                            "system_frees":  613742,
-                                                            "cow_clones":  0,
-                                                            "immortal_allocations":  0,
-                                                            "immortal_hits":  0,
-                                                            "live":  0,
-                                                            "peak_live":  345002,
-                                                            "pooled":  0,
-                                                            "peak_pooled":  31,
-                                                            "deferred":  0,
-                                                            "peak_deferred":  1997,
-                                                            "deferred_enqueued":  3000,
-                                                            "deferred_drained":  409000,
-                                                            "deferred_turns":  254,
-                                                            "max_deferred_batch":  256
-                                                        }
-                                       },
-                             "go":  {
-                                        "implementation":  "go",
-                                        "elapsed_ns":  2531974,
-                                        "iterations":  99,
+                                        "elapsed_ns":  2638223,
+                                        "iterations":  95,
                                         "output":  "7060302700\n"
                                     }
                          },
@@ -251,8 +251,8 @@
                              "sample":  1,
                              "wizzy":  {
                                            "implementation":  "wizzy-native",
-                                           "elapsed_ns":  477627,
-                                           "iterations":  524,
+                                           "elapsed_ns":  520668,
+                                           "iterations":  481,
                                            "output":  "5087153028224\n",
                                            "counters":  {
                                                             "allocations":  3,
@@ -279,8 +279,8 @@
                                        },
                              "go":  {
                                         "implementation":  "go",
-                                        "elapsed_ns":  382344,
-                                        "iterations":  655,
+                                        "elapsed_ns":  390059,
+                                        "iterations":  643,
                                         "output":  "5087153028224\n"
                                     }
                          },
@@ -289,8 +289,8 @@
                              "sample":  2,
                              "wizzy":  {
                                            "implementation":  "wizzy-native",
-                                           "elapsed_ns":  477138,
-                                           "iterations":  524,
+                                           "elapsed_ns":  533116,
+                                           "iterations":  469,
                                            "output":  "5087153028224\n",
                                            "counters":  {
                                                             "allocations":  3,
@@ -317,8 +317,8 @@
                                        },
                              "go":  {
                                         "implementation":  "go",
-                                        "elapsed_ns":  379526,
-                                        "iterations":  661,
+                                        "elapsed_ns":  416147,
+                                        "iterations":  601,
                                         "output":  "5087153028224\n"
                                     }
                          },
@@ -327,8 +327,8 @@
                              "sample":  3,
                              "wizzy":  {
                                            "implementation":  "wizzy-native",
-                                           "elapsed_ns":  468699,
-                                           "iterations":  534,
+                                           "elapsed_ns":  582823,
+                                           "iterations":  430,
                                            "output":  "5087153028224\n",
                                            "counters":  {
                                                             "allocations":  3,
@@ -355,8 +355,8 @@
                                        },
                              "go":  {
                                         "implementation":  "go",
-                                        "elapsed_ns":  380415,
-                                        "iterations":  659,
+                                        "elapsed_ns":  428576,
+                                        "iterations":  586,
                                         "output":  "5087153028224\n"
                                     }
                          },
@@ -365,8 +365,8 @@
                              "sample":  4,
                              "wizzy":  {
                                            "implementation":  "wizzy-native",
-                                           "elapsed_ns":  472084,
-                                           "iterations":  530,
+                                           "elapsed_ns":  502841,
+                                           "iterations":  498,
                                            "output":  "5087153028224\n",
                                            "counters":  {
                                                             "allocations":  3,
@@ -393,8 +393,8 @@
                                        },
                              "go":  {
                                         "implementation":  "go",
-                                        "elapsed_ns":  378803,
-                                        "iterations":  660,
+                                        "elapsed_ns":  382578,
+                                        "iterations":  654,
                                         "output":  "5087153028224\n"
                                     }
                          },
@@ -403,8 +403,8 @@
                              "sample":  5,
                              "wizzy":  {
                                            "implementation":  "wizzy-native",
-                                           "elapsed_ns":  471497,
-                                           "iterations":  531,
+                                           "elapsed_ns":  511713,
+                                           "iterations":  489,
                                            "output":  "5087153028224\n",
                                            "counters":  {
                                                             "allocations":  3,
@@ -431,8 +431,8 @@
                                        },
                              "go":  {
                                         "implementation":  "go",
-                                        "elapsed_ns":  379930,
-                                        "iterations":  660,
+                                        "elapsed_ns":  380933,
+                                        "iterations":  657,
                                         "output":  "5087153028224\n"
                                     }
                          },
@@ -441,8 +441,8 @@
                              "sample":  1,
                              "wizzy":  {
                                            "implementation":  "wizzy-native",
-                                           "elapsed_ns":  1630170,
-                                           "iterations":  154,
+                                           "elapsed_ns":  1541112,
+                                           "iterations":  163,
                                            "output":  "15268602\n",
                                            "counters":  {
                                                             "allocations":  5003,
@@ -469,7 +469,7 @@
                                        },
                              "go":  {
                                         "implementation":  "go",
-                                        "elapsed_ns":  4017912,
+                                        "elapsed_ns":  3995404,
                                         "iterations":  63,
                                         "output":  "15268602\n"
                                     }
@@ -479,8 +479,8 @@
                              "sample":  2,
                              "wizzy":  {
                                            "implementation":  "wizzy-native",
-                                           "elapsed_ns":  1466438,
-                                           "iterations":  171,
+                                           "elapsed_ns":  1480434,
+                                           "iterations":  169,
                                            "output":  "15268602\n",
                                            "counters":  {
                                                             "allocations":  5003,
@@ -507,8 +507,8 @@
                                        },
                              "go":  {
                                         "implementation":  "go",
-                                        "elapsed_ns":  4138878,
-                                        "iterations":  61,
+                                        "elapsed_ns":  4338846,
+                                        "iterations":  58,
                                         "output":  "15268602\n"
                                     }
                          },
@@ -517,8 +517,8 @@
                              "sample":  3,
                              "wizzy":  {
                                            "implementation":  "wizzy-native",
-                                           "elapsed_ns":  1467127,
-                                           "iterations":  171,
+                                           "elapsed_ns":  1551822,
+                                           "iterations":  162,
                                            "output":  "15268602\n",
                                            "counters":  {
                                                             "allocations":  5003,
@@ -545,8 +545,8 @@
                                        },
                              "go":  {
                                         "implementation":  "go",
-                                        "elapsed_ns":  4062429,
-                                        "iterations":  62,
+                                        "elapsed_ns":  4099149,
+                                        "iterations":  61,
                                         "output":  "15268602\n"
                                     }
                          },
@@ -555,8 +555,8 @@
                              "sample":  4,
                              "wizzy":  {
                                            "implementation":  "wizzy-native",
-                                           "elapsed_ns":  1654990,
-                                           "iterations":  152,
+                                           "elapsed_ns":  1533775,
+                                           "iterations":  163,
                                            "output":  "15268602\n",
                                            "counters":  {
                                                             "allocations":  5003,
@@ -583,7 +583,7 @@
                                        },
                              "go":  {
                                         "implementation":  "go",
-                                        "elapsed_ns":  4120447,
+                                        "elapsed_ns":  4124383,
                                         "iterations":  61,
                                         "output":  "15268602\n"
                                     }
@@ -593,8 +593,8 @@
                              "sample":  5,
                              "wizzy":  {
                                            "implementation":  "wizzy-native",
-                                           "elapsed_ns":  1461508,
-                                           "iterations":  172,
+                                           "elapsed_ns":  1520709,
+                                           "iterations":  165,
                                            "output":  "15268602\n",
                                            "counters":  {
                                                             "allocations":  5003,
@@ -621,8 +621,8 @@
                                        },
                              "go":  {
                                         "implementation":  "go",
-                                        "elapsed_ns":  3995220,
-                                        "iterations":  63,
+                                        "elapsed_ns":  4178668,
+                                        "iterations":  60,
                                         "output":  "15268602\n"
                                     }
                          },
@@ -631,7 +631,7 @@
                              "sample":  1,
                              "wizzy":  {
                                            "implementation":  "wizzy-native",
-                                           "elapsed_ns":  48704350,
+                                           "elapsed_ns":  49874750,
                                            "iterations":  6,
                                            "output":  "5000050000\n",
                                            "counters":  {
@@ -659,8 +659,8 @@
                                        },
                              "go":  {
                                         "implementation":  "go",
-                                        "elapsed_ns":  57186560,
-                                        "iterations":  5,
+                                        "elapsed_ns":  63582425,
+                                        "iterations":  4,
                                         "output":  "5000050000\n"
                                     }
                          },
@@ -669,8 +669,8 @@
                              "sample":  2,
                              "wizzy":  {
                                            "implementation":  "wizzy-native",
-                                           "elapsed_ns":  49286383,
-                                           "iterations":  6,
+                                           "elapsed_ns":  51678140,
+                                           "iterations":  5,
                                            "output":  "5000050000\n",
                                            "counters":  {
                                                             "allocations":  200003,
@@ -697,7 +697,7 @@
                                        },
                              "go":  {
                                         "implementation":  "go",
-                                        "elapsed_ns":  55196300,
+                                        "elapsed_ns":  56084920,
                                         "iterations":  5,
                                         "output":  "5000050000\n"
                                     }
@@ -707,8 +707,8 @@
                              "sample":  3,
                              "wizzy":  {
                                            "implementation":  "wizzy-native",
-                                           "elapsed_ns":  47991650,
-                                           "iterations":  6,
+                                           "elapsed_ns":  50197400,
+                                           "iterations":  5,
                                            "output":  "5000050000\n",
                                            "counters":  {
                                                             "allocations":  200003,
@@ -735,7 +735,7 @@
                                        },
                              "go":  {
                                         "implementation":  "go",
-                                        "elapsed_ns":  55199140,
+                                        "elapsed_ns":  54982320,
                                         "iterations":  5,
                                         "output":  "5000050000\n"
                                     }
@@ -745,8 +745,8 @@
                              "sample":  4,
                              "wizzy":  {
                                            "implementation":  "wizzy-native",
-                                           "elapsed_ns":  49709200,
-                                           "iterations":  6,
+                                           "elapsed_ns":  50465480,
+                                           "iterations":  5,
                                            "output":  "5000050000\n",
                                            "counters":  {
                                                             "allocations":  200003,
@@ -773,7 +773,7 @@
                                        },
                              "go":  {
                                         "implementation":  "go",
-                                        "elapsed_ns":  56505840,
+                                        "elapsed_ns":  55076240,
                                         "iterations":  5,
                                         "output":  "5000050000\n"
                                     }
@@ -783,7 +783,7 @@
                              "sample":  5,
                              "wizzy":  {
                                            "implementation":  "wizzy-native",
-                                           "elapsed_ns":  49536633,
+                                           "elapsed_ns":  49292200,
                                            "iterations":  6,
                                            "output":  "5000050000\n",
                                            "counters":  {
@@ -811,7 +811,7 @@
                                        },
                              "go":  {
                                         "implementation":  "go",
-                                        "elapsed_ns":  55862360,
+                                        "elapsed_ns":  56821440,
                                         "iterations":  5,
                                         "output":  "5000050000\n"
                                     }
@@ -821,8 +821,8 @@
                              "sample":  1,
                              "wizzy":  {
                                            "implementation":  "wizzy-native",
-                                           "elapsed_ns":  5436691,
-                                           "iterations":  46,
+                                           "elapsed_ns":  3341026,
+                                           "iterations":  75,
                                            "output":  "4999950000\n",
                                            "counters":  {
                                                             "allocations":  2000005,
@@ -849,8 +849,8 @@
                                        },
                              "go":  {
                                         "implementation":  "go",
-                                        "elapsed_ns":  16724413,
-                                        "iterations":  15,
+                                        "elapsed_ns":  16468262,
+                                        "iterations":  16,
                                         "output":  "4999950000\n"
                                     }
                          },
@@ -859,8 +859,8 @@
                              "sample":  2,
                              "wizzy":  {
                                            "implementation":  "wizzy-native",
-                                           "elapsed_ns":  5424676,
-                                           "iterations":  47,
+                                           "elapsed_ns":  3338653,
+                                           "iterations":  75,
                                            "output":  "4999950000\n",
                                            "counters":  {
                                                             "allocations":  2000005,
@@ -887,8 +887,8 @@
                                        },
                              "go":  {
                                         "implementation":  "go",
-                                        "elapsed_ns":  29886666,
-                                        "iterations":  9,
+                                        "elapsed_ns":  16585968,
+                                        "iterations":  16,
                                         "output":  "4999950000\n"
                                     }
                          },
@@ -897,8 +897,8 @@
                              "sample":  3,
                              "wizzy":  {
                                            "implementation":  "wizzy-native",
-                                           "elapsed_ns":  5450832,
-                                           "iterations":  46,
+                                           "elapsed_ns":  3327372,
+                                           "iterations":  76,
                                            "output":  "4999950000\n",
                                            "counters":  {
                                                             "allocations":  2000005,
@@ -925,7 +925,7 @@
                                        },
                              "go":  {
                                         "implementation":  "go",
-                                        "elapsed_ns":  16398087,
+                                        "elapsed_ns":  16320781,
                                         "iterations":  16,
                                         "output":  "4999950000\n"
                                     }
@@ -935,8 +935,8 @@
                              "sample":  4,
                              "wizzy":  {
                                            "implementation":  "wizzy-native",
-                                           "elapsed_ns":  5414648,
-                                           "iterations":  47,
+                                           "elapsed_ns":  3315902,
+                                           "iterations":  76,
                                            "output":  "4999950000\n",
                                            "counters":  {
                                                             "allocations":  2000005,
@@ -963,7 +963,7 @@
                                        },
                              "go":  {
                                         "implementation":  "go",
-                                        "elapsed_ns":  16306325,
+                                        "elapsed_ns":  16390793,
                                         "iterations":  16,
                                         "output":  "4999950000\n"
                                     }
@@ -973,8 +973,8 @@
                              "sample":  5,
                              "wizzy":  {
                                            "implementation":  "wizzy-native",
-                                           "elapsed_ns":  5403102,
-                                           "iterations":  47,
+                                           "elapsed_ns":  3331473,
+                                           "iterations":  76,
                                            "output":  "4999950000\n",
                                            "counters":  {
                                                             "allocations":  2000005,
@@ -1001,7 +1001,7 @@
                                        },
                              "go":  {
                                         "implementation":  "go",
-                                        "elapsed_ns":  16366668,
+                                        "elapsed_ns":  16445818,
                                         "iterations":  16,
                                         "output":  "4999950000\n"
                                     }
@@ -1011,7 +1011,7 @@
                              "sample":  1,
                              "wizzy":  {
                                            "implementation":  "wizzy-native",
-                                           "elapsed_ns":  10187952,
+                                           "elapsed_ns":  10206544,
                                            "iterations":  25,
                                            "output":  "500000500000\n",
                                            "counters":  {
@@ -1039,8 +1039,8 @@
                                        },
                              "go":  {
                                         "implementation":  "go",
-                                        "elapsed_ns":  6924454,
-                                        "iterations":  37,
+                                        "elapsed_ns":  7970603,
+                                        "iterations":  32,
                                         "output":  "500000500000\n"
                                     }
                          },
@@ -1049,45 +1049,7 @@
                              "sample":  2,
                              "wizzy":  {
                                            "implementation":  "wizzy-native",
-                                           "elapsed_ns":  10109632,
-                                           "iterations":  25,
-                                           "output":  "500000500000\n",
-                                           "counters":  {
-                                                            "allocations":  1000002,
-                                                            "system_allocations":  3,
-                                                            "reuses":  999999,
-                                                            "retains":  0,
-                                                            "releases":  1000002,
-                                                            "logical_frees":  1000002,
-                                                            "system_frees":  3,
-                                                            "cow_clones":  0,
-                                                            "immortal_allocations":  0,
-                                                            "immortal_hits":  0,
-                                                            "live":  0,
-                                                            "peak_live":  2,
-                                                            "pooled":  0,
-                                                            "peak_pooled":  2,
-                                                            "deferred":  0,
-                                                            "peak_deferred":  0,
-                                                            "deferred_enqueued":  0,
-                                                            "deferred_drained":  0,
-                                                            "deferred_turns":  0,
-                                                            "max_deferred_batch":  0
-                                                        }
-                                       },
-                             "go":  {
-                                        "implementation":  "go",
-                                        "elapsed_ns":  7475614,
-                                        "iterations":  34,
-                                        "output":  "500000500000\n"
-                                    }
-                         },
-                         {
-                             "case":  "frame_reuse",
-                             "sample":  3,
-                             "wizzy":  {
-                                           "implementation":  "wizzy-native",
-                                           "elapsed_ns":  9978250,
+                                           "elapsed_ns":  9818746,
                                            "iterations":  26,
                                            "output":  "500000500000\n",
                                            "counters":  {
@@ -1115,18 +1077,18 @@
                                        },
                              "go":  {
                                         "implementation":  "go",
-                                        "elapsed_ns":  7794696,
-                                        "iterations":  33,
+                                        "elapsed_ns":  17451080,
+                                        "iterations":  15,
                                         "output":  "500000500000\n"
                                     }
                          },
                          {
                              "case":  "frame_reuse",
-                             "sample":  4,
+                             "sample":  3,
                              "wizzy":  {
                                            "implementation":  "wizzy-native",
-                                           "elapsed_ns":  10160572,
-                                           "iterations":  25,
+                                           "elapsed_ns":  9751134,
+                                           "iterations":  26,
                                            "output":  "500000500000\n",
                                            "counters":  {
                                                             "allocations":  1000002,
@@ -1153,7 +1115,45 @@
                                        },
                              "go":  {
                                         "implementation":  "go",
-                                        "elapsed_ns":  6968636,
+                                        "elapsed_ns":  17080686,
+                                        "iterations":  15,
+                                        "output":  "500000500000\n"
+                                    }
+                         },
+                         {
+                             "case":  "frame_reuse",
+                             "sample":  4,
+                             "wizzy":  {
+                                           "implementation":  "wizzy-native",
+                                           "elapsed_ns":  9832915,
+                                           "iterations":  26,
+                                           "output":  "500000500000\n",
+                                           "counters":  {
+                                                            "allocations":  1000002,
+                                                            "system_allocations":  3,
+                                                            "reuses":  999999,
+                                                            "retains":  0,
+                                                            "releases":  1000002,
+                                                            "logical_frees":  1000002,
+                                                            "system_frees":  3,
+                                                            "cow_clones":  0,
+                                                            "immortal_allocations":  0,
+                                                            "immortal_hits":  0,
+                                                            "live":  0,
+                                                            "peak_live":  2,
+                                                            "pooled":  0,
+                                                            "peak_pooled":  2,
+                                                            "deferred":  0,
+                                                            "peak_deferred":  0,
+                                                            "deferred_enqueued":  0,
+                                                            "deferred_drained":  0,
+                                                            "deferred_turns":  0,
+                                                            "max_deferred_batch":  0
+                                                        }
+                                       },
+                             "go":  {
+                                        "implementation":  "go",
+                                        "elapsed_ns":  7088125,
                                         "iterations":  36,
                                         "output":  "500000500000\n"
                                     }
@@ -1163,8 +1163,8 @@
                              "sample":  5,
                              "wizzy":  {
                                            "implementation":  "wizzy-native",
-                                           "elapsed_ns":  10053284,
-                                           "iterations":  25,
+                                           "elapsed_ns":  9709238,
+                                           "iterations":  26,
                                            "output":  "500000500000\n",
                                            "counters":  {
                                                             "allocations":  1000002,
@@ -1191,8 +1191,8 @@
                                        },
                              "go":  {
                                         "implementation":  "go",
-                                        "elapsed_ns":  13546831,
-                                        "iterations":  19,
+                                        "elapsed_ns":  7004175,
+                                        "iterations":  36,
                                         "output":  "500000500000\n"
                                     }
                          },
@@ -1201,8 +1201,8 @@
                              "sample":  1,
                              "wizzy":  {
                                            "implementation":  "wizzy-native",
-                                           "elapsed_ns":  2801693,
-                                           "iterations":  90,
+                                           "elapsed_ns":  2530982,
+                                           "iterations":  99,
                                            "output":  "1509000\n",
                                            "counters":  {
                                                             "allocations":  3002,
@@ -1229,8 +1229,8 @@
                                        },
                              "go":  {
                                         "implementation":  "go",
-                                        "elapsed_ns":  1908181,
-                                        "iterations":  132,
+                                        "elapsed_ns":  2022979,
+                                        "iterations":  124,
                                         "output":  "1509000\n"
                                     }
                          },
@@ -1239,8 +1239,8 @@
                              "sample":  2,
                              "wizzy":  {
                                            "implementation":  "wizzy-native",
-                                           "elapsed_ns":  2786253,
-                                           "iterations":  90,
+                                           "elapsed_ns":  2545808,
+                                           "iterations":  99,
                                            "output":  "1509000\n",
                                            "counters":  {
                                                             "allocations":  3002,
@@ -1267,8 +1267,8 @@
                                        },
                              "go":  {
                                         "implementation":  "go",
-                                        "elapsed_ns":  1959701,
-                                        "iterations":  128,
+                                        "elapsed_ns":  1927752,
+                                        "iterations":  130,
                                         "output":  "1509000\n"
                                     }
                          },
@@ -1277,8 +1277,8 @@
                              "sample":  3,
                              "wizzy":  {
                                            "implementation":  "wizzy-native",
-                                           "elapsed_ns":  2792340,
-                                           "iterations":  90,
+                                           "elapsed_ns":  2543174,
+                                           "iterations":  99,
                                            "output":  "1509000\n",
                                            "counters":  {
                                                             "allocations":  3002,
@@ -1305,7 +1305,7 @@
                                        },
                              "go":  {
                                         "implementation":  "go",
-                                        "elapsed_ns":  1916758,
+                                        "elapsed_ns":  1921681,
                                         "iterations":  131,
                                         "output":  "1509000\n"
                                     }
@@ -1315,8 +1315,8 @@
                              "sample":  4,
                              "wizzy":  {
                                            "implementation":  "wizzy-native",
-                                           "elapsed_ns":  2855337,
-                                           "iterations":  88,
+                                           "elapsed_ns":  2534155,
+                                           "iterations":  99,
                                            "output":  "1509000\n",
                                            "counters":  {
                                                             "allocations":  3002,
@@ -1343,8 +1343,8 @@
                                        },
                              "go":  {
                                         "implementation":  "go",
-                                        "elapsed_ns":  1927431,
-                                        "iterations":  130,
+                                        "elapsed_ns":  2008957,
+                                        "iterations":  125,
                                         "output":  "1509000\n"
                                     }
                          },
@@ -1353,8 +1353,8 @@
                              "sample":  5,
                              "wizzy":  {
                                            "implementation":  "wizzy-native",
-                                           "elapsed_ns":  2814969,
-                                           "iterations":  89,
+                                           "elapsed_ns":  2523894,
+                                           "iterations":  100,
                                            "output":  "1509000\n",
                                            "counters":  {
                                                             "allocations":  3002,
@@ -1381,8 +1381,8 @@
                                        },
                              "go":  {
                                         "implementation":  "go",
-                                        "elapsed_ns":  1897446,
-                                        "iterations":  132,
+                                        "elapsed_ns":  1984833,
+                                        "iterations":  126,
                                         "output":  "1509000\n"
                                     }
                          }
@@ -1390,10 +1390,10 @@
     "results":  [
                     {
                         "case":  "alloc_churn",
-                        "wizzy_median_ns":  4559058,
-                        "go_median_ns":  2510559,
-                        "ratio":  1.816,
-                        "gate_1_5x":  false,
+                        "wizzy_median_ns":  2074409,
+                        "go_median_ns":  2638223,
+                        "ratio":  0.786,
+                        "gate_1_5x":  true,
                         "counters":  {
                                          "allocations":  614002,
                                          "system_allocations":  613742,
@@ -1419,9 +1419,9 @@
                     },
                     {
                         "case":  "cow_unique",
-                        "wizzy_median_ns":  472084,
-                        "go_median_ns":  379930,
-                        "ratio":  1.243,
+                        "wizzy_median_ns":  520668,
+                        "go_median_ns":  390059,
+                        "ratio":  1.335,
                         "gate_1_5x":  true,
                         "counters":  {
                                          "allocations":  3,
@@ -1448,9 +1448,9 @@
                     },
                     {
                         "case":  "cow_shared",
-                        "wizzy_median_ns":  1467127,
-                        "go_median_ns":  4062429,
-                        "ratio":  0.361,
+                        "wizzy_median_ns":  1533775,
+                        "go_median_ns":  4124383,
+                        "ratio":  0.372,
                         "gate_1_5x":  true,
                         "counters":  {
                                          "allocations":  5003,
@@ -1477,9 +1477,9 @@
                     },
                     {
                         "case":  "green_fanout",
-                        "wizzy_median_ns":  49286383,
-                        "go_median_ns":  55862360,
-                        "ratio":  0.882,
+                        "wizzy_median_ns":  50197400,
+                        "go_median_ns":  56084920,
+                        "ratio":  0.895,
                         "gate_1_5x":  true,
                         "counters":  {
                                          "allocations":  200003,
@@ -1506,9 +1506,9 @@
                     },
                     {
                         "case":  "deep_drop",
-                        "wizzy_median_ns":  5424676,
-                        "go_median_ns":  16398087,
-                        "ratio":  0.331,
+                        "wizzy_median_ns":  3331473,
+                        "go_median_ns":  16445818,
+                        "ratio":  0.203,
                         "gate_1_5x":  true,
                         "counters":  {
                                          "allocations":  2000005,
@@ -1535,9 +1535,9 @@
                     },
                     {
                         "case":  "frame_reuse",
-                        "wizzy_median_ns":  10109632,
-                        "go_median_ns":  7475614,
-                        "ratio":  1.352,
+                        "wizzy_median_ns":  9818746,
+                        "go_median_ns":  7970603,
+                        "ratio":  1.232,
                         "gate_1_5x":  true,
                         "counters":  {
                                          "allocations":  1000002,
@@ -1564,9 +1564,9 @@
                     },
                     {
                         "case":  "list_map_churn",
-                        "wizzy_median_ns":  2801693,
-                        "go_median_ns":  1916758,
-                        "ratio":  1.462,
+                        "wizzy_median_ns":  2534155,
+                        "go_median_ns":  1984833,
+                        "ratio":  1.277,
                         "gate_1_5x":  true,
                         "counters":  {
                                          "allocations":  3002,
@@ -1592,5 +1592,5 @@
                                      }
                     }
                 ],
-    "gate_held":  false
+    "gate_held":  true
 }

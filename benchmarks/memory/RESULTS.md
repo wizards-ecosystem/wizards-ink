@@ -1,25 +1,34 @@
 # Memory gate results
 
-## Reproducible run — 2026-08-30 (schema 2)
+## Source-bound run — 2026-08-31 (schema 3)
 
-**Six of seven rows hold; the gate does not.** Five samples, retained record in
-[gate-2026-08-30.json](gate-2026-08-30.json), which carries every raw sample, the toolchain
-versions, the executable hashes, and the hashes of `reference.go`, `run.ps1`, and each
-workload.
+**All seven rows hold.** Five samples, retained record in
+[gate-2026-08-31.json](gate-2026-08-31.json), produced from a detached clean checkout of
+commit `d2291cd0e547dd96e5ed913fa900d9ab72f9e62b` and tree
+`9fd31ada15125ed64e5c914de140d8274f4c77f5`. The record carries every raw sample, exact
+source revision and cleanliness, toolchain versions, executable hashes, and hashes of
+`reference.go`, `run.ps1`, and every workload. Its SHA-256 is
+`e974b924d40ccc339ef6a6e2a16a3ab8261f1086c4d38db8cd981ddb55e9c19f`.
 
 | Workload | Wizzy native | Go | Ratio | 1.5× gate |
 | --- | ---: | ---: | ---: | --- |
-| recursive allocation churn | 4.559 ms | 2.511 ms | 1.816× | **fail** |
-| unique COW mutation | 0.472 ms | 0.380 ms | 1.243× | pass |
-| shared COW mutation | 1.467 ms | 4.062 ms | 0.361× | pass |
-| 100k green-thread fan-out | 49.286 ms | 55.862 ms | 0.882× | pass |
-| one-million-node deep drop | 5.425 ms | 16.398 ms | 0.331× | pass |
-| same-frame reuse | 10.110 ms | 7.476 ms | 1.352× | pass |
-| list/map churn | 2.802 ms | 1.917 ms | 1.462× | pass |
+| recursive allocation churn | 2.099 ms | 2.483 ms | 0.845× | pass |
+| unique COW mutation | 0.481 ms | 0.381 ms | 1.262× | pass |
+| shared COW mutation | 1.491 ms | 4.055 ms | 0.368× | pass |
+| 100k green-thread fan-out | 48.964 ms | 55.755 ms | 0.878× | pass |
+| one-million-node deep drop | 3.543 ms | 17.254 ms | 0.205× | pass |
+| same-frame reuse | 9.528 ms | 7.077 ms | 1.346× | pass |
+| list/map churn | 2.428 ms | 1.937 ms | 1.253× | pass |
 
-Windows 10.0.26200 x64, 13th Gen Intel Core i7-13700KF, Rust 1.97.1, **Go 1.27.0**, five
-samples, checksums equal on every pair, every workload verified natively lowered before
-timing. All seven ran on the Cranelift tier; no row crossed the generic VM boundary.
+Windows 10.0.26200 x64, 13th Gen Intel Core i7-13700KF, Rust 1.97.1, Go 1.27.0, five
+samples. Checksums matched on every pair, and the runner verified every reachable loop and
+recursive hot path before timing. All seven ran on the Cranelift tier without crossing the
+generic VM boundary.
+
+The preceding post-fix schema-2 run remains retained in
+[gate-2026-08-30.json](gate-2026-08-30.json), SHA-256
+`1b65c4efe650029fa3e78f8d7bbeea666c83b3a31bd4db9cea8a73fc21334d5f`. Schema 3 adds the
+clean commit and tree identity required to bind the measurements to reachable source.
 
 ### Green-thread fan-out: a real regression, found and fixed
 
@@ -36,21 +45,28 @@ once they outnumber the threads still live, which keeps cancellation order and m
 exactly as they were. Removing the scan entirely as a probe gave 48 ms, and the shipped
 fix gives the same, so nothing else on that path was material.
 
-Fan-out is now **49.286 ms at 0.882×**, faster than the historical figure and faster than
+Fan-out is now **48.964 ms at 0.878×**, faster than the historical figure and faster than
 Go.
 
-### Recursive allocation churn: the yardstick moved, and one real gap
+### Recursive allocation churn: the representation arena was scoped incorrectly
 
-Wizzy is *faster* here than the historical summary below (4.559 ms against 4.653 ms). Go
-went from 3.650 ms to 2.511 ms because the reference now builds with Go 1.27.0 where the
-historical run used Go 1.26.4. The row crossed the line because Go improved.
+The first retained schema-2 record put this row at 4.559 ms against Go's 2.511 ms, or
+1.816×. Its guest counters were accurate but did not locate the host-side cost. Native
+recursive aggregates already use one flat append-only field arena rather than one host
+allocation per node. A fresh VM state nevertheless discarded that arena's capacity, so
+each repeated invocation regrew and copied the same multi-megabyte `Vec` from zero.
 
-The remaining distance is one measured thing rather than a mystery. The untimed counters
-report 614,002 allocations and **613,742 system allocations against 260 reuses**: the tree
-nodes outlive the frame that built them, so same-frame reuse cannot claim them and nearly
-every node becomes its own allocator call, against a Go nursery that bump-allocates them.
-Closing this row means a size-classed free list for heap objects that escape their frame.
-That is an engine addition, not a defect, and it is not attempted here.
+The compiled native program now retains one cleared high-water field buffer. Each live VM
+state still receives distinct storage, and a buffer returns only after the last aggregate
+sharing that storage dies. The pool retains at most one buffer, has a non-panicking drop
+fallback, and does not alter guest allocation, retain/release, COW, or free counters.
+Tests cover simultaneously live VMs, reuse by a later VM, delayed return through shared
+handles, largest-buffer selection, and a borrowed-pool destructor.
+
+The authoritative rerun measures 2.099 ms against 2.483 ms, or 0.845×. Its evidence run
+still reports exactly 614,002 logical allocations and frees, 613,742 system allocations
+and frees, 260 guest reuses, and zero live objects. This distinguishes native
+representation-buffer reuse from changing the language heap or its accounting.
 
 ## Historical summary — 2026-08-29 (not reproducible)
 
