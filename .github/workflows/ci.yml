@@ -5,6 +5,12 @@ on:
     branches: [main]
   pull_request:
   workflow_call:
+    inputs:
+      run_soak:
+        description: "Run the generated differential and self-hosting release soak"
+        required: false
+        type: boolean
+        default: false
   schedule:
     # The randomised gates get a nightly run rather than a slice of every push.
     - cron: "0 4 * * *"
@@ -207,7 +213,7 @@ jobs:
   # long soak, and the self-hosting rehearsal on both backends. Time spent here
   # finds more than a fixed budget on every push would.
   soak:
-    if: github.event_name == 'schedule'
+    if: github.event_name == 'schedule' || inputs.run_soak
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4

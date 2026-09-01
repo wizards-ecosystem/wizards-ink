@@ -68,9 +68,11 @@ jobs:
           echo "commit=$commit" >> "$GITHUB_OUTPUT"
 
   # A tag is a new event and does not inherit the checks from a branch push.
-  # Calling the same workflow keeps the release gate identical to ordinary CI.
+  # Releases request the slow generated differential and self-hosting gate too.
   verify:
     uses: ./.github/workflows/ci.yml
+    with:
+      run_soak: true
 
   memory-gate:
     runs-on: windows-latest
