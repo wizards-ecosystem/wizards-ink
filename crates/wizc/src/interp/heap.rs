@@ -1,3 +1,8 @@
+#![allow(
+    clippy::missing_const_for_thread_local,
+    reason = "Engine::default is not const"
+)]
+
 use std::alloc::{Layout, alloc, dealloc, handle_alloc_error};
 use std::any::TypeId;
 use std::cell::{Cell, RefCell};

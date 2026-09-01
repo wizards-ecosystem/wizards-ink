@@ -3811,13 +3811,14 @@ mod tests {
 
     #[test]
     fn initialize_accepts_a_workspace_folder_when_legacy_roots_are_absent() {
+        let expected = if cfg!(windows) { "C:/a b" } else { "/C:/a b" };
         assert_eq!(
             super::root_path(&json!({
                 "rootUri": null,
                 "rootPath": null,
                 "workspaceFolders": [{ "uri": "file:///C:/a%20b", "name": "a b" }],
             })),
-            Ok(Some("C:/a b".to_string()))
+            Ok(Some(expected.to_string()))
         );
     }
 
