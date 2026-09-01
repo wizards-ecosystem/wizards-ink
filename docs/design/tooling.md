@@ -13,6 +13,11 @@ runner, and doc generator ship with v0.1, not "eventually".
 | `wzi test` | Run every `test "..."` block; structured results. `--filter <text>` runs the ones whose name contains it, and a filter nothing matches is a failure rather than a clean run of no tests |
 | `wzi fmt` | Canonical formatting, idempotent, zero config |
 
+`wzi new` claims and tracks the project tree by physical identity, creates every file without
+replacement, synchronizes each file and supported directory metadata, and refuses a replaced
+root or child directory before writing through it. Failed scaffolds remove only verified
+identities they created; concurrent files or directories are retained and named in the failure.
+
 `wzi fmt` has **no options**: one canonical style (the style of this repo's examples).
 Bikeshedding is spent once, here, never again.
 It computes every requested rewrite before staging any of them. An unreadable or

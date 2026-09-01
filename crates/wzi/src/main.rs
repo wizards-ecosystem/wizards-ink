@@ -1,6 +1,7 @@
 mod lsp;
 mod mcp;
 mod queries;
+mod scaffold;
 mod serve;
 mod wire;
 
@@ -2247,43 +2248,12 @@ fn new_project(name: &str) -> ExitCode {
         return fail(Format::Human, failure);
     }
     let root = PathBuf::from(name);
-    if root.exists() {
-        return fail(
-            Format::Human,
-            Failure {
-                code: "already-exists",
-                message: format!("`{name}` already exists"),
-            },
-        );
-    }
-
-    let manifest = format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n");
-    let main = "fn main() uses io {\n    print(\"Hello, Wizzy!\")\n}\n";
-    let test = "test \"it works\" {\n    assert 2 + 2 == 4\n}\n";
-
-    let result = std::fs::create_dir_all(root.join("src"))
-        .and_then(|_| std::fs::create_dir_all(root.join("tests")))
-        .and_then(|_| std::fs::write(root.join("wzi.toml"), manifest))
-        .and_then(|_| std::fs::write(root.join("src/main.wzi"), main))
-        .and_then(|_| std::fs::write(root.join("tests/main_test.wzi"), test));
-
-    match result {
+    match scaffold::project(&root, name) {
         Ok(()) => {
             println!("created {name}/");
             ExitCode::SUCCESS
         }
-        Err(err) => {
-            // Half a project is worse than none: it is the shape that makes the
-            // next `wzi new` say the name is taken.
-            let _ = std::fs::remove_dir_all(&root);
-            fail(
-                Format::Human,
-                Failure {
-                    code: "cannot-write",
-                    message: format!("could not scaffold {name}: {err}"),
-                },
-            )
-        }
+        Err(failure) => fail(Format::Human, failure),
     }
 }
 
