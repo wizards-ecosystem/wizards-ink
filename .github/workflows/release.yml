@@ -88,7 +88,7 @@ jobs:
       - name: retained five-sample memory gate
         shell: pwsh
         run: ./benchmarks/memory/run.ps1 -Samples 5 -RequireGate -Out memory-gate.json
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: always()
         with:
           name: memory-gate
@@ -178,7 +178,7 @@ jobs:
         with:
           subject-path: dist/*
 
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: release-${{ matrix.target }}
           path: dist/*
@@ -216,7 +216,7 @@ jobs:
 
       - name: retain the manual rehearsal bundle
         if: github.event_name == 'workflow_dispatch'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: release-rehearsal-${{ needs.metadata.outputs.tag }}
           path: dist/*
