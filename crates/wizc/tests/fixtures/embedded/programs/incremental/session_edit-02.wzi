@@ -1,0 +1,7 @@
+fn value() -> Int {
+    2
+}
+
+fn main() {
+    let _ = value()
+}

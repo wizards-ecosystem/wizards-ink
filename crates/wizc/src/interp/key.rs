@@ -6,12 +6,12 @@ use std::rc::Rc;
 
 use crate::check::types::{EnumId, StructId};
 
-use super::value::{Heap, Value, WzList, WzMap, WzSet};
+use super::value::{Heap, Value, WzList, WzMap, WzSet, WzString};
 
 #[derive(Debug)]
 enum KeyNode {
     Int(i64),
-    Str(Heap<String>),
+    Str(WzString),
     Bool(bool),
     Tuple(Vec<usize>),
     List(Vec<usize>),

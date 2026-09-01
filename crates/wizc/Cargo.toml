@@ -14,6 +14,10 @@ categories = ["compilers", "development-tools"]
 name = "memory_bench"
 path = "examples/memory_bench.rs"
 
+[[example]]
+name = "text_bench"
+path = "examples/text_bench.rs"
+
 [dependencies]
 wizrt.workspace = true
 salsa.workspace = true

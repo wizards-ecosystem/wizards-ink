@@ -27,7 +27,10 @@ mod db;
 /// The incremental spine. `Setter` comes with it: an input that cannot be
 /// changed is not an input, and a downstream frontend should not need its own
 /// dependency on `salsa` to say so.
-pub use db::{Db, RootDatabase, SourceFile, lex, parse};
+pub use db::{
+    Db, ModuleFile, Program, QueryCounts, RootDatabase, SourceFile, analyze, check_program, lex,
+    lower_source, parse,
+};
 pub use salsa::Setter;
 
 /// How much stack every pass in this crate needs.

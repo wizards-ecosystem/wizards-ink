@@ -1,0 +1,21 @@
+fn main() uses io {
+    let precomposed = "\u{E9}"
+    let decomposed = "e\u{301}"
+    let emoji_with_tone = "\u{1F600}\u{1F3FD}"
+    let flag = "\u{1F1FA}\u{1F1F8}"
+
+    assert precomposed != decomposed
+    assert precomposed.len() == 1
+    assert decomposed.len() == 2
+    assert emoji_with_tone.chars().len() == 2
+    assert flag.chars().len() == 2
+
+    let unit = "caf\u{E9}cafe\u{301}\u{1F600}\u{1F3FD}\u{1F1FA}\u{1F1F8}"
+    let text = unit.repeat(1024)
+    let characters = text.chars()
+    var checksum = 0
+    for character in characters {
+        checksum += character.code_point()
+    }
+    print("{text.len()} {text.byte_count()} {checksum}")
+}

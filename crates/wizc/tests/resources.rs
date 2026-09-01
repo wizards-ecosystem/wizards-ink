@@ -934,6 +934,12 @@ fn a_failed_assertion_closes_what_it_leaves() {
 #[test]
 fn a_panic_closes_what_it_borrowed() {
     let (out, panic) = run_both(include_str!(
+        "fixtures/embedded/programs/resources/a_panic_closes_what_it_borrowed-03.wzi"
+    ));
+    assert_eq!(out, "closed held\n");
+    assert!(panic.contains("panic before mutation"), "{panic}");
+
+    let (out, panic) = run_both(include_str!(
         "fixtures/embedded/programs/resources/a_panic_closes_what_it_borrowed-01.wzi"
     ));
     assert_eq!(out, "closed renamed\n");
@@ -946,6 +952,108 @@ fn a_panic_closes_what_it_borrowed() {
     ));
     assert_eq!(out, "closed renamed\n");
     assert!(panic.contains("assertion failed: 1 == 2"), "{panic}");
+}
+
+#[test]
+fn inout_unwind_owns_structural_values_and_nested_paths() {
+    let (out, panic) = run_both(include_str!(
+        "fixtures/embedded/programs/resources/inout_unwind_owns_structural_values_and_nested_paths-01.wzi"
+    ));
+    assert_eq!(out, "closed second\nclosed renamed\n");
+    assert!(panic.starts_with("panic: stop\n"), "{panic}");
+
+    let (out, panic) = run_both(include_str!(
+        "fixtures/embedded/programs/resources/inout_unwind_owns_structural_values_and_nested_paths-02.wzi"
+    ));
+    assert_eq!(out, "closed renamed\nclosed sibling\n");
+    assert!(panic.starts_with("panic: stop\n"), "{panic}");
+}
+
+#[test]
+fn ordinary_inout_returns_always_write_back() {
+    assert_eq!(
+        output(include_str!(
+            "fixtures/embedded/programs/resources/ordinary_inout_returns_always_write_back-01.wzi"
+        )),
+        concat!(
+            "7\n",
+            "Err(\"ordinary\")\n",
+            "closed err-return\n",
+            "closed early-return\n",
+        )
+    );
+}
+
+#[test]
+fn a_panic_after_a_partial_move_closes_each_owner_once() {
+    let (out, panic) = run_both(include_str!(
+        "fixtures/embedded/programs/resources/a_panic_after_a_partial_move_closes_each_owner_once-01.wzi"
+    ));
+    assert_eq!(out, "closed second\nclosed first\n");
+    assert!(panic.starts_with("panic: stop\n"), "{panic}");
+}
+
+#[test]
+fn failing_inout_cleanup_does_not_skip_caller_cleanup() {
+    let (out, panic) = run_both(include_str!(
+        "fixtures/embedded/programs/resources/failing_inout_cleanup_does_not_skip_caller_cleanup-01.wzi"
+    ));
+    assert_eq!(out, "closing borrowed\nclosing guard\n");
+    assert!(panic.starts_with("panic: primary\n"), "{panic}");
+    assert!(
+        panic.contains("suppressed panic: close failed borrowed"),
+        "{panic}"
+    );
+}
+
+#[test]
+fn a_failing_close_unwinds_its_own_locals_before_later_owners() {
+    let (out, panic) = run_both(include_str!(
+        "fixtures/embedded/programs/resources/a_failing_close_unwinds_its_own_locals_before_later_owners-01.wzi"
+    ));
+    assert_eq!(out, "closing fragile\nclosed cleanup-local\nclosed guard\n");
+    assert!(panic.starts_with("panic: primary\n"), "{panic}");
+    assert!(
+        panic.contains("suppressed panic: close failed fragile"),
+        "{panic}"
+    );
+}
+
+#[test]
+fn arithmetic_statement_traps_close_live_resources() {
+    for body in [
+        include_str!(
+            "fixtures/embedded/programs/resources/arithmetic_statement_traps_close_live_resources-01.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/resources/arithmetic_statement_traps_close_live_resources-02.wzi"
+        ),
+    ] {
+        let (out, panic) = run_both(body);
+        assert_eq!(out, "closed held\n");
+        assert!(
+            panic.contains("overflow") || panic.contains("division by zero"),
+            "{panic}"
+        );
+    }
+}
+
+#[test]
+fn cancellation_closes_an_inflight_inout_resource() {
+    let (out, panic) = run_vm(include_str!(
+        "fixtures/embedded/programs/resources/cancellation_closes_an_inflight_inout_resource-01.wzi"
+    ));
+    assert_eq!(out, "closed renamed\n");
+    assert!(panic.starts_with("panic: child failed\n"), "{panic}");
+}
+
+#[test]
+fn cancellation_closes_an_inflight_mutating_iteration_element() {
+    let (out, panic) = run_vm(include_str!(
+        "fixtures/embedded/programs/resources/cancellation_closes_an_inflight_mutating_iteration_element-01.wzi"
+    ));
+    assert_eq!(out, "closed renamed\nclosed second\n");
+    assert!(panic.starts_with("panic: child failed\n"), "{panic}");
 }
 
 #[test]

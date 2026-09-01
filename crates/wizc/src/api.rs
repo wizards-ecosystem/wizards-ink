@@ -1,16 +1,18 @@
 //! The compiler as a queryable service.
 //!
 //! Traditional compilers serve one client: a human running a batch build.
-//! Wizzy's assumes five — human, IDE, CI, static analyzer, and agent — and
-//! every one of them is a thin frontend over the queries here
+//! Wizzy assumes five — human, IDE, CI, static analyzer, and agent — and the
+//! batch and persistent-tooling paths are thin frontends over the queries here
 //! ([docs/design/compiler-architecture.md]). Nothing in this module derives a
 //! fact of its own: it reads what the checker already knew, which is the rule
 //! that keeps the CLI, the LSP, and the MCP server from drifting apart.
 
 use std::collections::BTreeSet;
 use std::path::Path;
+use std::sync::Arc;
 
 use line_index::{LineIndex, TextSize};
+use salsa::Setter;
 use serde::Serialize;
 
 use crate::ast::{self, ExprId};
@@ -20,6 +22,7 @@ use crate::check::{CallTarget, Checked, NameRes, PatRes};
 use crate::diagnostics::Diagnostic;
 use crate::project::{self, ModuleData};
 use crate::span::Span;
+use crate::{ModuleFile, Program, QueryCounts, RootDatabase, SourceFile};
 
 mod rename;
 
@@ -28,8 +31,11 @@ pub use rename::{FileRename, RenameFailure, WorkspaceChange, WorkspaceEdits};
 /// One open program: its sources, and everything the checker learned.
 pub struct Session {
     pub modules: Vec<ModuleData>,
-    pub checked: Checked,
+    pub checked: Arc<Checked>,
     pub entry: usize,
+    db: RootDatabase,
+    program: Program,
+    module_files: Vec<ModuleFile>,
     revisions: Vec<u64>,
     complete_project: bool,
 }
@@ -243,8 +249,7 @@ pub struct HoleAt {
 impl Session {
     /// Opens an entry file and everything it imports.
     pub fn open(entry: &Path) -> Result<Session, project::LoadError> {
-        let modules = project::load_program(entry)?;
-        Ok(Session::assemble(modules, 0, false))
+        Session::open_file_with_sources(entry, &[])
     }
 
     /// Opens a program with editor-held source taking precedence over disk.
@@ -252,14 +257,12 @@ impl Session {
         entry: &Path,
         sources: &[(String, String)],
     ) -> Result<Session, project::LoadError> {
-        let modules = project::load_program_with_sources(entry, sources)?;
-        Ok(Session::assemble(modules, 0, false))
+        Session::open_file_with_sources(entry, sources)
     }
 
     /// Opens a whole project directory.
     pub fn open_project(root: &Path) -> Result<Session, project::LoadError> {
-        let (modules, entry) = project::load_project(root)?;
-        Ok(Session::assemble(modules, entry, true))
+        Session::open_root_with_sources(root, &[])
     }
 
     /// Opens a project with editor-held source taking precedence over disk.
@@ -267,38 +270,116 @@ impl Session {
         root: &Path,
         sources: &[(String, String)],
     ) -> Result<Session, project::LoadError> {
-        let (modules, entry) = project::load_project_with_sources(root, sources)?;
-        Ok(Session::assemble(modules, entry, true))
+        Session::open_root_with_sources(root, sources)
     }
 
     pub fn from_modules(modules: Vec<ModuleData>, entry: usize) -> Session {
         Session::assemble(modules, entry, false)
     }
 
+    fn open_file_with_sources(
+        entry: &Path,
+        sources: &[(String, String)],
+    ) -> Result<Session, project::LoadError> {
+        let db = RootDatabase::default();
+        let mut module_files = Vec::new();
+        let modules = project::load_program_with_analyzer(
+            entry,
+            sources,
+            &mut |name, path, source, is_prelude| {
+                let source = SourceFile::new(&db, path.to_string(), source);
+                let module = ModuleFile::new(&db, source, name.to_string(), is_prelude);
+                module_files.push(module);
+                (*crate::analyze(&db, module)).clone()
+            },
+        )?;
+        Ok(Session::assemble_database(
+            db,
+            module_files,
+            modules,
+            0,
+            false,
+        ))
+    }
+
+    fn open_root_with_sources(
+        root: &Path,
+        sources: &[(String, String)],
+    ) -> Result<Session, project::LoadError> {
+        let db = RootDatabase::default();
+        let mut module_files = Vec::new();
+        let (modules, entry) = project::load_project_with_analyzer(
+            root,
+            sources,
+            &mut |name, path, source, is_prelude| {
+                let source = SourceFile::new(&db, path.to_string(), source);
+                let module = ModuleFile::new(&db, source, name.to_string(), is_prelude);
+                module_files.push(module);
+                (*crate::analyze(&db, module)).clone()
+            },
+        )?;
+        Ok(Session::assemble_database(
+            db,
+            module_files,
+            modules,
+            entry,
+            true,
+        ))
+    }
+
     fn assemble(modules: Vec<ModuleData>, entry: usize, complete_project: bool) -> Session {
         let modules = project::with_prelude(modules);
-        let checked = project::check_modules(&modules, entry);
+        let db = RootDatabase::default();
+        let module_files: Vec<ModuleFile> = modules
+            .iter()
+            .map(|module| {
+                let source = SourceFile::new(&db, module.path.clone(), module.source.clone());
+                ModuleFile::new(&db, source, module.name.clone(), module.is_prelude())
+            })
+            .collect();
+        let modules: Vec<ModuleData> = module_files
+            .iter()
+            .map(|module| (*crate::analyze(&db, *module)).clone())
+            .collect();
+        Session::assemble_database(db, module_files, modules, entry, complete_project)
+    }
+
+    fn assemble_database(
+        db: RootDatabase,
+        module_files: Vec<ModuleFile>,
+        modules: Vec<ModuleData>,
+        entry: usize,
+        complete_project: bool,
+    ) -> Session {
+        let program = Program::new(&db, module_files.clone(), entry as u32);
+        let checked = crate::check_program(&db, program);
         let revisions = vec![0; modules.len()];
         Session {
             modules,
             checked,
             entry,
+            db,
+            program,
+            module_files,
             revisions,
             complete_project,
         }
     }
 
-    /// Re-checks after an edit. The whole program is re-analyzed; the Salsa
-    /// spine underneath makes that cheap enough to do on every keystroke, and
-    /// keeping one code path is what keeps the answers consistent.
+    /// Re-checks after an edit through the persistent query database.
     pub fn edit(&mut self, file: &str, source: String) -> bool {
         let Some(index) = self.index_of(file) else {
             return false;
         };
-        let module = &self.modules[index];
-        self.modules[index] = project::analyze_source(&module.name, &module.path, source);
-        self.revisions[index] = self.revisions[index].saturating_add(1);
-        self.checked = project::check_modules(&self.modules, self.entry);
+        let changed = self.modules[index].source != source;
+        if !changed {
+            return true;
+        }
+        let source_file = self.module_files[index].source(&self.db);
+        source_file.set_text(&mut self.db).to(source);
+        self.modules[index] = (*crate::analyze(&self.db, self.module_files[index])).clone();
+        self.revisions[index] = self.revisions[index].saturating_add(u64::from(changed));
+        self.checked = crate::check_program(&self.db, self.program);
         true
     }
 
@@ -321,6 +402,10 @@ impl Session {
         *self = next;
     }
 
+    pub fn query_counts(&self) -> QueryCounts {
+        self.db.query_counts()
+    }
+
     /// Which module a caller's file names. Never the prelude: it is not a
     /// file anyone has, so it is not one anyone can ask about.
     pub fn index_of(&self, file: &str) -> Option<usize> {
@@ -331,6 +416,29 @@ impl Session {
 
     pub fn source(&self, file: &str) -> Option<&str> {
         self.index_of(file).map(|i| self.modules[i].source.as_str())
+    }
+
+    pub fn local_imports(&self, file: &str) -> Option<Vec<String>> {
+        self.index_of(file)
+            .map(|index| project::local_imports(self.modules[index].ast()))
+    }
+
+    /// The imports an edit would name, without changing this coherent revision.
+    pub fn local_imports_after_edit(&self, file: &str, source: String) -> Option<Vec<String>> {
+        let index = self.index_of(file)?;
+        if self.modules[index].source == source {
+            return self.local_imports(file);
+        }
+        let db = RootDatabase::default();
+        let source_file = SourceFile::new(&db, self.modules[index].path.clone(), source);
+        let module_file = ModuleFile::new(
+            &db,
+            source_file,
+            self.modules[index].name.clone(),
+            self.modules[index].is_prelude(),
+        );
+        let module = crate::analyze(&db, module_file);
+        Some(project::local_imports(module.ast()))
     }
 
     /// The revision of a source in this coherent session snapshot.
@@ -722,20 +830,17 @@ impl Session {
             .modules
             .iter()
             .enumerate()
-            .map(|(i, m)| {
-                let source = if i == index {
+            .map(|(module_index, module)| {
+                let source = if module_index == index {
                     probed.clone()
                 } else {
-                    m.source.clone()
+                    module.source.clone()
                 };
-                project::reanalyze_source(m, &m.name, &m.path, source)
+                project::reanalyze_source(module, &module.name, &module.path, source)
             })
             .collect();
-        ask(
-            &Session::from_modules(modules, self.entry),
-            file,
-            offset + 1,
-        )
+        let probe = Session::from_modules(modules, self.entry);
+        ask(&probe, file, offset + 1)
     }
 
     /// What a function written here is allowed to do: the enclosing function's

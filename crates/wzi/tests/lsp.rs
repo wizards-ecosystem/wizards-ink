@@ -199,9 +199,8 @@ fn no_position_crashes_the_server() {
     ];
     let mut id = 100;
     // Every column of the line with the astral characters in it, and the
-    // corners of everything else. Each request re-checks the whole program —
-    // nothing is routed through the query spine yet — so this is deliberately
-    // a sweep of one line rather than of the file.
+    // corners of everything else. Every request reads the same checked query
+    // snapshot, so the sweep also guards repeated positional access.
     for character in 0..44u32 {
         messages.push(request(id, "textDocument/hover", at(URI, 1, character)));
         id += 1;

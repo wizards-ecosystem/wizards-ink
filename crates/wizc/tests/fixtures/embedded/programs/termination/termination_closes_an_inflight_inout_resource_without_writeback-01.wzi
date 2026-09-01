@@ -1,0 +1,19 @@
+resource Marker {
+    name: String
+}
+
+fn close(marker: Marker) uses io {
+    match marker {
+        Marker(name: name) => print("closed {name}")
+    }
+}
+
+fn stop(marker: inout Marker) uses io, proc {
+    marker.name = "renamed"
+    exit(7)
+}
+
+fn main() uses io, proc {
+    var marker = Marker(name: "held")
+    stop(&marker)
+}

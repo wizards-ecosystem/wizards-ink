@@ -1,6 +1,8 @@
 use std::cell::RefCell;
 use std::cmp::Ordering;
 use std::collections::{HashMap, VecDeque};
+use std::fmt;
+use std::hash::{Hash, Hasher};
 use std::ops::{Deref, Range};
 #[cfg(not(target_family = "wasm"))]
 use std::rc::Rc;
@@ -276,13 +278,121 @@ fn take_window(storage: Heap<Vec<Value>>, start: usize, len: usize) -> Vec<Value
     }
 }
 
+/// Immutable UTF-8 text, with one-code-point strings stored inline.
+#[derive(Clone)]
+pub struct WzString {
+    repr: StringRepr,
+}
+
+#[derive(Clone)]
+enum StringRepr {
+    Inline(InlineString),
+    Heap(Heap<String>),
+}
+
+#[derive(Clone, Copy)]
+struct InlineString {
+    bytes: [u8; 4],
+    len: u8,
+}
+
+impl WzString {
+    fn new(text: &str) -> Self {
+        match text.chars().next() {
+            Some(character) if character.len_utf8() == text.len() => Self::from_char(character),
+            _ => Self {
+                repr: StringRepr::Heap(Heap::new(text.to_string())),
+            },
+        }
+    }
+
+    fn from_char(character: char) -> Self {
+        let mut bytes = [0; 4];
+        let len = character.encode_utf8(&mut bytes).len() as u8;
+        Self {
+            repr: StringRepr::Inline(InlineString { bytes, len }),
+        }
+    }
+
+    fn from_heap(text: Heap<String>) -> Self {
+        Self {
+            repr: StringRepr::Heap(text),
+        }
+    }
+
+    pub fn as_str(&self) -> &str {
+        match &self.repr {
+            StringRepr::Inline(text) => std::str::from_utf8(&text.bytes[..usize::from(text.len)])
+                .expect("inline text came from a character"),
+            StringRepr::Heap(text) => text.as_str(),
+        }
+    }
+
+    #[cfg(test)]
+    fn is_inline(&self) -> bool {
+        matches!(self.repr, StringRepr::Inline(_))
+    }
+}
+
+impl Deref for WzString {
+    type Target = str;
+
+    fn deref(&self) -> &Self::Target {
+        self.as_str()
+    }
+}
+
+impl AsRef<str> for WzString {
+    fn as_ref(&self) -> &str {
+        self.as_str()
+    }
+}
+
+impl fmt::Debug for WzString {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.as_str().fmt(formatter)
+    }
+}
+
+impl fmt::Display for WzString {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.as_str())
+    }
+}
+
+impl PartialEq for WzString {
+    fn eq(&self, other: &Self) -> bool {
+        self.as_str() == other.as_str()
+    }
+}
+
+impl Eq for WzString {}
+
+impl PartialOrd for WzString {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for WzString {
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.as_str().cmp(other.as_str())
+    }
+}
+
+impl Hash for WzString {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.as_str().hash(state);
+    }
+}
+
 #[derive(Clone, Debug)]
 pub enum Value {
     Int(i64),
     Float(f64),
     Bool(bool),
     Unit,
-    Str(Heap<String>),
+    Str(WzString),
     Tuple(Heap<Vec<Value>>),
     List(WzList),
     Map(Heap<WzMap>),
@@ -357,10 +467,19 @@ impl Value {
     }
 
     pub fn str(s: impl AsRef<str>) -> Value {
-        Value::Str(Heap::new(s.as_ref().to_string()))
+        Value::Str(WzString::new(s.as_ref()))
+    }
+
+    pub(crate) fn character(character: char) -> Value {
+        Value::Str(WzString::from_char(character))
     }
 
     pub(crate) fn interned_str(s: &str) -> Value {
+        if let Some(character) = s.chars().next()
+            && character.len_utf8() == s.len()
+        {
+            return Self::character(character);
+        }
         thread_local! {
             static STRINGS: RefCell<HashMap<String, Heap<String>>> = RefCell::new(HashMap::new());
         }
@@ -368,7 +487,7 @@ impl Value {
             let mut strings = strings.borrow_mut();
             if let Some(text) = strings.get(s) {
                 super::heap::record_immortal_hit();
-                return Value::Str(text.clone());
+                return Value::Str(WzString::from_heap(text.clone()));
             }
             let text = Heap::new_immortal_with(
                 s.to_string(),
@@ -376,7 +495,7 @@ impl Value {
                 reset_payload::<String>,
             );
             strings.insert(s.to_string(), text.clone());
-            Value::Str(text)
+            Value::Str(WzString::from_heap(text))
         })
     }
 }
@@ -466,6 +585,48 @@ pub(crate) fn range_slice_bounds(
     range_id: StructId,
     len: usize,
 ) -> Result<(usize, usize), String> {
+    slice_request(range, range_id).bounds(len)
+}
+
+#[derive(Clone, Copy)]
+struct SliceRequest {
+    start: i64,
+    end: i64,
+    inclusive: bool,
+}
+
+impl SliceRequest {
+    fn requested_bounds(self) -> Option<(usize, usize)> {
+        if self.start > self.end {
+            return None;
+        }
+        let end = if self.inclusive {
+            self.end.checked_add(1)?
+        } else {
+            self.end
+        };
+        usize::try_from(self.start)
+            .ok()
+            .zip(usize::try_from(end).ok())
+            .filter(|(start, end)| start <= end)
+    }
+
+    fn bounds(self, len: usize) -> Result<(usize, usize), String> {
+        self.requested_bounds()
+            .filter(|(_, end)| *end <= len)
+            .ok_or_else(|| self.invalid(len))
+    }
+
+    fn invalid(self, len: usize) -> String {
+        let operator = if self.inclusive { "..=" } else { ".." };
+        format!(
+            "slice {}{operator}{} is out of bounds (length {len})",
+            self.start, self.end
+        )
+    }
+}
+
+fn slice_request(range: &Value, range_id: StructId) -> SliceRequest {
     let Value::Struct { id, fields } = range else {
         unreachable!("slice index type survived checking")
     };
@@ -473,23 +634,11 @@ pub(crate) fn range_slice_bounds(
         unreachable!("Range fields survived checking")
     };
     debug_assert_eq!(*id, range_id);
-    let invalid = || {
-        let operator = if *inclusive { "..=" } else { ".." };
-        format!("slice {start}{operator}{end} is out of bounds (length {len})")
-    };
-    if start > end {
-        return Err(invalid());
+    SliceRequest {
+        start: *start,
+        end: *end,
+        inclusive: *inclusive,
     }
-    let exclusive_end = if *inclusive {
-        end.checked_add(1).ok_or_else(invalid)?
-    } else {
-        *end
-    };
-    let bounds = usize::try_from(*start)
-        .ok()
-        .zip(usize::try_from(exclusive_end).ok())
-        .filter(|(start, end)| start <= end && *end <= len);
-    bounds.ok_or_else(invalid)
 }
 
 pub(crate) fn slice_list(
@@ -505,19 +654,29 @@ pub(crate) fn slice_list(
 }
 
 pub(crate) fn slice_string(text: &str, range: &Value, range_id: StructId) -> Result<Value, String> {
-    let count = text.chars().count();
-    let (start, end) = range_slice_bounds(range, range_id, count)?;
-    let mut offsets = text
+    let request = slice_request(range, range_id);
+    let Some((start, end)) = request.requested_bounds() else {
+        return Err(request.invalid(text.chars().count()));
+    };
+    let mut byte_start = None;
+    let mut char_count = 0;
+    for (position, offset) in text
         .char_indices()
         .map(|(offset, _)| offset)
-        .chain(std::iter::once(text.len()));
-    let byte_start = offsets.nth(start).expect("range was checked");
-    let byte_end = if end == start {
-        byte_start
-    } else {
-        offsets.nth(end - start - 1).expect("range was checked")
-    };
-    Ok(Value::str(&text[byte_start..byte_end]))
+        .chain(std::iter::once(text.len()))
+        .enumerate()
+    {
+        char_count = position;
+        if position == start {
+            byte_start = Some(offset);
+        }
+        if position == end {
+            return Ok(Value::str(
+                &text[byte_start.expect("the start precedes the end")..offset],
+            ));
+        }
+    }
+    Err(request.invalid(char_count))
 }
 
 pub(crate) fn byte_slice_string(
@@ -1679,6 +1838,51 @@ mod tests {
 
     fn spec() -> FormatSpec {
         FormatSpec::default()
+    }
+
+    #[test]
+    fn one_code_point_strings_need_no_heap_cell() {
+        super::super::heap::reset_counters();
+        let text = "a\u{e9}\u{301}\u{1f600}";
+        let characters: Vec<Value> = text.chars().map(Value::character).collect();
+
+        assert_eq!(
+            characters
+                .iter()
+                .map(|value| match value {
+                    Value::Str(text) => {
+                        assert!(text.is_inline());
+                        text.as_str()
+                    }
+                    _ => unreachable!("chars produces strings"),
+                })
+                .collect::<String>(),
+            text
+        );
+        assert_eq!(super::super::heap::counters().allocations, 0);
+        drop(characters);
+        assert_eq!(super::super::heap::counters().live, 0);
+
+        let empty = Value::str("");
+        let flag = Value::str("\u{1f1fa}\u{1f1f8}");
+        assert_eq!(super::super::heap::counters().allocations, 2);
+        drop((empty, flag));
+        assert_eq!(super::super::heap::counters().live, 0);
+    }
+
+    #[test]
+    fn inline_and_heap_text_have_the_same_value_laws() {
+        let inline = WzString::from_char('\u{e9}');
+        let heap = WzString::from_heap(Heap::new("\u{e9}".to_string()));
+        let hash = |text: &WzString| {
+            let mut state = std::collections::hash_map::DefaultHasher::new();
+            text.hash(&mut state);
+            state.finish()
+        };
+
+        assert_eq!(inline, heap);
+        assert_eq!(inline.cmp(&heap), Ordering::Equal);
+        assert_eq!(hash(&inline), hash(&heap));
     }
 
     #[test]

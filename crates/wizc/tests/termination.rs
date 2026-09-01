@@ -263,3 +263,14 @@ fn an_exit_from_a_spawned_task_unwinds_the_whole_machine() {
         );
     }
 }
+
+#[test]
+fn termination_closes_an_inflight_inout_resource_without_writeback() {
+    let observed = same(include_str!(
+        "fixtures/embedded/programs/termination/termination_closes_an_inflight_inout_resource_without_writeback-01.wzi"
+    ));
+    assert_eq!(observed.outcome.code, 7);
+    assert!(observed.outcome.failure.is_none());
+    assert_eq!(observed.stdout, "closed renamed\n");
+    assert_eq!(observed.exits, [7]);
+}

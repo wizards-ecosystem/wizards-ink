@@ -25,10 +25,11 @@ on the corpus:
   spine, lossless mode-stack lexer (full lexical spec incl. interpolation, format specs,
   reserved-token fix-its), structured diagnostics + `--json`, `wzi check` (lexical),
   `wzi new`. Gate held: both example corpora lex clean under test.
-  *The query spine is built and tested (an edit through it gives what a fresh
-  database gives), but no frontend is routed through it yet, so nothing in the
-  toolchain is incremental today. Routing it is the v0.3 tooling work; a spine
-  nothing calls looks like incrementality until someone measures it.*
+  *The normal batch CLI and shared serve/LSP/MCP session now route through the
+  persistent query spine. A no-op edit reuses every query; a stable-graph source edit
+  re-runs lexing, parsing, lowering, and analysis only for that module, then re-runs
+  the current whole-program checker once. Import-graph changes rebuild the affected
+  session. Finer checker invalidation remains v0.3 tooling work.*
 - **Phase 1 (done)**: resilient event-based recursive-descent + Pratt parser (newline
   significance, leading-dot continuation, whitespace-sensitive prefix ops) → lossless
   syntax tree + arena AST; `wzi check` reports syntax diagnostics. Gate held: every
@@ -111,7 +112,8 @@ insertion/elision, and reuse remain v0.2 VM-engine work.
   hundreds of times. ADR-0086 kept optimized RC and brought the general Cranelift tier
   forward. General native loops and direct recursive calls now preserve scheduler turns,
   traps, fallback, and exact tracked-memory behavior. A five-sample seven-workload
-  schema-2 comparison holds every row within 1.5× Go, and the runner mechanically refuses
+  schema-3 source-bound comparison holds every row within 1.5× Go, and the runner
+  mechanically refuses
   any reachable loop or recursive hot path that would cross the generic VM boundary. The
   retained record carries all raw samples, executable and toolchain identities, and source
   hashes. Native aggregate arenas remain VM-state-local while one ownership-released
@@ -195,9 +197,12 @@ insertion/elision, and reuse remain v0.2 VM-engine work.
   from the table). `wzi explain <code>` carries the long-form answer for the codes a
   newcomer trips over, gated by a test that every explained code is one the compiler
   still emits, and `wzi check --format sarif` emits SARIF 2.1.0 for code scanning.
-  `expectedType` answers **between tokens** too: the question is what a value written
-  here would have to be, which is what a `???` written here would be, so that is what is
-  asked: the cursor is a hole. `fits` answers at any position on the same footing.
+  `expectedType` answers **between tokens** on recovered expression paths too: the
+  question is what a value written here would have to be, which is what a `???` written
+  here would be, so that is what is asked: the cursor is a hole. `fits` answers at those
+  positions on the same footing. A bare missing right-hand side still recovers as `Unit`
+  before the query layer and cannot offer `fits`; the retained unfinished-program
+  fixture records that general parser-recovery work.
   Decided and not taken: `possible_tokens` and the rest of the decoding-side queries pay
   off only inside an inference server's loop, which Wizzy does not own
   ([ADR-0029](docs/decisions/0029-marked-core.md)).
@@ -240,9 +245,11 @@ where counters proved no hot-loop allocation or near-total reuse. That evidence 
 the already-designed Cranelift backend before packaging in ADR-0086. The resulting native
 tier was reported at 0.288×–1.450× Go across seven rows, with matching checksums, balanced
 counters, and a general control-flow/call-graph verifier rejecting generic VM operations
-inside reachable loops or recursive cycles. The per-sample record and executable hashes
-did not survive, so [benchmarks/memory](benchmarks/memory/README.md) now requires a retained
-schema-2 record for the rerun that closes the v0.2 churn half before packaging.
+inside reachable loops or recursive cycles. That historical record was not reproducible.
+The source-bound 2026-08-31 rerun retains every sample, executable and source identity,
+and toolchain version in schema 3; all seven rows hold at 0.205×–1.346× Go, closing the
+v0.2 churn half before packaging
+([results](benchmarks/memory/RESULTS.md)).
 
 `wzi explain-memory` is **shipped**, and reports what the engine decides today rather
 than what it will decide: every place that is ownership-threaded instead of copied, what
@@ -384,20 +391,19 @@ answers with the expected type, the scope, and the semantically related definiti
 **Pre-package performance implementation and measured gate (held)**
 
 - General Cranelift lowering over the same WIR-M, VM/native differential coverage, and
-  the reproducible 1.5× Go churn gate. The retained five-sample schema-2 record holds all
+  the reproducible 1.5× Go churn gate. The retained five-sample schema-3 record holds all
   seven rows
   ([ADR-0086](docs/decisions/0086-native-execution-holds-the-performance-gate.md),
   [results](benchmarks/memory/RESULTS.md)).
 
-**Pre-package engine tranche (open: cleanup-slot unification)**
+**Pre-package engine tranche (held: cleanup-slot unification)**
 
-- The VM's `Op::Cleanup` reads the slots it cleans while the interpreter's cleanup takes
-  them: one checker table, two ownership disciplines. Any future drops-table entry
-  reachable twice re-closes silently on the VM and aborts the interpreter, so drop
-  elaboration becomes consuming on both backends, MIR-style, before further
-  cleanup-touching work, gated by the differential suite and counter fixtures.
+- VM and interpreter cleanup now consume each slot through one ownership discipline,
+  so a second cleanup cannot silently re-close the same value. Statement-boundary traps
+  unwind before host control returns, and differential and counter fixtures hold
+  ([readiness record](docs/research/pre-bootstrap-readiness-2026-08-29.md)).
 
-The cursor-as-hole Salsa routing remains a tooling optimization, not language foundation.
+The held cursor-as-hole Salsa routing remains a tooling optimization, not language foundation.
 Per-value information-flow inference waits for its normative chapter and for capability
 sources/sinks; ADR-0084 explicitly forbids treating authority as flow evidence.
 

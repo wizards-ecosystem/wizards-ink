@@ -308,6 +308,7 @@ impl Service {
     /// Opens a program from source the client is holding, which may never have
     /// been written to disk.
     pub fn open_buffer(&mut self, file: &str, source: String) -> Result<(), String> {
+        let current_source = source.clone();
         let previous = self.set_buffer(file, source);
         let affected = self.affected(file);
         if !affected.is_empty() {
@@ -335,7 +336,7 @@ impl Service {
             } else {
                 None
             };
-            if let Err(error) = self.refresh(&affected) {
+            if let Err(error) = self.update(&affected, file, &current_source) {
                 self.restore_buffer(file, previous);
                 return Err(error);
             }
@@ -466,6 +467,43 @@ impl Service {
             let target = self.programs[index].target.clone();
             let next = target.load(&self.buffers).map_err(|error| error.message)?;
             replacements.push((index, next));
+        }
+        for (index, next) in replacements {
+            self.programs[index].session.refresh_from(next);
+        }
+        Ok(())
+    }
+
+    fn update(&mut self, affected: &[usize], file: &str, source: &str) -> Result<(), String> {
+        let mut direct = Vec::new();
+        let mut reload = Vec::new();
+        for &index in affected {
+            let session = &self.programs[index].session;
+            if session.source(file).is_none() {
+                reload.push(index);
+                continue;
+            }
+            let graph_changes = matches!(self.programs[index].target, ProgramTarget::File(_))
+                && session.local_imports(file)
+                    != session.local_imports_after_edit(file, source.to_string());
+            if graph_changes {
+                reload.push(index);
+            } else {
+                direct.push(index);
+            }
+        }
+
+        let mut replacements = Vec::with_capacity(reload.len());
+        for &index in &reload {
+            let target = self.programs[index].target.clone();
+            let next = target.load(&self.buffers).map_err(|error| error.message)?;
+            replacements.push((index, next));
+        }
+        for index in direct {
+            assert!(
+                self.programs[index].session.edit(file, source.to_string()),
+                "classified source remains open"
+            );
         }
         for (index, next) in replacements {
             self.programs[index].session.refresh_from(next);
@@ -606,7 +644,7 @@ impl Service {
                     return Err(format!("`{file}` is not open"));
                 }
                 let previous = self.set_buffer(file, source.to_string());
-                if let Err(error) = self.refresh(&affected) {
+                if let Err(error) = self.update(&affected, file, source) {
                     self.restore_buffer(file, previous);
                     return Err(error);
                 }
@@ -1072,6 +1110,54 @@ mod tests {
     }
 
     #[test]
+    fn project_buffer_edits_keep_the_session_query_cache() {
+        let root = scratch("incremental-project");
+        let src = root.join("src");
+        std::fs::create_dir_all(&src).expect("source directory");
+        let main = src.join("main.wzi");
+        let helper = src.join("helper.wzi");
+        let before = "import helper as helper\n\nfn main() { let _ = helper.value() }\n";
+        let after = "import helper as helper\n\nfn main() { let _ = helper.value() + 1 }\n";
+        write(&main, before);
+        write(&helper, "pub fn value() -> Int { 1 }\n");
+
+        let mut service = Service::new();
+        service
+            .call("open", &json!({ "root": root.to_string_lossy() }))
+            .expect("project opens");
+        let opened = service
+            .session_of(&main.to_string_lossy())
+            .expect("project session")
+            .query_counts();
+
+        service
+            .open_buffer(&main.to_string_lossy(), before.to_string())
+            .expect("no-op buffer update");
+        assert_eq!(
+            service
+                .session_of(&main.to_string_lossy())
+                .expect("project session")
+                .query_counts(),
+            opened
+        );
+
+        service
+            .open_buffer(&main.to_string_lossy(), after.to_string())
+            .expect("buffer update");
+        let changed = service
+            .session_of(&main.to_string_lossy())
+            .expect("project session")
+            .query_counts();
+        assert_eq!(changed.lex - opened.lex, 1);
+        assert_eq!(changed.parse - opened.parse, 1);
+        assert_eq!(changed.lower - opened.lower, 1);
+        assert_eq!(changed.analyze - opened.analyze, 1);
+        assert_eq!(changed.check - opened.check, 1);
+
+        std::fs::remove_dir_all(root).expect("remove scratch directory");
+    }
+
+    #[test]
     fn a_project_supersedes_loose_entries_it_already_contains() {
         let root = scratch("project-supersedes-loose");
         let src = root.join("src");
@@ -1132,6 +1218,66 @@ mod tests {
                 "fn main() -> Int { 2 }\n".to_string(),
             )
             .expect("the rejected buffer was rolled back");
+        std::fs::remove_dir_all(root).expect("remove scratch directory");
+    }
+
+    #[test]
+    fn a_failed_loose_graph_reload_does_not_publish_a_revision() {
+        let root = scratch("failed-loose-graph-reload");
+        let src = root.join("src");
+        let tests = root.join("tests");
+        std::fs::create_dir_all(&src).expect("source directory");
+        std::fs::create_dir_all(&tests).expect("test directory");
+        let entry = tests.join("entry.wzi");
+        let original = "fn main() {}\n";
+        write(&entry, original);
+        write(&src.join("extra.wzi"), "pub fn value() -> Int { 1 }\n");
+        write(&tests.join("extra.wzi"), "pub fn value() -> Int { 2 }\n");
+
+        let mut service = Service::new();
+        open(&mut service, &entry);
+        let before = service
+            .session_of(&entry.to_string_lossy())
+            .expect("loose session");
+        let revision = before.revision(&entry.to_string_lossy());
+        let counts = before.query_counts();
+        let files = before.files();
+        let diagnostics = serde_json::to_value(before.diagnostics()).expect("diagnostics");
+        let rename = before
+            .rename(&entry.to_string_lossy(), 3, "start")
+            .expect_err("loose programs do not promise project rename");
+
+        let error = service
+            .call(
+                "edit",
+                &json!({
+                    "file": entry.to_string_lossy(),
+                    "source": "import extra as extra\n\nfn main() { let _ = extra.value() }\n",
+                }),
+            )
+            .expect_err("ambiguous import must refuse the graph reload");
+        assert!(
+            error.contains("two files are both module `extra`"),
+            "{error}"
+        );
+
+        let after = service
+            .session_of(&entry.to_string_lossy())
+            .expect("original loose session remains");
+        assert_eq!(after.source(&entry.to_string_lossy()), Some(original));
+        assert_eq!(after.revision(&entry.to_string_lossy()), revision);
+        assert_eq!(after.query_counts(), counts);
+        assert_eq!(after.files(), files);
+        assert_eq!(
+            serde_json::to_value(after.diagnostics()).expect("diagnostics"),
+            diagnostics
+        );
+        let after_rename = after
+            .rename(&entry.to_string_lossy(), 3, "start")
+            .expect_err("rename contract remains unchanged");
+        assert_eq!(after_rename.code, rename.code);
+        assert_eq!(after_rename.message, rename.message);
+
         std::fs::remove_dir_all(root).expect("remove scratch directory");
     }
 

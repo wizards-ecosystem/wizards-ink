@@ -794,7 +794,7 @@ impl dyn Host + '_ {
                     unreachable!()
                 };
                 plain(Value::List(WzList::new(
-                    s.chars().map(|c| Value::str(c.to_string())).collect(),
+                    s.chars().map(Value::character).collect(),
                 )))
             }
             B::StrCodePoint => {
@@ -820,7 +820,7 @@ impl dyn Host + '_ {
                 };
                 let found = u32::try_from(n).ok().and_then(char::from_u32);
                 plain(match found {
-                    Some(c) => self.some_value(Value::str(c.to_string())),
+                    Some(c) => self.some_value(Value::character(c)),
                     None => self.builtin_none(),
                 })
             }

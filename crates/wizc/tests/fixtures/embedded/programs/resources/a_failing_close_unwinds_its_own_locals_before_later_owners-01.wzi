@@ -1,0 +1,19 @@
+resource Fragile {
+    name: String
+}
+
+fn close(value: Fragile) uses io {
+    match value {
+        Fragile(name: name) => {
+            let local = Ledger(name: "cleanup-local")
+            print("closing {name}")
+            panic("close failed {name}")
+        }
+    }
+}
+
+fn main() uses io {
+    let guard = Ledger(name: "guard")
+    let fragile = Fragile(name: "fragile")
+    panic("primary")
+}

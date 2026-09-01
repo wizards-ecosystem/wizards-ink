@@ -1184,6 +1184,15 @@ fn character_and_code_point_agree() {
 }
 
 #[test]
+fn adversarial_unicode_text_agrees() {
+    let output = agree(
+        "adversarial Unicode text",
+        include_str!("fixtures/embedded/programs/vm/adversarial_unicode_text_agrees-01.wzi"),
+    );
+    assert_eq!(output, "13312 27648 525486080\n");
+}
+
+#[test]
 fn code_point_needs_exactly_one_character() {
     for (source, found) in [
         (

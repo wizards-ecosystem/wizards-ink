@@ -25,6 +25,10 @@ const TRAILING_TRIPLE_QUOTE: &str =
 
 const RAW_PREFIX_GAP: &str =
     include_str!("fixtures/embedded/syntax-errors/strings/raw_prefix_touches_its_quote-01.wzi");
+const RAW_TRIPLE_SHALLOW: &str = include_str!(
+    "fixtures/embedded/syntax-errors/strings/a_raw_triple_string_keeps_layout_recovery-01.wzi"
+);
+const RAW_STRINGS: &str = include_str!("fixtures/embedded/programs/vm/raw_strings_agree-01.wzi");
 
 const LEADING_OPERATORS: &str = include_str!(
     "fixtures/embedded/layout-inputs/line-continuation/a_leading_operator_continues_its_line-01.wzi"
@@ -42,6 +46,9 @@ const UNPARSED_HOLE_TYPO: &str = include_str!(
 
 const UNPARSED_HOLE_NESTED: &str = include_str!(
     "fixtures/embedded/syntax-errors/strings/an_unparsed_hole_is_reported_at_its_brace-03.wzi"
+);
+const REACHED_HOLE_ERROR: &str = include_str!(
+    "fixtures/embedded/syntax-errors/strings/a_reached_interpolation_expression_keeps_its_diagnostic-01.wzi"
 );
 
 fn fixture_root() -> PathBuf {
@@ -314,6 +321,20 @@ fn an_unparsed_hole_is_reported_at_its_brace() {
 }
 
 #[test]
+fn a_reached_interpolation_expression_keeps_its_diagnostic() {
+    assert_eq!(
+        syntax_codes(REACHED_HOLE_ERROR),
+        vec!["expected-expression"]
+    );
+    let lexed = lexer::lex(REACHED_HOLE_ERROR);
+    let parsed = parser::parse(REACHED_HOLE_ERROR, &lexed);
+    assert_eq!(
+        parsed.tree.reconstruct(&lexed, REACHED_HOLE_ERROR),
+        REACHED_HOLE_ERROR
+    );
+}
+
+#[test]
 fn a_wrapped_operator_is_written_leading() {
     assert!(syntax_codes(LEADING_OPERATORS).is_empty());
     let canonical = wizc::fmt::format(WIDE_CHAIN).expect("a wide chain formats");
@@ -349,6 +370,10 @@ fn triple_quoted_string_layout_is_checked_at_its_boundaries() {
         syntax_codes(TRAILING_TRIPLE_QUOTE),
         vec!["multiline-string-closer"]
     );
+    assert_eq!(
+        syntax_codes(RAW_TRIPLE_SHALLOW),
+        vec!["multiline-string-indent"]
+    );
 }
 
 #[test]
@@ -356,6 +381,25 @@ fn a_raw_prefix_touches_its_quote() {
     assert_eq!(
         syntax_codes(RAW_PREFIX_GAP),
         vec!["raw-prefix-touches-quote"]
+    );
+    let lexed = lexer::lex(RAW_PREFIX_GAP);
+    let fixit = &lexed.diagnostics[0].fixits[0];
+    let repaired = wizc::diagnostics::apply(RAW_PREFIX_GAP, &fixit.edits).expect("applies");
+    assert!(syntax_codes(&repaired).is_empty(), "{repaired}");
+}
+
+#[test]
+fn raw_strings_round_trip_and_format_canonically() {
+    let lexed = lexer::lex(RAW_STRINGS);
+    let parsed = parser::parse(RAW_STRINGS, &lexed);
+    assert!(
+        wizc::syntax::diagnostics(&lexed, &parsed).is_empty(),
+        "raw string fixture must parse"
+    );
+    assert_eq!(parsed.tree.reconstruct(&lexed, RAW_STRINGS), RAW_STRINGS);
+    assert_eq!(
+        wizc::fmt::format(RAW_STRINGS).expect("formats"),
+        RAW_STRINGS
     );
 }
 

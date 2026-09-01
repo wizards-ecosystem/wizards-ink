@@ -1,0 +1,17 @@
+struct Nested {
+    ledgers: List<Ledger>
+    sibling: Ledger
+}
+
+fn crash(l: inout Ledger) uses io {
+    l.name = "renamed"
+    assert false, "stop"
+}
+
+fn main() uses io {
+    var nested = Nested(
+        ledgers: [Ledger(name: "nested")],
+        sibling: Ledger(name: "sibling"),
+    )
+    crash(&nested.ledgers[0])
+}

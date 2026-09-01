@@ -629,7 +629,7 @@ fn explain(code: Option<&str>, list: bool, json: bool) -> ExitCode {
 
 struct Analyzed {
     modules: Vec<ModuleData>,
-    checked: Checked,
+    checked: std::sync::Arc<Checked>,
 }
 
 impl Analyzed {
@@ -643,13 +643,15 @@ impl Analyzed {
 /// An entry file, a project directory, or the project in the working
 /// directory when there is neither.
 fn analyze_at(entry: Option<&Path>) -> Result<Analyzed, project::LoadError> {
-    let (modules, entry) = match entry {
-        Some(path) if path.is_dir() => project::load_project(path)?,
-        Some(path) => (project::load_program(path)?, 0),
-        None => project::load_project(Path::new("."))?,
+    let session = match entry {
+        Some(path) if path.is_dir() => Session::open_project(path)?,
+        Some(path) => Session::open(path)?,
+        None => Session::open_project(Path::new("."))?,
     };
-    let checked = project::check_modules(&modules, entry);
-    Ok(Analyzed { modules, checked })
+    Ok(Analyzed {
+        modules: session.modules,
+        checked: session.checked,
+    })
 }
 
 /// Launch-time attenuation: `--allow` shrinks what the program may do before it
@@ -1159,10 +1161,9 @@ fn fix(file: Option<&Path>, check_only: bool, json: bool) -> ExitCode {
         .iter()
         .map(|module| (!module.is_prelude()).then(|| (module.path.clone(), module.source.clone())))
         .collect();
-    if let Err(error) = settle_machine_fixes(&mut session.modules, entry) {
+    if let Err(error) = settle_machine_fixes(&mut session) {
         return fail(format, error);
     }
-    session.checked = project::check_modules(&session.modules, entry);
     let canonical = if complete_project {
         match session.canonical_name_change() {
             Ok(change) => Some(change),
@@ -1177,38 +1178,43 @@ fn fix(file: Option<&Path>, check_only: bool, json: bool) -> ExitCode {
     {
         return fail(format, error);
     }
-    if let Err(error) = settle_machine_fixes(&mut modules, entry) {
+    session = Session::from_modules(modules, entry);
+    if let Err(error) = settle_machine_fixes(&mut session) {
         return fail(format, error);
     }
 
-    for (index, module) in modules.iter_mut().enumerate() {
+    let mut formatted = Vec::new();
+    for (index, module) in session.modules.iter().enumerate() {
         let Some((old_path, old_source)) = &originals[index] else {
             continue;
         };
         if (module.path != *old_path || module.source != *old_source)
-            && let Ok(formatted) = wizc::fmt::format(&module.source)
-            && formatted != module.source
+            && let Ok(source) = wizc::fmt::format(&module.source)
+            && source != module.source
         {
-            *module = project::analyze_source(&module.name, &module.path, formatted);
+            formatted.push((module.path.clone(), source));
         }
     }
+    for (path, source) in formatted {
+        assert!(session.edit(&path, source), "formatted module remains open");
+    }
 
-    let rechecked = project::check_modules(&modules, entry);
-    let formatting_reintroduced_a_fix = modules.iter().enumerate().any(|(index, module)| {
-        if module.is_prelude() {
-            return false;
-        }
-        let syntax = module.syntax_diagnostics();
-        let diagnostics = if syntax.is_empty() {
-            &rechecked.module_tables()[index].diagnostics
-        } else {
-            &syntax
-        };
-        diagnostics
-            .iter()
-            .flat_map(|diagnostic| &diagnostic.fixits)
-            .any(|fix| fix.applicability == wizc::diagnostics::Applicability::MachineApplicable)
-    });
+    let formatting_reintroduced_a_fix =
+        session.modules.iter().enumerate().any(|(index, module)| {
+            if module.is_prelude() {
+                return false;
+            }
+            let syntax = module.syntax_diagnostics();
+            let diagnostics = if syntax.is_empty() {
+                &session.checked.module_tables()[index].diagnostics
+            } else {
+                &syntax
+            };
+            diagnostics
+                .iter()
+                .flat_map(|diagnostic| &diagnostic.fixits)
+                .any(|fix| fix.applicability == wizc::diagnostics::Applicability::MachineApplicable)
+        });
     if formatting_reintroduced_a_fix {
         return fail(
             format,
@@ -1220,7 +1226,8 @@ fn fix(file: Option<&Path>, check_only: bool, json: bool) -> ExitCode {
         );
     }
 
-    let changes: Vec<CommitChange> = modules
+    let changes: Vec<CommitChange> = session
+        .modules
         .iter()
         .enumerate()
         .filter_map(|(index, module)| {
@@ -1278,18 +1285,17 @@ fn fix(file: Option<&Path>, check_only: bool, json: bool) -> ExitCode {
     ExitCode::SUCCESS
 }
 
-fn settle_machine_fixes(modules: &mut [ModuleData], entry: usize) -> Result<(), Failure> {
+fn settle_machine_fixes(session: &mut Session) -> Result<(), Failure> {
     let mut settled = false;
     for _ in 0..FIX_ROUNDS {
-        let checked = project::check_modules(modules, entry);
-        let mut edited = false;
-        for (index, module) in modules.iter_mut().enumerate() {
+        let mut pending = Vec::new();
+        for (index, module) in session.modules.iter().enumerate() {
             if module.is_prelude() {
                 continue;
             }
             let syntax = module.syntax_diagnostics();
             let reported = if syntax.is_empty() {
-                checked.module_tables()[index].diagnostics.clone()
+                session.checked.module_tables()[index].diagnostics.clone()
             } else {
                 syntax
             };
@@ -1335,12 +1341,14 @@ fn settle_machine_fixes(modules: &mut [ModuleData], entry: usize) -> Result<(), 
             if patched == module.source {
                 continue;
             }
-            edited = true;
-            *module = project::analyze_source(&module.name, &module.path, patched);
+            pending.push((module.path.clone(), patched));
         }
-        if !edited {
+        if pending.is_empty() {
             settled = true;
             break;
+        }
+        for (path, source) in pending {
+            assert!(session.edit(&path, source), "fixed module remains open");
         }
     }
     if !settled {

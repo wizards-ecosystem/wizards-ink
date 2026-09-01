@@ -51,18 +51,40 @@ impl LoadError {
     }
 }
 
+#[derive(Clone)]
 pub struct ModuleData {
     pub name: String,
     pub path: String,
     pub source: String,
-    pub lexed: Lexed,
-    pub parsed: Parsed,
-    pub(crate) lowered: Lowered,
+    pub lexed: Arc<Lexed>,
+    pub parsed: Arc<Parsed>,
+    pub(crate) lowered: Arc<Lowered>,
     execution_identity: Arc<()>,
     prelude: bool,
 }
 
 impl ModuleData {
+    pub(crate) fn from_analysis(
+        name: String,
+        path: String,
+        source: String,
+        lexed: Arc<Lexed>,
+        parsed: Arc<Parsed>,
+        lowered: Arc<Lowered>,
+        prelude: bool,
+    ) -> ModuleData {
+        ModuleData {
+            name,
+            path,
+            source,
+            lexed,
+            parsed,
+            lowered,
+            execution_identity: Arc::new(()),
+            prelude,
+        }
+    }
+
     pub fn ast(&self) -> &ast::Module {
         &self.lowered.module
     }
@@ -179,19 +201,18 @@ pub fn with_prelude(mut modules: Vec<ModuleData>) -> Vec<ModuleData> {
 }
 
 pub fn analyze_source(name: &str, path: &str, source: String) -> ModuleData {
-    let lexed = lexer::lex(&source);
-    let parsed = parser::parse(&source, &lexed);
-    let lowered = lower::lower(&source, &lexed, &parsed.tree);
-    ModuleData {
-        name: name.to_string(),
-        path: path.to_string(),
+    let lexed = Arc::new(lexer::lex(&source));
+    let parsed = Arc::new(parser::parse(&source, &lexed));
+    let lowered = Arc::new(lower::lower(&source, &lexed, &parsed.tree));
+    ModuleData::from_analysis(
+        name.to_string(),
+        path.to_string(),
         source,
         lexed,
         parsed,
         lowered,
-        execution_identity: Arc::new(()),
-        prelude: false,
-    }
+        false,
+    )
 }
 
 pub(crate) fn reanalyze_source(
@@ -219,9 +240,17 @@ pub fn load_program_with_sources(
     entry: &Path,
     sources: &[(String, String)],
 ) -> Result<Vec<ModuleData>, LoadError> {
+    load_program_with_analyzer(entry, sources, &mut direct_analysis)
+}
+
+pub(crate) fn load_program_with_analyzer(
+    entry: &Path,
+    sources: &[(String, String)],
+    analyze: &mut impl FnMut(&str, &str, String, bool) -> ModuleData,
+) -> Result<Vec<ModuleData>, LoadError> {
     let source = read_source(entry, sources)?;
     let name = module_name(entry)?;
-    let entry_module = analyze_source(&name, &entry.display().to_string(), source);
+    let entry_module = analyze(&name, &entry.display().to_string(), source, false);
 
     let mut search_dirs: Vec<PathBuf> = Vec::new();
     if let Some(dir) = entry.parent() {
@@ -261,10 +290,11 @@ pub fn load_program_with_sources(
             };
             let source = read_source(&path, sources)?;
             loaded.insert(import.clone());
-            modules.push(analyze_source(&import, &path.display().to_string(), source));
+            modules.push(analyze(&import, &path.display().to_string(), source, false));
         }
     }
-    Ok(with_prelude(modules))
+    append_prelude(&mut modules, analyze);
+    Ok(modules)
 }
 
 fn find_modules(
@@ -356,6 +386,14 @@ pub fn load_project_with_sources(
     root: &Path,
     sources: &[(String, String)],
 ) -> Result<(Vec<ModuleData>, usize), LoadError> {
+    load_project_with_analyzer(root, sources, &mut direct_analysis)
+}
+
+pub(crate) fn load_project_with_analyzer(
+    root: &Path,
+    sources: &[(String, String)],
+    analyze: &mut impl FnMut(&str, &str, String, bool) -> ModuleData,
+) -> Result<(Vec<ModuleData>, usize), LoadError> {
     let mut modules = Vec::new();
     for dir in ["src", "tests"] {
         let dir = root.join(dir);
@@ -411,7 +449,7 @@ pub fn load_project_with_sources(
                 return Err(duplicate_module(&name, Path::new(&first.path), &path));
             }
             let source = read_source(&path, sources)?;
-            modules.push(analyze_source(&name, &path.display().to_string(), source));
+            modules.push(analyze(&name, &path.display().to_string(), source, false));
         }
     }
     if modules.is_empty() {
@@ -426,7 +464,28 @@ pub fn load_project_with_sources(
         });
     }
     let entry = modules.iter().position(|m| m.name == "main").unwrap_or(0);
-    Ok((with_prelude(modules), entry))
+    append_prelude(&mut modules, analyze);
+    Ok((modules, entry))
+}
+
+fn direct_analysis(name: &str, path: &str, source: String, is_prelude: bool) -> ModuleData {
+    let mut module = analyze_source(name, path, source);
+    module.prelude = is_prelude;
+    module
+}
+
+fn append_prelude(
+    modules: &mut Vec<ModuleData>,
+    analyze: &mut impl FnMut(&str, &str, String, bool) -> ModuleData,
+) {
+    if !modules.iter().any(ModuleData::is_prelude) {
+        modules.push(analyze(
+            PRELUDE,
+            PRELUDE,
+            include_str!("prelude.wzi").to_string(),
+            true,
+        ));
+    }
 }
 
 fn read_source(path: &Path, sources: &[(String, String)]) -> Result<String, LoadError> {
@@ -491,7 +550,7 @@ fn module_name(path: &Path) -> Result<String, LoadError> {
 
 /// A project-local module named by an import, whether the path names the
 /// module or a type inside it ([ADR-0093]).
-fn local_imports(module: &ast::Module) -> Vec<String> {
+pub(crate) fn local_imports(module: &ast::Module) -> Vec<String> {
     module
         .items
         .iter()
