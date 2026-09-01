@@ -1,0 +1,9 @@
+fn main() {
+    var xs = [1, 2]
+    for inout x in &xs {
+        if true {
+            let xs = [10]
+            x += xs[0]
+        }
+    }
+}

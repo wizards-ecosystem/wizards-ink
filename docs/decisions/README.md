@@ -102,8 +102,28 @@ date nor untracked prose silently wins.
 | [0092](0092-dot-calls-reach-the-type-s-home-module.md) | A dot-call reaches the receiver type's home module |
 | [0093](0093-an-import-may-name-a-type.md) | An import may name a type, which brings its variants into scope |
 | [0094](0094-the-evidence-gated-collection-surface-lands.md) | The evidence-gated collection surface lands, `Heap` included |
-| [0095](0095-removing-a-map-entry-is-constant-time.md) | Removing a map entry is constant time; a tombstone holds the order |
+| [0095](0095-removing-a-map-entry-is-constant-time.md) | Removing a map entry is amortized O(1); a tombstone holds the order |
 | [0096](0096-a-leading-operator-continues-its-line.md) | A leading operator continues its line, and `wzi fmt` writes that form |
+| [0097](0097-the-ordered-containers-share-one-representation.md) | `Set` takes the `Map`'s tombstoned representation; oldest-entry lookup is amortized O(1) |
+| [0098](0098-catalogue-findings-carry-executable-claim-checks.md) | Every graded-catalogue finding carries a compiler-checked premise |
+| [0099](0099-compiler-protocol-input-is-bounded.md) | Compiler protocol input has one bounded reader and recoverable framing |
+| [0100](0100-only-bound-clean-programs-execute.md) | Only a clean check bound to its exact modules can compile or execute |
+| [0101](0101-display-counts-are-bounded-before-allocation.md) | Format counts are bounded and string repetition reserves before copying |
+| [0102](0102-editor-buffers-are-program-inputs.md) | Editor buffers rebuild every affected program transactionally |
+| [0103](0103-uses-merge-is-base-aware.md) | `uses` merging is base-aware and never invents public headroom |
+| [0104](0104-unreleased-semantics-need-no-migration-epoch.md) | Unreleased semantics do not create a compatibility epoch; `String.len` now counts characters |
+| [0105](0105-entry-errors-are-host-outcomes.md) | A returned entry error is host outcome data, never hidden guest `io`/`proc` |
+| [0106](0106-mutating-iteration-is-an-exclusive-element-projection.md) | Mutating iteration exclusively takes and writes back each List element |
+| [0107](0107-native-optimization-follows-pointwise-proofs-and-ownership.md) | Native representation optimizations require pointwise proofs and ownership-ended arena reuse |
+| [0108](0108-a-conditional-has-one-layout.md) | One conditional chain makes one compact-or-multiline layout decision |
+| [0109](0109-editor-protocol-state-is-lossless-and-negotiated.md) | Editor protocol state preserves URI identity and negotiates encodings and edits |
+| [0110](0110-tool-protocol-state-and-query-schemas-are-one-contract.md) | MCP lifecycle and typed query schemas are one executable dispatch contract |
+| [0111](0111-a-heap-has-multiset-equality-but-no-language-order.md) | `Heap` has multiset equality but derives neither `Ord` nor `Hash` |
+| [0112](0112-completed-request-ids-are-not-session-state.md) | A completed JSON-RPC request ID is not append-only MCP session state |
+| [0113](0113-mcp-eras-and-application-state-are-explicit.md) | MCP is dual-era and modern application state is named by bounded workspace handles |
+| [0114](0114-portable-bytecode-is-a-closed-runtime-contract.md) | Portable bytecode is a closed, canonical contract executed by a compiler-independent `no_std + alloc` runtime |
+| [0115](0115-portable-images-are-verified-and-budgeted.md) | Portable images carry exact imports and scalar signatures, validate before effects, and execute within explicit budgets |
+| [0116](0116-map-literal-collisions-are-explicit-abandonment.md) | Map literal collisions retain displaced values for ordered structural cleanup before result delivery |
 
 ## Researched and not taken
 

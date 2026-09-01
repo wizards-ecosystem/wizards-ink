@@ -4,6 +4,7 @@
 - Date: 2026-08-25
 - Amends: [ADR-0018](0018-research-pass-refinements.md) (String slices),
   [ADR-0028](0028-stdlib-scope.md)
+- Amended by: [ADR-0104](0104-unreleased-semantics-need-no-migration-epoch.md)
 
 ## Problem
 
@@ -19,8 +20,9 @@ byte `len` — so a byte slice can split a multi-byte character and produce inva
 **Every position in a `String` is a character. Bytes appear only in functions that say
 so.**
 
-- **After ADR-0063's one-release error transition, `len()` counts characters.** Once the
-  name is re-enabled, `s.len()` and `s.chars().len()` always agree.
+- **`len()` counts characters.** `s.len()` and `s.chars().len()` always agree. ADR-0104
+  closed the planned error transition before the first release because no byte-semantic
+  compatibility baseline existed.
 - A **character is a Unicode code point**. This is stated, not inherited.
 - **`byte_count()`** is the byte length.
 - **`s[a..b]` is removed.** Brackets index `List` and `Map` only, one unit system each.
@@ -61,10 +63,11 @@ Code points rather than grapheme clusters is the honest v0.1 answer: stable acro
 versions, no tables to ship, no version-dependent behaviour. Graphemes are more correct for
 humans and cost all three.
 
-Both changes are **semantic breaks with no safe automatic fix** — a rewrite tool cannot know
-which call site meant bytes. Under [ADR-0063](0063-migration-mechanics.md) they migrate as
-errors: `len` and `s[a..b]` each fail with a message naming the change and the two
-replacements, so a human decides every site.
+Both changes would be **semantic breaks with no safe automatic fix** against a released
+byte-semantic language — a rewrite tool cannot know which call site meant bytes. No such
+release existed, so [ADR-0104](0104-unreleased-semantics-need-no-migration-epoch.md) closes
+the migration without manufacturing a compatibility epoch. A released change of this kind
+would still follow [ADR-0063](0063-migration-mechanics.md).
 
 ## Revisit if
 

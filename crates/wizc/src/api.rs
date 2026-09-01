@@ -35,7 +35,7 @@ pub struct Session {
 }
 
 /// A point in a file, as an editor thinks of it.
-#[derive(Clone, Copy, Debug, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
 pub struct At {
     pub line: u32,
     pub column: u32,
@@ -49,7 +49,7 @@ pub struct Location {
     pub end: At,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize)]
 pub struct FileDiagnostic {
     pub file: String,
     pub start: At,
@@ -247,9 +247,27 @@ impl Session {
         Ok(Session::assemble(modules, 0, false))
     }
 
+    /// Opens a program with editor-held source taking precedence over disk.
+    pub fn open_with_sources(
+        entry: &Path,
+        sources: &[(String, String)],
+    ) -> Result<Session, project::LoadError> {
+        let modules = project::load_program_with_sources(entry, sources)?;
+        Ok(Session::assemble(modules, 0, false))
+    }
+
     /// Opens a whole project directory.
     pub fn open_project(root: &Path) -> Result<Session, project::LoadError> {
         let (modules, entry) = project::load_project(root)?;
+        Ok(Session::assemble(modules, entry, true))
+    }
+
+    /// Opens a project with editor-held source taking precedence over disk.
+    pub fn open_project_with_sources(
+        root: &Path,
+        sources: &[(String, String)],
+    ) -> Result<Session, project::LoadError> {
+        let (modules, entry) = project::load_project_with_sources(root, sources)?;
         Ok(Session::assemble(modules, entry, true))
     }
 
@@ -284,16 +302,40 @@ impl Session {
         true
     }
 
+    /// Replaces a rebuilt program while retaining per-file revision stamps.
+    pub fn refresh_from(&mut self, mut next: Session) {
+        next.revisions = next
+            .modules
+            .iter()
+            .map(|module| {
+                self.modules
+                    .iter()
+                    .position(|old| project::same_file(&old.path, &module.path))
+                    .map(|index| {
+                        self.revisions[index]
+                            .saturating_add(u64::from(self.modules[index].source != module.source))
+                    })
+                    .unwrap_or(0)
+            })
+            .collect();
+        *self = next;
+    }
+
     /// Which module a caller's file names. Never the prelude: it is not a
     /// file anyone has, so it is not one anyone can ask about.
     pub fn index_of(&self, file: &str) -> Option<usize> {
         self.modules
             .iter()
-            .position(|m| !m.is_prelude() && (same_file(&m.path, file) || m.name == file))
+            .position(|m| !m.is_prelude() && (project::same_file(&m.path, file) || m.name == file))
     }
 
     pub fn source(&self, file: &str) -> Option<&str> {
         self.index_of(file).map(|i| self.modules[i].source.as_str())
+    }
+
+    /// The revision of a source in this coherent session snapshot.
+    pub fn revision(&self, file: &str) -> Option<u64> {
+        self.index_of(file).map(|index| self.revisions[index])
     }
 
     /// Which of this program's modules an id belongs to.
@@ -686,7 +728,7 @@ impl Session {
                 } else {
                     m.source.clone()
                 };
-                project::analyze_source(&m.name, &m.path, source)
+                project::reanalyze_source(m, &m.name, &m.path, source)
             })
             .collect();
         ask(
@@ -2004,7 +2046,7 @@ fn file_uri(path: &str) -> String {
 fn source_of<'a>(sources: &'a [(String, String)], file: &str) -> &'a str {
     sources
         .iter()
-        .find(|(path, _)| same_file(path, file))
+        .find(|(path, _)| project::same_file(path, file))
         .map(|(_, text)| text.as_str())
         .unwrap_or_default()
 }
@@ -2047,13 +2089,6 @@ fn at(lines: &LineIndex, offset: u32) -> At {
             column: pos.col,
         },
     }
-}
-
-/// Paths reach us from editors in whatever shape the client uses, so compare
-/// them the way a filesystem would rather than byte for byte.
-fn same_file(a: &str, b: &str) -> bool {
-    let norm = |s: &str| s.replace('\\', "/").trim_start_matches("./").to_lowercase();
-    norm(a) == norm(b)
 }
 
 #[cfg(test)]

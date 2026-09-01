@@ -1,0 +1,22 @@
+struct Batch {
+    values: List<Int>
+}
+
+struct Envelope {
+    batch: Batch
+    checksum: Int
+}
+
+fn build(count: Int) -> Envelope {
+    var values = List<Int>()
+    for value in 0..count {
+        values.push(value)
+    }
+    let batch = Batch(values: values)
+    Envelope(batch: batch, checksum: count)
+}
+
+fn main() uses io {
+    let envelope = build(64)
+    print("{envelope.batch.values.len()} {envelope.checksum}")
+}

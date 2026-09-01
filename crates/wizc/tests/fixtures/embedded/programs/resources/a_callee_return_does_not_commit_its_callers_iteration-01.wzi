@@ -1,0 +1,10 @@
+fn renamed() -> String {
+    return "renamed"
+}
+
+fn main() uses io {
+    var ledgers = [Ledger(name: "old")]
+    for inout ledger in &ledgers {
+        ledger.name = renamed()
+    }
+}

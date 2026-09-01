@@ -688,7 +688,19 @@ impl<'a> Walker<'a> {
             }
             NameRes::Builtin(id) => {
                 let kind = self.world.builtin(id).kind;
-                self.primitive_summary(kind)
+                let found = self.primitive_summary(kind);
+                if !found.cleanup_params.is_empty() {
+                    let name = self.world.builtin(id).name;
+                    self.diagnostics.push(Diagnostic::error(
+                        "effect-polymorphic-value",
+                        self.ast().expr(expr).span,
+                        format!(
+                            "`{name}` forwards parameter-dependent cleanup effects, so it cannot \
+                             be used as a value — call it here, or wrap it in a closure"
+                        ),
+                    ));
+                }
+                found
             }
             NameRes::Local(slot) => self.slot_effects(self.scopes.len() - 1, slot),
             NameRes::Capture(index) => {
@@ -788,6 +800,10 @@ impl<'a> Walker<'a> {
         FnEffects {
             ground,
             origins,
+            cleanup_params: world::builtin_cleanup_params(kind)
+                .iter()
+                .copied()
+                .collect(),
             facets,
             ..FnEffects::default()
         }
@@ -1234,6 +1250,17 @@ impl<'a> Walker<'a> {
                 let kind = self.world.builtin(id).kind;
                 let found = self.primitive_summary(kind);
                 self.absorb_direct(&found);
+                let actual = self
+                    .tables
+                    .call_type_args
+                    .get(&expr)
+                    .cloned()
+                    .unwrap_or_default();
+                for param in found.cleanup_params {
+                    if let Some(ty) = actual.get(param as usize) {
+                        self.absorb_cleanup(ty);
+                    }
+                }
             }
             Some(CallTarget::Value) | None => {
                 if let Some(callee) = callee {

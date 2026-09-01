@@ -1,7 +1,5 @@
 fn anagram_key(word: String) -> String {
-    var letters = word.chars()
-    letters.sort()
-    letters.join("")
+    word.chars().sorted().join("")
 }
 
 fn group_anagrams(words: List<String>) -> List<List<String>> {
@@ -9,9 +7,11 @@ fn group_anagrams(words: List<String>) -> List<List<String>> {
 
     for word in words {
         let key = anagram_key(word)
-        var group = groups[key] ?? []
-        group.push(word)
-        groups[key] = group
+        if groups.contains_key(key) {
+            groups[key].push(word)
+        } else {
+            groups[key] = [word]
+        }
     }
 
     groups.values()

@@ -24,7 +24,7 @@ fn codes_in_modules(modules: Vec<project::ModuleData>, entry: usize) -> Vec<&'st
         );
     }
     project::check_modules(&modules, entry)
-        .module_tables
+        .module_tables()
         .iter()
         .flat_map(|t| t.diagnostics.iter().map(|d| d.code))
         .collect()
@@ -54,18 +54,10 @@ fn run(source: &str) -> String {
                     "main", "main.wzi", source,
                 )]);
                 let checked = project::check_modules(&modules, 0);
-                for table in &checked.module_tables {
+                for table in checked.module_tables() {
                     assert!(table.diagnostics.is_empty(), "{:?}", table.diagnostics);
                 }
-                let units: Vec<_> = modules
-                    .iter()
-                    .map(|m| wizc::interp::ModuleUnit {
-                        name: m.name.clone(),
-                        path: m.path.clone(),
-                        source: &m.source,
-                        ast: &m.lowered.module,
-                    })
-                    .collect();
+                let units: Vec<_> = modules.iter().map(|m| m.unit()).collect();
                 let mut out = Vec::new();
                 wizc::interp::run_main(
                     &checked,

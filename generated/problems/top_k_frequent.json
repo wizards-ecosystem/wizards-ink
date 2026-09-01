@@ -1,5 +1,5 @@
 {
-  "schema": 1,
+  "schema": 2,
   "id": "top_k_frequent",
   "problem": "Top K Frequent Words",
   "source": "LeetCode 692; sorting reference (editorial approach 1)",

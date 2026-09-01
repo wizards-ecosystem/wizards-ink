@@ -1,5 +1,5 @@
 {
-  "schema": 1,
+  "schema": 2,
   "id": "lru_cache",
   "problem": "LRU Cache",
   "source": "LeetCode 146; hash map plus intrusive doubly linked list reference",
@@ -17,35 +17,24 @@
   },
   "achieved": {
     "approach": "Recency carried by the Map's own insertion order, renewed by remove-then-insert",
-    "time": "O(capacity)",
+    "time": "O(1)",
     "space": "O(capacity)",
     "machinery": [
       "Map<Int, Int> as both store and recency order",
       "remove-then-insert to renew a key",
-      "Iterate-and-break to read the oldest key"
+      "first_entry to read the oldest key"
     ]
   },
-  "bound": "misses",
+  "bound": "meets",
   "reading": {
     "python": {
-      "grade": "worse",
-      "note": "Python's OrderedDict names both operations directly: `move_to_end(key)` and `popitem(last=False)`. Wizzy must express the first as a remove followed by an insert, and the second as a loop that breaks on its first element."
+      "grade": "comparable",
+      "note": "Python's OrderedDict names renewal directly as `move_to_end(key)` where Wizzy writes a remove followed by an insert; eviction is `first_entry()` then `remove`, against `popitem(last=False)`. Two calls against one, twice, and the Wizzy version needs no separate structure."
     },
     "rust": {
-      "grade": "worse",
-      "note": "Rust reaches for an existing linked-hash-map crate or builds an index-linked list over a Vec; the Wizzy version reads shorter but silently costs linear time per operation."
+      "grade": "better",
+      "note": "Rust has no ordered map in std, so this reaches for a linked-hash-map crate or builds an index-linked list over a Vec. The Wizzy version is the whole cache in thirty lines with no structure of its own."
     }
   },
-  "bucket_three": [
-    {
-      "kind": "complexity",
-      "summary": "Map.remove is linear in the map's size, so no map-based cache, symbol table or index can evict or retract in constant time.",
-      "evidence": "WzMap holds a Vec of entries with a HashMap index, and remove does Vec::remove and then walks every index entry to decrement the ones above it. Timing confirms it: with a fixed 20000 remove-then-insert operations, elapsed time was 449ms at size 1000, 816ms at 2000, 1555ms at 4000 and 3033ms at 8000, doubling with the map. Reaching the reference bound needs a user-built doubly linked list over Lists with an index free list, which is exactly the intrusive structure the reference uses and the prelude does not supply."
-    },
-    {
-      "kind": "standard_library",
-      "summary": "A Map is insertion-ordered but exposes no first entry, so reading the oldest key is written as a loop that breaks immediately.",
-      "evidence": "Eviction is `var oldest = key` then `for (stale, _) in cache.entries { oldest = stale then break }`, because there is no `first`, `oldest` or `pop_first`; `keys()` would answer it but materializes the whole key list."
-    }
-  ]
+  "bucket_three": []
 }

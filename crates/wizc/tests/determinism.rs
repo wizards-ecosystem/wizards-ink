@@ -23,15 +23,7 @@ fn on_big_stack<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T 
 }
 
 fn units(modules: &[ModuleData]) -> Vec<ModuleUnit<'_>> {
-    modules
-        .iter()
-        .map(|m| ModuleUnit {
-            name: m.name.clone(),
-            path: m.path.clone(),
-            source: &m.source,
-            ast: &m.lowered.module,
-        })
-        .collect()
+    modules.iter().map(|m| m.unit()).collect()
 }
 
 /// Runs a program on the VM with a given seed, returning what it printed.
@@ -44,7 +36,7 @@ fn run_with(source: &str, seed: u64) -> String {
         assert!(syntax.is_empty(), "{syntax:?}");
         let checked = project::check_modules(&modules, 0);
         let found: Vec<String> = checked
-            .module_tables
+            .module_tables()
             .iter()
             .flat_map(|t| t.diagnostics.iter().map(|d| d.code.to_string()))
             .collect();
@@ -73,7 +65,7 @@ fn codes(source: &str) -> Vec<&'static str> {
         modules[0].syntax_diagnostics()
     );
     project::check_modules(&modules, 0)
-        .module_tables
+        .module_tables()
         .iter()
         .flat_map(|tables| tables.diagnostics.iter().map(|diagnostic| diagnostic.code))
         .collect()
@@ -172,6 +164,28 @@ fn implicit_cleanup_belongs_to_the_task_that_runs_it() {
         "{:?}",
         codes(unresolved)
     );
+}
+
+#[test]
+fn builtin_cleanup_has_the_task_owner_that_runs_it() {
+    let normal = include_str!(
+        "fixtures/embedded/programs/determinism/builtin_cleanup_has_the_task_owner_that_runs_it-01.wzi"
+    );
+    assert!(codes(normal).contains(&"nondeterministic-driver"));
+
+    let panic_only = include_str!(
+        "fixtures/embedded/programs/determinism/builtin_cleanup_has_the_task_owner_that_runs_it-02.wzi"
+    );
+    assert!(codes(panic_only).is_empty(), "{:?}", codes(panic_only));
+}
+
+#[test]
+fn duplicate_map_key_cleanup_has_the_task_owner_that_runs_it() {
+    let source = include_str!(
+        "fixtures/embedded/programs/determinism/duplicate_map_key_cleanup_has_the_task_owner_that_runs_it-01.wzi"
+    );
+    let found = codes(source);
+    assert!(found.contains(&"nondeterministic-channel"), "{found:?}");
 }
 
 #[test]
@@ -287,7 +301,7 @@ fn both_backends_observe_the_same_simulated_host_world() {
     assert!(
         !checked.has_errors(),
         "{:?}",
-        checked.module_tables[0].diagnostics
+        checked.module_tables()[0].diagnostics
     );
     let units = units(&modules);
 
@@ -345,7 +359,7 @@ fn scripted_host_faults_map_to_guest_results_on_both_backends() {
     assert!(
         !checked.has_errors(),
         "{:?}",
-        checked.module_tables[0].diagnostics
+        checked.module_tables()[0].diagnostics
     );
     let units = units(&modules);
     let configured = || {
@@ -368,7 +382,7 @@ fn scripted_host_faults_map_to_guest_results_on_both_backends() {
     let vm_outcome = wizc::vm::run_main_with_driver(&checked, &units, &mut vm);
     assert_eq!(tree_outcome, vm_outcome);
     assert_eq!(tree_outcome.code, 0);
-    assert_eq!(tree.stdout, "true\nloaded\n");
+    assert_eq!(tree.stdout, "denied:/input\nloaded\n");
     assert_eq!(tree.stdout, vm.stdout);
     let tree_effects: Vec<&str> = tree
         .effect_trace()
@@ -399,7 +413,7 @@ fn a_recorded_concurrent_run_replays_decisions_and_effects() {
     assert!(
         !checked.has_errors(),
         "{:?}",
-        checked.module_tables[0].diagnostics
+        checked.module_tables()[0].diagnostics
     );
     let units = units(&modules);
 

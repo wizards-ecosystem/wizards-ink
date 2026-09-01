@@ -37,11 +37,13 @@ match found {
 | Tuple | `(a, b)` | destructures a tuple |
 | Or | `0 \| 1 \| 2` | any alternative (alternatives must bind identical names) |
 
-Bare uppercase variants resolve against enums declared in the current module plus the
-prelude. When two such enums declare the same name, the pattern is ambiguous and must be
-qualified; a scrutinee type does not silently choose between them. Imported variants use
-`binding.Enum.Variant`, through their explicit import binding. Thus `Circle(r)` may match
-a locally declared `Shape.Circle`, and `Shape.Circle(r)` always names it explicitly.
+Bare uppercase variants resolve against enums declared in the current module, enums
+explicitly imported by type name, and the prelude. When two such enums declare the same
+name, the pattern is ambiguous and must be qualified; a scrutinee type does not silently
+choose between them. An enum reached through a module import uses
+`binding.Enum.Variant`; `import geometry.Shape as Shape` instead places `Shape` in scope
+and makes its variants bare candidates. Thus `Circle(r)` may match a local or type-imported
+`Shape.Circle`, and `Shape.Circle(r)` always names it explicitly.
 
 A struct pattern is written with the same parentheses as a call-syntax constructor
 ([ADR-0017](../decisions/0017-call-syntax-constructors.md)) and is **not** the same

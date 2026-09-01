@@ -1,4 +1,4 @@
-fn flood(grid: List<String>, seen: inout Set<(Int, Int)>, row: Int, column: Int) {
+fn flood(cells: List<List<String>>, seen: inout Set<(Int, Int)>, row: Int, column: Int) {
     var frontier = Deque<(Int, Int)>()
     frontier.push_back((row, column))
     seen.add((row, column))
@@ -9,15 +9,15 @@ fn flood(grid: List<String>, seen: inout Set<(Int, Int)>, row: Int, column: Int)
         for (dr, dc) in [(-1, 0), (1, 0), (0, -1), (0, 1)] {
             let next = (r + dr, c + dc)
             let (nr, nc) = next
-            if nr < 0 || nr >= grid.len() {
+            if nr < 0 || nr >= cells.len() {
                 continue
             }
 
-            let cells = grid[nr].chars()
-            if nc < 0 || nc >= cells.len() {
+            let row_cells = cells[nr]
+            if nc < 0 || nc >= row_cells.len() {
                 continue
             }
-            if cells[nc] != "1" || seen.contains(next) {
+            if row_cells[nc] != "1" || seen.contains(next) {
                 continue
             }
 
@@ -28,16 +28,21 @@ fn flood(grid: List<String>, seen: inout Set<(Int, Int)>, row: Int, column: Int)
 }
 
 fn count_islands(grid: List<String>) -> Int {
+    var cells = List<List<String>>()
+    for row in grid {
+        cells.push(row.chars())
+    }
+
     var seen = Set<(Int, Int)>()
     var islands = 0
 
-    for row in 0..grid.len() {
-        let cells = grid[row].chars()
-        for column in 0..cells.len() {
-            if cells[column] != "1" || seen.contains((row, column)) {
+    for row in 0..cells.len() {
+        let row_cells = cells[row]
+        for column in 0..row_cells.len() {
+            if row_cells[column] != "1" || seen.contains((row, column)) {
                 continue
             }
-            flood(grid, &seen, row, column)
+            flood(cells, &seen, row, column)
             islands += 1
         }
     }
@@ -64,6 +69,8 @@ test "shapes, diagonals and edges" {
     assert count_islands(["10", "01"]) == 2
     assert count_islands(["111", "010", "111"]) == 1
     assert count_islands(["1111", "1111"]) == 1
+    assert count_islands(["1", "11", "011"]) == 1
+    assert count_islands(["1", "11", "001"]) == 2
 }
 
 fn main() uses io {

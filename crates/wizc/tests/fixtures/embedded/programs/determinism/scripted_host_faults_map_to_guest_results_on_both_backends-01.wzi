@@ -3,6 +3,9 @@ import std.fs as fs
 fn main() uses fs.read, io {
     let first = fs.read_text("/input")
     let second = fs.read_text("/input")
-    print("{first.is_err()}")
+    match first {
+        Err(fs.Error.PermissionDenied(path)) => print("denied:{path}")
+        _ => print("wrong error")
+    }
     print("{second.unwrap()}")
 }

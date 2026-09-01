@@ -15,6 +15,9 @@ runner, and doc generator ship with v0.1, not "eventually".
 
 `wzi fmt` has **no options**: one canonical style (the style of this repo's examples).
 Bikeshedding is spent once, here, never again.
+An `if`/`else if`/`else` chain is one layout group: all single-expression branches are
+inline only when the complete chain fits; otherwise every branch is multiline
+([ADR-0108](../decisions/0108-a-conditional-has-one-layout.md)).
 
 ## v0.2 commands
 
@@ -32,6 +35,7 @@ Bikeshedding is spent once, here, never again.
 
 The REPL persists `main`'s logical local values, not bytecode temporaries or the reference
 cells an execution happens to need. Every accepted entry checks the accumulated file again,
+infers and writes generated `main`'s canonical `uses` clause, compiles that exact clean check,
 hydrates those values into the new frame layout, runs only the new instruction suffix, and
 commits a new logical snapshot only when the entry returns. A later non-escaping closure can
 therefore turn an older local into a shared cell without changing or replaying its value, and
@@ -51,7 +55,8 @@ value to that declaration.
 
 | Command | Does |
 | --- | --- |
-| `wzi build [--wasm]` | Ahead-of-time artifacts (bytecode image; Wasm module) |
+| `wzi build` | Portable bytecode image. **Shipped for the closed v1 subset.** |
+| `wzi build --wasm` | Component Model module. Planned, not shipped. |
 | `wzi capabilities` | Derived authority manifest ([authority.md](authority.md)). **Shipped.** |
 | `wzi add <pkg>` | Add dependency with capability-diff approval |
 | `wzi audit` | Effect/capability/unsafe deltas across dependency updates |
@@ -107,16 +112,38 @@ fuzzing.
    one dispatch table in the source, so a query added for one is available to all four
    and none can answer a question the others cannot: the MCP tool list is *generated*
    from that table rather than written beside it.
+   Their stdio transports share one byte-bounded reader: JSON messages are capped at
+   64 MiB, and LSP additionally caps a header line at 8 KiB and a header block at 64 KiB.
+   A refused frame is drained before the next one is read, so malformed input cannot either
+   allocate without bound or desynchronize the session
+   ([ADR-0099](../decisions/0099-compiler-protocol-input-is-bounded.md)).
+   The LSP boundary also validates JSON-RPC lifecycle and positions before dispatch,
+   retains each client's exact document URI spelling separately from compiler path
+   identity, publishes document versions, and chooses `changes`, `documentChanges`, and
+   file operations only from advertised client capabilities. Extensible capability enums
+   accept well-formed vendor values while selecting only representations the server emits
+   ([ADR-0109](../decisions/0109-editor-protocol-state-is-lossless-and-negotiated.md)).
+   The MCP boundary serves both eras: legacy clients negotiate initialization state, while
+   modern requests carry version and capabilities each time and pass an explicit bounded
+   workspace handle to program-dependent tools. Its JSON Schema, the plain service banner,
+   runtime parameter validation, and closed query dispatcher all consume the same typed
+   catalogue; protocol-shape failures remain JSON-RPC errors and known-tool failures remain
+   tool results
+   ([ADR-0110](../decisions/0110-tool-protocol-state-and-query-schemas-are-one-contract.md),
+   [ADR-0113](../decisions/0113-mcp-eras-and-application-state-are-explicit.md)).
 3. Tools never guess: they read WIR-H facts. If a tool wants information the IR lost,
    the fix is to stop erasing it, not to re-derive it heuristically.
 4. `wzi fix` applies only `MachineApplicable` suggestions automatically; a **semantic
    merge driver for `uses` clauses** ships with the toolchain so machine-maintained
    effect lines never cause manual merge conflicts (`wzi merge`, **shipped** — install it
    with `git config merge.wzi.driver "wzi merge %O %A %B %A"` and
-   `*.wzi merge=wzi` in `.gitattributes`; it resolves a conflict **only** when the two
-   sides differ nowhere but their clauses, and resolves it to the **union**, because a
-   clause that is too big is a `dead-effect` error with a machine-applicable fix while
-   one that is too small would be a silent lie); CI treats effect-*added* as a
+   `*.wzi merge=wzi` in `.gitattributes`; it resolves a conflict **only** when the base and
+   sides name the same functions and the sides differ nowhere but their clauses. Its
+   three-way set merge preserves a removal made by either side and combines additions.
+   Divergent public additions remain a conflict unless one side already approved the
+   complete superset, because public excess is legal compatibility headroom rather than a
+   `dead-effect` error
+   ([ADR-0103](../decisions/0103-uses-merge-is-base-aware.md))); CI treats effect-*added* as a
    human-ack change (like a lockfile) and effect-*removed* as auto-clean.
 
    Canonical-name migration is compiler-owned semantic rename, not a collection of text
@@ -173,8 +200,11 @@ environment whose required-reviewer rule puts a person in front of an irreversib
 and it refuses to run at all if the tag does not name the version in the manifest.
 
 A tag containing a hyphen (`v0.1.0-rc.1`) publishes as a prerelease; a manual
-`workflow_dispatch` run publishes a draft and never touches crates.io, so the release path
-can be exercised without announcing anything or spending a version.
+`workflow_dispatch` run retains the complete rehearsal as a private workflow artifact and
+publishes nothing, so the release path can be exercised without announcing anything or
+spending a version. Archives normalize order, ownership, permissions and timestamps. A
+retry of the same toolchain and commit therefore produces the same checksums, which makes
+the workflow's existing-release comparison an enforceable idempotency gate.
 
 Releases are the reason the CI matrix in `.github/workflows/ci.yml` runs three operating
 systems rather than one. A release job that first learns about a platform difference on

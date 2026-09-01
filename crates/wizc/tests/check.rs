@@ -10,7 +10,7 @@ fn check_codes(source: &str) -> Vec<String> {
     assert_eq!(lowered.diagnostics, vec![], "lowering errors");
     let checked = wizc::check::check_program(&[("main".to_string(), &lowered.module)], 0);
     checked
-        .module_tables
+        .module_tables()
         .iter()
         .flat_map(|t| t.diagnostics.iter().map(|d| d.code.to_string()))
         .collect()
@@ -58,6 +58,16 @@ fn a_heap_is_not_iterable_sorted_or_a_key() {
 }
 
 #[test]
+fn list_extrema_require_an_ordered_element() {
+    assert_code(
+        include_str!(
+            "fixtures/embedded/programs/check/list_extrema_require_an_ordered_element-01.wzi"
+        ),
+        "missing-bound",
+    );
+}
+
+#[test]
 fn parameter_binders_are_irrefutable_and_inout_is_a_plain_name() {
     assert_clean(include_str!(
         "fixtures/embedded/templates/parameter_patterns/clean-01.wzi"
@@ -82,6 +92,36 @@ fn parameter_binders_are_irrefutable_and_inout_is_a_plain_name() {
             .count(),
         1
     );
+}
+
+#[test]
+fn mutating_iteration_requires_one_mutable_list_place() {
+    assert_clean(include_str!(
+        "fixtures/embedded/programs/check/mutating_iteration_requires_one_mutable_list_place-01.wzi"
+    ));
+    let diagnostics = include_str!(
+        "fixtures/embedded/programs/check/mutating_iteration_requires_one_mutable_list_place-02.wzi"
+    );
+    for code in ["immutable", "inout-for-list", "inout-loop-pattern"] {
+        assert_code(diagnostics, code);
+    }
+}
+
+#[test]
+fn mutating_iteration_holds_storage_not_a_spelling() {
+    let diagnostics = include_str!(
+        "fixtures/embedded/programs/check/mutating_iteration_holds_storage_not_a_spelling-01.wzi"
+    );
+    assert_eq!(
+        check_codes(diagnostics)
+            .iter()
+            .filter(|code| code.as_str() == "exclusivity")
+            .count(),
+        2
+    );
+    assert_clean(include_str!(
+        "fixtures/embedded/programs/check/mutating_iteration_holds_storage_not_a_spelling-02.wzi"
+    ));
 }
 
 #[test]
@@ -145,7 +185,7 @@ fn check_messages(source: &str) -> Vec<String> {
     let lowered = wizc::lower::lower(source, &lexed, &parsed.tree);
     let checked = wizc::check::check_program(&[("main".to_string(), &lowered.module)], 0);
     checked
-        .module_tables
+        .module_tables()
         .iter()
         .flat_map(|t| t.diagnostics.iter().map(|d| d.message.clone()))
         .collect()
@@ -530,6 +570,14 @@ fn exclusivity_is_about_storage_not_about_names() {
         ),
         "exclusivity",
     );
+    // Exempting one argument's own path must not exempt a disjoint argument
+    // under the same aggregate root.
+    assert_code(
+        include_str!(
+            "fixtures/embedded/programs/check/exclusivity_is_about_storage_not_about_names-07.wzi"
+        ),
+        "exclusivity",
+    );
 }
 
 // ---- structs and enums ----
@@ -844,7 +892,7 @@ fn a_callback_captured_by_a_returned_closure_is_escaping() {
     let lowered = wizc::lower::lower(source, &lexed, &parsed.tree);
     let checked = wizc::check::check_program(&[("main".to_string(), &lowered.module)], 0);
     let retain = checked
-        .world
+        .world()
         .fns
         .iter()
         .find(|function| function.name == "retain")
@@ -945,27 +993,18 @@ fn strings_not_position_indexable() {
 }
 
 #[test]
-fn string_position_migration_requires_explicit_units() {
+fn string_positions_require_explicit_units() {
     let old_positions = include_str!(
         "fixtures/embedded/programs/check/string_positions_require_explicit_units-01.wzi"
     );
     let codes = check_codes(old_positions);
-    assert_eq!(
-        codes,
-        vec![
-            "string-len-migration",
-            "string-len-migration",
-            "string-slice-migration",
-            "string-slice-migration",
-        ]
-    );
+    assert_eq!(codes, vec!["no-string-slice", "no-string-slice"]);
     let messages = check_messages(old_positions);
-    let len_message = "String.len() changed from bytes to Unicode code points — use `text.chars().len()` for characters or `text.byte_count()` for UTF-8 bytes during this migration";
     let slice_message = "String bracket slicing was removed — use `text.slice(range)` for Unicode code points or `text.byte_slice(range)` for UTF-8 bytes";
-    assert_eq!(
-        messages,
-        vec![len_message, len_message, slice_message, slice_message,]
-    );
+    assert_eq!(messages, vec![slice_message, slice_message]);
+    assert_clean(include_str!(
+        "fixtures/embedded/programs/check/string_positions_require_explicit_units-03.wzi"
+    ));
     assert_clean(include_str!(
         "fixtures/embedded/programs/check/string_positions_require_explicit_units-02.wzi"
     ));
@@ -1046,7 +1085,7 @@ fn project_modules_respect_pub() {
             1,
         );
         checked
-            .module_tables
+            .module_tables()
             .iter()
             .flat_map(|t| t.diagnostics.iter().map(|d| d.code.to_string()))
             .collect()
@@ -1093,7 +1132,7 @@ fn opaque_types_are_transparent_only_to_their_defining_module() {
             1,
         );
         checked
-            .module_tables
+            .module_tables()
             .iter()
             .flat_map(|table| &table.diagnostics)
             .map(|diagnostic| (diagnostic.code.to_string(), diagnostic.message.clone()))
@@ -1196,7 +1235,7 @@ fn opaque_copy_contract_is_checked_at_the_declaration() {
     }
     let checked = project::check_modules(&modules, 1);
     let diagnostics: Vec<_> = checked
-        .module_tables
+        .module_tables()
         .iter()
         .flat_map(|table| &table.diagnostics)
         .collect();
@@ -1312,7 +1351,7 @@ fn an_out_of_range_pattern_literal_is_reported_once() {
         .iter()
         .chain(
             checked
-                .module_tables
+                .module_tables()
                 .iter()
                 .flat_map(|t| t.diagnostics.iter()),
         )
@@ -1606,6 +1645,24 @@ fn a_format_spec_must_suit_its_type() {
             spec = spec
         );
         assert_clean(&source);
+    }
+
+    for spec in ["{n:65536}", "{f:.65536}"] {
+        let source = format!(
+            include_str!(
+                "fixtures/embedded/templates/check/a_format_spec_must_suit_its_type-01.wzi"
+            ),
+            spec = spec
+        );
+        let lexed = lexer::lex(&source);
+        let parsed = parser::parse(&source, &lexed);
+        let lowered = wizc::lower::lower(&source, &lexed, &parsed.tree);
+        let codes: Vec<&str> = lowered
+            .diagnostics
+            .iter()
+            .map(|diagnostic| diagnostic.code)
+            .collect();
+        assert_eq!(codes, ["bad-format-spec"], "{spec}");
     }
 }
 

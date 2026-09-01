@@ -13,15 +13,7 @@ struct Observation {
 }
 
 fn units(modules: &[ModuleData]) -> Vec<ModuleUnit<'_>> {
-    modules
-        .iter()
-        .map(|module| ModuleUnit {
-            name: module.name.clone(),
-            path: module.path.clone(),
-            source: &module.source,
-            ast: &module.lowered.module,
-        })
-        .collect()
+    modules.iter().map(|module| module.unit()).collect()
 }
 
 fn checked(source: &str) -> (Vec<ModuleData>, wizc::check::Checked) {
@@ -39,7 +31,7 @@ fn checked(source: &str) -> (Vec<ModuleData>, wizc::check::Checked) {
     assert!(
         !checked.has_errors(),
         "{:?}",
-        checked.module_tables[0].diagnostics
+        checked.module_tables()[0].diagnostics
     );
     (modules, checked)
 }
@@ -129,7 +121,7 @@ fn exit_codes_are_exact_and_out_of_range_values_panic() {
 }
 
 #[test]
-fn a_main_result_maps_to_the_process_protocol() {
+fn entry_results_are_host_outcomes() {
     let ok = same(include_str!(
         "fixtures/embedded/programs/termination/a_main_result_maps_to_the_process_protocol-01.wzi"
     ));
@@ -142,8 +134,49 @@ fn a_main_result_maps_to_the_process_protocol() {
     ));
     assert_eq!(error.outcome.code, 1);
     assert!(error.outcome.failure.is_none());
-    assert_eq!(error.stderr, "problem");
-    assert_eq!(error.exits, [1]);
+    assert_eq!(error.outcome.entry_error.as_deref(), Some("problem"));
+    assert!(error.stderr.is_empty());
+    assert!(error.exits.is_empty());
+
+    let explicit_stderr = same(include_str!(
+        "fixtures/embedded/programs/termination/entry_results_are_host_outcomes-01.wzi"
+    ));
+    assert_eq!(explicit_stderr.outcome.code, 1);
+    assert_eq!(
+        explicit_stderr.outcome.entry_error.as_deref(),
+        Some("problem")
+    );
+    assert!(explicit_stderr.outcome.failure.is_none());
+    assert_eq!(explicit_stderr.stderr, "guest:");
+    assert!(explicit_stderr.exits.is_empty());
+}
+
+#[test]
+fn convenience_runners_return_the_entry_error_not_guest_stderr() {
+    let source = include_str!(
+        "fixtures/embedded/programs/termination/entry_results_are_host_outcomes-01.wzi"
+    );
+    let (modules, checked) = checked(source);
+    let units = units(&modules);
+    let mut walked = Vec::new();
+    let walk = interp::run_main(
+        &checked,
+        &units,
+        Vec::new(),
+        interp::eval::TEST_SEED,
+        &mut walked,
+    );
+    let mut compiled = Vec::new();
+    let bytecode = wizc::vm::run_main(
+        &checked,
+        &units,
+        Vec::new(),
+        interp::eval::TEST_SEED,
+        &mut compiled,
+    );
+    assert_eq!(walk, Err("problem".to_string()));
+    assert_eq!(bytecode, walk);
+    assert!(walked.is_empty() && compiled.is_empty());
 }
 
 #[test]

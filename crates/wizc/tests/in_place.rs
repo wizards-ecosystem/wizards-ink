@@ -30,16 +30,7 @@ fn session(source: &str) -> Session {
 }
 
 fn units<'a>(session: &'a Session) -> Vec<wizc::interp::ModuleUnit<'a>> {
-    session
-        .modules
-        .iter()
-        .map(|m| wizc::interp::ModuleUnit {
-            name: m.name.clone(),
-            path: m.path.clone(),
-            source: &m.source,
-            ast: &m.lowered.module,
-        })
-        .collect()
+    session.modules.iter().map(|m| m.unit()).collect()
 }
 
 fn tree_walk(session: &Session) -> String {

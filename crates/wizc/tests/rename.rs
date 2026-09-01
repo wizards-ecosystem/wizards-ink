@@ -92,6 +92,30 @@ fn field_rename_expands_construction_and_pattern_shorthand() {
 }
 
 #[test]
+fn mutating_iteration_binder_rename_keeps_collection_identity_separate() {
+    let root = scratch(
+        "mutating-iteration",
+        &[(
+            "main.wzi",
+            include_str!("fixtures/embedded/projects/rename/mutating_iteration/main.wzi"),
+        )],
+    );
+    let main = root.join("src/main.wzi");
+    let session = Session::open_project(&root).expect("project opens");
+    let at = offset(&session, &main, "value in &values");
+    let change = session
+        .rename(&main.display().to_string(), at, "element")
+        .expect("loop binder rename");
+    let changed = changed_source(&session, &change, &main);
+    assert!(
+        changed.contains("for inout element in &values"),
+        "{changed}"
+    );
+    assert!(changed.contains("element += 1"), "{changed}");
+    assert_eq!(changed.matches("values").count(), 2, "{changed}");
+}
+
+#[test]
 fn overload_rename_changes_only_calls_resolved_to_that_member() {
     let root = semantic_project();
     let models_path = root.join("src/models.wzi");
@@ -263,6 +287,69 @@ fn import_binding_and_module_renames_are_distinct_transactions() {
     assert!(main.contains("models.make"), "{main}");
     assert_eq!(module_change.renames.len(), 1);
     assert!(module_change.renames[0].new_file.ends_with("entities.wzi"));
+}
+
+#[test]
+fn type_import_bindings_and_foreign_type_renames_are_distinct_transactions() {
+    let root = scratch(
+        "type-import",
+        &[
+            (
+                "types.wzi",
+                include_str!("fixtures/embedded/projects/rename/type_import/types.wzi"),
+            ),
+            (
+                "main.wzi",
+                include_str!("fixtures/embedded/projects/rename/type_import/main.wzi"),
+            ),
+        ],
+    );
+    let types_path = root.join("src/types.wzi");
+    let main_path = root.join("src/main.wzi");
+    let session = Session::open_project(&root).expect("project opens");
+
+    let alias = offset(&session, &main_path, "as Kind") + 3;
+    let change = session
+        .rename(&main_path.display().to_string(), alias, "SyntaxKind")
+        .expect("type import binding rename");
+    let main = changed_source(&session, &change, &main_path);
+    assert!(
+        main.contains("import types.TokenKind as SyntaxKind"),
+        "{main}"
+    );
+    assert!(main.contains("SyntaxKind.Word(text)"), "{main}");
+    assert!(main.contains("SyntaxKind.End"), "{main}");
+    assert!(main.contains("SyntaxKind.Word(\"wizzy\")"), "{main}");
+    assert!(change.renames.is_empty());
+
+    let structure_alias = offset(&session, &main_path, "as Lexeme") + 3;
+    let change = session
+        .rename(
+            &main_path.display().to_string(),
+            structure_alias,
+            "SyntaxToken",
+        )
+        .expect("struct import binding rename");
+    let main = changed_source(&session, &change, &main_path);
+    assert!(main.contains("import types.Token as SyntaxToken"), "{main}");
+    assert!(main.contains("token: SyntaxToken"), "{main}");
+    assert!(main.contains("let token = SyntaxToken("), "{main}");
+
+    let declaration = offset(&session, &types_path, "TokenKind");
+    let change = session
+        .rename(
+            &types_path.display().to_string(),
+            declaration,
+            "LexicalKind",
+        )
+        .expect("foreign type declaration rename");
+    let types = changed_source(&session, &change, &types_path);
+    let main = changed_source(&session, &change, &main_path);
+    assert!(types.contains("pub enum LexicalKind"), "{types}");
+    assert!(types.contains("kind: LexicalKind"), "{types}");
+    assert!(main.contains("import types.LexicalKind as Kind"), "{main}");
+    assert!(main.contains("Kind.Word(text)"), "{main}");
+    assert!(!main.contains("LexicalKind.Word"), "{main}");
 }
 
 #[test]

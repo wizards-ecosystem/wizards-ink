@@ -40,4 +40,15 @@ test "merge intervals" {
             Interval(start: 15, end: 18),
         ]
     assert merge_intervals([]) == []
+    assert merge_intervals([Interval(start: 1, end: 4), Interval(start: 4, end: 5)])
+        == [Interval(start: 1, end: 5)]
+    assert merge_intervals(
+        [
+            Interval(start: 3, end: 4),
+            Interval(start: 1, end: 10),
+            Interval(start: 2, end: 3),
+            Interval(start: 12, end: 13),
+        ],
+    )
+        == [Interval(start: 1, end: 10), Interval(start: 12, end: 13)]
 }

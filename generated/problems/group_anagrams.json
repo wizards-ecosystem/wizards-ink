@@ -1,5 +1,5 @@
 {
-  "schema": 1,
+  "schema": 2,
   "id": "group_anagrams",
   "problem": "Group Anagrams",
   "source": "LeetCode 49; sorted-key hash reference",
@@ -25,26 +25,34 @@
     "space": "O(n k)",
     "machinery": [
       "Map<String, List<String>> of groups",
-      "chars() then in-place sort then join",
-      "`?? []` to start an absent group"
+      "chars() then sorted() then join",
+      "contains_key branch to initialize an absent group"
     ]
   },
   "bound": "meets",
   "reading": {
     "python": {
       "grade": "worse",
-      "note": "Python writes the key as `\"\".join(sorted(w))` and the insert as `groups[key].append(w)` on a defaultdict; Wizzy needs a three-line helper for the key and a read-modify-write for the insert."
+      "note": "The key now matches: `word.chars().sorted().join(\"\")` against `\"\".join(sorted(w))`. An existing group mutates in place, but initializing the first value needs a contains branch where Python's defaultdict needs none."
     },
     "rust": {
       "grade": "comparable",
-      "note": "Rust also sorts a collected Vec<char> in place; its `entry(key).or_default().push(w)` is tighter than the read-modify-write, and its lifetimes are noisier."
+      "note": "Rust also builds the key from a collected and sorted sequence; its `entry(key).or_default().push(w)` is tighter than Wizzy's contains-and-initialize branch, and its lifetimes are noisier."
     }
   },
   "bucket_three": [
     {
       "kind": "standard_library",
-      "summary": "`sort` is inout-only and there is no map entry API, so a sorted key and a grouped insert each cost three lines instead of one.",
-      "evidence": "The key is `var letters = word.chars()` then `letters.sort()` then `letters.join(\"\")`, because no value-returning `sorted` exists; the insert is `var group = groups[key] ?? []`, `group.push(word)`, `groups[key] = group`, because a group cannot be appended to in place."
+      "summary": "There is no insert-with-default map entry API, so grouped insertion needs a contains-and-initialize branch.",
+      "evidence": "An existing value can mutate in place as `groups[key].push(word)`, but the first value needs `if groups.contains_key(key) { ... } else { groups[key] = [word] }`. ADR-0094 leaves a grouped entry API open deliberately because `m[k]` already has both lookup and place meanings.",
+      "checks": {
+        "absent": [
+          {
+            "scope": "prelude",
+            "name": "entry"
+          }
+        ]
+      }
     }
   ]
 }

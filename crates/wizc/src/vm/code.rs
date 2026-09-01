@@ -10,6 +10,8 @@
 //! the same code the tree-walker calls. The VM changes how a program is
 //! sequenced, never what it means.
 
+use std::sync::Arc;
+
 use crate::ast::{ClosureId, FormatSpec};
 use crate::check::types::{BuiltinId, ConstId, EnumId, FnId, ModuleId, StructId};
 use crate::check::world::Builtin;
@@ -153,7 +155,7 @@ pub enum Op {
     Set(Reg),
     Deque(Reg),
     /// Keys and values interleaved; the count is the number of pairs.
-    MapLit(Reg, Reg, u32),
+    MapLit(Reg, Reg, u32, bool),
     /// `dst`, body, index into the capture table.
     Closure(Reg, BodyId, u32),
 
@@ -170,6 +172,9 @@ pub enum Op {
     WritePath(Root, u32, Reg),
     /// Writes the last use of the new value.
     TakeWritePath(Root, u32, Reg),
+    /// Root, target path, tuple, source path — transfers one tuple-assignment
+    /// leaf while leaving a hole the source temporary can unwind around.
+    TupleWrite(Root, u32, Reg, u32),
     /// Root, path — walks a place for its trap alone. A place is checked
     /// where it is written and taken from only once the call is ready to run,
     /// so nothing can run in between and read the hole.
@@ -224,6 +229,80 @@ pub enum Op {
     ScopeExit,
 }
 
+impl Op {
+    pub(crate) fn assigned_reg(self) -> Option<Reg> {
+        Some(match self {
+            Self::Int(dst, _)
+            | Self::Float(dst, _)
+            | Self::Bool(dst, _)
+            | Self::Str(dst, _)
+            | Self::Unit(dst)
+            | Self::Dup(dst, _)
+            | Self::Move(dst, _)
+            | Self::FnRef(dst, _)
+            | Self::BuiltinRef(dst, _)
+            | Self::StructCtorRef(dst, _)
+            | Self::VariantRef(dst, _, _)
+            | Self::ConstRef(dst, _)
+            | Self::Load(dst, _)
+            | Self::Borrow(dst, _)
+            | Self::TakeLoad(dst, _)
+            | Self::AddInt(dst, _, _)
+            | Self::SubInt(dst, _, _)
+            | Self::MulInt(dst, _, _)
+            | Self::DivInt(dst, _, _)
+            | Self::RemInt(dst, _, _)
+            | Self::AddIntImm(dst, _, _)
+            | Self::SubIntImm(dst, _, _)
+            | Self::MulIntImm(dst, _, _)
+            | Self::DivIntImm(dst, _, _)
+            | Self::RemIntImm(dst, _, _)
+            | Self::NegInt(dst, _)
+            | Self::AddFloat(dst, _, _)
+            | Self::SubFloat(dst, _, _)
+            | Self::MulFloat(dst, _, _)
+            | Self::DivFloat(dst, _, _)
+            | Self::RemFloat(dst, _, _)
+            | Self::NegFloat(dst, _)
+            | Self::Not(dst, _)
+            | Self::Eq(dst, _, _)
+            | Self::Ne(dst, _, _)
+            | Self::Lt(dst, _, _)
+            | Self::Le(dst, _, _)
+            | Self::Gt(dst, _, _)
+            | Self::Ge(dst, _, _)
+            | Self::IncrementInt(dst, _)
+            | Self::List(dst, _, _)
+            | Self::Tuple(dst, _, _)
+            | Self::Set(dst)
+            | Self::Deque(dst)
+            | Self::MapLit(dst, _, _, _)
+            | Self::Closure(dst, _, _)
+            | Self::ReadPath(dst, _, _)
+            | Self::TakeReadPath(dst, _, _)
+            | Self::ReadPlace(dst, _, _)
+            | Self::TakePlace(dst, _, _)
+            | Self::Project(dst, _, _)
+            | Self::TakeProject(dst, _, _)
+            | Self::Call(dst, _, _, _, _)
+            | Self::CallDefault(dst, _)
+            | Self::Concat(dst, _, _)
+            | Self::Format(dst, _, _)
+            | Self::IsVariant(dst, _, _, _)
+            | Self::Some(dst, _)
+            | Self::TakeSome(dst, _)
+            | Self::None(dst)
+            | Self::IterLen(dst, _)
+            | Self::IterAdvance(dst, _)
+            | Self::IterElem(dst, _, _)
+            | Self::IterTake(dst, _, _)
+            | Self::Spawn(dst, _) => dst,
+            Self::Store(Root::Local(dst), _) | Self::TakeStore(Root::Local(dst), _) => dst,
+            _ => return None,
+        })
+    }
+}
+
 /// One compiled body: a function, a test, a constant, a default, or a closure.
 #[derive(Debug)]
 pub struct Body {
@@ -240,6 +319,9 @@ pub struct Body {
     /// The one scalar representation a register has for its whole lifetime.
     /// Reused temporaries with different scalar types remain `None`.
     pub scalar_types: Vec<Option<ScalarType>>,
+    /// Exact scalar representation written by each instruction, when any.
+    pub scalar_results: Vec<Option<ScalarType>>,
+    pub result_scalar: Option<ScalarType>,
     /// Interned masks for registers that may hold a structural resource.
     /// Native regions leave these registers VM-owned so unwinding can close them.
     pub resource_masks: Vec<Vec<bool>>,
@@ -256,19 +338,22 @@ pub struct Body {
 
 #[derive(Default, Debug)]
 pub struct Program {
-    pub bodies: Vec<Body>,
-    pub builtins: Vec<Builtin>,
-    pub fns: Vec<BodyId>,
-    pub tests: Vec<BodyId>,
-    pub consts: Vec<BodyId>,
-    pub strings: Vec<String>,
-    pub specs: Vec<FormatSpec>,
-    pub paths: Vec<Vec<Proj>>,
-    pub captures: Vec<Vec<CaptureSrc>>,
-    pub writebacks: Vec<Vec<Writeback>>,
-    pub cleanups: Vec<Vec<CleanupDrop>>,
+    pub(crate) bodies: Vec<Body>,
+    pub(crate) builtins: Vec<Builtin>,
+    pub(crate) fns: Vec<BodyId>,
+    pub(crate) tests: Vec<BodyId>,
+    pub(crate) consts: Vec<BodyId>,
+    pub(crate) strings: Vec<String>,
+    pub(crate) specs: Vec<FormatSpec>,
+    pub(crate) paths: Vec<Vec<Proj>>,
+    pub(crate) captures: Vec<Vec<CaptureSrc>>,
+    pub(crate) writebacks: Vec<Vec<Writeback>>,
+    pub(crate) cleanups: Vec<Vec<CleanupDrop>>,
     /// Closure site → body, so calling a closure value finds its code.
-    pub closure_bodies: std::collections::HashMap<(u32, ClosureId), BodyId>,
+    pub(crate) closure_bodies: std::collections::HashMap<(u32, ClosureId), BodyId>,
+    pub(crate) checked_identity: Option<Arc<()>>,
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) identity: Arc<()>,
 }
 
 /// Where one capture of a closure comes from, and how it is held.
@@ -289,11 +374,25 @@ pub enum CaptureSrc {
 }
 
 impl Program {
+    pub fn bodies(&self) -> &[Body] {
+        &self.bodies
+    }
+
+    pub fn fn_body(&self, id: FnId) -> Option<BodyId> {
+        self.fns.get(id.0 as usize).copied()
+    }
+
+    pub(crate) fn belongs_to(&self, checked: &crate::check::Checked) -> bool {
+        self.checked_identity
+            .as_ref()
+            .is_some_and(|identity| Arc::ptr_eq(identity, checked.execution_identity()))
+    }
+
     pub fn body(&self, id: BodyId) -> &Body {
         &self.bodies[id.0 as usize]
     }
 
-    pub fn intern_string(&mut self, text: &str) -> u32 {
+    pub(crate) fn intern_string(&mut self, text: &str) -> u32 {
         if let Some(index) = self.strings.iter().position(|s| s == text) {
             return index as u32;
         }
@@ -301,7 +400,7 @@ impl Program {
         self.strings.len() as u32 - 1
     }
 
-    pub fn intern_spec(&mut self, spec: FormatSpec) -> u32 {
+    pub(crate) fn intern_spec(&mut self, spec: FormatSpec) -> u32 {
         if let Some(index) = self.specs.iter().position(|s| *s == spec) {
             return index as u32;
         }
@@ -309,17 +408,17 @@ impl Program {
         self.specs.len() as u32 - 1
     }
 
-    pub fn intern_path(&mut self, path: Vec<Proj>) -> u32 {
+    pub(crate) fn intern_path(&mut self, path: Vec<Proj>) -> u32 {
         self.paths.push(path);
         self.paths.len() as u32 - 1
     }
 
-    pub fn intern_captures(&mut self, captures: Vec<CaptureSrc>) -> u32 {
+    pub(crate) fn intern_captures(&mut self, captures: Vec<CaptureSrc>) -> u32 {
         self.captures.push(captures);
         self.captures.len() as u32 - 1
     }
 
-    pub fn intern_writebacks(&mut self, writebacks: Vec<Writeback>) -> u32 {
+    pub(crate) fn intern_writebacks(&mut self, writebacks: Vec<Writeback>) -> u32 {
         if writebacks.is_empty() {
             return 0;
         }
@@ -327,7 +426,7 @@ impl Program {
         self.writebacks.len() as u32 - 1
     }
 
-    pub fn intern_cleanup(&mut self, cleanup: Vec<CleanupDrop>) -> u32 {
+    pub(crate) fn intern_cleanup(&mut self, cleanup: Vec<CleanupDrop>) -> u32 {
         if let Some(index) = self.cleanups.iter().position(|entry| *entry == cleanup) {
             return index as u32;
         }

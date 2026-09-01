@@ -21,15 +21,7 @@ fn root() -> PathBuf {
 }
 
 fn units(modules: &[ModuleData]) -> Vec<ModuleUnit<'_>> {
-    modules
-        .iter()
-        .map(|m| ModuleUnit {
-            name: m.name.clone(),
-            path: m.path.clone(),
-            source: &m.source,
-            ast: &m.lowered.module,
-        })
-        .collect()
+    modules.iter().map(|m| m.unit()).collect()
 }
 
 #[test]
@@ -37,7 +29,7 @@ fn the_rehearsal_checks_clean() {
     let (modules, entry) = project::load_project(&root()).expect("the rehearsal loads");
     let checked = project::check_modules(&modules, entry);
     let found: Vec<String> = checked
-        .module_tables
+        .module_tables()
         .iter()
         .flat_map(|table| &table.diagnostics)
         .map(|d| format!("{}: {}", d.code, d.message))
@@ -67,8 +59,10 @@ fn the_rehearsal_passes_its_own_tests_on_both_backends() {
     assert!(!checked.has_errors());
     let units = units(&modules);
 
-    let walked = interp::run_tests(&checked, &units, interp::eval::TEST_SEED, None);
-    let compiled = vm::run_tests(&checked, &units, interp::eval::TEST_SEED, None);
+    let walked = interp::run_tests(&checked, &units, interp::eval::TEST_SEED, None)
+        .expect("program is executable");
+    let compiled = vm::run_tests(&checked, &units, interp::eval::TEST_SEED, None)
+        .expect("program is executable");
 
     let failed: Vec<&TestRun> = walked
         .tests

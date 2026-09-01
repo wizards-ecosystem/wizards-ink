@@ -1,0 +1,12 @@
+fn twice(value: Int) -> Int {
+    value + value
+}
+
+fn echo(value: String) -> String {
+    value
+}
+
+fn main() uses io {
+    let answer = twice(21)
+    if answer == 42 { print(echo("portable")) } else { panic("wrong answer") }
+}

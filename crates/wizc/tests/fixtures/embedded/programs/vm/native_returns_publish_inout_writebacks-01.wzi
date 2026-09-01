@@ -1,0 +1,10 @@
+fn bump(value: inout Int, by: Int) {
+    value += by
+}
+
+fn main() uses io {
+    var value = -3
+    bump(&value, 3)
+    print("{value}")
+    print("{value / value}")
+}

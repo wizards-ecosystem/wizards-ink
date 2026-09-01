@@ -100,6 +100,11 @@ struct AggregateState {
     values: Vec<Value>,
 }
 
+struct TupleTarget {
+    expr: ExprId,
+    path: Vec<u32>,
+}
+
 enum AggregateKind {
     List,
     Tuple,
@@ -110,9 +115,46 @@ struct MapState {
     next: usize,
     map: WzMap,
     key: Option<Value>,
+    displaced: Vec<Value>,
+    cleanup_displaced: bool,
+    span: Span,
+}
+
+pub(super) struct OwnedDrop {
+    slot: u32,
+    moved: Vec<Vec<u32>>,
+}
+
+impl From<Drop> for OwnedDrop {
+    fn from(drop: Drop) -> Self {
+        Self {
+            slot: drop.slot,
+            moved: drop.moved,
+        }
+    }
+}
+
+impl OwnedDrop {
+    fn parameters(count: u32) -> Vec<Self> {
+        (0..count)
+            .rev()
+            .map(|slot| Self {
+                slot,
+                moved: Vec::new(),
+            })
+            .collect()
+    }
 }
 
 enum LoopState {
+    InoutItems {
+        pat: PatId,
+        body: ExprId,
+        place: Place,
+        binder: u32,
+        next: usize,
+        len: usize,
+    },
     Items {
         pat: PatId,
         body: ExprId,
@@ -138,9 +180,10 @@ enum LoopState {
 }
 
 struct Abandon {
-    drops: Vec<Drop>,
+    drops: Vec<OwnedDrop>,
     next: usize,
     leaves: VecDeque<(FnId, Value)>,
+    tail: VecDeque<(FnId, Value)>,
     module: ModuleId,
     span: Span,
     after: AfterCleanup,
@@ -152,7 +195,6 @@ enum AfterCleanup {
 }
 
 struct CallBoundary {
-    params: usize,
     writebacks: Vec<(usize, Place)>,
     module: ModuleId,
     span: Span,
@@ -262,8 +304,8 @@ enum Cont {
         source: ExprId,
     },
     TupleAssignPlace {
-        targets: Vec<ExprId>,
-        values: Vec<Value>,
+        targets: Vec<TupleTarget>,
+        value: Option<Value>,
         next: usize,
         source: ExprId,
     },
@@ -293,6 +335,10 @@ enum Cont {
         body: ExprId,
         slot: u32,
         linear: bool,
+    },
+    InoutIterStart {
+        pat: PatId,
+        body: ExprId,
     },
     WhileCond(LoopState),
     LoopBody(LoopState),
@@ -376,13 +422,6 @@ impl<'i, 'a> Machine<'i, 'a> {
     fn value(&self, result: Flow<Value>) -> Action {
         match result {
             Ok(value) => Action::Value(value),
-            Err(signal) => Action::Signal(*signal),
-        }
-    }
-
-    fn unit(&self, result: Flow<()>) -> Action {
-        match result {
-            Ok(()) => Action::Value(Value::unit()),
             Err(signal) => Action::Signal(*signal),
         }
     }
@@ -574,6 +613,9 @@ impl Machine<'_, '_> {
                 entries,
                 next: 0,
                 key: None,
+                displaced: Vec::new(),
+                cleanup_displaced: self.interp.tables(module).linear_exprs.contains_key(&expr),
+                span,
             }),
             ast::ExprKind::Tuple(elems) => self.start_aggregate(elems, AggregateKind::Tuple),
         }
@@ -622,13 +664,19 @@ impl Machine<'_, '_> {
         Action::Eval(expr)
     }
 
-    fn next_map(&mut self, state: MapState) -> Action {
+    fn next_map(&mut self, mut state: MapState) -> Action {
         if state.next == state.entries.len() {
             for (key, value) in state.entries.iter().copied() {
                 self.forget_expr(key);
                 self.forget_expr(value);
             }
-            return Action::Value(Value::Map(Heap::new(state.map)));
+            let result = Value::Map(Heap::new(state.map));
+            return self.start_owned_values(
+                std::mem::take(&mut state.displaced),
+                self.module(),
+                state.span,
+                AfterCleanup::Value(result),
+            );
         }
         let key = state.entries[state.next].0;
         self.conts.push(Cont::MapKey(state));
@@ -663,11 +711,16 @@ impl Machine<'_, '_> {
             }
             Cont::TupleAssignPlace {
                 targets,
-                values,
+                mut value,
                 mut next,
                 source,
             } => {
-                if let Err(signal) = self.write_place(&place, values[next].clone()) {
+                let transferred =
+                    self.swap_tuple_part(source, &mut value, &targets[next].path, Value::unit());
+                if let Err((signal, transferred)) = self.write_place(&place, transferred) {
+                    let displaced =
+                        self.swap_tuple_part(source, &mut value, &targets[next].path, transferred);
+                    debug_assert!(matches!(displaced, Value::Unit));
                     return Action::Signal(*signal);
                 }
                 next += 1;
@@ -675,10 +728,10 @@ impl Machine<'_, '_> {
                     self.forget_expr(source);
                     Action::Value(Value::unit())
                 } else {
-                    let target = targets[next];
+                    let target = targets[next].expr;
                     self.conts.push(Cont::TupleAssignPlace {
                         targets,
-                        values,
+                        value,
                         next,
                         source,
                     });
@@ -700,6 +753,7 @@ impl Machine<'_, '_> {
                 }
                 Err(signal) => Action::Signal(*signal),
             },
+            Cont::InoutIterStart { pat, body } => self.start_inout_iter(place, pat, body),
             _ => unreachable!("value continuation received a place"),
         }
     }
@@ -715,9 +769,24 @@ impl Machine<'_, '_> {
             };
             match cont {
                 Cont::LoopBody(state) => match &signal {
-                    Signal::Break => return Ok(Action::Value(Value::unit())),
-                    Signal::Continue => return Ok(self.next_loop(state)),
-                    _ => {}
+                    Signal::Break => {
+                        return Ok(match self.commit_inout(&state) {
+                            Ok(()) => Action::Value(Value::unit()),
+                            Err(failure) => self.start_failed_write(failure),
+                        });
+                    }
+                    Signal::Continue => {
+                        return Ok(match self.commit_inout(&state) {
+                            Ok(()) => self.next_loop(state),
+                            Err(failure) => self.start_failed_write(failure),
+                        });
+                    }
+                    Signal::Panic(_) => {}
+                    Signal::Return(_) => {
+                        if let Err(failure) = self.commit_inout(&state) {
+                            return Ok(self.start_failed_write(failure));
+                        }
+                    }
                 },
                 Cont::Call(call) => {
                     if matches!(&signal, Signal::Return(_)) {
@@ -749,7 +818,19 @@ impl Machine<'_, '_> {
                             AfterCleanup::Signal(Signal::Panic(primary)) => {
                                 primary.suppressed.push(failure);
                             }
-                            _ => state.after = AfterCleanup::Signal(Signal::Panic(failure)),
+                            AfterCleanup::Value(_) => {
+                                let after = std::mem::replace(
+                                    &mut state.after,
+                                    AfterCleanup::Signal(Signal::Panic(failure)),
+                                );
+                                let AfterCleanup::Value(value) = after else {
+                                    unreachable!()
+                                };
+                                state.tail = cleanup_plan(value, self.interp.world(), &[]);
+                            }
+                            AfterCleanup::Signal(_) => {
+                                state.after = AfterCleanup::Signal(Signal::Panic(failure));
+                            }
                         }
                         return Ok(self.next_abandon(state));
                     }
@@ -1018,22 +1099,37 @@ impl Machine<'_, '_> {
                     None => value,
                 };
                 self.forget_expr(source);
-                let written = self.write_place(&place, value);
-                self.unit(written)
+                match self.write_place(&place, value) {
+                    Ok(()) => Action::Value(Value::unit()),
+                    Err((signal, value)) => {
+                        self.start_failed_values(vec![value], None, module, span, *signal)
+                    }
+                }
             }
             Cont::TupleAssignValue { targets, source } => {
                 let Value::Tuple(values) = value else {
                     unreachable!("tuple assignment value survived checking")
                 };
-                let values = values.to_vec();
+                self.clear_tuple_target_aliases(&targets);
+                let value = if self
+                    .interp
+                    .tables(self.module())
+                    .linear_temps
+                    .contains_key(&source)
+                {
+                    None
+                } else {
+                    Some(Value::Tuple(values))
+                };
+                let targets = self.flatten_tuple_targets(&targets);
                 if targets.is_empty() {
                     self.forget_expr(source);
                     Action::Value(Value::unit())
                 } else {
-                    let first = targets[0];
+                    let first = targets[0].expr;
                     self.conts.push(Cont::TupleAssignPlace {
                         targets,
-                        values,
+                        value,
                         next: 0,
                         source,
                     });
@@ -1121,7 +1217,10 @@ impl Machine<'_, '_> {
                     Action::Value(Value::unit())
                 }
             }
-            Cont::LoopBody(state) => self.next_loop(state),
+            Cont::LoopBody(state) => match self.commit_inout(&state) {
+                Ok(()) => self.next_loop(state),
+                Err(failure) => self.start_failed_write(failure),
+            },
             Cont::Return {
                 span,
                 value: returned,
@@ -1164,7 +1263,11 @@ impl Machine<'_, '_> {
             Cont::MapValue(mut state) => {
                 let key = MapKey::of(&state.key.take().expect("map key evaluated"))
                     .expect("map key type survived checking");
-                state.map.insert(key, value);
+                if let Some(previous) = state.map.insert(key, value)
+                    && state.cleanup_displaced
+                {
+                    state.displaced.push(previous);
+                }
                 state.next += 1;
                 self.next_map(state)
             }
@@ -1213,12 +1316,114 @@ impl Machine<'_, '_> {
             Cont::AssignPlace { .. }
             | Cont::TupleAssignPlace { .. }
             | Cont::ReceiverPlace(_)
-            | Cont::ArgPlace(_) => unreachable!("place continuation received a value"),
+            | Cont::ArgPlace(_)
+            | Cont::InoutIterStart { .. } => {
+                unreachable!("place continuation received a value")
+            }
         }
     }
 }
 
 impl Machine<'_, '_> {
+    fn flatten_tuple_targets(&self, targets: &[ExprId]) -> Vec<TupleTarget> {
+        fn collect(
+            machine: &Machine<'_, '_>,
+            targets: &[ExprId],
+            path: &mut Vec<u32>,
+            out: &mut Vec<TupleTarget>,
+        ) {
+            let module = machine.module();
+            for (index, target) in targets.iter().enumerate() {
+                path.push(index as u32);
+                match machine.interp.ast(module).expr(*target).kind.clone() {
+                    ast::ExprKind::Tuple(nested) => collect(machine, &nested, path, out),
+                    _ => out.push(TupleTarget {
+                        expr: *target,
+                        path: path.clone(),
+                    }),
+                }
+                path.pop();
+            }
+        }
+
+        let mut out = Vec::new();
+        collect(self, targets, &mut Vec::new(), &mut out);
+        out
+    }
+
+    fn clear_tuple_target_aliases(&mut self, targets: &[ExprId]) {
+        let module = self.module();
+        for target in targets {
+            if let ast::ExprKind::Tuple(nested) = self.interp.ast(module).expr(*target).kind.clone()
+            {
+                self.clear_tuple_target_aliases(&nested);
+                continue;
+            }
+            if !self.interp.tables(module).linear_exprs.contains_key(target) {
+                continue;
+            }
+            let place = self
+                .static_place(*target)
+                .expect("a checked linear assignment target is static");
+            let Ok(stale) = self.take_place(&place) else {
+                unreachable!("a static assignment target cannot trap")
+            };
+            drop(stale);
+        }
+    }
+
+    fn static_place(&self, expr: ExprId) -> Option<Place> {
+        let module = self.module();
+        let span = self.interp.ast(module).expr(expr).span;
+        let mut fields = Vec::new();
+        let mut current = expr;
+        let root = loop {
+            match self.interp.ast(module).expr(current).kind.clone() {
+                ast::ExprKind::Name(_) => break self.interp.tables(module).name_res[&current],
+                ast::ExprKind::Field { base, .. } => {
+                    fields.push(self.interp.tables(module).field_res[&current]);
+                    current = base;
+                }
+                _ => return None,
+            }
+        };
+        fields.reverse();
+        Some(Place {
+            root,
+            projs: fields.into_iter().map(Proj::Field).collect(),
+            span,
+        })
+    }
+
+    fn swap_tuple_part(
+        &mut self,
+        source: ExprId,
+        local: &mut Option<Value>,
+        path: &[u32],
+        value: Value,
+    ) -> Value {
+        if let Some(local) = local {
+            return Self::swap_tuple_path(local, path, value);
+        }
+        let module = self.module();
+        let slot = self.interp.tables(module).linear_temps[&source];
+        let frame = self.frames.last_mut().expect("active frame");
+        let mut tuple = self.interp.take_slot(frame, slot);
+        let previous = Self::swap_tuple_path(&mut tuple, path, value);
+        self.interp.write_slot(frame, slot, tuple);
+        previous
+    }
+
+    fn swap_tuple_path(target: &mut Value, path: &[u32], value: Value) -> Value {
+        let Some((field, rest)) = path.split_first() else {
+            return std::mem::replace(target, value);
+        };
+        let Value::Tuple(parts) = target else {
+            unreachable!("a tuple assignment temporary holds its checked tuple")
+        };
+        Self::swap_tuple_path(&mut parts.make_mut()[*field as usize], rest, value)
+    }
+
     fn forget_expr(&mut self, expr: ExprId) {
         let module = self.module();
         let Some(slot) = self.interp.tables(module).linear_temps.get(&expr).copied() else {
@@ -1235,7 +1440,7 @@ impl Machine<'_, '_> {
         let module = self.module();
         let span = self.interp.ast(module).expr(expr).span;
         let children = self.frame().temps[mark..].to_vec();
-        let drops: Vec<Drop> = self
+        let drops: Vec<OwnedDrop> = self
             .interp
             .tables(module)
             .drops
@@ -1244,6 +1449,7 @@ impl Machine<'_, '_> {
             .flatten()
             .filter(|drop| children.contains(&drop.slot))
             .cloned()
+            .map(OwnedDrop::from)
             .collect();
         let dropped: HashSet<u32> = drops.iter().map(|drop| drop.slot).collect();
         for slot in children.into_iter().rev() {
@@ -1279,7 +1485,48 @@ impl Machine<'_, '_> {
     }
 
     fn start_abandon(&mut self, span: Span, signal: Signal) -> Action {
+        if matches!(&signal, Signal::Return(_))
+            && let Err((failure, borrowed)) = self.commit_return_inouts()
+        {
+            let Signal::Return(returned) = signal else {
+                unreachable!()
+            };
+            let Signal::Panic(panic) = &*failure else {
+                unreachable!("a place write can only panic")
+            };
+            return self.start_failed_values(
+                vec![borrowed],
+                Some(returned),
+                panic.unwind_module,
+                panic.unwind_span,
+                *failure,
+            );
+        }
         self.start_cleanup(span, AfterCleanup::Signal(signal))
+    }
+
+    fn commit_return_inouts(&mut self) -> Result<(), (Box<Signal>, Value)> {
+        let floor = self
+            .conts
+            .iter()
+            .rposition(|cont| matches!(cont, Cont::Call(_)))
+            .map_or(0, |index| index + 1);
+        let commits: Vec<usize> = (floor..self.conts.len())
+            .rev()
+            .filter(|index| {
+                matches!(
+                    self.conts[*index],
+                    Cont::LoopBody(LoopState::InoutItems { .. })
+                )
+            })
+            .collect();
+        for index in commits {
+            let Cont::LoopBody(state) = self.conts.remove(index) else {
+                unreachable!()
+            };
+            self.commit_inout(&state)?;
+        }
+        Ok(())
     }
 
     fn start_cleanup(&mut self, span: Span, after: AfterCleanup) -> Action {
@@ -1290,20 +1537,77 @@ impl Machine<'_, '_> {
             .drops
             .get(&span)
             .cloned()
-            .unwrap_or_default();
+            .unwrap_or_default()
+            .into_iter()
+            .map(OwnedDrop::from)
+            .collect();
         self.start_drops(drops, span, after)
     }
 
-    fn start_drops(&mut self, drops: Vec<Drop>, span: Span, after: AfterCleanup) -> Action {
+    fn start_drops(&mut self, drops: Vec<OwnedDrop>, span: Span, after: AfterCleanup) -> Action {
         let module = self.module();
         self.next_abandon(Abandon {
             drops,
             next: 0,
             leaves: VecDeque::new(),
+            tail: VecDeque::new(),
             module,
             span,
             after,
         })
+    }
+
+    fn start_owned_values(
+        &mut self,
+        values: Vec<Value>,
+        module: ModuleId,
+        span: Span,
+        after: AfterCleanup,
+    ) -> Action {
+        self.next_abandon(Abandon {
+            drops: Vec::new(),
+            next: 0,
+            leaves: cleanup_values(values, self.interp.world()),
+            tail: VecDeque::new(),
+            module,
+            span,
+            after,
+        })
+    }
+
+    fn start_failed_values(
+        &mut self,
+        values: Vec<Value>,
+        pending: Option<Value>,
+        module: ModuleId,
+        span: Span,
+        signal: Signal,
+    ) -> Action {
+        self.next_abandon(Abandon {
+            drops: Vec::new(),
+            next: 0,
+            leaves: cleanup_values(values, self.interp.world()),
+            tail: pending.map_or_else(VecDeque::new, |value| {
+                cleanup_plan(value, self.interp.world(), &[])
+            }),
+            module,
+            span,
+            after: AfterCleanup::Signal(signal),
+        })
+    }
+
+    fn start_failed_write(&mut self, failure: (Box<Signal>, Value)) -> Action {
+        let (signal, value) = failure;
+        let Signal::Panic(panic) = &*signal else {
+            unreachable!("a place write can only panic")
+        };
+        self.start_failed_values(
+            vec![value],
+            None,
+            panic.unwind_module,
+            panic.unwind_span,
+            *signal,
+        )
     }
 
     fn start_unwind_cleanup(&mut self, signal: Signal) -> Action {
@@ -1312,16 +1616,27 @@ impl Machine<'_, '_> {
         };
         let module = self.module();
         let drops = self
-            .interp
-            .tables(module)
-            .unwind_drops
-            .get(&panic.unwind_span)
-            .cloned()
-            .unwrap_or_default();
+            .frames
+            .last_mut()
+            .expect("frame being unwound")
+            .entry_drops
+            .take()
+            .unwrap_or_else(|| {
+                self.interp
+                    .tables(module)
+                    .unwind_drops
+                    .get(&panic.unwind_span)
+                    .cloned()
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(OwnedDrop::from)
+                    .collect()
+            });
         self.next_abandon(Abandon {
             drops,
             next: 0,
             leaves: VecDeque::new(),
+            tail: VecDeque::new(),
             module,
             span: panic.unwind_span,
             after: AfterCleanup::Signal(signal),
@@ -1334,9 +1649,29 @@ impl Machine<'_, '_> {
                 let module = state.module;
                 let span = state.span;
                 self.conts.push(Cont::Abandon(state));
-                return self.enter_named(close, vec![value], Vec::new(), module, span);
+                return self.enter_named(
+                    close,
+                    vec![value],
+                    Vec::new(),
+                    module,
+                    span,
+                    CallAdmission::Cleanup,
+                );
             }
             if state.next == state.drops.len() {
+                if let Some((close, value)) = state.tail.pop_front() {
+                    let module = state.module;
+                    let span = state.span;
+                    self.conts.push(Cont::Abandon(state));
+                    return self.enter_named(
+                        close,
+                        vec![value],
+                        Vec::new(),
+                        module,
+                        span,
+                        CallAdmission::Cleanup,
+                    );
+                }
                 return match state.after {
                     AfterCleanup::Signal(signal) => Action::Signal(signal),
                     AfterCleanup::Value(value) => Action::Value(value),
@@ -1427,12 +1762,81 @@ impl Machine<'_, '_> {
         })
     }
 
+    fn start_inout_iter(&mut self, place: Place, pat: PatId, body: ExprId) -> Action {
+        let value = match self.read_place(&place) {
+            Ok(value) => value,
+            Err(signal) => return Action::Signal(*signal),
+        };
+        let Value::List(items) = value else {
+            unreachable!("mutating iteration over a non-List survived checking")
+        };
+        let module = self.module();
+        let Some(PatRes::Binding(binder)) = self.interp.tables(module).pat_res.get(&pat) else {
+            unreachable!("a mutating iteration binder survived checking without one slot")
+        };
+        self.next_loop(LoopState::InoutItems {
+            pat,
+            body,
+            place,
+            binder: *binder,
+            next: 0,
+            len: items.len(),
+        })
+    }
+
+    fn commit_inout(&mut self, state: &LoopState) -> Result<(), (Box<Signal>, Value)> {
+        let LoopState::InoutItems {
+            place,
+            binder,
+            next,
+            ..
+        } = state
+        else {
+            return Ok(());
+        };
+        let index = next
+            .checked_sub(1)
+            .expect("an active mutating iteration has an element");
+        let mut element = place.clone();
+        element.projs.push(Proj::ListIdx(
+            i64::try_from(index).expect("a List index fits in Int"),
+        ));
+        let binding = Place {
+            root: NameRes::Local(*binder),
+            projs: Vec::new(),
+            span: place.span,
+        };
+        let value = match self.take_place(&binding) {
+            Ok(value) => value,
+            Err(_) => unreachable!("a mutating iteration binder is a local place"),
+        };
+        self.write_place(&element, value)
+    }
+
     fn assertion_failed(&self, module: ModuleId, span: Span, text: impl Into<String>) -> Action {
         Action::Signal(*self.interp.panic_at(module, span, text))
     }
 }
 
 impl Machine<'_, '_> {
+    fn builtin_retain(&self, id: BuiltinId, expr: ExprId) -> crate::interp::builtins::RetainMask {
+        let sig = self.interp.world().builtin(id);
+        let actual = self
+            .interp
+            .tables(self.module())
+            .call_type_args
+            .get(&expr)
+            .cloned()
+            .unwrap_or_default();
+        let mut retain = crate::interp::builtins::RetainMask::default();
+        for (index, ty) in sig.params.iter().enumerate() {
+            let kept = (index == 0 && sig.first_inout)
+                || self.interp.world().holds_resource(&ty.instantiate(&actual));
+            retain.push(kept);
+        }
+        retain
+    }
+
     fn start_resolved(&mut self, state: ResolvedCall) -> Action {
         let takes_receiver = state
             .res
@@ -1551,26 +1955,56 @@ impl Machine<'_, '_> {
             }
         }
         match state.res.target {
-            CallTarget::Fn(id) => {
-                self.enter_named(id, state.params, state.writebacks, module, state.span)
-            }
+            CallTarget::Fn(id) => self.enter_named(
+                id,
+                state.params,
+                state.writebacks,
+                module,
+                state.span,
+                CallAdmission::Guest,
+            ),
             CallTarget::Builtin(id) => {
                 let kind = self.interp.world().builtin(id).kind;
-                match self
-                    .interp
-                    .run_builtin(kind, state.params, module, state.span)
-                {
-                    Ok((result, writeback)) => {
-                        if let Some(value) = writeback {
-                            let (_, place) =
+                let retain = self.builtin_retain(id, state.expr);
+                match self.interp.run_builtin(
+                    kind,
+                    state.params,
+                    retain.as_slice(),
+                    module,
+                    state.span,
+                ) {
+                    Ok(mut success) => {
+                        if let Some(value) = success.writeback {
+                            let (param, place) =
                                 state.writebacks.first().expect("inout builtin has a place");
-                            if let Err(signal) = self.write_place(place, value) {
-                                return Action::Signal(*signal);
+                            if let Err((signal, value)) = self.write_place(place, value) {
+                                success.owned.push(crate::interp::builtins::OwnedValue {
+                                    param: *param,
+                                    value,
+                                });
+                                success.owned.sort_by_key(|owned| owned.param);
+                                return self.start_failed_values(
+                                    success.owned.into_iter().map(|owned| owned.value).collect(),
+                                    Some(success.value),
+                                    module,
+                                    state.span,
+                                    *signal,
+                                );
                             }
                         }
-                        Action::Value(result)
+                        self.start_owned_values(
+                            success.owned.into_iter().map(|owned| owned.value).collect(),
+                            module,
+                            state.span,
+                            AfterCleanup::Value(success.value),
+                        )
                     }
-                    Err(signal) => Action::Signal(*signal),
+                    Err(failure) => self.start_owned_values(
+                        failure.owned.into_iter().map(|owned| owned.value).collect(),
+                        module,
+                        state.span,
+                        AfterCleanup::Signal(Signal::Panic(*failure.panic)),
+                    ),
                 }
             }
             CallTarget::StructCtor(id) => Action::Value(Value::Struct {
@@ -1613,16 +2047,26 @@ impl Machine<'_, '_> {
             Value::Closure(closure) => self.enter_closure(&closure, args, module, span),
             Value::Fn(value) => {
                 let id = self.interp.world().fn_id(value.module, value.site);
-                self.enter_named(id, args, Vec::new(), module, span)
+                self.enter_named(id, args, Vec::new(), module, span, CallAdmission::Guest)
             }
             Value::Builtin(id) => {
                 let kind = self.interp.world().builtin(id).kind;
-                match self.interp.run_builtin(kind, args, module, span) {
-                    Ok((value, writeback)) => {
-                        debug_assert!(writeback.is_none(), "inout builtins are not values");
-                        Action::Value(value)
+                match self.interp.run_builtin(kind, args, &[], module, span) {
+                    Ok(success) => {
+                        debug_assert!(success.writeback.is_none(), "inout builtins are not values");
+                        self.start_owned_values(
+                            success.owned.into_iter().map(|owned| owned.value).collect(),
+                            module,
+                            span,
+                            AfterCleanup::Value(success.value),
+                        )
                     }
-                    Err(signal) => Action::Signal(*signal),
+                    Err(failure) => self.start_owned_values(
+                        failure.owned.into_iter().map(|owned| owned.value).collect(),
+                        module,
+                        span,
+                        AfterCleanup::Signal(Signal::Panic(*failure.panic)),
+                    ),
                 }
             }
             Value::StructCtor(id) => Action::Value(Value::Struct {
@@ -1645,6 +2089,7 @@ impl Machine<'_, '_> {
         writebacks: Vec<(usize, Place)>,
         caller_module: ModuleId,
         span: Span,
+        admission: CallAdmission,
     ) -> Action {
         let info = self.interp.world().fn_info(id);
         let (module, body, name, patterns) = (
@@ -1661,29 +2106,38 @@ impl Machine<'_, '_> {
             module: caller_module,
             span,
         });
-        if self.interp.stack.len() > MAX_CALL_DEPTH {
-            return Action::Signal(*self.interp.panic_at(
-                caller_module,
-                span,
-                "call depth limit reached",
-            ));
-        }
+        let over_depth =
+            admission == CallAdmission::Guest && self.interp.stack.len() > MAX_CALL_DEPTH;
         let params = args.len();
         let mut frame = self.interp.new_frame(module, body);
         for (index, value) in args.into_iter().enumerate() {
             self.interp.write_slot(&mut frame, index as u32, value);
         }
-        for (index, pattern) in patterns.into_iter().enumerate() {
-            let value = self.interp.read_slot(&frame, index as u32);
-            self.interp.bind_irrefutable(&mut frame, pattern, value);
+        if over_depth {
+            frame.entry_drops = Some(OwnedDrop::parameters(params as u32));
+        } else {
+            for (index, pattern) in patterns.into_iter().enumerate() {
+                let value = self.interp.read_slot(&frame, index as u32);
+                self.interp.bind_irrefutable(&mut frame, pattern, value);
+            }
         }
         self.frames.push(frame);
         self.conts.push(Cont::Call(CallBoundary {
-            params,
             writebacks,
             module: caller_module,
             span,
         }));
+        if over_depth {
+            let mut signal = *self
+                .interp
+                .panic_at(caller_module, span, "call depth limit reached");
+            let Signal::Panic(panic) = &mut signal else {
+                unreachable!("call depth is a panic")
+            };
+            panic.unwind_module = module;
+            panic.unwind_span = self.interp.ast(module).expr(body).span;
+            return Action::Signal(signal);
+        }
         self.scoped_expr(body)
     }
 
@@ -1699,16 +2153,11 @@ impl Machine<'_, '_> {
             module: caller_module,
             span,
         });
-        if self.interp.stack.len() > MAX_CALL_DEPTH {
-            return Action::Signal(*self.interp.panic_at(
-                caller_module,
-                span,
-                "call depth limit reached",
-            ));
-        }
+        let over_depth = self.interp.stack.len() > MAX_CALL_DEPTH;
         let expr = self.interp.ast(closure.module).closure_expr(closure.site);
         let mut frame = self.interp.new_frame(closure.module, expr);
         frame.captures = closure.captures.clone();
+        let param_count = args.len() as u32;
         for (index, value) in args.into_iter().enumerate() {
             self.interp.write_slot(&mut frame, index as u32, value);
         }
@@ -1717,35 +2166,57 @@ impl Machine<'_, '_> {
         else {
             unreachable!("closure value points at a closure expression")
         };
-        for (index, param) in params.into_iter().enumerate() {
-            let value = self.interp.read_slot(&frame, index as u32);
-            self.interp
-                .bind_irrefutable(&mut frame, param.pattern, value);
+        if over_depth {
+            frame.entry_drops = Some(OwnedDrop::parameters(param_count));
+        } else {
+            for (index, param) in params.into_iter().enumerate() {
+                let value = self.interp.read_slot(&frame, index as u32);
+                self.interp
+                    .bind_irrefutable(&mut frame, param.pattern, value);
+            }
         }
         self.frames.push(frame);
         self.conts.push(Cont::Call(CallBoundary {
-            params: 0,
             writebacks: Vec::new(),
             module: caller_module,
             span,
         }));
+        if over_depth {
+            let mut signal = *self
+                .interp
+                .panic_at(caller_module, span, "call depth limit reached");
+            let Signal::Panic(panic) = &mut signal else {
+                unreachable!("call depth is a panic")
+            };
+            panic.unwind_module = closure.module;
+            panic.unwind_span = self.interp.ast(closure.module).expr(body).span;
+            return Action::Signal(signal);
+        }
         self.scoped_expr(body)
     }
 
     fn finish_call(&mut self, call: CallBoundary, value: Value) -> Action {
-        let finals = if call.writebacks.is_empty() {
-            Vec::new()
-        } else {
-            let frame = self.frames.last().expect("callee frame");
-            (0..call.params)
-                .map(|index| self.interp.read_slot(frame, index as u32))
-                .collect()
+        let finals = {
+            let frame = self.frames.last_mut().expect("callee frame");
+            call.writebacks
+                .iter()
+                .map(|(param, place)| (place.clone(), self.interp.take_slot(frame, *param as u32)))
+                .collect::<Vec<_>>()
         };
         self.frames.pop().expect("callee frame");
         self.interp.stack.pop().expect("callee stack entry");
-        for (param, place) in call.writebacks {
-            if let Err(signal) = self.write_place(&place, finals[param].clone()) {
-                return Action::Signal(*signal);
+        let mut finals = finals.into_iter();
+        while let Some((place, final_value)) = finals.next() {
+            if let Err((signal, final_value)) = self.write_place(&place, final_value) {
+                let mut owned = vec![final_value];
+                owned.extend(finals.map(|(_, value)| value));
+                return self.start_failed_values(
+                    owned,
+                    Some(value),
+                    call.module,
+                    call.span,
+                    *signal,
+                );
             }
         }
         Action::Value(value)
@@ -1808,10 +2279,15 @@ impl Machine<'_, '_> {
             }
             ast::StmtKind::For(loop_) => match loop_ {
                 ast::ForLoop::Iter {
+                    inout,
                     pat,
                     iterable,
                     body,
                 } => {
+                    if inout {
+                        self.conts.push(Cont::InoutIterStart { pat, body });
+                        return Action::EvalPlace(iterable);
+                    }
                     let slot = self.interp.tables(module).iter_slots[&iterable];
                     let linear = self
                         .interp
@@ -1862,6 +2338,32 @@ impl Machine<'_, '_> {
 
     fn next_loop(&mut self, mut state: LoopState) -> Action {
         match &mut state {
+            LoopState::InoutItems {
+                pat,
+                body,
+                place,
+                next,
+                len,
+                ..
+            } => {
+                if *next == *len {
+                    return Action::Value(Value::unit());
+                }
+                let mut element = place.clone();
+                element.projs.push(Proj::ListIdx(
+                    i64::try_from(*next).expect("a List index fits in Int"),
+                ));
+                let value = match self.take_place(&element) {
+                    Ok(value) => value,
+                    Err(signal) => return Action::Signal(*signal),
+                };
+                let (pat, body) = (*pat, *body);
+                *next += 1;
+                let frame = self.frames.last_mut().expect("active frame");
+                self.interp.bind_irrefutable(frame, pat, value);
+                self.conts.push(Cont::LoopBody(state));
+                self.scoped_expr(body)
+            }
             LoopState::Items {
                 pat,
                 body,
@@ -2008,7 +2510,7 @@ impl Machine<'_, '_> {
         self.interp.place_read(frame, place)
     }
 
-    fn write_place(&mut self, place: &Place, value: Value) -> Flow<()> {
+    fn write_place(&mut self, place: &Place, value: Value) -> Result<(), (Box<Signal>, Value)> {
         let frame = self.frames.last_mut().expect("active frame");
         self.interp.place_write(frame, place, value)
     }

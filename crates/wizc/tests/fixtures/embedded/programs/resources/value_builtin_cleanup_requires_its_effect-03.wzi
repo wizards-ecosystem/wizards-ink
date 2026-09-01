@@ -1,0 +1,13 @@
+fn consume(ledger: Ledger) {
+    match ledger {
+        Ledger(name: _) => {}
+    }
+}
+
+fn main() {
+    var ledgers = [Ledger(name: "first"), Ledger(name: "second")]
+    ledgers.swap(0, 9)
+    for ledger in ledgers {
+        consume(ledger)
+    }
+}

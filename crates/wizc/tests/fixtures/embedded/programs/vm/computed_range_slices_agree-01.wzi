@@ -27,7 +27,7 @@ fn main() uses io {
     print(
         "{xs.slice(named)} {text.slice(named)} {text.slice(stored.window)} {text.slice(tail())} {text.byte_slice(1..3)}",
     )
-    print("{text.chars().len()} {text.byte_count()} <{text.slice(2..2)}>")
+    print("{text.len()} {text.chars().len()} {text.byte_count()} <{text.slice(2..2)}>")
 
     var changed = [0, 1, 2, 3, 4]
     changed[stored.window] = [8, 9, 10]

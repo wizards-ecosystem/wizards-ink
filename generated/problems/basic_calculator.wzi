@@ -1,7 +1,8 @@
 fn digit_value(character: String) -> Int? {
-    match character.parse_int() {
-        Ok(value) => Some(value)
-        Err(_) => None
+    if character.is_ascii_digit() {
+        Some(character.code_point() - "0".code_point())
+    } else {
+        None
     }
 }
 

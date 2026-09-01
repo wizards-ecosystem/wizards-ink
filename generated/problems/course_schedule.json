@@ -1,5 +1,5 @@
 {
-  "schema": 1,
+  "schema": 2,
   "id": "course_schedule",
   "problem": "Course Schedule II",
   "source": "LeetCode 210; Kahn topological-sort reference",

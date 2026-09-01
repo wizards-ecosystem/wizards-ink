@@ -418,7 +418,7 @@ impl<'s> Lexer<'s> {
                     '$' => "string interpolation is `{expression}`, without `$`",
                     '\'' => "Wizzy has no Char literals — use a one-character String like `\"x\"`",
                     '`' => {
-                        "Wizzy has no raw strings or escaped identifiers — use quoted strings and canonical names"
+                        "backticks quote neither strings nor identifiers — use `raw\"...\"` for a raw String or a canonical name"
                     }
                     '~' => "`~` is permanently unavailable; use the named `Int.bit_not` function",
                     '^' => "`^` is permanently unavailable; use the named `Int.bit_xor` function",
@@ -1190,6 +1190,10 @@ mod tests {
         for source in ["@", "#", "$", "'", "`", "\\"] {
             assert_eq!(codes(source), vec!["closed-punctuation"], "{source:?}");
         }
+        assert_eq!(
+            lex("`").diagnostics[0].message,
+            "backticks quote neither strings nor identifiers — use `raw\"...\"` for a raw String or a canonical name"
+        );
         for (source, message) in [
             (
                 "~",

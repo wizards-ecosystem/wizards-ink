@@ -22,4 +22,13 @@ test "tree depth" {
     )
     assert tree_depth(tree) == 3
     assert tree_depth(Tree.Empty) == 0
+
+    var left = Tree.Empty
+    var right = Tree.Empty
+    for value in 1..=12 {
+        left = Tree.Node(value, left, Tree.Empty)
+        right = Tree.Node(value, Tree.Empty, right)
+    }
+    assert tree_depth(left) == 12
+    assert tree_depth(right) == 12
 }

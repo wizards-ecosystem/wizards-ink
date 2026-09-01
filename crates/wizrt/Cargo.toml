@@ -1,0 +1,13 @@
+[package]
+name = "wizrt"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "The portable no_std runtime and bytecode contract for Wizzy"
+readme = "README.md"
+keywords = ["wizzy", "runtime", "bytecode", "no-std"]
+categories = ["no-std", "compilers"]
+
+[dependencies]

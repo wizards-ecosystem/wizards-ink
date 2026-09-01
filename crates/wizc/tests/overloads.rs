@@ -19,16 +19,7 @@ fn session(source: &str) -> Session {
 
 /// Runs a checked session on the VM and returns what it printed.
 fn run(session: &Session) -> String {
-    let units: Vec<wizc::interp::ModuleUnit> = session
-        .modules
-        .iter()
-        .map(|m| wizc::interp::ModuleUnit {
-            name: m.name.clone(),
-            path: m.path.clone(),
-            source: &m.source,
-            ast: &m.lowered.module,
-        })
-        .collect();
+    let units: Vec<wizc::interp::ModuleUnit> = session.modules.iter().map(|m| m.unit()).collect();
     let mut out = Vec::new();
     wizc::vm::run_main(
         &session.checked,
@@ -42,16 +33,7 @@ fn run(session: &Session) -> String {
 }
 
 fn run_tree(session: &Session) -> String {
-    let units: Vec<wizc::interp::ModuleUnit> = session
-        .modules
-        .iter()
-        .map(|m| wizc::interp::ModuleUnit {
-            name: m.name.clone(),
-            path: m.path.clone(),
-            source: &m.source,
-            ast: &m.lowered.module,
-        })
-        .collect();
+    let units: Vec<wizc::interp::ModuleUnit> = session.modules.iter().map(|m| m.unit()).collect();
     let mut out = Vec::new();
     wizc::interp::run_main(
         &session.checked,
@@ -984,7 +966,7 @@ fn an_ambiguous_closure_pattern_leaves_no_candidate_tables() {
     let found = opened.diagnostics();
     assert_eq!(found.len(), 1, "{found:?}");
     assert_eq!(found[0].diagnostic.code, "ambiguous-call");
-    let ast = &opened.modules[0].lowered.module;
+    let ast = opened.modules[0].ast();
     let variant = ast
         .pats
         .iter()
@@ -997,11 +979,11 @@ fn an_ambiguous_closure_pattern_leaves_no_candidate_tables() {
         })
         .expect("the closure's variant pattern");
     assert!(
-        !opened.checked.module_tables[0]
+        !opened.checked.module_tables()[0]
             .pat_res
             .contains_key(&wizc::ast::PatId(variant as u32)),
         "a rejected candidate left pattern resolution behind: {:?}",
-        opened.checked.module_tables[0].pat_res
+        opened.checked.module_tables()[0].pat_res
     );
 }
 

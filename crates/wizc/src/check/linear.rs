@@ -840,6 +840,25 @@ impl<'a> Walk<'a> {
         }
     }
 
+    fn bind_borrowed(&mut self, pat: ast::PatId) {
+        let Some(ty) = self.tables.linear_pats.get(&pat).cloned() else {
+            return;
+        };
+        let Some(PatRes::Binding(slot)) = self.tables.pat_res.get(&pat) else {
+            return;
+        };
+        let slot = *slot;
+        self.state.insert(
+            slot,
+            Status {
+                name: self.ast.pat(pat).span,
+                ty,
+                ownership: Ownership::Borrowed,
+            },
+        );
+        self.blocks.last_mut().expect("a block").push(slot);
+    }
+
     /// Walks something that may not run at all: whatever it moves is moved on
     /// one path only, which is neither usable nor droppable afterwards.
     fn maybe(&mut self, expr: ExprId) {
@@ -1261,14 +1280,23 @@ impl<'a> Walk<'a> {
             StmtKind::Assign { target, value, .. } => {
                 self.expr(*value);
                 self.assign_target(*target, self.tables.linear_exprs.contains_key(value));
-                self.consume_result(*value);
                 // A store traps at the statement, not at an operand: an
                 // out-of-range index or an overflowing compound assignment
                 // raises here. The two backends name the raise differently —
                 // the VM by the statement, the tree walker by the place — so
                 // both spans carry the plan.
-                self.record_unwind(stmt.span);
-                self.record_unwind(self.ast.expr(*target).span);
+                let tuple = matches!(self.ast.expr(*target).kind, ExprKind::Tuple(_));
+                if tuple {
+                    // The RHS remains an unwind owner, with holes for fields
+                    // already transferred, until every target is written.
+                    self.record_unwind(stmt.span);
+                    self.record_assign_unwinds(*target);
+                }
+                self.consume_result(*value);
+                if !tuple {
+                    self.record_unwind(stmt.span);
+                    self.record_assign_unwinds(*target);
+                }
                 Flow::Normal
             }
             StmtKind::Expr(expr) => {
@@ -1306,6 +1334,20 @@ impl<'a> Walk<'a> {
         // `a.b = v`, `xs[i] = v`: the place is reached through its root.
         match self.ast.expr(target).kind.clone() {
             ExprKind::Field { base, .. } => {
+                if gives_linear {
+                    self.diagnostics.push(
+                        Diagnostic::error(
+                            "linear-element-overwritten",
+                            span,
+                            "assigning here cannot restore a linear value through a dynamic place",
+                        )
+                        .with_fixit(
+                            "move the containing value out before assigning its replacement",
+                            Vec::new(),
+                            crate::diagnostics::Applicability::MaybeIncorrect,
+                        ),
+                    );
+                }
                 self.borrow(base);
             }
             ExprKind::Index { base, index } => {
@@ -1328,10 +1370,20 @@ impl<'a> Walk<'a> {
             }
             ExprKind::Tuple(targets) => {
                 for target in targets {
-                    self.assign_target(target, false);
+                    let gives_linear = self.tables.linear_exprs.contains_key(&target);
+                    self.assign_target(target, gives_linear);
                 }
             }
             _ => {}
+        }
+    }
+
+    fn record_assign_unwinds(&mut self, target: ExprId) {
+        self.record_unwind(self.ast.expr(target).span);
+        if let ExprKind::Tuple(targets) = self.ast.expr(target).kind.clone() {
+            for target in targets {
+                self.record_assign_unwinds(target);
+            }
         }
     }
 
@@ -1367,12 +1419,13 @@ impl<'a> Walk<'a> {
             }
             Ownership::Live { moved } => {
                 let mut next = moved.clone();
-                let restored: Vec<Vec<u32>> = next
-                    .keys()
-                    .filter(|moved| moved.starts_with(path))
-                    .cloned()
-                    .collect();
-                if path.is_empty() || restored.is_empty() {
+                if let Some((_, at)) = next.iter().find(|(moved, _)| {
+                    path != moved.as_slice() && path.starts_with(moved.as_slice())
+                }) {
+                    self.move_error(span, *at, "the containing part was already moved");
+                    return;
+                }
+                if next.remove(path).is_none() {
                     self.diagnostics.push(
                         Diagnostic::error(
                             "resource-overwritten",
@@ -1387,15 +1440,6 @@ impl<'a> Walk<'a> {
                     );
                     return;
                 }
-                if let Some((_, at)) = next.iter().find(|(moved, _)| {
-                    path != moved.as_slice() && path.starts_with(moved.as_slice())
-                }) {
-                    self.move_error(span, *at, "the containing part was already moved");
-                    return;
-                }
-                for restored in restored {
-                    next.remove(&restored);
-                }
                 Some(next)
             }
         };
@@ -1405,41 +1449,58 @@ impl<'a> Walk<'a> {
     }
 
     fn for_loop(&mut self, loop_: &ast::ForLoop, span: Span) {
-        let (body, binder, iterator) = match loop_ {
+        let (body, binder, iterator, inout) = match loop_ {
             ast::ForLoop::Iter {
+                inout,
                 pat,
                 iterable,
                 body,
             } => {
-                self.expr(*iterable);
-                let iterator = self.tables.linear_exprs.get(iterable).cloned().map(|ty| {
-                    (
-                        self.tables.iter_slots[iterable],
-                        ty,
-                        self.ast.expr(*iterable).span,
-                    )
-                });
-                (*body, Some(*pat), iterator)
+                if *inout {
+                    self.borrow(*iterable);
+                } else {
+                    self.expr(*iterable);
+                }
+                let iterator = (!*inout)
+                    .then(|| self.tables.linear_exprs.get(iterable).cloned())
+                    .flatten()
+                    .map(|ty| {
+                        (
+                            self.tables.iter_slots[iterable],
+                            ty,
+                            self.ast.expr(*iterable).span,
+                        )
+                    });
+                (*body, Some(*pat), iterator, *inout)
             }
             ast::ForLoop::While { cond, body } => {
                 self.expr(*cond);
-                (*body, None, None)
+                (*body, None, None, false)
             }
-            ast::ForLoop::Infinite { body } => (*body, None, None),
+            ast::ForLoop::Infinite { body } => (*body, None, None, false),
         };
         let floor = self.blocks.len();
         if let Some((slot, ty, at)) = &iterator {
             self.open_block();
             self.declare(*slot, *at, ty.clone());
         }
-        if let ast::ForLoop::Iter { iterable, .. } = loop_ {
+        if let ast::ForLoop::Iter {
+            inout: false,
+            iterable,
+            ..
+        } = loop_
+        {
             self.consume_result(*iterable);
         }
         let before = self.state.clone();
         let continue_floor = self.blocks.len();
         if let Some(pattern) = binder {
             self.open_block();
-            self.bind_pattern(pattern);
+            if inout {
+                self.bind_borrowed(pattern);
+            } else {
+                self.bind_pattern(pattern);
+            }
         }
         self.loop_floors.push((floor, continue_floor));
         self.break_states.push(Vec::new());

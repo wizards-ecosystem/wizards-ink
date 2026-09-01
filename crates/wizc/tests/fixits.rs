@@ -26,7 +26,7 @@ fn diagnostics(source: &str) -> Vec<Diagnostic> {
         .cloned()
         .chain(
             checked
-                .module_tables
+                .module_tables()
                 .iter()
                 .flat_map(|t| t.diagnostics.iter().cloned()),
         )

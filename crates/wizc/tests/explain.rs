@@ -52,6 +52,9 @@ fn the_codes_that_matter_most_are_explained() {
         "non-exhaustive",
         "ambiguous-variant",
         "inout-needs-ref",
+        "amp-spacing",
+        "inout-for-list",
+        "inout-loop-pattern",
         "hole",
         "nondeterministic-driver",
         "nondeterministic-channel",
@@ -152,7 +155,7 @@ fn codes(source: &str) -> Vec<&'static str> {
         .map(|d| d.code)
         .chain(
             checked
-                .module_tables
+                .module_tables()
                 .iter()
                 .flat_map(|t| t.diagnostics.iter().map(|d| d.code)),
         )

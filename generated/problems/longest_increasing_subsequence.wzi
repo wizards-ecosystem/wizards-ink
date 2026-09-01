@@ -4,21 +4,11 @@ fn length_of_lis(numbers: List<Int>) -> Int {
     var piles = List<Int>()
 
     for number in numbers {
-        var low = 0
-        var high = piles.len()
-        for low < high {
-            let middle = low + (high - low) / 2
-            if piles[middle] < number {
-                low = middle + 1
-            } else {
-                high = middle
-            }
-        }
-
-        if low == piles.len() {
+        let pile = piles.insertion_point(number)
+        if pile == piles.len() {
             piles.push(number)
         } else {
-            piles[low] = number
+            piles[pile] = number
         }
     }
 

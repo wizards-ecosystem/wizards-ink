@@ -27,7 +27,7 @@ struct Sides {
 
 impl Sides {
     fn new(name: &str, base: &str, ours: &str, theirs: &str) -> Sides {
-        let dir = std::env::temp_dir().join(format!("wizzy-merge-{name}"));
+        let dir = std::env::temp_dir().join(format!("wizzy-merge-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("temp");
         let write = |what: &str, text: &str| {
@@ -92,6 +92,27 @@ fn two_sides_that_differ_only_in_effects_are_merged() {
         wizc::fmt::format(&merged).expect("the result formats"),
         merged,
         "the driver wrote something `wzi fmt` would rewrite"
+    );
+}
+
+#[test]
+fn different_public_headroom_is_left_for_a_human() {
+    let sides = Sides::new(
+        "public-headroom",
+        "pub fn work(n: Int) -> Int {\n    n + 1\n}\n",
+        "pub fn work(n: Int) -> Int uses io {\n    n + 1\n}\n",
+        "pub fn work(n: Int) -> Int uses fs.read {\n    n + 1\n}\n",
+    );
+    let output = sides.run();
+    assert!(
+        !output.status.success(),
+        "invented an unapproved public contract"
+    );
+    let merged = sides.ours_now();
+    assert!(merged.contains("uses io"), "ours disappeared: {merged}");
+    assert!(
+        merged.contains("uses fs.read"),
+        "theirs disappeared: {merged}"
     );
 }
 

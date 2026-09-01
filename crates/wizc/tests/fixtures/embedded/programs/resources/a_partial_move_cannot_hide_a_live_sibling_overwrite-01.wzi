@@ -1,0 +1,19 @@
+struct Pair {
+    first: Ledger
+    second: Ledger
+}
+
+struct Wrapper {
+    pair: Pair
+}
+
+fn main() uses io {
+    var wrapper = Wrapper(
+        pair: Pair(first: Ledger(name: "first"), second: Ledger(name: "second")),
+    )
+    close(wrapper.pair.first)
+    wrapper.pair = Pair(
+        first: Ledger(name: "replacement-first"),
+        second: Ledger(name: "replacement-second"),
+    )
+}

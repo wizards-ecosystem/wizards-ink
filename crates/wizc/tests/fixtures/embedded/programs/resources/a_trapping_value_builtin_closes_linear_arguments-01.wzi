@@ -1,0 +1,4 @@
+fn main() uses io {
+    let failure: Result<Int, Ledger> = Err(Ledger(name: "direct"))
+    let _ = failure.unwrap()
+}

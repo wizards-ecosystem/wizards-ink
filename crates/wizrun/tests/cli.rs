@@ -1,0 +1,82 @@
+use std::process::Command;
+
+use wizrt::{Body, Builtin, Callee, Image, Instruction as I, ValueType as T};
+
+fn artifact(name: &str) -> (std::path::PathBuf, Vec<u8>) {
+    let image = Image::new(
+        0,
+        vec!["detached".to_string()],
+        vec![
+            Body::new(
+                vec![],
+                T::Unit,
+                2,
+                vec![
+                    I::String { dst: 0, string: 0 },
+                    I::Call {
+                        dst: 1,
+                        callee: Callee::Builtin(Builtin::Print),
+                        arguments: 0,
+                        count: 1,
+                    },
+                    I::Return { src: 1 },
+                ],
+            )
+            .unwrap(),
+        ],
+    )
+    .unwrap();
+    let bytes = wizrt::encode(&image).unwrap();
+    let path = std::env::temp_dir().join(format!("wizrun-{}-{name}.wzb", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    (path, bytes)
+}
+
+#[test]
+fn the_runner_executes_an_artifact_without_the_compiler() {
+    let (path, bytes) = artifact("valid");
+    std::fs::write(&path, bytes).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_wizrun"))
+        .arg(&path)
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    assert_eq!(output.stdout, b"detached\n");
+    assert!(output.stderr.is_empty());
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn the_runner_rejects_corrupt_bytes_before_execution() {
+    let (path, mut bytes) = artifact("corrupt");
+    bytes[8] = 2;
+    std::fs::write(&path, bytes).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_wizrun"))
+        .arg(&path)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("version is unsupported"));
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn the_runner_rejects_an_oversized_sparse_file_before_reading_its_contents() {
+    let (path, _) = artifact("oversized");
+    let file = std::fs::File::create(&path).unwrap();
+    file.set_len(wizrt::MAX_ARTIFACT_BYTES as u64 + 1).unwrap();
+    drop(file);
+
+    let output = Command::new(env!("CARGO_BIN_EXE_wizrun"))
+        .arg(&path)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&output.stderr).contains(&format!(
+        "artifact exceeds the {}-byte limit",
+        wizrt::MAX_ARTIFACT_BYTES
+    )));
+    std::fs::remove_file(path).unwrap();
+}

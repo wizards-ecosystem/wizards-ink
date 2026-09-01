@@ -3,17 +3,17 @@ use std::collections::{HashSet, VecDeque};
 
 use crate::ast::{self, BinOp, ExprId, PatId, StrPart, UnOp};
 use crate::check::linear::Drop;
-use crate::check::types::{ConstId, FnId, ModuleId, Ty};
+use crate::check::types::{BuiltinId, ConstId, FnId, ModuleId, Ty};
 use crate::check::{
     ArgSource, CallRes, CallTarget, CaptureSource, Checked, IndexKind, ModuleTables, NameRes,
     PatRes,
 };
 use crate::interp::value::{
     Capture, ClosureValue, Heap, MapKey, Value, WzList, WzMap, checked_float, cleanup_plan,
-    compare_values, float_binary, format_value, iter_advance, iter_element, iter_len,
-    range_slice_bounds, render_display, slice_list, take_iter_element, values_equal,
+    cleanup_values, compare_values, float_binary, format_value, iter_advance, iter_element,
+    iter_len, range_slice_bounds, render_display, slice_list, take_iter_element, values_equal,
 };
-use crate::interp::{ModuleUnit, Panic, StackEntry};
+use crate::interp::{CallAdmission, ModuleUnit, Panic, StackEntry};
 use crate::span::Span;
 
 mod machine;
@@ -53,6 +53,8 @@ struct Frame {
     temps: Vec<u32>,
     cells: HashSet<u32>,
     captures: Vec<Capture>,
+    /// Complete parameters owned by a rejected call, newest first.
+    entry_drops: Option<Vec<machine::OwnedDrop>>,
 }
 
 enum Slot {
@@ -69,6 +71,7 @@ enum Proj {
     Slice(Value),
 }
 
+#[derive(Clone)]
 struct Place {
     root: NameRes,
     projs: Vec<Proj>,
@@ -76,7 +79,7 @@ struct Place {
 }
 
 impl<'a> Interp<'a> {
-    pub fn new(
+    pub(crate) fn new(
         checked: &'a Checked,
         units: &'a [ModuleUnit<'a>],
         driver: &'a mut dyn crate::runtime::RuntimeDriver,
@@ -104,17 +107,17 @@ impl<'a> Interp<'a> {
         self.checked.tables(module)
     }
 
-    /// One builtin, wrapping its panic back into a signal.
+    /// Runs one shared builtin implementation.
     fn run_builtin(
         &mut self,
         kind: crate::check::world::Builtin,
         args: Vec<Value>,
+        retain: &[bool],
         module: ModuleId,
         span: Span,
-    ) -> Flow<(Value, Option<Value>)> {
+    ) -> crate::interp::builtins::Outcome {
         let host: &mut dyn crate::interp::builtins::Host = self;
-        host.builtin(kind, args, module, span)
-            .map_err(|panic| Box::new(Signal::Panic(*panic)))
+        host.builtin(kind, args, retain, module, span)
     }
 
     pub(crate) fn panic_at(
@@ -190,6 +193,7 @@ impl<'a> Interp<'a> {
             temps: Vec::new(),
             cells: info.cells.clone(),
             captures: Vec::new(),
+            entry_drops: None,
         }
     }
 
@@ -206,6 +210,7 @@ impl<'a> Interp<'a> {
             temps: Vec::new(),
             cells: HashSet::new(),
             captures: Vec::new(),
+            entry_drops: None,
         }
     }
 
@@ -780,12 +785,23 @@ impl<'a> Interp<'a> {
     /// lives, a direct slot is emptied for the duration — and the uniqueness
     /// [ADR-0010](../../../../docs/decisions/0010-memory-optimized-rc.md) counts
     /// on survives the write.
-    fn place_write(&mut self, frame: &mut Frame, place: &Place, new: Value) -> Flow<()> {
+    fn place_write(
+        &mut self,
+        frame: &mut Frame,
+        place: &Place,
+        new: Value,
+    ) -> Result<(), (Box<Signal>, Value)> {
         let module = frame.module;
-        self.at_root(frame, place.root, |me, root| {
-            me.swap_projected(root, &place.projs, Some(new), module, place.span)
-        })
-        .map(|_| ())
+        let mut new = Some(new);
+        match self.at_root(frame, place.root, |me, root| {
+            me.swap_projected(root, &place.projs, &mut new, module, place.span)
+        }) {
+            Ok(_) => Ok(()),
+            Err(signal) => Err((
+                signal,
+                new.expect("a failed place write has not consumed its value"),
+            )),
+        }
     }
 
     /// Moves a place's value out, leaving `()` behind.
@@ -796,8 +812,9 @@ impl<'a> Interp<'a> {
     /// panic, which ends the program.
     fn place_take(&mut self, frame: &mut Frame, place: &Place) -> Flow<Value> {
         let module = frame.module;
+        let mut new = None;
         let taken = self.at_root(frame, place.root, |me, root| {
-            me.swap_projected(root, &place.projs, None, module, place.span)
+            me.swap_projected(root, &place.projs, &mut new, module, place.span)
         })?;
         Ok(taken.expect("a take moves a value out or panics"))
     }
@@ -858,14 +875,14 @@ impl<'a> Interp<'a> {
         &self,
         target: &mut Value,
         projs: &[Proj],
-        new: Option<Value>,
+        new: &mut Option<Value>,
         module: ModuleId,
         span: Span,
     ) -> Flow<Option<Value>> {
         let Some((first, rest)) = projs.split_first() else {
             return Ok(Some(std::mem::replace(
                 target,
-                new.unwrap_or_else(Value::unit),
+                new.take().unwrap_or_else(Value::unit),
             )));
         };
         match (first, target) {
@@ -893,17 +910,20 @@ impl<'a> Interp<'a> {
                     // Writing to a key a map does not have is how it gains
                     // one; moving out of one is the missing key a read
                     // reports.
-                    return match new {
+                    return match new.take() {
                         Some(value) if rest.is_empty() => {
-                            map.insert(key.clone(), value);
+                            let _ = map.insert(key.clone(), value);
                             Ok(None)
                         }
-                        _ => Err(self.panic_at(module, span, "no value for this key")),
+                        value => {
+                            *new = value;
+                            Err(self.panic_at(module, span, "no value for this key"))
+                        }
                     };
                 }
                 let slot = map.get_mut(key).expect("just checked");
                 if rest.is_empty() {
-                    let previous = std::mem::replace(slot, new.unwrap_or_else(Value::unit));
+                    let previous = std::mem::replace(slot, new.take().unwrap_or_else(Value::unit));
                     return Ok(Some(previous));
                 }
                 // Out and back rather than through, so the entry keeps its
@@ -920,12 +940,15 @@ impl<'a> Interp<'a> {
                 let len = items.len();
                 let (a, b) = self.slice_bounds(range, len, module, span)?;
                 if rest.is_empty() {
-                    return match new {
+                    return match new.take() {
                         Some(Value::List(seg)) => {
                             items.replace_range(a..b, seg);
                             Ok(None)
                         }
-                        Some(_) => unreachable!("slice assignment type survived checking"),
+                        Some(value) => {
+                            *new = Some(value);
+                            unreachable!("slice assignment type survived checking")
+                        }
                         None => Ok(Some(Value::List(items.slice(a, b)))),
                     };
                 }

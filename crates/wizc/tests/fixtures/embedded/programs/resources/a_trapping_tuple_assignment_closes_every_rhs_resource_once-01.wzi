@@ -1,0 +1,12 @@
+fn main() uses io {
+    var first = Ledger(name: "old-first")
+    var second = Ledger(name: "old-second")
+    var values = [0]
+    close(first)
+    close(second)
+    (first, values[4], second) = (
+        Ledger(name: "new-first"),
+        1,
+        Ledger(name: "new-second"),
+    )
+}

@@ -1,8 +1,11 @@
 # Wizzy v0.1 Spec — 9. Modules, Projects, and Testing
 
 Decisions: [ADR-0052](../decisions/0052-imports-name-their-binding.md),
-[ADR-0075](../decisions/0075-naming-grammar-and-semantic-renames.md), and
-[ADR-0081](../decisions/0081-opaque-types-seal-construction.md).
+[ADR-0075](../decisions/0075-naming-grammar-and-semantic-renames.md),
+[ADR-0081](../decisions/0081-opaque-types-seal-construction.md),
+[ADR-0093](../decisions/0093-an-import-may-name-a-type.md),
+[ADR-0102](../decisions/0102-editor-buffers-are-program-inputs.md), and
+[ADR-0105](../decisions/0105-entry-errors-are-host-outcomes.md).
 
 ## Project layout
 
@@ -26,6 +29,11 @@ version = "0.1.0"
 [dependencies]
 # third-party packages, post-v0.1: http = "1.2"
 ```
+
+`src/` and `tests/` share one project-module namespace. Two `.wzi` files with the same
+filename stem are `duplicate-module`, including when one test file is loaded directly;
+the loader never chooses one by directory search order. A module filename must have a
+valid Unicode stem, and unreadable project directories or entries are host load errors.
 
 ## Modules and imports
 
@@ -153,7 +161,16 @@ hand-maintained subset.
 callbacks therefore run on the guest stack and may suspend. Bootstrap operations include
 sorted `fs.list_dir`, exact non-newline `io.eprint`, and structured `exit`. An entry point
 is either `fn main()` or `fn main() -> Result<(), E>` where `E: Show`; `Err` writes the
-shown error to stderr and requests exit code 1.
+shown error to host stderr and returns process code 1. This is host outcome mapping, not
+an implicit guest `io` or `proc` operation
+([ADR-0105](../decisions/0105-entry-errors-are-host-outcomes.md)).
+
+`std.fs.Error` is the public transparent enum `NotFound(String)`,
+`PermissionDenied(String)`, or `Other(String)`. The first two payloads are the requested
+path; `Other` carries `"{path}: {host-message}"`. A module import permits the fully
+qualified `fs.Error.NotFound(path)` spelling. Importing the type itself permits
+`FsError.NotFound(path)` and brings its variants into bare construction and pattern scope
+under the ordinary ambiguity rules.
 
 Each standard module declares the nominal effect identities its primitives carry. The
 compiler has builtin primitive descriptors but no closed list of user-declarable effect

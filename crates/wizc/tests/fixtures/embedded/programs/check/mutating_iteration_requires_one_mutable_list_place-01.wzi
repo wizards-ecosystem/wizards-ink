@@ -1,0 +1,12 @@
+struct State {
+    xs: List<Int>
+    count: Int
+}
+
+fn main() {
+    var state = State(xs: [1, 2], count: 0)
+    for inout x in &state.xs {
+        state.count += 1
+        x += state.count
+    }
+}

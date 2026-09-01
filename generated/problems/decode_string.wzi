@@ -5,19 +5,7 @@ fn digit_value(character: String) -> Int? {
     }
 }
 
-fn repeated(text: String, times: Int) -> String {
-    var copies = List<String>()
-    for _copy in 0..times {
-        copies.push(text)
-    }
-    copies.join("")
-}
-
-/// Decodes from `at` until the string ends or an unmatched `]` is reached,
-/// leaving `at` on that `]`.
-fn decode_run(characters: List<String>, at: inout Int) -> String {
-    var parts = List<String>()
-
+fn decode_run(characters: List<String>, at: inout Int, decoded: inout List<String>) {
     for at < characters.len() {
         let character = characters[at]
         if character == "]" {
@@ -34,23 +22,35 @@ fn decode_run(characters: List<String>, at: inout Int) -> String {
                 }
 
                 at += 1 // the `[`
-                let body = decode_run(characters, &at)
+                let start = decoded.len()
+                decode_run(characters, &at, &decoded)
                 at += 1 // the `]`
-                parts.push(repeated(body, times))
+                let end = decoded.len()
+
+                if times == 0 {
+                    decoded[start..end] = []
+                } else {
+                    for _ in 1..times {
+                        for i in start..end {
+                            let part = decoded[i]
+                            decoded.push(part)
+                        }
+                    }
+                }
             }
             None => {
-                parts.push(character)
+                decoded.push(character)
                 at += 1
             }
         }
     }
-
-    parts.join("")
 }
 
 fn decode_string(text: String) -> String {
     var at = 0
-    decode_run(text.chars(), &at)
+    var decoded = List<String>()
+    decode_run(text.chars(), &at, &decoded)
+    decoded.join("")
 }
 
 test "the official examples" {
@@ -68,6 +68,8 @@ test "nesting, multi-digit counts and empty bodies" {
     assert decode_string("2[2[2[z]]]") == "zzzzzzzz"
     assert decode_string("a2[b3[c]]d") == "abcccbcccd"
     assert decode_string("2[]") == ""
+    assert decode_string("1[1[1[abcdefgh]]]") == "abcdefgh"
+    assert decode_string("2[1[ab]2[c]]") == "abccabcc"
 }
 
 fn main() uses io {

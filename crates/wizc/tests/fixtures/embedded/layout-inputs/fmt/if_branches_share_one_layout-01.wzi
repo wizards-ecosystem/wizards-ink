@@ -1,0 +1,22 @@
+fn first_is_long(condition: Bool) -> String {
+    if condition { "012345678901234567890123456789012345678901234567890123456789" } else { "short" }
+}
+
+fn last_is_long(condition: Bool) -> String {
+    if condition { "short" } else { "012345678901234567890123456789012345678901234567890123456789" }
+}
+
+fn one_chain(first: Bool, second: Bool) -> String {
+    if first { "first" } else if second { "012345678901234567890123456789012345678901234567890123456789" } else { "last" }
+}
+
+fn one_branch_has_statements(condition: Bool) -> Int {
+    if condition {
+        let value = 1
+        value + 1
+    } else { 0 }
+}
+
+fn compact(condition: Bool) -> Int {
+    if condition { 1 } else { 2 }
+}

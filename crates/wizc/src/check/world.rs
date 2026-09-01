@@ -562,6 +562,8 @@ struct BuiltinMetadata {
     crosses_driver: bool,
     effects: &'static [&'static str],
     bounds: &'static [(u32, Trait)],
+    cleanup_params: &'static [u32],
+    normal_cleanup_params: &'static [u32],
 }
 
 fn builtin_metadata(kind: Builtin) -> BuiltinMetadata {
@@ -574,6 +576,26 @@ fn builtin_metadata(kind: Builtin) -> BuiltinMetadata {
         crosses_driver: false,
         effects: &[],
         bounds,
+        cleanup_params: &[],
+        normal_cleanup_params: &[],
+    };
+    let pure_cleanup = |bounds, cleanup_params| BuiltinMetadata {
+        behavior: BuiltinBehavior::default(),
+        determinism: D::Allowed,
+        crosses_driver: false,
+        effects: &[],
+        bounds,
+        cleanup_params,
+        normal_cleanup_params: cleanup_params,
+    };
+    let pure_panic_cleanup = |bounds, cleanup_params| BuiltinMetadata {
+        behavior: BuiltinBehavior::default(),
+        determinism: D::Allowed,
+        crosses_driver: false,
+        effects: &[],
+        bounds,
+        cleanup_params,
+        normal_cleanup_params: &[],
     };
     let driver = |effects, behavior, determinism| BuiltinMetadata {
         behavior,
@@ -581,6 +603,8 @@ fn builtin_metadata(kind: Builtin) -> BuiltinMetadata {
         crosses_driver: true,
         effects,
         bounds: &[],
+        cleanup_params: &[],
+        normal_cleanup_params: &[],
     };
     let state = BuiltinBehavior {
         state: true,
@@ -634,6 +658,8 @@ fn builtin_metadata(kind: Builtin) -> BuiltinMetadata {
             crosses_driver: false,
             effects: &[],
             bounds: &[],
+            cleanup_params: &[],
+            normal_cleanup_params: &[],
         },
         B::ChanNew => BuiltinMetadata {
             behavior: state,
@@ -641,6 +667,8 @@ fn builtin_metadata(kind: Builtin) -> BuiltinMetadata {
             crosses_driver: false,
             effects: &[],
             bounds: &[(0, Trait::Data)],
+            cleanup_params: &[],
+            normal_cleanup_params: &[],
         },
         B::ChanSend => BuiltinMetadata {
             behavior: state_suspend,
@@ -648,6 +676,8 @@ fn builtin_metadata(kind: Builtin) -> BuiltinMetadata {
             crosses_driver: false,
             effects: &[],
             bounds: &[],
+            cleanup_params: &[],
+            normal_cleanup_params: &[],
         },
         B::ChanReceive => BuiltinMetadata {
             behavior: state_suspend,
@@ -655,6 +685,8 @@ fn builtin_metadata(kind: Builtin) -> BuiltinMetadata {
             crosses_driver: false,
             effects: &[],
             bounds: &[],
+            cleanup_params: &[],
+            normal_cleanup_params: &[],
         },
         B::ChanClose => BuiltinMetadata {
             behavior: state,
@@ -662,17 +694,19 @@ fn builtin_metadata(kind: Builtin) -> BuiltinMetadata {
             crosses_driver: false,
             effects: &[],
             bounds: &[],
+            cleanup_params: &[],
+            normal_cleanup_params: &[],
         },
         B::ListSort => pure(&[(0, Trait::Ord)]),
         B::HeapPeek => pure(&[(0, Trait::Ord), (0, Trait::Copy)]),
         B::HeapNew | B::HeapPush | B::HeapPop => pure(&[(0, Trait::Ord)]),
-        B::ListGet | B::DequeFront | B::DequeBack | B::ListMin | B::ListMax => {
-            pure(&[(0, Trait::Copy)])
-        }
+        B::ListGet | B::DequeFront | B::DequeBack => pure(&[(0, Trait::Copy)]),
+        B::ListMin | B::ListMax => pure(&[(0, Trait::Ord), (0, Trait::Copy)]),
         B::ListSorted | B::ListInsertionPoint => pure(&[(0, Trait::Ord)]),
         B::ListContains | B::ListIndexOf => pure(&[(0, Trait::Eq)]),
-        B::MapNew | B::MapLen | B::MapContainsKey | B::MapRemove | B::MapKeys => {
-            pure(&[(0, Trait::Hash), (0, Trait::Copy)])
+        B::MapNew | B::MapRemove => pure(&[(0, Trait::Hash), (0, Trait::Copy)]),
+        B::MapLen | B::MapContainsKey | B::MapKeys => {
+            pure_cleanup(&[(0, Trait::Hash), (0, Trait::Copy)], &[1])
         }
         B::MapValues | B::MapFirst => pure(&[(0, Trait::Hash), (0, Trait::Copy), (1, Trait::Copy)]),
         B::SetNew
@@ -719,7 +753,6 @@ fn builtin_metadata(kind: Builtin) -> BuiltinMetadata {
         | B::CheckedIntOf
         | B::ListPush
         | B::ListPop
-        | B::ListLen
         | B::ListSwap
         | B::ListJoin
         | B::ListConcat
@@ -732,8 +765,6 @@ fn builtin_metadata(kind: Builtin) -> BuiltinMetadata {
         | B::DequePushBack
         | B::DequePopFront
         | B::DequePopBack
-        | B::DequeLen
-        | B::HeapLen
         | B::StrLen
         | B::StrByteCount
         | B::StrSlice
@@ -752,14 +783,12 @@ fn builtin_metadata(kind: Builtin) -> BuiltinMetadata {
         | B::StrParseFloat
         | B::StrCodePoint
         | B::IntCharacter
-        | B::OptUnwrap
-        | B::OptUnwrapOr
-        | B::OptIsSome
-        | B::OptIsNone
-        | B::ResUnwrap
-        | B::ResUnwrapOr
-        | B::ResIsOk
-        | B::ResIsErr => pure(&[]),
+        | B::OptUnwrap => pure(&[]),
+        B::ListLen | B::DequeLen | B::HeapLen | B::OptUnwrapOr | B::OptIsSome | B::OptIsNone => {
+            pure_cleanup(&[], &[0])
+        }
+        B::ResUnwrap => pure_panic_cleanup(&[], &[1]),
+        B::ResUnwrapOr | B::ResIsOk | B::ResIsErr => pure_cleanup(&[], &[0, 1]),
     }
 }
 
@@ -778,6 +807,14 @@ pub fn builtin_crosses_driver(kind: Builtin) -> bool {
 /// The primitive effects a builtin performs. Standard modules own these names.
 pub fn builtin_effects(kind: Builtin) -> &'static [&'static str] {
     builtin_metadata(kind).effects
+}
+
+pub fn builtin_cleanup_params(kind: Builtin) -> &'static [u32] {
+    builtin_metadata(kind).cleanup_params
+}
+
+pub fn builtin_normal_cleanup_params(kind: Builtin) -> &'static [u32] {
+    builtin_metadata(kind).normal_cleanup_params
 }
 
 /// Every effect some primitive can actually perform.
@@ -900,10 +937,7 @@ impl World {
         }
     }
 
-    /// Whether a resource is anywhere in this type. `Option` and `Result` are
-    /// the two wrappers that may carry one — they are how a fallible or absent
-    /// value is spelled, not containers that could duplicate it — so a value
-    /// of such a type is linear too.
+    /// Whether a nominal resource may occur anywhere in this type.
     pub fn holds_resource(&self, ty: &Ty) -> bool {
         self.resource_shapes.of(self, ty) != ResourceFormula::default()
     }
@@ -1145,7 +1179,7 @@ impl World {
                 span: Span::new(0, 0),
                 variants: vec![
                     ("NotFound".into(), vec![Str]),
-                    ("Permission".into(), vec![Str]),
+                    ("PermissionDenied".into(), vec![Str]),
                     ("Other".into(), vec![Str]),
                 ],
                 is_pub: true,

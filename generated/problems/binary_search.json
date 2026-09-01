@@ -1,5 +1,5 @@
 {
-  "schema": 1,
+  "schema": 2,
   "id": "binary_search",
   "problem": "Binary Search",
   "source": "LeetCode 704; half-open interval reference",

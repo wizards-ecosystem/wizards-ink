@@ -117,7 +117,8 @@ surface_map!(stmt_key, StmtKind, STMT_KEYS, {
 });
 
 surface_map!(for_key, ForLoop, FOR_KEYS, {
-    ForLoop::Iter { .. } => "for.iter",
+    ForLoop::Iter { inout: false, .. } => "for.iter",
+    ForLoop::Iter { inout: true, .. } => "for.inout_iter",
     ForLoop::While { .. } => "for.while_recovery",
     ForLoop::Infinite { .. } => "for.infinite_recovery",
 });

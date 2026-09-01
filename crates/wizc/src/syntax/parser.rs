@@ -203,7 +203,7 @@ impl<'s> Parser<'s> {
             Some(&i) => self.lexed.tokens.get(i + 1).is_some_and(|t| {
                 !matches!(
                     t.kind,
-                    T::Whitespace | T::Newline | T::Comment | T::DocComment
+                    T::Whitespace | T::Newline | T::Comment | T::DocComment | T::Eof
                 )
             }),
             None => false,
@@ -245,7 +245,7 @@ impl<'s> Parser<'s> {
             Some(&i) => self.lexed.tokens.get(i + 1).is_some_and(|t| {
                 !matches!(
                     t.kind,
-                    T::Whitespace | T::Newline | T::Comment | T::DocComment
+                    T::Whitespace | T::Newline | T::Comment | T::DocComment | T::Eof
                 )
             }),
             None => false,
@@ -956,8 +956,25 @@ impl<'s> Parser<'s> {
         if self.at(T::LBrace) {
             self.block();
         } else if self.for_is_iteration() {
+            let inout = self.eat(T::Inout);
             self.pattern();
             self.expect(T::In);
+            if inout {
+                if self.at(T::Amp) {
+                    if !self.flush_right() {
+                        self.err_here(
+                            "amp-spacing",
+                            "`&` must be flush against the collection it mutates",
+                        );
+                    }
+                    self.advance();
+                } else {
+                    self.err_here(
+                        "inout-needs-ref",
+                        "mutating iteration needs `&` before its collection place",
+                    );
+                }
+            }
             self.expr(0);
             self.block();
         } else {
@@ -2381,6 +2398,20 @@ mod tests {
         parse_ok(
             "fn f(u: User) -> Int {\n    match u {\n        User(id: n,\n            ..) => n\n    }\n}\n",
         );
+
+        let source = "fn f() {\n    let x = a\n        -";
+        let lexed = lex(source);
+        let parsed = parse(source, &lexed);
+        assert_eq!(
+            parsed
+                .tree
+                .nodes
+                .iter()
+                .filter(|node| node.kind == ExprStmt)
+                .count(),
+            0,
+            "the synthetic EOF is not an operand touching `-`"
+        );
     }
 
     #[test]
@@ -2419,10 +2450,21 @@ mod tests {
     #[test]
     fn one_loop_forms() {
         parse_ok("fn f() {\n    for user in users {\n        print(user)\n    }\n}\n");
+        parse_ok(
+            "fn f() {\n    for inout user in &users {\n        user.active = true\n    }\n}\n",
+        );
         parse_ok("fn f() {\n    for i in 0..10 {\n        print(\"{i}\")\n    }\n}\n");
         parse_ok("fn f() {\n    for count < limit {\n        count += 1\n    }\n}\n");
         parse_ok("fn f() {\n    for {\n        break\n    }\n}\n");
         parse_ok("fn f() {\n    for (k, v) in pairs {\n        continue\n    }\n}\n");
+        assert_eq!(
+            parse_codes("fn f() {\n    for inout x in xs {\n    }\n}\n"),
+            vec!["inout-needs-ref"]
+        );
+        assert_eq!(
+            parse_codes("fn f() {\n    for inout x in & xs {\n    }\n}\n"),
+            vec!["amp-spacing"]
+        );
     }
 
     #[test]

@@ -1,9 +1,6 @@
 fn coin_change(coins: List<Int>, amount: Int) -> Int? {
     let unreachable = amount + 1
-    var fewest = List<Int>()
-    for _slot in 0..=amount {
-        fewest.push(unreachable)
-    }
+    var fewest = filled(count: amount + 1, value: unreachable)
     fewest[0] = 0
 
     for total in 1..=amount {

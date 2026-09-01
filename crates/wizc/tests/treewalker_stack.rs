@@ -3,15 +3,7 @@ use wizc::project::{self, ModuleData};
 use wizc::vm;
 
 fn units(modules: &[ModuleData]) -> Vec<ModuleUnit<'_>> {
-    modules
-        .iter()
-        .map(|module| ModuleUnit {
-            name: module.name.clone(),
-            path: module.path.clone(),
-            source: &module.source,
-            ast: &module.lowered.module,
-        })
-        .collect()
+    modules.iter().map(|module| module.unit()).collect()
 }
 
 fn both(depth: usize) -> ((String, String), (String, String)) {
@@ -39,7 +31,7 @@ fn run_both(source: String) -> ((String, String), (String, String)) {
         assert!(diagnostics.is_empty(), "{}: {diagnostics:?}", module.name);
     }
     let checked = project::check_modules(&modules, 0);
-    for (module, tables) in modules.iter().zip(&checked.module_tables) {
+    for (module, tables) in modules.iter().zip(checked.module_tables()) {
         assert!(
             tables.diagnostics.is_empty(),
             "{}: {:?}",

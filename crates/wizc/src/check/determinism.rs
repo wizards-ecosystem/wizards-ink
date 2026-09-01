@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use crate::ast::{self, ExprId, ExprKind, PatId, StmtKind};
-use crate::check::types::{FnId, ModuleId, Ty};
+use crate::check::types::{BuiltinId, FnId, ModuleId, Ty};
 use crate::check::world::{self, World};
 use crate::check::{
     ArgSource, CallTarget, CaptureSource, IndexKind, ModuleTables, NameRes, PatRes,
@@ -379,12 +379,14 @@ fn projections_overlap(left: &Projection, right: &Projection) -> bool {
         (Projection::Field(left), Projection::Field(right)) => left == right,
         (Projection::Variant(left), Projection::Variant(right)) => left == right,
         (Projection::Element(left), Projection::Element(right))
-        | (Projection::MapKey(left), Projection::MapKey(right)) => {
-            matches!(left, IndexKey::Any) || matches!(right, IndexKey::Any) || left == right
-        }
+        | (Projection::MapKey(left), Projection::MapKey(right)) => index_keys_overlap(left, right),
         (Projection::TaskResult, Projection::TaskResult) => true,
         _ => false,
     }
+}
+
+fn index_keys_overlap(left: &IndexKey, right: &IndexKey) -> bool {
+    matches!(left, IndexKey::Any) || matches!(right, IndexKey::Any) || left == right
 }
 
 fn projection_is_precise(projection: &Projection) -> bool {
@@ -1228,6 +1230,8 @@ impl Checker<'_> {
             }
             ExprKind::MapLit(entries) => {
                 let mut found = ChannelValue::default();
+                let mut values = Vec::with_capacity(entries.len());
+                let type_args = state.type_args.last().cloned().unwrap_or_default();
                 for (key, value) in entries {
                     let index = self.index_key(module, key);
                     found.merge(
@@ -1235,11 +1239,45 @@ impl Checker<'_> {
                             .walk_expr(module, key, env, owner, state)
                             .prefixed(Projection::MapKey(index.clone())),
                     );
-                    found.merge(
-                        &self
-                            .walk_expr(module, value, env, owner, state)
-                            .prefixed(Projection::Element(index)),
-                    );
+                    let stored = self.walk_expr(module, value, env, owner, state);
+                    if matches!(index, IndexKey::Any) {
+                        found.merge(&stored.clone().prefixed(Projection::Element(index.clone())));
+                    } else {
+                        found.replace(&[Projection::Element(index.clone())], stored.clone());
+                    }
+                    let ty = self.tables(module).expr_tys.get(&value).cloned().map(|ty| {
+                        if type_args.is_empty() {
+                            ty
+                        } else {
+                            ty.instantiate(&type_args)
+                        }
+                    });
+                    values.push((index, ty, stored));
+                }
+                let mut later = HashSet::new();
+                let mut later_any = false;
+                let mut has_later = false;
+                for (index, ty, stored) in values.into_iter().rev() {
+                    let displaced = match &index {
+                        IndexKey::Any => has_later,
+                        known => later_any || later.contains(known),
+                    };
+                    if displaced && let Some(ty) = &ty {
+                        self.walk_value_cleanup(
+                            Site::new(module, node.span),
+                            ty,
+                            &stored,
+                            &[],
+                            owner,
+                            state,
+                        );
+                    }
+                    has_later = true;
+                    if matches!(index, IndexKey::Any) {
+                        later_any = true;
+                    } else {
+                        later.insert(index);
+                    }
                 }
                 found
             }
@@ -1330,32 +1368,51 @@ impl Checker<'_> {
                     ChannelValue::default()
                 }
             });
-            if !self.world.cleanup_params(&ty).is_empty()
-                && let Some(facts) = state.facts.as_mut()
-            {
-                facts.unknown_cleanups.insert(Site::new(module, at));
-            }
-            for leaf in self.cleanup_leaves(&ty, &drop.moved) {
-                let actual = if leaf.imprecise {
-                    ChannelValue::unknown()
-                } else {
-                    stored.projected_path(&leaf.path)
-                };
-                let close_type_args = if leaf.imprecise {
-                    vec![Ty::Error; self.world.fn_info(leaf.close).generics as usize]
-                } else {
-                    self.cleanup_type_args(leaf.close, &leaf.ty)
-                };
-                self.walk_named(
-                    leaf.close,
-                    vec![actual],
-                    Vec::new(),
-                    close_type_args,
-                    Site::new(module, at),
-                    owner,
-                    state,
-                );
-            }
+            self.walk_value_cleanup(
+                Site::new(module, at),
+                &ty,
+                &stored,
+                &drop.moved,
+                owner,
+                state,
+            );
+        }
+    }
+
+    fn walk_value_cleanup(
+        &mut self,
+        site: Site,
+        ty: &Ty,
+        stored: &ChannelValue,
+        moved: &[Vec<u32>],
+        owner: Owner,
+        state: &mut WalkState,
+    ) {
+        if !self.world.cleanup_params(ty).is_empty()
+            && let Some(facts) = state.facts.as_mut()
+        {
+            facts.unknown_cleanups.insert(site);
+        }
+        for leaf in self.cleanup_leaves(ty, moved) {
+            let actual = if leaf.imprecise {
+                ChannelValue::unknown()
+            } else {
+                stored.projected_path(&leaf.path)
+            };
+            let close_type_args = if leaf.imprecise {
+                vec![Ty::Error; self.world.fn_info(leaf.close).generics as usize]
+            } else {
+                self.cleanup_type_args(leaf.close, &leaf.ty)
+            };
+            self.walk_named(
+                leaf.close,
+                vec![actual],
+                Vec::new(),
+                close_type_args,
+                site,
+                owner,
+                state,
+            );
         }
     }
 
@@ -1578,21 +1635,37 @@ impl Checker<'_> {
                 state.loops.push(Site::new(module, stmt.span));
                 match loop_kind {
                     ast::ForLoop::Iter {
+                        inout,
                         pat,
                         iterable,
                         body,
                     } => {
-                        let iterable = self.walk_expr(module, *iterable, env, owner, state);
+                        let iterable_value = self.walk_expr(module, *iterable, env, owner, state);
                         let before = env.clone();
                         let mut inside = before.clone();
                         self.bind_pattern(
                             module,
                             *pat,
-                            iterable.projected(&Projection::Element(IndexKey::Any)),
+                            iterable_value.projected(&Projection::Element(IndexKey::Any)),
                             &mut inside,
                             state.suspensions,
                         );
                         self.walk_expr(module, *body, &mut inside, owner, state);
+                        if *inout {
+                            let Some(PatRes::Binding(binder)) =
+                                self.tables(module).pat_res.get(pat)
+                            else {
+                                unreachable!(
+                                    "a mutating iteration binder survived checking without one slot"
+                                )
+                            };
+                            let value = inside.locals.get(binder).cloned().unwrap_or_default();
+                            let mut updated = iterable_value;
+                            updated.replace(&[Projection::Element(IndexKey::Any)], value);
+                            let assigned =
+                                self.assign_place(module, *iterable, updated, &mut inside);
+                            debug_assert!(assigned, "mutating iteration has a checked place");
+                        }
                         inside.merge(&before);
                         *env = inside;
                     }
@@ -1723,8 +1796,16 @@ impl Checker<'_> {
                             .collect::<Vec<_>>()
                     })
                     .unwrap_or_default();
-                let value =
-                    self.walk_builtin(module, expr, kind, &actuals, &actual_keys, owner, state);
+                let value = self.walk_builtin(
+                    module,
+                    expr,
+                    id,
+                    &actuals,
+                    &actual_keys,
+                    &type_args,
+                    owner,
+                    state,
+                );
                 if let Some(call) = &resolved {
                     self.apply_builtin_mutation(module, kind, call, receiver, args, &actuals, env);
                 }
@@ -1840,14 +1921,16 @@ impl Checker<'_> {
         &mut self,
         module: ModuleId,
         expr: ExprId,
-        kind: world::Builtin,
+        id: BuiltinId,
         actuals: &[ChannelValue],
         actual_keys: &[Option<IndexKey>],
+        type_args: &[Ty],
         owner: Owner,
         state: &mut WalkState,
     ) -> ChannelValue {
         use world::Builtin as B;
 
+        let kind = self.world.builtin(id).kind;
         let behavior = world::builtin_behavior(kind);
         if behavior.suspend || behavior.terminate {
             state.suspensions += 1;
@@ -1873,6 +1956,7 @@ impl Checker<'_> {
                 _ => {}
             }
         }
+        self.walk_builtin_cleanup(operation, id, actuals, type_args, owner, state);
         match kind {
             B::ChanNew => ChannelValue::created(operation, &state.call_context),
             B::TaskJoin => actuals
@@ -1966,6 +2050,34 @@ impl Checker<'_> {
                 value
             }
             _ => self.channel_result_or_default(module, expr),
+        }
+    }
+
+    fn walk_builtin_cleanup(
+        &mut self,
+        site: Site,
+        id: BuiltinId,
+        actuals: &[ChannelValue],
+        type_args: &[Ty],
+        owner: Owner,
+        state: &mut WalkState,
+    ) {
+        let kind = self.world.builtin(id).kind;
+        let cleanup_params = world::builtin_normal_cleanup_params(kind);
+        if cleanup_params.is_empty() {
+            return;
+        }
+        let values = self
+            .world
+            .builtin(id)
+            .params
+            .iter()
+            .zip(actuals)
+            .filter(|(template, _)| ty_mentions_any_param(template, cleanup_params))
+            .map(|(template, value)| (template.instantiate(type_args), value.clone()))
+            .collect::<Vec<_>>();
+        for (ty, value) in values.into_iter().rev() {
+            self.walk_value_cleanup(site, &ty, &value, &[], owner, state);
         }
     }
 
@@ -2395,8 +2507,9 @@ impl Checker<'_> {
                 Callable::Builtin(id) => result.merge(&self.walk_builtin(
                     module,
                     call,
-                    self.world.builtin(id).kind,
+                    id,
                     &actuals,
+                    &[],
                     &[],
                     owner,
                     state,
@@ -2729,6 +2842,32 @@ impl Checker<'_> {
         } else {
             ChannelValue::default()
         }
+    }
+}
+
+fn ty_mentions_any_param(ty: &Ty, params: &[u32]) -> bool {
+    match ty {
+        Ty::Param(index) => params.contains(index),
+        Ty::Tuple(parts) => parts.iter().any(|part| ty_mentions_any_param(part, params)),
+        Ty::List(inner)
+        | Ty::Set(inner)
+        | Ty::Deque(inner)
+        | Ty::Heap(inner)
+        | Ty::Task(inner)
+        | Ty::Chan(inner) => ty_mentions_any_param(inner, params),
+        Ty::Map(key, value) => {
+            ty_mentions_any_param(key, params) || ty_mentions_any_param(value, params)
+        }
+        Ty::Fn(arguments, result) => {
+            arguments
+                .iter()
+                .any(|argument| ty_mentions_any_param(argument, params))
+                || ty_mentions_any_param(result, params)
+        }
+        Ty::Struct(_, arguments) | Ty::Enum(_, arguments) => arguments
+            .iter()
+            .any(|argument| ty_mentions_any_param(argument, params)),
+        Ty::Var(_) | Ty::Error | Ty::Never | Ty::Int | Ty::Float | Ty::Bool | Ty::Str => false,
     }
 }
 

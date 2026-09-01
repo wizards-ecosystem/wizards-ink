@@ -1,5 +1,5 @@
 {
-  "schema": 1,
+  "schema": 2,
   "id": "longest_consecutive",
   "problem": "Longest Consecutive Sequence",
   "source": "LeetCode 128; hash-set reference",

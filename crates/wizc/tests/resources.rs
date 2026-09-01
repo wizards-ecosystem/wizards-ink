@@ -7,15 +7,7 @@ use wizc::vm;
 const LEDGER: &str = include_str!("fixtures/embedded/programs/resources/module-01.wzi");
 
 fn units(modules: &[ModuleData]) -> Vec<ModuleUnit<'_>> {
-    modules
-        .iter()
-        .map(|m| ModuleUnit {
-            name: m.name.clone(),
-            path: m.path.clone(),
-            source: &m.source,
-            ast: &m.lowered.module,
-        })
-        .collect()
+    modules.iter().map(|m| m.unit()).collect()
 }
 
 /// The diagnostics a program produces, as `code: message` lines.
@@ -25,7 +17,7 @@ fn diagnostics(body: &str) -> Vec<String> {
     let syntax = modules[0].syntax_diagnostics();
     assert!(syntax.is_empty(), "{syntax:?}");
     let checked = project::check_modules(&modules, 0);
-    checked.module_tables[0]
+    checked.module_tables()[0]
         .diagnostics
         .iter()
         .map(|d| format!("{}: {}", d.code, d.message))
@@ -84,9 +76,9 @@ fn run_both(body: &str) -> (String, String) {
     let modules = project::with_prelude(vec![project::analyze_source("main", "main.wzi", source)]);
     let checked = project::check_modules(&modules, 0);
     assert!(
-        checked.module_tables[0].diagnostics.is_empty(),
+        checked.module_tables()[0].diagnostics.is_empty(),
         "{:?}",
-        checked.module_tables[0].diagnostics
+        checked.module_tables()[0].diagnostics
     );
     let units = units(&modules);
     let mut walked = Vec::new();
@@ -127,9 +119,9 @@ fn run_vm(body: &str) -> (String, String) {
     let modules = project::with_prelude(vec![project::analyze_source("main", "main.wzi", source)]);
     let checked = project::check_modules(&modules, 0);
     assert!(
-        checked.module_tables[0].diagnostics.is_empty(),
+        checked.module_tables()[0].diagnostics.is_empty(),
         "{:?}",
-        checked.module_tables[0].diagnostics
+        checked.module_tables()[0].diagnostics
     );
     let mut out = Vec::new();
     let panic = vm::run_main(
@@ -186,6 +178,83 @@ fn inout_borrows_without_consuming() {
     clean(include_str!(
         "fixtures/embedded/programs/resources/inout_borrows_without_consuming-01.wzi"
     ));
+}
+
+#[test]
+fn mutating_iteration_borrows_each_resource_element() {
+    assert_eq!(
+        output(include_str!(
+            "fixtures/embedded/programs/resources/mutating_iteration_borrows_resource_elements-01.wzi"
+        )),
+        "a\nb\nclosed b\nclosed a\n"
+    );
+}
+
+#[test]
+fn mutating_iteration_unwinds_a_taken_resource_without_writeback() {
+    let (out, panic) = run_both(include_str!(
+        "fixtures/embedded/programs/resources/mutating_iteration_unwinds_a_taken_resource-01.wzi"
+    ));
+    assert_eq!(out, "a\nclosed a\nclosed b\n");
+    assert!(panic.starts_with("panic: stop"), "{panic}");
+}
+
+#[test]
+fn mutating_iteration_writes_resource_elements_back_on_function_exits() {
+    assert_eq!(
+        output(include_str!(
+            "fixtures/embedded/programs/resources/mutating_iteration_writes_resource_elements_back_on_function_exits-01.wzi"
+        )),
+        concat!(
+            "return-a\n",
+            "try-a\n",
+            "Err(\"stop\")\n",
+            "closed try-b\n",
+            "closed try-a\n",
+            "closed return-b\n",
+            "closed return-a\n",
+        )
+    );
+}
+
+#[test]
+fn mutating_iteration_commits_a_local_before_return_cleanup() {
+    assert_eq!(
+        output(include_str!(
+            "fixtures/embedded/programs/resources/mutating_iteration_commits_a_local_before_return_cleanup-01.wzi"
+        )),
+        "closed b\nclosed a\n"
+    );
+}
+
+#[test]
+fn mutating_iteration_commits_locals_before_try_cleanup() {
+    assert_eq!(
+        output(include_str!(
+            "fixtures/embedded/programs/resources/mutating_iteration_commits_locals_before_try_cleanup-01.wzi"
+        )),
+        "closed b\nclosed a\nErr(\"stop\")\n"
+    );
+}
+
+#[test]
+fn nested_mutating_iterations_commit_before_return_cleanup() {
+    assert_eq!(
+        output(include_str!(
+            "fixtures/embedded/programs/resources/nested_mutating_iterations_commit_before_return_cleanup-01.wzi"
+        )),
+        "closed d\nclosed c\nclosed b\nclosed a\n"
+    );
+}
+
+#[test]
+fn a_callee_return_does_not_commit_its_callers_iteration() {
+    assert_eq!(
+        output(include_str!(
+            "fixtures/embedded/programs/resources/a_callee_return_does_not_commit_its_callers_iteration-01.wzi"
+        )),
+        "closed renamed\n"
+    );
 }
 
 #[test]
@@ -268,6 +337,130 @@ fn partial_moves_skip_only_the_moved_path_and_can_be_reassembled() {
         "fixtures/embedded/programs/resources/partial_moves_skip_only_the_moved_path_and_can_be_reassembled-01.wzi"
     ));
     assert_eq!(out, "closed second\nclosed replacement\nclosed first\n");
+}
+
+#[test]
+fn duplicate_map_keys_close_displaced_linear_values() {
+    let out = output(include_str!(
+        "fixtures/embedded/programs/resources/duplicate_map_keys_close_displaced_linear_values-01.wzi"
+    ));
+    assert_eq!(out, "closed second\nclosed first\nclosed third\n");
+}
+
+#[test]
+fn duplicate_map_key_cleanup_waits_for_every_operand() {
+    let out = output(include_str!(
+        "fixtures/embedded/programs/resources/duplicate_map_key_cleanup_waits_for_every_operand-01.wzi"
+    ));
+    assert_eq!(
+        out,
+        "evaluated third\nclosed first\nclosed third\nclosed second\n"
+    );
+}
+
+#[test]
+fn a_partial_map_literal_closes_every_linear_operand() {
+    let (out, panic) = run_both(include_str!(
+        "fixtures/embedded/programs/resources/a_partial_map_literal_closes_every_linear_operand-01.wzi"
+    ));
+    assert_eq!(out, "closed second\nclosed first\n");
+    assert!(panic.starts_with("panic: stop"), "{panic}");
+}
+
+#[test]
+fn duplicate_map_key_cleanup_preserves_pending_values() {
+    let (out, panic) = run_both(include_str!(
+        "fixtures/embedded/programs/resources/duplicate_map_key_cleanup_preserves_pending_values-01.wzi"
+    ));
+    assert_eq!(out, "closing second\nclosing first\nclosing third\n");
+    assert!(panic.starts_with("panic: close failed second"), "{panic}");
+    assert!(
+        panic.contains("suppressed panic: close failed first"),
+        "{panic}"
+    );
+    assert!(
+        panic.contains("suppressed panic: close failed third"),
+        "{panic}"
+    );
+}
+
+#[test]
+fn duplicate_map_key_cleanup_requires_its_effect() {
+    assert!(
+        codes(include_str!(
+            "fixtures/embedded/programs/resources/duplicate_map_key_cleanup_requires_its_effect-01.wzi"
+        ))
+        .contains(&"missing-effect".to_string())
+    );
+}
+
+#[test]
+fn a_partial_move_cannot_hide_a_live_sibling_overwrite() {
+    assert!(
+        codes(include_str!(
+            "fixtures/embedded/programs/resources/a_partial_move_cannot_hide_a_live_sibling_overwrite-01.wzi"
+        ))
+        .contains(&"resource-overwritten".to_string())
+    );
+}
+
+#[test]
+fn map_assignment_cannot_discard_a_linear_value() {
+    assert!(
+        codes(include_str!(
+            "fixtures/embedded/programs/resources/map_assignment_cannot_discard_a_linear_value-01.wzi"
+        ))
+        .contains(&"linear-element-overwritten".to_string())
+    );
+}
+
+#[test]
+fn tuple_assignment_preserves_linear_ownership() {
+    assert_eq!(
+        output(include_str!(
+            "fixtures/embedded/programs/resources/tuple_assignment_restores_moved_linear_targets-01.wzi"
+        )),
+        concat!(
+            "closed old-first\n",
+            "closed old-second\n",
+            "closed new-second\n",
+            "closed new-first\n",
+        )
+    );
+    assert_eq!(
+        output(include_str!(
+            "fixtures/embedded/programs/resources/nested_tuple_assignment_restores_moved_linear_targets-01.wzi"
+        )),
+        concat!(
+            "closed old-first\n",
+            "closed old-second\n",
+            "closed new-second\n",
+            "closed new-first\n",
+        )
+    );
+    assert_eq!(
+        codes(include_str!(
+            "fixtures/embedded/programs/resources/tuple_assignment_cannot_overwrite_live_linear_targets-01.wzi"
+        )),
+        vec!["resource-overwritten", "resource-overwritten"]
+    );
+
+    let (out, panic) = run_both(include_str!(
+        "fixtures/embedded/programs/resources/a_trapping_tuple_assignment_closes_every_rhs_resource_once-01.wzi"
+    ));
+    assert_eq!(
+        out,
+        concat!(
+            "closed old-first\n",
+            "closed old-second\n",
+            "closed new-second\n",
+            "closed new-first\n",
+        )
+    );
+    assert!(
+        panic.contains("index 4 is out of bounds (length 1)"),
+        "{panic}"
+    );
 }
 
 #[test]
@@ -390,7 +583,7 @@ fn every_resource_needs_a_close() {
             .to_string(),
     )]);
     let checked = project::check_modules(&modules, 0);
-    let codes: Vec<&str> = checked.module_tables[0]
+    let codes: Vec<&str> = checked.module_tables()[0]
         .diagnostics
         .iter()
         .map(|d| d.code)
@@ -409,7 +602,7 @@ fn a_close_must_consume_its_own_argument() {
         .to_string(),
     )]);
     let checked = project::check_modules(&modules, 0);
-    let codes: Vec<&str> = checked.module_tables[0]
+    let codes: Vec<&str> = checked.module_tables()[0]
         .diagnostics
         .iter()
         .map(|d| d.code)
@@ -666,7 +859,7 @@ fn a_pub_resource_needs_a_pub_close() {
         .to_string(),
     )]);
     let checked = project::check_modules(&modules, 0);
-    let codes: Vec<&str> = checked.module_tables[0]
+    let codes: Vec<&str> = checked.module_tables()[0]
         .diagnostics
         .iter()
         .map(|d| d.code)
@@ -685,7 +878,7 @@ fn a_resource_needs_a_close_that_takes_it() {
         .to_string(),
     )]);
     let checked = project::check_modules(&modules, 0);
-    let about = checked.module_tables[0]
+    let about = checked.module_tables()[0]
         .diagnostics
         .iter()
         .find(|d| d.code == "resource-without-close")
@@ -746,10 +939,133 @@ fn a_panic_closes_what_it_borrowed() {
 }
 
 #[test]
+fn a_call_depth_panic_closes_transferred_arguments() {
+    let (out, panic) = run_both(include_str!(
+        "fixtures/embedded/programs/resources/a_call_depth_panic_closes_transferred_arguments-01.wzi"
+    ));
+    assert_eq!(out, "closed right\nclosed left\n");
+    assert!(panic.contains("call depth limit reached"), "{panic}");
+
+    let (out, panic) = run_both(include_str!(
+        "fixtures/embedded/programs/resources/a_call_depth_panic_closes_transferred_arguments-02.wzi"
+    ));
+    assert_eq!(out, "closed closure\n");
+    assert!(panic.contains("call depth limit reached"), "{panic}");
+
+    let (out, panic) = run_both(include_str!(
+        "fixtures/embedded/programs/resources/a_call_depth_panic_closes_transferred_arguments-03.wzi"
+    ));
+    assert_eq!(out, "closing right\nclosing left\n");
+    assert!(
+        panic.starts_with("panic: call depth limit reached\n"),
+        "{panic}"
+    );
+    assert!(panic.contains("suppressed panic: close failed"), "{panic}");
+}
+
+#[test]
 fn a_trapping_store_closes_what_it_leaves() {
     let (out, panic) = run_both(include_str!(
         "fixtures/embedded/programs/resources/a_trapping_store_closes_what_it_leaves-01.wzi"
     ));
     assert_eq!(out, "closed held\n");
     assert!(panic.contains("index 9 is out of bounds"), "{panic}");
+}
+
+#[test]
+fn a_trapping_inout_builtin_closes_what_it_took() {
+    let (out, panic) = run_both(include_str!(
+        "fixtures/embedded/programs/resources/a_trapping_inout_builtin_closes_what_it_took-01.wzi"
+    ));
+    assert_eq!(out, "closed second\nclosed first\nclosed guard\n");
+    assert!(panic.contains("swap(0, 9) is out of bounds"), "{panic}");
+}
+
+#[test]
+fn a_trapping_value_builtin_closes_linear_arguments() {
+    let (out, panic) = run_both(include_str!(
+        "fixtures/embedded/programs/resources/a_trapping_value_builtin_closes_linear_arguments-01.wzi"
+    ));
+    assert_eq!(out, "closed direct\n");
+    assert!(panic.contains("unwrap on Err"), "{panic}");
+}
+
+#[test]
+fn a_value_builtin_closes_only_what_it_does_not_return() {
+    for (source, expected) in [
+        (
+            include_str!(
+                "fixtures/embedded/programs/resources/a_value_builtin_closes_only_what_it_does_not_return-01.wzi"
+            ),
+            "closed predicate\n",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/resources/a_value_builtin_closes_only_what_it_does_not_return-02.wzi"
+            ),
+            "closed fallback\nclosed chosen\n",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/resources/a_value_builtin_closes_only_what_it_does_not_return-03.wzi"
+            ),
+            "closed error\nclosed fallback\n",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/resources/a_value_builtin_closes_only_what_it_does_not_return-04.wzi"
+            ),
+            "closed second\nclosed first\n2\n",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/resources/a_value_builtin_closes_only_what_it_does_not_return-05.wzi"
+            ),
+            "closed second\nclosed first\n2\n",
+        ),
+    ] {
+        assert_eq!(output(source), expected);
+    }
+}
+
+#[test]
+fn value_builtin_cleanup_requires_its_effect() {
+    assert!(
+        codes(include_str!(
+            "fixtures/embedded/programs/resources/value_builtin_cleanup_requires_its_effect-01.wzi"
+        ))
+        .contains(&"missing-effect".to_string())
+    );
+    assert!(
+        codes(include_str!(
+            "fixtures/embedded/programs/resources/value_builtin_cleanup_requires_its_effect-02.wzi"
+        ))
+        .contains(&"effect-polymorphic-value".to_string())
+    );
+    assert!(
+        codes(include_str!(
+            "fixtures/embedded/programs/resources/value_builtin_cleanup_requires_its_effect-03.wzi"
+        ))
+        .contains(&"missing-effect".to_string())
+    );
+}
+
+#[test]
+fn value_builtin_cleanup_preserves_primary_and_pending_result() {
+    let (out, panic) = run_both(include_str!(
+        "fixtures/embedded/programs/resources/value_builtin_cleanup_preserves_primary_and_pending_result-01.wzi"
+    ));
+    assert_eq!(out, "closing error\n");
+    assert!(panic.starts_with("panic: unwrap on Err"), "{panic}");
+    assert!(panic.contains("suppressed panic: close failed"), "{panic}");
+
+    let (out, panic) = run_both(include_str!(
+        "fixtures/embedded/programs/resources/value_builtin_cleanup_preserves_primary_and_pending_result-02.wzi"
+    ));
+    assert_eq!(out, "closing fallback\nclosing chosen\n");
+    assert!(panic.starts_with("panic: close failed fallback"), "{panic}");
+    assert!(
+        panic.contains("suppressed panic: close failed chosen"),
+        "{panic}"
+    );
 }

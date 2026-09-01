@@ -1,0 +1,9 @@
+fn make_third() -> Ledger uses io {
+    print("evaluated third")
+    Ledger(name: "third")
+}
+
+fn main() uses io {
+    let map = [1: Ledger(name: "first"), 1: Ledger(name: "second"), 2: make_third()]
+    let _ = map
+}

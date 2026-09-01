@@ -1,0 +1,10 @@
+fn leave_local() uses io {
+    var ledgers = [Ledger(name: "a"), Ledger(name: "b")]
+    for inout ledger in &ledgers {
+        return
+    }
+}
+
+fn main() uses io {
+    leave_local()
+}

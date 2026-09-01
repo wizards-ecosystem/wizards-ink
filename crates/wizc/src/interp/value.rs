@@ -1,6 +1,6 @@
 use std::cell::RefCell;
 use std::cmp::Ordering;
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, VecDeque};
 use std::ops::{Deref, Range};
 #[cfg(not(target_family = "wasm"))]
 use std::rc::Rc;
@@ -129,11 +129,10 @@ impl NativeIntList {
         Rc::make_mut(&mut self.values).push(value);
     }
 
-    pub(crate) fn into_list(self) -> WzList {
+    pub(crate) fn into_list(mut self) -> WzList {
         let values: Vec<_> = self.values.iter().copied().map(Value::Int).collect();
         let len = values.len();
-        // NativeState confines every alias until all compact values are materialized.
-        unsafe { self.storage.replace_confined_payload(values) };
+        *self.storage.make_mut() = values;
         WzList {
             storage: self.storage,
             start: 0,
@@ -237,6 +236,15 @@ impl WzList {
         self.len = values.len();
     }
 
+    pub(crate) fn concat(mut self, other: WzList) -> WzList {
+        let other = other.into_vec();
+        self.normalize();
+        let values = self.storage.make_mut();
+        values.extend(other);
+        self.len = values.len();
+        self
+    }
+
     fn into_vec(mut self) -> Vec<Value> {
         self.normalize();
         match self.storage.try_unwrap() {
@@ -308,6 +316,12 @@ pub enum Value {
 
 pub(crate) fn checked_float(value: f64) -> Result<f64, ()> {
     value.is_finite().then_some(value).ok_or(())
+}
+
+pub(crate) fn float_to_int(value: f64) -> Option<i64> {
+    let truncated = value.trunc();
+    (truncated.is_finite() && truncated >= i64::MIN as f64 && truncated < i64::MAX as f64)
+        .then_some(truncated as i64)
 }
 
 pub(crate) fn float_binary(op: BinOp, a: f64, b: f64) -> Result<f64, &'static str> {
@@ -416,6 +430,14 @@ pub(crate) fn cleanup_plan(
             | Value::Task(_)
             | Value::Chan(_) => {}
         }
+    }
+    leaves
+}
+
+pub(crate) fn cleanup_values(values: Vec<Value>, world: &World) -> VecDeque<(FnId, Value)> {
+    let mut leaves = VecDeque::new();
+    for value in values.into_iter().rev() {
+        leaves.extend(cleanup_plan(value, world, &[]));
     }
     leaves
 }
@@ -661,12 +683,14 @@ pub fn compare_values(desc: EnumId, a: &Value, b: &Value) -> Ordering {
 /// A removed entry leaves a tombstone so that every other entry keeps its
 /// position and removal is O(1) ([ADR-0095]). `live` is what `len` reports;
 /// `entries.len()` is the physical length, which iteration walks and nothing
-/// in Wizzy can observe.
+/// in Wizzy can observe. Every position below `front` is dead, so the oldest
+/// entry is read without walking the dead prefix ([ADR-0097]).
 #[derive(Clone, Debug, Default)]
 pub struct WzMap {
     entries: Vec<Option<(MapKey, Value)>>,
     index: HashMap<MapKey, usize>,
     live: usize,
+    front: usize,
 }
 
 impl WzMap {
@@ -682,13 +706,19 @@ impl WzMap {
         self.entries[at].as_mut().map(|(_, value)| value)
     }
 
-    pub fn insert(&mut self, key: MapKey, value: Value) {
+    pub fn insert(&mut self, key: MapKey, value: Value) -> Option<Value> {
         match self.index.get(&key) {
-            Some(&at) => self.entries[at] = Some((key, value)),
+            Some(&at) => {
+                let entry = self.entries[at].as_mut().expect("an indexed entry is live");
+                let previous = std::mem::replace(&mut entry.1, value);
+                entry.0 = key;
+                Some(previous)
+            }
             None => {
                 self.index.insert(key.clone(), self.entries.len());
                 self.entries.push(Some((key, value)));
                 self.live += 1;
+                None
             }
         }
     }
@@ -697,6 +727,11 @@ impl WzMap {
         let at = self.index.remove(key)?;
         let (_, value) = self.entries[at].take()?;
         self.live -= 1;
+        if at == self.front {
+            while self.entries.get(self.front).is_some_and(Option::is_none) {
+                self.front += 1;
+            }
+        }
         self.compact_if_mostly_dead();
         Some(value)
     }
@@ -705,7 +740,7 @@ impl WzMap {
     /// live count, which also bounds what iteration walks past.
     fn compact_if_mostly_dead(&mut self) {
         // `len > 2 * live` is exactly `dead > live`.
-        if self.entries.len() <= 2 * self.live {
+        if self.entries.len() <= self.live.saturating_mul(2) {
             return;
         }
         self.entries.retain(Option::is_some);
@@ -713,6 +748,7 @@ impl WzMap {
             let (key, _) = entry.as_ref().expect("compaction dropped every tombstone");
             *self.index.get_mut(key).expect("a live entry is indexed") = at;
         }
+        self.front = 0;
     }
 
     pub fn len(&self) -> usize {
@@ -728,7 +764,7 @@ impl WzMap {
     }
 
     pub fn iter(&self) -> impl DoubleEndedIterator<Item = &(MapKey, Value)> {
-        self.entries.iter().filter_map(Option::as_ref)
+        self.entries[self.front..].iter().filter_map(Option::as_ref)
     }
 
     /// How many positions the iteration protocol walks, tombstones included.
@@ -739,7 +775,7 @@ impl WzMap {
     /// The first live position at or after `at`, or the physical length when
     /// there is none.
     pub(crate) fn live_at_or_after(&self, at: usize) -> usize {
-        let mut at = at;
+        let mut at = at.max(self.front);
         while self.entries.get(at).is_some_and(Option::is_none) {
             at += 1;
         }
@@ -759,20 +795,22 @@ impl WzMap {
 pub(crate) fn iter_len(value: &Value) -> usize {
     match value {
         Value::List(items) => items.len(),
-        // A map walks physical positions, tombstones included, and
-        // `iter_advance` steps past them ([ADR-0095]).
+        // A map and a set walk physical positions, tombstones included, and
+        // `iter_advance` steps past them ([ADR-0095], [ADR-0097]).
         Value::Map(map) => map.physical_len(),
-        Value::Set(set) => set.len(),
+        Value::Set(set) => set.physical_len(),
         Value::Deque(items) => items.len(),
         other => unreachable!("iterating {other:?} survived checking"),
     }
 }
 
-/// The first position at or after `at` that holds an element. Only a map can
-/// answer anything but `at`, and the loop calls this only for a map.
+/// The first position at or after `at` that holds an element. Only the two
+/// tombstoned containers answer anything but `at`, and the loop calls this
+/// only for those.
 pub(crate) fn iter_advance(value: &Value, at: usize) -> usize {
     match value {
         Value::Map(map) => map.live_at_or_after(at),
+        Value::Set(set) => set.live_at_or_after(at),
         _ => at,
     }
 }
@@ -784,7 +822,7 @@ pub(crate) fn iter_element(value: &Value, at: usize) -> Value {
             let (key, value) = map.entry_at(at);
             Value::Tuple(Heap::new(vec![key.to_value(), value.clone()]))
         }
-        Value::Set(set) => set.iter().nth(at).expect("in range").to_value(),
+        Value::Set(set) => set.element_at(at).to_value(),
         Value::Deque(items) => items[at].clone(),
         other => unreachable!("iterating {other:?} survived checking"),
     }
@@ -827,46 +865,86 @@ pub(crate) fn take_field(value: Value, at: usize) -> Value {
 /// to the end, the same observable rule as Map.
 #[derive(Clone, Debug, Default)]
 pub struct WzSet {
-    entries: Vec<MapKey>,
-    index: HashSet<MapKey>,
+    entries: Vec<Option<MapKey>>,
+    index: HashMap<MapKey, usize>,
+    live: usize,
+    front: usize,
 }
 
 impl WzSet {
     pub fn insert(&mut self, value: MapKey) -> bool {
-        if !self.index.insert(value.clone()) {
+        if self.index.contains_key(&value) {
             return false;
         }
-        self.entries.push(value);
+        self.index.insert(value.clone(), self.entries.len());
+        self.entries.push(Some(value));
+        self.live += 1;
         true
     }
 
     pub fn remove(&mut self, value: &MapKey) -> bool {
-        if !self.index.remove(value) {
+        let Some(at) = self.index.remove(value) else {
             return false;
+        };
+        self.entries[at] = None;
+        self.live -= 1;
+        if at == self.front {
+            while self.entries.get(self.front).is_some_and(Option::is_none) {
+                self.front += 1;
+            }
         }
-        let at = self
-            .entries
-            .iter()
-            .position(|entry| entry == value)
-            .expect("set index and entries agree");
-        self.entries.remove(at);
+        self.compact_if_mostly_dead();
         true
     }
 
+    fn compact_if_mostly_dead(&mut self) {
+        if self.entries.len() <= self.live.saturating_mul(2) {
+            return;
+        }
+        self.entries.retain(Option::is_some);
+        for (at, entry) in self.entries.iter().enumerate() {
+            let element = entry.as_ref().expect("compaction dropped every tombstone");
+            *self
+                .index
+                .get_mut(element)
+                .expect("a live element is indexed") = at;
+        }
+        self.front = 0;
+    }
+
     pub fn contains(&self, value: &MapKey) -> bool {
-        self.index.contains(value)
+        self.index.contains_key(value)
     }
 
     pub fn len(&self) -> usize {
-        self.entries.len()
+        self.live
     }
 
     pub fn is_empty(&self) -> bool {
-        self.entries.is_empty()
+        self.live == 0
     }
 
     pub fn iter(&self) -> impl DoubleEndedIterator<Item = &MapKey> {
-        self.entries.iter()
+        self.entries[self.front..].iter().filter_map(Option::as_ref)
+    }
+
+    /// How many positions the iteration protocol walks, tombstones included.
+    pub(crate) fn physical_len(&self) -> usize {
+        self.entries.len()
+    }
+
+    /// The first live position at or after `at`, or the physical length when
+    /// there is none.
+    pub(crate) fn live_at_or_after(&self, at: usize) -> usize {
+        let mut at = at.max(self.front);
+        while self.entries.get(at).is_some_and(Option::is_none) {
+            at += 1;
+        }
+        at
+    }
+
+    pub(crate) fn element_at(&self, at: usize) -> &MapKey {
+        self.entries[at].as_ref().expect("a live position")
     }
 }
 
@@ -995,12 +1073,14 @@ impl HeapPayload for WzMap {
         );
         self.index.clear();
         self.live = 0;
+        self.front = 0;
     }
 
     fn reset(&mut self, mut value: Self) {
         self.entries.append(&mut value.entries);
         self.index.extend(value.index);
-        self.live += value.live;
+        self.live = value.live;
+        self.front = value.front;
     }
 }
 
@@ -1008,11 +1088,15 @@ impl HeapPayload for WzSet {
     fn drain_into(&mut self, _work: &mut Vec<Value>) {
         self.entries.clear();
         self.index.clear();
+        self.live = 0;
+        self.front = 0;
     }
 
     fn reset(&mut self, mut value: Self) {
         self.entries.append(&mut value.entries);
         self.index.extend(value.index);
+        self.live = value.live;
+        self.front = value.front;
     }
 }
 
@@ -1475,7 +1559,7 @@ fn render_percent_shortest(magnitude: f64) -> String {
 }
 
 /// Applies a `{expr:spec}` format spec — `[align][sign][0][width][,][.prec][type]`.
-pub fn format_value(value: &Value, spec: &FormatSpec, world: &World) -> String {
+pub(crate) fn format_value(value: &Value, spec: &FormatSpec, world: &World) -> String {
     let (mut core, suffix, negative, numeric) = match value {
         Value::Int(n) => {
             let magnitude = n.unsigned_abs();
@@ -1544,6 +1628,26 @@ pub fn format_value(value: &Value, spec: &FormatSpec, world: &World) -> String {
     }
 }
 
+pub(crate) fn repeat_text(text: &str, times: usize) -> Result<String, &'static str> {
+    let length = text
+        .len()
+        .checked_mul(times)
+        .ok_or("repeat result is too large")?;
+    if length == 0 {
+        return Ok(String::new());
+    }
+    let mut bytes = Vec::new();
+    bytes
+        .try_reserve_exact(length)
+        .map_err(|_| "repeat result is too large")?;
+    bytes.extend_from_slice(text.as_bytes());
+    while bytes.len() < length {
+        let copied = bytes.len().min(length - bytes.len());
+        bytes.extend_from_within(..copied);
+    }
+    Ok(String::from_utf8(bytes).expect("repeating UTF-8 preserves UTF-8"))
+}
+
 /// Inserts `,` every three digits of the integer part.
 fn group_thousands(core: &str) -> String {
     if core.contains(['e', 'E']) {
@@ -1577,6 +1681,17 @@ mod tests {
         FormatSpec::default()
     }
 
+    #[test]
+    fn string_repetition_checks_size_before_copying() {
+        assert_eq!(repeat_text("ab", 3).unwrap(), "ababab");
+        assert_eq!(repeat_text("é", 2).unwrap(), "éé");
+        assert_eq!(repeat_text("", usize::MAX).unwrap(), "");
+        assert_eq!(
+            repeat_text("ab", usize::MAX),
+            Err("repeat result is too large")
+        );
+    }
+
     /// Removal writes a tombstone rather than shifting, so the physical length
     /// runs ahead of the live count until compaction pulls it back
     /// ([ADR-0095]). What matters is that neither the order nor the index
@@ -1589,7 +1704,7 @@ mod tests {
         };
         let mut map = WzMap::default();
         for n in 0..64 {
-            map.insert(key(Value::Int(n)), Value::Int(n * 10));
+            let _ = map.insert(key(Value::Int(n)), Value::Int(n * 10));
         }
         assert_eq!(map.physical_len(), 64);
 
@@ -1621,10 +1736,210 @@ mod tests {
         assert!(!map.contains(&key(Value::Int(32))));
 
         // Reinserting a removed key puts it at the end, as the chapter says.
-        map.insert(key(Value::Int(0)), Value::Int(7));
+        let _ = map.insert(key(Value::Int(0)), Value::Int(7));
         let last = map.iter().next_back().expect("a live entry");
         assert_eq!(int(&last.1), 7);
         assert_eq!(int(&last.0.to_value()), 0);
+    }
+
+    /// The oldest entry is read without walking what removal left behind
+    /// ([ADR-0097]). Retiring the front repeatedly is the eviction workload,
+    /// and it is the one that grows a dead prefix in front of the answer.
+    #[test]
+    fn the_oldest_entry_costs_nothing_to_find() {
+        let mut map = WzMap::default();
+        for n in 0..64 {
+            let _ = map.insert(key(Value::Int(n)), Value::Int(n));
+        }
+
+        let int = |element: &MapKey| match element.to_value() {
+            Value::Int(n) => n,
+            other => unreachable!("an Int, not {other:?}"),
+        };
+
+        for n in 0..32 {
+            let (oldest, _) = map.iter().next().expect("a live entry");
+            assert_eq!(int(oldest), n);
+            // Every position below the cursor is dead, so the walk from it is
+            // one step however long the prefix behind it has grown.
+            assert_eq!(map.live_at_or_after(0), n as usize);
+            assert_eq!(map.front, n as usize);
+            assert!(map.remove(&key(Value::Int(n))).is_some());
+        }
+
+        // Thirty-two dead do not outnumber thirty-two live, so the cursor is
+        // carrying the whole dead prefix on its own here.
+        assert_eq!(map.front, 32);
+        assert_eq!(map.physical_len(), 64);
+
+        // The removal that crosses the threshold compacts, and compaction
+        // resets the cursor rather than stranding it past the live entries.
+        assert!(map.remove(&key(Value::Int(32))).is_some());
+        assert_eq!(map.front, 0);
+        assert_eq!(map.physical_len(), 31);
+        let (oldest, _) = map.iter().next().expect("a live entry");
+        assert_eq!(int(oldest), 33);
+    }
+
+    /// A set is the map one column narrower, and holds the same two
+    /// properties: removal touches no other element's position, and
+    /// compaction restores a dense array without disturbing the order
+    /// ([ADR-0097]).
+    #[test]
+    fn a_set_compacts_once_the_dead_outnumber_the_live() {
+        let int = |element: &MapKey| match element.to_value() {
+            Value::Int(n) => n,
+            other => unreachable!("an Int, not {other:?}"),
+        };
+        let mut set = WzSet::default();
+        for n in 0..64 {
+            assert!(set.insert(key(Value::Int(n))));
+        }
+        assert!(!set.insert(key(Value::Int(0))));
+        assert_eq!(set.len(), 64);
+        assert_eq!(set.physical_len(), 64);
+
+        for n in 0..32 {
+            assert!(set.remove(&key(Value::Int(n))));
+            assert!(!set.remove(&key(Value::Int(n))));
+        }
+        assert_eq!(set.len(), 32);
+        assert_eq!(set.physical_len(), 64);
+
+        assert!(set.remove(&key(Value::Int(32))));
+        assert_eq!(set.len(), 31);
+        assert_eq!(set.physical_len(), 31);
+        assert_eq!(set.front, 0);
+
+        let live: Vec<i64> = set.iter().map(int).collect();
+        assert_eq!(live, (33..64).collect::<Vec<i64>>());
+        for n in 33..64 {
+            assert!(set.contains(&key(Value::Int(n))));
+        }
+        assert!(!set.contains(&key(Value::Int(32))));
+
+        // Removing and reinserting moves an element to the end; the physical
+        // positions the iteration protocol walks stay in step with it.
+        assert!(set.insert(key(Value::Int(0))));
+        assert_eq!(int(set.iter().next_back().expect("a live element")), 0);
+        let walked: Vec<i64> = (0..set.physical_len())
+            .scan(0usize, |at, _| {
+                let here = set.live_at_or_after(*at);
+                *at = here + 1;
+                (here < set.physical_len()).then(|| int(set.element_at(here)))
+            })
+            .collect();
+        assert_eq!(walked, set.iter().map(int).collect::<Vec<i64>>());
+    }
+
+    #[test]
+    fn ordered_hash_containers_match_a_dense_model_under_mixed_operations() {
+        fn next(seed: &mut u64) -> u64 {
+            *seed = seed
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            *seed
+        }
+
+        let as_int = |key: &MapKey| match key.to_value() {
+            Value::Int(value) => value,
+            other => unreachable!("an Int, not {other:?}"),
+        };
+        let value_int = |value: &Value| match value {
+            Value::Int(value) => *value,
+            other => unreachable!("an Int, not {other:?}"),
+        };
+        let mut map = WzMap::default();
+        let mut map_model = Vec::<(i64, i64)>::new();
+        let mut set = WzSet::default();
+        let mut set_model = Vec::<i64>::new();
+        let mut seed = 0x5eed_0097_u64;
+
+        for step in 0..20_000_i64 {
+            let candidate = (next(&mut seed) % 127) as i64;
+            match next(&mut seed) % 6 {
+                0 | 1 => {
+                    let _ = map.insert(key(Value::Int(candidate)), Value::Int(step));
+                    if let Some((_, value)) =
+                        map_model.iter_mut().find(|(key, _)| *key == candidate)
+                    {
+                        *value = step;
+                    } else {
+                        map_model.push((candidate, step));
+                    }
+                    let inserted = set.insert(key(Value::Int(candidate)));
+                    let model_inserted = !set_model.contains(&candidate);
+                    if model_inserted {
+                        set_model.push(candidate);
+                    }
+                    assert_eq!(inserted, model_inserted);
+                }
+                2 | 3 => {
+                    let removed = map.remove(&key(Value::Int(candidate)));
+                    let expected = map_model
+                        .iter()
+                        .position(|(key, _)| *key == candidate)
+                        .map(|at| map_model.remove(at).1);
+                    assert_eq!(removed.as_ref().map(value_int), expected);
+                    let removed = set.remove(&key(Value::Int(candidate)));
+                    let expected = set_model
+                        .iter()
+                        .position(|key| *key == candidate)
+                        .map(|at| set_model.remove(at))
+                        .is_some();
+                    assert_eq!(removed, expected);
+                }
+                4 => {
+                    assert_eq!(
+                        map.get(&key(Value::Int(candidate))).map(value_int),
+                        map_model
+                            .iter()
+                            .find(|(key, _)| *key == candidate)
+                            .map(|(_, value)| *value)
+                    );
+                    assert_eq!(
+                        set.contains(&key(Value::Int(candidate))),
+                        set_model.contains(&candidate)
+                    );
+                }
+                _ => {
+                    let cloned = (map.clone(), set.clone());
+                    assert_eq!(
+                        cloned
+                            .0
+                            .iter()
+                            .map(|(key, _)| as_int(key))
+                            .collect::<Vec<_>>(),
+                        map_model.iter().map(|(key, _)| *key).collect::<Vec<_>>()
+                    );
+                    assert_eq!(cloned.1.iter().map(as_int).collect::<Vec<_>>(), set_model);
+                }
+            }
+
+            let actual_map: Vec<_> = map
+                .iter()
+                .map(|(key, value)| {
+                    let Value::Int(value) = value else {
+                        unreachable!("model values are Int")
+                    };
+                    (as_int(key), *value)
+                })
+                .collect();
+            assert_eq!(actual_map, map_model);
+            assert_eq!(set.iter().map(as_int).collect::<Vec<_>>(), set_model);
+            assert_eq!(map.live, map.index.len());
+            assert_eq!(set.live, set.index.len());
+            assert!(map.entries[..map.front].iter().all(Option::is_none));
+            assert!(set.entries[..set.front].iter().all(Option::is_none));
+            assert!(map.physical_len() <= 2 * map.len());
+            assert!(set.physical_len() <= 2 * set.len());
+            for (key, at) in &map.index {
+                assert_eq!(map.entry_at(*at).0, *key);
+            }
+            for (element, at) in &set.index {
+                assert_eq!(set.element_at(*at), element);
+            }
+        }
     }
 
     #[test]
@@ -1964,6 +2279,26 @@ mod tests {
     }
 
     #[test]
+    fn concatenating_unique_lists_reuses_the_left_storage() {
+        super::super::heap::reset_counters();
+        let joined = WzList::new(vec![Value::Int(1), Value::Int(2)])
+            .concat(WzList::new(vec![Value::Int(3), Value::Int(4)]));
+        let counters = super::super::heap::counters();
+
+        assert!(values_equal(
+            &Value::List(joined),
+            &Value::List(WzList::new(vec![
+                Value::Int(1),
+                Value::Int(2),
+                Value::Int(3),
+                Value::Int(4),
+            ])),
+        ));
+        assert_eq!(counters.allocations, 2);
+        assert_eq!(counters.cow_clones, 0);
+    }
+
+    #[test]
     fn every_recursive_heap_payload_drops_iteratively_on_a_small_stack() {
         std::thread::Builder::new()
             .stack_size(512 * 1024)
@@ -1987,7 +2322,7 @@ mod tests {
                         },
                         4 => {
                             let mut map = WzMap::default();
-                            map.insert(map_key.clone(), value);
+                            let _ = map.insert(map_key.clone(), value);
                             Value::Map(Heap::new(map))
                         }
                         5 => Value::Deque(Heap::new(VecDeque::from([value]))),
@@ -2042,7 +2377,7 @@ mod tests {
                 assert_eq!(key.cmp(&equal), Ordering::Equal);
 
                 let mut map = WzMap::default();
-                map.insert(key.clone(), Value::Bool(true));
+                let _ = map.insert(key.clone(), Value::Bool(true));
                 assert!(matches!(map.get(&equal), Some(Value::Bool(true))));
 
                 let mut set = WzSet::default();
@@ -2102,6 +2437,22 @@ mod tests {
                 assert_eq!(order, compare_values(desc, &right, &left).reverse());
             }
         }
+    }
+
+    #[test]
+    fn float_to_int_respects_the_rounded_64_bit_boundary() {
+        assert_eq!(float_to_int(-9_223_372_036_854_777_856.0), None);
+        assert_eq!(float_to_int(-9_223_372_036_854_775_808.0), Some(i64::MIN));
+        assert_eq!(
+            float_to_int(9_223_372_036_854_774_784.0),
+            Some(9_223_372_036_854_774_784)
+        );
+        assert_eq!(float_to_int(9_223_372_036_854_775_808.0), None);
+        assert_eq!(float_to_int(-2.75), Some(-2));
+        assert_eq!(float_to_int(2.75), Some(2));
+        assert_eq!(float_to_int(-0.0), Some(0));
+        assert_eq!(float_to_int(f64::INFINITY), None);
+        assert_eq!(float_to_int(f64::NAN), None);
     }
 
     #[test]

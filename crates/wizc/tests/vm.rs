@@ -18,15 +18,7 @@ fn on_big_stack<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T 
 }
 
 fn units(modules: &[ModuleData]) -> Vec<ModuleUnit<'_>> {
-    modules
-        .iter()
-        .map(|m| ModuleUnit {
-            name: m.name.clone(),
-            path: m.path.clone(),
-            source: &m.source,
-            ast: &m.lowered.module,
-        })
-        .collect()
+    modules.iter().map(|m| m.unit()).collect()
 }
 
 /// Runs one program on both backends and returns their (output, panic) pairs.
@@ -57,7 +49,7 @@ fn run(
             assert!(diagnostics.is_empty(), "{}: {diagnostics:?}", module.name);
         }
         let checked = project::check_modules(&modules, 0);
-        for (module, tables) in modules.iter().zip(&checked.module_tables) {
+        for (module, tables) in modules.iter().zip(checked.module_tables()) {
             assert!(
                 tables.diagnostics.is_empty(),
                 "{}: {:?}",
@@ -129,7 +121,7 @@ fn agree(label: &str, source: &str) -> String {
 
 #[cfg(not(target_family = "wasm"))]
 fn native_run(source: &str, native_body: &str, complete: bool) -> (String, String) {
-    native_run_counted(source, native_body, complete).0
+    native_run_mode(source, native_body, complete, false).0
 }
 
 #[cfg(not(target_family = "wasm"))]
@@ -137,6 +129,16 @@ fn native_run_counted(
     source: &str,
     native_body: &str,
     complete: bool,
+) -> ((String, String), wizc::memory::RuntimeCounters) {
+    native_run_mode(source, native_body, complete, true)
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn native_run_mode(
+    source: &str,
+    native_body: &str,
+    complete: bool,
+    count_memory: bool,
 ) -> ((String, String), wizc::memory::RuntimeCounters) {
     let modules = project::with_prelude(vec![project::analyze_source(
         "main",
@@ -146,15 +148,15 @@ fn native_run_counted(
     let checked = project::check_modules(&modules, 0);
     assert!(
         checked
-            .module_tables
+            .module_tables()
             .iter()
             .all(|tables| tables.diagnostics.is_empty()),
         "native fixture must check"
     );
     let units = units(&modules);
-    let program = vm::compile(&checked, &units);
+    let program = vm::compile(&checked, &units).expect("program is executable");
     let body = program
-        .bodies
+        .bodies()
         .iter()
         .position(|body| body.name == native_body)
         .map(|index| vm::code::BodyId(index as u32))
@@ -191,18 +193,27 @@ fn native_run_counted(
         &mut stdout,
         &mut stderr,
     );
-    wizc::memory::reset_runtime_counters();
+    if count_memory {
+        wizc::memory::reset_runtime_counters();
+    }
     let main = checked.main_fn().expect("fixture main");
     let panic = {
-        let mut machine = vm::Vm::new_native(&program, &checked, &mut driver, &native);
+        let mut machine = vm::Vm::new_native(&program, &checked, &mut driver, &native)
+            .expect("native program matches its bytecode");
         machine
             .call_named_fn(main)
             .err()
             .map(|panic| interp::render_panic(&panic, &units))
             .unwrap_or_default()
     };
-    let counters = wizc::memory::runtime_counters();
-    wizc::memory::stop_runtime_counters();
+    let counters = if count_memory {
+        wizc::memory::runtime_counters()
+    } else {
+        wizc::memory::RuntimeCounters::default()
+    };
+    if count_memory {
+        wizc::memory::stop_runtime_counters();
+    }
     drop(driver);
     ((String::from_utf8(stdout).expect("utf-8"), panic), counters)
 }
@@ -216,13 +227,13 @@ fn vm_run_counted(source: &str) -> ((String, String), wizc::memory::RuntimeCount
         let checked = project::check_modules(&modules, 0);
         assert!(
             checked
-                .module_tables
+                .module_tables()
                 .iter()
                 .all(|tables| tables.diagnostics.is_empty()),
             "counter fixture must check"
         );
         let units = units(&modules);
-        let program = vm::compile(&checked, &units);
+        let program = vm::compile(&checked, &units).expect("program is executable");
         let mut stdout = Vec::new();
         let mut stderr = Vec::new();
         let mut driver = wizc::runtime::ProductionDriver::new(
@@ -234,7 +245,8 @@ fn vm_run_counted(source: &str) -> ((String, String), wizc::memory::RuntimeCount
         wizc::memory::reset_runtime_counters();
         let main = checked.main_fn().expect("fixture main");
         let panic = {
-            let mut machine = vm::Vm::new(&program, &checked, &mut driver);
+            let mut machine =
+                vm::Vm::new(&program, &checked, &mut driver).expect("program matches its check");
             machine
                 .call_named_fn(main)
                 .err()
@@ -283,11 +295,106 @@ fn native_scalar_regions_cross_generic_vm_boundaries() {
 
 #[cfg(not(target_family = "wasm"))]
 #[test]
+fn native_returns_publish_inout_writebacks() {
+    let source = include_str!(
+        "fixtures/embedded/programs/vm/native_returns_publish_inout_writebacks-01.wzi"
+    );
+    let native = native_call(source, "bump");
+    let vm = only_vm(vec![("main".to_string(), source.to_string())], Vec::new());
+    assert_eq!(native, vm);
+    assert_eq!(native.0, "0\n");
+    assert!(native.1.starts_with("panic: division by zero\n"));
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[test]
+fn native_taken_places_keep_their_writeback_roots() {
+    let source = include_str!(
+        "fixtures/embedded/programs/vm/native_taken_places_keep_their_writeback_roots-01.wzi"
+    );
+    let native = native_call(source, "twice");
+    let vm = only_vm(vec![("main".to_string(), source.to_string())], Vec::new());
+    assert_eq!(native, vm);
+    assert_eq!(native, ("3\n".to_string(), String::new()));
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[test]
+fn native_nested_enum_matches_preserve_scalar_payloads() {
+    let source = include_str!(
+        "fixtures/embedded/programs/vm/native_nested_enum_matches_preserve_scalar_payloads-01.wzi"
+    );
+    assert_eq!(
+        native_call(source, "twice"),
+        only_vm(vec![("main".to_string(), source.to_string())], Vec::new())
+    );
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[test]
+fn native_enum_match_results_reach_typed_builtins() {
+    let source = include_str!(
+        "fixtures/embedded/programs/vm/native_enum_match_results_reach_typed_builtins-01.wzi"
+    );
+    let native = native_call(source, "twice");
+    let vm = only_vm(vec![("main".to_string(), source.to_string())], Vec::new());
+    assert_eq!(native, vm);
+    assert_eq!(native, ("100\n".to_string(), String::new()));
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[test]
+fn native_mutating_iteration_stays_on_the_hot_tier() {
+    let source = include_str!(
+        "fixtures/embedded/programs/vm/native_mutating_iteration_stays_on_the_hot_tier-01.wzi"
+    );
+    let modules = project::with_prelude(vec![project::analyze_source(
+        "main",
+        "main.wzi",
+        source.to_string(),
+    )]);
+    let checked = project::check_modules(&modules, 0);
+    assert!(
+        checked
+            .module_tables()
+            .iter()
+            .all(|tables| tables.diagnostics.is_empty())
+    );
+    let units = units(&modules);
+    let program = vm::compile(&checked, &units).expect("program is executable");
+    let main = program
+        .bodies()
+        .iter()
+        .position(|body| body.name == "main")
+        .map(|index| vm::code::BodyId(index as u32))
+        .expect("main body");
+    let native = wizc::native::NativeProgram::compile(&program).expect("native program");
+    assert_eq!(native.require_native_hot_paths(&program, main), Ok(()));
+    assert_eq!(
+        native_regions(source, "main"),
+        only_vm(vec![("main".to_string(), source.to_string())], Vec::new())
+    );
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[test]
 fn native_regions_construct_and_consume_scalar_structs() {
     let source = include_str!(
         "fixtures/embedded/programs/vm/native_regions_construct_and_consume_scalar_structs-01.wzi"
     );
     let native = native_run_counted(source, "main", false);
+    let vm = vm_run_counted(source);
+    assert_eq!(native.0, vm.0);
+    assert_eq!(native.1, vm.1);
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[test]
+fn native_tree_fallback_preserves_nested_unsupported_fields() {
+    let source = include_str!(
+        "fixtures/embedded/programs/vm/native_tree_fallback_preserves_nested_unsupported_fields-01.wzi"
+    );
+    let native = native_run_counted(source, "build", false);
     let vm = vm_run_counted(source);
     assert_eq!(native.0, vm.0);
     assert_eq!(native.1, vm.1);
@@ -310,6 +417,110 @@ fn native_regions_build_unary_aggregate_chains_with_exact_counters() {
 fn native_recursive_aggregate_calls_match_vm_and_counters() {
     let source = include_str!(
         "fixtures/embedded/programs/vm/native_recursive_aggregate_calls_match_vm_and_counters-01.wzi"
+    );
+    let native = native_run_counted(source, "build", false);
+    let vm = vm_run_counted(source);
+    assert_eq!(native.0, vm.0);
+    assert_eq!(native.1, vm.1);
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[test]
+fn native_direct_tree_calls_guard_vm_imported_aggregates() {
+    let source = include_str!(
+        "fixtures/embedded/programs/vm/native_direct_tree_calls_guard_vm_imported_aggregates-01.wzi"
+    );
+    assert_eq!(
+        native_regions(source, "main"),
+        only_vm(vec![("main".to_string(), source.to_string())], Vec::new())
+    );
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[test]
+fn native_direct_helper_fallback_preserves_scheduler_fuel() {
+    let source = include_str!(
+        "fixtures/embedded/programs/vm/native_direct_helper_fallback_preserves_scheduler_fuel-01.wzi"
+    );
+    assert_eq!(
+        native_regions(source, "worker"),
+        only_vm(vec![("main".to_string(), source.to_string())], Vec::new())
+    );
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[test]
+fn native_tree_arenas_are_isolated_and_reused_across_vms() {
+    let source = include_str!(
+        "fixtures/embedded/programs/vm/native_recursive_aggregate_calls_match_vm_and_counters-01.wzi"
+    );
+    let modules = project::with_prelude(vec![project::analyze_source(
+        "main",
+        "main.wzi",
+        source.to_string(),
+    )]);
+    let checked = project::check_modules(&modules, 0);
+    assert!(
+        checked
+            .module_tables()
+            .iter()
+            .all(|tables| tables.diagnostics.is_empty())
+    );
+    let units = units(&modules);
+    let program = vm::compile(&checked, &units).expect("program is executable");
+    let native = wizc::native::NativeProgram::compile(&program).expect("native program");
+    let main = checked.main_fn().expect("fixture main");
+
+    let mut first_stdout = Vec::new();
+    let mut first_stderr = Vec::new();
+    let mut second_stdout = Vec::new();
+    let mut second_stderr = Vec::new();
+    {
+        let mut first_driver = wizc::runtime::ProductionDriver::new(
+            Vec::new(),
+            wizc::interp::eval::TEST_SEED,
+            &mut first_stdout,
+            &mut first_stderr,
+        );
+        let mut second_driver = wizc::runtime::ProductionDriver::new(
+            Vec::new(),
+            wizc::interp::eval::TEST_SEED,
+            &mut second_stdout,
+            &mut second_stderr,
+        );
+        let mut first = vm::Vm::new_native(&program, &checked, &mut first_driver, &native)
+            .expect("first native VM");
+        let mut second = vm::Vm::new_native(&program, &checked, &mut second_driver, &native)
+            .expect("second native VM");
+        assert!(first.call_named_fn(main).is_ok());
+        assert!(second.call_named_fn(main).is_ok());
+    }
+    assert_eq!(first_stdout, second_stdout);
+    assert!(first_stderr.is_empty());
+    assert!(second_stderr.is_empty());
+
+    let mut reused_stdout = Vec::new();
+    let mut reused_stderr = Vec::new();
+    {
+        let mut driver = wizc::runtime::ProductionDriver::new(
+            Vec::new(),
+            wizc::interp::eval::TEST_SEED,
+            &mut reused_stdout,
+            &mut reused_stderr,
+        );
+        let mut machine =
+            vm::Vm::new_native(&program, &checked, &mut driver, &native).expect("reused native VM");
+        assert!(machine.call_named_fn(main).is_ok());
+    }
+    assert_eq!(reused_stdout, first_stdout);
+    assert!(reused_stderr.is_empty());
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[test]
+fn native_wrapper_projection_uses_pointwise_scalar_proof() {
+    let source = include_str!(
+        "fixtures/embedded/programs/vm/native_wrapper_projection_uses_pointwise_scalar_proof-01.wzi"
     );
     let native = native_run_counted(source, "build", false);
     let vm = vm_run_counted(source);
@@ -596,10 +807,12 @@ fn jumps_in_expression_positions_never_lower_to_missing() {
             source.to_string(),
         )]);
         let checked = project::check_modules(&modules, 0);
-        assert!(checked.module_tables[0].diagnostics.is_empty());
+        assert!(checked.module_tables()[0].diagnostics.is_empty());
         let units = units(&modules);
-        let walked = interp::run_tests(&checked, &units, interp::eval::TEST_SEED, None);
-        let compiled = vm::run_tests(&checked, &units, interp::eval::TEST_SEED, None);
+        let walked = interp::run_tests(&checked, &units, interp::eval::TEST_SEED, None)
+            .expect("program is executable");
+        let compiled = vm::run_tests(&checked, &units, interp::eval::TEST_SEED, None)
+            .expect("program is executable");
         assert_eq!(walked.tests, compiled.tests);
         assert!(compiled.tests.iter().all(|test| test.failure.is_none()));
     }
@@ -686,6 +899,13 @@ fn set_and_deque_agree() {
 }
 
 #[test]
+fn a_tombstoned_container_keeps_its_order() {
+    let source =
+        include_str!("fixtures/embedded/programs/vm/a_tombstoned_container_keeps_its_order-01.wzi");
+    assert_eq!(agree("tombstoned containers", source), "");
+}
+
+#[test]
 fn triple_quoted_strings_agree() {
     let source = include_str!("fixtures/embedded/programs/vm/triple_quoted_strings_agree-01.wzi");
     for (name, source) in [
@@ -712,8 +932,10 @@ fn every_test_block_agrees() {
                 let checked = project::check_modules(&modules, 0);
                 let units = units(&modules);
                 let walked =
-                    interp::run_tests(&checked, &units, wizc::interp::eval::TEST_SEED, None);
-                let compiled = vm::run_tests(&checked, &units, wizc::interp::eval::TEST_SEED, None);
+                    interp::run_tests(&checked, &units, wizc::interp::eval::TEST_SEED, None)
+                        .expect("program is executable");
+                let compiled = vm::run_tests(&checked, &units, wizc::interp::eval::TEST_SEED, None)
+                    .expect("program is executable");
                 (walked.tests, compiled.tests)
             });
             // A test the tree-walker refuses because it needs the VM is not a
@@ -752,11 +974,13 @@ fn return_exits_a_test_body_on_both_backends() {
         )]);
         assert!(modules[0].syntax_diagnostics().is_empty());
         let checked = project::check_modules(&modules, 0);
-        assert!(checked.module_tables[0].diagnostics.is_empty());
+        assert!(checked.module_tables()[0].diagnostics.is_empty());
         let units = units(&modules);
         (
-            interp::run_tests(&checked, &units, interp::eval::TEST_SEED, None),
-            vm::run_tests(&checked, &units, interp::eval::TEST_SEED, None),
+            interp::run_tests(&checked, &units, interp::eval::TEST_SEED, None)
+                .expect("program is executable"),
+            vm::run_tests(&checked, &units, interp::eval::TEST_SEED, None)
+                .expect("program is executable"),
         )
     });
     assert_eq!(walked.passed(), 2);
@@ -792,6 +1016,27 @@ fn inout_paths_agree() {
 }
 
 #[test]
+fn mutating_iteration_agrees() {
+    let out = agree(
+        "mutating iteration",
+        include_str!("fixtures/embedded/programs/vm/mutating_iteration_agrees-01.wzi"),
+    );
+    assert_eq!(
+        out,
+        "[10, 20, 30, 4] [1, 2, 3, 4]\n[[1, 2], [4]] 1\n3 [[2, 3, 7], [3]]\nErr(\"stop\") [9, 5]\n[]\n"
+    );
+}
+
+#[test]
+fn public_fs_error_variants_agree() {
+    let out = agree(
+        "public filesystem errors",
+        include_str!("fixtures/embedded/programs/vm/public_fs_error_variants_agree-01.wzi"),
+    );
+    assert_eq!(out, "missing:a denied:b other:c\n");
+}
+
+#[test]
 fn slices_agree() {
     let out = agree(
         "slices",
@@ -822,7 +1067,7 @@ fn named_returned_and_stored_ranges_slice_everywhere() {
         out,
         "[1, 2, 3] [2, 3] [0, 1]\n\
          [1, 2, 3] \u{e9}\u{754c}\u{1f642} a\u{e9} \u{754c}\u{1f642} \u{e9}\n\
-         5 11 <>\n\
+         5 5 11 <>\n\
          [8, 9, 2, 10, 3, 4]\n\
          [[7, 8], [3, 4], [5, 6]]\n\
          literal stored\n"
@@ -972,6 +1217,85 @@ fn checked_arithmetic_agrees() {
 }
 
 #[test]
+fn checked_integer_arithmetic_matches_64_bit_boundary_operations() {
+    use std::fmt::Write as _;
+
+    let values = [
+        (i64::MIN, "-9223372036854775807 - 1"),
+        (i64::MIN + 1, "-9223372036854775807"),
+        (-2, "-2"),
+        (-1, "-1"),
+        (0, "0"),
+        (1, "1"),
+        (2, "2"),
+        (i64::MAX - 1, "9223372036854775806"),
+        (i64::MAX, "9223372036854775807"),
+    ];
+    let counts = [-1, 0, 1, 62, 63, 64, i64::MAX];
+    let mut statements = String::new();
+    let mut expected = String::new();
+
+    for (index, (_, literal)) in values.iter().enumerate() {
+        writeln!(statements, "    let n{index} = {literal}").expect("String writes cannot fail");
+    }
+    for (left_index, (left, _)) in values.iter().enumerate() {
+        for (right_index, (right, _)) in values.iter().enumerate() {
+            writeln!(
+                statements,
+                "    print(\"{{n{left_index}.checked_add(n{right_index})}} {{n{left_index}.checked_sub(n{right_index})}} {{n{left_index}.checked_mul(n{right_index})}} {{n{left_index}.checked_div(n{right_index})}} {{n{left_index}.checked_rem(n{right_index})}}\")"
+            )
+            .expect("String writes cannot fail");
+            writeln!(
+                expected,
+                "{:?} {:?} {:?} {:?} {:?}",
+                left.checked_add(*right),
+                left.checked_sub(*right),
+                left.checked_mul(*right),
+                left.checked_div(*right),
+                (*right != 0).then(|| left.wrapping_rem(*right)),
+            )
+            .expect("String writes cannot fail");
+        }
+    }
+    for (value_index, (value, _)) in values.iter().enumerate() {
+        writeln!(
+            statements,
+            "    print(\"{{n{value_index}.checked_neg()}} {{n{value_index}.checked_abs()}}\")"
+        )
+        .expect("String writes cannot fail");
+        writeln!(
+            expected,
+            "{:?} {:?}",
+            value.checked_neg(),
+            value.checked_abs()
+        )
+        .expect("String writes cannot fail");
+
+        for count in counts {
+            writeln!(
+                statements,
+                "    print(\"{{n{value_index}.checked_shl({count})}} {{n{value_index}.checked_shr({count})}}\")"
+            )
+            .expect("String writes cannot fail");
+            let shift = u32::try_from(count).ok().filter(|count| *count < i64::BITS);
+            writeln!(
+                expected,
+                "{:?} {:?}",
+                shift.map(|shift| (*value as u64).wrapping_shl(shift) as i64),
+                shift.map(|shift| *value >> shift),
+            )
+            .expect("String writes cannot fail");
+        }
+    }
+    let source = include_str!(
+        "fixtures/embedded/templates/vm/checked_integer_arithmetic_matches_64_bit_boundary_operations-01.wzi"
+    )
+    .replace("    // generated cases\n", &statements);
+
+    assert_eq!(agree("checked integer boundaries", &source), expected);
+}
+
+#[test]
 fn string_range_failures_agree() {
     for (label, source, message) in [
         (
@@ -1084,6 +1408,10 @@ fn traps_agree_including_their_stacks() {
             "explicit panic",
             include_str!("fixtures/embedded/programs/vm/traps_agree_including_their_stacks-06.wzi"),
         ),
+        (
+            "oversized string repeat",
+            include_str!("fixtures/embedded/programs/vm/traps_agree_including_their_stacks-07.wzi"),
+        ),
     ] {
         let (walked, compiled) = both(
             vec![("main".to_string(), source.to_string())],
@@ -1092,6 +1420,13 @@ fn traps_agree_including_their_stacks() {
         assert!(!walked.1.is_empty(), "{label}: expected a panic");
         assert_eq!(walked.0, compiled.0, "{label}: output before the trap");
         assert_eq!(walked.1, compiled.1, "{label}: panic report");
+        if label == "oversized string repeat" {
+            assert!(
+                walked.1.contains("repeat result is too large"),
+                "{}",
+                walked.1
+            );
+        }
     }
 }
 

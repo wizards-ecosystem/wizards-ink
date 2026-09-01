@@ -3,6 +3,7 @@
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use crate::ast;
 use crate::check::{self, Checked};
@@ -37,6 +38,17 @@ impl LoadError {
             message: format!("cannot read {}: {error}", path.display()),
         }
     }
+
+    fn invalid_module_path(path: &Path) -> LoadError {
+        LoadError {
+            code: "invalid-module-path",
+            path: path.display().to_string(),
+            message: format!(
+                "module path has no valid Unicode filename stem: {}",
+                path.display()
+            ),
+        }
+    }
 }
 
 pub struct ModuleData {
@@ -45,12 +57,26 @@ pub struct ModuleData {
     pub source: String,
     pub lexed: Lexed,
     pub parsed: Parsed,
-    pub lowered: Lowered,
+    pub(crate) lowered: Lowered,
+    execution_identity: Arc<()>,
+    prelude: bool,
 }
 
 impl ModuleData {
+    pub fn ast(&self) -> &ast::Module {
+        &self.lowered.module
+    }
+
+    pub fn unit(&self) -> crate::interp::ModuleUnit<'_> {
+        crate::interp::ModuleUnit::bound(self)
+    }
+
+    pub(crate) fn execution_identity(&self) -> &Arc<()> {
+        &self.execution_identity
+    }
+
     pub fn is_prelude(&self) -> bool {
-        self.path == PRELUDE
+        self.prelude
     }
 
     pub fn syntax_diagnostics(&self) -> Vec<Diagnostic> {
@@ -65,19 +91,79 @@ impl ModuleData {
 
 /// What the prelude is called, as a module and as a file.
 ///
-/// Not a name any file on disk can have, and that is the point: the prelude
-/// is identified by something a user's `prelude.wzi` cannot forge, so a file
-/// with that name is an ordinary module that imports and reports like any
-/// other.
+/// This is a reserved display name, not the prelude's identity. Prelude status
+/// is private metadata, so a host path or raw checker module cannot forge it.
 pub const PRELUDE: &str = "<prelude>";
+
+/// A stable identity key for a file name supplied by a frontend.
+pub fn file_key(file: &str) -> String {
+    file_key_for(file, cfg!(windows))
+}
+
+pub fn same_file(left: &str, right: &str) -> bool {
+    file_key(left) == file_key(right)
+}
+
+/// Non-file document URIs are document identities, not filesystem paths.
+pub fn is_virtual_uri(text: &str) -> bool {
+    let Some(colon) = text.find(':') else {
+        return false;
+    };
+    if colon == 1 && text.as_bytes()[0].is_ascii_alphabetic() {
+        return false;
+    }
+    let scheme = &text[..colon];
+    !scheme.eq_ignore_ascii_case("file")
+        && !scheme.is_empty()
+        && scheme.as_bytes()[0].is_ascii_alphabetic()
+        && scheme
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'-' | b'.'))
+}
+
+fn file_key_for(file: &str, windows: bool) -> String {
+    if is_virtual_uri(file) {
+        return format!("u\0{file}");
+    }
+    let mut path = if windows {
+        file.replace('\\', "/")
+    } else {
+        file.to_string()
+    };
+    let unc = path.starts_with("//");
+    let rooted = path.starts_with('/');
+    let drive_rooted =
+        windows && path.as_bytes().get(1) == Some(&b':') && path.as_bytes().get(2) == Some(&b'/');
+    let body = path
+        .split('/')
+        .filter(|component| !component.is_empty() && *component != ".")
+        .collect::<Vec<_>>()
+        .join("/");
+    path = if unc {
+        format!("//{body}")
+    } else if rooted {
+        format!("/{body}")
+    } else {
+        body
+    };
+    if drive_rooted && path.ends_with(':') {
+        path.push('/');
+    }
+    if windows {
+        path.make_ascii_lowercase();
+    }
+    format!("p\0{path}")
+}
 
 /// Library functions written in Wizzy, compiled with every program.
 ///
 /// A prelude function is an ordinary function: its effects are inferred, and a
 /// callback it takes runs on the Wizzy stack rather than the host's, which is
 /// what lets a callback block ([docs/design/concurrency.md]).
-pub fn prelude() -> ModuleData {
-    analyze_source(PRELUDE, PRELUDE, include_str!("prelude.wzi").to_string())
+pub(crate) fn prelude() -> ModuleData {
+    let mut module = analyze_source(PRELUDE, PRELUDE, include_str!("prelude.wzi").to_string());
+    module.prelude = true;
+    module
 }
 
 /// Every module of a program: what was asked for, and the prelude behind it.
@@ -103,6 +189,21 @@ pub fn analyze_source(name: &str, path: &str, source: String) -> ModuleData {
         lexed,
         parsed,
         lowered,
+        execution_identity: Arc::new(()),
+        prelude: false,
+    }
+}
+
+pub(crate) fn reanalyze_source(
+    module: &ModuleData,
+    name: &str,
+    path: &str,
+    source: String,
+) -> ModuleData {
+    if module.is_prelude() {
+        prelude()
+    } else {
+        analyze_source(name, path, source)
     }
 }
 
@@ -110,8 +211,16 @@ pub fn analyze_source(name: &str, path: &str, source: String) -> ModuleData {
 /// exists on disk. Missing modules surface as `unknown-module` at check time.
 /// The entry module is always first.
 pub fn load_program(entry: &Path) -> Result<Vec<ModuleData>, LoadError> {
-    let source = std::fs::read_to_string(entry).map_err(|e| LoadError::unreadable(entry, e))?;
-    let name = module_name(entry);
+    load_program_with_sources(entry, &[])
+}
+
+/// Loads a program while preferring editor-held source for matching files.
+pub fn load_program_with_sources(
+    entry: &Path,
+    sources: &[(String, String)],
+) -> Result<Vec<ModuleData>, LoadError> {
+    let source = read_source(entry, sources)?;
+    let name = module_name(entry)?;
     let entry_module = analyze_source(&name, &entry.display().to_string(), source);
 
     let mut search_dirs: Vec<PathBuf> = Vec::new();
@@ -124,6 +233,15 @@ pub fn load_program(entry: &Path) -> Result<Vec<ModuleData>, LoadError> {
         }
     }
 
+    let entry_matches = find_modules(&search_dirs, &name, sources)?;
+    if entry_matches.len() > 1 {
+        return Err(duplicate_module(
+            &name,
+            &entry_matches[0],
+            &entry_matches[1],
+        ));
+    }
+
     let mut modules = vec![entry_module];
     let mut loaded: HashSet<String> = HashSet::from([name]);
     let mut cursor = 0;
@@ -134,16 +252,49 @@ pub fn load_program(entry: &Path) -> Result<Vec<ModuleData>, LoadError> {
             if loaded.contains(&import) {
                 continue;
             }
-            let Some(path) = search_dirs.iter().find_map(|dir| find_module(dir, &import)) else {
+            let mut matches = find_modules(&search_dirs, &import, sources)?;
+            if matches.len() > 1 {
+                return Err(duplicate_module(&import, &matches[0], &matches[1]));
+            }
+            let Some(path) = matches.pop() else {
                 continue;
             };
-            let source =
-                std::fs::read_to_string(&path).map_err(|e| LoadError::unreadable(&path, e))?;
+            let source = read_source(&path, sources)?;
             loaded.insert(import.clone());
             modules.push(analyze_source(&import, &path.display().to_string(), source));
         }
     }
     Ok(with_prelude(modules))
+}
+
+fn find_modules(
+    search_dirs: &[PathBuf],
+    name: &str,
+    sources: &[(String, String)],
+) -> Result<Vec<PathBuf>, LoadError> {
+    let mut matches = Vec::new();
+    for dir in search_dirs {
+        if let Some(path) = find_module(dir, name, sources)?
+            && !matches
+                .iter()
+                .any(|known: &PathBuf| same_file(&known.to_string_lossy(), &path.to_string_lossy()))
+        {
+            matches.push(path);
+        }
+    }
+    Ok(matches)
+}
+
+fn duplicate_module(name: &str, first: &Path, second: &Path) -> LoadError {
+    LoadError {
+        code: "duplicate-module",
+        path: second.display().to_string(),
+        message: format!(
+            "two files are both module `{name}`: {} and {}; an `import {name}` cannot say which",
+            first.display(),
+            second.display()
+        ),
+    }
 }
 
 /// `dir/import.wzi`, matching the path exactly and independent of its binding.
@@ -154,52 +305,112 @@ pub fn load_program(entry: &Path) -> Result<Vec<ModuleData>, LoadError> {
 /// it `a` from the file, and the two never agreed. Worse, it let a program
 /// compile here and fail on Linux. Reading the directory and comparing stems
 /// asks Wizzy's idea of a name, which is the same everywhere.
-fn find_module(dir: &Path, import: &str) -> Option<PathBuf> {
-    std::fs::read_dir(dir)
-        .ok()?
-        .flatten()
-        .map(|entry| entry.path())
-        .find(|path| {
-            path.extension().is_some_and(|e| e == "wzi")
+fn find_module(
+    dir: &Path,
+    import: &str,
+    sources: &[(String, String)],
+) -> Result<Option<PathBuf>, LoadError> {
+    let disk = match std::fs::read_dir(dir) {
+        Ok(entries) => {
+            let mut found = None;
+            for entry in entries {
+                let path = entry
+                    .map_err(|error| LoadError::unreadable(dir, error))?
+                    .path();
+                if path.extension().is_some_and(|extension| extension == "wzi")
+                    && path.file_stem().is_some_and(|stem| stem == import)
+                {
+                    found = Some(path);
+                    break;
+                }
+            }
+            found
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => return Err(LoadError::unreadable(dir, error)),
+    };
+    Ok(disk.or_else(|| {
+        sources.iter().find_map(|(file, _)| {
+            if is_virtual_uri(file) {
+                return None;
+            }
+            let path = Path::new(file);
+            (path.extension().is_some_and(|extension| extension == "wzi")
                 && path.file_stem().is_some_and(|stem| stem == import)
+                && path.parent().is_some_and(|parent| {
+                    same_file(&parent.to_string_lossy(), &dir.to_string_lossy())
+                }))
+            .then(|| path.to_path_buf())
         })
+    }))
 }
 
 /// Loads a whole project directory: every `.wzi` under `src/` and `tests/`.
 /// The entry is `src/main.wzi` when present, otherwise the first module.
 pub fn load_project(root: &Path) -> Result<(Vec<ModuleData>, usize), LoadError> {
+    load_project_with_sources(root, &[])
+}
+
+/// Loads a project while including unsaved `.wzi` buffers under `src/` and `tests/`.
+pub fn load_project_with_sources(
+    root: &Path,
+    sources: &[(String, String)],
+) -> Result<(Vec<ModuleData>, usize), LoadError> {
     let mut modules = Vec::new();
     for dir in ["src", "tests"] {
         let dir = root.join(dir);
-        if !dir.is_dir() {
+        let buffered = sources.iter().any(|(file, _)| {
+            Path::new(file)
+                .parent()
+                .is_some_and(|parent| same_file(&parent.to_string_lossy(), &dir.to_string_lossy()))
+        });
+        let entries = match std::fs::read_dir(&dir) {
+            Ok(entries) => Some(entries),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Err(error) => return Err(LoadError::unreadable(&dir, error)),
+        };
+        if entries.is_none() && !buffered {
             continue;
         }
-        let mut paths: Vec<PathBuf> = std::fs::read_dir(&dir)
-            .map_err(|e| LoadError::unreadable(&dir, e))?
-            .filter_map(|entry| entry.ok().map(|e| e.path()))
-            .filter(|p| p.extension().is_some_and(|e| e == "wzi"))
-            .collect();
-        paths.sort();
+        let mut paths: Vec<PathBuf> = {
+            let mut paths = Vec::new();
+            for entry in entries.into_iter().flatten() {
+                let path = entry
+                    .map_err(|error| LoadError::unreadable(&dir, error))?
+                    .path();
+                if path.extension().is_some_and(|extension| extension == "wzi") {
+                    paths.push(path);
+                }
+            }
+            paths
+        };
+        for (file, _) in sources {
+            if is_virtual_uri(file) {
+                continue;
+            }
+            let path = Path::new(file);
+            if path.extension().is_some_and(|extension| extension == "wzi")
+                && path.parent().is_some_and(|parent| {
+                    same_file(&parent.to_string_lossy(), &dir.to_string_lossy())
+                })
+                && !paths
+                    .iter()
+                    .any(|known| same_file(&known.to_string_lossy(), &path.to_string_lossy()))
+            {
+                paths.push(path.to_path_buf());
+            }
+        }
+        paths.sort_by_key(|path| file_key(&path.to_string_lossy()));
         for path in paths {
-            let name = module_name(&path);
+            let name = module_name(&path)?;
             // Two files of the same name are one module name, and an `import`
             // of it can only mean one of them. Both used to load and the later
             // one won, so a program in `src/` silently ran the copy in
             // `tests/`.
             if let Some(first) = modules.iter().find(|m: &&ModuleData| m.name == name) {
-                return Err(LoadError {
-                    code: "duplicate-module",
-                    path: path.display().to_string(),
-                    message: format!(
-                        "two files are both module `{name}`: {} and {} — an `import {name}` \
-                         cannot say which",
-                        first.path,
-                        path.display()
-                    ),
-                });
+                return Err(duplicate_module(&name, Path::new(&first.path), &path));
             }
-            let source =
-                std::fs::read_to_string(&path).map_err(|e| LoadError::unreadable(&path, e))?;
+            let source = read_source(&path, sources)?;
             modules.push(analyze_source(&name, &path.display().to_string(), source));
         }
     }
@@ -218,14 +429,30 @@ pub fn load_project(root: &Path) -> Result<(Vec<ModuleData>, usize), LoadError> 
     Ok((with_prelude(modules), entry))
 }
 
+fn read_source(path: &Path, sources: &[(String, String)]) -> Result<String, LoadError> {
+    if let Some((_, source)) = sources
+        .iter()
+        .find(|(file, _)| same_file(file, &path.to_string_lossy()))
+    {
+        return Ok(source.clone());
+    }
+    std::fs::read_to_string(path).map_err(|error| LoadError::unreadable(path, error))
+}
+
 pub fn check_modules(modules: &[ModuleData], entry: usize) -> Checked {
     let refs: Vec<(String, &ast::Module)> = modules
         .iter()
         .map(|m| (m.name.clone(), &m.lowered.module))
         .collect();
-    let mut checked = check::check_program(&refs, entry);
+    let mut checked = match modules.iter().position(ModuleData::is_prelude) {
+        Some(prelude) => check::check_loaded_program(&refs, entry, prelude),
+        None => check::check_program(&refs, entry),
+    };
     for (index, module) in modules.iter().enumerate() {
         if module.is_prelude() {
+            continue;
+        }
+        if is_virtual_uri(&module.path) {
             continue;
         }
         let stem = Path::new(&module.path)
@@ -251,13 +478,15 @@ pub fn check_modules(modules: &[ModuleData], entry: usize) -> Checked {
                 message,
             ));
     }
+    checked.bind_execution_modules(modules);
     checked
 }
 
-fn module_name(path: &Path) -> String {
+fn module_name(path: &Path) -> Result<String, LoadError> {
     path.file_stem()
-        .map(|s| s.to_string_lossy().to_string())
-        .unwrap_or_else(|| "main".to_string())
+        .and_then(|stem| stem.to_str())
+        .map(str::to_string)
+        .ok_or_else(|| LoadError::invalid_module_path(path))
 }
 
 /// A project-local module named by an import, whether the path names the
@@ -282,4 +511,63 @@ fn local_imports(module: &ast::Module) -> Vec<String> {
             _ => None,
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{PRELUDE, analyze_source, file_key_for, is_virtual_uri, with_prelude};
+
+    #[test]
+    fn file_identity_follows_the_target_filesystem() {
+        assert_eq!(
+            file_key_for(r".\A\b.wzi", true),
+            file_key_for("a/b.wzi", true)
+        );
+        assert_ne!(
+            file_key_for(r"A\b.wzi", false),
+            file_key_for("a/b.wzi", false)
+        );
+        assert_ne!(
+            file_key_for("A/b.wzi", false),
+            file_key_for("a/b.wzi", false)
+        );
+        assert_eq!(
+            file_key_for("A/./nested//file.wzi/", true),
+            file_key_for("a/nested/file.wzi", true)
+        );
+        assert_eq!(
+            file_key_for("A/./nested//file.wzi/", false),
+            file_key_for("A/nested/file.wzi", false)
+        );
+    }
+
+    #[test]
+    fn a_virtual_uri_is_not_rewritten_as_a_path() {
+        assert!(is_virtual_uri("untitled:Untitled-1"));
+        assert!(is_virtual_uri("vscode-notebook-cell:/Book/Cell%201"));
+        assert!(!is_virtual_uri("file:///tmp/main.wzi"));
+        assert!(!is_virtual_uri("C:/src/main.wzi"));
+        assert_ne!(
+            file_key_for("untitled:Buffer", true),
+            file_key_for("untitled:buffer", true)
+        );
+    }
+
+    #[test]
+    fn the_prelude_display_name_and_path_cannot_forge_prelude_status() {
+        let user = analyze_source(
+            PRELUDE,
+            PRELUDE,
+            "fn main() { let numbers: List<Int> = filled(1, 7) }\n".to_string(),
+        );
+        assert!(!user.is_prelude());
+
+        let modules = with_prelude(vec![user]);
+        assert_eq!(modules.len(), 2);
+        assert!(!modules[0].is_prelude());
+        assert!(modules[1].is_prelude());
+
+        let checked = crate::check::check_program(&[(PRELUDE.to_string(), modules[0].ast())], 0);
+        assert!(!checked.has_errors(), "{:?}", checked.module_tables());
+    }
 }

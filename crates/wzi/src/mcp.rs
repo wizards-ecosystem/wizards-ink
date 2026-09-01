@@ -2,148 +2,860 @@
 //!
 //! An agent's loop is generate → compile → read structured diagnostics → fix,
 //! so the tools it needs are the ones an IDE needs, in a different envelope
-//! ([docs/design/compiler-architecture.md]). Every tool below is one entry in
-//! [`crate::queries::QUERIES`] — the list is generated from it, so a query the
-//! CLI gains is a tool the agent gains.
+//! ([docs/design/compiler-architecture.md]). Every compiler question is one
+//! entry in [`crate::queries::QUERIES`], so a query the CLI gains is a tool the
+//! agent gains. The modern protocol adds only its explicit workspace release.
 
 use std::io::{BufRead, Write};
 
 use serde_json::{Value, json};
 
-use crate::queries::{QUERIES, Service};
+use crate::queries::{ParamRule, ParamType, QUERIES, Query, Service};
+use crate::wire::{Line, MAX_MESSAGE_BYTES};
 
-const PROTOCOL: &str = "2025-06-18";
+const MODERN_PROTOCOL: &str = "2026-07-28";
+const LEGACY_PROTOCOL: &str = "2025-11-25";
+const TOOL_LIST_TTL_MS: u64 = 3_600_000;
+const MAX_WORKSPACES: usize = 32;
+const CLOSE_WORKSPACE: &str = "closeWorkspace";
 
-/// Versions this server speaks, newest first.
-const SPOKEN: &[&str] = &["2025-06-18", "2025-03-26", "2024-11-05"];
+/// Initialization-era versions this server speaks, newest first.
+const LEGACY_PROTOCOLS: &[&str] = &["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Phase {
+    AwaitingInitialize,
+    AwaitingInitialized,
+    Ready,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum WireEra {
+    Undecided,
+    Legacy,
+    Modern,
+}
+
+struct Incoming<'a> {
+    id: Option<Value>,
+    method: &'a str,
+    params: Option<&'a serde_json::Map<String, Value>>,
+}
+
+struct Workspace {
+    handle: String,
+    service: Service,
+}
+
+#[derive(Default)]
+struct Workspaces {
+    open: Vec<Workspace>,
+}
+
+enum ModernMetadataError {
+    Invalid(&'static str),
+    Unsupported(String),
+}
 
 pub fn run(input: &mut dyn BufRead, out: &mut dyn Write) -> std::io::Result<()> {
-    let mut service = Service::new();
-    let mut line = String::new();
+    run_with_limit(input, out, MAX_MESSAGE_BYTES)
+}
+
+fn run_with_limit(
+    input: &mut dyn BufRead,
+    out: &mut dyn Write,
+    message_limit: usize,
+) -> std::io::Result<()> {
+    let mut legacy_service = Service::new();
+    let mut workspaces = Workspaces::default();
+    let mut phase = Phase::AwaitingInitialize;
+    let mut era = WireEra::Undecided;
     loop {
-        line.clear();
-        if input.read_line(&mut line)? == 0 {
-            return Ok(());
-        }
-        if line.trim().is_empty() {
-            continue;
-        }
-        let message: Value = match serde_json::from_str(&line) {
-            Ok(message) => message,
-            Err(error) => {
-                write_line(
+        let line = match crate::wire::read_line_with_limit(input, message_limit)? {
+            Line::Bytes(line) => line,
+            Line::Eof => return Ok(()),
+            Line::TooLong => {
+                write_error(
                     out,
-                    &json!({
-                        "jsonrpc": "2.0",
-                        "id": Value::Null,
-                        "error": { "code": -32700, "message": format!("parse error: {error}") },
-                    }),
+                    Value::Null,
+                    -32700,
+                    format!("message exceeds the {message_limit}-byte limit"),
                 )?;
                 continue;
             }
         };
-        let id = message.get("id").cloned();
-        let method = message.get("method").and_then(Value::as_str).unwrap_or("");
-        let params = message.get("params").cloned().unwrap_or_else(|| json!({}));
-
-        match method {
-            "initialize" => {
-                // Answer the client's version when it is one we speak, so a
-                // 2024 client is not told to be a 2025 one.
-                let asked = params
-                    .get("protocolVersion")
-                    .and_then(Value::as_str)
-                    .unwrap_or(PROTOCOL);
-                let speaking = if SPOKEN.contains(&asked) {
-                    asked
-                } else {
-                    PROTOCOL
-                };
-                reply(
-                    out,
-                    id,
-                    json!({
-                        "protocolVersion": speaking,
-                        "capabilities": { "tools": { "listChanged": false } },
-                        "serverInfo": { "name": "wzi", "version": env!("CARGO_PKG_VERSION") },
-                        "instructions": "Ask the Wizzy compiler what it knows. Call `open` \
-                                         with a project `root` for semantic rename, or with a \
-                                         loose `file` for file-local queries; then ask \
-                                         `diagnostics`, `typeAt`, `allowedEffects`, `symbols`, \
-                                         `rename`, or `explain`.",
-                    }),
-                )?;
+        if line.iter().all(u8::is_ascii_whitespace) {
+            continue;
+        }
+        let message: Value = match serde_json::from_slice(&line) {
+            Ok(message) => message,
+            Err(error) => {
+                write_error(out, Value::Null, -32700, format!("parse error: {error}"))?;
+                continue;
             }
-            "notifications/initialized" => {}
-            "tools/list" => reply(out, id, json!({ "tools": tools() }))?,
-            "tools/call" => {
-                let name = params.get("name").and_then(Value::as_str).unwrap_or("");
-                let arguments = params
-                    .get("arguments")
-                    .cloned()
-                    .unwrap_or_else(|| json!({}));
-                let outcome = service.call(name, &arguments);
-                reply(out, id, tool_result(outcome))?;
+        };
+        let error_id = readable_id(&message).cloned().unwrap_or(Value::Null);
+        let incoming = match parse_incoming(&message) {
+            Ok(incoming) => incoming,
+            Err(message) => {
+                write_error(out, error_id, -32600, message)?;
+                continue;
             }
-            "ping" => reply(out, id, json!({}))?,
-            _ => {
-                if let Some(id) = id {
-                    write_line(
+        };
+        if incoming.method == "notifications/cancelled" {
+            if let Some(id) = incoming.id {
+                write_error(out, id, -32600, "cancelled is a notification")?;
+            }
+            continue;
+        }
+        let modern_attempt = is_modern_attempt(&incoming);
+        if incoming.method == "initialize" && era != WireEra::Modern && !modern_attempt {
+            if initialize_legacy(out, incoming, &mut phase)? {
+                era = WireEra::Legacy;
+            }
+            continue;
+        }
+        if incoming.method == "notifications/initialized"
+            && era != WireEra::Modern
+            && !modern_attempt
+        {
+            initialized_legacy(out, incoming, &mut phase)?;
+            continue;
+        }
+        if era == WireEra::Legacy && modern_attempt {
+            if let Some(id) = incoming.id {
+                write_error(out, id, -32600, "the stdio process uses the legacy MCP era")?;
+            }
+            continue;
+        }
+        if era == WireEra::Modern || modern_attempt {
+            let Some(id) = incoming.id.clone() else {
+                continue;
+            };
+            match validate_modern_metadata(incoming.params) {
+                Ok(()) => {
+                    era = WireEra::Modern;
+                    dispatch_modern(out, incoming, &mut workspaces)?;
+                }
+                Err(ModernMetadataError::Invalid(message)) => {
+                    if has_modern_protocol_field(&incoming) {
+                        era = WireEra::Modern;
+                    }
+                    write_error(out, id, -32602, message)?;
+                }
+                Err(ModernMetadataError::Unsupported(requested)) => {
+                    era = WireEra::Modern;
+                    write_error_data(
                         out,
-                        &json!({
-                            "jsonrpc": "2.0",
-                            "id": id,
-                            "error": { "code": -32601, "message": format!("no method `{method}`") },
+                        id,
+                        -32022,
+                        "Unsupported protocol version",
+                        json!({
+                            "supported": [MODERN_PROTOCOL],
+                            "requested": requested,
                         }),
                     )?;
                 }
             }
+        } else {
+            dispatch_legacy(out, incoming, phase, &mut legacy_service)?;
         }
     }
 }
 
+fn initialize_legacy(
+    out: &mut dyn Write,
+    incoming: Incoming<'_>,
+    phase: &mut Phase,
+) -> std::io::Result<bool> {
+    let Some(id) = incoming.id else {
+        return Ok(false);
+    };
+    if *phase != Phase::AwaitingInitialize {
+        write_error(out, id, -32600, "initialize may be sent exactly once")?;
+        return Ok(false);
+    }
+    let asked = match initialize_version(incoming.params) {
+        Ok(version) => version,
+        Err(message) => {
+            write_error(out, id, -32602, message)?;
+            return Ok(false);
+        }
+    };
+    let speaking = if LEGACY_PROTOCOLS.contains(&asked) {
+        asked
+    } else {
+        LEGACY_PROTOCOL
+    };
+    reply_legacy(
+        out,
+        Some(id),
+        json!({
+            "protocolVersion": speaking,
+            "capabilities": { "tools": { "listChanged": false } },
+            "serverInfo": server_info(),
+            "instructions": "Ask the Wizzy compiler what it knows. Call `open` with a project \
+                             `root` for semantic rename, or with a loose `file` for file-local \
+                             queries; then ask `diagnostics`, `typeAt`, `allowedEffects`, \
+                             `symbols`, `rename`, or `explain`.",
+        }),
+    )?;
+    *phase = Phase::AwaitingInitialized;
+    Ok(true)
+}
+
+fn initialized_legacy(
+    out: &mut dyn Write,
+    incoming: Incoming<'_>,
+    phase: &mut Phase,
+) -> std::io::Result<()> {
+    if incoming.id.is_none() && *phase == Phase::AwaitingInitialized {
+        *phase = Phase::Ready;
+        Ok(())
+    } else if let Some(id) = incoming.id {
+        write_error(out, id, -32600, "initialized is a notification")
+    } else {
+        Ok(())
+    }
+}
+
+fn dispatch_legacy(
+    out: &mut dyn Write,
+    incoming: Incoming<'_>,
+    phase: Phase,
+    service: &mut Service,
+) -> std::io::Result<()> {
+    if incoming.method == "ping" {
+        return reply_legacy(out, incoming.id, json!({}));
+    }
+    if phase != Phase::Ready {
+        return match incoming.id {
+            Some(id) => write_error(out, id, -32002, "server is not initialized"),
+            None => Ok(()),
+        };
+    }
+    match incoming.method {
+        "tools/list" => {
+            if incoming
+                .params
+                .is_some_and(|params| params.contains_key("cursor"))
+            {
+                if let Some(id) = incoming.id {
+                    write_error(out, id, -32602, "the tool list has no continuation cursor")
+                } else {
+                    Ok(())
+                }
+            } else {
+                reply_legacy(out, incoming.id, json!({ "tools": tools(false) }))
+            }
+        }
+        "tools/call" => dispatch_legacy_tool_call(out, incoming, service),
+        _ => match incoming.id {
+            Some(id) => write_error(out, id, -32601, format!("no method `{}`", incoming.method)),
+            None => Ok(()),
+        },
+    }
+}
+
+fn dispatch_legacy_tool_call(
+    out: &mut dyn Write,
+    incoming: Incoming<'_>,
+    service: &mut Service,
+) -> std::io::Result<()> {
+    let Some(id) = incoming.id else {
+        return Ok(());
+    };
+    let Some(params) = incoming.params else {
+        return write_error(out, id, -32602, "tools/call needs parameters");
+    };
+    if params.contains_key("task") {
+        return write_error(
+            out,
+            id,
+            -32602,
+            "task-augmented tool calls are not supported",
+        );
+    }
+    let (name, arguments) = match tool_invocation(params) {
+        Ok(invocation) => invocation,
+        Err(message) => return write_error(out, id, -32602, message),
+    };
+    if !QUERIES.iter().any(|query| query.name == name) {
+        return write_error(out, id, -32602, format!("unknown tool `{name}`"));
+    }
+    let empty_arguments = json!({});
+    let outcome = service.call(name, arguments.unwrap_or(&empty_arguments));
+    reply_legacy(out, Some(id), tool_result(outcome))
+}
+
+fn dispatch_modern(
+    out: &mut dyn Write,
+    incoming: Incoming<'_>,
+    workspaces: &mut Workspaces,
+) -> std::io::Result<()> {
+    let Some(id) = incoming.id else {
+        return Ok(());
+    };
+    match incoming.method {
+        "server/discover" => reply_modern(
+            out,
+            Some(id),
+            json!({
+                "supportedVersions": [MODERN_PROTOCOL],
+                "capabilities": { "tools": { "listChanged": false } },
+                "instructions": "Call `open` to create an explicit workspace, pass its \
+                                 `workspace` handle to every program query, and call \
+                                 `closeWorkspace` when finished. Up to 32 workspaces may be \
+                                 open in one compiler process.",
+                "ttlMs": TOOL_LIST_TTL_MS,
+                "cacheScope": "public",
+            }),
+        ),
+        "tools/list" => {
+            if incoming
+                .params
+                .is_some_and(|params| params.contains_key("cursor"))
+            {
+                write_error(out, id, -32602, "the tool list has no continuation cursor")
+            } else {
+                reply_modern(
+                    out,
+                    Some(id),
+                    json!({
+                        "tools": tools(true),
+                        "ttlMs": TOOL_LIST_TTL_MS,
+                        "cacheScope": "public",
+                    }),
+                )
+            }
+        }
+        "tools/call" => dispatch_modern_tool_call(out, id, incoming.params, workspaces),
+        _ => write_error(out, id, -32601, format!("no method `{}`", incoming.method)),
+    }
+}
+
+fn dispatch_modern_tool_call(
+    out: &mut dyn Write,
+    id: Value,
+    params: Option<&serde_json::Map<String, Value>>,
+    workspaces: &mut Workspaces,
+) -> std::io::Result<()> {
+    let Some(params) = params else {
+        return write_error(out, id, -32602, "tools/call needs parameters");
+    };
+    if params.contains_key("task")
+        || params.contains_key("requestState")
+        || params.contains_key("inputResponses")
+    {
+        return write_error(
+            out,
+            id,
+            -32602,
+            "continued or task-augmented tool calls are not supported",
+        );
+    }
+    let (name, arguments) = match tool_invocation(params) {
+        Ok(invocation) => invocation,
+        Err(message) => return write_error(out, id, -32602, message),
+    };
+    if name != CLOSE_WORKSPACE && !QUERIES.iter().any(|query| query.name == name) {
+        return write_error(out, id, -32602, format!("unknown tool `{name}`"));
+    }
+    let empty_arguments = json!({});
+    let outcome = workspaces.call(name, arguments.unwrap_or(&empty_arguments));
+    reply_modern(out, Some(id), tool_result(outcome))
+}
+
+fn tool_invocation(
+    params: &serde_json::Map<String, Value>,
+) -> Result<(&str, Option<&Value>), &'static str> {
+    let name = params
+        .get("name")
+        .and_then(Value::as_str)
+        .ok_or("tools/call needs a string `name`")?;
+    let arguments = match params.get("arguments") {
+        Some(arguments @ Value::Object(_)) => Some(arguments),
+        Some(_) => return Err("tool arguments must be an object"),
+        None => None,
+    };
+    Ok((name, arguments))
+}
+
+fn is_modern_attempt(incoming: &Incoming<'_>) -> bool {
+    if incoming.method == "server/discover" {
+        return true;
+    }
+    let Some(meta) = incoming.params.and_then(|params| params.get("_meta")) else {
+        return false;
+    };
+    let Some(meta) = meta.as_object() else {
+        return true;
+    };
+    [
+        "io.modelcontextprotocol/protocolVersion",
+        "io.modelcontextprotocol/clientCapabilities",
+        "io.modelcontextprotocol/clientInfo",
+        "io.modelcontextprotocol/logLevel",
+    ]
+    .iter()
+    .any(|name| meta.contains_key(*name))
+}
+
+fn has_modern_protocol_field(incoming: &Incoming<'_>) -> bool {
+    incoming
+        .params
+        .and_then(|params| params.get("_meta"))
+        .and_then(Value::as_object)
+        .is_some_and(|meta| meta.contains_key("io.modelcontextprotocol/protocolVersion"))
+}
+
+fn validate_modern_metadata(
+    params: Option<&serde_json::Map<String, Value>>,
+) -> Result<(), ModernMetadataError> {
+    let meta = params
+        .and_then(|params| params.get("_meta"))
+        .and_then(Value::as_object)
+        .ok_or(ModernMetadataError::Invalid(
+            "modern requests need object `params._meta`",
+        ))?;
+    if !meta.keys().all(|key| valid_meta_key(key)) {
+        return Err(ModernMetadataError::Invalid(
+            "request metadata contains an invalid key",
+        ));
+    }
+    let version = meta
+        .get("io.modelcontextprotocol/protocolVersion")
+        .and_then(Value::as_str)
+        .ok_or(ModernMetadataError::Invalid(
+            "modern requests need a string protocol version in `_meta`",
+        ))?;
+    if version != MODERN_PROTOCOL {
+        return Err(ModernMetadataError::Unsupported(version.to_string()));
+    }
+    let capabilities = meta
+        .get("io.modelcontextprotocol/clientCapabilities")
+        .ok_or(ModernMetadataError::Invalid(
+            "modern requests need client capabilities in `_meta`",
+        ))?;
+    if !valid_client_capabilities(capabilities) {
+        return Err(ModernMetadataError::Invalid(
+            "client capabilities in `_meta` have an invalid shape",
+        ));
+    }
+    if meta
+        .get("io.modelcontextprotocol/clientInfo")
+        .is_some_and(|info| !valid_implementation(info))
+    {
+        return Err(ModernMetadataError::Invalid(
+            "client info in `_meta` needs valid string `name` and `version` fields",
+        ));
+    }
+    if meta
+        .get("io.modelcontextprotocol/logLevel")
+        .is_some_and(|level| !valid_log_level(level))
+    {
+        return Err(ModernMetadataError::Invalid(
+            "the request log level is invalid",
+        ));
+    }
+    if meta
+        .get("progressToken")
+        .is_some_and(|token| !valid_id(token))
+    {
+        return Err(ModernMetadataError::Invalid(
+            "the progress token must be a string or integer",
+        ));
+    }
+    Ok(())
+}
+
+fn valid_client_capabilities(value: &Value) -> bool {
+    let Some(capabilities) = value.as_object() else {
+        return false;
+    };
+    for name in [
+        "roots",
+        "sampling",
+        "elicitation",
+        "experimental",
+        "extensions",
+    ] {
+        if capabilities
+            .get(name)
+            .is_some_and(|value| !value.is_object())
+        {
+            return false;
+        }
+    }
+    if let Some(sampling) = capabilities.get("sampling").and_then(Value::as_object)
+        && ["context", "tools"]
+            .iter()
+            .any(|name| sampling.get(*name).is_some_and(|value| !value.is_object()))
+    {
+        return false;
+    }
+    if let Some(elicitation) = capabilities.get("elicitation").and_then(Value::as_object)
+        && ["form", "url"].iter().any(|name| {
+            elicitation
+                .get(*name)
+                .is_some_and(|value| !value.is_object())
+        })
+    {
+        return false;
+    }
+    if let Some(experimental) = capabilities.get("experimental").and_then(Value::as_object)
+        && experimental.values().any(|value| !value.is_object())
+    {
+        return false;
+    }
+    if let Some(extensions) = capabilities.get("extensions").and_then(Value::as_object)
+        && extensions
+            .iter()
+            .any(|(name, value)| !name.contains('/') || !valid_meta_key(name) || !value.is_object())
+    {
+        return false;
+    }
+    true
+}
+
+fn valid_implementation(value: &Value) -> bool {
+    let Some(info) = value.as_object() else {
+        return false;
+    };
+    if !info.get("name").is_some_and(Value::is_string)
+        || !info.get("version").is_some_and(Value::is_string)
+        || ["title", "description", "websiteUrl"]
+            .iter()
+            .any(|name| info.get(*name).is_some_and(|value| !value.is_string()))
+    {
+        return false;
+    }
+    let Some(icons) = info.get("icons") else {
+        return true;
+    };
+    let Some(icons) = icons.as_array() else {
+        return false;
+    };
+    icons.iter().all(valid_icon)
+}
+
+fn valid_icon(value: &Value) -> bool {
+    let Some(icon) = value.as_object() else {
+        return false;
+    };
+    if !icon.get("src").is_some_and(Value::is_string)
+        || icon.get("mimeType").is_some_and(|value| !value.is_string())
+        || icon
+            .get("theme")
+            .is_some_and(|value| !matches!(value.as_str(), Some("light" | "dark")))
+    {
+        return false;
+    }
+    icon.get("sizes").is_none_or(|sizes| {
+        sizes
+            .as_array()
+            .is_some_and(|sizes| sizes.iter().all(Value::is_string))
+    })
+}
+
+fn valid_log_level(value: &Value) -> bool {
+    matches!(
+        value.as_str(),
+        Some(
+            "debug" | "info" | "notice" | "warning" | "error" | "critical" | "alert" | "emergency"
+        )
+    )
+}
+
+fn valid_meta_key(key: &str) -> bool {
+    let Some((prefix, name)) = key.split_once('/') else {
+        return valid_meta_name(key);
+    };
+    if prefix.is_empty() || name.contains('/') || !prefix.split('.').all(valid_meta_label) {
+        return false;
+    }
+    valid_meta_name(name)
+}
+
+fn valid_meta_label(label: &str) -> bool {
+    let bytes = label.as_bytes();
+    bytes.first().is_some_and(u8::is_ascii_alphabetic)
+        && bytes.last().is_some_and(u8::is_ascii_alphanumeric)
+        && bytes
+            .iter()
+            .all(|byte| byte.is_ascii_alphanumeric() || *byte == b'-')
+}
+
+fn valid_meta_name(name: &str) -> bool {
+    if name.is_empty() {
+        return true;
+    }
+    let bytes = name.as_bytes();
+    bytes.first().is_some_and(u8::is_ascii_alphanumeric)
+        && bytes.last().is_some_and(u8::is_ascii_alphanumeric)
+        && bytes
+            .iter()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(*byte, b'-' | b'_' | b'.'))
+}
+
+impl Workspaces {
+    fn call(&mut self, name: &str, arguments: &Value) -> Result<Value, String> {
+        match name {
+            "open" => self.open(arguments),
+            CLOSE_WORKSPACE => self.close(arguments),
+            "explain" | "explained" => Service::new().call(name, arguments),
+            _ => self.in_workspace(name, arguments),
+        }
+    }
+
+    fn open(&mut self, arguments: &Value) -> Result<Value, String> {
+        if self.open.len() >= MAX_WORKSPACES {
+            return Err(format!(
+                "at most {MAX_WORKSPACES} workspaces may be open; call `{CLOSE_WORKSPACE}`"
+            ));
+        }
+        let mut service = Service::new();
+        let mut result = service.call("open", arguments)?;
+        let handle = self.fresh_handle()?;
+        let object = result
+            .as_object_mut()
+            .ok_or("the compiler returned a non-object open result")?;
+        object.insert("workspace".to_string(), json!(handle));
+        self.open.push(Workspace { handle, service });
+        Ok(result)
+    }
+
+    fn close(&mut self, arguments: &Value) -> Result<Value, String> {
+        let arguments = arguments
+            .as_object()
+            .ok_or("`closeWorkspace` parameters must be an object")?;
+        if arguments.len() != 1 {
+            return Err("`closeWorkspace` accepts only `workspace`".to_string());
+        }
+        let handle = arguments
+            .get("workspace")
+            .and_then(Value::as_str)
+            .ok_or("`closeWorkspace` needs a string `workspace`")?;
+        let index = self
+            .open
+            .iter()
+            .position(|workspace| workspace.handle == handle)
+            .ok_or_else(|| format!("unknown or closed workspace `{handle}`"))?;
+        self.open.remove(index);
+        Ok(json!({ "closed": true }))
+    }
+
+    fn in_workspace(&mut self, name: &str, arguments: &Value) -> Result<Value, String> {
+        let object = arguments
+            .as_object()
+            .ok_or_else(|| format!("`{name}` parameters must be an object"))?;
+        let handle = object
+            .get("workspace")
+            .and_then(Value::as_str)
+            .ok_or_else(|| format!("`{name}` needs a string `workspace`"))?;
+        let workspace = self
+            .open
+            .iter_mut()
+            .find(|workspace| workspace.handle == handle)
+            .ok_or_else(|| format!("unknown or closed workspace `{handle}`"))?;
+        workspace
+            .service
+            .call_with_transport(name, arguments, &["workspace"])
+    }
+
+    fn fresh_handle(&self) -> Result<String, String> {
+        const HEX: &[u8; 16] = b"0123456789abcdef";
+        for _ in 0..4 {
+            let mut bytes = [0_u8; 16];
+            getrandom::fill(&mut bytes)
+                .map_err(|error| format!("cannot create a workspace handle: {error}"))?;
+            let mut handle = String::with_capacity(35);
+            handle.push_str("ws_");
+            for byte in bytes {
+                handle.push(char::from(HEX[usize::from(byte >> 4)]));
+                handle.push(char::from(HEX[usize::from(byte & 0x0f)]));
+            }
+            if self.open.iter().all(|workspace| workspace.handle != handle) {
+                return Ok(handle);
+            }
+        }
+        Err("cannot create a unique workspace handle".to_string())
+    }
+}
+
+fn server_info() -> Value {
+    json!({
+        "name": "wzi",
+        "title": "Wizzy compiler",
+        "version": env!("CARGO_PKG_VERSION"),
+    })
+}
+
+fn parse_incoming(message: &Value) -> Result<Incoming<'_>, &'static str> {
+    let object = message
+        .as_object()
+        .ok_or("an MCP message must be an object")?;
+    if object.get("jsonrpc").and_then(Value::as_str) != Some("2.0") {
+        return Err("an MCP message must say `jsonrpc: 2.0`");
+    }
+    let method = object
+        .get("method")
+        .and_then(Value::as_str)
+        .ok_or("an MCP request or notification needs a string `method`")?;
+    let id = match object.get("id") {
+        Some(id) if valid_id(id) => Some(id.clone()),
+        Some(_) => return Err("an MCP request ID must be a string or integer"),
+        None => None,
+    };
+    let params = match object.get("params") {
+        Some(Value::Object(params)) => Some(params),
+        Some(_) => return Err("MCP method parameters must be an object"),
+        None => None,
+    };
+    Ok(Incoming { id, method, params })
+}
+
+fn readable_id(message: &Value) -> Option<&Value> {
+    message.as_object()?.get("id").filter(|id| valid_id(id))
+}
+
+fn valid_id(id: &Value) -> bool {
+    id.is_string() || id.as_i64().is_some() || id.as_u64().is_some()
+}
+
+fn initialize_version(
+    params: Option<&serde_json::Map<String, Value>>,
+) -> Result<&str, &'static str> {
+    let params = params.ok_or("initialize needs parameters")?;
+    let version = params
+        .get("protocolVersion")
+        .and_then(Value::as_str)
+        .ok_or("initialize needs a string `protocolVersion`")?;
+    if !params.get("capabilities").is_some_and(Value::is_object) {
+        return Err("initialize needs object `capabilities`");
+    }
+    let client = params
+        .get("clientInfo")
+        .and_then(Value::as_object)
+        .ok_or("initialize needs object `clientInfo`")?;
+    if !client.get("name").is_some_and(Value::is_string)
+        || !client.get("version").is_some_and(Value::is_string)
+    {
+        return Err("initialize `clientInfo` needs string `name` and `version`");
+    }
+    Ok(version)
+}
+
 /// The tool list, generated from the query table so the two cannot disagree.
-fn tools() -> Vec<Value> {
-    QUERIES
+fn tools(modern: bool) -> Vec<Value> {
+    let mut tools: Vec<Value> = QUERIES
         .iter()
         .map(|query| {
-            let mut properties = serde_json::Map::new();
-            let mut required = Vec::new();
-            for (name, is_required, about) in query.params {
-                let numeric = *name == "line" || *name == "column";
-                let schema = if numeric {
-                    // A position cannot be negative, and the query rejects one:
-                    // a schema that allows it would be lying.
-                    json!({ "type": "integer", "minimum": 0, "description": about })
-                } else {
-                    json!({ "type": "string", "description": about })
-                };
-                properties.insert((*name).to_string(), schema);
-                if *is_required {
-                    required.push(*name);
-                }
-            }
             let mut description = query.summary.to_string();
-            if query.params.iter().any(|(name, _, _)| *name == "file") {
+            if modern && query_needs_workspace(query) {
+                description.push_str(" Pass the `workspace` returned by `open`.");
+            } else if !modern && query_needs_workspace(query) {
                 description.push_str(" Call `open` first.");
             }
             if query.name == "open" {
                 description.push_str(" Give exactly one of `file` or `root`.");
+                if modern {
+                    description.push_str(
+                        " It returns a process-local handle valid until `closeWorkspace` or exit.",
+                    );
+                }
             }
             json!({
                 "name": query.name,
                 "description": description,
-                "inputSchema": {
-                    "type": "object",
-                    "properties": properties,
-                    "required": required,
-                    // Unknown arguments are a mistake worth naming rather than
-                    // ignoring.
-                    "additionalProperties": false,
-                },
+                "inputSchema": input_schema(query, modern),
             })
         })
-        .collect()
+        .collect();
+    if modern {
+        tools.push(json!({
+            "name": CLOSE_WORKSPACE,
+            "description": "Release a workspace handle and its compiler state.",
+            "inputSchema": {
+                "$schema": "https://json-schema.org/draft/2020-12/schema",
+                "type": "object",
+                "properties": {
+                    "workspace": {
+                        "type": "string",
+                        "description": "the handle returned by `open`",
+                    },
+                },
+                "required": ["workspace"],
+                "additionalProperties": false,
+            },
+        }));
+    }
+    tools
+}
+
+fn query_needs_workspace(query: &Query) -> bool {
+    !matches!(query.name, "open" | "explain" | "explained")
+}
+
+fn input_schema(query: &Query, modern: bool) -> Value {
+    let mut properties = serde_json::Map::new();
+    let mut required = Vec::new();
+    let mut exclusive: Vec<(&str, Vec<&str>)> = Vec::new();
+    for param in query.params {
+        let schema = match param.kind {
+            ParamType::String => json!({
+                "type": "string",
+                "description": param.about,
+            }),
+            ParamType::Position => json!({
+                "type": "integer",
+                "minimum": 0,
+                "description": param.about,
+            }),
+        };
+        properties.insert(param.name.to_string(), schema);
+        match param.rule {
+            ParamRule::Required => required.push(param.name),
+            ParamRule::ExactlyOne(group) => {
+                if let Some((_, members)) = exclusive.iter_mut().find(|(name, _)| *name == group) {
+                    members.push(param.name);
+                } else {
+                    exclusive.push((group, vec![param.name]));
+                }
+            }
+        }
+    }
+    if modern && query_needs_workspace(query) {
+        properties.insert(
+            "workspace".to_string(),
+            json!({
+                "type": "string",
+                "description": "the handle returned by `open`",
+            }),
+        );
+        required.push("workspace");
+    }
+    let mut schema = json!({
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": properties,
+        "required": required,
+        "additionalProperties": false,
+    });
+    if !exclusive.is_empty() {
+        let groups = exclusive
+            .into_iter()
+            .map(|(_, members)| {
+                let alternatives = members
+                    .into_iter()
+                    .map(|name| json!({ "required": [name] }))
+                    .collect::<Vec<_>>();
+                json!({ "oneOf": alternatives })
+            })
+            .collect::<Vec<_>>();
+        schema["allOf"] = Value::Array(groups);
+    }
+    schema
 }
 
 /// MCP wants text content plus a structured twin. Sending both is what lets a
@@ -166,7 +878,7 @@ fn tool_result(outcome: Result<Value, String>) -> Value {
     }
 }
 
-fn reply(out: &mut dyn Write, id: Option<Value>, result: Value) -> std::io::Result<()> {
+fn reply_legacy(out: &mut dyn Write, id: Option<Value>, result: Value) -> std::io::Result<()> {
     let Some(id) = id else {
         return Ok(());
     };
@@ -176,9 +888,77 @@ fn reply(out: &mut dyn Write, id: Option<Value>, result: Value) -> std::io::Resu
     )
 }
 
+fn reply_modern(out: &mut dyn Write, id: Option<Value>, mut result: Value) -> std::io::Result<()> {
+    let Some(id) = id else {
+        return Ok(());
+    };
+    let object = result.as_object_mut().ok_or_else(|| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "a modern MCP result must be an object",
+        )
+    })?;
+    object.insert("resultType".to_string(), json!("complete"));
+    let meta = object
+        .entry("_meta".to_string())
+        .or_insert_with(|| json!({}))
+        .as_object_mut()
+        .ok_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "modern MCP result metadata must be an object",
+            )
+        })?;
+    meta.insert(
+        "io.modelcontextprotocol/serverInfo".to_string(),
+        server_info(),
+    );
+    write_line(
+        out,
+        &json!({ "jsonrpc": "2.0", "id": id, "result": result }),
+    )
+}
+
 fn write_line(out: &mut dyn Write, payload: &Value) -> std::io::Result<()> {
     writeln!(out, "{payload}")?;
     out.flush()
+}
+
+fn write_error(
+    out: &mut dyn Write,
+    id: Value,
+    code: i32,
+    message: impl Into<String>,
+) -> std::io::Result<()> {
+    let mut payload = json!({
+        "jsonrpc": "2.0",
+        "error": { "code": code, "message": message.into() },
+    });
+    if !id.is_null() {
+        payload["id"] = id;
+    }
+    write_line(out, &payload)
+}
+
+fn write_error_data(
+    out: &mut dyn Write,
+    id: Value,
+    code: i32,
+    message: impl Into<String>,
+    data: Value,
+) -> std::io::Result<()> {
+    let mut payload = json!({
+        "jsonrpc": "2.0",
+        "error": {
+            "code": code,
+            "message": message.into(),
+            "data": data,
+        },
+    });
+    if !id.is_null() {
+        payload["id"] = id;
+    }
+    write_line(out, &payload)
 }
 
 #[cfg(test)]
@@ -204,13 +984,57 @@ mod tests {
             .collect()
     }
 
+    fn initialize(id: u32, version: &str) -> Value {
+        json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "method": "initialize",
+            "params": {
+                "protocolVersion": version,
+                "capabilities": {},
+                "clientInfo": { "name": "wzi-test", "version": "1" },
+            },
+        })
+    }
+
+    fn initialized() -> Value {
+        json!({ "jsonrpc": "2.0", "method": "notifications/initialized" })
+    }
+
+    fn modern(id: u32, method: &str, mut params: Value) -> Value {
+        params
+            .as_object_mut()
+            .expect("modern request parameters")
+            .insert(
+                "_meta".to_string(),
+                json!({
+                    "io.modelcontextprotocol/protocolVersion": super::MODERN_PROTOCOL,
+                    "io.modelcontextprotocol/clientCapabilities": {},
+                    "io.modelcontextprotocol/clientInfo": {
+                        "name": "wzi-modern-test",
+                        "version": "1",
+                    },
+                }),
+            );
+        json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "method": method,
+            "params": params,
+        })
+    }
+
     #[test]
     fn the_tool_list_is_the_query_table() {
         let out = talk(&[
-            json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {} }),
+            initialize(1, super::LEGACY_PROTOCOL),
+            initialized(),
             json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }),
         ]);
-        assert_eq!(out[0]["result"]["protocolVersion"], json!(super::PROTOCOL));
+        assert_eq!(
+            out[0]["result"]["protocolVersion"],
+            json!(super::LEGACY_PROTOCOL)
+        );
         let instructions = out[0]["result"]["instructions"]
             .as_str()
             .expect("server instructions");
@@ -225,6 +1049,13 @@ mod tests {
         assert_eq!(
             open["inputSchema"]["properties"]["file"]["type"],
             json!("string")
+        );
+        assert_eq!(
+            open["inputSchema"]["allOf"][0]["oneOf"],
+            json!([
+                { "required": ["file"] },
+                { "required": ["root"] },
+            ])
         );
         let type_at = tools
             .iter()
@@ -241,11 +1072,252 @@ mod tests {
     }
 
     #[test]
+    fn modern_discovery_and_tools_are_self_describing() {
+        let file = scratch("modern-mcp.wzi", PROGRAM);
+        let out = talk(&[
+            modern(1, "server/discover", json!({})),
+            modern(2, "tools/list", json!({})),
+            modern(3, "tools/list", json!({})),
+            modern(4, "ping", json!({})),
+            modern(
+                5,
+                "tools/call",
+                json!({ "name": "open", "arguments": { "file": file } }),
+            ),
+            json!({
+                "jsonrpc": "2.0", "id": 6, "method": "tools/list", "params": {},
+            }),
+            modern(7, "initialize", json!({})),
+        ]);
+
+        let discovery = &out[0]["result"];
+        assert_eq!(
+            discovery["supportedVersions"],
+            json!([super::MODERN_PROTOCOL])
+        );
+        assert_eq!(discovery["resultType"], json!("complete"));
+        assert_eq!(discovery["cacheScope"], json!("public"));
+        assert_eq!(discovery["ttlMs"], json!(super::TOOL_LIST_TTL_MS));
+        assert_eq!(
+            discovery["_meta"]["io.modelcontextprotocol/serverInfo"]["name"],
+            json!("wzi")
+        );
+
+        let listing = &out[1]["result"];
+        assert_eq!(listing["resultType"], json!("complete"));
+        assert_eq!(listing["cacheScope"], json!("public"));
+        assert_eq!(listing["ttlMs"], json!(super::TOOL_LIST_TTL_MS));
+        assert_eq!(listing["tools"], out[2]["result"]["tools"]);
+        let tools = listing["tools"].as_array().expect("modern tools");
+        assert_eq!(tools.len(), crate::queries::QUERIES.len() + 1);
+        let diagnostics = tools
+            .iter()
+            .find(|tool| tool["name"] == json!("diagnostics"))
+            .expect("diagnostics");
+        assert_eq!(diagnostics["inputSchema"]["required"], json!(["workspace"]));
+        let explain = tools
+            .iter()
+            .find(|tool| tool["name"] == json!("explain"))
+            .expect("explain");
+        assert_eq!(explain["inputSchema"]["required"], json!(["code"]));
+        let close = tools
+            .iter()
+            .find(|tool| tool["name"] == json!(super::CLOSE_WORKSPACE))
+            .expect("closeWorkspace");
+        assert_eq!(close["inputSchema"]["additionalProperties"], json!(false));
+
+        assert_eq!(out[3]["error"]["code"], json!(-32601));
+        let opened = &out[4]["result"];
+        assert_eq!(opened["resultType"], json!("complete"));
+        let handle = opened["structuredContent"]["workspace"]
+            .as_str()
+            .expect("workspace handle");
+        assert!(handle.starts_with("ws_") && handle.len() == 35, "{handle}");
+        assert!(
+            opened["content"][0]["text"]
+                .as_str()
+                .expect("text twin")
+                .contains(handle)
+        );
+        assert_eq!(out[5]["error"]["code"], json!(-32602));
+        assert_eq!(out[6]["error"]["code"], json!(-32601));
+    }
+
+    #[test]
+    fn modern_metadata_is_an_executable_boundary() {
+        let mut missing_capabilities = json!({
+            "io.modelcontextprotocol/protocolVersion": super::MODERN_PROTOCOL,
+        });
+        let missing_capabilities = json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/list",
+            "params": { "_meta": missing_capabilities.take() },
+        });
+        let unsupported = json!({
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "server/discover",
+            "params": {
+                "_meta": {
+                    "io.modelcontextprotocol/protocolVersion": "1900-01-01",
+                    "io.modelcontextprotocol/clientCapabilities": {},
+                },
+            },
+        });
+        let malformed_client = json!({
+            "jsonrpc": "2.0",
+            "id": 4,
+            "method": "tools/list",
+            "params": {
+                "_meta": {
+                    "io.modelcontextprotocol/protocolVersion": super::MODERN_PROTOCOL,
+                    "io.modelcontextprotocol/clientCapabilities": {},
+                    "io.modelcontextprotocol/clientInfo": { "name": "missing-version" },
+                },
+            },
+        });
+        let malformed_key = json!({
+            "jsonrpc": "2.0",
+            "id": 5,
+            "method": "tools/list",
+            "params": {
+                "_meta": {
+                    "io.modelcontextprotocol/protocolVersion": super::MODERN_PROTOCOL,
+                    "io.modelcontextprotocol/clientCapabilities": {},
+                    "not a key": true,
+                },
+            },
+        });
+        let out = talk(&[
+            json!({
+                "jsonrpc": "2.0", "id": 1, "method": "server/discover", "params": {},
+            }),
+            missing_capabilities,
+            unsupported,
+            malformed_client,
+            malformed_key,
+        ]);
+        assert_eq!(out[0]["error"]["code"], json!(-32602));
+        assert_eq!(out[1]["error"]["code"], json!(-32602));
+        assert_eq!(out[2]["error"]["code"], json!(-32022));
+        assert_eq!(
+            out[2]["error"]["data"],
+            json!({
+                "supported": [super::MODERN_PROTOCOL],
+                "requested": "1900-01-01",
+            })
+        );
+        assert_eq!(out[3]["error"]["code"], json!(-32602));
+        assert_eq!(out[4]["error"]["code"], json!(-32602));
+    }
+
+    #[test]
+    fn modern_client_identity_is_optional() {
+        let out = talk(&[json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/list",
+            "params": {
+                "_meta": {
+                    "io.modelcontextprotocol/protocolVersion": super::MODERN_PROTOCOL,
+                    "io.modelcontextprotocol/clientCapabilities": {},
+                },
+            },
+        })]);
+
+        assert_eq!(out[0]["result"]["resultType"], json!("complete"));
+        assert_eq!(
+            out[0]["result"]["tools"]
+                .as_array()
+                .expect("modern tools")
+                .len(),
+            crate::queries::QUERIES.len() + 1
+        );
+    }
+
+    #[test]
+    fn modern_workspaces_are_explicit_isolated_and_releasable() {
+        let first = scratch("modern_first.wzi", PROGRAM);
+        let second = scratch("modern_second.wzi", "fn main() {\n    missing\n}\n");
+        let mut workspaces = super::Workspaces::default();
+        let first_open = workspaces
+            .call("open", &json!({ "file": first }))
+            .expect("first opens");
+        let second_open = workspaces
+            .call("open", &json!({ "file": second }))
+            .expect("second opens");
+        let first_handle = first_open["workspace"].as_str().expect("handle");
+        let second_handle = second_open["workspace"].as_str().expect("handle");
+        assert_ne!(first_handle, second_handle);
+
+        let first_diagnostics = workspaces
+            .call("diagnostics", &json!({ "workspace": first_handle }))
+            .expect("first diagnostics");
+        let second_diagnostics = workspaces
+            .call("diagnostics", &json!({ "workspace": second_handle }))
+            .expect("second diagnostics");
+        assert_eq!(first_diagnostics, json!([]));
+        assert!(
+            !second_diagnostics
+                .as_array()
+                .expect("diagnostics")
+                .is_empty()
+        );
+        assert!(
+            workspaces
+                .call("diagnostics", &json!({}))
+                .expect_err("no implicit current workspace")
+                .contains("workspace")
+        );
+
+        assert_eq!(
+            workspaces
+                .call(
+                    super::CLOSE_WORKSPACE,
+                    &json!({ "workspace": first_handle }),
+                )
+                .expect("close"),
+            json!({ "closed": true })
+        );
+        assert!(
+            workspaces
+                .call("diagnostics", &json!({ "workspace": first_handle }))
+                .expect_err("closed handles stay closed")
+                .contains("closed workspace")
+        );
+        assert!(
+            workspaces
+                .call("diagnostics", &json!({ "workspace": second_handle }))
+                .is_ok()
+        );
+    }
+
+    #[test]
+    fn the_modern_workspace_registry_has_a_hard_capacity() {
+        let mut workspaces = super::Workspaces::default();
+        for index in 0..super::MAX_WORKSPACES {
+            workspaces.open.push(super::Workspace {
+                handle: format!("occupied-{index}"),
+                service: crate::queries::Service::new(),
+            });
+        }
+        let error = workspaces
+            .call("open", &json!({ "file": "never-read.wzi" }))
+            .expect_err("capacity is enforced before more state is created");
+        assert!(
+            error.contains(&super::MAX_WORKSPACES.to_string()),
+            "{error}"
+        );
+        assert!(error.contains(super::CLOSE_WORKSPACE), "{error}");
+    }
+
+    #[test]
     fn a_tool_call_answers_in_both_shapes() {
         let file = scratch("mcp.wzi", PROGRAM);
         let out = talk(&[
-            json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {} }),
-            json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }),
+            initialize(1, super::LEGACY_PROTOCOL),
+            initialized(),
             json!({
                 "jsonrpc": "2.0", "id": 2, "method": "tools/call",
                 "params": { "name": "open", "arguments": { "file": file } },
@@ -275,37 +1347,124 @@ mod tests {
     }
 
     #[test]
-    fn an_unknown_tool_is_reported_inside_the_result() {
+    fn an_unknown_tool_is_a_protocol_error() {
         let out = talk(&[
-            json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {} }),
+            initialize(1, super::LEGACY_PROTOCOL),
+            initialized(),
             json!({
                 "jsonrpc": "2.0", "id": 2, "method": "tools/call",
                 "params": { "name": "nonsense", "arguments": {} },
             }),
         ]);
-        // A tool that fails is a result the model can read and recover from,
-        // not a protocol error that ends the conversation.
-        assert_eq!(out[1]["result"]["isError"], json!(true));
-        assert!(out[1]["error"].is_null());
+        assert_eq!(out[1]["error"]["code"], json!(-32602));
+        assert!(out[1].get("result").is_none());
     }
     #[test]
     fn the_client_version_is_answered_when_it_is_one_we_speak() {
-        let out = talk(&[json!({
-            "jsonrpc": "2.0", "id": 1, "method": "initialize",
-            "params": { "protocolVersion": "2024-11-05" },
-        })]);
+        let out = talk(&[initialize(1, "2024-11-05")]);
         assert_eq!(out[0]["result"]["protocolVersion"], json!("2024-11-05"));
-        let out = talk(&[json!({
-            "jsonrpc": "2.0", "id": 1, "method": "initialize",
-            "params": { "protocolVersion": "1999-01-01" },
-        })]);
-        assert_eq!(out[0]["result"]["protocolVersion"], json!(super::PROTOCOL));
+        let out = talk(&[initialize(1, "1999-01-01")]);
+        assert_eq!(
+            out[0]["result"]["protocolVersion"],
+            json!(super::LEGACY_PROTOCOL)
+        );
+        let out = talk(&[initialize(1, super::MODERN_PROTOCOL)]);
+        assert_eq!(
+            out[0]["result"]["protocolVersion"],
+            json!(super::LEGACY_PROTOCOL),
+            "the modern era is never negotiated through initialize"
+        );
+    }
+
+    #[test]
+    fn envelopes_and_lifecycle_are_protocol_state() {
+        let out = talk(&[
+            json!({ "id": 1, "method": "ping" }),
+            json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }),
+            json!({
+                "jsonrpc": "2.0", "id": 3, "method": "initialize",
+                "params": { "protocolVersion": super::LEGACY_PROTOCOL },
+            }),
+            initialize(4, super::LEGACY_PROTOCOL),
+            json!({ "jsonrpc": "2.0", "id": 5, "method": "tools/list" }),
+            initialized(),
+            json!({ "jsonrpc": "2.0", "id": 6, "method": "tools/list" }),
+            initialize(7, super::LEGACY_PROTOCOL),
+            json!({ "jsonrpc": "2.0", "id": 6, "method": "ping" }),
+        ]);
+        assert_eq!(out[0]["error"]["code"], json!(-32600));
+        assert_eq!(out[1]["error"]["code"], json!(-32002));
+        assert_eq!(out[2]["error"]["code"], json!(-32602));
+        assert_eq!(
+            out[3]["result"]["protocolVersion"],
+            json!(super::LEGACY_PROTOCOL)
+        );
+        assert_eq!(out[4]["error"]["code"], json!(-32002));
+        assert!(out[5]["result"]["tools"].is_array());
+        assert_eq!(out[6]["error"]["code"], json!(-32600));
+        assert!(
+            out[6]["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("exactly once")
+        );
+        assert_eq!(out[7]["id"], json!(6));
+        assert_eq!(out[7]["result"], json!({}));
+    }
+
+    #[test]
+    fn completed_request_ids_are_not_retained_as_session_state() {
+        let mut messages = vec![initialize(1, super::LEGACY_PROTOCOL), initialized()];
+        messages.extend(
+            (0..2_048)
+                .map(|_| json!({ "jsonrpc": "2.0", "id": 2, "method": "ping", "params": {} })),
+        );
+        let out = talk(&messages);
+        assert_eq!(out.len(), 2_049);
+        assert!(
+            out[1..]
+                .iter()
+                .all(|message| { message["id"] == json!(2) && message["result"] == json!({}) })
+        );
+    }
+
+    #[test]
+    fn tool_protocol_errors_stay_outside_tool_results() {
+        let out = talk(&[
+            initialize(1, super::LEGACY_PROTOCOL),
+            initialized(),
+            json!({
+                "jsonrpc": "2.0", "id": 2, "method": "tools/list",
+                "params": { "cursor": "never-issued" },
+            }),
+            json!({
+                "jsonrpc": "2.0", "id": 3, "method": "tools/call",
+                "params": { "name": "not-a-tool", "arguments": {} },
+            }),
+            json!({
+                "jsonrpc": "2.0", "id": 4, "method": "tools/call",
+                "params": { "name": "diagnostics", "task": {} },
+            }),
+            json!({ "jsonrpc": "2.0", "id": null, "method": "ping" }),
+            json!({ "jsonrpc": "2.0", "id": 5, "method": "ping" }),
+            json!({ "jsonrpc": "2.0", "method": "notifications/unknown" }),
+        ]);
+        assert_eq!(out.len(), 6, "notifications never receive a response");
+        for response in &out[1..4] {
+            assert_eq!(response["error"]["code"], json!(-32602));
+            assert!(response.get("result").is_none());
+        }
+        assert_eq!(out[4]["error"]["code"], json!(-32600));
+        assert!(out[4].get("id").is_none());
+        assert_eq!(out[5]["id"], json!(5));
+        assert!(out[5]["result"].is_object());
     }
 
     #[test]
     fn a_failure_answers_in_both_shapes_too() {
         let out = talk(&[
-            json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {} }),
+            initialize(1, super::LEGACY_PROTOCOL),
+            initialized(),
             json!({
                 "jsonrpc": "2.0", "id": 2, "method": "tools/call",
                 "params": { "name": "diagnostics", "arguments": {} },
@@ -322,7 +1481,8 @@ mod tests {
     #[test]
     fn the_schema_says_what_the_query_accepts() {
         let out = talk(&[
-            json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {} }),
+            initialize(1, super::LEGACY_PROTOCOL),
+            initialized(),
             json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }),
         ]);
         let tools = out[1]["result"]["tools"].as_array().expect("tools");
@@ -357,6 +1517,32 @@ mod tests {
             .map(|line| serde_json::from_str(line).expect("json"))
             .collect();
         assert_eq!(lines[0]["error"]["code"], json!(-32700));
+        assert!(lines[0].get("id").is_none());
+        assert_eq!(lines[1]["id"], json!(2));
+    }
+
+    #[test]
+    fn an_oversized_message_is_drained_before_the_next_line() {
+        let mut input = "x".repeat(129);
+        input.push('\n');
+        input.push_str(&json!({ "jsonrpc": "2.0", "id": 2, "method": "ping" }).to_string());
+        input.push('\n');
+        let mut out = Vec::new();
+        super::run_with_limit(&mut Cursor::new(input.into_bytes()), &mut out, 128)
+            .expect("the server runs");
+        let lines: Vec<Value> = String::from_utf8(out)
+            .expect("utf-8")
+            .lines()
+            .map(|line| serde_json::from_str(line).expect("json"))
+            .collect();
+        assert_eq!(lines[0]["error"]["code"], json!(-32700));
+        assert!(lines[0].get("id").is_none());
+        assert!(
+            lines[0]["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("128-byte limit")
+        );
         assert_eq!(lines[1]["id"], json!(2));
     }
 }

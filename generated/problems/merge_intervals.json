@@ -1,5 +1,5 @@
 {
-  "schema": 1,
+  "schema": 2,
   "id": "merge_intervals",
   "problem": "Merge Intervals",
   "source": "LeetCode 56; sort-then-scan reference",

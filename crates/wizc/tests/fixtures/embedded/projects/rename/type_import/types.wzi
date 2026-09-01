@@ -1,0 +1,8 @@
+pub enum TokenKind {
+    Word(String)
+    End
+}
+
+pub struct Token {
+    kind: TokenKind
+}

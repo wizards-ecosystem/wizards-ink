@@ -1,0 +1,3 @@
+fn main() {
+    let stored: fn(Result<Int, Ledger>) -> Bool = is_err
+}

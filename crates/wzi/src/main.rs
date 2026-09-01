@@ -2,6 +2,7 @@ mod lsp;
 mod mcp;
 mod queries;
 mod serve;
+mod wire;
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -142,6 +143,14 @@ enum Command {
         #[arg(last = true)]
         args: Vec<String>,
     },
+    /// Compile a clean program to versioned portable bytecode
+    Build {
+        /// Entry file, or a whole project when omitted
+        file: Option<PathBuf>,
+        /// New artifact path; an existing destination is never replaced
+        #[arg(long, short)]
+        output: PathBuf,
+    },
     /// Run test blocks — of one file, or of the whole project
     Test {
         /// Seed every `std.random` draw
@@ -275,6 +284,7 @@ fn main() -> ExitCode {
             tree_walk,
             args,
         } => run(file.as_deref(), args, tree_walk, &allow, deny_all, seed),
+        Command::Build { file, output } => build(file.as_deref(), &output),
         Command::Capabilities { file, json } => capabilities(file.as_deref(), json),
         Command::Test {
             file,
@@ -348,7 +358,18 @@ fn explain_memory(file: Option<&Path>, json: bool) -> ExitCode {
         report_diagnostics(&session, &found, Format::of(json));
         return ExitCode::FAILURE;
     }
-    let explained = wizc::memory::explain(&session);
+    let explained = match wizc::memory::explain(&session) {
+        Ok(explained) => explained,
+        Err(error) => {
+            return fail(
+                Format::of(json),
+                Failure {
+                    code: "execution-preparation",
+                    message: error.to_string(),
+                },
+            );
+        }
+    };
     if json {
         println!(
             "{}",
@@ -593,7 +614,7 @@ fn analyze_at(entry: Option<&Path>) -> Result<Analyzed, project::LoadError> {
 /// ([docs/design/authority.md]).
 fn permitted(analyzed: &Analyzed, allow: &[String], deny_all: bool) -> Result<(), String> {
     use wizc::authority::{Allowance, AllowanceError};
-    let world = &analyzed.checked.world;
+    let world = analyzed.checked.world();
     let allowance = match Allowance::parse(world, allow, deny_all) {
         Ok(allowance) => allowance,
         Err(AllowanceError::Scoped(grant)) => {
@@ -613,7 +634,7 @@ fn permitted(analyzed: &Analyzed, allow: &[String], deny_all: bool) -> Result<()
             ));
         }
     };
-    let entry = analyzed.checked.entry;
+    let entry = analyzed.checked.entry();
     let Some(main) = world
         .module(entry)
         .values
@@ -622,7 +643,7 @@ fn permitted(analyzed: &Analyzed, allow: &[String], deny_all: bool) -> Result<()
     else {
         return Ok(());
     };
-    let needed = &analyzed.checked.effects.fns[main.0 as usize].ground;
+    let needed = &analyzed.checked.effects().fns[main.0 as usize].ground;
     let missing = allowance.missing(world, needed);
     if missing.is_empty() {
         return Ok(());
@@ -692,15 +713,7 @@ fn report(analyzed: &Analyzed, json: bool) -> bool {
 }
 
 fn units(modules: &[ModuleData]) -> Vec<ModuleUnit<'_>> {
-    modules
-        .iter()
-        .map(|m| ModuleUnit {
-            name: m.name.clone(),
-            path: m.path.clone(),
-            source: &m.source,
-            ast: &m.lowered.module,
-        })
-        .collect()
+    modules.iter().map(|m| m.unit()).collect()
 }
 
 fn check(file: Option<&Path>, format: Format, deny_warnings: bool) -> ExitCode {
@@ -861,7 +874,10 @@ fn run(
             wizc::vm::run_main_with_driver(&analyzed.checked, &units, &mut driver)
         }
     };
-    if let Some(failure) = outcome.failure {
+    if let Some(error) = &outcome.entry_error {
+        eprint!("{error}");
+    }
+    if let Some(failure) = &outcome.failure {
         eprint!("{failure}");
         // A failure you cannot reproduce is a failure you cannot fix.
         if uses_random(&analyzed) {
@@ -871,17 +887,182 @@ fn run(
     ExitCode::from(outcome.code)
 }
 
+fn build(file: Option<&Path>, output: &Path) -> ExitCode {
+    let analyzed = match analyze_at(file) {
+        Ok(analyzed) => analyzed,
+        Err(message) => {
+            eprintln!("error: {message}");
+            return ExitCode::FAILURE;
+        }
+    };
+    if !report(&analyzed, false) {
+        return ExitCode::FAILURE;
+    }
+    let units = units(&analyzed.modules);
+    let bytes = match wizc::artifact::build(&analyzed.checked, &units) {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            eprintln!("error: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let installation = match install_artifact(output, &bytes) {
+        Ok(installation) => installation,
+        Err(error) => {
+            eprintln!("error: cannot write {}: {error}", output.display());
+            return ExitCode::FAILURE;
+        }
+    };
+    installation.report(output);
+    println!("wrote {} bytes to {}", bytes.len(), output.display());
+    ExitCode::SUCCESS
+}
+
+fn install_artifact(path: &Path, bytes: &[u8]) -> std::io::Result<ArtifactInstallation> {
+    use std::io::Write;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static NEXT_STAGE: AtomicU64 = AtomicU64::new(0);
+
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    if path.file_name().is_none() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "missing filename",
+        ));
+    }
+    let parent_directory = open_parent_directory(parent)?;
+    let mut stage = None;
+    for _ in 0..64 {
+        let nonce = NEXT_STAGE.fetch_add(1, Ordering::Relaxed);
+        let candidate = parent.join(format!(".wizbuild-{}-{nonce}", std::process::id()));
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&candidate)
+        {
+            Ok(file) => {
+                stage = Some((candidate, file));
+                break;
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error),
+        }
+    }
+    let (stage_path, mut file) = stage.ok_or_else(|| {
+        std::io::Error::new(
+            std::io::ErrorKind::AlreadyExists,
+            "cannot reserve a staging filename",
+        )
+    })?;
+    let mut cleanup = StagedArtifact(Some(stage_path));
+    if let Err(error) = file.write_all(bytes).and_then(|()| file.sync_all()) {
+        drop(file);
+        return Err(cleanup.abandon(error));
+    }
+    if let Err(error) = std::fs::hard_link(cleanup.path(), path) {
+        drop(file);
+        return Err(cleanup.abandon(error));
+    }
+    let artifact_sync_error = file.sync_all().err();
+    drop(file);
+    let cleanup_error = cleanup.remove().err();
+    let directory_sync_error = parent_directory.and_then(|directory| directory.sync_all().err());
+    Ok(ArtifactInstallation {
+        artifact_sync_error,
+        cleanup_error,
+        directory_sync_error,
+    })
+}
+
+#[cfg(unix)]
+fn open_parent_directory(parent: &Path) -> std::io::Result<Option<std::fs::File>> {
+    std::fs::File::open(parent).map(Some)
+}
+
+#[cfg(not(unix))]
+fn open_parent_directory(_parent: &Path) -> std::io::Result<Option<std::fs::File>> {
+    Ok(None)
+}
+
+struct ArtifactInstallation {
+    artifact_sync_error: Option<std::io::Error>,
+    cleanup_error: Option<std::io::Error>,
+    directory_sync_error: Option<std::io::Error>,
+}
+
+impl ArtifactInstallation {
+    fn report(self, path: &Path) {
+        if let Some(error) = self.artifact_sync_error {
+            eprintln!(
+                "warning: {} was installed, but its committed metadata could not be synchronized: {error}",
+                path.display()
+            );
+        }
+        if let Some(error) = self.cleanup_error {
+            eprintln!(
+                "warning: {} was installed, but its staging name could not be removed: {error}",
+                path.display()
+            );
+        }
+        if let Some(error) = self.directory_sync_error {
+            eprintln!(
+                "warning: {} was installed, but its directory could not be synchronized: {error}",
+                path.display()
+            );
+        }
+    }
+}
+
+struct StagedArtifact(Option<PathBuf>);
+
+impl StagedArtifact {
+    fn path(&self) -> &Path {
+        self.0.as_deref().expect("a live stage has a path")
+    }
+
+    fn remove(&mut self) -> std::io::Result<()> {
+        std::fs::remove_file(self.path())?;
+        self.0 = None;
+        Ok(())
+    }
+
+    fn abandon(&mut self, primary: std::io::Error) -> std::io::Error {
+        match self.remove() {
+            Ok(()) => primary,
+            Err(cleanup) => std::io::Error::new(
+                primary.kind(),
+                format!(
+                    "{primary}; cannot remove staging file {}: {cleanup}",
+                    self.path().display()
+                ),
+            ),
+        }
+    }
+}
+
+impl Drop for StagedArtifact {
+    fn drop(&mut self) {
+        if let Some(path) = self.0.take() {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
 /// Whether anything this program can reach draws from `std.random`.
 ///
 /// The seed only matters to a program that uses it, and a line about seeds on
 /// a program that does not is noise.
 fn uses_random(analyzed: &Analyzed) -> bool {
-    let world = &analyzed.checked.world;
+    let world = analyzed.checked.world();
     let Some(random) = world.effects.lookup("random") else {
         return false;
     };
     analyzed.checked.main_fn().is_some_and(|id| {
-        analyzed.checked.effects.fns[id.0 as usize]
+        analyzed.checked.effects().fns[id.0 as usize]
             .ground
             .contains(random)
     })
@@ -922,7 +1103,7 @@ fn test(
     }
 
     let units = units(&analyzed.modules);
-    let total = analyzed.checked.world.tests.len();
+    let total = analyzed.checked.world().tests.len();
     let running = wizc::interp::selected(&analyzed.checked, filter).len();
     // A filter nothing matches would otherwise report a clean run of no tests
     // — a green result that proved nothing, which is the one answer a test
@@ -951,6 +1132,18 @@ fn test(
         interp::run_tests(&analyzed.checked, &units, seed, filter)
     } else {
         wizc::vm::run_tests(&analyzed.checked, &units, seed, filter)
+    };
+    let outcome = match outcome {
+        Ok(outcome) => outcome,
+        Err(error) => {
+            return fail(
+                Format::of(json),
+                Failure {
+                    code: "execution-preparation",
+                    message: error.to_string(),
+                },
+            );
+        }
     };
     let failed = outcome.failed();
     if json {
@@ -1087,7 +1280,7 @@ fn fix(file: Option<&Path>, check_only: bool, json: bool) -> ExitCode {
         }
         let syntax = module.syntax_diagnostics();
         let diagnostics = if syntax.is_empty() {
-            &rechecked.module_tables[index].diagnostics
+            &rechecked.module_tables()[index].diagnostics
         } else {
             &syntax
         };
@@ -1176,7 +1369,7 @@ fn settle_machine_fixes(modules: &mut [ModuleData], entry: usize) -> Result<(), 
             }
             let syntax = module.syntax_diagnostics();
             let reported = if syntax.is_empty() {
-                checked.module_tables[index].diagnostics.clone()
+                checked.module_tables()[index].diagnostics.clone()
             } else {
                 syntax
             };
@@ -1807,23 +2000,38 @@ fn new_project(name: &str) -> ExitCode {
     }
 }
 
-/// The byte span a location or diagnostic carries, whatever shape it came in.
-fn span_of(value: &serde_json::Value) -> wizc::span::Span {
-    let start = value
-        .pointer("/span/start")
-        .and_then(serde_json::Value::as_u64)
-        .unwrap_or(0) as u32;
-    let end = value
-        .pointer("/span/end")
-        .and_then(serde_json::Value::as_u64)
-        .map(|end| end as u32)
-        .unwrap_or(start);
-    wizc::span::Span::new(start, end)
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{CommitChange, StagedChange, commit_fix, copy_backup, rollback_fix};
+    use super::{
+        CommitChange, StagedArtifact, StagedChange, commit_fix, copy_backup, rollback_fix,
+    };
+
+    #[test]
+    fn a_primary_artifact_failure_reports_a_cleanup_failure_too() {
+        let unique = format!(
+            "wizzy-build-cleanup-error-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
+        );
+        let root = std::env::temp_dir().join(unique);
+        let stage = root.join("stage-directory");
+        std::fs::create_dir_all(&stage).expect("scratch");
+        let mut staged = StagedArtifact(Some(stage.clone()));
+        let error = staged.abandon(std::io::Error::new(
+            std::io::ErrorKind::BrokenPipe,
+            "staged write failed",
+        ));
+        assert_eq!(error.kind(), std::io::ErrorKind::BrokenPipe);
+        let message = error.to_string();
+        assert!(message.contains("staged write failed"), "{message}");
+        assert!(message.contains("cannot remove staging file"), "{message}");
+        drop(staged);
+        assert!(stage.is_dir());
+        std::fs::remove_dir_all(&root).expect("cleanup");
+    }
 
     #[test]
     fn a_failed_staged_fix_restores_every_original() {

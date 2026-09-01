@@ -11,7 +11,8 @@ Decisions: [ADR-0012 (generics in v0.1)](../decisions/0012-generics-in-v01.md),
 [ADR-0077 (ordering keys)](../decisions/0077-ordering-keys-are-evaluated-before-mutation.md),
 [ADR-0079 (explicit type application)](../decisions/0079-one-explicit-type-application.md),
 [ADR-0081 (opaque types)](../decisions/0081-opaque-types-seal-construction.md), and
-[ADR-0082 (structural linearity)](../decisions/0082-linearity-is-structural.md).
+[ADR-0082 (structural linearity)](../decisions/0082-linearity-is-structural.md), and
+[ADR-0116 (map literal collisions)](../decisions/0116-map-literal-collisions-are-explicit-abandonment.md).
 
 ## Built-in scalar types
 
@@ -299,11 +300,16 @@ operator works on `Result` — failure handling belongs to `try`
   is named and uses explicit character or byte units ([chapter 8](08-strings.md)).
 - `Map<K, V>` — hash map, value semantics. Non-empty literal: `["a": 1, "b": 2]`;
   `Map<K, V>()` constructs an empty map. The former `[:]` spelling is a migration error.
+  Literal pairs are evaluated and inserted in written order. A later equal key replaces
+  the stored key and value while retaining the first insertion position. Replaced linear
+  values are closed after every literal operand has evaluated, newest replacement first;
+  if that cleanup fails, the still-pending map is closed before the failure propagates.
   `m[k]` returns `V?`; `m[k] = v` inserts/updates (map must be `var`). Core
-  methods: `len`, `contains_key`, `remove` (constant time,
+  methods: `len`, `contains_key`, `remove` (amortized O(1),
   [ADR-0095](../decisions/0095-removing-a-map-entry-is-constant-time.md)), `keys`,
   `values`, and `first_entry()` (→ the oldest
-  entry as `(K, V)?`).
+  entry as `(K, V)?`, also amortized O(1),
+  [ADR-0097](../decisions/0097-the-ordered-containers-share-one-representation.md)).
   **Iteration order is insertion order, guaranteed on every backend**: updating an
   existing key keeps its position; removing and reinserting moves it to the end. (The
   only order that is identical across interpreter/VM/Wasm/native by construction and
@@ -315,6 +321,12 @@ operator works on `Result` — failure handling belongs to `try`
   Iteration follows insertion order. `union` keeps the left set's order and appends unseen
   right elements; `intersect` and `difference` retain the left set's order. Adding an
   existing element does not move it; removing and reinserting moves it to the end.
+  `add`, `remove` and `contains` are amortized O(1)
+  ([ADR-0097](../decisions/0097-the-ordered-containers-share-one-representation.md)).
+  A `Map` and a `Set` both hold a removed entry's slot until the next compaction, so one
+  that has removed most of its entries occupies about twice what its live entries need.
+  A removed key is released immediately and `Map.remove` returns the value; the tombstone
+  retains neither.
 - `Deque<T>` — double-ended queue with amortized O(1) `push_front`, `push_back`,
   `pop_front`, and `pop_back`, constructed empty as `Deque<T>()`. The pushes mutate and
   return `()`; the pops return `T?`. `front()` and `back()` inspect without mutation and

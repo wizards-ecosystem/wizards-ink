@@ -313,7 +313,7 @@ impl Session {
                 .find(|rename| same_path(Path::new(&rename.old_file), Path::new(&module.path)))
                 .map(|rename| rename.new_file.as_str())
                 .unwrap_or(&module.path);
-            modules.push(project::analyze_source(&name, path, source));
+            modules.push(project::reanalyze_source(module, &name, path, source));
         }
         let entry = virtual_project_entry(&modules).unwrap_or(self.entry);
         let checked = project::check_modules(&modules, entry);
@@ -404,7 +404,19 @@ impl Session {
                     if let Some(binding) = &import.binding {
                         let identity = Identity::ImportBinding(index, binding.span);
                         push(out, identity, index, binding.span, Role::Token, true);
-                        if let Some(target) = world.module(module_id).imports.get(&binding.text)
+                        if let Some(definition) = self.imported_type(index, &binding.text)
+                            && let Some(segment) = import.path.last()
+                        {
+                            push(
+                                out,
+                                type_identity(definition),
+                                index,
+                                segment.span,
+                                Role::Token,
+                                false,
+                            );
+                        } else if let Some(target) =
+                            world.module(module_id).imports.get(&binding.text)
                             && let Some(target) = self.module_index(*target)
                             && let Some(segment) = import.path.last()
                         {
@@ -544,6 +556,8 @@ impl Session {
             [name] => {
                 if let Some(generic) = self.generic_identity(index, &name.text, name.span.start) {
                     push(out, generic, index, name.span, Role::Token, false);
+                } else if let Some(identity) = self.imported_type_identity(index, &name.text) {
+                    push(out, identity, index, name.span, Role::Token, false);
                 } else if let Some(identity) = self.local_type_identity(index, &name.text) {
                     push(out, identity, index, name.span, Role::Token, false);
                 }
@@ -587,14 +601,14 @@ impl Session {
                     push(out, identity, index, segments[0].span, Role::Token, false);
                 }
                 if segments.len() > 1 {
-                    push(
-                        out,
-                        Identity::Enum(*enm),
-                        index,
-                        segments[segments.len() - 2].span,
-                        Role::Token,
-                        false,
-                    );
+                    let qualifier = &segments[segments.len() - 2];
+                    let identity = if segments.len() == 2 {
+                        self.imported_type_identity_for(index, &qualifier.text, TypeDef::Enum(*enm))
+                            .unwrap_or(Identity::Enum(*enm))
+                    } else {
+                        Identity::Enum(*enm)
+                    };
+                    push(out, identity, index, qualifier.span, Role::Token, false);
                 }
                 if let Some(name) = segments.last() {
                     push(
@@ -612,14 +626,22 @@ impl Session {
                 fields,
             } => {
                 if let Some(name) = segments.last() {
-                    push(
-                        out,
-                        Identity::Struct(*structure),
-                        index,
-                        name.span,
-                        Role::Token,
-                        false,
-                    );
+                    if segments.len() == 2
+                        && let Some(identity) = self.import_identity(index, &segments[0].text)
+                    {
+                        push(out, identity, index, segments[0].span, Role::Token, false);
+                    }
+                    let identity = if segments.len() == 1 {
+                        self.imported_type_identity_for(
+                            index,
+                            &name.text,
+                            TypeDef::Struct(*structure),
+                        )
+                        .unwrap_or(Identity::Struct(*structure))
+                    } else {
+                        Identity::Struct(*structure)
+                    };
+                    push(out, identity, index, name.span, Role::Token, false);
                 }
                 let Some(args) = args else { return };
                 for (field, pattern) in fields {
@@ -678,14 +700,31 @@ impl Session {
         let tables = &self.checked.module_tables[index];
         let expr = module.expr(id);
         if let Some(resolution) = tables.name_res.get(&id).copied()
-            && let Some(identity) = self.name_identity(index, resolution, expr.span.start)
+            && let Some(mut identity) = self.name_identity(index, resolution, expr.span.start)
         {
             let span = terminal_name_span(expr).unwrap_or(expr.span);
+            if let (NameRes::StructCtor(structure), ast::ExprKind::Name(name)) =
+                (resolution, &expr.kind)
+                && let Some(import) =
+                    self.imported_type_identity_for(index, name, TypeDef::Struct(structure))
+            {
+                identity = import;
+            }
             push(out, identity, index, span, Role::Token, false);
             if let NameRes::Variant(enm, _) = resolution
                 && let Some(span) = enum_qualifier_span(module, expr)
             {
-                push(out, Identity::Enum(enm), index, span, Role::Token, false);
+                let identity = enum_qualifier_is_bare(module, expr)
+                    .then(|| {
+                        self.imported_type_identity_for(
+                            index,
+                            span.text(&self.modules[index].source),
+                            TypeDef::Enum(enm),
+                        )
+                    })
+                    .flatten()
+                    .unwrap_or(Identity::Enum(enm));
+                push(out, identity, index, span, Role::Token, false);
             }
         }
         match &expr.kind {
@@ -714,7 +753,17 @@ impl Session {
                     if let CallTarget::Variant(enm, _) = call.target
                         && let Some(span) = terminal_name_span(module.expr(*base))
                     {
-                        push(out, Identity::Enum(enm), index, span, Role::Token, false);
+                        let identity = matches!(module.expr(*base).kind, ast::ExprKind::Name(_))
+                            .then(|| {
+                                self.imported_type_identity_for(
+                                    index,
+                                    span.text(&self.modules[index].source),
+                                    TypeDef::Enum(enm),
+                                )
+                            })
+                            .flatten()
+                            .unwrap_or(Identity::Enum(enm));
+                        push(out, identity, index, span, Role::Token, false);
                     }
                     self.collect_call_arguments(index, call.target, &call.args, args, out);
                 }
@@ -734,15 +783,35 @@ impl Session {
             }
             ast::ExprKind::Call { callee, args, .. } => {
                 if let Some(call) = tables.call_res.get(&id) {
-                    if let Some(identity) = target_identity(call.target) {
-                        let span = terminal_name_span(module.expr(*callee))
-                            .unwrap_or(module.expr(*callee).span);
+                    let callee = module.expr(*callee);
+                    if let Some(mut identity) = target_identity(call.target) {
+                        let span = terminal_name_span(callee).unwrap_or(callee.span);
+                        if let (CallTarget::StructCtor(structure), ast::ExprKind::Name(name)) =
+                            (call.target, &callee.kind)
+                            && let Some(import) = self.imported_type_identity_for(
+                                index,
+                                name,
+                                TypeDef::Struct(structure),
+                            )
+                        {
+                            identity = import;
+                        }
                         push(out, identity, index, span, Role::Token, false);
                     }
                     if let CallTarget::Variant(enm, _) = call.target
-                        && let Some(span) = enum_qualifier_span(module, module.expr(*callee))
+                        && let Some(span) = enum_qualifier_span(module, callee)
                     {
-                        push(out, Identity::Enum(enm), index, span, Role::Token, false);
+                        let identity = enum_qualifier_is_bare(module, callee)
+                            .then(|| {
+                                self.imported_type_identity_for(
+                                    index,
+                                    span.text(&self.modules[index].source),
+                                    TypeDef::Enum(enm),
+                                )
+                            })
+                            .flatten()
+                            .unwrap_or(Identity::Enum(enm));
+                        push(out, identity, index, span, Role::Token, false);
                     }
                     self.collect_call_arguments(index, call.target, &call.args, args, out);
                 }
@@ -933,7 +1002,7 @@ impl Session {
             }
             Identity::ImportBinding(index, span) => Some((
                 span.text(&self.modules[index].source).to_string(),
-                NameClass::Snake,
+                self.import_binding_class(index, span),
             )),
             Identity::Function(id) => Some((world.fn_info(id).name.clone(), NameClass::Snake)),
             Identity::Constant(id) => Some((world.const_info(id).name.clone(), NameClass::Snake)),
@@ -1064,6 +1133,76 @@ impl Session {
             })
     }
 
+    fn imported_type_identity(&self, index: usize, name: &str) -> Option<Identity> {
+        self.imported_type(index, name)?;
+        self.import_identity(index, name)
+    }
+
+    fn imported_type_identity_for(
+        &self,
+        index: usize,
+        name: &str,
+        expected: TypeDef,
+    ) -> Option<Identity> {
+        (self.imported_type(index, name)? == expected)
+            .then(|| self.import_identity(index, name))
+            .flatten()
+    }
+
+    fn imported_type(&self, index: usize, name: &str) -> Option<TypeDef> {
+        self.modules[index]
+            .lowered
+            .module
+            .items
+            .iter()
+            .find_map(|item| match item {
+                ast::Item::Import(import)
+                    if import
+                        .bound_name()
+                        .is_some_and(|binding| binding.text == name)
+                        && import.path.len() >= 2
+                        && import.path.last().is_some_and(|segment| {
+                            is_canonical(&segment.text, NameClass::UpperCamel)
+                        }) =>
+                {
+                    Some(())
+                }
+                _ => None,
+            })?;
+        self.checked
+            .world
+            .module(module_id(index))
+            .types
+            .get(name)
+            .copied()
+    }
+
+    fn import_binding_class(&self, index: usize, span: Span) -> NameClass {
+        self.modules[index]
+            .lowered
+            .module
+            .items
+            .iter()
+            .find_map(|item| match item {
+                ast::Item::Import(import)
+                    if import
+                        .binding
+                        .as_ref()
+                        .is_some_and(|binding| binding.span == span) =>
+                {
+                    import.path.last().map(|segment| {
+                        if is_canonical(&segment.text, NameClass::UpperCamel) {
+                            NameClass::UpperCamel
+                        } else {
+                            NameClass::Snake
+                        }
+                    })
+                }
+                _ => None,
+            })
+            .unwrap_or(NameClass::Snake)
+    }
+
     fn import_target(&self, index: usize, name: &str) -> Option<ModuleId> {
         self.checked
             .world
@@ -1153,6 +1292,13 @@ fn target_identity(target: CallTarget) -> Option<Identity> {
     }
 }
 
+fn type_identity(definition: TypeDef) -> Identity {
+    match definition {
+        TypeDef::Struct(id) => Identity::Struct(id),
+        TypeDef::Enum(id) => Identity::Enum(id),
+    }
+}
+
 fn terminal_name_span(expr: &ast::Expr) -> Option<Span> {
     match &expr.kind {
         ast::ExprKind::Name(_) => Some(expr.span),
@@ -1169,6 +1315,14 @@ fn enum_qualifier_span(module: &ast::Module, expr: &ast::Expr) -> Option<Span> {
         _ => return None,
     };
     terminal_name_span(module.expr(base))
+}
+
+fn enum_qualifier_is_bare(module: &ast::Module, expr: &ast::Expr) -> bool {
+    let base = match &expr.kind {
+        ast::ExprKind::Field { base, .. } | ast::ExprKind::MethodCall { base, .. } => *base,
+        _ => return false,
+    };
+    matches!(module.expr(base).kind, ast::ExprKind::Name(_))
 }
 
 fn push(
@@ -1429,13 +1583,7 @@ fn same_patterns(before: &HashMap<PatId, PatRes>, after: &HashMap<PatId, PatRes>
 }
 
 fn same_path(left: &Path, right: &Path) -> bool {
-    let left = left.to_string_lossy().replace('\\', "/");
-    let right = right.to_string_lossy().replace('\\', "/");
-    if cfg!(windows) {
-        left.eq_ignore_ascii_case(&right)
-    } else {
-        left == right
-    }
+    project::same_file(&left.to_string_lossy(), &right.to_string_lossy())
 }
 
 fn failure(code: &'static str, message: &str) -> RenameFailure {

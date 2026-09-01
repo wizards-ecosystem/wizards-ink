@@ -3,6 +3,7 @@
 - Status: accepted
 - Date: 2026-08-25
 - Amends: [ADR-0016](0016-corpus-split-and-gates.md)
+- Amended by: [ADR-0104](0104-unreleased-semantics-need-no-migration-epoch.md)
 
 ## Problem
 
@@ -36,7 +37,9 @@ the change. A change that can do neither does not ship.**
   command.
 - Where no safe fix exists, the old spelling becomes an **error** for one version, whose
   message names the change and the available replacements, so a human decides each site.
-  `String.len` and `s[a..b]` migrate this way.
+  This applies when an older accepted release exposed that spelling and behavior;
+  [ADR-0104](0104-unreleased-semantics-need-no-migration-epoch.md) clarifies that an
+  unreleased staging implementation does not create a migration epoch.
 - **A silent semantic change is forbidden.** A construct may not keep compiling while
   computing something different.
 - Fixes may span files. An [ADR-0055](0055-naming-is-checked.md) rename must reach call

@@ -25,15 +25,7 @@ fn analyze(sources: &[(&str, &str)]) -> Vec<ModuleData> {
 }
 
 fn units(modules: &[ModuleData]) -> Vec<ModuleUnit<'_>> {
-    modules
-        .iter()
-        .map(|m| ModuleUnit {
-            name: m.name.clone(),
-            path: m.path.clone(),
-            source: &m.source,
-            ast: &m.lowered.module,
-        })
-        .collect()
+    modules.iter().map(|m| m.unit()).collect()
 }
 
 /// Checks and runs `fn main()`; returns (run result, captured stdout).
@@ -70,7 +62,7 @@ fn run_modules(sources: Vec<(String, String)>, args: Vec<String>) -> (Result<(),
             assert!(diags.is_empty(), "{}: {:?}", m.name, diags);
         }
         let checked = project::check_modules(&modules, 0);
-        for (m, t) in modules.iter().zip(&checked.module_tables) {
+        for (m, t) in modules.iter().zip(checked.module_tables()) {
             assert!(t.diagnostics.is_empty(), "{}: {:?}", m.name, t.diagnostics);
         }
         let units = units(&modules);
@@ -175,7 +167,8 @@ fn corpus_test_blocks(version: &str) -> usize {
             let modules = analyze(&[(&stem, &source)]);
             let checked = project::check_modules(&modules, 0);
             let units = units(&modules);
-            let walked = interp::run_tests(&checked, &units, wizc::interp::eval::TEST_SEED, None);
+            let walked = interp::run_tests(&checked, &units, wizc::interp::eval::TEST_SEED, None)
+                .expect("program is executable");
             let vm_only = |run: &interp::TestRun| {
                 run.failure
                     .as_deref()
@@ -183,6 +176,7 @@ fn corpus_test_blocks(version: &str) -> usize {
             };
             let outcome = if walked.tests.iter().any(vm_only) {
                 vm::run_tests(&checked, &units, wizc::interp::eval::TEST_SEED, None)
+                    .expect("program is executable")
             } else {
                 walked
             };

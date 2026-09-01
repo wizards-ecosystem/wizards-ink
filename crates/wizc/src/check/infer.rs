@@ -9,7 +9,7 @@ use crate::check::traits::{self, Trait};
 use crate::check::world::{Builtin, TypeDef, ValueDef, World};
 use crate::check::{
     ArgSource, Binding, BodyInfo, CallRes, CallTarget, CaptureSource, ClosureInfo, IndexKind,
-    ModuleTables, NameRes, PatRes,
+    ModuleTables, NameRes, PatRes, StorageRoot,
 };
 use crate::diagnostics::{Applicability, Diagnostic, Severity, TextEdit};
 use crate::span::Span;
@@ -257,7 +257,7 @@ struct Checkpoint {
 }
 
 enum TableUndo {
-    Name(ExprId, Option<NameRes>),
+    Name(ExprId, Option<NameRes>, Option<StorageRoot>),
     Call(ExprId, Option<CallRes>),
     Field(ExprId, Option<u32>),
     Index(ExprId, Option<IndexKind>),
@@ -504,9 +504,40 @@ impl<'a> Checker<'a> {
     }
 
     fn insert_name_res(&mut self, expr: ExprId, value: NameRes) {
+        let storage = self.storage_root(value);
         let old = self.tables.name_res.insert(expr, value);
+        let old_storage = match storage {
+            Some(root) => self.tables.storage_roots.insert(expr, root),
+            None => self.tables.storage_roots.remove(&expr),
+        };
         if self.transactions > 0 {
-            self.table_undo.push(TableUndo::Name(expr, old));
+            self.table_undo
+                .push(TableUndo::Name(expr, old, old_storage));
+        }
+    }
+
+    fn storage_root(&self, res: NameRes) -> Option<StorageRoot> {
+        let mut level = self.bodies.len().checked_sub(1)?;
+        let mut source = match res {
+            NameRes::Local(slot) => CaptureSource::Local(slot),
+            NameRes::Capture(index) => CaptureSource::Capture(index),
+            _ => return None,
+        };
+        loop {
+            match source {
+                CaptureSource::Local(slot) => {
+                    return Some(StorageRoot {
+                        body: self.bodies[level].key,
+                        slot,
+                    });
+                }
+                CaptureSource::Capture(index) => {
+                    source = self.bodies[level].captures[index as usize].source;
+                    level = level
+                        .checked_sub(1)
+                        .expect("a capture always has an enclosing body");
+                }
+            }
         }
     }
 
@@ -2062,17 +2093,34 @@ impl<'a> Checker<'a> {
     }
 
     fn ambiguous_variant(&mut self, name: &str, candidates: &[(EnumId, u32)], span: Span) -> Ty {
-        let choices = candidates
+        let mut choices = candidates
             .iter()
-            .map(|(enm, _)| format!("{}.{name}", self.world.enum_info(*enm).name))
-            .collect::<Vec<_>>()
-            .join(" or ");
+            .map(|(enm, _)| format!("{}.{name}", self.enum_qualifier(*enm)))
+            .collect::<Vec<_>>();
+        choices.sort();
+        choices.dedup();
         self.error(
             "ambiguous-variant",
             span,
-            format!("`{name}` is declared by more than one enum; write {choices}"),
+            format!(
+                "`{name}` is declared by more than one enum; write {}",
+                choices.join(" or ")
+            ),
         );
         Ty::Error
+    }
+
+    fn enum_qualifier(&self, enm: EnumId) -> &str {
+        self.world
+            .module(self.module_id)
+            .types
+            .iter()
+            .filter_map(|(name, definition)| match definition {
+                TypeDef::Enum(id) if *id == enm => Some(name.as_str()),
+                _ => None,
+            })
+            .min()
+            .unwrap_or(&self.world.enum_info(enm).name)
     }
 
     fn ambiguous_struct_variant(
@@ -2472,16 +2520,6 @@ impl<'a> Checker<'a> {
         Ty::Struct(id, generic_args)
     }
 
-    fn check_builtin_migration(&mut self, id: BuiltinId, span: Span) {
-        if self.world.builtin(id).kind == Builtin::StrLen {
-            self.error(
-                "string-len-migration",
-                span,
-                "String.len() changed from bytes to Unicode code points — use `text.chars().len()` for characters or `text.byte_count()` for UTF-8 bytes during this migration",
-            );
-        }
-    }
-
     /// Calls where the target has named parameters: user functions and builtins.
     /// `receiver` is the dot-form base, filling the first parameter.
     fn check_fn_call(
@@ -2529,7 +2567,6 @@ impl<'a> Checker<'a> {
                 ret = info.ret.instantiate(&generic_args);
             }
             CallTarget::Builtin(id) => {
-                self.check_builtin_migration(id, span);
                 let sig = self.world.builtin(id);
                 let bounds = self.builtin_bounds(id);
                 generic_args = self.instantiate_for_call(expr, &bounds, sig.name, span);
@@ -3000,7 +3037,10 @@ impl<'a> Checker<'a> {
     fn restore(&mut self, checkpoint: Checkpoint) {
         while self.table_undo.len() > checkpoint.table_undo {
             match self.table_undo.pop().expect("a table write to undo") {
-                TableUndo::Name(expr, old) => restore_entry(&mut self.tables.name_res, expr, old),
+                TableUndo::Name(expr, old, old_storage) => {
+                    restore_entry(&mut self.tables.name_res, expr, old);
+                    restore_entry(&mut self.tables.storage_roots, expr, old_storage);
+                }
                 TableUndo::Call(expr, old) => restore_entry(&mut self.tables.call_res, expr, old),
                 TableUndo::Field(expr, old) => restore_entry(&mut self.tables.field_res, expr, old),
                 TableUndo::Index(expr, old) => {
@@ -3393,6 +3433,7 @@ impl<'a> Checker<'a> {
                     pat,
                     iterable,
                     body,
+                    ..
                 } => {
                     let mut missing = self.recover_input_expr(iterable, bindings, uses);
                     missing |= self.recovery_pattern_missing(pat);
@@ -3907,7 +3948,6 @@ impl<'a> Checker<'a> {
                         self.check_fn_call(expr, CallTarget::Builtin(id), args, Some(r), span)
                     }
                     None => {
-                        self.check_builtin_migration(id, span);
                         // First argument is already inferred; re-run mapping with the rest.
                         let sig = self.world.builtin(id);
                         let bounds = self.builtin_bounds(id);
@@ -4712,7 +4752,7 @@ impl<'a> Checker<'a> {
                     );
                 } else if is_range {
                     self.error(
-                        "string-slice-migration",
+                        "no-string-slice",
                         span,
                         "String bracket slicing was removed — use `text.slice(range)` for Unicode code points or `text.byte_slice(range)` for UTF-8 bytes",
                     );
@@ -5261,6 +5301,20 @@ impl<'a> Checker<'a> {
 
     fn variant_qualification(&self, enm: EnumId, variant: &str) -> String {
         let info = self.world.enum_info(enm);
+        let mut type_bindings: Vec<&str> = self
+            .world
+            .module(self.module_id)
+            .types
+            .iter()
+            .filter_map(|(binding, definition)| match definition {
+                TypeDef::Enum(id) if *id == enm => Some(binding.as_str()),
+                _ => None,
+            })
+            .collect();
+        type_bindings.sort_unstable();
+        if let Some(binding) = type_bindings.first() {
+            return format!("{binding}.{variant}");
+        }
         if info.module == self.module_id || Some(info.module) == self.world.prelude_module {
             return format!("{}.{variant}", info.name);
         }
@@ -5609,19 +5663,35 @@ impl<'a> Checker<'a> {
     fn check_for(&mut self, for_loop: &ast::ForLoop) {
         match for_loop {
             ast::ForLoop::Iter {
+                inout,
                 pat,
                 iterable,
                 body,
             } => {
                 let span = self.ast.expr(*iterable).span;
-                let ty = self.infer_expr(*iterable, None);
-                let elem_ty = match self.u.shallow(&ty) {
-                    Ty::List(elem) => (*elem).clone(),
-                    Ty::Map(k, v) => Ty::Tuple(vec![(*k).clone(), (*v).clone()]),
-                    Ty::Set(elem) | Ty::Deque(elem) => (*elem).clone(),
-                    Ty::Struct(id, _) if id == self.world.range => Ty::Int,
-                    Ty::Error | Ty::Never => Ty::Error,
-                    other => {
+                let ty = if *inout {
+                    self.check_place(*iterable, true)
+                } else {
+                    self.infer_expr(*iterable, None)
+                };
+                let elem_ty = match (*inout, self.u.shallow(&ty)) {
+                    (true, Ty::List(elem)) => (*elem).clone(),
+                    (true, Ty::Error | Ty::Never) => Ty::Error,
+                    (true, other) => {
+                        let shown = display(&self.u.resolve(&other), self.world);
+                        self.error(
+                            "inout-for-list",
+                            span,
+                            format!("mutating iteration needs a mutable List place, not {shown}"),
+                        );
+                        Ty::Error
+                    }
+                    (false, Ty::List(elem)) => (*elem).clone(),
+                    (false, Ty::Map(k, v)) => Ty::Tuple(vec![(*k).clone(), (*v).clone()]),
+                    (false, Ty::Set(elem) | Ty::Deque(elem)) => (*elem).clone(),
+                    (false, Ty::Struct(id, _)) if id == self.world.range => Ty::Int,
+                    (false, Ty::Error | Ty::Never) => Ty::Error,
+                    (false, other) => {
                         let shown = display(&self.u.resolve(&other), self.world);
                         self.error(
                             "not-iterable",
@@ -5633,12 +5703,44 @@ impl<'a> Checker<'a> {
                         Ty::Error
                     }
                 };
-                let slot = self.reserve_hidden(self.u.resolve(&ty));
-                self.tables.iter_slots.insert(*iterable, slot);
+                if *inout
+                    && !matches!(
+                        &self.ast.pat(*pat).kind,
+                        ast::PatKind::Path { segments, args: None }
+                            if segments.len() == 1
+                                && !segments[0]
+                                    .text
+                                    .chars()
+                                    .next()
+                                    .is_some_and(char::is_uppercase)
+                    )
+                {
+                    self.error(
+                        "inout-loop-pattern",
+                        self.ast.pat(*pat).span,
+                        "a mutating iteration binder must be one plain name so each element has one place to write back to",
+                    );
+                }
+                let held = (*inout)
+                    .then(|| access_path(self.ast, self.tables, *iterable))
+                    .flatten();
+                if !*inout {
+                    let slot = self.reserve_hidden(self.u.resolve(&ty));
+                    self.tables.iter_slots.insert(*iterable, slot);
+                }
                 self.push_scope(self.ast.expr(*body).span);
-                self.bind_binder_pattern(*pat, &elem_ty, false, false, None);
+                self.bind_binder_pattern(*pat, &elem_ty, *inout, false, None);
                 self.check_loop_body(*body);
                 self.pop_scope();
+                if let Some(held) = held {
+                    self.check_no_read(
+                        *body,
+                        std::slice::from_ref(&held),
+                        None,
+                        self.ast.expr(*body).span,
+                        ExclusiveContext::Loop,
+                    );
+                }
             }
             ast::ForLoop::While { cond, body } => {
                 let span = self.ast.expr(*cond).span;
@@ -5688,7 +5790,7 @@ impl<'a> Checker<'a> {
 
     fn check_assign_target(&mut self, target: ExprId, compound: bool) -> Ty {
         let span = self.ast.expr(target).span;
-        match self.ast.expr(target).kind.clone() {
+        let ty = match self.ast.expr(target).kind.clone() {
             ExprKind::Name(_) => self.check_place(target, true),
             ExprKind::Field { .. } | ExprKind::Index { .. } => {
                 let ty = self.check_place(target, true);
@@ -5728,7 +5830,9 @@ impl<'a> Checker<'a> {
                 );
                 Ty::Error
             }
-        }
+        };
+        self.expr_tys.push((target, ty.clone()));
+        ty
     }
 
     /// Types an lvalue path and (optionally) enforces that its root is mutable.
@@ -5907,11 +6011,12 @@ impl<'a> Checker<'a> {
     // ---- exclusivity ----
 
     fn check_exclusivity(&mut self, args: &[ast::Arg], receiver: Option<ExprId>, span: Span) {
-        let path_of = |checker: &Checker, expr: ExprId| access_path(checker.ast, expr);
+        let path_of =
+            |checker: &Checker, expr: ExprId| access_path(checker.ast, checker.tables, expr);
 
         // Each place, paired with the path it names — an expression that names
         // no path is not one anything here can reason about.
-        let mut taken: Vec<(ExprId, (String, Vec<Seg>))> = Vec::new();
+        let mut taken: Vec<(ExprId, AccessPath)> = Vec::new();
         let places = receiver
             .filter(|_| receiver.is_some())
             .into_iter()
@@ -5921,22 +6026,23 @@ impl<'a> Checker<'a> {
                 taken.push((place, path));
             }
         }
-        let refs: Vec<(String, Vec<Seg>)> = taken.iter().map(|(_, path)| path.clone()).collect();
+        let refs: Vec<AccessPath> = taken.iter().map(|(_, path)| path.clone()).collect();
 
         for i in 0..refs.len() {
             for j in i + 1..refs.len() {
-                let (root_a, segs_a) = &refs[i];
-                let (root_b, segs_b) = &refs[j];
-                if root_a != root_b {
+                let left = &refs[i];
+                let right = &refs[j];
+                if left.storage != right.storage {
                     continue;
                 }
-                if !disjoint(segs_a, segs_b) {
+                if !disjoint(&left.segs, &right.segs) {
                     self.error(
                         "exclusivity",
                         span,
                         format!(
-                            "`{root_a}` is passed inout twice with overlapping paths — \
-                             two inout paths must be statically disjoint fields"
+                            "`{}` is passed inout twice with overlapping paths — \
+                             two inout paths must be statically disjoint fields",
+                            left.name
                         ),
                     );
                 }
@@ -5951,10 +6057,10 @@ impl<'a> Checker<'a> {
             return;
         }
         for arg in args.iter().filter(|a| !a.is_ref) {
-            self.check_no_read(arg.value, &refs, None, span);
+            self.check_no_read(arg.value, &refs, None, span, ExclusiveContext::Call);
         }
         for (place, own) in &taken {
-            self.check_no_read(*place, &refs, Some(own), span);
+            self.check_no_read(*place, &refs, Some(own), span, ExclusiveContext::Call);
         }
     }
 
@@ -5965,29 +6071,36 @@ impl<'a> Checker<'a> {
     fn check_no_read(
         &mut self,
         expr: ExprId,
-        held: &[(String, Vec<Seg>)],
-        own: Option<&(String, Vec<Seg>)>,
+        held: &[AccessPath],
+        own: Option<&AccessPath>,
         call_span: Span,
+        context: ExclusiveContext,
     ) {
-        let mut hits: Vec<String> = Vec::new();
-        collect_accesses(self.ast, expr, &mut |root, segs| {
-            if own.is_some_and(|(mine, _)| mine == root) {
-                return;
-            }
-            if held
+        let mut hits: Vec<(StorageRoot, String)> = Vec::new();
+        collect_accesses(self.ast, self.tables, expr, &mut |root, _name, segs| {
+            if let Some(taken) = held
                 .iter()
-                .any(|(taken, path)| taken == root && !disjoint(path, segs))
-                && !hits.iter().any(|seen| seen == root)
+                .filter(|taken| {
+                    !own.is_some_and(|mine| {
+                        mine.storage == taken.storage && mine.segs == taken.segs
+                    })
+                })
+                .find(|taken| taken.storage == root && !disjoint(&taken.segs, segs))
+                && !hits.iter().any(|(seen, _)| *seen == root)
             {
-                hits.push(root.to_string());
+                hits.push((root, taken.name.clone()));
             }
         });
-        for name in hits {
-            self.error(
-                "exclusivity",
-                call_span,
-                format!("`{name}` is passed inout in this call, so it cannot also be read here"),
-            );
+        for (_, name) in hits {
+            let message = match context {
+                ExclusiveContext::Call => {
+                    format!("`{name}` is passed inout in this call, so it cannot also be read here")
+                }
+                ExclusiveContext::Loop => format!(
+                    "`{name}` is held for mutating iteration, so its collection cannot be accessed inside the loop body"
+                ),
+            };
+            self.error("exclusivity", call_span, message);
         }
     }
 
@@ -6445,6 +6558,19 @@ pub enum Seg {
     Index,
 }
 
+#[derive(Clone, Debug)]
+struct AccessPath {
+    storage: StorageRoot,
+    name: String,
+    segs: Vec<Seg>,
+}
+
+#[derive(Clone, Copy)]
+enum ExclusiveContext {
+    Call,
+    Loop,
+}
+
 /// Whether two paths into the same root are statically known not to overlap.
 fn disjoint(a: &[Seg], b: &[Seg]) -> bool {
     a.iter()
@@ -6453,13 +6579,17 @@ fn disjoint(a: &[Seg], b: &[Seg]) -> bool {
 }
 
 /// The path an expression names, when it names one at all.
-fn access_path(ast: &ast::Module, mut expr: ExprId) -> Option<(String, Vec<Seg>)> {
+fn access_path(ast: &ast::Module, tables: &ModuleTables, mut expr: ExprId) -> Option<AccessPath> {
     let mut segs = Vec::new();
     loop {
         match &ast.expr(expr).kind {
             ExprKind::Name(name) => {
                 segs.reverse();
-                return Some((name.clone(), segs));
+                return Some(AccessPath {
+                    storage: *tables.storage_roots.get(&expr)?,
+                    name: name.clone(),
+                    segs,
+                });
             }
             ExprKind::Field { base, name, .. } => {
                 segs.push(Seg::Field(name.text.clone()));
@@ -6507,12 +6637,17 @@ fn near(candidate: &str, written: &str) -> Option<usize> {
 /// `take(&xs, ys[0].a + xs.len())` was refused. core.md §4 requires this walk
 /// to be total over the term syntax: a form it does not visit is a form that
 /// can read storage while a call holds it.
-fn collect_in_path(ast: &ast::Module, expr: ExprId, f: &mut impl FnMut(&str, &[Seg])) {
+fn collect_in_path(
+    ast: &ast::Module,
+    tables: &ModuleTables,
+    expr: ExprId,
+    f: &mut impl FnMut(StorageRoot, &str, &[Seg]),
+) {
     match &ast.expr(expr).kind {
-        ExprKind::Field { base, .. } => collect_in_path(ast, *base, f),
+        ExprKind::Field { base, .. } => collect_in_path(ast, tables, *base, f),
         ExprKind::Index { base, index } => {
-            collect_in_path(ast, *base, f);
-            collect_accesses(ast, *index, f);
+            collect_in_path(ast, tables, *base, f);
+            collect_accesses(ast, tables, *index, f);
         }
         _ => {}
     }
@@ -6651,78 +6786,87 @@ fn collect_recovery_marks_in_stmt(
     }
 }
 
-fn collect_accesses(ast: &ast::Module, expr: ExprId, f: &mut impl FnMut(&str, &[Seg])) {
+fn collect_accesses(
+    ast: &ast::Module,
+    tables: &ModuleTables,
+    expr: ExprId,
+    f: &mut impl FnMut(StorageRoot, &str, &[Seg]),
+) {
     match &ast.expr(expr).kind {
-        ExprKind::Name(name) => f(name, &[]),
-        ExprKind::Field { base, .. } => match access_path(ast, expr) {
-            Some((root, segs)) => {
-                f(&root, &segs);
-                collect_in_path(ast, expr, f);
+        ExprKind::Name(name) => {
+            if let Some(root) = tables.storage_roots.get(&expr) {
+                f(*root, name, &[]);
             }
-            None => collect_accesses(ast, *base, f),
+        }
+        ExprKind::Field { base, .. } => match access_path(ast, tables, expr) {
+            Some(path) => {
+                f(path.storage, &path.name, &path.segs);
+                collect_in_path(ast, tables, expr, f);
+            }
+            None => collect_accesses(ast, tables, *base, f),
         },
         ExprKind::MethodCall { base, args, .. } => {
-            collect_accesses(ast, *base, f);
+            collect_accesses(ast, tables, *base, f);
             for arg in args {
-                collect_accesses(ast, arg.value, f);
+                collect_accesses(ast, tables, arg.value, f);
             }
         }
         ExprKind::Call { callee, args, .. } => {
-            collect_accesses(ast, *callee, f);
+            collect_accesses(ast, tables, *callee, f);
             for arg in args {
-                collect_accesses(ast, arg.value, f);
+                collect_accesses(ast, tables, arg.value, f);
             }
         }
-        ExprKind::Index { base, index } => match access_path(ast, expr) {
-            Some((root, segs)) => {
-                f(&root, &segs);
-                collect_in_path(ast, expr, f);
+        ExprKind::Index { base, index } => match access_path(ast, tables, expr) {
+            Some(path) => {
+                f(path.storage, &path.name, &path.segs);
+                collect_in_path(ast, tables, expr, f);
             }
             None => {
-                collect_accesses(ast, *base, f);
-                collect_accesses(ast, *index, f);
+                collect_accesses(ast, tables, *base, f);
+                collect_accesses(ast, tables, *index, f);
             }
         },
         ExprKind::Range { start, end, .. } => {
-            collect_accesses(ast, *start, f);
-            collect_accesses(ast, *end, f);
+            collect_accesses(ast, tables, *start, f);
+            collect_accesses(ast, tables, *end, f);
         }
-        ExprKind::Unary { operand, .. } => collect_accesses(ast, *operand, f),
+        ExprKind::Unary { operand, .. } => collect_accesses(ast, tables, *operand, f),
         ExprKind::Binary { lhs, rhs, .. } => {
-            collect_accesses(ast, *lhs, f);
-            collect_accesses(ast, *rhs, f);
+            collect_accesses(ast, tables, *lhs, f);
+            collect_accesses(ast, tables, *rhs, f);
         }
         ExprKind::Tuple(elems) | ExprKind::List(elems) => {
             for &e in elems {
-                collect_accesses(ast, e, f);
+                collect_accesses(ast, tables, e, f);
             }
         }
         ExprKind::MapLit(entries) => {
             for (k, v) in entries {
-                collect_accesses(ast, *k, f);
-                collect_accesses(ast, *v, f);
+                collect_accesses(ast, tables, *k, f);
+                collect_accesses(ast, tables, *v, f);
             }
         }
         ExprKind::Str(parts) => {
             for part in parts {
                 if let StrPart::Hole { expr, .. } = part {
-                    collect_accesses(ast, *expr, f);
+                    collect_accesses(ast, tables, *expr, f);
                 }
             }
         }
-        ExprKind::Try(inner) => collect_accesses(ast, *inner, f),
+        ExprKind::Try(inner) => collect_accesses(ast, tables, *inner, f),
         // A closure body is an access to everything it captures. A
         // non-escaping one captures an enclosing `var` by *reference*
         // ([spec/05](../../../../docs/spec/05-functions.md) §closure capture), so
         // `f(&x, fn() { x })` reads `x` while the call holds it — which the VM
         // saw as the hole ownership threading leaves behind.
-        ExprKind::Closure { body, .. } => collect_accesses(ast, *body, f),
+        ExprKind::Closure { body, .. } => collect_accesses(ast, tables, *body, f),
         ExprKind::Block(block) => {
             for stmt in &block.stmts {
-                collect_in_stmt(ast, stmt, f);
+                collect_in_stmt(ast, tables, stmt, f);
             }
             if let Some(tail) = block.tail {
-                collect_accesses(ast, tail, f);
+                collect_accesses(ast, tables, tail, f);
             }
         }
         ExprKind::If {
@@ -6730,26 +6874,26 @@ fn collect_accesses(ast: &ast::Module, expr: ExprId, f: &mut impl FnMut(&str, &[
             then_branch,
             else_branch,
         } => {
-            collect_accesses(ast, *cond, f);
-            collect_accesses(ast, *then_branch, f);
+            collect_accesses(ast, tables, *cond, f);
+            collect_accesses(ast, tables, *then_branch, f);
             if let Some(other) = else_branch {
-                collect_accesses(ast, *other, f);
+                collect_accesses(ast, tables, *other, f);
             }
         }
         ExprKind::Match { scrutinee, arms } => {
-            collect_accesses(ast, *scrutinee, f);
+            collect_accesses(ast, tables, *scrutinee, f);
             for arm in arms {
                 // A guard runs, so a guard is an access. It was the way in.
                 if let Some(guard) = arm.guard {
-                    collect_accesses(ast, guard, f);
+                    collect_accesses(ast, tables, guard, f);
                 }
-                collect_accesses(ast, arm.body, f);
+                collect_accesses(ast, tables, arm.body, f);
             }
         }
         ExprKind::Spawn(inner) | ExprKind::Scope { body: inner, .. } => {
-            collect_accesses(ast, *inner, f)
+            collect_accesses(ast, tables, *inner, f)
         }
-        ExprKind::Return(Some(value)) => collect_accesses(ast, *value, f),
+        ExprKind::Return(Some(value)) => collect_accesses(ast, tables, *value, f),
         ExprKind::Missing
         | ExprKind::Hole
         | ExprKind::Break
@@ -6761,35 +6905,40 @@ fn collect_accesses(ast: &ast::Module, expr: ExprId, f: &mut impl FnMut(&str, &[
     }
 }
 
-fn collect_in_stmt(ast: &ast::Module, stmt: &ast::Stmt, f: &mut impl FnMut(&str, &[Seg])) {
+fn collect_in_stmt(
+    ast: &ast::Module,
+    tables: &ModuleTables,
+    stmt: &ast::Stmt,
+    f: &mut impl FnMut(StorageRoot, &str, &[Seg]),
+) {
     use ast::StmtKind as S;
     match &stmt.kind {
-        S::Expr(expr) => collect_accesses(ast, *expr, f),
+        S::Expr(expr) => collect_accesses(ast, tables, *expr, f),
         S::Assert { cond, message } => {
-            collect_accesses(ast, *cond, f);
+            collect_accesses(ast, tables, *cond, f);
             // The message is built when the assert fails, which is while the
             // call still holds the place.
             if let Some(message) = message {
-                collect_accesses(ast, *message, f);
+                collect_accesses(ast, tables, *message, f);
             }
         }
-        S::Let { value, .. } => collect_accesses(ast, *value, f),
+        S::Let { value, .. } => collect_accesses(ast, tables, *value, f),
         S::Assign { target, value, .. } => {
-            collect_accesses(ast, *target, f);
-            collect_accesses(ast, *value, f);
+            collect_accesses(ast, tables, *target, f);
+            collect_accesses(ast, tables, *value, f);
         }
         S::For(loop_) => {
             use ast::ForLoop as F;
             match loop_ {
                 F::Iter { iterable, body, .. } => {
-                    collect_accesses(ast, *iterable, f);
-                    collect_accesses(ast, *body, f);
+                    collect_accesses(ast, tables, *iterable, f);
+                    collect_accesses(ast, tables, *body, f);
                 }
                 F::While { cond, body } => {
-                    collect_accesses(ast, *cond, f);
-                    collect_accesses(ast, *body, f);
+                    collect_accesses(ast, tables, *cond, f);
+                    collect_accesses(ast, tables, *body, f);
                 }
-                F::Infinite { body } => collect_accesses(ast, *body, f),
+                F::Infinite { body } => collect_accesses(ast, tables, *body, f),
             }
         }
     }

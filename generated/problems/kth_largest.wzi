@@ -1,60 +1,41 @@
-fn heap_sift_up(heap: inout List<Int>) {
-    var child = heap.len() - 1
-    for child > 0 {
-        let parent = (child - 1) / 2
-        if heap[parent] <= heap[child] {
-            break
-        }
-        heap.swap(parent, child)
-        child = parent
-    }
-}
-
-fn heap_sift_down(heap: inout List<Int>) {
-    var parent = 0
-    for {
-        let left = parent * 2 + 1
-        if left >= heap.len() {
-            break
-        }
-        let right = left + 1
-        var smaller = left
-        if right < heap.len() && heap[right] < heap[left] {
-            smaller = right
-        }
-        if heap[parent] <= heap[smaller] {
-            break
-        }
-        heap.swap(parent, smaller)
-        parent = smaller
-    }
-}
-
-fn heap_push(heap: inout List<Int>, value: Int) {
-    heap.push(value)
-    heap_sift_up(&heap)
-}
-
-fn heap_replace_min(heap: inout List<Int>, value: Int) {
-    heap[0] = value
-    heap_sift_down(&heap)
-}
-
 fn kth_largest(nums: List<Int>, k: Int) -> Int {
     assert k > 0 && k <= nums.len()
-    var heap: List<Int> = []
+
+    // A min-heap capped at k holds the k largest seen; its smallest is the answer.
+    var largest = Heap<Int>()
     for value in nums {
-        if heap.len() < k {
-            heap_push(&heap, value)
-        } else if value > heap[0] {
-            heap_replace_min(&heap, value)
+        largest.push(value)
+        if largest.len() > k {
+            let _ = largest.pop()
         }
     }
-    heap[0]
+
+    largest.peek().unwrap()
 }
 
-test "kth largest" {
+test "the official examples" {
     assert kth_largest([3, 2, 1, 5, 6, 4], 2) == 5
     assert kth_largest([3, 2, 3, 1, 2, 4, 5, 5, 6], 4) == 4
     assert kth_largest([-1], 1) == -1
+}
+
+test "duplicates, extremes and a full sort" {
+    assert kth_largest([1], 1) == 1
+    assert kth_largest([7, 7, 7], 2) == 7
+    assert kth_largest([1, 2, 3, 4, 5], 1) == 5
+    assert kth_largest([1, 2, 3, 4, 5], 5) == 1
+    assert kth_largest([-5, -1, -3], 2) == -3
+
+    // k over every position agrees with the descending sort.
+    let numbers = [9, 4, 7, 1, 7, 0, 3]
+    var descending = numbers.sorted()
+    descending.sort_by_key(fn(value) { Desc(value) })
+    for k in 1..=numbers.len() {
+        assert kth_largest(numbers, k) == descending[k - 1]
+    }
+}
+
+fn main() uses io {
+    print("{kth_largest([3, 2, 1, 5, 6, 4], 2)}")
+    print("{kth_largest([3, 2, 3, 1, 2, 4, 5, 5, 6], 4)}")
 }

@@ -1,5 +1,5 @@
 {
-  "schema": 1,
+  "schema": 2,
   "id": "valid_parentheses",
   "problem": "Valid Parentheses",
   "source": "LeetCode 20; stack reference",
@@ -22,25 +22,20 @@
     "machinery": [
       "List<String> as a stack",
       "String match arms over chars()",
+      "raw strings for the brace cases",
       "`?? return false` for an empty pop"
     ]
   },
   "bound": "meets",
   "reading": {
     "python": {
-      "grade": "worse",
-      "note": "Braces are interpolation syntax in every Wizzy string, so the brace cases read as `\"{{\" => expected.push(\"}}\")` where Python writes the character itself."
+      "grade": "comparable",
+      "note": "A brace is written as itself in both, `raw\"{\"` against `\"{\"`; the prefix is the only difference, and it is the one place in the problem that needs it."
     },
     "rust": {
-      "grade": "worse",
-      "note": "Same doubled-brace spelling; Rust only pays it inside format! strings, not in ordinary char literals."
+      "grade": "comparable",
+      "note": "The stack loop is the same shape; Rust's `char` literals avoid the prefix, and Wizzy's `?? return false` avoids Rust's match-on-pop."
     }
   },
-  "bucket_three": [
-    {
-      "kind": "syntax",
-      "summary": "Always-on interpolation makes a literal brace unwritable as itself, which disfigures the one problem that is about braces.",
-      "evidence": "`\"{\" => expected.push(\"}\")` is a lex error; the solution must write `\"{{\" => expected.push(\"}}\")`, and every test string containing braces doubles them too, so `\"{[()]}\"` is written `\"{{[()]}}\"`."
-    }
-  ]
+  "bucket_three": []
 }

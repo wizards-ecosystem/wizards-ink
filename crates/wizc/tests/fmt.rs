@@ -436,6 +436,26 @@ fn spacing_in_the_input_never_survives() {
             "fixtures/embedded/layout-inputs/fmt/spacing_in_the_input_never_survives-04.wzi"
         )
     );
+    assert_eq!(
+        fmt::format(include_str!(
+            "fixtures/embedded/layout-inputs/fmt/spacing_in_the_input_never_survives-05.wzi"
+        ))
+        .expect("formats"),
+        include_str!(
+            "fixtures/embedded/layout-inputs/fmt/spacing_in_the_input_never_survives-06.wzi"
+        )
+    );
+}
+
+#[test]
+fn if_branches_share_one_layout() {
+    assert_eq!(
+        fmt::format(include_str!(
+            "fixtures/embedded/layout-inputs/fmt/if_branches_share_one_layout-01.wzi"
+        ))
+        .expect("formats"),
+        include_str!("fixtures/embedded/layout-inputs/fmt/if_branches_share_one_layout-02.wzi")
+    );
 }
 
 /// Deeply nested expressions are formatted, not crashed on. The formatter walks

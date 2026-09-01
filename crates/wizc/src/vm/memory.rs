@@ -271,11 +271,14 @@ fn insert_releases(
     let old_code = std::mem::take(&mut body.code);
     let old_spans = std::mem::take(&mut body.spans);
     let old_resource_states = std::mem::take(&mut body.resource_states);
+    let old_scalar_results = std::mem::take(&mut body.scalar_results);
     debug_assert_eq!(old_code.len(), old_spans.len());
     debug_assert_eq!(old_code.len(), old_resource_states.len());
+    debug_assert_eq!(old_code.len(), old_scalar_results.len());
     body.code.reserve(end as usize);
     body.spans.reserve(end as usize);
     body.resource_states.reserve(end as usize);
+    body.scalar_results.reserve(end as usize);
     for (pc, (op, span)) in old_code
         .iter()
         .copied()
@@ -285,10 +288,12 @@ fn insert_releases(
         body.code.push(remap_op(op, &mapping, edge_at[pc], end));
         body.spans.push(span);
         body.resource_states.push(old_resource_states[pc]);
+        body.scalar_results.push(old_scalar_results[pc]);
         for &reg in &after[pc] {
             body.code.push(Op::Release(reg));
             body.spans.push(span);
             body.resource_states.push(old_resource_states[pc]);
+            body.scalar_results.push(None);
         }
     }
     for pc in 0..old_code.len() {
@@ -300,6 +305,7 @@ fn insert_releases(
             body.code.push(Op::Release(reg));
             body.spans.push(span);
             body.resource_states.push(old_resource_states[pc]);
+            body.scalar_results.push(None);
         }
         let target = match old_code[pc] {
             Op::JumpIfFalse(_, target)
@@ -311,9 +317,11 @@ fn insert_releases(
             .push(Op::Jump(remap_target(target, &mapping, end)));
         body.spans.push(span);
         body.resource_states.push(old_resource_states[pc]);
+        body.scalar_results.push(None);
     }
     debug_assert_eq!(body.code.len(), body.spans.len());
     debug_assert_eq!(body.code.len(), body.resource_states.len());
+    debug_assert_eq!(body.code.len(), body.scalar_results.len());
     debug_assert_eq!(body.code.len(), end as usize);
 }
 
@@ -343,7 +351,7 @@ fn consumes(op: Op, reg: Reg, captures: &[Vec<CaptureSrc>]) -> bool {
         | Op::TakeSome(_, src) => src == reg,
         Op::TakeLoad(_, Root::Local(src)) => src == reg,
         Op::List(_, start, count) | Op::Tuple(_, start, count) => in_range(reg, start, count),
-        Op::MapLit(_, start, count) => in_range(reg, start, count * 2),
+        Op::MapLit(_, start, count, _) => in_range(reg, start, count * 2),
         Op::Closure(_, _, capture) => captures[capture as usize]
             .iter()
             .any(|source| matches!(source, CaptureSrc::LocalMove(source) if *source == reg)),
@@ -574,7 +582,7 @@ fn flow(
             }
             def_reg(dst);
         }
-        Op::MapLit(dst, start, count) => {
+        Op::MapLit(dst, start, count, _) => {
             use_range(&mut flow.uses, start, count * 2);
             def_reg(dst);
         }
@@ -617,6 +625,28 @@ fn flow(
             }
             use_reg(src);
             def_root(&mut flow.defs, root);
+        }
+        Op::TupleWrite(root, path, source, source_path) => {
+            if let Some(reg) = root_local(root) {
+                use_reg(reg);
+            }
+            for proj in &paths[path as usize] {
+                match proj {
+                    Proj::Index(reg) | Proj::Key(reg) | Proj::Slice(reg) => use_reg(*reg),
+                    Proj::Field(_) => {}
+                }
+            }
+            use_reg(source);
+            for proj in &paths[source_path as usize] {
+                match proj {
+                    Proj::Index(reg) | Proj::Key(reg) | Proj::Slice(reg) => use_reg(*reg),
+                    Proj::Field(_) => {}
+                }
+            }
+            if let Some(reg) = root_local(root) {
+                def_reg(reg);
+            }
+            def_reg(source);
         }
         Op::CheckPlace(root, path) => {
             use_root(&mut flow.uses, root);
@@ -731,6 +761,8 @@ mod tests {
             registers,
             scalar: vec![false; registers as usize],
             scalar_types: vec![None; registers as usize],
+            scalar_results: vec![None; code.len()],
+            result_scalar: None,
             resource_masks: vec![Vec::new()],
             resource_states: vec![0; code.len()],
             reuse_capacity: code.len() as u32,

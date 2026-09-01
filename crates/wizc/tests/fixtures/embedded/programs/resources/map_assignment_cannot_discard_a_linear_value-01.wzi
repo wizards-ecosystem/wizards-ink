@@ -1,0 +1,5 @@
+fn main() uses io {
+    var map = [1: Ledger(name: "old")]
+    map[1] = Ledger(name: "new")
+    let _ = map
+}

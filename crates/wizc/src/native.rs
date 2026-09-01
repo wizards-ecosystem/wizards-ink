@@ -1,7 +1,8 @@
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::mem;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
+use std::sync::Arc;
 
 use cranelift::codegen::ir::{FuncRef, MemFlagsData, UserFuncName};
 use cranelift::codegen::isa::CallConv;
@@ -198,6 +199,7 @@ struct NativeView {
     capacity: u64,
     dirty: u64,
     handle: u64,
+    root: u64,
 }
 
 impl Default for NativeView {
@@ -208,6 +210,7 @@ impl Default for NativeView {
             capacity: 0,
             dirty: 0,
             handle: 0,
+            root: 0,
         }
     }
 }
@@ -282,7 +285,10 @@ impl NativeIntMapData {
 
     fn sync_len(&mut self, len: usize) {
         let start = self.entries.len();
-        debug_assert!(len <= self.entries.capacity());
+        assert!(
+            (start..=self.entries.capacity()).contains(&len),
+            "native map length stays within its initialized append window"
+        );
         if len > start {
             unsafe { self.entries.set_len(len) };
         }
@@ -325,6 +331,8 @@ impl NativeIntMap {
             crate::interp::heap::record_cow_clone();
         }
         let data = Rc::make_mut(&mut self.data);
+        let growth_limit = data.entries.len().saturating_mul(2).max(1024);
+        let capacity = capacity.min(growth_limit);
         data.entries
             .reserve(capacity.saturating_sub(data.entries.len()));
         data.insert(key, value);
@@ -342,19 +350,23 @@ impl NativeIntMap {
         Rc::get_mut(&mut self.data).map(|data| &mut data.entries)
     }
 
+    fn supports_raw_append(&self) -> bool {
+        self.data.dense.is_empty() && self.data.sparse.is_empty()
+    }
+
     fn sync(&mut self, len: usize) {
         Rc::get_mut(&mut self.data)
             .expect("dirty native maps are unique")
             .sync_len(len);
     }
 
-    fn into_map(self) -> Heap<WzMap> {
+    fn into_map(mut self) -> Heap<WzMap> {
         let mut map = WzMap::default();
         for (key, value) in &self.data.entries {
             let key = MapKey::of(&GuestValue::Int(*key)).expect("Int is hashable");
             map.insert(key, GuestValue::Int(*value));
         }
-        unsafe { self.storage.replace_confined_payload(map) };
+        *self.storage.make_mut() = map;
         self.storage
     }
 }
@@ -423,8 +435,13 @@ impl PackedAggregate {
     }
 
     fn from_value(value: GuestValue) -> Result<Self, GuestValue> {
+        let mut node_count = 0usize;
         let mut cursor = &value;
         loop {
+            node_count = match node_count.checked_add(1) {
+                Some(count) if packed_node_count_fits(0, count) => count,
+                _ => return Err(value),
+            };
             let fields = match cursor {
                 GuestValue::Struct { fields, .. } => fields,
                 GuestValue::Enum { payload, .. } => payload,
@@ -457,16 +474,26 @@ impl PackedAggregate {
         }
         let mut packed = Self::new(kinds.pop().expect("a packed chain has a leaf"));
         while let Some(kind) = kinds.pop() {
-            packed = packed.wrap(kind);
+            packed = packed
+                .wrap(kind)
+                .expect("the validated packed chain fits its handle width");
         }
         Ok(packed)
     }
 
-    fn wrap(self, kind: PackedKind) -> Self {
+    fn can_wrap(&self, additional: usize) -> bool {
+        packed_node_count_fits(self.storage.nodes.len(), additional)
+    }
+
+    fn wrap(self, kind: PackedKind) -> Option<Self> {
         self.wrap_many([kind])
     }
 
-    fn wrap_many(self, kinds: impl IntoIterator<Item = PackedKind>) -> Self {
+    fn wrap_many(self, kinds: impl IntoIterator<Item = PackedKind>) -> Option<Self> {
+        let kinds = kinds.into_iter().collect::<Vec<_>>();
+        if !self.can_wrap(kinds.len()) {
+            return None;
+        }
         let child = self.root;
         let mut storage = self.storage;
         if Rc::get_mut(&mut storage).is_none() {
@@ -475,11 +502,11 @@ impl PackedAggregate {
         let storage_mut = Rc::get_mut(&mut storage).expect("packed aggregate storage is unique");
         let mut root = child;
         for kind in kinds {
-            let next = storage_mut.nodes.len() as u32;
+            let next = u32::try_from(storage_mut.nodes.len()).ok()?;
             storage_mut.nodes.push(PackedNode::new(kind, Some(root)));
             root = next;
         }
-        Self { storage, root }
+        Some(Self { storage, root })
     }
 
     fn take_field(self, field: usize) -> Option<Self> {
@@ -511,15 +538,19 @@ impl PackedAggregate {
         Rc::get_mut(&mut self.storage).map(|storage| &mut storage.nodes)
     }
 
-    fn sync(&mut self, len: usize) {
+    fn sync(&mut self, len: usize, root: usize) {
         let nodes = self
             .nodes_mut()
             .expect("dirty packed aggregates are unique");
-        debug_assert!(len <= nodes.capacity());
+        assert!(
+            (nodes.len()..=nodes.capacity()).contains(&len),
+            "packed aggregate length stays within its initialized append window"
+        );
         if len > nodes.len() {
             unsafe { nodes.set_len(len) };
         }
-        self.root = len.checked_sub(1).expect("a packed aggregate has a root") as u32;
+        assert!(root < len, "a packed aggregate root is an initialized node");
+        self.root = u32::try_from(root).expect("a packed aggregate root fits its handle");
     }
 
     fn into_value(self) -> GuestValue {
@@ -544,6 +575,12 @@ impl PackedAggregate {
         }
         value.expect("a packed aggregate has a root")
     }
+}
+
+fn packed_node_count_fits(current: usize, additional: usize) -> bool {
+    current
+        .checked_add(additional)
+        .is_some_and(|total| u32::try_from(total).is_ok())
 }
 
 #[derive(Clone, Copy)]
@@ -589,6 +626,7 @@ struct TreeSchema {
 
 impl TreeSchema {
     fn new(kind: PackedKind, fields: u32, nested: Option<u32>) -> Self {
+        assert!(nested.is_none() || fields == 1);
         let (tag, id, variant) = match kind {
             PackedKind::Struct(id) => (0, id.0, 0),
             PackedKind::Enum(id, variant) => (1, id.0, variant),
@@ -612,8 +650,62 @@ impl TreeSchema {
 }
 
 #[derive(Default)]
+struct TreeFieldPool {
+    buffer: Option<Vec<i64>>,
+}
+
+impl TreeFieldPool {
+    fn take(&mut self) -> Vec<i64> {
+        self.buffer.take().unwrap_or_default()
+    }
+
+    fn recycle(&mut self, mut buffer: Vec<i64>) {
+        buffer.clear();
+        if self
+            .buffer
+            .as_ref()
+            .is_none_or(|retained| buffer.capacity() > retained.capacity())
+        {
+            self.buffer = Some(buffer);
+        }
+    }
+}
+
 struct TreeStorage {
     fields: Vec<i64>,
+    pool: Weak<RefCell<TreeFieldPool>>,
+}
+
+impl TreeStorage {
+    fn new(pool: &Rc<RefCell<TreeFieldPool>>) -> Self {
+        let fields = pool.borrow_mut().take();
+        Self {
+            fields,
+            pool: Rc::downgrade(pool),
+        }
+    }
+
+    fn can_append(&self, additional: usize) -> bool {
+        tree_field_count_fits(self.fields.len(), additional)
+    }
+}
+
+fn tree_field_count_fits(current: usize, additional: usize) -> bool {
+    current
+        .checked_add(additional)
+        .is_some_and(|total| u32::try_from(total).is_ok())
+}
+
+impl Drop for TreeStorage {
+    fn drop(&mut self) {
+        let Some(pool) = self.pool.upgrade() else {
+            return;
+        };
+        let Ok(mut pool) = pool.try_borrow_mut() else {
+            return;
+        };
+        pool.recycle(mem::take(&mut self.fields));
+    }
 }
 
 #[repr(C)]
@@ -652,13 +744,14 @@ impl TreeAggregate {
     }
 
     fn storage_schema(schemas: &[TreeSchema], mut schema: u32) -> Option<u32> {
-        loop {
+        for _ in 0..schemas.len() {
             let value = schemas.get(schema as usize)?;
             if value.nested == u32::MAX {
                 return Some(schema);
             }
             schema = value.nested;
         }
+        None
     }
 
     fn append(
@@ -667,24 +760,109 @@ impl TreeAggregate {
         schema_tags: Rc<[Vec<u8>]>,
         schema: u32,
         fields: impl IntoIterator<Item = TreeField>,
-    ) -> Self {
+    ) -> Option<Self> {
+        let fields = fields.into_iter().collect::<Vec<_>>();
         let mut data = storage.borrow_mut();
-        let start = data.fields.len() as u32;
+        if !data.can_append(fields.len()) {
+            return None;
+        }
+        let start = u32::try_from(data.fields.len()).ok()?;
         for field in fields {
             data.fields.push(field.value);
         }
-        let root = if data.fields.len() as u32 == start {
-            u32::MAX
-        } else {
-            start
-        };
+        let end = u32::try_from(data.fields.len()).ok()?;
+        let root = if end == start { u32::MAX } else { start };
         drop(data);
-        Self {
+        Some(Self {
             storage,
             schemas,
             schema_tags,
             handle: Self::encode_handle(root, schema),
+        })
+    }
+
+    fn import_value_field_count(schemas: &[TreeSchema], value: &GuestValue) -> Option<usize> {
+        let mut work = vec![value];
+        let mut fields_to_append = 0usize;
+        while let Some(value) = work.pop() {
+            if scalar_ref(value).is_some() {
+                continue;
+            }
+            let (kind, fields) = match value {
+                GuestValue::Struct { id, fields } => (PackedKind::Struct(*id), fields),
+                GuestValue::Enum {
+                    id,
+                    variant,
+                    payload,
+                } => (PackedKind::Enum(*id, *variant), payload),
+                _ => return None,
+            };
+            let count = fields.len();
+            let count32 = u32::try_from(count).ok()?;
+            Self::simple_schema(schemas, kind, count32)?;
+            fields_to_append = fields_to_append.checked_add(count)?;
+            work.extend(fields.iter());
         }
+        Some(fields_to_append)
+    }
+
+    fn import_packed_field_count(schemas: &[TreeSchema], value: &PackedAggregate) -> Option<usize> {
+        let mut fields_to_append = 0usize;
+        let mut at = Some(value.root);
+        while let Some(index) = at {
+            let node = *value.storage.nodes.get(index as usize)?;
+            let child = node.child();
+            let fields = usize::from(child.is_some());
+            Self::simple_schema(schemas, node.kind(), fields as u32)?;
+            fields_to_append = fields_to_append.checked_add(fields)?;
+            at = child;
+        }
+        Some(fields_to_append)
+    }
+
+    fn import_tree_field_count(&self, schemas: &[TreeSchema]) -> Option<usize> {
+        let storage = self.storage.borrow();
+        let mut work = vec![self.handle];
+        let mut fields_to_append = 0usize;
+        while let Some(handle) = work.pop() {
+            let (root, schema_id) = Self::decode_handle(handle);
+            let schema = *self.schemas.get(schema_id as usize)?;
+            let fields = if schema.nested == u32::MAX {
+                schema.fields
+            } else {
+                1
+            };
+            Self::simple_schema(schemas, schema.kind(), fields)?;
+            fields_to_append = fields_to_append.checked_add(fields as usize)?;
+            if schema.nested != u32::MAX {
+                work.push(Self::encode_handle(root, schema.nested));
+                continue;
+            }
+            if fields == 0 {
+                if root != u32::MAX {
+                    return None;
+                }
+                continue;
+            }
+            if root == u32::MAX {
+                return None;
+            }
+            let tags = self.schema_tags.get(schema_id as usize)?;
+            let start = root as usize;
+            let end = start.checked_add(fields as usize)?;
+            let values = storage.fields.get(start..end)?;
+            let tags = tags.get(..fields as usize)?;
+            for (&value, &tag) in values.iter().zip(tags) {
+                let field = TreeField {
+                    value,
+                    tag: i64::from(tag),
+                };
+                if field.scalar_value().is_none() {
+                    work.push(field.aggregate_handle()?);
+                }
+            }
+        }
+        Some(fields_to_append)
     }
 
     fn import_packed(
@@ -710,7 +888,7 @@ impl TreeAggregate {
                 schema,
                 root.into_iter()
                     .map(|value| TreeField::aggregate(value.handle)),
-            ));
+            )?);
         }
         root
     }
@@ -727,80 +905,7 @@ impl TreeAggregate {
         {
             return Some(value);
         }
-        let (_, source_schema) = Self::decode_handle(value.handle);
-        if value
-            .schemas
-            .get(source_schema as usize)
-            .is_some_and(|schema| schema.nested != u32::MAX)
-        {
-            return Self::import_value(storage, schemas, schema_tags, value.into_value());
-        }
-        fn copy_node(
-            source: &TreeStorage,
-            source_schemas: &[TreeSchema],
-            source_schema_tags: &[Vec<u8>],
-            storage: &Rc<RefCell<TreeStorage>>,
-            schemas: &Rc<[TreeSchema]>,
-            schema_tags: &Rc<[Vec<u8>]>,
-            handle: i64,
-        ) -> Option<TreeAggregate> {
-            let (root, source_schema_id) = TreeAggregate::decode_handle(handle);
-            let source_schema = source_schemas.get(source_schema_id as usize)?;
-            let kind = source_schema.kind();
-            let schema = TreeAggregate::simple_schema(schemas, kind, source_schema.fields)?;
-            if root == u32::MAX {
-                return Some(TreeAggregate::append(
-                    storage.clone(),
-                    schemas.clone(),
-                    schema_tags.clone(),
-                    schema,
-                    std::iter::empty(),
-                ));
-            }
-            let fields = (0..source_schema.fields)
-                .map(|offset| {
-                    let at = root as usize + offset as usize;
-                    let field = TreeField {
-                        value: source.fields[at],
-                        tag: i64::from(
-                            source_schema_tags[source_schema_id as usize][offset as usize],
-                        ),
-                    };
-                    field.scalar_value().map_or_else(
-                        || {
-                            copy_node(
-                                source,
-                                source_schemas,
-                                source_schema_tags,
-                                storage,
-                                schemas,
-                                schema_tags,
-                                field.aggregate_handle()?,
-                            )
-                            .map(|value| TreeField::aggregate(value.handle))
-                        },
-                        |value| Some(TreeField::scalar(value)),
-                    )
-                })
-                .collect::<Option<Vec<_>>>()?;
-            Some(TreeAggregate::append(
-                storage.clone(),
-                schemas.clone(),
-                schema_tags.clone(),
-                schema,
-                fields,
-            ))
-        }
-        let source = value.storage.borrow();
-        copy_node(
-            &source,
-            &value.schemas,
-            &value.schema_tags,
-            &storage,
-            &schemas,
-            &schema_tags,
-            value.handle,
-        )
+        Self::import_value(storage, schemas, schema_tags, value.into_value())
     }
 
     fn import_value(
@@ -809,30 +914,80 @@ impl TreeAggregate {
         schema_tags: Rc<[Vec<u8>]>,
         value: GuestValue,
     ) -> Option<Self> {
-        let (kind, fields) = match value {
-            GuestValue::Struct { id, fields } => (PackedKind::Struct(id), fields),
-            GuestValue::Enum {
-                id,
-                variant,
-                payload,
-            } => (PackedKind::Enum(id, variant), payload),
-            _ => return None,
-        };
-        let fields = match fields.try_unwrap() {
-            Ok(fields) => fields,
-            Err(fields) => fields.to_vec(),
-        };
-        let fields = fields
-            .into_iter()
-            .map(|field| {
-                scalar_ref(&field).map(TreeField::scalar).or_else(|| {
-                    Self::import_value(storage.clone(), schemas.clone(), schema_tags.clone(), field)
-                        .map(|value| TreeField::aggregate(value.handle))
-                })
-            })
-            .collect::<Option<Vec<_>>>()?;
-        let schema = Self::simple_schema(&schemas, kind, fields.len() as u32)?;
-        Some(Self::append(storage, schemas, schema_tags, schema, fields))
+        enum Step {
+            Visit(GuestValue),
+            Finish { schema: u32, fields: usize },
+        }
+        enum Planned {
+            Scalar(NativeValue),
+            Aggregate { schema: u32, fields: usize },
+        }
+
+        if !matches!(value, GuestValue::Struct { .. } | GuestValue::Enum { .. }) {
+            return None;
+        }
+        let mut work = vec![Step::Visit(value)];
+        let mut plan = Vec::new();
+        while let Some(step) = work.pop() {
+            match step {
+                Step::Visit(value) => {
+                    if let Some(value) = scalar_ref(&value) {
+                        plan.push(Planned::Scalar(value));
+                        continue;
+                    }
+                    let (kind, fields) = match value {
+                        GuestValue::Struct { id, fields } => (PackedKind::Struct(id), fields),
+                        GuestValue::Enum {
+                            id,
+                            variant,
+                            payload,
+                        } => (PackedKind::Enum(id, variant), payload),
+                        _ => return None,
+                    };
+                    let fields = match fields.try_unwrap() {
+                        Ok(fields) => fields,
+                        Err(fields) => fields.to_vec(),
+                    };
+                    let count = fields.len();
+                    let count32 = u32::try_from(count).ok()?;
+                    let schema = Self::simple_schema(&schemas, kind, count32)?;
+                    work.push(Step::Finish {
+                        schema,
+                        fields: count,
+                    });
+                    work.extend(fields.into_iter().rev().map(Step::Visit));
+                }
+                Step::Finish { schema, fields } => {
+                    plan.push(Planned::Aggregate { schema, fields });
+                }
+            }
+        }
+
+        let mut planned = Vec::with_capacity(plan.len());
+        for step in plan {
+            match step {
+                Planned::Scalar(value) => planned.push(TreeField::scalar(value)),
+                Planned::Aggregate { schema, fields } => {
+                    let start = planned.len().checked_sub(fields)?;
+                    let fields = planned.split_off(start);
+                    let value = Self::append(
+                        storage.clone(),
+                        schemas.clone(),
+                        schema_tags.clone(),
+                        schema,
+                        fields,
+                    )?;
+                    planned.push(TreeField::aggregate(value.handle));
+                }
+            }
+        }
+        let root = planned.pop()?.aggregate_handle()?;
+        planned.is_empty().then_some(Self {
+            storage,
+            schemas,
+            schema_tags,
+            handle: root,
+        })
     }
 
     fn take_field(self, field: usize) -> Option<NativeOwned> {
@@ -880,58 +1035,68 @@ impl TreeAggregate {
     }
 
     fn into_value(self) -> GuestValue {
-        fn materialize(
-            storage: &TreeStorage,
-            schemas: &[TreeSchema],
-            schema_tags: &[Vec<u8>],
-            handle: i64,
-        ) -> GuestValue {
-            let (root, schema_id) = TreeAggregate::decode_handle(handle);
-            let schema = schemas[schema_id as usize];
-            let fields = if schema.nested != u32::MAX {
-                Heap::from_values(std::iter::once(materialize(
-                    storage,
-                    schemas,
-                    schema_tags,
-                    TreeAggregate::encode_handle(root, schema.nested),
-                )))
-            } else if root == u32::MAX {
-                Heap::from_values(std::iter::empty())
-            } else {
-                Heap::from_values((0..schema.fields).map(|offset| {
-                    let at = root as usize + offset as usize;
-                    let field = TreeField {
-                        value: storage.fields[at],
-                        tag: i64::from(schema_tags[schema_id as usize][offset as usize]),
-                    };
-                    field.scalar_value().map_or_else(
-                        || {
-                            materialize(
-                                storage,
-                                schemas,
-                                schema_tags,
-                                field.aggregate_handle().unwrap(),
-                            )
+        enum Step {
+            Visit(i64),
+            Scalar(NativeValue),
+            Finish(PackedKind, usize),
+        }
+
+        let storage = self.storage.borrow();
+        let mut work = vec![Step::Visit(self.handle)];
+        let mut values = Vec::new();
+        while let Some(step) = work.pop() {
+            match step {
+                Step::Visit(handle) => {
+                    let (root, schema_id) = Self::decode_handle(handle);
+                    let schema = self.schemas[schema_id as usize];
+                    let kind = schema.kind();
+                    if schema.nested != u32::MAX {
+                        work.push(Step::Finish(kind, 1));
+                        work.push(Step::Visit(Self::encode_handle(root, schema.nested)));
+                    } else if root == u32::MAX {
+                        work.push(Step::Finish(kind, 0));
+                    } else {
+                        work.push(Step::Finish(kind, schema.fields as usize));
+                        for offset in (0..schema.fields).rev() {
+                            let at = root as usize + offset as usize;
+                            let field = TreeField {
+                                value: storage.fields[at],
+                                tag: i64::from(
+                                    self.schema_tags[schema_id as usize][offset as usize],
+                                ),
+                            };
+                            if let Some(value) = field.scalar_value() {
+                                work.push(Step::Scalar(value));
+                            } else {
+                                work.push(Step::Visit(
+                                    field
+                                        .aggregate_handle()
+                                        .expect("tree field schema and tag agree"),
+                                ));
+                            }
+                        }
+                    }
+                }
+                Step::Scalar(value) => values.push(native_value(value)),
+                Step::Finish(kind, count) => {
+                    let start = values
+                        .len()
+                        .checked_sub(count)
+                        .expect("tree schema has all of its fields");
+                    let fields = Heap::from_values(values.split_off(start).into_iter());
+                    values.push(match kind {
+                        PackedKind::Struct(id) => GuestValue::Struct { id, fields },
+                        PackedKind::Enum(id, variant) => GuestValue::Enum {
+                            id,
+                            variant,
+                            payload: fields,
                         },
-                        native_value,
-                    )
-                }))
-            };
-            match schema.kind() {
-                PackedKind::Struct(id) => GuestValue::Struct { id, fields },
-                PackedKind::Enum(id, variant) => GuestValue::Enum {
-                    id,
-                    variant,
-                    payload: fields,
-                },
+                    });
+                }
             }
         }
-        materialize(
-            &self.storage.borrow(),
-            &self.schemas,
-            &self.schema_tags,
-            self.handle,
-        )
+        assert_eq!(values.len(), 1, "one native tree handle has one root");
+        values.pop().expect("one native tree value")
     }
 }
 
@@ -980,10 +1145,34 @@ struct NativeTaskEntry {
     materialized: Option<Heap<RefCell<TaskResult>>>,
 }
 
+#[derive(Default)]
+struct NativeTaskArena {
+    entries: Vec<Option<NativeTaskEntry>>,
+    free: Vec<usize>,
+}
+
+struct NativeTaskHandle {
+    arena: Rc<RefCell<NativeTaskArena>>,
+    index: usize,
+}
+
+impl Drop for NativeTaskHandle {
+    fn drop(&mut self) {
+        let mut arena = self.arena.borrow_mut();
+        let entry = arena
+            .entries
+            .get_mut(self.index)
+            .and_then(Option::take)
+            .expect("a live native task owns its arena entry");
+        arena.free.push(self.index);
+        drop(arena);
+        drop(entry);
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct NativeScalarTask {
-    arena: Rc<RefCell<Vec<NativeTaskEntry>>>,
-    index: usize,
+    handle: Rc<NativeTaskHandle>,
 }
 
 pub(crate) enum NativeTaskStatus {
@@ -993,15 +1182,27 @@ pub(crate) enum NativeTaskStatus {
 }
 
 impl NativeScalarTask {
-    fn new(arena: Rc<RefCell<Vec<NativeTaskEntry>>>) -> Self {
-        let mut entries = arena.borrow_mut();
-        let index = entries.len();
-        entries.push(NativeTaskEntry {
+    fn new(arena: Rc<RefCell<NativeTaskArena>>) -> Self {
+        let mut arena_ref = arena.borrow_mut();
+        let entry = NativeTaskEntry {
             state: NativeTaskState::Cancelled,
             materialized: None,
-        });
-        drop(entries);
-        Self { arena, index }
+        };
+        let index = match arena_ref.free.pop() {
+            Some(index) => {
+                arena_ref.entries[index] = Some(entry);
+                index
+            }
+            None => {
+                let index = arena_ref.entries.len();
+                arena_ref.entries.push(Some(entry));
+                index
+            }
+        };
+        drop(arena_ref);
+        Self {
+            handle: Rc::new(NativeTaskHandle { arena, index }),
+        }
     }
 
     pub(crate) fn set_running(&self, key: crate::interp::value::TaskKey) {
@@ -1017,7 +1218,11 @@ impl NativeScalarTask {
     }
 
     pub(crate) fn status(&self) -> NativeTaskStatus {
-        match self.arena.borrow()[self.index].state {
+        let arena = self.handle.arena.borrow();
+        let entry = arena.entries[self.handle.index]
+            .as_ref()
+            .expect("a live native task owns its arena entry");
+        match entry.state {
             NativeTaskState::Running(_) => NativeTaskStatus::Running,
             NativeTaskState::Done(value) => NativeTaskStatus::Done(value),
             NativeTaskState::Cancelled => NativeTaskStatus::Cancelled,
@@ -1025,8 +1230,10 @@ impl NativeScalarTask {
     }
 
     fn set_state(&self, state: NativeTaskState) {
-        let mut entries = self.arena.borrow_mut();
-        let entry = &mut entries[self.index];
+        let mut arena = self.handle.arena.borrow_mut();
+        let entry = arena.entries[self.handle.index]
+            .as_mut()
+            .expect("a live native task owns its arena entry");
         entry.state = state;
         if let Some(handle) = &entry.materialized {
             *handle.borrow_mut() = match state {
@@ -1038,8 +1245,10 @@ impl NativeScalarTask {
     }
 
     fn into_value(self) -> GuestValue {
-        let mut entries = self.arena.borrow_mut();
-        let entry = &mut entries[self.index];
+        let mut arena = self.handle.arena.borrow_mut();
+        let entry = arena.entries[self.handle.index]
+            .as_mut()
+            .expect("a live native task owns its arena entry");
         let handle = entry.materialized.get_or_insert_with(|| {
             Heap::new(RefCell::new(match entry.state {
                 NativeTaskState::Running(id) => TaskResult::Running(id),
@@ -1047,7 +1256,9 @@ impl NativeScalarTask {
                 NativeTaskState::Cancelled => TaskResult::Cancelled,
             }))
         });
-        GuestValue::Task(handle.clone())
+        let value = GuestValue::Task(handle.clone());
+        drop(arena);
+        value
     }
 }
 
@@ -1122,6 +1333,8 @@ struct NativeCallFrame {
     call_pc: u32,
     pc: u32,
     dst: Reg,
+    arg_start: Reg,
+    arg_count: u32,
 }
 
 struct SuspendedCall {
@@ -1161,10 +1374,12 @@ impl NativeObject {
                     capacity: capacity as u64,
                     dirty: 0,
                     handle: 0,
+                    root: 0,
                 }
             }
             Self::IntMap(map) => {
                 let len = map.entries().len();
+                let supports_raw_append = map.supports_raw_append();
                 let (data, capacity) = match map.entries_mut() {
                     Some(entries) => (entries.as_mut_ptr().cast::<i64>(), entries.capacity()),
                     None => (map.entries().as_ptr().cast_mut().cast::<i64>(), len),
@@ -1172,13 +1387,15 @@ impl NativeObject {
                 NativeView {
                     data,
                     len: len as u64,
-                    capacity: capacity as u64,
+                    capacity: if supports_raw_append { capacity } else { len } as u64,
                     dirty: 0,
                     handle: 0,
+                    root: 0,
                 }
             }
             Self::Packed(value) => {
                 let len = value.nodes().len();
+                let root = value.root;
                 let (data, capacity) = match value.nodes_mut() {
                     Some(nodes) => (nodes.as_mut_ptr().cast::<i64>(), nodes.capacity()),
                     None => (value.nodes().as_ptr().cast_mut().cast::<i64>(), len),
@@ -1189,6 +1406,7 @@ impl NativeObject {
                     capacity: capacity as u64,
                     dirty: 0,
                     handle: 0,
+                    root: u64::from(root),
                 }
             }
             Self::Guest(_)
@@ -1209,18 +1427,26 @@ impl NativeObject {
             | Self::ScalarTask(_)
             | Self::TaskList(_) => {}
             Self::IntList(list) if view.dirty != 0 => {
-                let len = view.len as usize;
+                let len = usize::try_from(view.len).expect("native list length fits the host");
                 let values = list.values_mut().expect("dirty native lists are unique");
-                debug_assert!(len <= values.capacity());
+                assert!(
+                    (values.len()..=values.capacity()).contains(&len),
+                    "native list length stays within its initialized append window"
+                );
                 if len > values.len() {
                     // The JIT initializes each spare slot before advancing `view.len`.
                     unsafe { values.set_len(len) };
                 }
             }
             Self::IntList(_) => {}
-            Self::IntMap(map) if view.dirty != 0 => map.sync(view.len as usize),
+            Self::IntMap(map) if view.dirty != 0 => {
+                map.sync(usize::try_from(view.len).expect("native map length fits the host"))
+            }
             Self::IntMap(_) => {}
-            Self::Packed(value) if view.dirty != 0 => value.sync(view.len as usize),
+            Self::Packed(value) if view.dirty != 0 => value.sync(
+                usize::try_from(view.len).expect("packed aggregate length fits the host"),
+                usize::try_from(view.root).expect("packed aggregate root fits the host"),
+            ),
             Self::Packed(_) => {}
         }
     }
@@ -1377,10 +1603,6 @@ impl NativeObject {
         }
     }
 
-    fn is_packed(&self) -> bool {
-        matches!(self, Self::Packed(_))
-    }
-
     fn slot_tag(&self) -> i64 {
         match self {
             Self::Guest(_)
@@ -1410,7 +1632,7 @@ pub(crate) struct NativeState {
     suspending: bool,
     suspended_call: Option<SuspendedCall>,
     trap_frames: Vec<NativeTrapFrame>,
-    task_arena: Rc<RefCell<Vec<NativeTaskEntry>>>,
+    task_arena: Rc<RefCell<NativeTaskArena>>,
     tree_schemas: Rc<[TreeSchema]>,
     tree_schema_tags: Rc<[Vec<u8>]>,
     tree_storage: Rc<RefCell<TreeStorage>>,
@@ -1433,13 +1655,20 @@ const VIEW_DATA: i32 = std::mem::offset_of!(NativeView, data) as i32;
 const VIEW_LEN: i32 = std::mem::offset_of!(NativeView, len) as i32;
 const VIEW_CAPACITY: i32 = std::mem::offset_of!(NativeView, capacity) as i32;
 const VIEW_DIRTY: i32 = std::mem::offset_of!(NativeView, dirty) as i32;
+const VIEW_ROOT: i32 = std::mem::offset_of!(NativeView, root) as i32;
 const STATE_TREE_VIEW: i32 = std::mem::offset_of!(NativeState, tree_view) as i32;
 const STATE_MACHINE_BASE: i32 = std::mem::offset_of!(NativeState, machine_base) as i32;
 const STATE_MACHINE_END: i32 = std::mem::offset_of!(NativeState, machine_end) as i32;
 const TREE_FIELDS: i32 = std::mem::offset_of!(TreeView, fields) as i32;
 const TREE_FIELD_LEN: i32 = std::mem::offset_of!(TreeView, field_len) as i32;
 const TREE_FIELD_CAPACITY: i32 = std::mem::offset_of!(TreeView, field_capacity) as i32;
+const TREE_SCHEMAS: i32 = std::mem::offset_of!(TreeView, schemas) as i32;
 const TREE_ENABLED: i32 = std::mem::offset_of!(TreeView, enabled) as i32;
+const TREE_SCHEMA_TAG: i32 = std::mem::offset_of!(TreeSchema, tag) as i32;
+const TREE_SCHEMA_ID: i32 = std::mem::offset_of!(TreeSchema, id) as i32;
+const TREE_SCHEMA_VARIANT: i32 = std::mem::offset_of!(TreeSchema, variant) as i32;
+const TREE_SCHEMA_NESTED: i32 = std::mem::offset_of!(TreeSchema, nested) as i32;
+const IMMUTABLE_MEMORY: MemFlagsData = MemFlagsData::trusted().with_readonly();
 
 impl NativeState {
     fn new(
@@ -1448,13 +1677,16 @@ impl NativeState {
         closure_plans: Rc<HashMap<(u32, u32), Rc<ScalarClosurePlan>>>,
         tree_schemas: Rc<[TreeSchema]>,
         tree_schema_tags: Rc<[Vec<u8>]>,
+        tree_field_pool: &Rc<RefCell<TreeFieldPool>>,
         machine_stride: u32,
     ) -> Self {
-        let mut machine_registers =
-            vec![0_i64; machine_stride as usize * (NATIVE_MACHINE_DEPTH as usize + 1)];
+        let machine_len = (machine_stride as usize)
+            .checked_mul(NATIVE_MACHINE_DEPTH as usize + 1)
+            .expect("native machine register storage fits the host");
+        let mut machine_registers = vec![0_i64; machine_len];
         let machine_base = machine_registers.as_mut_ptr();
         let machine_end = unsafe { machine_base.add(machine_registers.len()) };
-        Self {
+        let mut state = Self {
             root_body: body,
             body,
             closure_plans,
@@ -1464,10 +1696,10 @@ impl NativeState {
             suspending: false,
             suspended_call: None,
             trap_frames: Vec::new(),
-            task_arena: Rc::new(RefCell::new(Vec::new())),
+            task_arena: Rc::new(RefCell::new(NativeTaskArena::default())),
             tree_schemas: tree_schemas.clone(),
             tree_schema_tags,
-            tree_storage: Rc::new(RefCell::new(TreeStorage::default())),
+            tree_storage: Rc::new(RefCell::new(TreeStorage::new(tree_field_pool))),
             tree_view: Box::new(TreeView {
                 fields: std::ptr::null_mut(),
                 field_len: 0,
@@ -1479,18 +1711,48 @@ impl NativeState {
             _machine_registers: machine_registers,
             machine_base,
             machine_end,
-            registers: vec![0_i64; registers as usize * 2],
+            registers: vec![
+                0_i64;
+                (registers as usize)
+                    .checked_mul(2)
+                    .expect("native register storage fits the host")
+            ],
             objects: Vec::new(),
             views: Vec::new(),
             free_objects: Vec::new(),
             materialize_elided_allocations: crate::interp::heap::tracking(),
             pending_tasks: Vec::new(),
             pc: 0,
-        }
+        };
+        state.refresh_tree_view();
+        state
     }
 
     pub(crate) fn root_body(&self) -> BodyId {
         self.root_body
+    }
+
+    fn register_window_len(&self, registers: *const i64, count: u32) -> Option<usize> {
+        if registers.is_null() || !registers.is_aligned() {
+            return None;
+        }
+        let len = usize::try_from(count).ok()?.checked_mul(2)?;
+        let bytes = len.checked_mul(size_of::<i64>())?;
+        let start = registers.addr();
+        let end = start.checked_add(bytes)?;
+        let contained = |storage: &[i64]| {
+            let base = storage.as_ptr().addr();
+            base.checked_add(std::mem::size_of_val(storage))
+                .is_some_and(|limit| start >= base && end <= limit)
+        };
+        (contained(&self.registers) || contained(&self._machine_registers)).then_some(len)
+    }
+
+    unsafe fn snapshot_register_window(&mut self, registers: *const i64, len: usize) -> Vec<i64> {
+        let mut snapshot = self.register_pool.pop().unwrap_or_default();
+        snapshot.clear();
+        snapshot.extend_from_slice(unsafe { std::slice::from_raw_parts(registers, len) });
+        snapshot
     }
 
     pub(crate) fn take_pending_tasks(&mut self) -> Vec<NativePendingTask> {
@@ -1583,23 +1845,23 @@ impl NativeState {
         if !self.borrowed(reg) {
             return None;
         }
-        let handle = self.registers[reg as usize * 2];
+        let at = reg as usize * 2;
+        let handle = self.registers[at];
+        let owner_tag = match self.registers[at + 1] {
+            SLOT_BORROWED => SLOT_OBJECT,
+            SLOT_INT_LIST_BORROWED => SLOT_INT_LIST_OBJECT,
+            SLOT_SHARED_INT_LIST_BORROWED => SLOT_SHARED_INT_LIST_OBJECT,
+            SLOT_INT_MAP_BORROWED => SLOT_INT_MAP_OBJECT,
+            SLOT_SHARED_INT_MAP_BORROWED => SLOT_SHARED_INT_MAP_OBJECT,
+            SLOT_PACKED_BORROWED => SLOT_PACKED_OBJECT,
+            SLOT_SHARED_PACKED_BORROWED => SLOT_SHARED_PACKED_OBJECT,
+            SLOT_TREE_BORROWED => SLOT_TREE_OBJECT,
+            _ => return None,
+        };
         let (slots, _) = self.registers.as_chunks::<2>();
         slots
             .iter()
-            .position(|slot| {
-                matches!(
-                    slot[1],
-                    SLOT_OBJECT
-                        | SLOT_INT_LIST_OBJECT
-                        | SLOT_SHARED_INT_LIST_OBJECT
-                        | SLOT_INT_MAP_OBJECT
-                        | SLOT_SHARED_INT_MAP_OBJECT
-                        | SLOT_PACKED_OBJECT
-                        | SLOT_SHARED_PACKED_OBJECT
-                        | SLOT_TREE_OBJECT
-                ) && slot[0] == handle
-            })
+            .position(|slot| slot[0] == handle && slot[1] == owner_tag)
             .map(|reg| reg as Reg)
     }
 
@@ -1858,22 +2120,12 @@ impl NativeState {
         let Some(list) = object.int_list() else {
             return;
         };
-        let (owned, borrowed) = if list.is_unique() {
-            (SLOT_INT_LIST_OBJECT, SLOT_INT_LIST_BORROWED)
-        } else {
-            (SLOT_SHARED_INT_LIST_OBJECT, SLOT_SHARED_INT_LIST_BORROWED)
-        };
-        let view = self.views[handle].as_mut() as *mut NativeView as usize as i64;
-        for slot in self.registers.as_chunks_mut::<2>().0.iter_mut() {
-            if slot[0] != view {
-                continue;
-            }
-            slot[1] = match slot[1] {
-                SLOT_INT_LIST_OBJECT | SLOT_SHARED_INT_LIST_OBJECT => owned,
-                SLOT_INT_LIST_BORROWED | SLOT_SHARED_INT_LIST_BORROWED => borrowed,
-                tag => tag,
-            };
-        }
+        self.retag_specialized(
+            handle,
+            list.is_unique(),
+            [SLOT_INT_LIST_OBJECT, SLOT_SHARED_INT_LIST_OBJECT],
+            [SLOT_INT_LIST_BORROWED, SLOT_SHARED_INT_LIST_BORROWED],
+        );
     }
 
     fn retag_int_map(&mut self, handle: usize) {
@@ -1883,43 +2135,56 @@ impl NativeState {
         let Some(map) = object.int_map() else {
             return;
         };
-        let (owned, borrowed) = if map.is_unique() {
-            (SLOT_INT_MAP_OBJECT, SLOT_INT_MAP_BORROWED)
-        } else {
-            (SLOT_SHARED_INT_MAP_OBJECT, SLOT_SHARED_INT_MAP_BORROWED)
-        };
-        let view = self.views[handle].as_mut() as *mut NativeView as usize as i64;
-        for slot in self.registers.as_chunks_mut::<2>().0.iter_mut() {
-            if slot[0] != view {
-                continue;
-            }
-            slot[1] = match slot[1] {
-                SLOT_INT_MAP_OBJECT | SLOT_SHARED_INT_MAP_OBJECT => owned,
-                SLOT_INT_MAP_BORROWED | SLOT_SHARED_INT_MAP_BORROWED => borrowed,
-                tag => tag,
-            };
-        }
+        self.retag_specialized(
+            handle,
+            map.is_unique(),
+            [SLOT_INT_MAP_OBJECT, SLOT_SHARED_INT_MAP_OBJECT],
+            [SLOT_INT_MAP_BORROWED, SLOT_SHARED_INT_MAP_BORROWED],
+        );
     }
 
     fn retag_packed(&mut self, handle: usize) {
         let Some(NativeObject::Packed(value)) = self.objects[handle].as_ref() else {
             return;
         };
-        let (owned, borrowed) = if value.is_unique() {
-            (SLOT_PACKED_OBJECT, SLOT_PACKED_BORROWED)
-        } else {
-            (SLOT_SHARED_PACKED_OBJECT, SLOT_SHARED_PACKED_BORROWED)
-        };
+        self.retag_specialized(
+            handle,
+            value.is_unique(),
+            [SLOT_PACKED_OBJECT, SLOT_SHARED_PACKED_OBJECT],
+            [SLOT_PACKED_BORROWED, SLOT_SHARED_PACKED_BORROWED],
+        );
+    }
+
+    fn retag_specialized(
+        &mut self,
+        handle: usize,
+        unique: bool,
+        owned: [i64; 2],
+        borrowed: [i64; 2],
+    ) {
+        let owned_tag = owned[usize::from(!unique)];
+        let borrowed_tag = borrowed[usize::from(!unique)];
         let view = self.views[handle].as_mut() as *mut NativeView as usize as i64;
-        for slot in self.registers.as_chunks_mut::<2>().0.iter_mut() {
-            if slot[0] != view {
-                continue;
+        let retag = |registers: &mut [i64]| {
+            for slot in registers.as_chunks_mut::<2>().0.iter_mut() {
+                if slot[0] != view {
+                    continue;
+                }
+                slot[1] = if owned.contains(&slot[1]) {
+                    owned_tag
+                } else if borrowed.contains(&slot[1]) {
+                    borrowed_tag
+                } else {
+                    slot[1]
+                };
             }
-            slot[1] = match slot[1] {
-                SLOT_PACKED_OBJECT | SLOT_SHARED_PACKED_OBJECT => owned,
-                SLOT_PACKED_BORROWED | SLOT_SHARED_PACKED_BORROWED => borrowed,
-                tag => tag,
-            };
+        };
+        retag(&mut self.registers);
+        for frame in &mut self.call_frames {
+            retag(&mut frame.registers);
+        }
+        if let Some(suspended) = &mut self.suspended_call {
+            retag(&mut suspended.registers);
         }
     }
 
@@ -1959,27 +2224,42 @@ impl NativeState {
         true
     }
 
-    fn can_tree_field(&self, reg: Reg) -> bool {
+    fn tree_field_import_cost(&mut self, reg: Reg) -> Option<usize> {
         if self.read(reg).is_some() {
-            return true;
+            return Some(0);
         }
-        if matches!(
-            self.registers[reg as usize * 2 + 1],
-            SLOT_TREE_OBJECT | SLOT_TREE_BORROWED
-        ) {
-            return true;
+        if self.registers[reg as usize * 2 + 1] == SLOT_TREE_OBJECT {
+            return Some(0);
         }
-        self.object_handle(reg)
-            .and_then(|handle| self.objects[handle].as_ref())
-            .is_some_and(|object| {
-                matches!(
-                    object,
-                    NativeObject::Packed(_)
-                        | NativeObject::Tree(_)
-                        | NativeObject::Guest(GuestValue::Struct { .. })
-                        | NativeObject::Guest(GuestValue::Enum { .. })
-                )
-            })
+        if !self.owned(reg) {
+            return None;
+        }
+        let handle = self.object_handle(reg)?;
+        if !self.sync_object(handle) {
+            return None;
+        }
+        match self.objects.get(handle)?.as_ref()? {
+            NativeObject::Packed(value) => {
+                TreeAggregate::import_packed_field_count(&self.tree_schemas, value)
+            }
+            NativeObject::Tree(value)
+                if Rc::ptr_eq(&value.storage, &self.tree_storage)
+                    && Rc::ptr_eq(&value.schemas, &self.tree_schemas)
+                    && Rc::ptr_eq(&value.schema_tags, &self.tree_schema_tags) =>
+            {
+                Some(0)
+            }
+            NativeObject::Tree(value) => value.import_tree_field_count(&self.tree_schemas),
+            NativeObject::Guest(value) => {
+                TreeAggregate::import_value_field_count(&self.tree_schemas, value)
+            }
+            NativeObject::IntList(_)
+            | NativeObject::IntMap(_)
+            | NativeObject::OptionalInt { .. }
+            | NativeObject::ScalarClosure(_)
+            | NativeObject::ScalarTask(_)
+            | NativeObject::TaskList(_) => None,
+        }
     }
 
     fn take_tree_field(&mut self, reg: Reg) -> Option<TreeField> {
@@ -2024,7 +2304,20 @@ impl NativeState {
         let Some(end) = start.checked_add(count) else {
             return false;
         };
-        if (start..end).any(|reg| !self.can_tree_field(reg)) {
+        let Some(schema) = TreeAggregate::simple_schema(&self.tree_schemas, kind, count) else {
+            return false;
+        };
+        let mut fields_to_append = count as usize;
+        for reg in start..end {
+            let Some(imported) = self.tree_field_import_cost(reg) else {
+                return false;
+            };
+            let Some(total) = fields_to_append.checked_add(imported) else {
+                return false;
+            };
+            fields_to_append = total;
+        }
+        if !self.tree_storage.borrow().can_append(fields_to_append) {
             return false;
         }
         let fields = (start..end)
@@ -2033,16 +2326,14 @@ impl NativeState {
                     .expect("validated aggregate field")
             })
             .collect::<Vec<_>>();
-        let Some(schema) = TreeAggregate::simple_schema(&self.tree_schemas, kind, count) else {
-            return false;
-        };
         let value = TreeAggregate::append(
             self.tree_storage.clone(),
             self.tree_schemas.clone(),
             self.tree_schema_tags.clone(),
             schema,
             fields,
-        );
+        )
+        .expect("prevalidated native tree capacity");
         self.refresh_tree_view();
         self.discard_object(dst);
         let at = dst as usize * 2;
@@ -2063,10 +2354,20 @@ impl NativeState {
         if tree.fields.len() as u64 == self.tree_view.field_len {
             return;
         }
-        debug_assert_eq!(tree.fields.as_ptr(), self.tree_view.fields);
-        debug_assert!(self.tree_view.field_len <= self.tree_view.field_capacity);
+        assert_eq!(
+            tree.fields.as_ptr(),
+            self.tree_view.fields,
+            "the native tree append window keeps its allocation"
+        );
+        assert!(
+            tree.fields.len() as u64 <= self.tree_view.field_len
+                && self.tree_view.field_len <= self.tree_view.field_capacity,
+            "native tree length stays within its initialized append window"
+        );
+        let len =
+            usize::try_from(self.tree_view.field_len).expect("native tree length fits the host");
         unsafe {
-            tree.fields.set_len(self.tree_view.field_len as usize);
+            tree.fields.set_len(len);
         }
     }
 
@@ -2091,7 +2392,13 @@ impl NativeState {
         self.register_pool.push(child);
         self.body = frame.body;
         self.pc = frame.pc;
-        self.discard_object(frame.dst);
+        let arg_end = frame.arg_start + frame.arg_count;
+        for reg in frame.arg_start..arg_end {
+            self.registers[reg as usize * 2 + 1] = SLOT_UNINIT;
+        }
+        if !(frame.arg_start..arg_end).contains(&frame.dst) {
+            self.discard_object(frame.dst);
+        }
         let at = frame.dst as usize * 2;
         self.registers[at] = value;
         self.registers[at + 1] = tag;
@@ -2099,6 +2406,11 @@ impl NativeState {
     }
 
     fn abandon_calls_for_vm_fallback(&mut self) {
+        self.suspending = false;
+        self.suspend_insert = 0;
+        if let Some(suspended) = self.suspended_call.take() {
+            self.register_pool.push(suspended.registers);
+        }
         let mut frames = std::mem::take(&mut self.call_frames).into_iter();
         let Some(root) = frames.next() else {
             return;
@@ -2146,30 +2458,47 @@ unsafe extern "C" fn suspend_direct_call(
     child_pc: u32,
     dst: u32,
     continuation: u32,
+    arg_start: u32,
+    arg_count: u32,
 ) -> i32 {
     let Some(state) = (unsafe { state.as_mut() }) else {
         return HELPER_FALLBACK;
     };
-    if parent_registers.is_null()
-        || child_registers.is_null()
-        || state.call_frames.len() >= crate::interp::eval::MAX_CALL_DEPTH
-    {
+    if state.call_frames.len() >= crate::interp::eval::MAX_CALL_DEPTH {
         return HELPER_FALLBACK;
     }
-    let parent_len = parent_register_count as usize * 2;
-    let child_len = child_register_count as usize * 2;
-    let parent = unsafe { std::slice::from_raw_parts(parent_registers, parent_len) }.to_vec();
-    if !state.suspending {
-        let child = unsafe { std::slice::from_raw_parts(child_registers, child_len) }.to_vec();
+    if state.suspend_insert > state.call_frames.len() {
+        return HELPER_FALLBACK;
+    }
+    let Some(parent_len) = state.register_window_len(parent_registers, parent_register_count)
+    else {
+        return HELPER_FALLBACK;
+    };
+    let Some(arg_end) = arg_start.checked_add(arg_count) else {
+        return HELPER_FALLBACK;
+    };
+    if dst >= parent_register_count || arg_end > parent_register_count {
+        return HELPER_FALLBACK;
+    }
+    let child_len = if state.suspending {
+        None
+    } else {
+        match state.register_window_len(child_registers, child_register_count) {
+            Some(len) => Some(len),
+            None => {
+                return HELPER_FALLBACK;
+            }
+        }
+    };
+    let parent = unsafe { state.snapshot_register_window(parent_registers, parent_len) };
+    if let Some(child_len) = child_len {
+        let child = unsafe { state.snapshot_register_window(child_registers, child_len) };
         state.suspended_call = Some(SuspendedCall {
             body: BodyId(child_body),
             registers: child,
             pc: child_pc,
         });
         state.suspending = true;
-    }
-    if state.suspend_insert > state.call_frames.len() {
-        return HELPER_FALLBACK;
     }
     state.call_frames.insert(
         state.suspend_insert,
@@ -2179,6 +2508,8 @@ unsafe extern "C" fn suspend_direct_call(
             call_pc: continuation.saturating_sub(1),
             pc: continuation,
             dst,
+            arg_start,
+            arg_count,
         },
     );
     HELPER_SUCCESS
@@ -2229,6 +2560,15 @@ fn take_materialized_slot(
             .into_value(),
         );
     }
+    let handle = materialized_slot_handle(state, value, tag)?;
+    let object = state.objects.get_mut(handle)?.take()?;
+    let view = std::mem::take(state.views[handle].as_mut());
+    state.free_objects.push(handle);
+    registers[at + 1] = SLOT_UNINIT;
+    Some(object.into_value_with_view(view))
+}
+
+fn materialized_slot_handle(state: &NativeState, value: i64, tag: i64) -> Option<usize> {
     let handle = if matches!(
         tag,
         SLOT_INT_LIST_OBJECT
@@ -2238,18 +2578,69 @@ fn take_materialized_slot(
             | SLOT_PACKED_OBJECT
             | SLOT_SHARED_PACKED_OBJECT
     ) {
-        let view = unsafe { (value as usize as *const NativeView).as_ref() }?;
-        usize::try_from(view.handle).ok()?
+        let address = value as usize;
+        state
+            .views
+            .iter()
+            .position(|view| std::ptr::from_ref(view.as_ref()).addr() == address)?
     } else if tag == SLOT_OBJECT {
         usize::try_from(value).ok()?
     } else {
         return None;
     };
-    let object = state.objects.get_mut(handle)?.take()?;
-    let view = std::mem::take(state.views.get_mut(handle)?.as_mut());
-    state.free_objects.push(handle);
-    registers[at + 1] = SLOT_UNINIT;
-    Some(object.into_value_with_view(view))
+    state.objects.get(handle)?.as_ref()?;
+    state.views.get(handle)?;
+    Some(handle)
+}
+
+fn materialized_borrowed_tag(tag: i64) -> bool {
+    matches!(
+        tag,
+        SLOT_BORROWED
+            | SLOT_INT_LIST_BORROWED
+            | SLOT_SHARED_INT_LIST_BORROWED
+            | SLOT_INT_MAP_BORROWED
+            | SLOT_SHARED_INT_MAP_BORROWED
+            | SLOT_PACKED_BORROWED
+            | SLOT_SHARED_PACKED_BORROWED
+            | SLOT_TREE_BORROWED
+    )
+}
+
+fn can_take_materialized_slot(state: &NativeState, registers: &[i64], reg: Reg) -> bool {
+    let at = reg as usize * 2;
+    let value = registers[at];
+    let tag = registers[at + 1];
+    ScalarKind::from_tag(tag).is_some()
+        || tag == SLOT_TREE_OBJECT
+        || materialized_slot_handle(state, value, tag).is_some()
+}
+
+fn can_discard_materialized_slot(state: &NativeState, registers: &[i64], reg: Reg) -> bool {
+    let at = reg as usize * 2;
+    let value = registers[at];
+    let tag = registers[at + 1];
+    ScalarKind::from_tag(tag).is_some()
+        || matches!(tag, SLOT_UNINIT | SLOT_OPAQUE | SLOT_TREE_OBJECT)
+        || materialized_borrowed_tag(tag)
+        || materialized_slot_handle(state, value, tag).is_some()
+}
+
+fn discard_materialized_slot(state: &mut NativeState, registers: &mut [i64], reg: Reg) -> bool {
+    let at = reg as usize * 2;
+    let value = registers[at];
+    let tag = registers[at + 1];
+    if materialized_slot_handle(state, value, tag).is_some() {
+        return take_materialized_slot(state, registers, reg).is_some();
+    }
+    if ScalarKind::from_tag(tag).is_some()
+        || matches!(tag, SLOT_UNINIT | SLOT_OPAQUE | SLOT_TREE_OBJECT)
+        || materialized_borrowed_tag(tag)
+    {
+        registers[at + 1] = SLOT_UNINIT;
+        return true;
+    }
+    false
 }
 
 fn materialize_tree_construction(
@@ -2281,6 +2672,30 @@ fn materialize_tree_construction(
     let Some(end) = start.checked_add(count) else {
         return false;
     };
+    if !(start..end).all(|reg| can_take_materialized_slot(state, registers, reg))
+        || !can_discard_materialized_slot(state, registers, dst)
+    {
+        return false;
+    }
+    let destination_handle = (!(start..end).contains(&dst))
+        .then(|| {
+            materialized_slot_handle(
+                state,
+                registers[dst as usize * 2],
+                registers[dst as usize * 2 + 1],
+            )
+        })
+        .flatten();
+    let mut handles = HashSet::new();
+    for reg in start..end {
+        let at = reg as usize * 2;
+        let Some(handle) = materialized_slot_handle(state, registers[at], registers[at + 1]) else {
+            continue;
+        };
+        if !handles.insert(handle) || destination_handle == Some(handle) {
+            return false;
+        }
+    }
     let Some(fields) = (start..end)
         .map(|reg| take_materialized_slot(state, registers, reg))
         .collect::<Option<Vec<_>>>()
@@ -2303,11 +2718,10 @@ fn materialize_tree_construction(
         value = construct(wrapper, vec![value]);
     }
     let dst_at = dst as usize * 2;
-    if registers[dst_at + 1] != SLOT_UNINIT
-        && take_materialized_slot(state, registers, dst).is_none()
-    {
-        return false;
-    }
+    assert!(
+        discard_materialized_slot(state, registers, dst),
+        "prevalidated materialized destination stays discardable"
+    );
     let (value, tag) = state.insert_native_object(NativeObject::from_value(value));
     registers[dst_at] = value;
     registers[dst_at + 1] = tag;
@@ -2332,15 +2746,22 @@ unsafe extern "C" fn construct_tree_at(
     if dst >= register_count || end > register_count {
         return HELPER_FALLBACK;
     }
-    let registers =
-        unsafe { std::slice::from_raw_parts_mut(registers, register_count as usize * 2) };
+    let Some(register_len) = state.register_window_len(registers, register_count) else {
+        return HELPER_FALLBACK;
+    };
+    let registers = unsafe { std::slice::from_raw_parts_mut(registers, register_len) };
     let Some(storage_schema) = TreeAggregate::storage_schema(&state.tree_schemas, schema) else {
         return HELPER_FALLBACK;
     };
-    if state.tree_schemas[storage_schema as usize].fields != count {
+    let Some(storage) = state.tree_schemas.get(storage_schema as usize) else {
+        return HELPER_FALLBACK;
+    };
+    let Some(expected_tags) = state.tree_schema_tags.get(storage_schema as usize) else {
+        return HELPER_FALLBACK;
+    };
+    if storage.fields != count || expected_tags.len() != count as usize {
         return HELPER_FALLBACK;
     }
-    let expected_tags = &state.tree_schema_tags[storage_schema as usize];
     if (start..end).zip(expected_tags).any(|(reg, expected)| {
         let actual = registers[reg as usize * 2 + 1];
         if state.materialize_elided_allocations && *expected == SLOT_TREE_OBJECT as u8 {
@@ -2364,7 +2785,12 @@ unsafe extern "C" fn construct_tree_at(
     state.sync_tree_storage();
     let root = {
         let mut tree = state.tree_storage.borrow_mut();
-        let field_start = tree.fields.len() as u32;
+        if !tree.can_append(count as usize) {
+            return HELPER_FALLBACK;
+        }
+        let Some(field_start) = u32::try_from(tree.fields.len()).ok() else {
+            return HELPER_FALLBACK;
+        };
         for reg in start..end {
             let at = reg as usize * 2;
             tree.fields.push(registers[at]);
@@ -2412,7 +2838,9 @@ unsafe extern "C" fn construct_struct(
             && state
                 .object_handle(start)
                 .and_then(|handle| state.objects[handle].as_ref())
-                .is_some_and(NativeObject::is_packed)
+                .is_some_and(
+                    |object| matches!(object, NativeObject::Packed(value) if value.can_wrap(1)),
+                )
         {
             let NativeObject::Packed(value) = state
                 .take_native_object(start)
@@ -2422,7 +2850,11 @@ unsafe extern "C" fn construct_struct(
             };
             state.write_native_object(
                 dst,
-                NativeObject::Packed(value.wrap(PackedKind::Struct(StructId(id)))),
+                NativeObject::Packed(
+                    value
+                        .wrap(PackedKind::Struct(StructId(id)))
+                        .expect("prevalidated packed struct capacity"),
+                ),
             );
             return HELPER_SUCCESS;
         }
@@ -2482,7 +2914,9 @@ unsafe extern "C" fn construct_enum(
             && state
                 .object_handle(start)
                 .and_then(|handle| state.objects[handle].as_ref())
-                .is_some_and(NativeObject::is_packed)
+                .is_some_and(
+                    |object| matches!(object, NativeObject::Packed(value) if value.can_wrap(1)),
+                )
         {
             let NativeObject::Packed(value) = state
                 .take_native_object(start)
@@ -2492,7 +2926,11 @@ unsafe extern "C" fn construct_enum(
             };
             state.write_native_object(
                 dst,
-                NativeObject::Packed(value.wrap(PackedKind::Enum(EnumId(id), variant))),
+                NativeObject::Packed(
+                    value
+                        .wrap(PackedKind::Enum(EnumId(id), variant))
+                        .expect("prevalidated packed enum capacity"),
+                ),
             );
             return HELPER_SUCCESS;
         }
@@ -2577,7 +3015,9 @@ unsafe extern "C" fn construct_aggregate_pair(
         && state
             .object_handle(src)
             .and_then(|handle| state.objects[handle].as_ref())
-            .is_some_and(NativeObject::is_packed)
+            .is_some_and(
+                |object| matches!(object, NativeObject::Packed(value) if value.can_wrap(2)),
+            )
     {
         let NativeObject::Packed(value) = state
             .take_native_object(src)
@@ -2587,7 +3027,14 @@ unsafe extern "C" fn construct_aggregate_pair(
         };
         state.clear_register(first_dst);
         state.clear_register(intermediate);
-        state.write_native_object(dst, NativeObject::Packed(value.wrap_many([first, second])));
+        state.write_native_object(
+            dst,
+            NativeObject::Packed(
+                value
+                    .wrap_many([first, second])
+                    .expect("prevalidated packed pair capacity"),
+            ),
+        );
         return HELPER_SUCCESS;
     }
 
@@ -2637,9 +3084,13 @@ unsafe extern "C" fn construct_project_struct(
         .read(start + field)
         .expect("validated native struct fields are scalar");
     let object = state.materialize_elided_allocations.then(|| {
-        let fields = Heap::from_values(
-            (start..end).map(|reg| native_value(state.read(reg).unwrap_or(NativeValue::Unit))),
-        );
+        let fields = Heap::from_values((start..end).map(|reg| {
+            native_value(
+                state
+                    .read(reg)
+                    .expect("validated native struct fields are scalar"),
+            )
+        }));
         GuestValue::Struct {
             id: StructId(id),
             fields,
@@ -3135,17 +3586,6 @@ unsafe extern "C" fn construct_closure(
     else {
         return HELPER_FALLBACK;
     };
-    let materialized = state.materialize_elided_allocations.then(|| {
-        Heap::new(ClosureValue {
-            module: plan.module,
-            site: plan.site,
-            captures: values
-                .iter()
-                .copied()
-                .map(|value| Capture::Snapshot(native_value(value)))
-                .collect(),
-        })
-    });
     for (reg, moved, _) in &plan.captures {
         if *moved {
             state.clear_scalar(*reg);
@@ -3156,7 +3596,7 @@ unsafe extern "C" fn construct_closure(
         NativeObject::ScalarClosure(NativeScalarClosure {
             plan,
             captures: values,
-            materialized,
+            materialized: None,
         }),
     );
     HELPER_SUCCESS
@@ -3318,6 +3758,7 @@ unsafe extern "C" fn task_join(state: *mut NativeState, dst: u32, src: u32) -> i
     let Some(result) = result else {
         return HELPER_FALLBACK;
     };
+    state.clear_register(src);
     state.write(dst, result);
     HELPER_SUCCESS
 }
@@ -3424,6 +3865,7 @@ struct EmitContext<'a> {
     exit: Value,
     body_id: BodyId,
     machine_registers: Option<Value>,
+    tree_fields: Option<Value>,
     helpers: NativeHelperRefs,
     body: &'a Body,
     guarded_lists: &'a [Option<Reg>],
@@ -3692,11 +4134,13 @@ impl NativeRegisters {
         }
     }
 
-    fn spill_return(&self, builder: &mut FunctionBuilder<'_>, live: &[bool]) {
+    fn spill_return(&self, builder: &mut FunctionBuilder<'_>, live: &[bool], params: u32) {
         if self.specialized_direct {
             return;
         }
-        self.spill_live(builder, live);
+        let mut retained = live.to_vec();
+        retained[..params as usize].fill(true);
+        self.spill_live(builder, &retained);
     }
 
     fn return_control(&self, builder: &mut FunctionBuilder<'_>) {
@@ -3772,7 +4216,9 @@ pub struct NativeProgram {
     closure_plans: Rc<HashMap<(u32, u32), Rc<ScalarClosurePlan>>>,
     tree_schemas: Rc<[TreeSchema]>,
     tree_schema_tags: Rc<[Vec<u8>]>,
+    tree_field_pool: Rc<RefCell<TreeFieldPool>>,
     machine_stride: u32,
+    program_identity: Arc<()>,
 }
 
 impl NativeProgram {
@@ -3848,6 +4294,7 @@ impl NativeProgram {
         let mut prepared = Vec::with_capacity(program.bodies.len());
         let mut hot_loop_complete = Vec::with_capacity(program.bodies.len());
         let direct_bodies = direct_body_candidates(program);
+        let direct_tree_read_only = direct_tree_read_only(program, &direct_bodies);
         let DirectParameterAnalysis {
             kinds: direct_parameter_kinds,
             aggregate_states: direct_aggregate_states,
@@ -3974,7 +4421,7 @@ impl NativeProgram {
                 }
                 direct_signature.returns.push(AbiParam::new(types::I64));
                 direct_signature.returns.push(AbiParam::new(types::I64));
-                direct_signature.call_conv = CallConv::SystemV;
+                direct_signature.call_conv = CallConv::Fast;
                 Some(
                     module
                         .declare_function(
@@ -4013,6 +4460,7 @@ impl NativeProgram {
                     entries,
                     direct: *direct,
                     specialized_direct: false,
+                    tree_read_only: direct_tree_read_only[index],
                 },
             )?;
             if *direct {
@@ -4037,6 +4485,7 @@ impl NativeProgram {
                         entries,
                         direct: true,
                         specialized_direct: true,
+                        tree_read_only: direct_tree_read_only[index],
                     },
                 )?;
             }
@@ -4099,8 +4548,14 @@ impl NativeProgram {
             closure_plans,
             tree_schemas,
             tree_schema_tags,
+            tree_field_pool: Rc::new(RefCell::new(TreeFieldPool::default())),
             machine_stride,
+            program_identity: Arc::clone(&program.identity),
         })
+    }
+
+    pub(crate) fn belongs_to(&self, program: &Program) -> bool {
+        Arc::ptr_eq(&self.program_identity, &program.identity)
     }
 
     pub fn supports(&self, body: BodyId) -> bool {
@@ -4185,6 +4640,7 @@ impl NativeProgram {
             self.closure_plans.clone(),
             self.tree_schemas.clone(),
             self.tree_schema_tags.clone(),
+            &self.tree_field_pool,
             self.machine_stride,
         ))
     }
@@ -4281,6 +4737,7 @@ impl NativeProgram {
             self.closure_plans.clone(),
             self.tree_schemas.clone(),
             self.tree_schema_tags.clone(),
+            &self.tree_field_pool,
             self.machine_stride,
         );
         for (reg, value) in args.iter().copied().enumerate() {
@@ -4297,6 +4754,7 @@ impl NativeProgram {
             self.closure_plans.clone(),
             self.tree_schemas.clone(),
             self.tree_schema_tags.clone(),
+            &self.tree_field_pool,
             self.machine_stride,
         ))
     }
@@ -4330,7 +4788,8 @@ impl NativeProgram {
                     .take()
                     .expect("a suspended native call keeps its active registers");
                 state.body = suspended.body;
-                state.registers = suspended.registers;
+                let parent = std::mem::replace(&mut state.registers, suspended.registers);
+                state.register_pool.push(parent);
                 state.pc = suspended.pc;
             } else {
                 state.pc = exit.pc;
@@ -4660,6 +5119,40 @@ fn direct_body_candidates(program: &Program) -> Vec<bool> {
     }
 }
 
+fn direct_tree_read_only(program: &Program, direct_bodies: &[bool]) -> Vec<bool> {
+    let mut read_only = direct_bodies.to_vec();
+    loop {
+        let mut changed = false;
+        for (index, body) in program.bodies.iter().enumerate() {
+            if !read_only[index] {
+                continue;
+            }
+            let writes = body.code.iter().copied().any(|op| {
+                if aggregate_construction(op).is_some() {
+                    return true;
+                }
+                match op {
+                    Op::Call(_, Callee::Fn(id), _, _, _) => program
+                        .fns
+                        .get(id.0 as usize)
+                        .is_none_or(|body| !read_only[body.0 as usize]),
+                    Op::Call(..) => true,
+                    Op::CallDefault(_, body) => !read_only[body.0 as usize],
+                    Op::Spawn(..) => true,
+                    _ => false,
+                }
+            });
+            if writes {
+                read_only[index] = false;
+                changed = true;
+            }
+        }
+        if !changed {
+            return read_only;
+        }
+    }
+}
+
 struct DirectParameterAnalysis {
     kinds: Vec<Vec<DirectParameterKind>>,
     aggregate_states: Vec<Vec<Option<Vec<bool>>>>,
@@ -4774,7 +5267,7 @@ fn direct_parameter_analysis(program: &Program, direct_bodies: &[bool]) -> Direc
                 return false;
             }
             visiting.push((body_id, before, reg));
-            let Some((pc, op)) = latest_assignment(body, before, reg) else {
+            let Some((pc, op)) = unique_reaching_assignment(body, before, reg) else {
                 return (reg < body.params)
                     && parameters[body_id.0 as usize][reg as usize] == DirectParameterKind::Tree;
             };
@@ -4794,22 +5287,14 @@ fn direct_parameter_analysis(program: &Program, direct_bodies: &[bool]) -> Direc
                     reg = src;
                 }
                 Op::Load(_, Root::Local(local)) | Op::TakeLoad(_, Root::Local(local)) => {
-                    let Some((store_pc, source)) = body.code[..pc]
-                        .iter()
-                        .copied()
-                        .enumerate()
-                        .rev()
-                        .find_map(|(at, op)| match op {
-                            Op::Store(Root::Local(dst), src)
-                            | Op::TakeStore(Root::Local(dst), src)
-                                if dst == local =>
-                            {
-                                Some((at, src))
-                            }
-                            _ => None,
-                        })
+                    let Some((store_pc, store)) = unique_reaching_assignment(body, pc, local)
                     else {
                         return false;
+                    };
+                    let source = match store {
+                        Op::Store(Root::Local(_), source)
+                        | Op::TakeStore(Root::Local(_), source) => source,
+                        _ => return false,
                     };
                     before = store_pc;
                     reg = source;
@@ -4973,7 +5458,9 @@ fn op_is_native(
             local(root) && path_regs(program, path).is_some_and(|regs| regs.into_iter().all(local))
         }
         Op::TakePlace(dst, Root::Local(root), path) => {
-            local(dst) && local(root) && path_is_empty(program, path)
+            local(dst)
+                && local(root)
+                && (path_is_empty(program, path) || list_index(program, path).is_some_and(local))
         }
         Op::TakeReadPath(dst, src, path) => {
             local(dst)
@@ -5108,7 +5595,10 @@ fn native_regs(op: Op, program: &Program) -> Vec<Reg> {
         Op::CheckPlace(Root::Local(root), path) => std::iter::once(root)
             .chain(path_regs(program, path).into_iter().flatten())
             .collect(),
-        Op::TakePlace(dst, Root::Local(root), _) => vec![dst, root],
+        Op::TakePlace(dst, Root::Local(root), path) => std::iter::once(dst)
+            .chain(std::iter::once(root))
+            .chain(path_regs(program, path).into_iter().flatten())
+            .collect(),
         Op::TakeReadPath(dst, src, path) => std::iter::once(dst)
             .chain(std::iter::once(src))
             .chain(path_regs(program, path).into_iter().flatten())
@@ -5300,74 +5790,7 @@ fn defined_reg(op: Op) -> Option<Reg> {
 }
 
 fn assigned_reg(op: Op) -> Option<Reg> {
-    Some(match op {
-        Op::Int(dst, _)
-        | Op::Float(dst, _)
-        | Op::Bool(dst, _)
-        | Op::Str(dst, _)
-        | Op::Unit(dst)
-        | Op::Dup(dst, _)
-        | Op::Move(dst, _)
-        | Op::FnRef(dst, _)
-        | Op::BuiltinRef(dst, _)
-        | Op::StructCtorRef(dst, _)
-        | Op::VariantRef(dst, _, _)
-        | Op::ConstRef(dst, _)
-        | Op::Load(dst, _)
-        | Op::Borrow(dst, _)
-        | Op::TakeLoad(dst, _)
-        | Op::AddInt(dst, _, _)
-        | Op::SubInt(dst, _, _)
-        | Op::MulInt(dst, _, _)
-        | Op::DivInt(dst, _, _)
-        | Op::RemInt(dst, _, _)
-        | Op::AddIntImm(dst, _, _)
-        | Op::SubIntImm(dst, _, _)
-        | Op::MulIntImm(dst, _, _)
-        | Op::DivIntImm(dst, _, _)
-        | Op::RemIntImm(dst, _, _)
-        | Op::NegInt(dst, _)
-        | Op::AddFloat(dst, _, _)
-        | Op::SubFloat(dst, _, _)
-        | Op::MulFloat(dst, _, _)
-        | Op::DivFloat(dst, _, _)
-        | Op::RemFloat(dst, _, _)
-        | Op::NegFloat(dst, _)
-        | Op::Not(dst, _)
-        | Op::Eq(dst, _, _)
-        | Op::Ne(dst, _, _)
-        | Op::Lt(dst, _, _)
-        | Op::Le(dst, _, _)
-        | Op::Gt(dst, _, _)
-        | Op::Ge(dst, _, _)
-        | Op::IncrementInt(dst, _)
-        | Op::List(dst, _, _)
-        | Op::Tuple(dst, _, _)
-        | Op::Set(dst)
-        | Op::Deque(dst)
-        | Op::MapLit(dst, _, _)
-        | Op::Closure(dst, _, _)
-        | Op::ReadPath(dst, _, _)
-        | Op::TakeReadPath(dst, _, _)
-        | Op::ReadPlace(dst, _, _)
-        | Op::TakePlace(dst, _, _)
-        | Op::Project(dst, _, _)
-        | Op::TakeProject(dst, _, _)
-        | Op::Call(dst, _, _, _, _)
-        | Op::CallDefault(dst, _)
-        | Op::Concat(dst, _, _)
-        | Op::Format(dst, _, _)
-        | Op::IsVariant(dst, _, _, _)
-        | Op::Some(dst, _)
-        | Op::TakeSome(dst, _)
-        | Op::None(dst)
-        | Op::IterLen(dst, _)
-        | Op::IterElem(dst, _, _)
-        | Op::IterTake(dst, _, _)
-        | Op::Spawn(dst, _) => dst,
-        Op::Store(Root::Local(dst), _) | Op::TakeStore(Root::Local(dst), _) => dst,
-        _ => return None,
-    })
+    op.assigned_reg()
 }
 
 fn scalar_kind_at(body: &Body, before: usize, reg: Reg) -> Option<ScalarKind> {
@@ -5393,19 +5816,7 @@ fn scalar_kind_at(body: &Body, before: usize, reg: Reg) -> Option<ScalarKind> {
             return None;
         }
         visiting.push((before, reg));
-        let definitions: Vec<_> = body
-            .code
-            .iter()
-            .copied()
-            .enumerate()
-            .filter(|(at, op)| {
-                *at != before
-                    && assigned_reg(*op) == Some(reg)
-                    && op_successors(body, *at)
-                        .into_iter()
-                        .any(|successor| reaches_without_assignment(body, successor, before, reg))
-            })
-            .collect();
+        let definitions = reaching_assignments(body, before, reg);
         if definitions.is_empty() {
             visiting.pop();
             return (reg < body.params)
@@ -5414,48 +5825,52 @@ fn scalar_kind_at(body: &Body, before: usize, reg: Reg) -> Option<ScalarKind> {
         }
         let mut found = None;
         for (at, op) in definitions {
-            let kind = match op {
-                Op::Int(..)
-                | Op::AddInt(..)
-                | Op::SubInt(..)
-                | Op::MulInt(..)
-                | Op::DivInt(..)
-                | Op::RemInt(..)
-                | Op::AddIntImm(..)
-                | Op::SubIntImm(..)
-                | Op::MulIntImm(..)
-                | Op::DivIntImm(..)
-                | Op::RemIntImm(..)
-                | Op::NegInt(..)
-                | Op::IncrementInt(..)
-                | Op::IterLen(..) => ScalarKind::Int,
-                Op::Float(..)
-                | Op::AddFloat(..)
-                | Op::SubFloat(..)
-                | Op::MulFloat(..)
-                | Op::DivFloat(..)
-                | Op::RemFloat(..)
-                | Op::NegFloat(..) => ScalarKind::Float,
-                Op::Bool(..)
-                | Op::Not(..)
-                | Op::Eq(..)
-                | Op::Ne(..)
-                | Op::Lt(..)
-                | Op::Le(..)
-                | Op::Gt(..)
-                | Op::Ge(..)
-                | Op::IsVariant(..) => ScalarKind::Bool,
-                Op::Unit(..) => ScalarKind::Unit,
-                Op::Dup(_, src)
-                | Op::Move(_, src)
-                | Op::Load(_, Root::Local(src))
-                | Op::Borrow(_, Root::Local(src))
-                | Op::TakeLoad(_, Root::Local(src))
-                | Op::Store(Root::Local(_), src)
-                | Op::TakeStore(Root::Local(_), src) => visit(body, at, src, visiting)?,
-                _ => {
-                    visiting.pop();
-                    return None;
+            let kind = if let Some(kind) = body.scalar_results[at] {
+                kind.into()
+            } else {
+                match op {
+                    Op::Int(..)
+                    | Op::AddInt(..)
+                    | Op::SubInt(..)
+                    | Op::MulInt(..)
+                    | Op::DivInt(..)
+                    | Op::RemInt(..)
+                    | Op::AddIntImm(..)
+                    | Op::SubIntImm(..)
+                    | Op::MulIntImm(..)
+                    | Op::DivIntImm(..)
+                    | Op::RemIntImm(..)
+                    | Op::NegInt(..)
+                    | Op::IncrementInt(..)
+                    | Op::IterLen(..) => ScalarKind::Int,
+                    Op::Float(..)
+                    | Op::AddFloat(..)
+                    | Op::SubFloat(..)
+                    | Op::MulFloat(..)
+                    | Op::DivFloat(..)
+                    | Op::RemFloat(..)
+                    | Op::NegFloat(..) => ScalarKind::Float,
+                    Op::Bool(..)
+                    | Op::Not(..)
+                    | Op::Eq(..)
+                    | Op::Ne(..)
+                    | Op::Lt(..)
+                    | Op::Le(..)
+                    | Op::Gt(..)
+                    | Op::Ge(..)
+                    | Op::IsVariant(..) => ScalarKind::Bool,
+                    Op::Unit(..) => ScalarKind::Unit,
+                    Op::Dup(_, src)
+                    | Op::Move(_, src)
+                    | Op::Load(_, Root::Local(src))
+                    | Op::Borrow(_, Root::Local(src))
+                    | Op::TakeLoad(_, Root::Local(src))
+                    | Op::Store(Root::Local(_), src)
+                    | Op::TakeStore(Root::Local(_), src) => visit(body, at, src, visiting)?,
+                    _ => {
+                        visiting.pop();
+                        return None;
+                    }
                 }
             };
             match found {
@@ -5551,7 +5966,7 @@ fn preserved_registers(body: &Body, program: &Program) -> Vec<Vec<bool>> {
                     state[reg as usize] = false;
                 }
             }
-            Op::MapLit(_, start, count) => {
+            Op::MapLit(_, start, count, _) => {
                 for reg in start..start + count * 2 {
                     state[reg as usize] = false;
                 }
@@ -5643,13 +6058,27 @@ fn latest_definition(body: &Body, before: usize, reg: Reg) -> Option<(usize, Op)
         .find(|(_, op)| defined_reg(*op) == Some(reg))
 }
 
-fn latest_assignment(body: &Body, before: usize, reg: Reg) -> Option<(usize, Op)> {
-    body.code[..before]
+fn reaching_assignments(body: &Body, before: usize, reg: Reg) -> Vec<(usize, Op)> {
+    body.code
         .iter()
         .copied()
         .enumerate()
-        .rev()
-        .find(|(_, op)| assigned_reg(*op) == Some(reg))
+        .filter(|(at, op)| {
+            *at < before
+                && assigned_reg(*op) == Some(reg)
+                && op_successors(body, *at)
+                    .into_iter()
+                    .any(|successor| reaches_without_assignment(body, successor, before, reg))
+        })
+        .collect()
+}
+
+fn unique_reaching_assignment(body: &Body, before: usize, reg: Reg) -> Option<(usize, Op)> {
+    let assignments = reaching_assignments(body, before, reg);
+    let [assignment] = assignments.as_slice() else {
+        return None;
+    };
+    Some(*assignment)
 }
 
 fn guaranteed_tree_value(
@@ -5660,7 +6089,7 @@ fn guaranteed_tree_value(
     body_functions: &[Option<FuncRef>],
 ) -> bool {
     for _ in 0..body.code.len() {
-        let Some((pc, op)) = latest_assignment(body, before, reg) else {
+        let Some((pc, op)) = unique_reaching_assignment(body, before, reg) else {
             return false;
         };
         match op {
@@ -5670,6 +6099,7 @@ fn guaranteed_tree_value(
                 return program
                     .fns
                     .get(id.0 as usize)
+                    .filter(|body| program.body(**body).result_scalar.is_none())
                     .and_then(|body| body_functions.get(body.0 as usize))
                     .is_some_and(Option::is_some);
             }
@@ -5678,20 +6108,14 @@ fn guaranteed_tree_value(
                 reg = src;
             }
             Op::Load(_, Root::Local(local)) | Op::TakeLoad(_, Root::Local(local)) => {
-                let Some((store_pc, source)) =
-                    body.code[..pc].iter().copied().enumerate().rev().find_map(
-                        |(at, op)| match op {
-                            Op::Store(Root::Local(dst), src)
-                            | Op::TakeStore(Root::Local(dst), src)
-                                if dst == local =>
-                            {
-                                Some((at, src))
-                            }
-                            _ => None,
-                        },
-                    )
-                else {
+                let Some((store_pc, store)) = unique_reaching_assignment(body, pc, local) else {
                     return false;
+                };
+                let source = match store {
+                    Op::Store(Root::Local(_), source) | Op::TakeStore(Root::Local(_), source) => {
+                        source
+                    }
+                    _ => return false,
                 };
                 before = store_pc;
                 reg = source;
@@ -6186,15 +6610,11 @@ fn direct_guarded_returns(body: &Body, schemas: &[TreeSchema]) -> Vec<DirectGuar
                             .expect("zero-field enum has a tree schema");
                     state.registers[dst as usize] = DirectAbstract::EmptyTree(schema);
                 }
-                Op::Dup(dst, src) | Op::Load(dst, Root::Local(src)) => {
-                    state.registers[dst as usize] = state
-                        .locals
-                        .get(src as usize)
-                        .copied()
-                        .unwrap_or(state.registers[src as usize]);
-                    if matches!(op, Op::Dup(..)) {
-                        state.registers[dst as usize] = state.registers[src as usize];
-                    }
+                Op::Dup(dst, src) => {
+                    state.registers[dst as usize] = state.registers[src as usize];
+                }
+                Op::Load(dst, Root::Local(src)) => {
+                    state.registers[dst as usize] = state.locals[src as usize];
                 }
                 Op::Move(dst, src) => {
                     state.registers[dst as usize] = state.registers[src as usize];
@@ -6470,7 +6890,7 @@ fn declare_helpers(module: &mut JITModule) -> Result<NativeHelpers, String> {
     suspend.params.push(AbiParam::new(pointer));
     suspend.params.push(AbiParam::new(pointer));
     suspend.params.push(AbiParam::new(pointer));
-    for _ in 0..7 {
+    for _ in 0..9 {
         suspend.params.push(AbiParam::new(types::I32));
     }
     suspend.returns.push(AbiParam::new(types::I32));
@@ -6580,6 +7000,7 @@ struct BodyCompile<'a> {
     entries: &'a [bool],
     direct: bool,
     specialized_direct: bool,
+    tree_read_only: bool,
 }
 
 fn compile_body(
@@ -6604,6 +7025,7 @@ fn compile_body(
         entries,
         direct,
         specialized_direct,
+        tree_read_only,
     } = plan;
     let (list_guards, guarded_lists, guarded_borrows) = native_list_guards(body, program, entries);
     let (fused_structs, struct_skipped) = fused_struct_projects(body, native, entries);
@@ -6656,7 +7078,7 @@ fn compile_body(
         }
         signature.returns.push(AbiParam::new(types::I64));
         signature.returns.push(AbiParam::new(types::I64));
-        signature.call_conv = CallConv::SystemV;
+        signature.call_conv = CallConv::Fast;
     } else {
         signature.params.push(AbiParam::new(pointer));
     }
@@ -6744,6 +7166,21 @@ fn compile_body(
         builder.switch_to_block(entry);
         builder.append_block_params_for_function_params(entry);
         let state = builder.block_params(entry)[0];
+        let tree_fields = if specialized_direct
+            && tree_read_only
+            && direct_static_tree_body(body_id, direct_parameter_kinds, guarded_returns)
+        {
+            let view = builder
+                .ins()
+                .load(pointer, IMMUTABLE_MEMORY, state, STATE_TREE_VIEW);
+            Some(
+                builder
+                    .ins()
+                    .load(pointer, MemFlagsData::trusted(), view, TREE_FIELDS),
+            )
+        } else {
+            None
+        };
         let (register_base, exit, direct_parameters, machine_registers, direct_fuel) =
             if specialized_direct {
                 let exit = builder.block_params(entry)[1];
@@ -6817,6 +7254,7 @@ fn compile_body(
             exit,
             body_id,
             machine_registers,
+            tree_fields,
             helpers: helper_refs,
             body,
             guarded_lists: &guarded_lists,
@@ -6985,10 +7423,21 @@ fn emit_op(
             view_pointer,
             VIEW_CAPACITY,
         );
+        let root = builder
+            .ins()
+            .load(types::I64, MemFlagsData::trusted(), view_pointer, VIEW_ROOT);
         let next_len = builder.ins().iadd_imm_s(len, 2);
         let room = builder
             .ins()
             .icmp(IntCC::UnsignedLessThanOrEqual, next_len, capacity);
+        let handle_room = builder.ins().icmp_imm_s(
+            IntCC::UnsignedLessThanOrEqual,
+            next_len,
+            i64::from(u32::MAX),
+        );
+        let room = builder.ins().band(room, handle_room);
+        let root_valid = builder.ins().icmp(IntCC::UnsignedLessThan, root, len);
+        let room = builder.ins().band(room, root_valid);
         builder.ins().brif(room, fast, &[], slow, &[]);
 
         builder.switch_to_block(fast);
@@ -7004,7 +7453,7 @@ fn emit_op(
             .ins()
             .iadd_imm_s(first, size_of::<PackedNode>() as i64);
         let len32 = builder.ins().ireduce(types::I32, len);
-        let first_child = builder.ins().iadd_imm_s(len32, -1);
+        let first_child = builder.ins().ireduce(types::I32, root);
         for (node, tag, id, variant, child) in [
             (first, first_tag, first_id, first_variant, first_child),
             (second, second_tag, second_id, second_variant, len32),
@@ -7023,6 +7472,10 @@ fn emit_op(
         builder
             .ins()
             .store(MemFlagsData::trusted(), next_len, view_pointer, VIEW_LEN);
+        let next_root = builder.ins().iadd_imm_s(next_len, -1);
+        builder
+            .ins()
+            .store(MemFlagsData::trusted(), next_root, view_pointer, VIEW_ROOT);
         let dirty = builder.ins().iconst(types::I64, 1);
         builder
             .ins()
@@ -7114,9 +7567,7 @@ fn emit_op(
         }
         Op::Release(reg) => {
             if direct_aggregate_at(context, pc, reg)
-                || kinds[reg as usize]
-                    .or_else(|| scalar_kind_at(context.body, pc, reg))
-                    .is_some()
+                || direct_scalar_kind_at(context, pc, reg).is_some()
             {
                 clear_reg(builder, regs, reg);
                 next(builder)?;
@@ -7186,6 +7637,14 @@ fn emit_op(
         }
         Op::TakePlace(dst, Root::Local(src), path) if path_is_empty(program, path) => {
             copy_reg(builder, context, pc, dst, src, true);
+            let zero = builder.ins().iconst(types::I64, 0);
+            store_reg(builder, regs, src, zero, ScalarKind::Unit);
+            next(builder)?;
+        }
+        Op::TakePlace(dst, Root::Local(root), path) => {
+            let index = list_index(program, path)
+                .ok_or_else(|| format!("instruction {pc} lost list-place eligibility"))?;
+            emit_int_list_take(builder, context, pc, dst, root, index);
             next(builder)?;
         }
         Op::TakeReadPath(dst, src, path) => {
@@ -7807,7 +8266,7 @@ fn emit_op(
                 regs.return_value(builder, value, tag);
                 return Ok(());
             }
-            regs.spill_return(builder, &context.spill_at[pc]);
+            regs.spill_return(builder, &context.spill_at[pc], context.body.params);
             regs.spill_fuel(builder, exit);
             store_exit(builder, exit, EXIT_VALUE, value);
             let zero = builder.ins().iconst(types::I32, 0);
@@ -7830,21 +8289,40 @@ fn emit_op(
 fn tree_field_pointer(
     builder: &mut FunctionBuilder<'_>,
     state: Value,
+    cached_fields: Option<Value>,
     handle: Value,
     field: u32,
 ) -> Value {
     let pointer = builder.func.dfg.value_type(state);
-    let view = builder
-        .ins()
-        .load(pointer, MemFlagsData::trusted(), state, STATE_TREE_VIEW);
-    let fields = builder
-        .ins()
-        .load(pointer, MemFlagsData::trusted(), view, TREE_FIELDS);
+    let fields = cached_fields.unwrap_or_else(|| {
+        let view = builder
+            .ins()
+            .load(pointer, IMMUTABLE_MEMORY, state, STATE_TREE_VIEW);
+        builder
+            .ins()
+            .load(pointer, MemFlagsData::trusted(), view, TREE_FIELDS)
+    });
     let start = builder.ins().ireduce(types::I32, handle);
     let index = builder.ins().iadd_imm_s(start, field as i64);
     let index = resize_integer(builder, index, pointer);
     let offset = builder.ins().imul_imm_s(index, size_of::<i64>() as i64);
     builder.ins().iadd(fields, offset)
+}
+
+fn tree_schema_pointer(builder: &mut FunctionBuilder<'_>, state: Value, handle: Value) -> Value {
+    let pointer = builder.func.dfg.value_type(state);
+    let view = builder
+        .ins()
+        .load(pointer, IMMUTABLE_MEMORY, state, STATE_TREE_VIEW);
+    let schemas = builder
+        .ins()
+        .load(pointer, IMMUTABLE_MEMORY, view, TREE_SCHEMAS);
+    let schema = builder.ins().ushr_imm_u(handle, 32);
+    let schema = resize_integer(builder, schema, pointer);
+    let offset = builder
+        .ins()
+        .imul_imm_s(schema, size_of::<TreeSchema>() as i64);
+    builder.ins().iadd(schemas, offset)
 }
 
 fn direct_aggregate_at(context: EmitContext<'_>, pc: usize, reg: Reg) -> bool {
@@ -7858,6 +8336,51 @@ fn direct_aggregate_at(context: EmitContext<'_>, pc: usize, reg: Reg) -> bool {
             .get(pc)
             .and_then(Option::as_ref)
             .is_some_and(|state| state[reg as usize])
+}
+
+fn direct_scalar_kind_at(
+    context: EmitContext<'_>,
+    mut before: usize,
+    mut reg: Reg,
+) -> Option<ScalarKind> {
+    for _ in 0..context.body.code.len().max(1) {
+        if let Some(kind) =
+            context.kinds[reg as usize].or_else(|| scalar_kind_at(context.body, before, reg))
+        {
+            return Some(kind);
+        }
+        let (pc, op) = unique_reaching_assignment(context.body, before, reg)?;
+        if let Some(kind) = context.body.scalar_results.get(pc).copied().flatten() {
+            return Some(kind.into());
+        }
+        match op {
+            Op::Call(_, Callee::Fn(id), _, _, _) => {
+                let body = context.program.fns.get(id.0 as usize)?;
+                return context
+                    .program
+                    .body(*body)
+                    .result_scalar
+                    .map(ScalarKind::from);
+            }
+            Op::Dup(_, src) | Op::Move(_, src) => {
+                before = pc;
+                reg = src;
+            }
+            Op::Load(_, Root::Local(local)) | Op::TakeLoad(_, Root::Local(local)) => {
+                let (store, op) = unique_reaching_assignment(context.body, pc, local)?;
+                let source = match op {
+                    Op::Store(Root::Local(_), source) | Op::TakeStore(Root::Local(_), source) => {
+                        source
+                    }
+                    _ => return None,
+                };
+                before = store;
+                reg = source;
+            }
+            _ => return None,
+        }
+    }
+    None
 }
 
 fn direct_static_tree_body(
@@ -7950,21 +8473,47 @@ fn emit_tree_take_project(
     field: u32,
 ) {
     let handle = load_reg(builder, context.regs, src);
-    let schema = builder.ins().ushr_imm_u(handle, 32);
-    let schema = builder.ins().ireduce(types::I32, schema);
-    let mut nested = builder.ins().iconst(types::I32, u32::MAX as i64);
-    for (schema_id, candidate) in context.tree_schemas.iter().enumerate() {
-        if candidate.nested == u32::MAX {
-            continue;
-        }
-        let same = builder
+    let result_kind = context.body.scalar_results[pc].map(ScalarKind::from);
+    let projected_tag = result_kind
+        .or(context.kinds[dst as usize])
+        .or_else(|| scalar_kind_at(context.body, pc, dst))
+        .map_or(SLOT_TREE_OBJECT, ScalarKind::tag);
+    if field != 0 || result_kind.is_some() {
+        let field_pointer =
+            tree_field_pointer(builder, context.state, context.tree_fields, handle, field);
+        let value = builder
             .ins()
-            .icmp_imm_s(IntCC::Equal, schema, schema_id as i64);
-        let candidate = builder
-            .ins()
-            .iconst(types::I32, i64::from(candidate.nested));
-        nested = builder.ins().select(same, candidate, nested);
+            .load(types::I64, MemFlagsData::trusted(), field_pointer, 0);
+        let tag = builder.ins().iconst(types::I64, projected_tag);
+        clear_reg(builder, context.regs, src);
+        store_tagged(builder, context.regs, dst, value, tag);
+        return;
     }
+    let nested_candidates = context
+        .tree_schemas
+        .iter()
+        .enumerate()
+        .filter_map(|(schema, candidate)| {
+            (candidate.nested != u32::MAX).then_some((schema, candidate.nested))
+        })
+        .collect::<Vec<_>>();
+    let nested = if nested_candidates.len() <= 4 {
+        let schema = builder.ins().ushr_imm_u(handle, 32);
+        let mut nested = builder.ins().iconst(types::I32, u32::MAX as i64);
+        for (candidate, target) in nested_candidates {
+            let same = builder
+                .ins()
+                .icmp_imm_s(IntCC::Equal, schema, candidate as i64);
+            let target = builder.ins().iconst(types::I32, i64::from(target));
+            nested = builder.ins().select(same, target, nested);
+        }
+        nested
+    } else {
+        let schema = tree_schema_pointer(builder, context.state, handle);
+        builder
+            .ins()
+            .load(types::I32, IMMUTABLE_MEMORY, schema, TREE_SCHEMA_NESTED)
+    };
     let has_nested = builder
         .ins()
         .icmp_imm_s(IntCC::NotEqual, nested, u32::MAX as i64);
@@ -7986,18 +8535,64 @@ fn emit_tree_take_project(
     builder.ins().jump(joined, &[]);
 
     builder.switch_to_block(project_field);
-    let field_pointer = tree_field_pointer(builder, context.state, handle, field);
+    let field_pointer =
+        tree_field_pointer(builder, context.state, context.tree_fields, handle, field);
     let value = builder
         .ins()
         .load(types::I64, MemFlagsData::trusted(), field_pointer, 0);
-    let projected_tag = context.kinds[dst as usize]
-        .or_else(|| scalar_kind_at(context.body, pc, dst))
-        .map_or(SLOT_TREE_OBJECT, ScalarKind::tag);
     let tag = builder.ins().iconst(types::I64, projected_tag);
     clear_reg(builder, context.regs, src);
     store_tagged(builder, context.regs, dst, value, tag);
     builder.ins().jump(joined, &[]);
     builder.switch_to_block(joined);
+}
+
+fn emit_tree_variant_match(
+    builder: &mut FunctionBuilder<'_>,
+    context: EmitContext<'_>,
+    handle: Value,
+    id: EnumId,
+    variant: u32,
+) -> Value {
+    let candidates = context
+        .tree_schemas
+        .iter()
+        .enumerate()
+        .filter_map(|(schema, candidate)| {
+            (candidate.kind() == PackedKind::Enum(id, variant)).then_some(schema)
+        })
+        .collect::<Vec<_>>();
+    if candidates.len() <= 4 {
+        let schema = builder.ins().ushr_imm_u(handle, 32);
+        let mut matches = builder.ins().iconst(types::I8, 0);
+        for candidate in candidates {
+            let same = builder
+                .ins()
+                .icmp_imm_s(IntCC::Equal, schema, candidate as i64);
+            matches = builder.ins().bor(matches, same);
+        }
+        return matches;
+    }
+    let schema = tree_schema_pointer(builder, context.state, handle);
+    let schema_tag = builder
+        .ins()
+        .load(types::I32, IMMUTABLE_MEMORY, schema, TREE_SCHEMA_TAG);
+    let schema_id = builder
+        .ins()
+        .load(types::I32, IMMUTABLE_MEMORY, schema, TREE_SCHEMA_ID);
+    let schema_variant =
+        builder
+            .ins()
+            .load(types::I32, IMMUTABLE_MEMORY, schema, TREE_SCHEMA_VARIANT);
+    let is_enum = builder.ins().icmp_imm_s(IntCC::Equal, schema_tag, 1);
+    let same_id = builder
+        .ins()
+        .icmp_imm_s(IntCC::Equal, schema_id, i64::from(id.0));
+    let same_variant = builder
+        .ins()
+        .icmp_imm_s(IntCC::Equal, schema_variant, i64::from(variant));
+    let matches = builder.ins().band(is_enum, same_id);
+    builder.ins().band(matches, same_variant)
 }
 
 fn emit_tree_is_variant(
@@ -8009,18 +8604,7 @@ fn emit_tree_is_variant(
     variant: u32,
 ) {
     let handle = load_reg(builder, context.regs, src);
-    let schema = builder.ins().ushr_imm_u(handle, 32);
-    let schema = builder.ins().ireduce(types::I32, schema);
-    let mut matches = builder.ins().iconst(types::I8, 0);
-    for (schema_id, candidate) in context.tree_schemas.iter().enumerate() {
-        if candidate.kind() != PackedKind::Enum(id, variant) {
-            continue;
-        }
-        let same = builder
-            .ins()
-            .icmp_imm_s(IntCC::Equal, schema, schema_id as i64);
-        matches = builder.ins().bor(matches, same);
-    }
+    let matches = emit_tree_variant_match(builder, context, handle, id, variant);
     let matches = builder.ins().uextend(types::I64, matches);
     store_reg(builder, context.regs, dst, matches, ScalarKind::Bool);
 }
@@ -8067,7 +8651,7 @@ fn emit_tree_construct_schema(
     let pointer = builder.func.dfg.value_type(state);
     let view = builder
         .ins()
-        .load(pointer, MemFlagsData::trusted(), state, STATE_TREE_VIEW);
+        .load(pointer, IMMUTABLE_MEMORY, state, STATE_TREE_VIEW);
     let field_len = builder
         .ins()
         .load(types::I64, MemFlagsData::trusted(), view, TREE_FIELD_LEN);
@@ -8087,7 +8671,7 @@ fn emit_tree_construct_schema(
     } else {
         let enabled = builder
             .ins()
-            .load(types::I64, MemFlagsData::trusted(), view, TREE_ENABLED);
+            .load(types::I64, IMMUTABLE_MEMORY, view, TREE_ENABLED);
         builder.ins().icmp_imm_s(IntCC::NotEqual, enabled, 0)
     };
     let next_field_len = builder.ins().iadd_imm_s(field_len, count as i64);
@@ -8096,6 +8680,12 @@ fn emit_tree_construct_schema(
         next_field_len,
         field_capacity,
     );
+    let handle_room = builder.ins().icmp_imm_s(
+        IntCC::UnsignedLessThanOrEqual,
+        next_field_len,
+        i64::from(u32::MAX),
+    );
+    let field_room = builder.ins().band(field_room, handle_room);
     let mut valid = builder.ins().iconst(types::I8, 1);
     for (reg, expected) in (start..start + count).zip(expected_tags.iter().copied()) {
         if expected != SLOT_TREE_OBJECT as u8
@@ -8163,7 +8753,7 @@ fn emit_tree_construct_schema(
         builder.ins().iconst(types::I32, schema as i64),
     ];
     let affected: Vec<_> = std::iter::once(dst).chain(start..start + count).collect();
-    emit_helper_call(
+    emit_register_helper_call(
         builder,
         regs,
         &affected,
@@ -8184,9 +8774,7 @@ fn emit_direct_predicate(
     start: Reg,
     predicate: DirectPredicate,
 ) -> Value {
-    let EmitContext {
-        regs, tree_schemas, ..
-    } = context;
+    let EmitContext { regs, .. } = context;
     match predicate {
         DirectPredicate::ScalarEq { param, value } => {
             let source = start + param;
@@ -8194,9 +8782,7 @@ fn emit_direct_predicate(
             let same_value = builder
                 .ins()
                 .icmp_imm_s(IntCC::Equal, source_value, value.bits());
-            if context.kinds[source as usize].or_else(|| scalar_kind_at(context.body, pc, source))
-                == Some(value.kind())
-            {
+            if direct_scalar_kind_at(context, pc, source) == Some(value.kind()) {
                 return same_value;
             }
             let source_tag = load_tag(builder, regs, source);
@@ -8216,18 +8802,7 @@ fn emit_direct_predicate(
                     .icmp_imm_s(IntCC::Equal, tag, SLOT_TREE_OBJECT)
             };
             let handle = load_reg(builder, regs, source);
-            let schema = builder.ins().ushr_imm_u(handle, 32);
-            let schema = builder.ins().ireduce(types::I32, schema);
-            let mut matches = builder.ins().iconst(types::I8, 0);
-            for (schema_id, candidate) in tree_schemas.iter().enumerate() {
-                if candidate.kind() != PackedKind::Enum(id, variant) {
-                    continue;
-                }
-                let same = builder
-                    .ins()
-                    .icmp_imm_s(IntCC::Equal, schema, schema_id as i64);
-                matches = builder.ins().bor(matches, same);
-            }
+            let matches = emit_tree_variant_match(builder, context, handle, id, variant);
             builder.ins().band(tree, matches)
         }
     }
@@ -8260,6 +8835,40 @@ fn emit_machine_call(
     let pointer = builder.func.dfg.value_type(state);
     let child_exit = exit;
 
+    let mut direct_arguments = None;
+    for offset in 0..count {
+        let source = start + offset;
+        let valid = match context.direct_parameter_kinds[target_body.0 as usize][offset as usize] {
+            DirectParameterKind::Scalar(kind)
+                if direct_scalar_kind_at(context, pc, source) != Some(kind) =>
+            {
+                let tag = load_tag(builder, regs, source);
+                builder.ins().icmp_imm_s(IntCC::Equal, tag, kind.tag())
+            }
+            DirectParameterKind::Tree if !direct_aggregate_at(context, pc, source) => {
+                let tag = load_tag(builder, regs, source);
+                let owned = builder
+                    .ins()
+                    .icmp_imm_s(IntCC::Equal, tag, SLOT_TREE_OBJECT);
+                let borrowed = builder
+                    .ins()
+                    .icmp_imm_s(IntCC::Equal, tag, SLOT_TREE_BORROWED);
+                builder.ins().bor(owned, borrowed)
+            }
+            DirectParameterKind::Scalar(_)
+            | DirectParameterKind::Tree
+            | DirectParameterKind::Tagged => continue,
+        };
+        direct_arguments = Some(match direct_arguments {
+            Some(previous) => builder.ins().band(previous, valid),
+            None => valid,
+        });
+    }
+    if let Some(valid) = direct_arguments {
+        let invalid = builder.ins().icmp_imm_s(IntCC::Equal, valid, 0);
+        fallback_if(builder, regs, invalid, exit, pc);
+    }
+
     if direct_static_tree_body(
         target_body,
         context.direct_parameter_kinds,
@@ -8273,10 +8882,10 @@ fn emit_machine_call(
     {
         let view = builder
             .ins()
-            .load(pointer, MemFlagsData::trusted(), state, STATE_TREE_VIEW);
+            .load(pointer, IMMUTABLE_MEMORY, state, STATE_TREE_VIEW);
         let enabled = builder
             .ins()
-            .load(types::I64, MemFlagsData::trusted(), view, TREE_ENABLED);
+            .load(types::I64, IMMUTABLE_MEMORY, view, TREE_ENABLED);
         let enabled = builder.ins().icmp_imm_s(IntCC::NotEqual, enabled, 0);
         let tree_enabled = builder.create_block();
         let tree_disabled = builder.create_block();
@@ -8309,39 +8918,6 @@ fn emit_machine_call(
     regs.return_control(builder);
 
     builder.switch_to_block(invoke);
-    let child_registers = match machine_registers {
-        Some(registers) => builder.ins().iadd_imm_s(
-            registers,
-            i64::from(machine_stride) * size_of::<i64>() as i64,
-        ),
-        None => {
-            let registers =
-                builder
-                    .ins()
-                    .load(pointer, MemFlagsData::trusted(), state, STATE_MACHINE_BASE);
-            builder.ins().iadd_imm_s(
-                registers,
-                i64::from(machine_stride) * size_of::<i64>() as i64,
-            )
-        }
-    };
-    let machine_end =
-        builder
-            .ins()
-            .load(pointer, MemFlagsData::trusted(), state, STATE_MACHINE_END);
-    let within_depth = builder
-        .ins()
-        .icmp(IntCC::UnsignedLessThan, child_registers, machine_end);
-    let call_child = builder.create_block();
-    let depth_fallback = builder.create_block();
-    builder.set_cold_block(depth_fallback);
-    builder
-        .ins()
-        .brif(within_depth, call_child, &[], depth_fallback, &[]);
-    builder.switch_to_block(depth_fallback);
-    emit_vm_fallback_live(builder, regs, exit, pc, &context.spill_at[pc]);
-
-    builder.switch_to_block(call_child);
     for summary in context
         .guarded_returns
         .get(target_body.0 as usize)
@@ -8373,11 +8949,10 @@ fn emit_machine_call(
         {
             let view = builder
                 .ins()
-                .load(pointer, MemFlagsData::trusted(), state, STATE_TREE_VIEW);
-            let enabled =
-                builder
-                    .ins()
-                    .load(types::I64, MemFlagsData::trusted(), view, TREE_ENABLED);
+                .load(pointer, IMMUTABLE_MEMORY, state, STATE_TREE_VIEW);
+            let enabled = builder
+                .ins()
+                .load(types::I64, IMMUTABLE_MEMORY, view, TREE_ENABLED);
             let enabled = builder.ins().icmp_imm_s(IntCC::NotEqual, enabled, 0);
             builder
                 .ins()
@@ -8406,6 +8981,38 @@ fn emit_machine_call(
         builder.ins().jump(continuation, &[]);
         builder.switch_to_block(next_summary);
     }
+    let child_registers = match machine_registers {
+        Some(registers) => builder.ins().iadd_imm_s(
+            registers,
+            i64::from(machine_stride) * size_of::<i64>() as i64,
+        ),
+        None => {
+            let registers =
+                builder
+                    .ins()
+                    .load(pointer, IMMUTABLE_MEMORY, state, STATE_MACHINE_BASE);
+            builder.ins().iadd_imm_s(
+                registers,
+                i64::from(machine_stride) * size_of::<i64>() as i64,
+            )
+        }
+    };
+    let machine_end = builder
+        .ins()
+        .load(pointer, IMMUTABLE_MEMORY, state, STATE_MACHINE_END);
+    let within_depth = builder
+        .ins()
+        .icmp(IntCC::UnsignedLessThan, child_registers, machine_end);
+    let call_child = builder.create_block();
+    let depth_fallback = builder.create_block();
+    builder.set_cold_block(depth_fallback);
+    builder
+        .ins()
+        .brif(within_depth, call_child, &[], depth_fallback, &[]);
+    builder.switch_to_block(depth_fallback);
+    emit_vm_fallback_live(builder, regs, exit, pc, &context.spill_at[pc]);
+    builder.switch_to_block(call_child);
+
     let mut call_args = vec![state, child_exit, child_registers, remaining];
     for offset in 0..count {
         let source = start + offset;
@@ -8423,7 +9030,26 @@ fn emit_machine_call(
     let kind = builder.ins().band_imm_u(metadata, u32::MAX as i64);
     let child_fuel = builder.ins().ushr_imm_u(metadata, 32);
     let child_fuel = builder.ins().ireduce(types::I32, child_fuel);
-    let returned = builder.ins().icmp_imm_s(IntCC::NotEqual, kind, SLOT_OPAQUE);
+    let returned = if let Some(expected) = context.program.body(target_body).result_scalar {
+        builder
+            .ins()
+            .icmp_imm_s(IntCC::Equal, kind, ScalarKind::from(expected).tag())
+    } else {
+        let mut owned = builder.ins().icmp_imm_s(IntCC::Equal, kind, SLOT_OBJECT);
+        for tag in [
+            SLOT_INT_LIST_OBJECT,
+            SLOT_SHARED_INT_LIST_OBJECT,
+            SLOT_INT_MAP_OBJECT,
+            SLOT_SHARED_INT_MAP_OBJECT,
+            SLOT_PACKED_OBJECT,
+            SLOT_SHARED_PACKED_OBJECT,
+            SLOT_TREE_OBJECT,
+        ] {
+            let matches = builder.ins().icmp_imm_s(IntCC::Equal, kind, tag);
+            owned = builder.ins().bor(owned, matches);
+        }
+        owned
+    };
     let success = builder.create_block();
     let propagate = builder.create_block();
     builder.set_cold_block(propagate);
@@ -8450,6 +9076,28 @@ fn emit_machine_call(
     let child_pc = builder
         .ins()
         .load(types::I32, MemFlagsData::trusted(), child_exit, EXIT_PC);
+    let child_fallback =
+        builder
+            .ins()
+            .icmp_imm_s(IntCC::Equal, child_status, STATUS_VM_FALLBACK as i64);
+    let child_finished =
+        builder
+            .ins()
+            .icmp_imm_s(IntCC::Equal, child_status, STATUS_FINISHED as i64);
+    let child_untrapped = builder.ins().icmp_imm_s(IntCC::Equal, child_trap, 0);
+    let invalid_result = builder.ins().band(child_finished, child_untrapped);
+    let fallback = builder.ins().bor(child_fallback, invalid_result);
+    let fallback_status = builder.ins().iconst(types::I32, STATUS_VM_FALLBACK as i64);
+    let propagated_status = builder
+        .ins()
+        .select(fallback, fallback_status, child_status);
+    store_exit(builder, exit, EXIT_STATUS, propagated_status);
+    let child_exit_fuel =
+        builder
+            .ins()
+            .load(types::I32, MemFlagsData::trusted(), child_exit, EXIT_FUEL);
+    let propagated_fuel = builder.ins().select(fallback, fuel, child_exit_fuel);
+    store_exit(builder, exit, EXIT_FUEL, propagated_fuel);
     let is_yielded = builder
         .ins()
         .icmp_imm_s(IntCC::Equal, child_status, STATUS_YIELDED as i64);
@@ -8462,16 +9110,15 @@ fn emit_machine_call(
         .brif(is_yielded, suspend, &[], propagated, &[]);
 
     builder.switch_to_block(suspend);
-    let child_registers = if machine_registers.is_some() {
+    let suspended_child_registers = if machine_registers.is_some() {
         builder.ins().iadd_imm_s(
             regs.base,
             i64::from(machine_stride) * size_of::<i64>() as i64,
         )
     } else {
-        let machine_base =
-            builder
-                .ins()
-                .load(pointer, MemFlagsData::trusted(), state, STATE_MACHINE_BASE);
+        let machine_base = builder
+            .ins()
+            .load(pointer, IMMUTABLE_MEMORY, state, STATE_MACHINE_BASE);
         builder.ins().iadd_imm_s(
             machine_base,
             i64::from(machine_stride) * size_of::<i64>() as i64,
@@ -8480,7 +9127,7 @@ fn emit_machine_call(
     let suspend_args = [
         state,
         regs.base,
-        child_registers,
+        suspended_child_registers,
         builder.ins().iconst(types::I32, body.registers as i64),
         builder.ins().iconst(types::I32, target_registers as i64),
         builder.ins().iconst(types::I32, body_id.0 as i64),
@@ -8488,8 +9135,16 @@ fn emit_machine_call(
         child_pc,
         builder.ins().iconst(types::I32, dst as i64),
         builder.ins().iconst(types::I32, (pc + 1) as i64),
+        builder.ins().iconst(types::I32, start as i64),
+        builder.ins().iconst(types::I32, count as i64),
     ];
-    builder.ins().call(helpers.suspend_call, &suspend_args);
+    let suspension = builder.ins().call(helpers.suspend_call, &suspend_args);
+    let suspension = builder.inst_results(suspension)[0];
+    let suspension_failed =
+        builder
+            .ins()
+            .icmp_imm_s(IntCC::NotEqual, suspension, HELPER_SUCCESS as i64);
+    fallback_if(builder, regs, suspension_failed, exit, pc);
     builder.ins().jump(propagated, &[]);
 
     builder.switch_to_block(propagated);
@@ -8518,6 +9173,15 @@ fn emit_machine_call(
     for reg in start..start + count {
         clear_reg(builder, regs, reg);
     }
+    let kind = context
+        .program
+        .body(target_body)
+        .result_scalar
+        .map_or(kind, |kind| {
+            builder
+                .ins()
+                .iconst(types::I64, ScalarKind::from(kind).tag())
+        });
     store_tagged(builder, regs, dst, value, kind);
     regs.set_fuel(builder, child_fuel);
     builder.ins().jump(continuation, &[]);
@@ -8559,6 +9223,23 @@ fn finish_vm_fallback(
 }
 
 fn emit_helper_call(
+    builder: &mut FunctionBuilder<'_>,
+    regs: &NativeRegisters,
+    affected: &[Reg],
+    helper: FuncRef,
+    args: &[Value],
+    exit: Value,
+    pc: usize,
+) {
+    if regs.specialized_direct() {
+        let unsupported = builder.ins().iconst(types::I8, 1);
+        fallback_if(builder, regs, unsupported, exit, pc);
+        return;
+    }
+    emit_register_helper_call(builder, regs, affected, helper, args, exit, pc);
+}
+
+fn emit_register_helper_call(
     builder: &mut FunctionBuilder<'_>,
     regs: &NativeRegisters,
     affected: &[Reg],
@@ -8651,6 +9332,26 @@ fn borrow_reg(
         builder
             .ins()
             .icmp_imm_s(IntCC::Equal, tag, SLOT_SHARED_INT_MAP_BORROWED);
+    let packed_object = builder
+        .ins()
+        .icmp_imm_s(IntCC::Equal, tag, SLOT_PACKED_OBJECT);
+    let packed_borrowed = builder
+        .ins()
+        .icmp_imm_s(IntCC::Equal, tag, SLOT_PACKED_BORROWED);
+    let shared_packed_object =
+        builder
+            .ins()
+            .icmp_imm_s(IntCC::Equal, tag, SLOT_SHARED_PACKED_OBJECT);
+    let shared_packed_borrowed =
+        builder
+            .ins()
+            .icmp_imm_s(IntCC::Equal, tag, SLOT_SHARED_PACKED_BORROWED);
+    let tree_object = builder
+        .ins()
+        .icmp_imm_s(IntCC::Equal, tag, SLOT_TREE_OBJECT);
+    let tree_borrowed = builder
+        .ins()
+        .icmp_imm_s(IntCC::Equal, tag, SLOT_TREE_BORROWED);
     let object_like = builder.ins().bor(object, borrowed);
     let int_list = builder.ins().bor(int_object, int_borrowed);
     let shared_int_list = builder.ins().bor(shared_int_object, shared_int_borrowed);
@@ -8660,6 +9361,14 @@ fn borrow_reg(
     let shared_map = builder.ins().bor(shared_map_object, shared_map_borrowed);
     let int_map = builder.ins().bor(int_map, shared_map);
     let object_like = builder.ins().bor(object_like, int_map);
+    let packed = builder.ins().bor(packed_object, packed_borrowed);
+    let shared_packed = builder
+        .ins()
+        .bor(shared_packed_object, shared_packed_borrowed);
+    let packed = builder.ins().bor(packed, shared_packed);
+    let object_like = builder.ins().bor(object_like, packed);
+    let tree = builder.ins().bor(tree_object, tree_borrowed);
+    let object_like = builder.ins().bor(object_like, tree);
     let objects = builder.create_block();
     let scalars = builder.create_block();
     let joined = builder.create_block();
@@ -8676,6 +9385,11 @@ fn borrow_reg(
     let shared_map_borrowed_tag = builder
         .ins()
         .iconst(types::I64, SLOT_SHARED_INT_MAP_BORROWED);
+    let packed_borrowed_tag = builder.ins().iconst(types::I64, SLOT_PACKED_BORROWED);
+    let shared_packed_borrowed_tag = builder
+        .ins()
+        .iconst(types::I64, SLOT_SHARED_PACKED_BORROWED);
+    let tree_borrowed_tag = builder.ins().iconst(types::I64, SLOT_TREE_BORROWED);
     let int_borrowed = builder
         .ins()
         .select(shared_int_list, shared_int_borrowed, int_borrowed);
@@ -8685,6 +9399,13 @@ fn borrow_reg(
             .ins()
             .select(shared_map, shared_map_borrowed_tag, map_borrowed_tag);
     let borrowed = builder.ins().select(int_map, map_borrowed_tag, borrowed);
+    let packed_borrowed_tag = builder.ins().select(
+        shared_packed,
+        shared_packed_borrowed_tag,
+        packed_borrowed_tag,
+    );
+    let borrowed = builder.ins().select(packed, packed_borrowed_tag, borrowed);
+    let borrowed = builder.ins().select(tree, tree_borrowed_tag, borrowed);
     store_tagged(builder, regs, dst, handle, borrowed);
     builder.ins().jump(joined, &[]);
 
@@ -8895,6 +9616,21 @@ fn emit_int_list_read(
     builder.ins().jump(joined, &[]);
 
     builder.switch_to_block(joined);
+}
+
+fn emit_int_list_take(
+    builder: &mut FunctionBuilder<'_>,
+    context: EmitContext<'_>,
+    pc: usize,
+    dst: Reg,
+    root: Reg,
+    index: Reg,
+) {
+    let (_, element) = emit_int_list_check(builder, context, pc, root, index);
+    let value = builder
+        .ins()
+        .load(types::I64, MemFlagsData::trusted(), element, 0);
+    store_reg(builder, context.regs, dst, value, ScalarKind::Int);
 }
 
 fn emit_int_list_write(
@@ -9282,51 +10018,14 @@ fn emit_equality(
     }
     let a_tag = load_tag(builder, regs, a);
     let b_tag = load_tag(builder, regs, b);
-    let different = builder.ins().icmp(IntCC::NotEqual, a_tag, b_tag);
-    let uninitialized = builder.ins().icmp_imm_s(IntCC::Equal, a_tag, SLOT_UNINIT);
-    let opaque = builder.ins().icmp_imm_s(IntCC::Equal, a_tag, SLOT_OPAQUE);
-    let object = builder.ins().icmp_imm_s(IntCC::Equal, a_tag, SLOT_OBJECT);
-    let borrowed = builder.ins().icmp_imm_s(IntCC::Equal, a_tag, SLOT_BORROWED);
-    let int_object = builder
-        .ins()
-        .icmp_imm_s(IntCC::Equal, a_tag, SLOT_INT_LIST_OBJECT);
-    let int_borrowed = builder
-        .ins()
-        .icmp_imm_s(IntCC::Equal, a_tag, SLOT_INT_LIST_BORROWED);
-    let shared_int_object =
-        builder
-            .ins()
-            .icmp_imm_s(IntCC::Equal, a_tag, SLOT_SHARED_INT_LIST_OBJECT);
-    let shared_int_borrowed =
-        builder
-            .ins()
-            .icmp_imm_s(IntCC::Equal, a_tag, SLOT_SHARED_INT_LIST_BORROWED);
-    let int_map_object = builder
-        .ins()
-        .icmp_imm_s(IntCC::Equal, a_tag, SLOT_INT_MAP_OBJECT);
-    let int_map_borrowed = builder
-        .ins()
-        .icmp_imm_s(IntCC::Equal, a_tag, SLOT_INT_MAP_BORROWED);
-    let shared_int_map_object =
-        builder
-            .ins()
-            .icmp_imm_s(IntCC::Equal, a_tag, SLOT_SHARED_INT_MAP_OBJECT);
-    let shared_int_map_borrowed =
-        builder
-            .ins()
-            .icmp_imm_s(IntCC::Equal, a_tag, SLOT_SHARED_INT_MAP_BORROWED);
-    let object = builder.ins().bor(object, int_object);
-    let object = builder.ins().bor(object, shared_int_object);
-    let object = builder.ins().bor(object, int_map_object);
-    let object = builder.ins().bor(object, shared_int_map_object);
-    let borrowed = builder.ins().bor(borrowed, int_borrowed);
-    let borrowed = builder.ins().bor(borrowed, shared_int_borrowed);
-    let borrowed = builder.ins().bor(borrowed, int_map_borrowed);
-    let borrowed = builder.ins().bor(borrowed, shared_int_map_borrowed);
-    let unsupported = builder.ins().bor(different, uninitialized);
-    let unsupported = builder.ins().bor(unsupported, opaque);
-    let unsupported = builder.ins().bor(unsupported, object);
-    let unsupported = builder.ins().bor(unsupported, borrowed);
+    let matching = builder.ins().icmp(IntCC::Equal, a_tag, b_tag);
+    let mut scalar = builder.ins().icmp_imm_s(IntCC::Equal, a_tag, SLOT_INT);
+    for tag in [SLOT_FLOAT, SLOT_BOOL, SLOT_UNIT] {
+        let matches = builder.ins().icmp_imm_s(IntCC::Equal, a_tag, tag);
+        scalar = builder.ins().bor(scalar, matches);
+    }
+    let supported = builder.ins().band(matching, scalar);
+    let unsupported = builder.ins().icmp_imm_s(IntCC::Equal, supported, 0);
     fallback_if(builder, regs, unsupported, exit, pc);
 
     let floating = builder.ins().icmp_imm_s(IntCC::Equal, a_tag, SLOT_FLOAT);
@@ -9685,9 +10384,7 @@ fn copy_reg(
     src: Reg,
     take: bool,
 ) {
-    let EmitContext {
-        regs, exit, kinds, ..
-    } = context;
+    let EmitContext { regs, exit, .. } = context;
     if direct_aggregate_at(context, pc, src) {
         let value = load_reg(builder, regs, src);
         let tag = load_tag(builder, regs, src);
@@ -9697,7 +10394,7 @@ fn copy_reg(
         store_tagged(builder, regs, dst, value, tag);
         return;
     }
-    let kind = kinds[src as usize].or_else(|| scalar_kind_at(context.body, pc, src));
+    let kind = direct_scalar_kind_at(context, pc, src);
     if kind.is_none() && !take {
         let cloned = builder.create_block();
         let scalar = builder.create_block();
@@ -9889,9 +10586,570 @@ fn initialized_offset(reg: Reg) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::check::types::{FnId, ModuleId};
+    use crate::check::types::{EnumId, FnId, ModuleId};
     use crate::span::Span;
     use crate::vm::code::Body;
+
+    fn materialized_tree_state() -> NativeState {
+        let kind = PackedKind::Struct(StructId(77));
+        let schemas: Rc<[TreeSchema]> = vec![TreeSchema::new(kind, 1, None)].into();
+        let schema_tags: Rc<[Vec<u8>]> = vec![vec![SLOT_INT as u8]].into();
+        let pool = Rc::new(RefCell::new(TreeFieldPool::default()));
+        let mut state = NativeState::new(
+            BodyId(0),
+            2,
+            Rc::new(HashMap::new()),
+            schemas,
+            schema_tags,
+            &pool,
+            2,
+        );
+        state.materialize_elided_allocations = true;
+        state
+    }
+
+    #[test]
+    fn borrow_owner_does_not_confuse_object_and_tree_handles() {
+        let mut state = materialized_tree_state();
+        state.registers.resize(6, 0);
+        for slot in state.registers.as_chunks_mut::<2>().0.iter_mut() {
+            slot[1] = SLOT_UNINIT;
+        }
+        state.write_native_object(
+            0,
+            NativeObject::Guest(GuestValue::List(WzList::new(vec![GuestValue::Unit]))),
+        );
+        state.registers[2] = 0;
+        state.registers[3] = SLOT_TREE_OBJECT;
+
+        assert!(state.write_borrowed(2, 1));
+        assert_eq!(state.registers[5], SLOT_TREE_BORROWED);
+        assert_eq!(state.borrow_owner(2), Some(1));
+    }
+
+    #[test]
+    fn compact_task_arena_reuses_a_slot_after_the_last_handle() {
+        let arena = Rc::new(RefCell::new(NativeTaskArena::default()));
+        let task = NativeScalarTask::new(arena.clone());
+        let shared = task.clone();
+        assert_eq!(arena.borrow().entries.len(), 1);
+
+        drop(task);
+        assert!(arena.borrow().entries[0].is_some());
+        drop(shared);
+        assert!(arena.borrow().entries[0].is_none());
+
+        let reused = NativeScalarTask::new(arena.clone());
+        assert_eq!(reused.handle.index, 0);
+        assert_eq!(arena.borrow().entries.len(), 1);
+        drop(reused);
+        for _ in 0..10_000 {
+            drop(NativeScalarTask::new(arena.clone()));
+        }
+        let arena = arena.borrow();
+        assert_eq!(arena.entries.len(), 1);
+        assert_eq!(arena.free, [0]);
+    }
+
+    #[test]
+    fn retiring_a_materialized_compact_task_keeps_its_guest_result() {
+        let arena = Rc::new(RefCell::new(NativeTaskArena::default()));
+        let task = NativeScalarTask::new(arena.clone());
+        task.set_done(NativeValue::Int(42));
+        let GuestValue::Task(result) = task.into_value() else {
+            panic!("a compact task materializes as a guest task")
+        };
+
+        assert!(arena.borrow().entries[0].is_none());
+        assert!(matches!(
+            &*result.borrow(),
+            TaskResult::Done(GuestValue::Int(42))
+        ));
+    }
+
+    #[test]
+    fn joining_a_compact_task_consumes_its_handle() {
+        let mut state = materialized_tree_state();
+        state.materialize_elided_allocations = false;
+        let task = NativeScalarTask::new(state.task_arena.clone());
+        task.set_done(NativeValue::Int(42));
+        state.write_native_object(0, NativeObject::ScalarTask(task));
+        let state_ptr = std::ptr::from_mut(&mut state);
+
+        assert_eq!(unsafe { task_join(state_ptr, 1, 0) }, HELPER_SUCCESS);
+        assert_eq!(state.registers[1], SLOT_UNINIT);
+        assert_eq!(state.read(1), Some(NativeValue::Int(42)));
+        let arena = state.task_arena.borrow();
+        assert!(arena.entries[0].is_none());
+        assert_eq!(arena.free, [0]);
+    }
+
+    #[test]
+    fn materialized_tree_construction_replaces_an_opaque_destination() {
+        let mut state = materialized_tree_state();
+        let mut registers = vec![7, SLOT_INT, 0, SLOT_OPAQUE];
+        assert!(materialize_tree_construction(
+            &mut state,
+            &mut registers,
+            1,
+            0,
+            1,
+            0,
+        ));
+        assert_eq!(registers[1], SLOT_UNINIT);
+        let value = take_materialized_slot(&mut state, &mut registers, 1).expect("constructed");
+        let GuestValue::Struct { id, fields } = value else {
+            panic!("materialized construction returned the wrong value")
+        };
+        assert_eq!(id, StructId(77));
+        assert!(matches!(fields.as_slice(), [GuestValue::Int(7)]));
+    }
+
+    #[test]
+    fn materialized_tree_fallback_does_not_consume_a_source() {
+        let mut state = materialized_tree_state();
+        let mut registers = vec![123, SLOT_OBJECT, 0, SLOT_UNINIT];
+        let before = registers.clone();
+        assert!(!materialize_tree_construction(
+            &mut state,
+            &mut registers,
+            1,
+            0,
+            1,
+            0,
+        ));
+        assert_eq!(registers, before);
+        assert!(state.objects.is_empty());
+    }
+
+    #[test]
+    fn tree_helper_bounds_and_uses_only_state_owned_register_windows() {
+        let kind = PackedKind::Struct(StructId(77));
+        let schemas: Rc<[TreeSchema]> = vec![TreeSchema::new(kind, 1, None)].into();
+        let schema_tags: Rc<[Vec<u8>]> = vec![vec![SLOT_INT as u8]].into();
+        let pool = Rc::new(RefCell::new(TreeFieldPool::default()));
+        let mut state = NativeState::new(
+            BodyId(0),
+            2,
+            Rc::new(HashMap::new()),
+            schemas,
+            schema_tags,
+            &pool,
+            2,
+        );
+        state.materialize_elided_allocations = false;
+        state.write(0, NativeValue::Int(7));
+        let registers = state.registers.as_mut_ptr();
+        let state_ptr = std::ptr::from_mut(&mut state);
+        assert_eq!(
+            unsafe { construct_tree_at(state_ptr, registers, 2, 1, 0, 1, 0) },
+            HELPER_SUCCESS
+        );
+        assert_eq!(state.read(0), None);
+        let value = state.take_owned(1).expect("constructed tree");
+        let GuestValue::Struct { id, fields } = value else {
+            panic!("tree helper returned the wrong value")
+        };
+        assert_eq!(id, StructId(77));
+        assert!(matches!(fields.as_slice(), [GuestValue::Int(7)]));
+
+        state.materialize_elided_allocations = true;
+        state.write(0, NativeValue::Int(8));
+        state.registers[3] = SLOT_OPAQUE;
+        let registers = state.registers.as_mut_ptr();
+        let state_ptr = std::ptr::from_mut(&mut state);
+        assert_eq!(
+            unsafe { construct_tree_at(state_ptr, registers, 2, 1, 0, 1, 0) },
+            HELPER_SUCCESS
+        );
+        assert_eq!(state.read(0), None);
+        let value = state.take_owned(1).expect("materialized tree");
+        let GuestValue::Struct { id, fields } = value else {
+            panic!("tree helper returned the wrong materialized value")
+        };
+        assert_eq!(id, StructId(77));
+        assert!(matches!(fields.as_slice(), [GuestValue::Int(8)]));
+
+        let mut alien = [0_i64; 4];
+        let state_ptr = std::ptr::from_mut(&mut state);
+        assert_eq!(
+            unsafe { construct_tree_at(state_ptr, alien.as_mut_ptr(), 2, 1, 0, 1, 0) },
+            HELPER_FALLBACK
+        );
+        let interior = unsafe { state.registers.as_mut_ptr().add(2) };
+        let state_ptr = std::ptr::from_mut(&mut state);
+        assert_eq!(
+            unsafe { construct_tree_at(state_ptr, interior, 2, 1, 0, 1, 0) },
+            HELPER_FALLBACK
+        );
+    }
+
+    #[test]
+    fn tree_helper_rejects_inconsistent_schema_metadata() {
+        let mut state = materialized_tree_state();
+        state.materialize_elided_allocations = false;
+        state.write(0, NativeValue::Int(7));
+
+        state.tree_schema_tags = Vec::<Vec<u8>>::new().into();
+        let registers = state.registers.as_mut_ptr();
+        let state_ptr = std::ptr::from_mut(&mut state);
+        assert_eq!(
+            unsafe { construct_tree_at(state_ptr, registers, 2, 1, 0, 1, 0) },
+            HELPER_FALLBACK
+        );
+        assert_eq!(state.read(0), Some(NativeValue::Int(7)));
+
+        state.tree_schema_tags = vec![Vec::new()].into();
+        let registers = state.registers.as_mut_ptr();
+        let state_ptr = std::ptr::from_mut(&mut state);
+        assert_eq!(
+            unsafe { construct_tree_at(state_ptr, registers, 2, 1, 0, 1, 0) },
+            HELPER_FALLBACK
+        );
+        assert_eq!(state.read(0), Some(NativeValue::Int(7)));
+    }
+
+    #[test]
+    fn cyclic_tree_schema_metadata_is_rejected() {
+        let kind = PackedKind::Struct(StructId(77));
+        let schemas = [TreeSchema::new(kind, 1, Some(0))];
+        assert_eq!(TreeAggregate::storage_schema(&schemas, 0), None);
+    }
+
+    #[test]
+    fn invalid_suspend_insertion_is_side_effect_free() {
+        let mut state = materialized_tree_state();
+        state.suspend_insert = 1;
+        let registers = state.registers.as_ptr();
+        let state_ptr = std::ptr::from_mut(&mut state);
+
+        assert_eq!(
+            unsafe {
+                suspend_direct_call(state_ptr, registers, registers, 2, 2, 0, 1, 0, 0, 1, 0, 1)
+            },
+            HELPER_FALLBACK
+        );
+        assert!(!state.suspending);
+        assert!(state.suspended_call.is_none());
+        assert!(state.call_frames.is_empty());
+    }
+
+    #[test]
+    fn cloning_a_suspended_borrow_retags_the_saved_owner() {
+        let mut state = materialized_tree_state();
+        state.write_native_object(
+            0,
+            NativeObject::Packed(PackedAggregate::new(PackedKind::Struct(StructId(77)))),
+        );
+        let parent = std::mem::replace(&mut state.registers, vec![0, SLOT_UNINIT, 0, SLOT_UNINIT]);
+        state.registers[0] = parent[0];
+        state.registers[1] = SLOT_PACKED_BORROWED;
+        state.call_frames.push(NativeCallFrame {
+            body: BodyId(0),
+            registers: parent,
+            call_pc: 0,
+            pc: 1,
+            dst: 1,
+            arg_start: 1,
+            arg_count: 1,
+        });
+
+        assert!(state.clone_object(1, 0));
+        assert_eq!(state.call_frames[0].registers[1], SLOT_SHARED_PACKED_OBJECT);
+        assert_eq!(state.registers[1], SLOT_SHARED_PACKED_BORROWED);
+        assert_eq!(state.registers[3], SLOT_SHARED_PACKED_OBJECT);
+    }
+
+    #[test]
+    fn suspended_calls_consume_arguments_and_reuse_register_snapshots() {
+        let pool = Rc::new(RefCell::new(TreeFieldPool::default()));
+        let mut state = NativeState::new(
+            BodyId(0),
+            3,
+            Rc::new(HashMap::new()),
+            Vec::<TreeSchema>::new().into(),
+            Vec::<Vec<u8>>::new().into(),
+            &pool,
+            3,
+        );
+
+        for value in 0..10_000 {
+            state.write(0, NativeValue::Int(value));
+            state._machine_registers[0] = value + 1;
+            state._machine_registers[1] = SLOT_INT;
+            let parent = state.registers.as_ptr();
+            let child = state.machine_base;
+            let state_ptr = std::ptr::from_mut(&mut state);
+            assert_eq!(
+                unsafe { suspend_direct_call(state_ptr, parent, child, 3, 1, 0, 1, 4, 2, 7, 0, 1) },
+                HELPER_SUCCESS
+            );
+            let suspended = state.suspended_call.take().expect("suspended child");
+            state.body = suspended.body;
+            let parent = std::mem::replace(&mut state.registers, suspended.registers);
+            state.register_pool.push(parent);
+            state.pc = suspended.pc;
+            assert!(state.finish_call(value + 1, SLOT_INT));
+            assert_eq!(state.registers[1], SLOT_UNINIT);
+            assert_eq!(state.read(2), Some(NativeValue::Int(value + 1)));
+            assert_eq!(state.register_pool.len(), 2);
+            state.suspending = false;
+        }
+    }
+
+    #[test]
+    fn abandoning_a_partial_suspension_discards_staged_state() {
+        let mut state = materialized_tree_state();
+        state.write(0, NativeValue::Int(41));
+        state._machine_registers[0] = 42;
+        state._machine_registers[1] = SLOT_INT;
+        let before = state.registers.clone();
+        let parent = state.registers.as_ptr();
+        let child = state.machine_base;
+        let state_ptr = std::ptr::from_mut(&mut state);
+        assert_eq!(
+            unsafe { suspend_direct_call(state_ptr, parent, child, 2, 1, 0, 1, 4, 1, 1, 0, 1) },
+            HELPER_SUCCESS
+        );
+
+        let parent = state.registers.as_ptr();
+        let state_ptr = std::ptr::from_mut(&mut state);
+        assert_eq!(
+            unsafe { suspend_direct_call(state_ptr, parent, child, 2, 1, 0, 2, 5, 2, 1, 0, 1) },
+            HELPER_FALLBACK
+        );
+        state.abandon_calls_for_vm_fallback();
+
+        assert!(!state.suspending);
+        assert_eq!(state.suspend_insert, 0);
+        assert!(state.suspended_call.is_none());
+        assert!(state.call_frames.is_empty());
+        assert_eq!(state.body, BodyId(0));
+        assert_eq!(state.pc, 0);
+        assert_eq!(state.registers, before);
+        assert_eq!(state.register_pool.len(), 2);
+    }
+
+    #[test]
+    fn tree_fallback_preserves_an_unimportable_guest_field() {
+        let inner = PackedKind::Struct(StructId(77));
+        let outer = PackedKind::Struct(StructId(78));
+        let schemas: Rc<[TreeSchema]> = vec![
+            TreeSchema::new(inner, 1, None),
+            TreeSchema::new(outer, 2, None),
+        ]
+        .into();
+        let schema_tags: Rc<[Vec<u8>]> = vec![
+            vec![SLOT_OBJECT as u8],
+            vec![SLOT_TREE_OBJECT as u8, SLOT_INT as u8],
+        ]
+        .into();
+        let pool = Rc::new(RefCell::new(TreeFieldPool::default()));
+        let mut state = NativeState::new(
+            BodyId(0),
+            3,
+            Rc::new(HashMap::new()),
+            schemas,
+            schema_tags,
+            &pool,
+            3,
+        );
+        state.write_native_object(
+            0,
+            NativeObject::Guest(GuestValue::Struct {
+                id: StructId(77),
+                fields: Heap::from_values(std::iter::once(GuestValue::List(WzList::new(vec![
+                    GuestValue::Int(1),
+                    GuestValue::Int(2),
+                ])))),
+            }),
+        );
+        state.write(1, NativeValue::Int(9));
+
+        assert!(!state.construct_tree(2, 0, 2, outer));
+        assert_eq!(state.read(1), Some(NativeValue::Int(9)));
+        let retained = state.take_owned(0).expect("guest field remains owned");
+        let GuestValue::Struct { id, fields } = retained else {
+            panic!("the original guest struct remains")
+        };
+        assert_eq!(id, StructId(77));
+        assert!(matches!(fields.as_slice(), [GuestValue::List(_)]));
+        assert!(state.tree_storage.borrow().fields.is_empty());
+    }
+
+    #[test]
+    fn tree_fallback_preserves_fields_when_the_root_schema_is_missing() {
+        let pool = Rc::new(RefCell::new(TreeFieldPool::default()));
+        let mut state = NativeState::new(
+            BodyId(0),
+            2,
+            Rc::new(HashMap::new()),
+            Vec::<TreeSchema>::new().into(),
+            Vec::<Vec<u8>>::new().into(),
+            &pool,
+            2,
+        );
+        state.write(0, NativeValue::Int(9));
+
+        assert!(!state.construct_tree(1, 0, 1, PackedKind::Struct(StructId(77))));
+        assert_eq!(state.read(0), Some(NativeValue::Int(9)));
+        assert!(state.tree_storage.borrow().fields.is_empty());
+    }
+
+    #[test]
+    fn tree_field_handles_reject_counts_beyond_their_width() {
+        let maximum = u32::MAX as usize;
+        assert!(tree_field_count_fits(maximum, 0));
+        assert!(tree_field_count_fits(maximum - 1, 1));
+        assert!(!tree_field_count_fits(maximum, 1));
+        assert!(!tree_field_count_fits(usize::MAX, 1));
+    }
+
+    #[test]
+    fn packed_handles_reject_counts_beyond_their_width() {
+        let maximum = u32::MAX as usize;
+        assert!(packed_node_count_fits(maximum, 0));
+        assert!(packed_node_count_fits(maximum - 2, 2));
+        assert!(!packed_node_count_fits(maximum - 1, 2));
+        assert!(!packed_node_count_fits(usize::MAX, 1));
+    }
+
+    #[test]
+    fn fused_packed_wrappers_preserve_an_interior_logical_root() {
+        let code = vec![
+            Op::Call(1, Callee::Struct(StructId(12)), 0, 1, 0),
+            Op::Move(2, 1),
+            Op::Call(3, Callee::Struct(StructId(13)), 2, 1, 0),
+            Op::JumpIfTrue(4, 5),
+            Op::Jump(0),
+            Op::Str(5, 0),
+        ];
+        let program = Program {
+            bodies: vec![Body {
+                name: "interior_packed_root".to_string(),
+                module: ModuleId(0),
+                span: Span::new(0, 0),
+                site: None,
+                params: 0,
+                registers: 6,
+                scalar: vec![false, false, false, false, true, false],
+                scalar_types: vec![None, None, None, None, Some(ScalarType::Bool), None],
+                scalar_results: vec![None; code.len()],
+                result_scalar: None,
+                resource_masks: vec![Vec::new()],
+                resource_states: vec![0; code.len()],
+                reuse_capacity: 0,
+                cells: Vec::new(),
+                spans: vec![Span::new(0, 0); code.len()],
+                code,
+            }],
+            strings: vec!["fallback boundary".to_string()],
+            writebacks: vec![Vec::new()],
+            ..Program::default()
+        };
+        let native = NativeProgram::compile(&program).expect("compile fused packed wrappers");
+        let mut state = native
+            .start_region(BodyId(0))
+            .expect("start fused packed region");
+
+        let projected = PackedAggregate::new(PackedKind::Struct(StructId(10)))
+            .wrap(PackedKind::Struct(StructId(11)))
+            .expect("outer wrapper fits")
+            .take_field(0)
+            .expect("project the original leaf");
+        assert_eq!(projected.root, 0);
+        assert_eq!(projected.nodes().len(), 2);
+        state.write_native_object(0, NativeObject::Packed(projected));
+        state.write(4, NativeValue::Bool(true));
+
+        let (chunk, _) = native
+            .run_chunk(&mut state, 32)
+            .expect("run fused packed wrappers");
+        assert!(matches!(chunk, NativeChunk::VmFallback));
+        let value = state
+            .take_native_object(3)
+            .expect("fused result remains materialized")
+            .into_value();
+        let mut ids = Vec::new();
+        let mut cursor = value;
+        loop {
+            let GuestValue::Struct { id, fields } = cursor else {
+                panic!("packed chain contains only structs")
+            };
+            ids.push(id);
+            if fields.is_empty() {
+                break;
+            }
+            let mut fields = match fields.try_unwrap() {
+                Ok(fields) => fields,
+                Err(fields) => fields.to_vec(),
+            };
+            assert_eq!(fields.len(), 1);
+            cursor = fields.pop().expect("one packed child");
+        }
+        assert_eq!(
+            ids,
+            [StructId(13), StructId(12), StructId(10)],
+            "the discarded StructId(11) wrapper must stay unreachable"
+        );
+    }
+
+    #[test]
+    fn aggregate_equality_never_compares_native_handles() {
+        let code = vec![
+            Op::Int(0, 7),
+            Op::Call(1, Callee::Struct(StructId(77)), 0, 1, 0),
+            Op::Int(2, 7),
+            Op::Call(3, Callee::Struct(StructId(77)), 2, 1, 0),
+            Op::Eq(4, 1, 3),
+            Op::Return(4),
+        ];
+        let program = Program {
+            bodies: vec![Body {
+                name: "aggregate_equality".to_string(),
+                module: ModuleId(0),
+                span: Span::new(0, 0),
+                site: None,
+                params: 0,
+                registers: 5,
+                scalar: vec![true, false, true, false, true],
+                scalar_types: vec![
+                    Some(ScalarType::Int),
+                    None,
+                    Some(ScalarType::Int),
+                    None,
+                    Some(ScalarType::Bool),
+                ],
+                scalar_results: vec![
+                    Some(ScalarType::Int),
+                    None,
+                    Some(ScalarType::Int),
+                    None,
+                    Some(ScalarType::Bool),
+                    Some(ScalarType::Bool),
+                ],
+                result_scalar: Some(ScalarType::Bool),
+                resource_masks: vec![Vec::new()],
+                resource_states: vec![0; code.len()],
+                reuse_capacity: 0,
+                cells: Vec::new(),
+                spans: vec![Span::new(0, 0); code.len()],
+                code,
+            }],
+            writebacks: vec![Vec::new()],
+            ..Program::default()
+        };
+        let native = NativeProgram::compile(&program).expect("compile aggregate equality");
+        let mut state = native
+            .start_region(BodyId(0))
+            .expect("start aggregate equality");
+
+        let (chunk, _) = native
+            .run_chunk(&mut state, 32)
+            .expect("run aggregate equality");
+        assert!(matches!(chunk, NativeChunk::VmFallback));
+        assert_eq!(state.pc(), 4);
+    }
 
     #[test]
     fn int_map_data_keeps_every_key_across_non_monotonic_inserts() {
@@ -9933,6 +11191,150 @@ mod tests {
         assert_eq!(map.entries.len(), 2);
     }
 
+    #[test]
+    fn sparse_maps_close_the_raw_append_window() {
+        let mut map = NativeIntMap::new();
+        map.insert(5, 50, 6);
+        let mut object = NativeObject::IntMap(map);
+        let view = object.view();
+
+        assert_eq!(view.len, 1);
+        assert_eq!(view.capacity, view.len);
+    }
+
+    #[test]
+    fn int_map_preallocation_hint_cannot_force_an_unbounded_reserve() {
+        let mut map = NativeIntMap::new();
+        map.insert(7, 9, usize::MAX);
+
+        assert_eq!(map.get(7), Some(9));
+        assert!(map.data.entries.capacity() <= 1024);
+    }
+
+    #[test]
+    fn tree_field_pool_keeps_one_largest_cleared_buffer() {
+        let mut pool = TreeFieldPool::default();
+        let first = Vec::with_capacity(64);
+        let first_capacity = first.capacity();
+        pool.recycle(first);
+        pool.recycle(Vec::new());
+        assert_eq!(
+            pool.buffer.as_ref().map(Vec::capacity),
+            Some(first_capacity)
+        );
+
+        let larger = Vec::with_capacity(first_capacity + 1);
+        let larger_capacity = larger.capacity();
+        pool.recycle(larger);
+        assert_eq!(
+            pool.buffer.as_ref().map(Vec::capacity),
+            Some(larger_capacity)
+        );
+
+        let mut buffer = pool.take();
+        assert_eq!(buffer.len(), 0);
+        assert_eq!(buffer.capacity(), larger_capacity);
+        assert!(pool.buffer.is_none());
+
+        buffer.extend([1, 2, 3]);
+        pool.recycle(buffer);
+        assert_eq!(pool.buffer.as_ref().map(Vec::len), Some(0));
+    }
+
+    #[test]
+    fn tree_field_buffer_returns_after_its_last_shared_storage_handle() {
+        let pool = Rc::new(RefCell::new(TreeFieldPool::default()));
+        let storage = Rc::new(RefCell::new(TreeStorage::new(&pool)));
+        storage.borrow_mut().fields.reserve_exact(512);
+        let shared = storage.clone();
+
+        drop(storage);
+        assert!(pool.borrow().buffer.is_none());
+        drop(shared);
+        assert!(
+            pool.borrow()
+                .buffer
+                .as_ref()
+                .is_some_and(|buffer| buffer.capacity() >= 512)
+        );
+
+        let reused = TreeStorage::new(&pool);
+        assert!(reused.fields.capacity() >= 512);
+        assert!(reused.fields.is_empty());
+    }
+
+    #[test]
+    fn tree_storage_drop_never_panics_when_the_pool_is_borrowed() {
+        let pool = Rc::new(RefCell::new(TreeFieldPool::default()));
+        let storage = TreeStorage::new(&pool);
+        let borrowed = pool.borrow_mut();
+        drop(storage);
+        drop(borrowed);
+        assert!(pool.borrow().buffer.is_none());
+    }
+
+    #[test]
+    fn deep_tree_transfer_and_materialization_use_bounded_host_stack() {
+        std::thread::Builder::new()
+            .stack_size(1024 * 1024)
+            .spawn(|| {
+                const DEPTH: usize = 20_000;
+                let kind = PackedKind::Struct(StructId(77));
+                let schemas: Rc<[TreeSchema]> = vec![
+                    TreeSchema::new(kind, 0, None),
+                    TreeSchema::new(kind, 1, None),
+                ]
+                .into();
+                let schema_tags: Rc<[Vec<u8>]> =
+                    vec![Vec::new(), vec![SLOT_TREE_OBJECT as u8]].into();
+                let pool = Rc::new(RefCell::new(TreeFieldPool::default()));
+                let source = Rc::new(RefCell::new(TreeStorage::new(&pool)));
+                let mut tree = TreeAggregate::append(
+                    source,
+                    schemas.clone(),
+                    schema_tags.clone(),
+                    0,
+                    std::iter::empty(),
+                )
+                .expect("the empty tree fits");
+                for _ in 0..DEPTH {
+                    tree = TreeAggregate::append(
+                        tree.storage.clone(),
+                        schemas.clone(),
+                        schema_tags.clone(),
+                        1,
+                        std::iter::once(TreeField::aggregate(tree.handle)),
+                    )
+                    .expect("the deep tree fits");
+                }
+
+                let target = Rc::new(RefCell::new(TreeStorage::new(&pool)));
+                let imported = TreeAggregate::import_tree(target, schemas, schema_tags, tree)
+                    .expect("the complete tree transfers");
+                let mut value = imported.into_value();
+                for level in 0..=DEPTH {
+                    let GuestValue::Struct { id, fields } = value else {
+                        panic!("level {level} is a struct")
+                    };
+                    assert_eq!(id, StructId(77));
+                    let mut fields = match fields.try_unwrap() {
+                        Ok(fields) => fields,
+                        Err(fields) => fields.to_vec(),
+                    };
+                    if level == DEPTH {
+                        assert!(fields.is_empty());
+                        return;
+                    }
+                    assert_eq!(fields.len(), 1);
+                    value = fields.pop().expect("one child");
+                }
+                unreachable!("the last tree node returns from the loop")
+            })
+            .expect("a small-stack tree conversion thread")
+            .join()
+            .expect("deep tree conversion stays on the explicit worklists");
+    }
+
     fn program(code: Vec<Op>, registers: u32) -> Program {
         Program {
             bodies: vec![Body {
@@ -9944,6 +11346,8 @@ mod tests {
                 registers,
                 scalar: vec![true; registers as usize],
                 scalar_types: vec![Some(ScalarType::Int); registers as usize],
+                scalar_results: vec![Some(ScalarType::Int); code.len()],
+                result_scalar: Some(ScalarType::Int),
                 resource_masks: vec![Vec::new()],
                 resource_states: vec![0; code.len()],
                 reuse_capacity: 0,
@@ -9953,6 +11357,40 @@ mod tests {
             }],
             ..Program::default()
         }
+    }
+
+    #[test]
+    fn tree_field_cache_requires_transitive_read_only_calls() {
+        let mut recursive = program(
+            vec![Op::Call(0, Callee::Fn(FnId(0)), 0, 0, 0), Op::Return(0)],
+            1,
+        )
+        .bodies
+        .pop()
+        .expect("body");
+        recursive.name = "recursive".to_string();
+        let mut mutating = program(vec![Op::VariantRef(0, EnumId(0), 0), Op::Return(0)], 1)
+            .bodies
+            .pop()
+            .expect("body");
+        mutating.name = "mutating".to_string();
+        let mut caller = program(
+            vec![Op::Call(0, Callee::Fn(FnId(1)), 0, 0, 0), Op::Return(0)],
+            1,
+        )
+        .bodies
+        .pop()
+        .expect("body");
+        caller.name = "caller".to_string();
+        let program = Program {
+            bodies: vec![recursive, mutating, caller],
+            fns: vec![BodyId(0), BodyId(1)],
+            ..Program::default()
+        };
+        assert_eq!(
+            direct_tree_read_only(&program, &[true, true, true]),
+            vec![true, false, false]
+        );
     }
 
     #[test]
@@ -9976,6 +11414,213 @@ mod tests {
             native.run_scalar(BodyId(0), &[]),
             Ok(NativeOutcome::Returned(NativeValue::Int(45)))
         );
+    }
+
+    #[test]
+    fn direct_calls_reject_an_uninitialized_declared_result() {
+        let target = program(vec![Op::Return(0)], 1)
+            .bodies
+            .pop()
+            .expect("target body");
+        let mut caller = program(
+            vec![Op::Call(0, Callee::Fn(FnId(0)), 0, 0, 0), Op::Return(0)],
+            1,
+        )
+        .bodies
+        .pop()
+        .expect("caller body");
+        caller.name = "caller".to_string();
+        let program = Program {
+            bodies: vec![target, caller],
+            fns: vec![BodyId(0)],
+            writebacks: vec![Vec::new()],
+            ..Program::default()
+        };
+
+        let native = NativeProgram::compile(&program).expect("compile direct call");
+        assert!(native.supports(BodyId(1)));
+        assert_eq!(
+            native.run_scalar(BodyId(1), &[]),
+            Err("body 1 exited an allegedly complete native lowering".to_string())
+        );
+    }
+
+    #[test]
+    fn direct_helper_fallback_restores_fuel_and_parent_ownership() {
+        let mut target = program(vec![Op::Dup(1, 0), Op::Return(1)], 2)
+            .bodies
+            .pop()
+            .expect("target body");
+        target.name = "target".to_string();
+        target.params = 1;
+        target.scalar = vec![false, false];
+        target.scalar_types = vec![None, None];
+        target.scalar_results = vec![None; target.code.len()];
+        target.result_scalar = None;
+
+        let mut caller = program(
+            vec![
+                Op::Call(1, Callee::Fn(FnId(0)), 0, 1, 0),
+                Op::Str(2, 0),
+                Op::Return(2),
+            ],
+            3,
+        )
+        .bodies
+        .pop()
+        .expect("caller body");
+        caller.name = "caller".to_string();
+        caller.params = 1;
+        caller.scalar = vec![false, false, false];
+        caller.scalar_types = vec![None, None, None];
+        caller.scalar_results = vec![None; caller.code.len()];
+        caller.result_scalar = None;
+
+        let program = Program {
+            bodies: vec![target, caller],
+            fns: vec![BodyId(0)],
+            strings: vec!["unused".to_string()],
+            writebacks: vec![Vec::new()],
+            ..Program::default()
+        };
+        let native = NativeProgram::compile(&program).expect("compile fallback boundary");
+        let mut state = native
+            .start_region(BodyId(1))
+            .expect("start fallback boundary");
+        state.write_native_object(
+            0,
+            NativeObject::Guest(GuestValue::Struct {
+                id: StructId(77),
+                fields: Heap::from_values(std::iter::once(GuestValue::Int(9))),
+            }),
+        );
+
+        let (chunk, fuel) = native
+            .run_chunk(&mut state, 17)
+            .expect("run fallback boundary");
+        assert!(matches!(chunk, NativeChunk::VmFallback));
+        assert_eq!(fuel, 17);
+        assert_eq!(state.pc(), 0);
+        let owner = state
+            .take_owned(0)
+            .expect("fallback keeps the parent owner");
+        let GuestValue::Struct { id, fields } = owner else {
+            panic!("the parent still owns its struct")
+        };
+        assert_eq!(id, StructId(77));
+        assert!(matches!(fields.as_slice(), [GuestValue::Int(9)]));
+    }
+
+    #[test]
+    fn direct_tree_parameters_guard_a_vm_imported_representation() {
+        let mut target = program(vec![Op::Release(0), Op::Int(1, 7), Op::Return(1)], 2)
+            .bodies
+            .pop()
+            .expect("target body");
+        target.name = "target".to_string();
+        target.params = 1;
+        target.scalar = vec![false, true];
+        target.scalar_types = vec![None, Some(ScalarType::Int)];
+        target.scalar_results = vec![None, Some(ScalarType::Int), Some(ScalarType::Int)];
+        target.result_scalar = Some(ScalarType::Int);
+
+        let mut caller = program(
+            vec![
+                Op::Int(0, 42),
+                Op::Call(1, Callee::Struct(StructId(77)), 0, 1, 0),
+                Op::Str(2, 0),
+                Op::Move(3, 1),
+                Op::Call(4, Callee::Fn(FnId(0)), 3, 1, 0),
+                Op::Return(4),
+            ],
+            5,
+        )
+        .bodies
+        .pop()
+        .expect("caller body");
+        caller.name = "caller".to_string();
+        caller.scalar = vec![true, false, false, false, true];
+        caller.scalar_types = vec![
+            Some(ScalarType::Int),
+            None,
+            None,
+            None,
+            Some(ScalarType::Int),
+        ];
+        caller.scalar_results = vec![
+            Some(ScalarType::Int),
+            None,
+            None,
+            None,
+            Some(ScalarType::Int),
+            Some(ScalarType::Int),
+        ];
+        caller.result_scalar = Some(ScalarType::Int);
+
+        let program = Program {
+            bodies: vec![target, caller],
+            fns: vec![BodyId(0)],
+            strings: vec!["boundary".to_string()],
+            writebacks: vec![Vec::new()],
+            ..Program::default()
+        };
+        let native = NativeProgram::compile(&program).expect("compile tree guard");
+        let mut state = native
+            .start_region(BodyId(1))
+            .expect("start tree guard region");
+        state.set_pc(4);
+        state.write_native_object(
+            3,
+            NativeObject::Guest(GuestValue::Struct {
+                id: StructId(77),
+                fields: Heap::from_values(std::iter::once(GuestValue::Int(42))),
+            }),
+        );
+
+        let (chunk, fuel) = native
+            .run_chunk(&mut state, 17)
+            .expect("run tree guard region");
+        assert!(matches!(chunk, NativeChunk::VmFallback));
+        assert_eq!(fuel, 17);
+        assert_eq!(state.pc(), 4);
+        assert!(state.take_owned(3).is_some());
+    }
+
+    #[test]
+    fn borrowing_a_packed_aggregate_does_not_steal_its_owner() {
+        let mut program = program(
+            vec![Op::Borrow(1, Root::Local(0)), Op::Release(1), Op::Jump(0)],
+            2,
+        );
+        let body = &mut program.bodies[0];
+        body.scalar = vec![false, false];
+        body.scalar_types = vec![None, None];
+        body.scalar_results = vec![None; body.code.len()];
+        body.result_scalar = None;
+
+        let native = NativeProgram::compile(&program).expect("compile native borrow");
+        let mut state = native
+            .start_region(BodyId(0))
+            .expect("start native borrow region");
+        state.write_owned(
+            0,
+            GuestValue::Struct {
+                id: StructId(77),
+                fields: Heap::from_values(std::iter::empty()),
+            },
+        );
+        assert_eq!(state.registers[1], SLOT_PACKED_OBJECT);
+
+        let (chunk, _) = native
+            .run_chunk(&mut state, 1)
+            .expect("run native borrow region");
+        assert!(matches!(chunk, NativeChunk::Yielded));
+        let owner = state.take_owned(0).expect("borrow keeps its owner");
+        let GuestValue::Struct { id, fields } = owner else {
+            panic!("the packed owner remains a struct")
+        };
+        assert_eq!(id, StructId(77));
+        assert!(fields.is_empty());
     }
 
     #[test]

@@ -325,9 +325,11 @@ exit path, which is exactly a handle.
 
 ## 11. Build, gate and tooling
 
-- **There is no `wzi build`.** Every command runs a program; none produces an
-  artifact. A cross-compiling `wzi build --target wizos` is new surface, not a
-  flag on something that exists.
+- **The first artifact command now exists.** When this audit was written there was no
+  `wzi build`. ADR-0114 subsequently added `wzi build [file] --output <path>` for the
+  closed portable-bytecode subset and a compiler-independent runtime. A target-selecting
+  `wzi build --target wizos`, the full-language runtime split, and the OS adapter remain
+  future work.
 - **Two gates, one artifact.** The OS's gate is its `xtask ci`, and its phases
   close on a VMware boot; Wizzy's is `cargo test` plus the corpus. Which one
   owns a Wizzy program that must boot is undecided, and the honest answer is

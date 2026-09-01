@@ -1,0 +1,16 @@
+fn fail_local() -> Result<(), String> {
+    Err("stop")
+}
+
+fn leave_local_try() -> Result<(), String> uses io {
+    var ledgers = [Ledger(name: "a"), Ledger(name: "b")]
+    for inout ledger in &ledgers {
+        try fail_local()
+    }
+    Ok(())
+}
+
+fn main() uses io {
+    let result = leave_local_try()
+    print("{result}")
+}

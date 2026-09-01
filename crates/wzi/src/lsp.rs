@@ -11,16 +11,25 @@
 //! percent-encoded and has to leave that way, or a client matching documents
 //! by string drops the diagnostics on the floor.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, Write};
 
 use serde_json::{Value, json};
 
 use crate::queries::Service;
+use crate::wire::{DetailedLine, LineEnding, MAX_MESSAGE_BYTES};
+
+const MAX_HEADER_LINE_BYTES: usize = 8 * 1024;
+const MAX_HEADER_BYTES: usize = 64 * 1024;
 
 pub fn run(input: &mut dyn BufRead, out: &mut dyn Write) -> std::io::Result<()> {
     let mut service = Service::new();
     let mut versions = HashMap::new();
+    let mut document_uris = HashMap::new();
+    let mut published_uris = HashMap::new();
+    let mut client_capabilities = ClientCapabilities::default();
+    let mut initialized = false;
+    let mut client_initialized = false;
     let mut shutting_down = false;
     loop {
         let message = match read_message(input) {
@@ -29,17 +38,61 @@ pub fn run(input: &mut dyn BufRead, out: &mut dyn Write) -> std::io::Result<()> 
             // A bad frame is not a reason to vanish: an editor cannot tell a
             // crashed server from a quiet one.
             Frame::Malformed(why) => {
-                error(out, Value::Null, -32700, why)?;
+                error(out, Value::Null, -32700, &why)?;
+                continue;
+            }
+            Frame::Unrecoverable(why) => {
+                error(out, Value::Null, -32700, &why)?;
+                return Ok(());
+            }
+            Frame::Io(error) => return Err(error),
+        };
+        let MessageParts { id, method, params } = match message_parts(message) {
+            Ok(parts) => parts,
+            Err(failure) => {
+                error(out, failure.id, failure.code, failure.message)?;
                 continue;
             }
         };
-        let id = message.get("id").cloned();
-        let method = message
-            .get("method")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string();
-        let params = message.get("params").cloned().unwrap_or_else(|| json!({}));
+
+        let known_notification = notification_method(&method);
+        let known_request = request_method(&method);
+        if known_notification && id.is_some() {
+            error(
+                out,
+                id.clone().unwrap_or(Value::Null),
+                -32600,
+                &format!("`{method}` is a notification and must not carry an id"),
+            )?;
+            continue;
+        }
+        if known_request && id.is_none() {
+            continue;
+        }
+        if !params.is_object() && !params.is_array() {
+            if let Some(id) = id {
+                error(out, id, -32602, "LSP method parameters must be structured")?;
+            } else if known_notification {
+                show_error(out, "notification parameters must be structured")?;
+            }
+            continue;
+        }
+        if params.is_array() && (known_request || known_notification) {
+            if let Some(id) = id {
+                error(
+                    out,
+                    id,
+                    -32602,
+                    "standard LSP method parameters must be an object",
+                )?;
+            } else {
+                show_error(
+                    out,
+                    "standard LSP notification parameters must be an object",
+                )?;
+            }
+            continue;
+        }
 
         if shutting_down && method != "exit" {
             if let Some(id) = id {
@@ -47,31 +100,97 @@ pub fn run(input: &mut dyn BufRead, out: &mut dyn Write) -> std::io::Result<()> 
             }
             continue;
         }
+        if initialized
+            && !client_initialized
+            && method != "initialize"
+            && method != "initialized"
+            && method != "shutdown"
+            && method != "exit"
+        {
+            if let Some(id) = id {
+                error(out, id, -32002, "the client has not sent `initialized`")?;
+            }
+            continue;
+        }
+        if !initialized && method != "initialize" && method != "exit" {
+            if let Some(id) = id {
+                error(out, id, -32002, "the server is not initialized")?;
+            }
+            continue;
+        }
 
         match method.as_str() {
             "initialize" => {
-                if let Some(root) = root_path(&params) {
-                    let _ = service.call("open", &json!({ "root": root }));
+                if initialized {
+                    if let Some(id) = id {
+                        error(out, id, -32600, "the server is already initialized")?;
+                    }
+                    continue;
                 }
+                if id.is_none() {
+                    error(out, Value::Null, -32600, "initialize must be a request")?;
+                    continue;
+                }
+                let capabilities = match ClientCapabilities::from_initialize(&params) {
+                    Ok(capabilities) => capabilities,
+                    Err(message) => {
+                        invalid_params(out, id, &message)?;
+                        continue;
+                    }
+                };
+                let root = match root_path(&params) {
+                    Ok(root) => root,
+                    Err(message) => {
+                        invalid_params(out, id, &message)?;
+                        continue;
+                    }
+                };
+                let code_action_provider = if capabilities.code_action_literals {
+                    json!({ "codeActionKinds": ["quickfix"] })
+                } else {
+                    json!(false)
+                };
+                let workspace_error = root
+                    .map(|root| service.call("open", &json!({ "root": root })))
+                    .transpose()
+                    .err();
                 reply(
                     out,
                     id,
                     json!({
                         "capabilities": {
-                            "textDocumentSync": { "openClose": true, "change": 1 },
+                            "textDocumentSync": { "openClose": true, "change": 1, "save": true },
                             "positionEncoding": "utf-16",
                             "hoverProvider": true,
                             "definitionProvider": true,
                             "renameProvider": true,
                             "completionProvider": { "triggerCharacters": ["."] },
                             "documentFormattingProvider": true,
-                            "codeActionProvider": true,
+                            "codeActionProvider": code_action_provider,
                         },
                         "serverInfo": { "name": "wzi", "version": env!("CARGO_PKG_VERSION") },
                     }),
                 )?;
+                client_capabilities = capabilities;
+                initialized = true;
+                if let Some(message) = workspace_error {
+                    show_error(out, &format!("workspace was not loaded: {message}"))?;
+                }
             }
-            "initialized" => {}
+            "initialized" => {
+                if client_initialized {
+                    show_error(out, "the client sent `initialized` more than once")?;
+                    continue;
+                }
+                client_initialized = true;
+                publish(
+                    &mut service,
+                    out,
+                    &document_uris,
+                    &versions,
+                    &mut published_uris,
+                )?;
+            }
             "shutdown" => {
                 shutting_down = true;
                 reply(out, id, Value::Null)?;
@@ -85,77 +204,255 @@ pub fn run(input: &mut dyn BufRead, out: &mut dyn Write) -> std::io::Result<()> 
                 };
             }
             "textDocument/didOpen" => {
-                if let (Some(path), Some(text)) = (
-                    document_uri(&params).as_deref().map(from_uri),
-                    params.pointer("/textDocument/text").and_then(Value::as_str),
-                ) {
-                    service.open_buffer(&path, text.to_string());
-                    if let Some(version) = document_version(&params) {
-                        versions.insert(version_key(&path), version);
+                let (uri, path) = match document(&params) {
+                    Ok(document) => document,
+                    Err(message) => {
+                        show_error(out, &format!("document was not opened: {message}"))?;
+                        continue;
                     }
-                    publish(&mut service, out)?;
+                };
+                let Some(text) = params.pointer("/textDocument/text").and_then(Value::as_str)
+                else {
+                    show_error(
+                        out,
+                        "document was not opened: didOpen needs textDocument.text",
+                    )?;
+                    continue;
+                };
+                if !params
+                    .pointer("/textDocument/languageId")
+                    .is_some_and(Value::is_string)
+                {
+                    show_error(
+                        out,
+                        "document was not opened: didOpen needs textDocument.languageId",
+                    )?;
+                    continue;
+                }
+                let version = match document_version(&params) {
+                    Ok(version) => version,
+                    Err(message) => {
+                        show_error(out, &format!("document was not opened: {message}"))?;
+                        continue;
+                    }
+                };
+                let key = version_key(&path);
+                if versions.contains_key(&key) {
+                    show_error(out, "document was not opened: it is already open")?;
+                    continue;
+                }
+                match service.open_buffer(&path, text.to_string()) {
+                    Ok(()) => {
+                        document_uris.insert(key.clone(), uri);
+                        versions.insert(key, version);
+                        publish(
+                            &mut service,
+                            out,
+                            &document_uris,
+                            &versions,
+                            &mut published_uris,
+                        )?;
+                    }
+                    Err(message) => show_error(out, &format!("document reload failed: {message}"))?,
                 }
             }
             "textDocument/didChange" => {
-                let Some(path) = document_uri(&params).as_deref().map(from_uri) else {
+                let (_, path) = match document(&params) {
+                    Ok(document) => document,
+                    Err(message) => {
+                        show_error(out, &format!("document was not changed: {message}"))?;
+                        continue;
+                    }
+                };
+                let key = version_key(&path);
+                let Some(current_version) = versions.get(&key).copied() else {
+                    show_error(out, "document was not changed: it is not open")?;
                     continue;
                 };
-                // The server syncs whole documents. A notification with no
-                // change is a no-op, and one carrying a *range* is a client
-                // doing something the server did not advertise — neither is a
-                // reason to replace the buffer with nothing.
-                let change = params.pointer("/contentChanges/0");
-                if let Some(change) = change
-                    && change.get("range").is_none()
-                    && let Some(text) = change.get("text").and_then(Value::as_str)
-                {
-                    service.open_buffer(&path, text.to_string());
-                    if let Some(version) = document_version(&params) {
-                        versions.insert(version_key(&path), version);
+                let version = match document_version(&params) {
+                    Ok(version) => version,
+                    Err(message) => {
+                        show_error(out, &format!("document was not changed: {message}"))?;
+                        continue;
                     }
-                    publish(&mut service, out)?;
+                };
+                if version <= current_version {
+                    show_error(
+                        out,
+                        &format!(
+                            "document was not changed: version {version} does not follow \
+                             {current_version}"
+                        ),
+                    )?;
+                    continue;
+                }
+                // Full sync makes an empty change list a no-op. Every event
+                // must be a complete replacement; if there are several, the
+                // last is the state the client finished with.
+                let Some(changes) = params.get("contentChanges").and_then(Value::as_array) else {
+                    show_error(
+                        out,
+                        "document was not changed: didChange needs contentChanges",
+                    )?;
+                    continue;
+                };
+                if changes.is_empty() {
+                    versions.insert(key, version);
+                    publish(
+                        &mut service,
+                        out,
+                        &document_uris,
+                        &versions,
+                        &mut published_uris,
+                    )?;
+                    continue;
+                }
+                if changes
+                    .iter()
+                    .any(|change| change.get("range").is_some() || !change["text"].is_string())
+                {
+                    show_error(
+                        out,
+                        "document was not changed: the server accepts only full-document changes",
+                    )?;
+                    continue;
+                }
+                let text = changes
+                    .last()
+                    .and_then(|change| change["text"].as_str())
+                    .expect("validated full-document change");
+                match service.open_buffer(&path, text.to_string()) {
+                    Ok(()) => {
+                        versions.insert(key, version);
+                        publish(
+                            &mut service,
+                            out,
+                            &document_uris,
+                            &versions,
+                            &mut published_uris,
+                        )?;
+                    }
+                    Err(message) => show_error(out, &format!("document reload failed: {message}"))?,
                 }
             }
-            "textDocument/didSave" => publish(&mut service, out)?,
+            "textDocument/didSave" => {
+                let (_, path) = match document(&params) {
+                    Ok(document) => document,
+                    Err(message) => {
+                        show_error(out, &format!("document was not saved: {message}"))?;
+                        continue;
+                    }
+                };
+                if !versions.contains_key(&version_key(&path)) {
+                    show_error(out, "document was not saved: it is not open")?;
+                    continue;
+                }
+                match params.get("text") {
+                    Some(Value::String(text)) => {
+                        if let Err(message) = service.open_buffer(&path, text.clone()) {
+                            show_error(out, &format!("document save reload failed: {message}"))?;
+                            continue;
+                        }
+                    }
+                    Some(_) => {
+                        show_error(out, "document was not saved: text must be a string")?;
+                        continue;
+                    }
+                    None => {}
+                }
+                publish(
+                    &mut service,
+                    out,
+                    &document_uris,
+                    &versions,
+                    &mut published_uris,
+                )?;
+            }
             "textDocument/didClose" => {
-                if let Some(path) = document_uri(&params).as_deref().map(from_uri) {
-                    // Clear the squiggles before forgetting the document, or
-                    // they stay on screen forever.
-                    notify(
-                        out,
-                        "textDocument/publishDiagnostics",
-                        json!({ "uri": to_uri(&path), "diagnostics": [] }),
-                    )?;
-                    service.close(&path);
-                    versions.remove(&version_key(&path));
+                let (_, path) = match document(&params) {
+                    Ok(document) => document,
+                    Err(message) => {
+                        show_error(out, &format!("document was not closed: {message}"))?;
+                        continue;
+                    }
+                };
+                let key = version_key(&path);
+                if !versions.contains_key(&key) {
+                    show_error(out, "document was not closed: it is not open")?;
+                    continue;
+                }
+                if !document_uris.contains_key(&key) {
+                    show_error(out, "document was not closed: its open URI is missing")?;
+                    continue;
+                }
+                match service.close(&path) {
+                    Ok(()) => {
+                        versions.remove(&key);
+                        document_uris.remove(&key);
+                        publish(
+                            &mut service,
+                            out,
+                            &document_uris,
+                            &versions,
+                            &mut published_uris,
+                        )?;
+                    }
+                    Err(message) => show_error(out, &format!("document close failed: {message}"))?,
                 }
             }
             "textDocument/hover" => {
-                let contents = at(&mut service, &params, "hover")
-                    .ok()
-                    .filter(|value| !value.is_null())
-                    .map(|value| json!({ "kind": "markdown", "value": hover_text(&value) }));
-                match contents {
-                    Some(contents) => reply(out, id, json!({ "contents": contents }))?,
-                    None => reply(out, id, Value::Null)?,
+                let position = match lsp_position(&params) {
+                    Ok(position) => position,
+                    Err(message) => {
+                        invalid_params(out, id, &message)?;
+                        continue;
+                    }
+                };
+                match at(&mut service, &position, "hover") {
+                    Ok(value) if value.is_null() => reply(out, id, Value::Null)?,
+                    Ok(value) => match hover_text(&value) {
+                        Ok(text) => reply(
+                            out,
+                            id,
+                            json!({ "contents": { "kind": "markdown", "value": text } }),
+                        )?,
+                        Err(message) => request_failed(out, id, &message)?,
+                    },
+                    Err(message) => invalid_params(out, id, &message)?,
                 }
             }
-            "textDocument/definition" => match at(&mut service, &params, "definition") {
-                Ok(value) if !value.is_null() => {
-                    let file = value["file"].as_str().unwrap_or_default();
-                    reply(
-                        out,
-                        id,
-                        json!({
-                            "uri": to_uri(file),
-                            "range": wide_range(&service, file, &value),
-                        }),
-                    )?;
+            "textDocument/definition" => {
+                let position = match lsp_position(&params) {
+                    Ok(position) => position,
+                    Err(message) => {
+                        invalid_params(out, id, &message)?;
+                        continue;
+                    }
+                };
+                match at(&mut service, &position, "definition") {
+                    Ok(value) if value.is_null() => reply(out, id, Value::Null)?,
+                    Ok(value) => match definition_location(&service, &document_uris, &value) {
+                        Ok(location) => reply(out, id, location)?,
+                        Err(message) => request_failed(out, id, &message)?,
+                    },
+                    Err(message) => invalid_params(out, id, &message)?,
                 }
-                _ => reply(out, id, Value::Null)?,
-            },
+            }
             "textDocument/rename" => match rename_at(&mut service, &params) {
-                Ok(change) => reply(out, id, workspace_edit(&service, &versions, &change))?,
+                Ok(change) => match workspace_edit(
+                    &service,
+                    &versions,
+                    &document_uris,
+                    client_capabilities,
+                    &change,
+                ) {
+                    Ok(edit) => reply(out, id, edit)?,
+                    Err(message) => {
+                        if let Some(id) = id {
+                            error(out, id, -32803, &message)?;
+                        }
+                    }
+                },
                 Err(message) => {
                     if let Some(id) = id {
                         error(out, id, -32602, &message)?;
@@ -163,63 +460,93 @@ pub fn run(input: &mut dyn BufRead, out: &mut dyn Write) -> std::io::Result<()> 
                 }
             },
             "textDocument/completion" => {
+                let position = match lsp_position(&params) {
+                    Ok(position) => position,
+                    Err(message) => {
+                        invalid_params(out, id, &message)?;
+                        continue;
+                    }
+                };
                 // After a `.`, offer what can follow it; everywhere else, offer
                 // everything nameable. `members` answers with nothing when the
                 // cursor is not after a dot, which is the same test.
-                let members = at(&mut service, &params, "members")
-                    .ok()
-                    .and_then(|value| value.as_array().cloned())
-                    .unwrap_or_default();
+                let members = match at(&mut service, &position, "members") {
+                    Ok(value) => match value.as_array() {
+                        Some(members) => members.clone(),
+                        None => {
+                            request_failed(out, id, "members query returned no array")?;
+                            continue;
+                        }
+                    },
+                    Err(message) => {
+                        invalid_params(out, id, &message)?;
+                        continue;
+                    }
+                };
                 // Away from a dot, the compiler already knows what belongs
                 // here — a cursor is a hole — so what would fit sorts first.
                 let ranked = if members.is_empty() {
-                    fitting(&mut service, &params)
+                    match fitting(&mut service, &position) {
+                        Ok(ranked) => ranked,
+                        Err(message) => {
+                            request_failed(out, id, &message)?;
+                            continue;
+                        }
+                    }
                 } else {
                     Vec::new()
                 };
-                let items: Vec<Value> = if members.is_empty() {
-                    at(&mut service, &params, "symbols")
-                        .ok()
-                        .and_then(|value| value.as_array().cloned())
-                        .unwrap_or_default()
+                let symbols = if members.is_empty() {
+                    match at(&mut service, &position, "symbols") {
+                        Ok(value) => match value.as_array() {
+                            Some(symbols) => symbols.clone(),
+                            None => {
+                                request_failed(out, id, "symbols query returned no array")?;
+                                continue;
+                            }
+                        },
+                        Err(message) => {
+                            request_failed(out, id, &message)?;
+                            continue;
+                        }
+                    }
                 } else {
                     members
-                }
-                .into_iter()
-                .map(|symbol| {
-                    let name = symbol["name"].as_str().unwrap_or("");
-                    let rank = ranked.iter().position(|fit| fit == name);
-                    let mut item = json!({
-                        "label": symbol["name"],
-                        "detail": symbol["ty"],
-                        "kind": completion_kind(symbol["kind"].as_str().unwrap_or("")),
-                        "sortText": format!("{:03}{name}", rank.unwrap_or(500)),
-                    });
-                    if rank == Some(0) {
-                        item["preselect"] = json!(true);
+                };
+                match completion_items(&symbols, &ranked, client_capabilities) {
+                    Ok(items) => {
+                        reply(out, id, json!({ "isIncomplete": false, "items": items }))?;
                     }
-                    item
-                })
-                .collect();
-                reply(out, id, json!({ "isIncomplete": false, "items": items }))?;
+                    Err(message) => request_failed(out, id, &message)?,
+                }
             }
             "textDocument/codeAction" => {
+                if !client_capabilities.code_action_literals {
+                    reply(out, id, json!([]))?;
+                    continue;
+                }
                 // A `MachineApplicable` fix-it is a code action: this is how
                 // `wzi fix`'s repairs reach the editor.
-                let actions = code_actions(&service, &params);
-                reply(out, id, json!(actions))?;
+                match code_actions(&service, &document_uris, &params) {
+                    Ok(actions) => reply(out, id, json!(actions))?,
+                    Err(message) => invalid_params(out, id, &message)?,
+                }
             }
             "textDocument/formatting" => {
-                let path = document_uri(&params).as_deref().map(from_uri);
-                let formatted = path
-                    .as_ref()
-                    .and_then(|path| service.call("format", &json!({ "file": path })).ok())
-                    .and_then(|value| value["text"].as_str().map(str::to_string));
-                match (formatted, path.and_then(|p| whole_file(&service, &p))) {
-                    (Some(text), Some(end)) => {
-                        reply(out, id, json!([{ "range": end, "newText": text }]))?;
+                let path = match document(&params) {
+                    Ok((_, path)) => path,
+                    Err(message) => {
+                        invalid_params(out, id, &message)?;
+                        continue;
                     }
-                    _ => reply(out, id, Value::Null)?,
+                };
+                match service.call("format", &json!({ "file": &path })) {
+                    Ok(value) => match formatted_edit(&service, &path, &value) {
+                        Ok(Some(edit)) => reply(out, id, json!([edit]))?,
+                        Ok(None) => reply(out, id, Value::Null)?,
+                        Err(message) => request_failed(out, id, &message)?,
+                    },
+                    Err(message) => request_failed(out, id, &message)?,
                 }
             }
             _ => {
@@ -231,50 +558,156 @@ pub fn run(input: &mut dyn BufRead, out: &mut dyn Write) -> std::io::Result<()> 
     }
 }
 
-fn hover_text(value: &Value) -> String {
-    let what = value["what"].as_str().unwrap_or("expression").to_string();
-    let ty = value["ty"].as_str().unwrap_or("");
+fn hover_text(value: &Value) -> Result<String, String> {
+    let what = value
+        .get("what")
+        .and_then(Value::as_str)
+        .ok_or("hover query returned no subject")?;
+    let ty = match value.get("ty") {
+        Some(Value::Null) => "",
+        Some(Value::String(ty)) => ty,
+        _ => return Err("hover query returned an invalid type".to_string()),
+    };
     let mut text = if ty.is_empty() {
-        what
+        what.to_string()
     } else {
         format!("{what}: {ty}")
     };
-    let effects: Vec<&str> = value["effects"]
-        .as_array()
-        .map(|list| list.iter().filter_map(Value::as_str).collect())
-        .unwrap_or_default();
+    let effects = value
+        .get("effects")
+        .and_then(Value::as_array)
+        .ok_or("hover query returned no effects array")?;
+    if effects.iter().any(|effect| !effect.is_string()) {
+        return Err("hover query returned a non-string effect".to_string());
+    }
     if !effects.is_empty() {
+        let effects = effects
+            .iter()
+            .map(|effect| effect.as_str().expect("validated effect"))
+            .collect::<Vec<_>>();
         text.push_str(&format!("\n\nuses {}", effects.join(", ")));
     }
-    if let Some(docs) = value["docs"].as_str()
-        && !docs.is_empty()
-    {
+    let docs = value
+        .get("docs")
+        .and_then(Value::as_str)
+        .ok_or("hover query returned no documentation string")?;
+    if !docs.is_empty() {
         text.push_str(&format!("\n\n---\n\n{docs}"));
     }
-    text
+    Ok(text)
+}
+
+fn definition_location(
+    service: &Service,
+    document_uris: &HashMap<String, String>,
+    value: &Value,
+) -> Result<Value, String> {
+    let file = value
+        .get("file")
+        .and_then(Value::as_str)
+        .ok_or("definition query returned no file")?;
+    Ok(json!({
+        "uri": uri_for(file, document_uris),
+        "range": wide_range(service, file, value)?,
+    }))
+}
+
+fn completion_items(
+    symbols: &[Value],
+    ranked: &[String],
+    capabilities: ClientCapabilities,
+) -> Result<Vec<Value>, String> {
+    let mut items = Vec::with_capacity(symbols.len());
+    for (index, symbol) in symbols.iter().enumerate() {
+        let name = symbol
+            .get("name")
+            .and_then(Value::as_str)
+            .ok_or_else(|| format!("symbol {index} has no name"))?;
+        let kind = symbol
+            .get("kind")
+            .and_then(Value::as_str)
+            .and_then(|kind| completion_kind(kind, capabilities))
+            .ok_or_else(|| format!("symbol `{name}` has an invalid kind"))?;
+        let detail = match symbol.get("ty") {
+            Some(Value::Null) => None,
+            Some(Value::String(ty)) => Some(ty),
+            _ => return Err(format!("symbol `{name}` has an invalid type")),
+        };
+        let rank = ranked.iter().position(|fit| fit == name);
+        let mut item = json!({
+            "label": name,
+            "kind": kind,
+            "sortText": format!("{:03}{name}", rank.unwrap_or(500)),
+        });
+        if let Some(detail) = detail {
+            item["detail"] = json!(detail);
+        }
+        if rank == Some(0) && capabilities.completion_preselect {
+            item["preselect"] = json!(true);
+        }
+        items.push(item);
+    }
+    Ok(items)
 }
 
 /// Every machine-applicable fix on a diagnostic overlapping the request's
 /// range, as a workspace edit the editor can apply.
-fn code_actions(service: &Service, params: &Value) -> Vec<Value> {
-    let Some(path) = document_uri(params).as_deref().map(from_uri) else {
-        return Vec::new();
-    };
+fn code_actions(
+    service: &Service,
+    document_uris: &HashMap<String, String>,
+    params: &Value,
+) -> Result<Vec<Value>, String> {
+    let (_, path) = document(params)?;
+    let context = params
+        .get("context")
+        .and_then(Value::as_object)
+        .ok_or("code action needs a context object")?;
+    if !context.get("diagnostics").is_some_and(Value::is_array) {
+        return Err("code action context needs a diagnostics array".to_string());
+    }
+    if let Some(trigger) = context.get("triggerKind")
+        && !matches!(trigger.as_u64(), Some(1 | 2))
+    {
+        return Err("code action triggerKind must be 1 or 2".to_string());
+    }
+    if let Some(only) = context.get("only") {
+        let only = only
+            .as_array()
+            .ok_or("code action context.only must be an array")?;
+        if only.iter().any(|kind| !kind.is_string()) {
+            return Err("code action context.only must contain strings".to_string());
+        }
+        if !only.iter().any(|kind| {
+            kind.as_str().is_some_and(|kind| {
+                kind.is_empty() || kind == "quickfix" || "quickfix".starts_with(&format!("{kind}."))
+            })
+        }) {
+            return Ok(Vec::new());
+        }
+    }
     let Some(session) = service.session_of(&path) else {
-        return Vec::new();
+        return Ok(Vec::new());
     };
-    let start = params
-        .pointer("/range/start/line")
-        .and_then(Value::as_u64)
-        .unwrap_or(0) as u32;
-    let end = params
-        .pointer("/range/end/line")
-        .and_then(Value::as_u64)
-        .unwrap_or(u32::MAX as u64) as u32;
+    let start_line = u32_at(params, "/range/start/line", "range.start.line")?;
+    let start_character = u32_at(params, "/range/start/character", "range.start.character")?;
+    let end_line = u32_at(params, "/range/end/line", "range.end.line")?;
+    let end_character = u32_at(params, "/range/end/character", "range.end.character")?;
+    let start = session
+        .offset_of_utf16(&path, start_line, start_character)
+        .ok_or("range.start is outside the document")?;
+    let end = session
+        .offset_of_utf16(&path, end_line, end_character)
+        .ok_or("range.end is outside the document")?;
+    if start > end {
+        return Err("range start must not follow range end".to_string());
+    }
 
     let mut actions = Vec::new();
     for entry in session.diagnostics() {
-        if entry.file != path || entry.end.line < start || entry.start.line > end {
+        if !wizc::project::same_file(&entry.file, &path)
+            || entry.diagnostic.span.end < start
+            || entry.diagnostic.span.start > end
+        {
             continue;
         }
         for fix in &entry.diagnostic.fixits {
@@ -283,45 +716,58 @@ fn code_actions(service: &Service, params: &Value) -> Vec<Value> {
             {
                 continue;
             }
-            let edits: Vec<Value> = fix
-                .edits
-                .iter()
-                .filter_map(|edit| {
-                    let start = session.at_utf16(&path, edit.span.start)?;
-                    let end = session.at_utf16(&path, edit.span.end)?;
-                    Some(json!({
-                        "range": {
-                            "start": { "line": start.line, "character": start.column },
-                            "end": { "line": end.line, "character": end.column },
-                        },
-                        "newText": edit.replacement,
-                    }))
-                })
-                .collect();
+            let mut edits = Vec::with_capacity(fix.edits.len());
+            for edit in &fix.edits {
+                let start = session
+                    .at_utf16(&path, edit.span.start)
+                    .ok_or("a fix-it starts outside its source")?;
+                let end = session
+                    .at_utf16(&path, edit.span.end)
+                    .ok_or("a fix-it ends outside its source")?;
+                edits.push(json!({
+                    "range": {
+                        "start": { "line": start.line, "character": start.column },
+                        "end": { "line": end.line, "character": end.column },
+                    },
+                    "newText": edit.replacement,
+                }));
+            }
             actions.push(json!({
                 "title": fix.message,
                 "kind": "quickfix",
                 "diagnostics": [{
-                    "range": wide_span(session, &path, entry.diagnostic.span),
+                    "range": wide_span(session, &path, entry.diagnostic.span)?,
                     "code": entry.diagnostic.code,
                     "message": entry.diagnostic.message,
                 }],
-                "edit": { "changes": { to_uri(&path): edits } },
+                "edit": { "changes": { uri_for(&path, document_uris): edits } },
             }));
         }
     }
-    actions
+    Ok(actions)
 }
 
 /// The whole document, as the range a full-file edit replaces.
 fn whole_file(service: &Service, path: &str) -> Option<Value> {
     let session = service.session_of(path)?;
     let source = session.source(path)?;
-    let end = session.at_utf16(path, source.len() as u32)?;
+    let end = session.at_utf16(path, u32::try_from(source.len()).ok()?)?;
     Some(json!({
         "start": { "line": 0, "character": 0 },
         "end": { "line": end.line, "character": end.column },
     }))
+}
+
+fn formatted_edit(service: &Service, path: &str, value: &Value) -> Result<Option<Value>, String> {
+    match (value.get("text"), value.get("diagnostics")) {
+        (Some(Value::String(text)), None) => {
+            let range = whole_file(service, path)
+                .ok_or("the formatted document has no representable full range")?;
+            Ok(Some(json!({ "range": range, "newText": text })))
+        }
+        (None, Some(Value::Array(_))) => Ok(None),
+        _ => Err("format query returned an invalid result".to_string()),
+    }
 }
 
 /// Runs a positional query, converting the editor's UTF-16 column first.
@@ -330,213 +776,638 @@ fn whole_file(service: &Service, path: &str) -> Option<Value> {
 /// `fits` ranks by what already has the type and then by what would have it
 /// after a call, and drops anything the enclosing `uses` clause would not
 /// allow — so completion inherits all three for nothing.
-fn fitting(service: &mut Service, params: &Value) -> Vec<String> {
-    let Ok(hole) = at(service, params, "fits") else {
-        return Vec::new();
-    };
-    hole["fits"]
-        .as_array()
-        .map(|fits| {
-            fits.iter()
-                .filter_map(|fit| fit["text"].as_str())
-                .map(|text| text.split('(').next().unwrap_or(text).to_string())
-                .collect()
-        })
-        .unwrap_or_default()
+fn fitting(service: &mut Service, position: &LspPosition) -> Result<Vec<String>, String> {
+    let hole = at(service, position, "fits")?;
+    if hole.is_null() {
+        return Ok(Vec::new());
+    }
+    let fits = hole
+        .get("fits")
+        .and_then(Value::as_array)
+        .ok_or("fits query returned no fits array")?;
+    let mut ranked = Vec::with_capacity(fits.len());
+    for (index, fit) in fits.iter().enumerate() {
+        let text = fit
+            .get("text")
+            .and_then(Value::as_str)
+            .ok_or_else(|| format!("fit {index} has no text"))?;
+        ranked.push(text.split('(').next().unwrap_or(text).to_string());
+    }
+    Ok(ranked)
 }
 
-fn at(service: &mut Service, params: &Value, method: &str) -> Result<Value, String> {
-    let uri = document_uri(params).ok_or("no textDocument.uri")?;
-    let path = from_uri(&uri);
-    let line = params
-        .pointer("/position/line")
-        .and_then(Value::as_u64)
-        .unwrap_or(0) as u32;
-    let character = params
-        .pointer("/position/character")
-        .and_then(Value::as_u64)
-        .unwrap_or(0) as u32;
+struct LspPosition {
+    path: String,
+    line: u32,
+    character: u32,
+}
+
+fn lsp_position(params: &Value) -> Result<LspPosition, String> {
+    let (_, path) = document(params)?;
+    Ok(LspPosition {
+        path,
+        line: u32_at(params, "/position/line", "position.line")?,
+        character: u32_at(params, "/position/character", "position.character")?,
+    })
+}
+
+fn at(service: &mut Service, position: &LspPosition, method: &str) -> Result<Value, String> {
     // An editor counts a column in UTF-16 code units and the query service
     // counts it in characters, so the offset is what the two agree on.
-    let column = service
-        .session_of(&path)
-        .and_then(|session| {
-            let offset = session.offset_of_utf16(&path, line, character)?;
-            session.at(&path, offset).map(|at| at.column)
-        })
-        .unwrap_or(character);
+    let column = query_column(service, position)?;
     service.call(
         method,
-        &json!({ "file": path, "line": line, "column": column }),
+        &json!({ "file": position.path, "line": position.line, "column": column }),
     )
 }
 
+fn query_column(service: &Service, position: &LspPosition) -> Result<u32, String> {
+    let Some(session) = service.session_of(&position.path) else {
+        return Ok(position.character);
+    };
+    let offset = session
+        .offset_of_utf16(&position.path, position.line, position.character)
+        .ok_or("position does not fall on a UTF-16 boundary in the document")?;
+    session
+        .at(&position.path, offset)
+        .map(|at| at.column)
+        .ok_or_else(|| "position does not fall in the document".to_string())
+}
+
 fn rename_at(service: &mut Service, params: &Value) -> Result<Value, String> {
-    let uri = document_uri(params).ok_or("no textDocument.uri")?;
-    let path = from_uri(&uri);
-    let line = params
-        .pointer("/position/line")
-        .and_then(Value::as_u64)
-        .unwrap_or(0) as u32;
-    let character = params
-        .pointer("/position/character")
-        .and_then(Value::as_u64)
-        .unwrap_or(0) as u32;
+    let position = lsp_position(params)?;
     let new_name = params
         .get("newName")
         .and_then(Value::as_str)
         .ok_or("rename needs `newName`")?;
-    let column = service
-        .session_of(&path)
-        .and_then(|session| {
-            let offset = session.offset_of_utf16(&path, line, character)?;
-            session.at(&path, offset).map(|at| at.column)
-        })
-        .unwrap_or(character);
+    let column = query_column(service, &position)?;
     service.call(
         "rename",
         &json!({
-            "file": path,
-            "line": line,
+            "file": position.path,
+            "line": position.line,
             "column": column,
             "new_name": new_name,
         }),
     )
 }
 
-fn workspace_edit(service: &Service, versions: &HashMap<String, i64>, change: &Value) -> Value {
-    let mut document_changes = Vec::new();
-    for file_edits in change["edits"].as_array().into_iter().flatten() {
-        let Some(file) = file_edits["file"].as_str() else {
-            continue;
-        };
-        let Some(session) = service.session_of(file) else {
-            continue;
-        };
-        let edits: Vec<Value> = file_edits["edits"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|edit| {
-                let span = crate::span_of(edit);
-                let start = session.at_utf16(file, span.start)?;
-                let end = session.at_utf16(file, span.end)?;
-                Some(json!({
-                    "range": {
-                        "start": { "line": start.line, "character": start.column },
-                        "end": { "line": end.line, "character": end.column },
-                    },
-                    "newText": edit["replacement"],
-                }))
-            })
-            .collect();
-        document_changes.push(json!({
-            "textDocument": {
-                "uri": to_uri(file),
-                "version": versions.get(&version_key(file)),
-            },
-            "edits": edits,
-        }));
+fn workspace_edit(
+    service: &Service,
+    versions: &HashMap<String, i64>,
+    document_uris: &HashMap<String, String>,
+    capabilities: ClientCapabilities,
+    change: &Value,
+) -> Result<Value, String> {
+    let edit_groups = change
+        .get("edits")
+        .and_then(Value::as_array)
+        .ok_or("rename query returned no edits array")?;
+    let renames = change
+        .get("renames")
+        .and_then(Value::as_array)
+        .ok_or("rename query returned no renames array")?;
+    if !renames.is_empty() && !capabilities.rename_files {
+        return Err("the client does not support file-renaming workspace edits".to_string());
     }
-    for rename in change["renames"].as_array().into_iter().flatten() {
-        let (Some(old_file), Some(new_file)) =
-            (rename["old_file"].as_str(), rename["new_file"].as_str())
-        else {
-            continue;
-        };
+    let mut document_changes = Vec::new();
+    let mut changes = serde_json::Map::new();
+    let mut seen_edit_files = HashSet::new();
+    for (group_index, file_edits) in edit_groups.iter().enumerate() {
+        let file = file_edits
+            .get("file")
+            .and_then(Value::as_str)
+            .ok_or_else(|| format!("rename edit group {group_index} has no file"))?;
+        if !seen_edit_files.insert(version_key(file)) {
+            return Err(format!(
+                "rename query returned more than one edit group for `{file}`"
+            ));
+        }
+        let revision = file_edits
+            .get("revision")
+            .and_then(Value::as_u64)
+            .ok_or_else(|| format!("rename edit group for `{file}` has no revision"))?;
+        let session = service
+            .session_of(file)
+            .ok_or_else(|| format!("rename edit group refers to unknown file `{file}`"))?;
+        let current_revision = session
+            .revision(file)
+            .ok_or_else(|| format!("rename edit group refers to unknown file `{file}`"))?;
+        if revision != current_revision {
+            return Err(format!(
+                "rename edit group for `{file}` has stale revision {revision}; current revision is {current_revision}"
+            ));
+        }
+        let raw_edits = file_edits
+            .get("edits")
+            .and_then(Value::as_array)
+            .ok_or_else(|| format!("rename edit group for `{file}` has no edits array"))?;
+        let mut edits = Vec::with_capacity(raw_edits.len());
+        let mut spans = Vec::with_capacity(raw_edits.len());
+        for (edit_index, edit) in raw_edits.iter().enumerate() {
+            let replacement = edit
+                .get("replacement")
+                .and_then(Value::as_str)
+                .ok_or_else(|| {
+                    format!("rename edit {edit_index} for `{file}` has no replacement")
+                })?;
+            let span = rename_span(edit)
+                .map_err(|message| format!("rename edit {edit_index} for `{file}` {message}"))?;
+            if spans.iter().any(|previous: &wizc::span::Span| {
+                span.start < previous.end && previous.start < span.end
+                    || span.start == span.end
+                        && previous.start == previous.end
+                        && span.start == previous.start
+            }) {
+                return Err(format!(
+                    "rename edits for `{file}` overlap at byte span {}..{}",
+                    span.start, span.end
+                ));
+            }
+            spans.push(span);
+            let start = session.at_utf16(file, span.start).ok_or_else(|| {
+                format!("rename edit {edit_index} for `{file}` starts outside the source")
+            })?;
+            let end = session.at_utf16(file, span.end).ok_or_else(|| {
+                format!("rename edit {edit_index} for `{file}` ends outside the source")
+            })?;
+            edits.push(json!({
+                "range": {
+                    "start": { "line": start.line, "character": start.column },
+                    "end": { "line": end.line, "character": end.column },
+                },
+                "newText": replacement,
+            }));
+        }
+        let uri = uri_for(file, document_uris);
+        if capabilities.document_changes {
+            document_changes.push(json!({
+                "textDocument": {
+                    "uri": uri,
+                    "version": versions.get(&version_key(file)),
+                },
+                "edits": edits,
+            }));
+        } else {
+            changes
+                .entry(uri)
+                .or_insert_with(|| json!([]))
+                .as_array_mut()
+                .expect("workspace edit array")
+                .extend(edits);
+        }
+    }
+    let mut seen_renames = HashSet::new();
+    for (rename_index, rename) in renames.iter().enumerate() {
+        let old_file = rename
+            .get("old_file")
+            .and_then(Value::as_str)
+            .ok_or_else(|| format!("file rename {rename_index} has no old file"))?;
+        let new_file = rename
+            .get("new_file")
+            .and_then(Value::as_str)
+            .ok_or_else(|| format!("file rename {rename_index} has no new file"))?;
+        if !seen_renames.insert(version_key(old_file)) {
+            return Err(format!(
+                "rename query returned more than one file operation for `{old_file}`"
+            ));
+        }
+        let revision = rename
+            .get("revision")
+            .and_then(Value::as_u64)
+            .ok_or_else(|| format!("file rename for `{old_file}` has no revision"))?;
+        let session = service
+            .session_of(old_file)
+            .ok_or_else(|| format!("file rename refers to unknown file `{old_file}`"))?;
+        let current_revision = session
+            .revision(old_file)
+            .ok_or_else(|| format!("file rename refers to unknown file `{old_file}`"))?;
+        if revision != current_revision {
+            return Err(format!(
+                "file rename for `{old_file}` has stale revision {revision}; current revision is {current_revision}"
+            ));
+        }
         document_changes.push(json!({
             "kind": "rename",
-            "oldUri": to_uri(old_file),
+            "oldUri": uri_for(old_file, document_uris),
             "newUri": to_uri(new_file),
         }));
     }
-    json!({ "documentChanges": document_changes })
+    if capabilities.document_changes {
+        Ok(json!({ "documentChanges": document_changes }))
+    } else {
+        Ok(json!({ "changes": changes }))
+    }
 }
 
-fn publish(service: &mut Service, out: &mut dyn Write) -> std::io::Result<()> {
-    let Ok(found) = service.call("diagnostics", &json!({})) else {
-        return Ok(());
+fn rename_span(edit: &Value) -> Result<wizc::span::Span, &'static str> {
+    byte_span(edit)
+}
+
+fn byte_span(value: &Value) -> Result<wizc::span::Span, &'static str> {
+    let span = value
+        .get("span")
+        .and_then(Value::as_object)
+        .ok_or("has no byte span")?;
+    let start = span
+        .get("start")
+        .and_then(Value::as_u64)
+        .and_then(|offset| u32::try_from(offset).ok())
+        .ok_or("has an invalid span start")?;
+    let end = span
+        .get("end")
+        .and_then(Value::as_u64)
+        .and_then(|offset| u32::try_from(offset).ok())
+        .ok_or("has an invalid span end")?;
+    if end < start {
+        return Err("has a reversed byte span");
+    }
+    Ok(wizc::span::Span::new(start, end))
+}
+
+fn publish(
+    service: &mut Service,
+    out: &mut dyn Write,
+    document_uris: &HashMap<String, String>,
+    versions: &HashMap<String, i64>,
+    published_uris: &mut HashMap<String, String>,
+) -> std::io::Result<()> {
+    let publications = if service.sessions().next().is_none() {
+        Vec::new()
+    } else {
+        let found = match service.call("diagnostics", &json!({})) {
+            Ok(found) => found,
+            Err(message) => {
+                return show_error(out, &format!("diagnostics failed: {message}"));
+            }
+        };
+        let Some(all) = found.as_array() else {
+            return show_error(out, "diagnostics query returned no array");
+        };
+        match diagnostic_publications(service, document_uris, versions, all) {
+            Ok(publications) => publications,
+            Err(message) => {
+                return show_error(out, &format!("diagnostics were not published: {message}"));
+            }
+        }
     };
-    let all = found.as_array().cloned().unwrap_or_default();
+
+    let mut next_uris = HashMap::with_capacity(publications.len());
+    for (key, params) in &publications {
+        let Some(uri) = params.get("uri").and_then(Value::as_str) else {
+            return show_error(out, "a diagnostic publication has no URI");
+        };
+        if next_uris.insert(key.clone(), uri.to_string()).is_some() {
+            return show_error(out, "a file has more than one diagnostic publication");
+        }
+    }
+    let mut stale_uris: Vec<_> = published_uris
+        .iter()
+        .filter(|(key, uri)| next_uris.get(*key) != Some(*uri))
+        .map(|(_, uri)| uri.clone())
+        .collect();
+    stale_uris.sort();
+    for uri in stale_uris {
+        notify(
+            out,
+            "textDocument/publishDiagnostics",
+            json!({ "uri": uri, "diagnostics": [] }),
+        )?;
+    }
+    for (_, params) in publications {
+        notify(out, "textDocument/publishDiagnostics", params)?;
+    }
+    *published_uris = next_uris;
+    Ok(())
+}
+
+fn diagnostic_publications(
+    service: &Service,
+    document_uris: &HashMap<String, String>,
+    versions: &HashMap<String, i64>,
+    diagnostics: &[Value],
+) -> Result<Vec<(String, Value)>, String> {
+    let mut by_file: HashMap<String, Vec<Value>> = HashMap::new();
+    for (index, diagnostic) in diagnostics.iter().enumerate() {
+        let file = diagnostic
+            .get("file")
+            .and_then(Value::as_str)
+            .ok_or_else(|| format!("diagnostic {index} has no file"))?;
+        let severity = match diagnostic.get("severity").and_then(Value::as_str) {
+            Some("error") => 1,
+            Some("warning") => 2,
+            _ => return Err(format!("diagnostic {index} has an invalid severity")),
+        };
+        let code = diagnostic
+            .get("code")
+            .and_then(Value::as_str)
+            .ok_or_else(|| format!("diagnostic {index} has no code"))?;
+        let message = diagnostic
+            .get("message")
+            .and_then(Value::as_str)
+            .ok_or_else(|| format!("diagnostic {index} has no message"))?;
+        let range = wide_range(service, file, diagnostic)
+            .map_err(|reason| format!("diagnostic {index} {reason}"))?;
+        by_file.entry(version_key(file)).or_default().push(json!({
+            "range": range,
+            "severity": severity,
+            "code": code,
+            "source": "wzi",
+            "message": message,
+        }));
+    }
+
     // One notification per file, including the clean ones: an editor clears a
     // file's squiggles only when it is told the file has none.
     let mut files: Vec<String> = Vec::new();
+    let mut seen = HashSet::new();
     for session in service.sessions() {
         for path in session.files() {
-            if !files.contains(&path) {
+            if seen.insert(version_key(&path)) {
                 files.push(path);
             }
         }
     }
+    let mut publications = Vec::with_capacity(files.len());
     for file in files {
-        let session = service.session_of(&file);
-        let mine: Vec<Value> = all
-            .iter()
-            .filter(|d| d["file"].as_str() == Some(file.as_str()))
-            .map(|d| {
-                json!({
-                    "range": if session.is_some() {
-                        wide_range(service, &file, d)
-                    } else {
-                        byte_range(&d["start"], &d["end"])
-                    },
-                    "severity": if d["severity"] == "error" { 1 } else { 2 },
-                    "code": d["code"],
-                    "source": "wzi",
-                    "message": d["message"],
-                })
-            })
-            .collect();
-        notify(
-            out,
-            "textDocument/publishDiagnostics",
-            json!({ "uri": to_uri(&file), "diagnostics": mine }),
-        )?;
+        let key = version_key(&file);
+        let mine = by_file.remove(&key).unwrap_or_default();
+        let mut params = json!({ "uri": uri_for(&file, document_uris), "diagnostics": mine });
+        if let Some(version) = versions.get(&key) {
+            params["version"] = json!(version);
+        }
+        publications.push((key, params));
     }
-    Ok(())
+    if let Some(unowned) = by_file.keys().next() {
+        return Err(format!("a diagnostic refers to unknown file `{unowned}`"));
+    }
+    Ok(publications)
 }
 
-fn completion_kind(kind: &str) -> u32 {
-    match kind {
-        "function" | "builtin" => 3,
-        "constant" => 21,
-        "struct" => 22,
-        "enum" => 13,
-        "variant" => 20,
-        "module" => 9,
-        _ => 6,
-    }
+fn completion_kind(kind: &str, capabilities: ClientCapabilities) -> Option<u32> {
+    let (exact, fallback) = match kind {
+        "function" | "builtin" => (3, 3),
+        "constant" => (21, 12),
+        "struct" => (22, 7),
+        "enum" => (13, 13),
+        "variant" => (20, 13),
+        "module" => (9, 9),
+        "binding" | "parameter" => (6, 6),
+        _ => return None,
+    };
+    Some(if capabilities.supports_completion_kind(exact) {
+        exact
+    } else {
+        fallback
+    })
 }
 
 /// A range whose columns are UTF-16 code units, as LSP counts them.
-fn wide_range(service: &Service, file: &str, value: &Value) -> Value {
-    let span = crate::span_of(value);
-    match service.session_of(file) {
-        Some(session) => wide_span(session, file, span),
-        None => byte_range(&value["start"], &value["end"]),
+fn wide_range(service: &Service, file: &str, value: &Value) -> Result<Value, String> {
+    let span = byte_span(value).map_err(str::to_string)?;
+    let session = service
+        .session_of(file)
+        .ok_or_else(|| format!("refers to unknown file `{file}`"))?;
+    wide_span(session, file, span)
+}
+
+fn wide_span(
+    session: &wizc::api::Session,
+    file: &str,
+    span: wizc::span::Span,
+) -> Result<Value, String> {
+    if span.end < span.start {
+        return Err("span end precedes its start".to_string());
+    }
+    let start = session
+        .at_utf16(file, span.start)
+        .ok_or("span start does not fall on a source boundary")?;
+    let end = session
+        .at_utf16(file, span.end)
+        .ok_or("span end does not fall on a source boundary")?;
+    Ok(json!({
+        "start": { "line": start.line, "character": start.column },
+        "end": { "line": end.line, "character": end.column },
+    }))
+}
+
+struct MessageParts {
+    id: Option<Value>,
+    method: String,
+    params: Value,
+}
+
+struct MessageError {
+    id: Value,
+    code: i32,
+    message: &'static str,
+}
+
+fn notification_method(method: &str) -> bool {
+    matches!(
+        method,
+        "initialized"
+            | "exit"
+            | "textDocument/didOpen"
+            | "textDocument/didChange"
+            | "textDocument/didSave"
+            | "textDocument/didClose"
+    )
+}
+
+fn request_method(method: &str) -> bool {
+    matches!(
+        method,
+        "initialize"
+            | "shutdown"
+            | "textDocument/hover"
+            | "textDocument/definition"
+            | "textDocument/rename"
+            | "textDocument/completion"
+            | "textDocument/codeAction"
+            | "textDocument/formatting"
+    )
+}
+
+#[derive(Clone, Copy)]
+struct ClientCapabilities {
+    document_changes: bool,
+    rename_files: bool,
+    code_action_literals: bool,
+    completion_preselect: bool,
+    completion_kind_mask: u32,
+}
+
+impl Default for ClientCapabilities {
+    fn default() -> Self {
+        ClientCapabilities {
+            document_changes: false,
+            rename_files: false,
+            code_action_literals: false,
+            completion_preselect: false,
+            completion_kind_mask: (1_u32 << 19) - 2,
+        }
     }
 }
 
-fn wide_span(session: &wizc::api::Session, file: &str, span: wizc::span::Span) -> Value {
-    let start = session.at_utf16(file, span.start);
-    let end = session.at_utf16(file, span.end);
-    match (start, end) {
-        (Some(start), Some(end)) => json!({
-            "start": { "line": start.line, "character": start.column },
-            "end": { "line": end.line, "character": end.column },
-        }),
-        _ => json!({
-            "start": { "line": 0, "character": 0 },
-            "end": { "line": 0, "character": 0 },
-        }),
+impl ClientCapabilities {
+    fn from_initialize(params: &Value) -> Result<ClientCapabilities, String> {
+        if let Some(capabilities) = params.get("capabilities")
+            && !capabilities.is_object()
+        {
+            return Err("capabilities must be an object".to_string());
+        }
+        if let Some(encodings) = params.pointer("/capabilities/general/positionEncodings") {
+            let encodings = encodings
+                .as_array()
+                .ok_or("general.positionEncodings must be an array")?;
+            if encodings.iter().any(|encoding| !encoding.is_string()) {
+                return Err("general.positionEncodings must contain strings".to_string());
+            }
+            if !encodings.iter().any(|encoding| encoding == "utf-16") {
+                return Err("the client must support UTF-16 positions".to_string());
+            }
+        }
+        let document_changes =
+            match params.pointer("/capabilities/workspace/workspaceEdit/documentChanges") {
+                Some(value) => value
+                    .as_bool()
+                    .ok_or("workspaceEdit.documentChanges must be boolean")?,
+                None => false,
+            };
+        let rename_files = match params
+            .pointer("/capabilities/workspace/workspaceEdit/resourceOperations")
+        {
+            Some(value) => {
+                let operations = value
+                    .as_array()
+                    .ok_or("workspaceEdit.resourceOperations must be an array")?;
+                if operations.iter().any(|operation| !operation.is_string()) {
+                    return Err("workspaceEdit.resourceOperations must contain strings".to_string());
+                }
+                operations.iter().any(|operation| operation == "rename")
+            }
+            None => false,
+        };
+        let code_action_literals = match params.pointer("/capabilities/textDocument/codeAction") {
+            Some(value) => {
+                let code_action = value
+                    .as_object()
+                    .ok_or("textDocument.codeAction must be an object")?;
+                match code_action.get("codeActionLiteralSupport") {
+                    Some(value) => {
+                        let support = value
+                            .as_object()
+                            .ok_or("codeActionLiteralSupport must be an object")?;
+                        let kinds = support
+                            .get("codeActionKind")
+                            .and_then(Value::as_object)
+                            .and_then(|kind| kind.get("valueSet"))
+                            .and_then(Value::as_array)
+                            .ok_or(
+                                "codeActionLiteralSupport.codeActionKind.valueSet must be an array",
+                            )?;
+                        if kinds.iter().any(|kind| !kind.is_string()) {
+                            return Err(
+                                    "codeActionLiteralSupport.codeActionKind.valueSet must contain strings"
+                                        .to_string(),
+                                );
+                        }
+                        true
+                    }
+                    None => false,
+                }
+            }
+            None => false,
+        };
+        let completion_preselect = match params
+            .pointer("/capabilities/textDocument/completion/completionItem/preselectSupport")
+        {
+            Some(value) => value
+                .as_bool()
+                .ok_or("completionItem.preselectSupport must be boolean")?,
+            None => false,
+        };
+        let completion_kind_mask = match params
+            .pointer("/capabilities/textDocument/completion/completionItemKind/valueSet")
+        {
+            Some(value) => {
+                let kinds = value
+                    .as_array()
+                    .ok_or("completionItemKind.valueSet must be an array")?;
+                let mut mask = 0_u32;
+                for kind in kinds {
+                    let kind = kind
+                        .as_u64()
+                        .filter(|kind| *kind <= i32::MAX as u64)
+                        .ok_or("completionItemKind.valueSet must contain LSP unsigned integers")?;
+                    if (1..=25).contains(&kind) {
+                        mask |= 1_u32 << kind;
+                    }
+                }
+                mask
+            }
+            None => ClientCapabilities::default().completion_kind_mask,
+        };
+        Ok(ClientCapabilities {
+            document_changes,
+            rename_files: document_changes && rename_files,
+            code_action_literals,
+            completion_preselect,
+            completion_kind_mask,
+        })
+    }
+
+    fn supports_completion_kind(self, kind: u32) -> bool {
+        self.completion_kind_mask & (1_u32 << kind) != 0
     }
 }
 
-fn byte_range(start: &Value, end: &Value) -> Value {
-    json!({
-        "start": { "line": start["line"], "character": start["column"] },
-        "end": { "line": end["line"], "character": end["column"] },
-    })
+fn message_parts(message: Value) -> Result<MessageParts, MessageError> {
+    let Value::Object(mut object) = message else {
+        return Err(MessageError {
+            id: Value::Null,
+            code: -32600,
+            message: "an LSP message must be an object",
+        });
+    };
+    let id = object.remove("id");
+    if id.as_ref().is_some_and(|id| {
+        !id.is_string()
+            && !id
+                .as_i64()
+                .and_then(|number| i32::try_from(number).ok())
+                .is_some()
+    }) {
+        return Err(MessageError {
+            id: Value::Null,
+            code: -32600,
+            message: "an LSP request id must be a string or signed 32-bit integer",
+        });
+    }
+    let error_id = id.clone().unwrap_or(Value::Null);
+    if object.get("jsonrpc").and_then(Value::as_str) != Some("2.0") {
+        return Err(MessageError {
+            id: error_id,
+            code: -32600,
+            message: "an LSP message needs jsonrpc 2.0",
+        });
+    }
+    let Some(method) = object.remove("method").and_then(|method| match method {
+        Value::String(method) => Some(method),
+        _ => None,
+    }) else {
+        return Err(MessageError {
+            id: error_id,
+            code: -32600,
+            message: "an LSP message needs a string method",
+        });
+    };
+    let params = match object.remove("params") {
+        None | Some(Value::Null) => json!({}),
+        Some(params) => params,
+    };
+    Ok(MessageParts { id, method, params })
 }
 
 fn document_uri(params: &Value) -> Option<String> {
@@ -546,65 +1417,142 @@ fn document_uri(params: &Value) -> Option<String> {
         .map(str::to_string)
 }
 
-fn document_version(params: &Value) -> Option<i64> {
-    params
+fn document(params: &Value) -> Result<(String, String), String> {
+    let uri = document_uri(params).ok_or("request needs textDocument.uri")?;
+    let path = from_uri(&uri)?;
+    Ok((uri, path))
+}
+
+fn document_version(params: &Value) -> Result<i64, String> {
+    let version = params
         .pointer("/textDocument/version")
         .and_then(Value::as_i64)
+        .ok_or("textDocument.version must be a signed 32-bit integer")?;
+    i32::try_from(version)
+        .map(i64::from)
+        .map_err(|_| "textDocument.version must be a signed 32-bit integer".to_string())
 }
 
 fn version_key(path: &str) -> String {
-    let path = path.replace('\\', "/");
-    if cfg!(windows) {
-        path.to_ascii_lowercase()
-    } else {
-        path
-    }
+    wizc::project::file_key(path)
 }
 
-fn root_path(params: &Value) -> Option<String> {
-    params
-        .get("rootUri")
-        .and_then(Value::as_str)
-        .map(from_uri)
-        .or_else(|| {
-            params
-                .pointer("/workspaceFolders/0/uri")
-                .and_then(Value::as_str)
-                .map(from_uri)
-        })
-        .or_else(|| {
-            params
-                .get("rootPath")
-                .and_then(Value::as_str)
-                .map(str::to_string)
-        })
+fn u32_at(params: &Value, pointer: &str, name: &str) -> Result<u32, String> {
+    let value = params
+        .pointer(pointer)
+        .ok_or_else(|| format!("request needs {name}"))?;
+    let number = value
+        .as_u64()
+        .ok_or_else(|| format!("{name} must be an unsigned integer"))?;
+    u32::try_from(number).map_err(|_| format!("{name} is too large"))
+}
+
+fn uri_for(path: &str, document_uris: &HashMap<String, String>) -> String {
+    document_uris
+        .get(&version_key(path))
+        .cloned()
+        .unwrap_or_else(|| to_uri(path))
+}
+
+fn root_path(params: &Value) -> Result<Option<String>, String> {
+    if let Some(value) = params.get("rootUri")
+        && !value.is_null()
+    {
+        let uri = value.as_str().ok_or("rootUri must be a URI or null")?;
+        return from_uri(uri).map(Some);
+    }
+    if let Some(value) = params.pointer("/workspaceFolders/0/uri") {
+        let uri = value
+            .as_str()
+            .ok_or("workspace folder URI must be a string")?;
+        return from_uri(uri).map(Some);
+    }
+    match params.get("rootPath") {
+        Some(value) if !value.is_null() => value
+            .as_str()
+            .map(|path| Some(path.to_string()))
+            .ok_or_else(|| "rootPath must be a path or null".to_string()),
+        _ => Ok(None),
+    }
 }
 
 /// `file:///C:/a/b.wzi` is a Windows path; `file:///home/u/b.wzi` is not.
-fn from_uri(uri: &str) -> String {
-    let Some(path) = uri.strip_prefix("file://") else {
-        return percent_decode(uri);
-    };
-    let decoded = if path.starts_with('/') {
-        percent_decode(path)
-    } else if let Some(path) = path.strip_prefix("localhost/") {
-        format!("/{}", percent_decode(path))
-    } else {
-        format!("//{}", percent_decode(path))
-    };
-    // A drive letter means the leading slash is part of the URI, not the path.
-    match decoded.strip_prefix('/') {
-        Some(rest) if rest.len() > 1 && rest.as_bytes()[1] == b':' => rest.to_string(),
-        _ => decoded,
+fn from_uri(uri: &str) -> Result<String, String> {
+    if wizc::project::is_virtual_uri(uri) {
+        return Ok(uri.to_string());
     }
+    let (scheme, hierarchy) = uri.split_once(':').ok_or("document URI needs a scheme")?;
+    if !scheme.eq_ignore_ascii_case("file") {
+        return Err("document URI has an invalid scheme".to_string());
+    }
+    if hierarchy.contains(['?', '#']) {
+        return Err("file URI must not have a query or fragment".to_string());
+    }
+    if hierarchy.contains('\\') {
+        return Err("file URI path must use forward slashes".to_string());
+    }
+
+    let decoded = if let Some(authority_and_path) = hierarchy.strip_prefix("//") {
+        let Some(slash) = authority_and_path.find('/') else {
+            return Err("file URI needs an absolute path".to_string());
+        };
+        let authority = percent_decode(&authority_and_path[..slash])?;
+        let path = &authority_and_path[slash..];
+        let path = percent_decode_path(path)?;
+        if authority.is_empty() || authority.eq_ignore_ascii_case("localhost") {
+            path
+        } else {
+            if authority.chars().any(|character| {
+                character.is_control()
+                    || character.is_whitespace()
+                    || matches!(character, '/' | '\\' | '@' | '?' | '#')
+            }) {
+                return Err("file URI has an invalid authority".to_string());
+            }
+            if !cfg!(windows) {
+                return Err("non-local file URI cannot be mapped on this platform".to_string());
+            }
+            format!("//{authority}{path}")
+        }
+    } else if hierarchy.starts_with('/') {
+        percent_decode_path(hierarchy)?
+    } else {
+        return Err("file URI needs an absolute path".to_string());
+    };
+    if decoded.contains('\0') {
+        return Err("file URI path contains a null byte".to_string());
+    }
+    // A drive letter means the leading slash is part of the URI, not the path.
+    Ok(match decoded.strip_prefix('/') {
+        Some(rest)
+            if cfg!(windows)
+                && rest.len() > 1
+                && rest.as_bytes()[0].is_ascii_alphabetic()
+                && rest.as_bytes()[1] == b':' =>
+        {
+            rest.to_string()
+        }
+        _ => decoded,
+    })
 }
 
 fn to_uri(path: &str) -> String {
-    if path.starts_with("file://") {
+    if path
+        .get(..7)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("file://"))
+        || wizc::project::is_virtual_uri(path)
+    {
         return path.to_string();
     }
-    let slashed = percent_encode(&path.replace('\\', "/"));
-    if let Some(unc) = slashed.strip_prefix("//") {
+    let path = if cfg!(windows) {
+        path.replace('\\', "/")
+    } else {
+        path.to_string()
+    };
+    let slashed = percent_encode(&path);
+    if cfg!(windows)
+        && let Some(unc) = slashed.strip_prefix("//")
+    {
         return format!("file://{unc}");
     }
     if slashed.starts_with('/') {
@@ -614,23 +1562,42 @@ fn to_uri(path: &str) -> String {
     }
 }
 
-fn percent_decode(text: &str) -> String {
+fn percent_decode(text: &str) -> Result<String, String> {
     let bytes = text.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
     while i < bytes.len() {
-        if bytes[i] == b'%' && i + 2 < bytes.len() {
-            let hex = std::str::from_utf8(&bytes[i + 1..i + 3]).unwrap_or("");
-            if let Ok(byte) = u8::from_str_radix(hex, 16) {
-                out.push(byte);
-                i += 3;
-                continue;
-            }
+        if bytes[i] == b'%' {
+            let Some(hex) = bytes.get(i + 1..i + 3) else {
+                return Err("file URI has an incomplete percent escape".to_string());
+            };
+            let hex = std::str::from_utf8(hex)
+                .map_err(|_| "file URI has an invalid percent escape".to_string())?;
+            let byte = u8::from_str_radix(hex, 16)
+                .map_err(|_| "file URI has an invalid percent escape".to_string())?;
+            out.push(byte);
+            i += 3;
+            continue;
         }
         out.push(bytes[i]);
         i += 1;
     }
-    String::from_utf8_lossy(&out).into_owned()
+    String::from_utf8(out).map_err(|_| "file URI contains invalid UTF-8".to_string())
+}
+
+fn percent_decode_path(path: &str) -> Result<String, String> {
+    let mut decoded = String::with_capacity(path.len());
+    for (index, segment) in path.split('/').enumerate() {
+        if index > 0 {
+            decoded.push('/');
+        }
+        let segment = percent_decode(segment)?;
+        if segment.contains('/') || cfg!(windows) && segment.contains('\\') {
+            return Err("file URI has an encoded path separator".to_string());
+        }
+        decoded.push_str(&segment);
+    }
+    Ok(decoded)
 }
 
 fn percent_encode(text: &str) -> String {
@@ -651,38 +1618,217 @@ fn percent_encode(text: &str) -> String {
 enum Frame {
     Message(Value),
     Eof,
-    Malformed(&'static str),
+    Malformed(String),
+    Unrecoverable(String),
+    Io(std::io::Error),
 }
 
 fn read_message(input: &mut dyn BufRead) -> Frame {
-    let mut length = None;
-    let mut header = String::new();
+    read_message_with_limits(
+        input,
+        MAX_MESSAGE_BYTES,
+        MAX_HEADER_LINE_BYTES,
+        MAX_HEADER_BYTES,
+    )
+}
+
+fn read_message_with_limits(
+    input: &mut dyn BufRead,
+    message_limit: usize,
+    header_line_limit: usize,
+    header_block_limit: usize,
+) -> Frame {
+    let mut length = None::<u64>;
+    let mut saw_length = false;
+    let mut saw_content_type = false;
+    let mut ambiguous_length = false;
+    let mut malformed = None;
+    let mut header_bytes = 0usize;
+    let mut saw_header = false;
     loop {
-        header.clear();
-        match input.read_line(&mut header) {
-            Ok(0) => return Frame::Eof,
-            Ok(_) => {}
-            Err(_) => return Frame::Eof,
+        let (line, ending) =
+            match crate::wire::read_line_with_limit_and_ending(input, header_line_limit) {
+                Ok(DetailedLine::Bytes(line, ending)) => (line, ending),
+                Ok(DetailedLine::Eof) if !saw_header => return Frame::Eof,
+                Ok(DetailedLine::Eof) => {
+                    return Frame::Malformed(
+                        "the LSP headers have no terminating blank line".into(),
+                    );
+                }
+                Ok(DetailedLine::TooLong) => {
+                    return Frame::Unrecoverable(format!(
+                        "an LSP header exceeds the {header_line_limit}-byte limit"
+                    ));
+                }
+                Err(error) => return Frame::Io(error),
+            };
+        saw_header = true;
+        if ending != LineEnding::CrLf {
+            malformed.get_or_insert_with(|| "every LSP header line must end with CRLF".to_string());
         }
-        let line = header.trim_end();
+        header_bytes = header_bytes.saturating_add(line.len() + ending.byte_len());
+        if header_bytes > header_block_limit {
+            malformed.get_or_insert_with(|| {
+                format!("LSP headers exceed the {header_block_limit}-byte limit")
+            });
+        }
+        if header_bytes > MAX_HEADER_BYTES {
+            return Frame::Unrecoverable(format!(
+                "LSP headers exceed the {MAX_HEADER_BYTES}-byte transport limit"
+            ));
+        }
         if line.is_empty() {
             break;
         }
-        if let Some(value) = line.strip_prefix("Content-Length:") {
-            length = value.trim().parse::<usize>().ok();
+        if !line.is_ascii() {
+            malformed.get_or_insert_with(|| "an LSP header is not ASCII".to_string());
+            continue;
+        }
+        let line = std::str::from_utf8(&line).expect("ASCII is UTF-8");
+        let Some((name, value)) = line.split_once(':') else {
+            malformed.get_or_insert_with(|| "an LSP header needs a `:` separator".to_string());
+            continue;
+        };
+        if name.eq_ignore_ascii_case("Content-Length") {
+            let value = value.trim();
+            let parsed = (!value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit()))
+                .then(|| value.parse::<u64>().ok())
+                .flatten();
+            if saw_length {
+                ambiguous_length |= parsed != length;
+                malformed.get_or_insert_with(|| {
+                    "an LSP message has more than one Content-Length header".to_string()
+                });
+            } else {
+                saw_length = true;
+                length = parsed;
+                if parsed.is_none() {
+                    malformed.get_or_insert_with(|| {
+                        "the LSP Content-Length is not an unsigned decimal integer".to_string()
+                    });
+                }
+            }
+        } else if name.eq_ignore_ascii_case("Content-Type") {
+            if saw_content_type {
+                malformed.get_or_insert_with(|| {
+                    "an LSP message has more than one Content-Type header".to_string()
+                });
+            } else {
+                saw_content_type = true;
+                if let Err(message) = validate_content_type(value.trim()) {
+                    malformed.get_or_insert(message);
+                }
+            }
         }
     }
+    if ambiguous_length {
+        return Frame::Unrecoverable(
+            "conflicting Content-Length headers make the frame boundary ambiguous".to_string(),
+        );
+    }
     let Some(length) = length else {
-        return Frame::Malformed("a message needs a Content-Length header");
+        return Frame::Unrecoverable(
+            malformed.unwrap_or_else(|| "a message needs a Content-Length header".to_string()),
+        );
     };
-    let mut body = vec![0u8; length];
-    if input.read_exact(&mut body).is_err() {
-        return Frame::Malformed("the message is shorter than its Content-Length");
+    if length > MAX_MESSAGE_BYTES as u64 {
+        return Frame::Unrecoverable(format!(
+            "the LSP message exceeds the {MAX_MESSAGE_BYTES}-byte transport limit"
+        ));
+    }
+    if let Some(why) = malformed {
+        return match discard_exact(input, length) {
+            Ok(true) => Frame::Malformed(why),
+            Ok(false) => {
+                Frame::Malformed("the message is shorter than its Content-Length".to_string())
+            }
+            Err(error) => Frame::Io(error),
+        };
+    }
+    if length > message_limit as u64 {
+        return match discard_exact(input, length) {
+            Ok(true) => Frame::Malformed(format!(
+                "the LSP message exceeds the {message_limit}-byte limit"
+            )),
+            Ok(false) => {
+                Frame::Malformed("the message is shorter than its Content-Length".to_string())
+            }
+            Err(error) => Frame::Io(error),
+        };
+    }
+    let length = length as usize;
+    let mut body = Vec::new();
+    if body.try_reserve_exact(length).is_err() {
+        return match discard_exact(input, length as u64) {
+            Ok(true) => Frame::Malformed("the LSP message cannot be allocated".to_string()),
+            Ok(false) => {
+                Frame::Malformed("the message is shorter than its Content-Length".to_string())
+            }
+            Err(error) => Frame::Io(error),
+        };
+    }
+    body.resize(length, 0);
+    if let Err(error) = input.read_exact(&mut body) {
+        return if error.kind() == std::io::ErrorKind::UnexpectedEof {
+            Frame::Malformed("the message is shorter than its Content-Length".to_string())
+        } else {
+            Frame::Io(error)
+        };
     }
     match serde_json::from_slice(&body) {
         Ok(value) => Frame::Message(value),
-        Err(_) => Frame::Malformed("the message body is not JSON"),
+        Err(_) => Frame::Malformed("the message body is not JSON".to_string()),
     }
+}
+
+fn validate_content_type(value: &str) -> Result<(), String> {
+    let mut parts = value.split(';');
+    let media_type = parts.next().unwrap_or_default().trim();
+    if !media_type.eq_ignore_ascii_case("application/vscode-jsonrpc") {
+        return Err("the LSP Content-Type must be application/vscode-jsonrpc".to_string());
+    }
+    let mut saw_charset = false;
+    for parameter in parts {
+        let Some((name, value)) = parameter.split_once('=') else {
+            return Err("the LSP Content-Type has an invalid parameter".to_string());
+        };
+        if !name.trim().eq_ignore_ascii_case("charset") {
+            continue;
+        }
+        if saw_charset {
+            return Err("the LSP Content-Type has more than one charset".to_string());
+        }
+        saw_charset = true;
+        let charset = value.trim();
+        let charset = if let Some(charset) = charset.strip_prefix('"') {
+            charset
+                .strip_suffix('"')
+                .filter(|value| !value.contains('"'))
+                .ok_or_else(|| "the LSP Content-Type charset has invalid quoting".to_string())?
+        } else if charset.contains('"') {
+            return Err("the LSP Content-Type charset has invalid quoting".to_string());
+        } else {
+            charset
+        };
+        if !charset.eq_ignore_ascii_case("utf-8") && !charset.eq_ignore_ascii_case("utf8") {
+            return Err("the LSP Content-Type charset must be UTF-8".to_string());
+        }
+    }
+    Ok(())
+}
+
+fn discard_exact(input: &mut dyn BufRead, mut remaining: u64) -> std::io::Result<bool> {
+    while remaining > 0 {
+        let available = input.fill_buf()?;
+        if available.is_empty() {
+            return Ok(false);
+        }
+        let wanted = usize::try_from(remaining).unwrap_or(usize::MAX);
+        let consumed = available.len().min(wanted);
+        input.consume(consumed);
+        remaining -= consumed as u64;
+    }
+    Ok(true)
 }
 
 fn write_message(out: &mut dyn Write, payload: &Value) -> std::io::Result<()> {
@@ -712,6 +1858,28 @@ fn error(out: &mut dyn Write, id: Value, code: i32, message: &str) -> std::io::R
     )
 }
 
+fn invalid_params(out: &mut dyn Write, id: Option<Value>, message: &str) -> std::io::Result<()> {
+    match id {
+        Some(id) => error(out, id, -32602, message),
+        None => Ok(()),
+    }
+}
+
+fn request_failed(out: &mut dyn Write, id: Option<Value>, message: &str) -> std::io::Result<()> {
+    match id {
+        Some(id) => error(out, id, -32803, message),
+        None => Ok(()),
+    }
+}
+
+fn show_error(out: &mut dyn Write, message: &str) -> std::io::Result<()> {
+    notify(
+        out,
+        "window/showMessage",
+        json!({ "type": 1, "message": format!("Wizzy: {message}") }),
+    )
+}
+
 fn notify(out: &mut dyn Write, method: &str, params: Value) -> std::io::Result<()> {
     write_message(
         out,
@@ -727,7 +1895,10 @@ mod tests {
 
     use crate::serve::tests::{PROGRAM, scratch};
 
-    use super::to_uri;
+    use super::{
+        ClientCapabilities, LspPosition, completion_items, definition_location,
+        diagnostic_publications, hover_text, query_column, to_uri, workspace_edit,
+    };
 
     /// Frames a script the way an editor does, runs the server, and unframes
     /// what came back.
@@ -775,13 +1946,40 @@ mod tests {
             .position(|window| window == needle)
     }
 
+    fn code_action_initialize_params() -> Value {
+        json!({
+            "capabilities": {
+                "textDocument": {
+                    "codeAction": {
+                        "codeActionLiteralSupport": {
+                            "codeActionKind": { "valueSet": ["", "quickfix"] },
+                        },
+                    },
+                },
+            },
+        })
+    }
+
     fn opened(path: &str, text: &str) -> Vec<Value> {
         vec![
-            json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {} }),
+            json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": code_action_initialize_params(),
+            }),
+            json!({ "jsonrpc": "2.0", "method": "initialized", "params": {} }),
             json!({
                 "jsonrpc": "2.0",
                 "method": "textDocument/didOpen",
-                "params": { "textDocument": { "uri": to_uri(path), "text": text } },
+                "params": {
+                    "textDocument": {
+                        "uri": to_uri(path),
+                        "languageId": "wizzy",
+                        "version": 1,
+                        "text": text,
+                    },
+                },
             }),
         ]
     }
@@ -830,9 +2028,100 @@ mod tests {
         assert_eq!(capabilities["definitionProvider"], json!(true));
         assert_eq!(capabilities["renameProvider"], json!(true));
         assert_eq!(capabilities["documentFormattingProvider"], json!(true));
-        assert_eq!(capabilities["codeActionProvider"], json!(true));
+        assert_eq!(capabilities["codeActionProvider"], json!(false));
         // Positions cross the wire in UTF-16, and the server says so.
         assert_eq!(capabilities["positionEncoding"], json!("utf-16"));
+
+        let supported = talk(&script(&[
+            &[json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": code_action_initialize_params(),
+            })],
+            &bye(),
+        ]));
+        assert_eq!(
+            supported[0]["result"]["capabilities"]["codeActionProvider"]["codeActionKinds"],
+            json!(["quickfix"])
+        );
+    }
+
+    #[test]
+    fn requests_wait_for_exactly_one_initialize() {
+        let out = talk(&script(&[
+            &[
+                json!({
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "method": "textDocument/hover",
+                    "params": {},
+                }),
+                json!({ "jsonrpc": "2.0", "id": 2, "method": "initialize", "params": {} }),
+                json!({ "jsonrpc": "2.0", "id": 3, "method": "initialize", "params": {} }),
+            ],
+            &bye(),
+        ]));
+        assert_eq!(reply(&out, 1)["error"]["code"], -32002);
+        assert!(reply(&out, 2)["result"].is_object());
+        assert_eq!(reply(&out, 3)["error"]["code"], -32600);
+    }
+
+    #[test]
+    fn initialize_refuses_a_position_encoding_the_server_cannot_honor() {
+        let out = talk(&[
+            json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": {
+                    "capabilities": { "general": { "positionEncodings": ["utf-8"] } },
+                },
+            }),
+            json!({ "jsonrpc": "2.0", "id": 2, "method": "initialize", "params": {} }),
+            json!({ "jsonrpc": "2.0", "id": 3, "method": "shutdown", "params": {} }),
+            json!({ "jsonrpc": "2.0", "method": "exit", "params": {} }),
+        ]);
+        assert_eq!(reply(&out, 1)["error"]["code"], -32602);
+        assert!(reply(&out, 2)["result"].is_object());
+    }
+
+    #[test]
+    fn initialized_publishes_the_workspace_loaded_during_initialize() {
+        let root = std::env::temp_dir().join(format!(
+            "wzi-lsp-initialized-{}-{}",
+            std::process::id(),
+            std::thread::current()
+                .name()
+                .unwrap_or("test")
+                .replace("::", "_")
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("src")).expect("project source directory");
+        std::fs::write(root.join("src/main.wzi"), BROKEN).expect("broken project entry");
+        let out = talk(&script(&[
+            &[
+                json!({
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "method": "initialize",
+                    "params": { "rootPath": root.to_string_lossy() },
+                }),
+                json!({ "jsonrpc": "2.0", "method": "initialized", "params": {} }),
+            ],
+            &bye(),
+        ]));
+        let diagnostics =
+            publishes(&out, "main.wzi").expect("workspace diagnostics")["params"]["diagnostics"]
+                .as_array()
+                .expect("diagnostics");
+        assert!(
+            diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic["code"] == "missing-effect"),
+            "{diagnostics:?}"
+        );
+        std::fs::remove_dir_all(root).expect("remove scratch project");
     }
 
     #[test]
@@ -863,14 +2152,21 @@ mod tests {
                 "jsonrpc": "2.0",
                 "id": 1,
                 "method": "initialize",
-                "params": { "rootPath": root.display().to_string() },
+                "params": {
+                    "rootPath": root.display().to_string(),
+                    "capabilities": {
+                        "workspace": { "workspaceEdit": { "documentChanges": true } },
+                    },
+                },
             })],
+            &[json!({ "jsonrpc": "2.0", "method": "initialized", "params": {} })],
             &[json!({
                 "jsonrpc": "2.0",
                 "method": "textDocument/didOpen",
                 "params": {
                     "textDocument": {
                         "uri": to_uri(&models.display().to_string()),
+                        "languageId": "wizzy",
                         "version": 7,
                         "text": models_source,
                     },
@@ -892,6 +2188,14 @@ mod tests {
             .as_array()
             .expect("document changes")
             .clone();
+        let diagnostics = out
+            .iter()
+            .rfind(|message| {
+                message["method"] == "textDocument/publishDiagnostics"
+                    && message["params"]["uri"] == document["uri"]
+            })
+            .expect("versioned diagnostics");
+        assert_eq!(diagnostics["params"]["version"], 7);
         assert_eq!(changes.len(), 2, "{changes:?}");
         assert!(
             changes.iter().any(|change| {
@@ -916,6 +2220,207 @@ mod tests {
                 .as_array()
                 .is_some_and(|edits| edits.iter().any(|edit| edit["newText"] == "describe_user"))
         }));
+        std::fs::remove_dir_all(root).expect("remove scratch project");
+    }
+
+    #[test]
+    fn workspace_edit_schema_errors_abort_the_whole_refactor() {
+        let path = "untitled:atomic-rename.wzi";
+        let mut service = crate::queries::Service::new();
+        service
+            .open_buffer(path, PROGRAM.to_string())
+            .expect("open buffer");
+        let versions = std::collections::HashMap::new();
+        let uris = std::collections::HashMap::new();
+        let valid_group = || {
+            json!({
+                "file": path,
+                "revision": 0,
+                "edits": [{
+                    "span": { "start": 0, "end": 2 },
+                    "replacement": "fn",
+                }],
+            })
+        };
+        let cases = [
+            (
+                json!({
+                    "edits": [
+                        valid_group(),
+                        {
+                            "file": "untitled:unknown.wzi",
+                            "revision": 0,
+                            "edits": [],
+                        },
+                    ],
+                    "renames": [],
+                }),
+                "unknown file",
+            ),
+            (
+                json!({
+                    "edits": [{
+                        "file": path,
+                        "revision": 0,
+                        "edits": [{
+                            "span": { "start": 0, "end": u64::from(u32::MAX) + 1 },
+                            "replacement": "fn",
+                        }],
+                    }],
+                    "renames": [],
+                }),
+                "invalid span end",
+            ),
+            (
+                json!({
+                    "edits": [{
+                        "file": path,
+                        "revision": 0,
+                        "edits": [{
+                            "span": { "start": 2, "end": 1 },
+                            "replacement": "fn",
+                        }],
+                    }],
+                    "renames": [],
+                }),
+                "reversed byte span",
+            ),
+            (
+                json!({
+                    "edits": [{
+                        "file": path,
+                        "revision": 0,
+                        "edits": [{
+                            "span": { "start": 0, "end": 2 },
+                            "replacement": null,
+                        }],
+                    }],
+                    "renames": [],
+                }),
+                "no replacement",
+            ),
+            (
+                json!({
+                    "edits": [{
+                        "file": path,
+                        "revision": 1,
+                        "edits": [],
+                    }],
+                    "renames": [],
+                }),
+                "stale revision",
+            ),
+            (
+                json!({
+                    "edits": [{
+                        "file": path,
+                        "revision": 0,
+                        "edits": [
+                            {
+                                "span": { "start": 0, "end": 2 },
+                                "replacement": "fn",
+                            },
+                            {
+                                "span": { "start": 1, "end": 3 },
+                                "replacement": "xx",
+                            },
+                        ],
+                    }],
+                    "renames": [],
+                }),
+                "overlap",
+            ),
+            (
+                json!({
+                    "edits": [valid_group(), valid_group()],
+                    "renames": [],
+                }),
+                "more than one edit group",
+            ),
+        ];
+        for (change, expected) in cases {
+            let error = workspace_edit(
+                &service,
+                &versions,
+                &uris,
+                ClientCapabilities::default(),
+                &change,
+            )
+            .expect_err("schema drift must abort the rename");
+            assert!(error.contains(expected), "{error:?}");
+        }
+
+        let malformed_rename = json!({
+            "edits": [valid_group()],
+            "renames": [{
+                "old_file": path,
+                "new_file": null,
+                "revision": 0,
+            }],
+        });
+        let error = workspace_edit(
+            &service,
+            &versions,
+            &uris,
+            ClientCapabilities {
+                document_changes: true,
+                rename_files: true,
+                ..ClientCapabilities::default()
+            },
+            &malformed_rename,
+        )
+        .expect_err("a malformed file operation must abort the rename");
+        assert!(error.contains("no new file"), "{error:?}");
+    }
+
+    #[test]
+    fn baseline_clients_receive_the_changes_form_of_workspace_edit() {
+        let root = std::env::temp_dir().join(format!(
+            "wzi-lsp-baseline-rename-{}-{}",
+            std::process::id(),
+            std::thread::current()
+                .name()
+                .unwrap_or("test")
+                .replace("::", "_")
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("src")).expect("project directory");
+        let path = root.join("src/main.wzi");
+        std::fs::write(&path, PROGRAM).expect("project entry");
+        let uri = to_uri(&path.to_string_lossy());
+        let out = talk(&script(&[
+            &[json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": { "rootPath": root.to_string_lossy() },
+            })],
+            &[json!({ "jsonrpc": "2.0", "method": "initialized", "params": {} })],
+            &[json!({
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "textDocument/rename",
+                "params": {
+                    "textDocument": { "uri": uri },
+                    "position": { "line": 5, "character": 18 },
+                    "newName": "triple",
+                },
+            })],
+            &bye(),
+        ]));
+        let answer = reply(&out, 2);
+        let edit = &answer["result"];
+        assert!(edit["documentChanges"].is_null(), "{edit}");
+        let changes = edit["changes"]
+            .as_object()
+            .unwrap_or_else(|| panic!("baseline changes: {answer}"));
+        assert!(changes.contains_key(&uri), "{changes:?}");
+        assert!(
+            changes[&uri]
+                .as_array()
+                .is_some_and(|edits| edits.iter().any(|edit| edit["newText"] == "triple"))
+        );
+        std::fs::remove_dir_all(root).expect("remove scratch project");
     }
 
     #[test]
@@ -946,8 +2451,19 @@ mod tests {
                 "jsonrpc": "2.0",
                 "id": 1,
                 "method": "initialize",
-                "params": { "rootPath": root.display().to_string() },
+                "params": {
+                    "rootPath": root.display().to_string(),
+                    "capabilities": {
+                        "workspace": {
+                            "workspaceEdit": {
+                                "documentChanges": true,
+                                "resourceOperations": ["rename"],
+                            },
+                        },
+                    },
+                },
             })],
+            &[json!({ "jsonrpc": "2.0", "method": "initialized", "params": {} })],
             &[json!({
                 "jsonrpc": "2.0",
                 "id": 2,
@@ -970,6 +2486,34 @@ mod tests {
             .expect("RenameFile");
         assert!(rename["oldUri"].as_str().unwrap().ends_with("models.wzi"));
         assert!(rename["newUri"].as_str().unwrap().ends_with("entities.wzi"));
+
+        let unsupported = talk(&script(&[
+            &[json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": {
+                    "rootPath": root.display().to_string(),
+                    "capabilities": {
+                        "workspace": { "workspaceEdit": { "documentChanges": true } },
+                    },
+                },
+            })],
+            &[json!({ "jsonrpc": "2.0", "method": "initialized", "params": {} })],
+            &[json!({
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "textDocument/rename",
+                "params": {
+                    "textDocument": { "uri": to_uri(&models.display().to_string()) },
+                    "position": { "line": 0, "character": 0 },
+                    "newName": "entities",
+                },
+            })],
+            &bye(),
+        ]));
+        assert_eq!(reply(&unsupported, 2)["error"]["code"], -32803);
+        std::fs::remove_dir_all(root).expect("remove scratch project");
     }
 
     #[test]
@@ -993,6 +2537,29 @@ mod tests {
             publishes(&out, "lsp_clean.wzi").expect("a publish")["params"]["diagnostics"],
             json!([])
         );
+    }
+
+    #[test]
+    fn a_save_snapshot_replaces_the_open_buffer_before_publication() {
+        let path = scratch("lsp_save_snapshot.wzi", PROGRAM);
+        let out = talk(&script(&[
+            &opened(&path, PROGRAM),
+            &[json!({
+                "jsonrpc": "2.0",
+                "method": "textDocument/didSave",
+                "params": {
+                    "textDocument": { "uri": to_uri(&path) },
+                    "text": BROKEN,
+                },
+            })],
+            &bye(),
+        ]));
+        let diagnostics = publishes(&out, "lsp_save_snapshot.wzi")
+            .expect("save publication")["params"]["diagnostics"]
+            .as_array()
+            .expect("diagnostics");
+        assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+        assert_eq!(diagnostics[0]["code"], "missing-effect");
     }
 
     #[test]
@@ -1026,6 +2593,56 @@ mod tests {
     }
 
     #[test]
+    fn a_shared_module_diagnostic_is_published_once() {
+        let root = std::env::temp_dir().join(format!(
+            "wzi-lsp-shared-diagnostic-{}-{}",
+            std::process::id(),
+            std::thread::current()
+                .name()
+                .unwrap_or("test")
+                .replace("::", "_")
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).expect("scratch directory");
+        let numbers = root.join("numbers.wzi");
+        let first = root.join("first.wzi");
+        let second = root.join("second.wzi");
+        let entry = "import numbers as numbers\n\nfn main() {\n    let _ = numbers.value()\n}\n";
+        std::fs::write(&numbers, "pub fn value() -> Int { \"wrong\" }\n")
+            .expect("broken shared module");
+        std::fs::write(&first, entry).expect("first entry");
+        std::fs::write(&second, entry).expect("second entry");
+        let numbers_uri = to_uri(&numbers.to_string_lossy());
+        let out = talk(&script(&[
+            &opened(&first.to_string_lossy(), entry),
+            &[json!({
+                "jsonrpc": "2.0",
+                "method": "textDocument/didOpen",
+                "params": {
+                    "textDocument": {
+                        "uri": to_uri(&second.to_string_lossy()),
+                        "languageId": "wizzy",
+                        "version": 1,
+                        "text": entry,
+                    },
+                },
+            })],
+            &bye(),
+        ]));
+        let diagnostics = out
+            .iter()
+            .rfind(|message| {
+                message["method"] == "textDocument/publishDiagnostics"
+                    && message["params"]["uri"] == numbers_uri
+            })
+            .expect("shared diagnostics")["params"]["diagnostics"]
+            .as_array()
+            .expect("diagnostic list");
+        assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+        std::fs::remove_dir_all(root).expect("remove scratch directory");
+    }
+
+    #[test]
     fn a_buffer_with_no_file_on_disk_is_still_a_program() {
         let out = talk(&script(&[&opened("untitled1.wzi", BROKEN), &bye()]));
         let found = publishes(&out, "untitled1.wzi").expect("a publish")["params"]["diagnostics"]
@@ -1039,7 +2656,7 @@ mod tests {
     #[test]
     fn a_change_with_nothing_in_it_changes_nothing() {
         let path = scratch("lsp_nochange.wzi", PROGRAM);
-        let document = json!({ "uri": to_uri(&path) });
+        let document = json!({ "uri": to_uri(&path), "version": 2 });
         let out = talk(&script(&[
             &opened(&path, PROGRAM),
             &[
@@ -1063,7 +2680,7 @@ mod tests {
         // The server advertises whole-document sync; a client sending ranges
         // must not have its buffer replaced by the fragment.
         let path = scratch("lsp_range.wzi", PROGRAM);
-        let document = json!({ "uri": to_uri(&path) });
+        let document = json!({ "uri": to_uri(&path), "version": 2 });
         let out = talk(&script(&[
             &opened(&path, PROGRAM),
             &[
@@ -1115,22 +2732,228 @@ mod tests {
     }
 
     #[test]
+    fn a_position_between_utf16_surrogates_is_not_reinterpreted() {
+        let path = "untitled:utf16-boundary.wzi";
+        let source = "fn main() {\n    let xs = [\"🎉\"]\n}\n";
+        let mut service = crate::queries::Service::new();
+        service
+            .open_buffer(path, source.to_string())
+            .expect("open buffer");
+
+        let position = LspPosition {
+            path: path.to_string(),
+            line: 1,
+            character: 16,
+        };
+        assert!(query_column(&service, &position).is_err());
+
+        let out = talk(&script(&[
+            &opened(path, source),
+            &[json!({
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "textDocument/hover",
+                "params": {
+                    "textDocument": { "uri": path },
+                    "position": { "line": 1, "character": 16 },
+                },
+            })],
+            &bye(),
+        ]));
+        assert_eq!(reply(&out, 2)["error"]["code"], -32602);
+    }
+
+    #[test]
+    fn malformed_query_results_never_become_plausible_editor_answers() {
+        let path = "untitled:query-schema.wzi";
+        let mut service = crate::queries::Service::new();
+        service
+            .open_buffer(path, PROGRAM.to_string())
+            .expect("open buffer");
+        let uris = std::collections::HashMap::new();
+        let versions = std::collections::HashMap::new();
+
+        assert!(hover_text(&json!({})).is_err());
+        assert!(
+            definition_location(
+                &service,
+                &uris,
+                &json!({
+                    "file": path,
+                    "span": { "start": 0, "end": u64::from(u32::MAX) + 1 },
+                }),
+            )
+            .is_err()
+        );
+        assert!(
+            completion_items(
+                &[json!({ "name": "value", "kind": "future_kind", "ty": "Int" })],
+                &[],
+                ClientCapabilities::default(),
+            )
+            .is_err()
+        );
+
+        let diagnostics = [
+            json!({
+                "file": path,
+                "severity": "error",
+                "code": "first",
+                "message": "valid before the bad entry",
+                "span": { "start": 0, "end": 2 },
+            }),
+            json!({
+                "file": path,
+                "severity": "warning",
+                "code": "second",
+                "message": "outside the source",
+                "span": { "start": 0, "end": u64::from(u32::MAX) + 1 },
+            }),
+        ];
+        assert!(diagnostic_publications(&service, &uris, &versions, &diagnostics).is_err());
+    }
+
+    #[test]
+    fn completion_fields_follow_the_clients_declared_capabilities() {
+        let symbols = [
+            json!({ "name": "answer", "kind": "constant", "ty": null }),
+            json!({ "name": "Point", "kind": "struct", "ty": "Point" }),
+        ];
+        let baseline = completion_items(
+            &symbols,
+            &["answer".to_string()],
+            ClientCapabilities::default(),
+        )
+        .expect("baseline completion items");
+        assert_eq!(baseline[0]["kind"], 12);
+        assert_eq!(baseline[1]["kind"], 7);
+        assert!(baseline[0].get("detail").is_none());
+        assert!(baseline[0].get("preselect").is_none());
+
+        let extended = completion_items(
+            &symbols,
+            &["answer".to_string()],
+            ClientCapabilities {
+                completion_preselect: true,
+                completion_kind_mask: u32::MAX,
+                ..ClientCapabilities::default()
+            },
+        )
+        .expect("extended completion items");
+        assert_eq!(extended[0]["kind"], 21);
+        assert_eq!(extended[1]["kind"], 22);
+        assert_eq!(extended[0]["preselect"], true);
+
+        let vendor_extended = ClientCapabilities::from_initialize(&json!({
+            "capabilities": {
+                "textDocument": {
+                    "completion": {
+                        "completionItemKind": { "valueSet": [0, 21, 118115] },
+                    },
+                },
+            },
+        }))
+        .expect("completion kinds are an extensible LSP enumeration");
+        let items = completion_items(&symbols, &[], vendor_extended).expect("completion items");
+        assert_eq!(items[0]["kind"], 21);
+        assert_eq!(items[1]["kind"], 7);
+
+        assert!(
+            ClientCapabilities::from_initialize(&code_action_initialize_params())
+                .expect("code action literals are negotiated")
+                .code_action_literals
+        );
+
+        for params in [
+            json!({
+                "capabilities": {
+                    "textDocument": {
+                        "completion": { "completionItem": { "preselectSupport": "yes" } },
+                    },
+                },
+            }),
+            json!({
+                "capabilities": {
+                    "textDocument": {
+                        "completion": {
+                            "completionItemKind": { "valueSet": [2147483648_u64] },
+                        },
+                    },
+                },
+            }),
+            json!({
+                "capabilities": {
+                    "textDocument": { "codeAction": true },
+                },
+            }),
+            json!({
+                "capabilities": {
+                    "textDocument": {
+                        "codeAction": {
+                            "codeActionLiteralSupport": {
+                                "codeActionKind": {},
+                            },
+                        },
+                    },
+                },
+            }),
+            json!({
+                "capabilities": {
+                    "textDocument": {
+                        "codeAction": {
+                            "codeActionLiteralSupport": {
+                                "codeActionKind": { "valueSet": [1] },
+                            },
+                        },
+                    },
+                },
+            }),
+        ] {
+            assert!(ClientCapabilities::from_initialize(&params).is_err());
+        }
+    }
+
+    #[test]
     fn a_fix_it_reaches_the_editor_as_a_code_action() {
         let path = scratch("lsp_fix.wzi", BROKEN);
         let document = json!({ "uri": to_uri(&path) });
         let out = talk(&script(&[
             &opened(&path, BROKEN),
-            &[json!({
-                "jsonrpc": "2.0", "id": 2, "method": "textDocument/codeAction",
-                "params": {
-                    "textDocument": document,
-                    "range": {
-                        "start": { "line": 0, "character": 0 },
-                        "end": { "line": 0, "character": 0 },
+            &[
+                json!({
+                    "jsonrpc": "2.0", "id": 2, "method": "textDocument/codeAction",
+                    "params": {
+                        "textDocument": document,
+                        "range": {
+                            "start": { "line": 0, "character": 0 },
+                            "end": { "line": 0, "character": 0 },
+                        },
+                        "context": { "diagnostics": [] },
                     },
-                    "context": { "diagnostics": [] },
-                },
-            })],
+                }),
+                json!({
+                    "jsonrpc": "2.0", "id": 3, "method": "textDocument/codeAction",
+                    "params": {
+                        "textDocument": document,
+                        "range": {
+                            "start": { "line": 0, "character": 0 },
+                            "end": { "line": 0, "character": 0 },
+                        },
+                        "context": { "diagnostics": [], "only": ["refactor"] },
+                    },
+                }),
+                json!({
+                    "jsonrpc": "2.0", "id": 4, "method": "textDocument/codeAction",
+                    "params": {
+                        "textDocument": document,
+                        "range": {
+                            "start": { "line": 0, "character": 0 },
+                            "end": { "line": 0, "character": 0 },
+                        },
+                        "context": { "diagnostics": "not an array" },
+                    },
+                }),
+            ],
             &bye(),
         ]));
         let actions = reply(&out, 2)["result"]
@@ -1149,6 +2972,8 @@ mod tests {
             .expect("a list")
             .clone();
         assert_eq!(edits[0]["newText"], json!(" uses io"));
+        assert_eq!(reply(&out, 3)["result"], json!([]));
+        assert_eq!(reply(&out, 4)["error"]["code"], -32602);
     }
 
     #[test]
@@ -1170,6 +2995,140 @@ mod tests {
     }
 
     #[test]
+    fn closing_an_import_buffer_republishes_the_restored_program() {
+        let root = std::env::temp_dir().join(format!(
+            "wzi-lsp-close-import-{}-{}",
+            std::process::id(),
+            std::thread::current()
+                .name()
+                .unwrap_or("test")
+                .replace("::", "_")
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).expect("scratch directory");
+        let main = root.join("main.wzi");
+        let imported = root.join("numbers.wzi");
+        let main_source = "import numbers as numbers\n\nfn require_int(n: Int) -> Int { n }\n\nfn main() {\n    let _ = require_int(numbers.value())\n}\n";
+        std::fs::write(&main, main_source).expect("main source");
+        std::fs::write(&imported, "pub fn value() -> Int { 1 }\n").expect("saved import");
+        let main_uri = to_uri(&main.to_string_lossy());
+        let imported_uri = to_uri(&imported.to_string_lossy());
+
+        let out = talk(&script(&[
+            &[json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {} })],
+            &[json!({ "jsonrpc": "2.0", "method": "initialized", "params": {} })],
+            &[json!({
+                "jsonrpc": "2.0",
+                "method": "textDocument/didOpen",
+                "params": {
+                    "textDocument": {
+                        "uri": main_uri,
+                        "languageId": "wizzy",
+                        "version": 1,
+                        "text": main_source,
+                    },
+                },
+            })],
+            &[json!({
+                "jsonrpc": "2.0",
+                "method": "textDocument/didOpen",
+                "params": {
+                    "textDocument": {
+                        "uri": imported_uri,
+                        "languageId": "wizzy",
+                        "version": 1,
+                        "text": "pub fn value() -> String { \"wrong\" }\n",
+                    },
+                },
+            })],
+            &[json!({
+                "jsonrpc": "2.0",
+                "method": "textDocument/didClose",
+                "params": { "textDocument": { "uri": imported_uri } },
+            })],
+            &bye(),
+        ]));
+        let main_publications: Vec<&Value> = out
+            .iter()
+            .filter(|message| {
+                message["method"] == "textDocument/publishDiagnostics"
+                    && message["params"]["uri"] == main_uri
+            })
+            .collect();
+        assert!(main_publications.len() >= 3, "{main_publications:?}");
+        assert_eq!(
+            main_publications.first().unwrap()["params"]["diagnostics"],
+            json!([])
+        );
+        assert!(main_publications.iter().any(|publication| {
+            publication["params"]["diagnostics"]
+                .as_array()
+                .is_some_and(|diagnostics| !diagnostics.is_empty())
+        }));
+        assert_eq!(
+            main_publications.last().unwrap()["params"]["diagnostics"],
+            json!([]),
+            "closing the import must restore and republish its disk source"
+        );
+        std::fs::remove_dir_all(root).expect("remove scratch directory");
+    }
+
+    #[test]
+    fn removing_an_import_clears_the_dropped_modules_diagnostics() {
+        let root = std::env::temp_dir().join(format!(
+            "wzi-lsp-dropped-import-{}-{}",
+            std::process::id(),
+            std::thread::current()
+                .name()
+                .unwrap_or("test")
+                .replace("::", "_")
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).expect("scratch directory");
+        let main = root.join("main.wzi");
+        let imported = root.join("numbers.wzi");
+        let source = "import numbers as numbers\n\nfn main() {}\n";
+        std::fs::write(&main, source).expect("entry source");
+        std::fs::write(&imported, "pub fn value() { print(\"x\") }\n").expect("import source");
+        let imported_uri = to_uri(&imported.to_string_lossy());
+
+        let out = talk(&script(&[
+            &opened(&main.to_string_lossy(), source),
+            &[json!({
+                "jsonrpc": "2.0",
+                "method": "textDocument/didChange",
+                "params": {
+                    "textDocument": {
+                        "uri": to_uri(&main.to_string_lossy()),
+                        "version": 2,
+                    },
+                    "contentChanges": [{ "text": "fn main() {}\n" }],
+                },
+            })],
+            &bye(),
+        ]));
+        let publications: Vec<_> = out
+            .iter()
+            .filter(|message| {
+                message["method"] == "textDocument/publishDiagnostics"
+                    && message["params"]["uri"] == imported_uri
+            })
+            .collect();
+        assert!(
+            publications
+                .first()
+                .and_then(|message| message["params"]["diagnostics"].as_array())
+                .is_some_and(|diagnostics| !diagnostics.is_empty()),
+            "{publications:?}"
+        );
+        assert_eq!(
+            publications.last().expect("the dropped module is cleared")["params"]["diagnostics"],
+            json!([])
+        );
+        std::fs::remove_dir_all(root).expect("remove scratch directory");
+    }
+
+    #[test]
     fn a_bad_frame_is_an_error_not_a_disappearance() {
         let mut input = b"Content-Length: 3\r\n\r\nnot".to_vec();
         input.extend_from_slice(&frame(&script(&[
@@ -1184,12 +3143,364 @@ mod tests {
     }
 
     #[test]
+    fn invalid_json_rpc_envelopes_are_rejected_before_dispatch() {
+        let out = talk(&script(&[
+            &[
+                json!([]),
+                json!({ "jsonrpc": "1.0", "id": 1, "method": "initialize", "params": {} }),
+                json!({ "jsonrpc": "2.0", "id": true, "method": "initialize", "params": {} }),
+                json!({ "jsonrpc": "2.0", "id": null, "method": "initialize", "params": {} }),
+                json!({ "jsonrpc": "2.0", "id": 1.5, "method": "initialize", "params": {} }),
+                json!({ "jsonrpc": "2.0", "id": 2, "params": {} }),
+                json!({ "jsonrpc": "2.0", "id": 3, "method": "initialize", "params": [] }),
+                json!({ "jsonrpc": "2.0", "id": 4, "method": "initialize", "params": {} }),
+            ],
+            &bye(),
+        ]));
+        let errors: Vec<&Value> = out
+            .iter()
+            .filter(|message| message.get("error").is_some())
+            .collect();
+        assert_eq!(errors.len(), 7, "{errors:?}");
+        assert_eq!(errors[0]["error"]["code"], -32600);
+        assert_eq!(reply(&out, 1)["error"]["code"], -32600);
+        assert_eq!(reply(&out, 2)["error"]["code"], -32600);
+        assert_eq!(reply(&out, 3)["error"]["code"], -32602);
+        assert!(reply(&out, 4)["result"].is_object());
+    }
+
+    #[test]
+    fn custom_positional_params_are_routable_and_notifications_stay_silent() {
+        let out = talk(&script(&[
+            &[
+                json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {} }),
+                json!({ "jsonrpc": "2.0", "method": "initialized", "params": {} }),
+                json!({ "jsonrpc": "2.0", "method": "custom/event", "params": [1] }),
+                json!({ "jsonrpc": "2.0", "method": "custom/event", "params": true }),
+                json!({ "jsonrpc": "2.0", "method": "textDocument/didClose", "params": [1] }),
+                json!({ "jsonrpc": "2.0", "id": 2, "method": "custom/request", "params": [1] }),
+                json!({ "jsonrpc": "2.0", "id": 3, "method": "textDocument/hover", "params": [1] }),
+                json!({ "jsonrpc": "2.0", "id": 4, "method": "custom/request", "params": true }),
+            ],
+            &bye(),
+        ]));
+
+        assert_eq!(reply(&out, 2)["error"]["code"], -32601);
+        assert_eq!(reply(&out, 3)["error"]["code"], -32602);
+        assert_eq!(reply(&out, 4)["error"]["code"], -32602);
+        assert_eq!(
+            out.iter()
+                .filter(|message| message["method"] == "window/showMessage")
+                .count(),
+            1
+        );
+        assert!(!out.iter().any(|message| {
+            message.get("error").is_some() && message.get("id").is_some_and(Value::is_null)
+        }));
+    }
+
+    #[test]
+    fn request_ids_obey_the_lsp_integer_range() {
+        let out = talk(&script(&[
+            &[
+                json!({ "jsonrpc": "2.0", "id": i32::MIN, "method": "initialize", "params": {} }),
+                json!({ "jsonrpc": "2.0", "method": "initialized", "params": {} }),
+                json!({ "jsonrpc": "2.0", "id": i32::MAX, "method": "custom/request", "params": {} }),
+                json!({ "jsonrpc": "2.0", "id": i64::from(i32::MAX) + 1, "method": "custom/request", "params": {} }),
+                json!({ "jsonrpc": "2.0", "id": i64::from(i32::MIN) - 1, "method": "custom/request", "params": {} }),
+                json!({ "jsonrpc": "2.0", "id": "string-id", "method": "custom/request", "params": {} }),
+            ],
+            &bye(),
+        ]));
+
+        assert!(reply(&out, i64::from(i32::MIN))["result"].is_object());
+        assert_eq!(reply(&out, i64::from(i32::MAX))["error"]["code"], -32601);
+        assert_eq!(
+            out.iter()
+                .filter(|message| { message["id"].is_null() && message["error"]["code"] == -32600 })
+                .count(),
+            2
+        );
+        assert!(
+            out.iter().any(|message| {
+                message["id"] == "string-id" && message["error"]["code"] == -32601
+            })
+        );
+    }
+
+    #[test]
+    fn editor_lifecycle_rejections_preserve_the_latest_buffer() {
+        let uri = "untitled:Lifecycle";
+        let document = |version| json!({ "uri": uri, "version": version });
+        let out = talk(&script(&[
+            &[
+                json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {} }),
+                json!({
+                    "jsonrpc": "2.0",
+                    "id": 2,
+                    "method": "textDocument/formatting",
+                    "params": { "textDocument": { "uri": uri } },
+                }),
+                json!({ "jsonrpc": "2.0", "id": 20, "method": "initialized", "params": {} }),
+                json!({ "jsonrpc": "2.0", "method": "initialized", "params": {} }),
+                json!({
+                    "jsonrpc": "2.0",
+                    "method": "textDocument/didOpen",
+                    "params": {
+                        "textDocument": {
+                            "uri": uri,
+                            "languageId": "wizzy",
+                            "version": 4,
+                            "text": PROGRAM,
+                        },
+                    },
+                }),
+                json!({
+                    "jsonrpc": "2.0",
+                    "method": "textDocument/didOpen",
+                    "params": {
+                        "textDocument": {
+                            "uri": uri,
+                            "languageId": "wizzy",
+                            "version": 5,
+                            "text": BROKEN,
+                        },
+                    },
+                }),
+                json!({
+                    "jsonrpc": "2.0",
+                    "method": "textDocument/didChange",
+                    "params": {
+                        "textDocument": document(4),
+                        "contentChanges": [{ "text": BROKEN }],
+                    },
+                }),
+                json!({
+                    "jsonrpc": "2.0",
+                    "method": "textDocument/didChange",
+                    "params": {
+                        "textDocument": { "uri": uri },
+                        "contentChanges": [{ "text": BROKEN }],
+                    },
+                }),
+                json!({
+                    "jsonrpc": "2.0",
+                    "id": 3,
+                    "method": "textDocument/formatting",
+                    "params": { "textDocument": { "uri": uri } },
+                }),
+                json!({
+                    "jsonrpc": "2.0",
+                    "method": "textDocument/didChange",
+                    "params": {
+                        "textDocument": document(5),
+                        "contentChanges": [{ "text": BROKEN }],
+                    },
+                }),
+                json!({
+                    "jsonrpc": "2.0",
+                    "id": 4,
+                    "method": "textDocument/formatting",
+                    "params": { "textDocument": { "uri": uri } },
+                }),
+            ],
+            &bye(),
+        ]));
+
+        assert_eq!(reply(&out, 2)["error"]["code"], -32002);
+        assert_eq!(reply(&out, 20)["error"]["code"], -32600);
+        assert_eq!(reply(&out, 3)["result"][0]["newText"], PROGRAM);
+        assert_eq!(reply(&out, 4)["result"][0]["newText"], BROKEN);
+        let rejected: Vec<_> = out
+            .iter()
+            .filter(|message| message["method"] == "window/showMessage")
+            .collect();
+        assert_eq!(rejected.len(), 3, "{rejected:?}");
+        let latest = out
+            .iter()
+            .rfind(|message| message["method"] == "textDocument/publishDiagnostics")
+            .expect("latest diagnostics");
+        assert_eq!(latest["params"]["version"], 5);
+    }
+
+    #[test]
     fn a_header_with_no_length_is_an_error_not_a_disappearance() {
         let mut input = b"X-Nonsense: 1\r\n\r\n".to_vec();
-        input.extend_from_slice(&frame(&bye()));
+        input.extend_from_slice(&frame(&script(&[
+            &[json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {} })],
+            &bye(),
+        ])));
         let (out, ok) = talk_raw(&input);
         assert!(ok);
         assert_eq!(out[0]["error"]["code"], json!(-32700));
+    }
+
+    #[test]
+    fn conflicting_content_lengths_close_at_the_ambiguous_boundary() {
+        let mut input = b"Content-Length: 2\r\nContent-Length: 99\r\n\r\n{}".to_vec();
+        input.extend_from_slice(&frame(&[json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {},
+        })]));
+        let (out, ok) = talk_raw(&input);
+        assert!(ok);
+        assert_eq!(
+            out.len(),
+            1,
+            "the ambiguous body was interpreted as another frame"
+        );
+        assert_eq!(out[0]["error"]["code"], json!(-32700));
+        assert!(
+            out[0]["error"]["message"]
+                .as_str()
+                .is_some_and(|message| message.contains("ambiguous")),
+            "{}",
+            out[0]
+        );
+    }
+
+    #[test]
+    fn equal_duplicate_lengths_are_invalid_but_have_one_boundary() {
+        let mut input = Cursor::new(
+            b"Content-Length: 2\r\nContent-Length: 2\r\n\r\n{}Content-Length: 2\r\n\r\n{}".to_vec(),
+        );
+        assert!(matches!(
+            super::read_message_with_limits(&mut input, 8, 64, 128),
+            super::Frame::Malformed(message) if message.contains("more than one")
+        ));
+        assert!(matches!(
+            super::read_message_with_limits(&mut input, 8, 64, 128),
+            super::Frame::Message(message) if message == json!({})
+        ));
+    }
+
+    #[test]
+    fn lsp_headers_and_explicit_content_types_are_validated_before_json() {
+        for (header, expected) in [
+            ("X-Non-Ascii: \u{e9}\r\n", "not ASCII"),
+            (
+                "Content-Type: application/vscode-jsonrpc; charset=utf-16\r\n",
+                "charset must be UTF-8",
+            ),
+            (
+                "Content-Type: application/vscode-jsonrpc; charset=\"utf-8\r\n",
+                "invalid quoting",
+            ),
+            ("Content-Type: application/json\r\n", "vscode-jsonrpc"),
+        ] {
+            let bytes =
+                format!("{header}Content-Length: 2\r\n\r\n{{}}Content-Length: 2\r\n\r\n{{}}");
+            let mut input = Cursor::new(bytes.into_bytes());
+            assert!(matches!(
+                super::read_message_with_limits(&mut input, 8, 256, 512),
+                super::Frame::Malformed(message) if message.contains(expected)
+            ));
+            assert!(matches!(
+                super::read_message_with_limits(&mut input, 8, 256, 512),
+                super::Frame::Message(message) if message == json!({})
+            ));
+        }
+
+        for content_type in [
+            "application/vscode-jsonrpc",
+            "application/vscode-jsonrpc; charset=utf-8",
+            "APPLICATION/VSCODE-JSONRPC; CHARSET=\"UTF8\"",
+        ] {
+            let bytes = format!("Content-Type: {content_type}\r\nContent-Length: 2\r\n\r\n{{}}");
+            let mut input = Cursor::new(bytes.into_bytes());
+            assert!(matches!(
+                super::read_message_with_limits(&mut input, 8, 256, 512),
+                super::Frame::Message(message) if message == json!({})
+            ));
+        }
+    }
+
+    #[test]
+    fn lsp_header_lines_require_crlf_without_losing_the_next_frame() {
+        let mut input = Cursor::new(b"Content-Length: 2\n\n{}Content-Length: 2\r\n\r\n{}".to_vec());
+        assert!(matches!(
+            super::read_message_with_limits(&mut input, 8, 256, 512),
+            super::Frame::Malformed(message) if message.contains("CRLF")
+        ));
+        assert!(matches!(
+            super::read_message_with_limits(&mut input, 8, 256, 512),
+            super::Frame::Message(message) if message == json!({})
+        ));
+    }
+
+    #[test]
+    fn a_declared_body_beyond_the_transport_ceiling_is_not_drained() {
+        let prefix = format!(
+            "Content-Length: {}\r\n\r\n",
+            crate::wire::MAX_MESSAGE_BYTES as u64 + 1
+        );
+        let mut bytes = prefix.as_bytes().to_vec();
+        bytes.extend_from_slice(b"body stays unread");
+        let mut input = Cursor::new(bytes);
+        assert!(matches!(
+            super::read_message_with_limits(
+                &mut input,
+                crate::wire::MAX_MESSAGE_BYTES,
+                64,
+                128,
+            ),
+            super::Frame::Unrecoverable(message) if message.contains("transport limit")
+        ));
+        assert_eq!(input.position() as usize, prefix.len());
+    }
+
+    #[test]
+    fn a_malformed_frame_cannot_bypass_the_body_transport_ceiling() {
+        let length = crate::wire::MAX_MESSAGE_BYTES as u64 + 1;
+        for prefix in [
+            format!("Content-Length: {length}\r\nBroken\r\n\r\n"),
+            format!("Content-Length: {length}\r\nContent-Length: {length}\r\n\r\n"),
+        ] {
+            let mut bytes = prefix.as_bytes().to_vec();
+            bytes.extend_from_slice(b"body stays unread");
+            let mut input = Cursor::new(bytes);
+            assert!(matches!(
+                super::read_message_with_limits(
+                    &mut input,
+                    crate::wire::MAX_MESSAGE_BYTES,
+                    64,
+                    256,
+                ),
+                super::Frame::Unrecoverable(message) if message.contains("transport limit")
+            ));
+            assert_eq!(input.position() as usize, prefix.len());
+        }
+    }
+
+    #[test]
+    fn an_oversized_body_is_discarded_before_the_next_frame() {
+        let mut input =
+            Cursor::new(b"Content-Length: 5\r\n\r\n12345Content-Length: 2\r\n\r\n{}".to_vec());
+        assert!(matches!(
+            super::read_message_with_limits(&mut input, 4, 32, 64),
+            super::Frame::Malformed(message) if message.contains("4-byte limit")
+        ));
+        assert!(matches!(
+            super::read_message_with_limits(&mut input, 4, 32, 64),
+            super::Frame::Message(message) if message == json!({})
+        ));
+    }
+
+    #[test]
+    fn oversized_headers_are_drained_using_their_declared_body_length() {
+        let mut input = Cursor::new(
+            b"X: 1234567890\r\nContent-Length: 2\r\n\r\n{}Content-Length: 2\r\n\r\n{}".to_vec(),
+        );
+        assert!(matches!(
+            super::read_message_with_limits(&mut input, 8, 32, 21),
+            super::Frame::Malformed(message) if message.contains("headers exceed")
+        ));
+        assert!(matches!(
+            super::read_message_with_limits(&mut input, 8, 32, 21),
+            super::Frame::Message(message) if message == json!({})
+        ));
     }
 
     #[test]
@@ -1210,31 +3521,292 @@ mod tests {
     }
 
     #[test]
-    fn a_uri_leaves_the_way_it_arrived() {
-        assert_eq!(super::from_uri("file:///C:/a%20b/c.wzi"), "C:/a b/c.wzi");
-        assert_eq!(super::from_uri("file:///home/u/c.wzi"), "/home/u/c.wzi");
-        assert_eq!(super::to_uri("C:/a b/c.wzi"), "file:///C:/a%20b/c.wzi");
+    fn file_uris_convert_to_paths_strictly() {
+        assert_eq!(
+            super::from_uri("file:///home/u/c.wzi").unwrap(),
+            "/home/u/c.wzi"
+        );
         assert_eq!(super::to_uri("/home/u/c.wzi"), "file:///home/u/c.wzi");
         assert_eq!(
-            super::from_uri("file://server/share/a%20b.wzi"),
-            "//server/share/a b.wzi"
+            super::from_uri("file://LOCALHOST/home/a%20b.wzi").unwrap(),
+            "/home/a b.wzi"
         );
         assert_eq!(
-            super::to_uri(r"\\server\share\a b.wzi"),
-            "file://server/share/a%20b.wzi"
+            super::from_uri("file://local%68ost/home/a%20b.wzi").unwrap(),
+            "/home/a b.wzi"
         );
         assert_eq!(
-            super::to_uri(&super::from_uri("file://server/share/a%20b.wzi")),
-            "file://server/share/a%20b.wzi"
+            super::to_uri(&super::from_uri("untitled:Untitled%201").unwrap()),
+            "untitled:Untitled%201"
         );
         assert_eq!(
-            super::from_uri("file://localhost/C:/a%20b.wzi"),
-            "C:/a b.wzi"
+            super::to_uri(&super::from_uri("vscode-notebook-cell:/Book/Cell%201").unwrap()),
+            "vscode-notebook-cell:/Book/Cell%201"
         );
         assert_eq!(
-            super::to_uri(&super::from_uri("file:///C:/a%20b/c.wzi")),
-            "file:///C:/a%20b/c.wzi"
+            super::from_uri("FILE:///home/a%20b/c.wzi").unwrap(),
+            "/home/a b/c.wzi"
         );
+        assert_eq!(
+            super::from_uri("file:/home/u/c.wzi").unwrap(),
+            "/home/u/c.wzi"
+        );
+        if cfg!(windows) {
+            assert_eq!(
+                super::from_uri("file:///C:/a%20b/c.wzi").unwrap(),
+                "C:/a b/c.wzi"
+            );
+            assert_eq!(super::to_uri("C:/a b/c.wzi"), "file:///C:/a%20b/c.wzi");
+            assert_eq!(
+                super::from_uri("file://server/share/a%20b.wzi").unwrap(),
+                "//server/share/a b.wzi"
+            );
+            assert_eq!(
+                super::to_uri(r"\\server\share\a b.wzi"),
+                "file://server/share/a%20b.wzi"
+            );
+            assert!(super::from_uri("file:///C:/a%5Cb.wzi").is_err());
+        } else {
+            assert_eq!(
+                super::from_uri("file:///C:/a%20b/c.wzi").unwrap(),
+                "/C:/a b/c.wzi"
+            );
+            assert!(super::from_uri("file://server/share/a%20b.wzi").is_err());
+            assert_eq!(super::to_uri(r"/tmp/a\b.wzi"), "file:///tmp/a%5Cb.wzi");
+        }
+        for uri in [
+            "file:///tmp/%",
+            "file:///tmp/%XZ",
+            "file:///tmp/%FF",
+            "file:///tmp/a%2Fb.wzi",
+            "file://bad%2Fhost/share.wzi",
+            "file:///tmp/main.wzi?query",
+            "file:///tmp/main.wzi#fragment",
+            "file:///tmp\\main.wzi",
+            "file:relative.wzi",
+        ] {
+            assert!(super::from_uri(uri).is_err(), "accepted {uri}");
+        }
+    }
+
+    #[test]
+    fn a_file_document_keeps_the_clients_exact_uri_spelling() {
+        let path = scratch("lsp_uri_spelling.wzi", BROKEN);
+        let canonical = to_uri(&path);
+        let uri = canonical.replacen("file:///", "FILE://LOCALHOST/", 1);
+        assert_ne!(
+            uri, canonical,
+            "the fixture needs a noncanonical URI spelling"
+        );
+        let document = json!({ "uri": canonical });
+        let out = talk(&script(&[
+            &[
+                json!({
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "method": "initialize",
+                    "params": code_action_initialize_params(),
+                }),
+                json!({ "jsonrpc": "2.0", "method": "initialized", "params": {} }),
+                json!({
+                    "jsonrpc": "2.0",
+                    "method": "textDocument/didOpen",
+                    "params": {
+                        "textDocument": {
+                            "uri": uri,
+                            "languageId": "wizzy",
+                            "version": 1,
+                            "text": BROKEN,
+                        },
+                    },
+                }),
+            ],
+            &[json!({
+                "jsonrpc": "2.0",
+                "method": "textDocument/didChange",
+                "params": {
+                    "textDocument": { "uri": canonical, "version": 2 },
+                    "contentChanges": [{ "text": BROKEN }],
+                },
+            })],
+            &[json!({
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "textDocument/codeAction",
+                "params": {
+                    "textDocument": document,
+                    "range": {
+                        "start": { "line": 0, "character": 0 },
+                        "end": { "line": 0, "character": 0 },
+                    },
+                    "context": { "diagnostics": [] },
+                },
+            })],
+            &[json!({
+                "jsonrpc": "2.0",
+                "method": "textDocument/didClose",
+                "params": { "textDocument": { "uri": canonical } },
+            })],
+            &bye(),
+        ]));
+        let published: Vec<&Value> = out
+            .iter()
+            .filter(|message| message["method"] == "textDocument/publishDiagnostics")
+            .collect();
+        assert!(!published.is_empty());
+        assert!(
+            published
+                .iter()
+                .all(|message| message["params"]["uri"] == uri),
+            "{published:?}"
+        );
+        let changes = reply(&out, 2)["result"][0]["edit"]["changes"]
+            .as_object()
+            .expect("code-action changes")
+            .clone();
+        assert!(changes.contains_key(&uri), "{changes:?}");
+    }
+
+    #[test]
+    fn malformed_document_uris_are_visible_and_never_opened() {
+        let out = talk(&script(&[
+            &[
+                json!({
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "method": "initialize",
+                    "params": { "rootUri": "file:///tmp/%ZZ" },
+                }),
+                json!({
+                    "jsonrpc": "2.0",
+                    "id": 2,
+                    "method": "initialize",
+                    "params": {},
+                }),
+                json!({ "jsonrpc": "2.0", "method": "initialized", "params": {} }),
+                json!({
+                    "jsonrpc": "2.0",
+                    "method": "textDocument/didOpen",
+                    "params": {
+                        "textDocument": {
+                            "uri": "file:///tmp/%FF.wzi",
+                            "languageId": "wizzy",
+                            "version": 1,
+                            "text": BROKEN,
+                        },
+                    },
+                }),
+            ],
+            &bye(),
+        ]));
+        let errors: Vec<&Value> = out
+            .iter()
+            .filter(|message| message["method"] == "window/showMessage")
+            .collect();
+        assert_eq!(reply(&out, 1)["error"]["code"], -32602);
+        assert!(
+            reply(&out, 1)["error"]["message"]
+                .as_str()
+                .is_some_and(|text| text.contains("percent escape"))
+        );
+        assert!(reply(&out, 2)["result"].is_object());
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert!(errors.iter().any(|message| {
+            message["params"]["message"]
+                .as_str()
+                .is_some_and(|text| text.contains("valid UTF-8"))
+        }));
+        assert!(
+            !out.iter()
+                .any(|message| message["method"] == "textDocument/publishDiagnostics")
+        );
+    }
+
+    #[test]
+    fn malformed_positions_are_invalid_params_not_line_zero() {
+        let path = scratch("lsp_bad_position.wzi", PROGRAM);
+        let document = json!({ "uri": to_uri(&path) });
+        let out = talk(&script(&[
+            &opened(&path, PROGRAM),
+            &[
+                json!({
+                    "jsonrpc": "2.0",
+                    "id": 2,
+                    "method": "textDocument/hover",
+                    "params": { "textDocument": document },
+                }),
+                json!({
+                    "jsonrpc": "2.0",
+                    "id": 3,
+                    "method": "textDocument/definition",
+                    "params": {
+                        "textDocument": document,
+                        "position": { "line": 4_294_967_296_u64, "character": 0 },
+                    },
+                }),
+                json!({
+                    "jsonrpc": "2.0",
+                    "id": 4,
+                    "method": "textDocument/completion",
+                    "params": {
+                        "textDocument": document,
+                        "position": { "line": 0, "character": -1 },
+                    },
+                }),
+                json!({
+                    "jsonrpc": "2.0",
+                    "id": 5,
+                    "method": "textDocument/codeAction",
+                    "params": {
+                        "textDocument": document,
+                        "range": {
+                            "start": { "line": 0, "character": 0 },
+                            "end": { "line": 4_294_967_296_u64, "character": 0 },
+                        },
+                    },
+                }),
+            ],
+            &bye(),
+        ]));
+        for id in 2..=5 {
+            assert_eq!(reply(&out, id)["error"]["code"], -32602, "request {id}");
+        }
+    }
+
+    #[test]
+    fn a_virtual_document_keeps_its_uri_and_has_no_filename_diagnostic() {
+        let uri = "untitled:Untitled%201";
+        let out = talk(&script(&[
+            &[
+                json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {} }),
+                json!({ "jsonrpc": "2.0", "method": "initialized", "params": {} }),
+                json!({
+                    "jsonrpc": "2.0",
+                    "method": "textDocument/didOpen",
+                    "params": {
+                        "textDocument": {
+                            "uri": uri,
+                            "languageId": "wizzy",
+                            "version": 1,
+                            "text": BROKEN,
+                        },
+                    },
+                }),
+            ],
+            &bye(),
+        ]));
+        let publish = out
+            .iter()
+            .find(|message| {
+                message["method"] == "textDocument/publishDiagnostics"
+                    && message["params"]["uri"] == uri
+            })
+            .expect("diagnostics for the virtual document");
+        let diagnostics = publish["params"]["diagnostics"]
+            .as_array()
+            .expect("diagnostics");
+        assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+        assert_eq!(diagnostics[0]["code"], "missing-effect");
     }
 
     #[test]
@@ -1245,7 +3817,7 @@ mod tests {
                 "rootPath": null,
                 "workspaceFolders": [{ "uri": "file:///C:/a%20b", "name": "a b" }],
             })),
-            Some("C:/a b".to_string())
+            Ok(Some("C:/a b".to_string()))
         );
     }
 
@@ -1325,10 +3897,8 @@ mod tests {
             "a String does not fit an Int: {ranked:?}"
         );
         assert!(
-            items
-                .iter()
-                .any(|item| item["label"] == json!("n") && item["preselect"] == json!(true)),
-            "{items:?}"
+            items.iter().all(|item| item.get("preselect").is_none()),
+            "a baseline client did not advertise preselect support: {items:?}"
         );
     }
 
@@ -1336,6 +3906,7 @@ mod tests {
     fn an_unknown_method_is_an_error_not_a_hang() {
         let out = talk(&script(&[
             &[json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {} })],
+            &[json!({ "jsonrpc": "2.0", "method": "initialized", "params": {} })],
             &[
                 json!({ "jsonrpc": "2.0", "id": 2, "method": "textDocument/nonsense", "params": {} }),
             ],

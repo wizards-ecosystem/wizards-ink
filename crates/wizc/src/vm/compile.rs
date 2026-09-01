@@ -34,7 +34,15 @@ fn scalar_type(ty: &Ty) -> Option<ScalarType> {
 }
 
 /// Compiles a whole checked program.
-pub fn compile(checked: &Checked, units: &[ModuleUnit]) -> Program {
+pub fn compile(
+    checked: &Checked,
+    units: &[ModuleUnit],
+) -> Result<Program, crate::interp::ExecutionError> {
+    crate::interp::validate_execution(checked, units)?;
+    Ok(compile_validated(checked, units))
+}
+
+fn compile_validated(checked: &Checked, units: &[ModuleUnit]) -> Program {
     // The checker adds the prelude to what it checks whether or not a caller
     // did, so a caller that then runs the program is one module short of the
     // code it compiled — a silent index off the end, once.
@@ -56,6 +64,7 @@ pub fn compile(checked: &Checked, units: &[ModuleUnit]) -> Program {
             // Index 0 of the writeback table is the shared empty entry.
             writebacks: vec![Vec::new()],
             cleanups: Vec::new(),
+            checked_identity: Some(std::sync::Arc::clone(checked.execution_identity())),
             ..Program::default()
         },
         frames: Vec::new(),
@@ -132,6 +141,7 @@ struct BodyPlan {
     body: ExprId,
     info_key: ExprId,
     params: u32,
+    result_scalar: Option<ScalarType>,
     span: Span,
     closure: Option<ExprId>,
     patterns: Vec<PatId>,
@@ -165,6 +175,14 @@ struct LoopCtx {
     /// `break` jumps, patched when the loop ends.
     breaks: Vec<usize>,
     continues: Vec<usize>,
+    inout: Option<InoutCommit>,
+}
+
+#[derive(Clone, Copy)]
+struct InoutCommit {
+    root: Root,
+    path: u32,
+    binder: u32,
 }
 
 #[derive(Clone, Copy)]
@@ -184,6 +202,9 @@ struct FrameBuilder {
     max_reg: u32,
     scalar: Vec<Option<bool>>,
     scalar_types: Vec<ScalarState>,
+    current_scalar_types: Vec<Option<ScalarType>>,
+    scalar_hints: Vec<Option<Option<ScalarType>>>,
+    scalar_results: Vec<Option<ScalarType>>,
     resources: Vec<bool>,
     resource_masks: HashMap<Vec<bool>, u32>,
     resource_states: Vec<u32>,
@@ -221,6 +242,8 @@ impl<'a> Compiler<'a> {
             registers: 0,
             scalar: Vec::new(),
             scalar_types: Vec::new(),
+            scalar_results: Vec::new(),
+            result_scalar: None,
             resource_masks: Vec::new(),
             resource_states: Vec::new(),
             reuse_capacity: 0,
@@ -248,6 +271,63 @@ impl<'a> Compiler<'a> {
     }
 
     fn emit(&mut self, op: Op, span: Span) -> usize {
+        let assigned = op.assigned_reg();
+        let hinted_scalar = assigned
+            .and_then(|reg| self.take_scalar_hint(reg))
+            .flatten();
+        let scalar_result = match op {
+            Op::Int(..)
+            | Op::AddInt(..)
+            | Op::SubInt(..)
+            | Op::MulInt(..)
+            | Op::DivInt(..)
+            | Op::RemInt(..)
+            | Op::AddIntImm(..)
+            | Op::SubIntImm(..)
+            | Op::MulIntImm(..)
+            | Op::DivIntImm(..)
+            | Op::RemIntImm(..)
+            | Op::NegInt(..)
+            | Op::IterLen(..)
+            | Op::IterAdvance(..)
+            | Op::IncrementInt(..) => Some(ScalarType::Int),
+            Op::Float(..)
+            | Op::AddFloat(..)
+            | Op::SubFloat(..)
+            | Op::MulFloat(..)
+            | Op::DivFloat(..)
+            | Op::RemFloat(..)
+            | Op::NegFloat(..) => Some(ScalarType::Float),
+            Op::Bool(..)
+            | Op::Not(..)
+            | Op::Eq(..)
+            | Op::Ne(..)
+            | Op::Lt(..)
+            | Op::Le(..)
+            | Op::Gt(..)
+            | Op::Ge(..)
+            | Op::IsVariant(..) => Some(ScalarType::Bool),
+            Op::Unit(..) => Some(ScalarType::Unit),
+            Op::Str(..)
+            | Op::FnRef(..)
+            | Op::BuiltinRef(..)
+            | Op::StructCtorRef(..)
+            | Op::VariantRef(..)
+            | Op::List(..)
+            | Op::Tuple(..)
+            | Op::Set(..)
+            | Op::Deque(..)
+            | Op::MapLit(..)
+            | Op::Closure(..)
+            | Op::Concat(..)
+            | Op::Format(..)
+            | Op::Some(..)
+            | Op::TakeSome(..)
+            | Op::None(..)
+            | Op::Spawn(..)
+            | Op::Call(_, Callee::Struct(_) | Callee::Variant(_, _), _, _, _) => None,
+            _ => hinted_scalar,
+        };
         match op {
             Op::Int(dst, _)
             | Op::AddInt(dst, _, _)
@@ -298,11 +378,14 @@ impl<'a> Compiler<'a> {
             Op::Store(Root::Local(dst), src) | Op::TakeStore(Root::Local(dst), src) => {
                 let scalar = self.is_scalar(src);
                 self.note_scalar(dst, scalar);
+                self.copy_scalar_type(dst, src);
             }
             Op::TakePlace(dst, Root::Local(src), _) => {
+                self.note_scalar_type(dst, hinted_scalar);
                 self.copy_resource(dst, src);
             }
             Op::Project(dst, src, _) | Op::TakeProject(dst, src, _) => {
+                self.note_scalar_type(dst, hinted_scalar);
                 self.copy_resource(dst, src);
             }
             Op::IncrementInt(reg, _) => {
@@ -317,7 +400,7 @@ impl<'a> Compiler<'a> {
             | Op::Tuple(dst, _, _)
             | Op::Set(dst)
             | Op::Deque(dst)
-            | Op::MapLit(dst, _, _)
+            | Op::MapLit(dst, _, _, _)
             | Op::Closure(dst, _, _)
             | Op::Concat(dst, _, _)
             | Op::Format(dst, _, _)
@@ -328,7 +411,11 @@ impl<'a> Compiler<'a> {
             | Op::Call(dst, Callee::Struct(_) | Callee::Variant(_, _), _, _, _) => {
                 self.note_scalar_type(dst, None);
             }
-            _ => {}
+            other => {
+                if let Some(dst) = other.assigned_reg() {
+                    self.note_scalar_type(dst, hinted_scalar);
+                }
+            }
         }
         let mut resources = self.frame().resources.clone();
         while resources.last() == Some(&false) {
@@ -346,6 +433,7 @@ impl<'a> Compiler<'a> {
         frame.code.push(op);
         frame.spans.push(span);
         frame.resource_states.push(state);
+        frame.scalar_results.push(scalar_result);
         frame.code.len() - 1
     }
 
@@ -382,6 +470,9 @@ impl<'a> Compiler<'a> {
         frame
             .scalar_types
             .resize(frame.max_reg as usize, ScalarState::Unknown);
+        frame
+            .current_scalar_types
+            .resize(frame.max_reg as usize, None);
         frame.resources.resize(frame.max_reg as usize, false);
         reg
     }
@@ -396,6 +487,9 @@ impl<'a> Compiler<'a> {
         frame
             .scalar_types
             .resize(frame.max_reg as usize, ScalarState::Unknown);
+        frame
+            .current_scalar_types
+            .resize(frame.max_reg as usize, None);
         frame.resources.resize(frame.max_reg as usize, false);
         start
     }
@@ -432,19 +526,40 @@ impl<'a> Compiler<'a> {
                 ScalarState::Mixed
             }
         };
+        frame
+            .current_scalar_types
+            .resize(frame.max_reg.max(reg + 1) as usize, None);
+        frame.current_scalar_types[reg as usize] = ty;
     }
 
     fn copy_scalar_type(&mut self, dst: Reg, src: Reg) {
-        let state = self
+        let ty = self
             .frames
             .last()
-            .and_then(|frame| frame.scalar_types.get(src as usize))
+            .and_then(|frame| frame.current_scalar_types.get(src as usize))
             .copied()
-            .unwrap_or(ScalarState::Unknown);
-        match state {
-            ScalarState::Exact(ty) => self.note_scalar_type(dst, Some(ty)),
-            ScalarState::Mixed => self.note_scalar_type(dst, None),
-            ScalarState::Unknown => {}
+            .flatten();
+        self.note_scalar_type(dst, ty);
+    }
+
+    fn set_scalar_hint(&mut self, reg: Reg, ty: Option<ScalarType>) {
+        let frame = self.frame();
+        frame
+            .scalar_hints
+            .resize(frame.max_reg.max(reg + 1) as usize, None);
+        frame.scalar_hints[reg as usize] = Some(ty);
+    }
+
+    fn take_scalar_hint(&mut self, reg: Reg) -> Option<Option<ScalarType>> {
+        self.frame()
+            .scalar_hints
+            .get_mut(reg as usize)
+            .and_then(Option::take)
+    }
+
+    fn clear_scalar_hint(&mut self, reg: Reg) {
+        if let Some(hint) = self.frame().scalar_hints.get_mut(reg as usize) {
+            *hint = None;
         }
     }
 
@@ -474,6 +589,7 @@ impl<'a> Compiler<'a> {
                 let info = self.checked.world.fn_info(fn_id);
                 let (module, body, span) = (info.module, info.body, info.span);
                 let params = info.params.len() as u32;
+                let result_scalar = scalar_type(&info.ret);
                 self.compile_body(
                     id,
                     BodyPlan {
@@ -481,6 +597,7 @@ impl<'a> Compiler<'a> {
                         body,
                         info_key: body,
                         params,
+                        result_scalar,
                         span,
                         closure: None,
                         patterns: info.params.iter().map(|param| param.pattern).collect(),
@@ -494,6 +611,11 @@ impl<'a> Compiler<'a> {
                 params,
             } => {
                 let span = self.ast(module).expr(body).span;
+                let result_scalar = self
+                    .tables(module)
+                    .expr_tys
+                    .get(&body)
+                    .and_then(scalar_type);
                 self.compile_body(
                     id,
                     BodyPlan {
@@ -501,6 +623,7 @@ impl<'a> Compiler<'a> {
                         body,
                         info_key: body,
                         params,
+                        result_scalar,
                         span,
                         closure: None,
                         patterns: Vec::new(),
@@ -515,6 +638,11 @@ impl<'a> Compiler<'a> {
                 params,
             } => {
                 let span = self.ast(module).expr(expr).span;
+                let result_scalar = self
+                    .tables(module)
+                    .expr_tys
+                    .get(&body)
+                    .and_then(scalar_type);
                 self.compile_body(
                     id,
                     BodyPlan {
@@ -522,6 +650,7 @@ impl<'a> Compiler<'a> {
                         body,
                         info_key: expr,
                         params,
+                        result_scalar,
                         span,
                         closure: Some(expr),
                         patterns: match &self.ast(module).expr(expr).kind {
@@ -542,6 +671,7 @@ impl<'a> Compiler<'a> {
             body,
             info_key,
             params,
+            result_scalar,
             span,
             closure,
             patterns,
@@ -573,6 +703,11 @@ impl<'a> Compiler<'a> {
                         .collect()
                 })
                 .unwrap_or_default(),
+            current_scalar_types: info
+                .map(|body| body.slot_tys.iter().map(scalar_type).collect())
+                .unwrap_or_default(),
+            scalar_hints: Vec::new(),
+            scalar_results: Vec::new(),
             resources: info
                 .map(|body| {
                     body.slot_tys
@@ -618,6 +753,8 @@ impl<'a> Compiler<'a> {
             })
             .collect();
         target.scalar_types.resize(target.registers as usize, None);
+        target.scalar_results = frame.scalar_results;
+        target.result_scalar = result_scalar;
         target.resource_masks = vec![Vec::new(); frame.resource_masks.len()];
         for (resources, state) in frame.resource_masks {
             target.resource_masks[state as usize] = resources;
@@ -694,11 +831,20 @@ impl<'a> Compiler<'a> {
     }
 
     fn expr(&mut self, expr: ExprId, dst: Reg) {
+        let scalar = self
+            .tables(self.module())
+            .expr_tys
+            .get(&expr)
+            .and_then(scalar_type);
+        self.set_scalar_hint(dst, scalar);
+        self.expr_inner(expr, dst);
+        self.clear_scalar_hint(dst);
+    }
+
+    fn expr_inner(&mut self, expr: ExprId, dst: Reg) {
         let module = self.module();
         let ty = self.tables(module).expr_tys.get(&expr);
-        let scalar = ty.and_then(scalar_type);
         let resource = ty.is_some_and(|ty| self.checked.world.holds_resource(ty));
-        self.note_scalar_type(dst, scalar);
         self.note_resource(dst, resource);
         let span = self.ast(module).expr(expr).span;
         let kind = self.ast(module).expr(expr).kind.clone();
@@ -960,6 +1106,7 @@ impl<'a> Compiler<'a> {
                         reg
                     }
                 };
+                self.commit_active_inout(span);
                 self.abandon(span);
                 self.exit_scopes(0, span);
                 self.emit(Op::Return(reg), span);
@@ -971,6 +1118,7 @@ impl<'a> Compiler<'a> {
                 let is_err = self.temp();
                 self.emit(Op::IsVariant(is_err, value, result, 1), span);
                 let skip = self.emit(Op::JumpIfFalse(is_err, 0), span);
+                self.commit_active_inout(span);
                 self.abandon(span);
                 self.exit_scopes(0, span);
                 self.emit(Op::Return(value), span);
@@ -1010,7 +1158,11 @@ impl<'a> Compiler<'a> {
                     self.move_into(start + index as u32 * 2, key, span);
                     self.move_into(start + index as u32 * 2 + 1, value, span);
                 }
-                self.emit(Op::MapLit(dst, start, entries.len() as u32), span);
+                let cleanup_displaced = self.tables(self.module()).linear_exprs.contains_key(&expr);
+                self.emit(
+                    Op::MapLit(dst, start, entries.len() as u32, cleanup_displaced),
+                    span,
+                );
                 self.release(mark);
             }
         }
@@ -1809,15 +1961,15 @@ impl<'a> Compiler<'a> {
         // left to right.
         if let ExprKind::Tuple(targets) = self.ast(module).expr(target).kind.clone() {
             let source = self.expr_temp(value);
-            for (index, sub) in targets.iter().enumerate() {
-                let part = self.temp();
-                self.emit(Op::Project(part, source, index as u32), span);
-                let (root, path) = self.place_of(*sub);
-                if self.program.paths[path as usize].is_empty() {
-                    self.emit(Op::Store(root, part), span);
-                } else {
-                    self.emit(Op::WritePath(root, path, part), span);
-                }
+            let clear_mark = self.mark();
+            let stale = self.temp();
+            self.clear_tuple_target_aliases(&targets, stale, span);
+            self.release(clear_mark);
+            for (sub, source_path) in self.flatten_tuple_targets(&targets) {
+                let (root, path) = self.place_of(sub);
+                let source_path = self.program.intern_path(source_path);
+                let target_span = self.ast(module).expr(sub).span;
+                self.emit(Op::TupleWrite(root, path, source, source_path), target_span);
             }
             return;
         }
@@ -1861,6 +2013,45 @@ impl<'a> Compiler<'a> {
         }
     }
 
+    fn flatten_tuple_targets(&self, targets: &[ExprId]) -> Vec<(ExprId, Vec<Proj>)> {
+        fn collect(
+            compiler: &Compiler<'_>,
+            targets: &[ExprId],
+            path: &mut Vec<Proj>,
+            out: &mut Vec<(ExprId, Vec<Proj>)>,
+        ) {
+            let module = compiler.module();
+            for (index, target) in targets.iter().enumerate() {
+                path.push(Proj::Field(index as u32));
+                match compiler.ast(module).expr(*target).kind.clone() {
+                    ExprKind::Tuple(nested) => collect(compiler, &nested, path, out),
+                    _ => out.push((*target, path.clone())),
+                }
+                path.pop();
+            }
+        }
+
+        let mut out = Vec::new();
+        collect(self, targets, &mut Vec::new(), &mut out);
+        out
+    }
+
+    fn clear_tuple_target_aliases(&mut self, targets: &[ExprId], stale: Reg, span: Span) {
+        let module = self.module();
+        for target in targets {
+            if let ExprKind::Tuple(nested) = self.ast(module).expr(*target).kind.clone() {
+                self.clear_tuple_target_aliases(&nested, stale, span);
+                continue;
+            }
+            if !self.tables(module).linear_exprs.contains_key(target) {
+                continue;
+            }
+            let (root, path) = self.place_of(*target);
+            self.emit(Op::TakePlace(stale, root, path), span);
+            self.emit(Op::Release(stale), span);
+        }
+    }
+
     /// Closes the resources a path leaves behind, newest first. The checker
     /// worked out exactly which ones are live here ([crate::check::linear]).
     fn abandon(&mut self, at: Span) {
@@ -1890,13 +2081,115 @@ impl<'a> Compiler<'a> {
         }
     }
 
+    fn emit_inout_commit(&mut self, commit: InoutCommit, span: Span) {
+        let mark = self.mark();
+        let value = self.temp();
+        let empty = self.program.intern_path(Vec::new());
+        self.emit(
+            Op::TakePlace(value, Root::Local(commit.binder), empty),
+            span,
+        );
+        self.emit(Op::TakeWritePath(commit.root, commit.path, value), span);
+        self.release(mark);
+    }
+
+    fn commit_active_inout(&mut self, span: Span) {
+        let commits: Vec<InoutCommit> = self
+            .frame()
+            .loops
+            .iter()
+            .rev()
+            .filter_map(|loop_| loop_.inout)
+            .collect();
+        for commit in commits {
+            self.emit_inout_commit(commit, span);
+        }
+    }
+
+    fn inout_for(&mut self, pat: PatId, iterable: ExprId, body: ExprId, span: Span) {
+        let module = self.module();
+        let mark = self.mark();
+        let (root, collection_path) = self.place_of(iterable);
+        let index = self.temp();
+        let limit = self.temp();
+        let collection = self.temp();
+        self.emit(Op::Int(index, 0), span);
+        if self.program.paths[collection_path as usize].is_empty() {
+            self.emit(Op::Load(collection, root), span);
+        } else {
+            let base = self.temp();
+            self.emit(Op::Load(base, root), span);
+            self.emit(Op::ReadPlace(collection, base, collection_path), span);
+            self.emit(Op::Release(base), span);
+        }
+        self.emit(Op::IterLen(limit, collection), span);
+        self.emit(Op::Release(collection), span);
+
+        let mut element_path = self.program.paths[collection_path as usize].clone();
+        element_path.push(Proj::Index(index));
+        let element_path = self.program.intern_path(element_path);
+        let Some(PatRes::Binding(binder)) = self.tables(module).pat_res.get(&pat) else {
+            unreachable!("a mutating iteration binder survived checking without one slot")
+        };
+        let binder = *binder;
+        let commit = InoutCommit {
+            root,
+            path: element_path,
+            binder,
+        };
+
+        let top = self.here();
+        let exit = self.emit(Op::JumpIfIntGe(index, limit, 0), span);
+        let item = self.temp();
+        self.emit(Op::TakePlace(item, root, element_path), span);
+        self.emit(Op::TakeStore(Root::Local(binder), item), span);
+
+        let scopes = self.frame().scopes;
+        self.frame().loops.push(LoopCtx {
+            scopes,
+            breaks: Vec::new(),
+            continues: Vec::new(),
+            inout: Some(commit),
+        });
+        let scratch = self.temp();
+        self.expr(body, scratch);
+        if !matches!(self.ast(module).expr(body).kind, ExprKind::Block(_)) {
+            self.abandon(self.ast(module).expr(body).span);
+        }
+        let ctx = self.frame().loops.pop().expect("loop");
+
+        let step = self.here();
+        self.emit_inout_commit(commit, span);
+        self.emit(Op::IncrementInt(index, top), span);
+
+        let break_step = self.here();
+        self.emit_inout_commit(commit, span);
+        let break_exit = self.emit(Op::Jump(0), span);
+
+        let end = self.here();
+        self.patch(exit, end);
+        self.patch(break_exit, end);
+        for jump in ctx.breaks {
+            self.patch(jump, break_step);
+        }
+        for jump in ctx.continues {
+            self.patch(jump, step);
+        }
+        self.release(mark);
+    }
+
     fn for_loop(&mut self, for_loop: &ast::ForLoop, span: Span) {
         match for_loop {
             ast::ForLoop::Iter {
+                inout,
                 pat,
                 iterable,
                 body,
             } => {
+                if *inout {
+                    self.inout_for(*pat, *iterable, *body, span);
+                    return;
+                }
                 let module = self.module();
                 let literal_range = matches!(
                     self.ast(module).expr(*iterable).kind,
@@ -1906,10 +2199,11 @@ impl<'a> Compiler<'a> {
                     self.tables(module).expr_tys.get(iterable),
                     Some(Ty::Struct(id, _)) if *id == self.checked.world.range
                 );
-                // Only a map has positions the cursor has to step past.
-                let is_map = matches!(
+                // Only the tombstoned containers have positions the cursor has
+                // to step past ([ADR-0095], [ADR-0097]).
+                let tombstoned = matches!(
                     self.tables(module).expr_tys.get(iterable),
-                    Some(Ty::Map(_, _))
+                    Some(Ty::Map(_, _) | Ty::Set(_))
                 );
                 let index = self.temp();
                 let limit = self.temp();
@@ -1944,9 +2238,9 @@ impl<'a> Compiler<'a> {
                 let top = self.here();
                 let test = self.temp();
                 let mut exits = Vec::new();
-                // A map's cursor moves before the limit is tested, because
+                // The cursor moves before the limit is tested, because
                 // stepping past a trailing tombstone is what ends the loop.
-                if is_map {
+                if tombstoned {
                     self.emit(Op::IterAdvance(index, collection), span);
                 }
                 match limit_kind {
@@ -1985,6 +2279,7 @@ impl<'a> Compiler<'a> {
                     scopes,
                     breaks: Vec::new(),
                     continues: Vec::new(),
+                    inout: None,
                 });
                 let scratch = self.temp();
                 self.expr(*body, scratch);
@@ -2050,6 +2345,7 @@ impl<'a> Compiler<'a> {
                     scopes,
                     breaks: Vec::new(),
                     continues: Vec::new(),
+                    inout: None,
                 });
                 let scratch = self.temp();
                 self.expr(*body, scratch);
@@ -2074,6 +2370,7 @@ impl<'a> Compiler<'a> {
                     scopes,
                     breaks: Vec::new(),
                     continues: Vec::new(),
+                    inout: None,
                 });
                 let scratch = self.temp();
                 self.expr(*body, scratch);
@@ -2091,5 +2388,112 @@ impl<'a> Compiler<'a> {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::project;
+
+    fn compile_source(source: &str) -> Program {
+        let module = project::analyze_source("main", "main.wzi", source.to_string());
+        assert!(module.syntax_diagnostics().is_empty());
+        let modules = project::with_prelude(vec![module]);
+        let checked = project::check_modules(&modules, 0);
+        assert!(
+            checked
+                .module_tables()
+                .iter()
+                .all(|tables| tables.diagnostics.is_empty())
+        );
+        let units = modules
+            .iter()
+            .map(|module| module.unit())
+            .collect::<Vec<_>>();
+        compile(&checked, &units).expect("valid program")
+    }
+
+    #[test]
+    fn instruction_scalar_facts_do_not_leak_between_reused_temporaries() {
+        let program = compile_source(include_str!(
+            "../../tests/fixtures/embedded/programs/vm/native_wrapper_projection_uses_pointwise_scalar_proof-01.wzi"
+        ));
+        let mut scalar_field = false;
+        let mut object_wrapper = false;
+        for body in &program.bodies {
+            assert_eq!(body.code.len(), body.scalar_results.len());
+            for (op, scalar) in body.code.iter().zip(&body.scalar_results) {
+                if matches!(op, Op::Project(_, _, 0) | Op::TakeProject(_, _, 0)) {
+                    scalar_field |= *scalar == Some(ScalarType::Int);
+                    object_wrapper |= scalar.is_none();
+                }
+            }
+        }
+        assert!(scalar_field);
+        assert!(object_wrapper);
+    }
+
+    #[test]
+    fn body_results_retain_declared_scalar_representations() {
+        let program = compile_source(
+            r#"
+struct Parcel { value: Int }
+fn int_value() -> Int { 1 }
+fn float_value() -> Float { 1.0 }
+fn bool_value() -> Bool { true }
+fn unit_value() {}
+fn parcel() -> Parcel { Parcel(value: 1) }
+fn main() {}
+"#,
+        );
+        let result = |name: &str| {
+            program
+                .bodies
+                .iter()
+                .find(|body| body.name == name)
+                .expect("body")
+                .result_scalar
+        };
+        assert_eq!(result("int_value"), Some(ScalarType::Int));
+        assert_eq!(result("float_value"), Some(ScalarType::Float));
+        assert_eq!(result("bool_value"), Some(ScalarType::Bool));
+        assert_eq!(result("unit_value"), Some(ScalarType::Unit));
+        assert_eq!(result("parcel"), None);
+    }
+
+    #[test]
+    fn map_literals_plan_collision_cleanup_only_for_linear_values() {
+        let cleanup_flag = |source: &str| {
+            let program = compile_source(source);
+            program
+                .bodies
+                .iter()
+                .flat_map(|body| &body.code)
+                .find_map(|op| match op {
+                    Op::MapLit(_, _, _, cleanup_displaced) => Some(*cleanup_displaced),
+                    _ => None,
+                })
+                .expect("map literal")
+        };
+
+        assert!(!cleanup_flag(
+            r#"
+fn main() {
+    let values = [1: [1, 2], 1: [3, 4]]
+    let _ = values
+}
+"#,
+        ));
+        assert!(cleanup_flag(
+            r#"
+resource Token { id: Int }
+fn close(Token(id: _): Token) {}
+fn main() {
+    let values = [1: Token(id: 1), 1: Token(id: 2)]
+    let _ = values
+}
+"#,
+        ));
     }
 }

@@ -8,18 +8,21 @@ fn leaf(value: Int) -> TreeNode {
     TreeNode(value: value, left: None, right: None)
 }
 
-fn inorder(root: TreeNode?) -> List<Int> {
+fn append_inorder(root: TreeNode?, values: inout List<Int>) {
     match root {
         Some(node) => {
-            var values = inorder(node.left)
+            append_inorder(node.left, &values)
             values.push(node.value)
-            for value in inorder(node.right) {
-                values.push(value)
-            }
-            values
+            append_inorder(node.right, &values)
         }
-        None => []
+        None => {}
     }
+}
+
+fn inorder(root: TreeNode?) -> List<Int> {
+    var values = List<Int>()
+    append_inorder(root, &values)
+    values
 }
 
 fn inorder_iterative(root: TreeNode?) -> List<Int> {
@@ -66,6 +69,13 @@ test "both traversals agree" {
     for root in [Some(example()), Some(leaf(9)), None] {
         assert inorder(root) == inorder_iterative(root)
     }
+
+    var right_spine = leaf(8)
+    for value in [7, 6, 5, 4, 3, 2, 1] {
+        right_spine = TreeNode(value: value, left: None, right: Some(right_spine))
+    }
+    assert inorder(Some(right_spine)) == [1, 2, 3, 4, 5, 6, 7, 8]
+    assert inorder(Some(right_spine)) == inorder_iterative(Some(right_spine))
 }
 
 fn main() uses io {

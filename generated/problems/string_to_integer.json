@@ -1,5 +1,5 @@
 {
-  "schema": 1,
+  "schema": 2,
   "id": "string_to_integer",
   "problem": "String to Integer (atoi)",
   "source": "LeetCode 8; stated scanning rules",
@@ -16,12 +16,12 @@
     "space": "O(1)"
   },
   "achieved": {
-    "approach": "The same scan over a materialized character list, digits recognized by parsing each one-character string",
+    "approach": "The same scan over a materialized character list, with ASCII classification and code-point arithmetic for digits",
     "time": "O(n)",
     "space": "O(n)",
     "machinery": [
       "chars() materialized once for indexing",
-      "parse_int on a one-character string as the digit test",
+      "is_ascii_digit plus code_point as the digit test",
       "Clamp compared before multiplying, so no accumulator overflows"
     ]
   },
@@ -29,23 +29,26 @@
   "reading": {
     "python": {
       "grade": "worse",
-      "note": "Python asks `c.isdigit()` and converts with `int(c)`; Wizzy has neither test nor conversion, so a `digit_value` helper matches on `character.parse_int()` to do both at once."
+      "note": "The digit test and its conversion now match Python's. What does not is the scan: Python indexes `s[i]` in O(1) space where Wizzy materializes `chars()` first."
     },
     "rust": {
       "grade": "worse",
-      "note": "Rust has `char::is_ascii_digit` and `char::to_digit(10)`; the same work goes through a Result-returning whole-string parse."
+      "note": "Rust scans bytes in place with `is_ascii_digit`; Wizzy asks the same question of a one-character String taken from a materialized list."
     }
   },
   "bucket_three": [
     {
       "kind": "complexity",
       "summary": "A String cannot be indexed by character, so the idiomatic scan materializes the whole input and is O(n) in space where the reference is O(1).",
-      "evidence": "The scan begins `let characters = text.chars()`, which builds a List of one-character Strings. Constant space is reachable only by dropping to `byte_count` and `byte_slice(at..at + 1)`, which is correct for this problem's ASCII input but is a byte-level scan of a character-level type, and would silently mis-split any input outside ASCII."
-    },
-    {
-      "kind": "standard_library",
-      "summary": "There is no character type, no character classification and no digit conversion.",
-      "evidence": "Recognizing and converting a digit is written `match character.parse_int() { Ok(value) => Some(value), Err(_) => None }`, a fallible whole-string parse standing in for what both references spell as one predicate and one conversion."
+      "evidence": "The scan begins `let characters = text.chars()`, which builds a List of one-character Strings. Constant space is reachable only by dropping to `byte_count` and `byte_slice(at..at + 1)`, which is correct for this problem's ASCII input but is a byte-level scan of a character-level type and panics if a bound splits a non-ASCII code point.",
+      "checks": {
+        "rejects": [
+          {
+            "source": "fn character_at(text: String) -> String { text[0] }",
+            "codes": ["no-string-index"]
+          }
+        ]
+      }
     }
   ]
 }

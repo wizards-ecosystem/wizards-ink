@@ -24,11 +24,7 @@ fn put(cache: inout LruCache, key: Int, value: Int) {
     cache.touch(key, value)
 
     if cache.entries.len() > cache.capacity {
-        var oldest = key
-        for (stale, _) in cache.entries {
-            oldest = stale
-            break
-        }
+        let (oldest, _) = cache.entries.first_entry() ?? return
         let _ = cache.entries.remove(oldest)
     }
 }

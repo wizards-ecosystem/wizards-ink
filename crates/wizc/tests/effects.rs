@@ -22,7 +22,7 @@ fn check(source: &str) -> (Checked, String) {
 fn codes(source: &str) -> Vec<&'static str> {
     let (checked, _) = check(source);
     checked
-        .module_tables
+        .module_tables()
         .iter()
         .flat_map(|t| t.diagnostics.iter().map(|d| d.code))
         .collect()
@@ -31,7 +31,7 @@ fn codes(source: &str) -> Vec<&'static str> {
 fn clean(source: &str) {
     let (checked, _) = check(source);
     let diagnostics: Vec<_> = checked
-        .module_tables
+        .module_tables()
         .iter()
         .flat_map(|t| t.diagnostics.iter())
         .collect();
@@ -44,7 +44,7 @@ fn clean(source: &str) {
 /// Applies the machine-applicable fixes, the way `wzi fix` does.
 fn fixed(source: &str) -> String {
     let (checked, _) = check(source);
-    let mut edits: Vec<wizc::diagnostics::TextEdit> = checked.module_tables[0]
+    let mut edits: Vec<wizc::diagnostics::TextEdit> = checked.module_tables()[0]
         .diagnostics
         .iter()
         .flat_map(|d| &d.fixits)
@@ -303,6 +303,16 @@ fn a_pure_function_value_escapes_freely() {
 }
 
 #[test]
+fn a_cleanup_polymorphic_builtin_value_is_rejected_without_panicking() {
+    assert!(
+        codes(include_str!(
+            "fixtures/embedded/programs/effects/a_cleanup_polymorphic_builtin_value_is_rejected_without_panicking-01.wzi"
+        ))
+        .contains(&"effect-polymorphic-value")
+    );
+}
+
+#[test]
 fn a_local_closure_carries_its_effects_to_its_call_site() {
     clean(include_str!(
         "fixtures/embedded/programs/effects/a_local_closure_carries_its_effects_to_its_call_site-01.wzi"
@@ -350,7 +360,7 @@ fn an_unperformable_clause_is_not_machine_applicable() {
     );
     let (checked, _) = check(source);
     let applicability = checked
-        .module_tables
+        .module_tables()
         .iter()
         .flat_map(|t| t.diagnostics.iter())
         .find(|d| d.code == "unperformable-effect")
@@ -551,7 +561,7 @@ fn effect_visibility_is_module_scoped() {
     );
     let checked = wizc::project::check_modules(&[private, user], 1);
     let found: Vec<&str> = checked
-        .module_tables
+        .module_tables()
         .iter()
         .flat_map(|t| t.diagnostics.iter().map(|d| d.code))
         .collect();
@@ -578,7 +588,7 @@ fn imported_effect_namespaces_expose_exactly_their_public_members() {
     );
     let checked = wizc::project::check_modules(&[library, user], 1);
     let found: Vec<&str> = checked
-        .module_tables
+        .module_tables()
         .iter()
         .flat_map(|table| table.diagnostics.iter().map(|diagnostic| diagnostic.code))
         .collect();
@@ -602,7 +612,7 @@ fn imported_effect_namespaces_expose_exactly_their_public_members() {
     );
     let checked = wizc::project::check_modules(&[library, user], 1);
     let found: Vec<&str> = checked
-        .module_tables
+        .module_tables()
         .iter()
         .flat_map(|table| table.diagnostics.iter().map(|diagnostic| diagnostic.code))
         .collect();
@@ -644,7 +654,7 @@ fn unrelated_modules_may_own_equal_effect_paths() {
     );
     let checked = wizc::project::check_modules(&[first, second], 0);
     let found: Vec<&str> = checked
-        .module_tables
+        .module_tables()
         .iter()
         .flat_map(|table| table.diagnostics.iter().map(|diagnostic| diagnostic.code))
         .collect();
@@ -652,12 +662,12 @@ fn unrelated_modules_may_own_equal_effect_paths() {
     let first_module = wizc::check::types::ModuleId(wizc::check::world::STD_MODULES as u32);
     let second_module = wizc::check::types::ModuleId(first_module.0 + 1);
     let first = checked
-        .world
+        .world()
         .effects
         .lookup_in(first_module, "cache.read")
         .unwrap();
     let second = checked
-        .world
+        .world()
         .effects
         .lookup_in(second_module, "cache.read")
         .unwrap();

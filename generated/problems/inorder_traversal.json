@@ -1,5 +1,5 @@
 {
-  "schema": 1,
+  "schema": 2,
   "id": "inorder_traversal",
   "problem": "Binary Tree Inorder Traversal",
   "source": "LeetCode 94; recursive and explicit-stack references",
@@ -20,32 +20,26 @@
     "space": "O(n)"
   },
   "achieved": {
-    "approach": "Both walks, checked against each other on the same trees",
+    "approach": "A recursive walk into one accumulator and an iterative walk over an explicit stack, checked against each other",
     "time": "O(n)",
     "space": "O(n)",
     "machinery": [
       "struct TreeNode with TreeNode? children",
       "Option match over the recursive type",
       "List<TreeNode> as the pending stack",
-      "A push loop standing in for list concatenation"
+      "inout List<Int> accumulator for the recursive case"
     ]
   },
   "bound": "meets",
   "reading": {
     "python": {
-      "grade": "worse",
-      "note": "Python writes the recursive case as one expression, `inorder(l) + [v] + inorder(r)`; the prelude has no list concatenation, so Wizzy spends a four-line push loop on the right subtree."
+      "grade": "comparable",
+      "note": "The linear accumulator helper is a few lines in both once Python avoids quadratic List `+`; `inout` makes the mutation explicit."
     },
     "rust": {
       "grade": "better",
       "note": "A recursive `TreeNode?` needs no Box, Rc or RefCell, so both the type declaration and the walk are shorter than Rust's."
     }
   },
-  "bucket_three": [
-    {
-      "kind": "standard_library",
-      "summary": "Lists cannot be concatenated at all, so every merge of two lists is a hand-written loop.",
-      "evidence": "`a + b`, `a.concat(b)`, `a.extend(b)`, `a.append(b)` and `a.push_all(b)` are all rejected, so appending one traversal to another costs `for value in inorder(node.right) { values.push(value) }` where the references write one operator."
-    }
-  ]
+  "bucket_three": []
 }

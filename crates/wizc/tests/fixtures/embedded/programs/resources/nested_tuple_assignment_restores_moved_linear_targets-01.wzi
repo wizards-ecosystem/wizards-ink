@@ -1,0 +1,12 @@
+fn main() uses io {
+    var first = Ledger(name: "old-first")
+    var second = Ledger(name: "old-second")
+    var count = 0
+    close(first)
+    close(second)
+    ((first, count), second) = (
+        (Ledger(name: "new-first"), 7),
+        Ledger(name: "new-second"),
+    )
+    assert count == 7
+}

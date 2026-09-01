@@ -200,15 +200,15 @@ over the release-pass change.
 
 ## What remains before the boundary
 
-1. **The performance gate rerun. Done. Six of seven rows hold**, with a retained schema-2
+1. **The performance gate rerun is done; all seven rows hold**, with a retained schema-2
    record in
    [benchmarks/memory/gate-2026-08-30.json](../../benchmarks/memory/gate-2026-08-30.json).
-   Only recursive allocation churn misses, at 1.816×, and it misses because Go moved: Wizzy
-   is faster than the historical summary while Go went from 3.650 ms to 2.511 ms between
-   1.26.4 and 1.27.0. The measured remaining gap is that 613,742 of its 614,002 allocations
-   reach the system allocator, because tree nodes outlive the frame that built them and
-   same-frame reuse cannot claim them. Closing it means a size-classed free list for
-   escaping heap objects, which is an engine addition rather than a defect.
+   Recursive allocation churn originally missed at 1.816×. Its guest counters obscured a
+   separate native-representation cost: each fresh VM state regrew the flat aggregate
+   field arena even though the compiled program was reused. ADR-0107 keeps states isolated
+   and returns one cleared high-water buffer to the program only after the final shared
+   storage handle dies. The authoritative rerun measures that row at 0.839× Go with the
+   same 614,002 balanced guest allocations and frees.
 
    Running the gate at all required fixing `run.ps1`, which could not execute under Windows
    PowerShell 5.1, the shell its README names. `$ErrorActionPreference = "Stop"` turns

@@ -4,7 +4,8 @@ Decisions: [ADR-0006 (always-on `{}` + tags)](../decisions/0006-string-interpola
 [ADR-0044 (triple-quoted strings)](../decisions/0044-multi-line-strings.md),
 [ADR-0057 (strings count characters)](../decisions/0057-strings-count-characters.md),
 [ADR-0089 (code points)](../decisions/0089-characters-convert-to-code-points.md), and
-[ADR-0091 (raw strings)](../decisions/0091-raw-strings-are-a-word-prefix.md).
+[ADR-0091 (raw strings)](../decisions/0091-raw-strings-are-a-word-prefix.md), with
+[ADR-0104 (unreleased migrations)](../decisions/0104-unreleased-semantics-need-no-migration-epoch.md).
 
 All of Wizzy's string power flows through one mechanism: `{}` holes. One prefix turns
 them off, and nothing else does.
@@ -142,6 +143,9 @@ Anything else is a compile error. Type letters are terminal, so the grammar is
 prefix-extensible. All formatting compiles to direct append calls — no intermediate
 template object, no runtime spec parsing.
 
+`width` and `precision` are each at most 65,535. A larger decimal count is
+`bad-format-spec`; presentation metadata is not an unbounded allocation request.
+
 Two rules the grammar alone does not give, both `bad-format-for-type`:
 
 - **`,` needs thousands to group**, so it does not combine with `x`, `X`, `b` or `e`.
@@ -200,10 +204,10 @@ Float parsing returns `Err(ParseError)` for NaN, either infinity, and a finite s
 whose magnitude overflows binary64; those are not Float values.
 
 `slice` and `byte_slice` use the ordinary first-class `Range`. `byte_slice` panics when a
-bound splits a code point. `len()` ultimately counts code points and is O(n), but during
-the one-release [ADR-0063](../decisions/0063-migration-mechanics.md) transition every
-`String.len()` is an error: write `text.chars().len()` to choose characters explicitly or
-`text.byte_count()` to choose bytes. Other collection `len()` calls are unaffected.
+bound splits a code point. `len()` counts code points and is O(n), so `text.len()` and
+`text.chars().len()` agree; `byte_count()` is the explicit O(1) UTF-8 byte count. ADR-0104
+closed the planned migration error before the first release because no byte-semantic
+compatibility baseline existed. Other collection `len()` calls are unaffected.
 
 An `is_ascii_*` predicate holds when the string is **non-empty and every character**
 satisfies it, so `"77".is_ascii_digit()` is true and `""` is false and no predicate panics
@@ -211,7 +215,9 @@ satisfies it, so `"77".is_ascii_digit()` is true and `""` is false and no predic
 ASCII by name because Unicode-wide classification needs tables
 [ADR-0057](../decisions/0057-strings-count-characters.md) declined to ship, and because an
 unqualified `is_digit` followed by `code_point() - 48` is only correct for ASCII.
-`repeat(n)` repeats the whole string and panics on a negative count.
+`repeat(n)` repeats the whole string and panics on a negative count or when the result is
+too large to represent or reserve. Size multiplication and reservation are checked before
+any bytes are copied.
 
 ### Characters and code points
 

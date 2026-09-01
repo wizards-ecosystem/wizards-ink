@@ -316,7 +316,7 @@ impl MapKey {
                         let entry_values = children(&mut values, inserted.len());
                         let mut map = WzMap::default();
                         for ((key, _), value) in inserted.iter().zip(entry_values) {
-                            map.insert(self.detached_at(*key), value);
+                            let _ = map.insert(self.detached_at(*key), value);
                         }
                         values.push(Value::Map(Heap::new(map)));
                     }
@@ -686,7 +686,7 @@ mod tests {
         let mut nested_set = WzSet::default();
         nested_set.insert(MapKey::of(&Value::Int(1)).expect("an Int key"));
         let mut nested_map = WzMap::default();
-        nested_map.insert(
+        let _ = nested_map.insert(
             MapKey::of(&Value::Int(2)).expect("an Int key"),
             Value::Bool(true),
         );
@@ -740,11 +740,11 @@ mod tests {
                 let nested_map = |reverse: bool| {
                     let mut map = WzMap::default();
                     if reverse {
-                        map.insert(one.clone(), chain_leaf());
-                        map.insert(two.clone(), deep.clone());
+                        let _ = map.insert(one.clone(), chain_leaf());
+                        let _ = map.insert(two.clone(), deep.clone());
                     } else {
-                        map.insert(two.clone(), deep.clone());
-                        map.insert(one.clone(), chain_leaf());
+                        let _ = map.insert(two.clone(), deep.clone());
+                        let _ = map.insert(one.clone(), chain_leaf());
                     }
                     MapKey::of(&Value::Map(Heap::new(map))).expect("a nested Map key")
                 };
@@ -781,11 +781,11 @@ mod tests {
                 let outer_map = |reverse: bool| {
                     let mut map = WzMap::default();
                     if reverse {
-                        map.insert(singleton.clone(), Value::Int(22));
-                        map.insert(set_reordered.clone(), Value::Int(11));
+                        let _ = map.insert(singleton.clone(), Value::Int(22));
+                        let _ = map.insert(set_reordered.clone(), Value::Int(11));
                     } else {
-                        map.insert(set_written.clone(), Value::Int(11));
-                        map.insert(singleton.clone(), Value::Int(22));
+                        let _ = map.insert(set_written.clone(), Value::Int(11));
+                        let _ = map.insert(singleton.clone(), Value::Int(22));
                     }
                     Value::Map(Heap::new(map))
                 };

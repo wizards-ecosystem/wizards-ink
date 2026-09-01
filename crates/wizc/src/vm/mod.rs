@@ -20,7 +20,12 @@ pub use code::Program;
 pub use compile::compile;
 pub use exec::Vm;
 
-/// Runs `fn main()` on the VM. `Err` is a rendered panic report.
+/// Runs `fn main()` on the VM, writing guest stdout to `out`.
+///
+/// The returned error is the rendered entry error, panic report, explicit
+/// nonzero exit, or captured guest stderr explaining a failed run. Use
+/// [`run_main_with_driver`] when the host needs the complete outcome and
+/// separate output streams.
 ///
 /// `seed` fixes every draw `std.random` makes; scheduling is deterministic
 /// already, so a seeded program is reproducible from it
@@ -35,11 +40,8 @@ pub fn run_main(
     let mut stderr = Vec::new();
     let mut driver = crate::runtime::ProductionDriver::new(args, seed, out, &mut stderr);
     let outcome = run_main_with_driver(checked, units, &mut driver);
-    match (outcome.code, outcome.failure) {
-        (0, None) => Ok(()),
-        (_, Some(failure)) => Err(failure),
-        (code, None) => Err(format!("process exited with code {code}")),
-    }
+    drop(driver);
+    crate::interp::production_result(outcome, &stderr)
 }
 
 pub fn run_main_with_driver(
@@ -47,20 +49,39 @@ pub fn run_main_with_driver(
     units: &[ModuleUnit],
     driver: &mut dyn crate::runtime::RuntimeDriver,
 ) -> crate::interp::RunOutcome {
+    if let Err(error) = crate::interp::validate_execution(checked, units) {
+        driver.finish();
+        return crate::interp::RunOutcome {
+            code: 1,
+            entry_error: None,
+            failure: Some(format!("error: {error}")),
+        };
+    }
     let entry = checked.entry;
     let Some(main) = checked.main_fn() else {
         driver.finish();
         return crate::interp::RunOutcome {
             code: 1,
+            entry_error: None,
             failure: Some(format!(
                 "error: `{}` has no `fn main()`",
                 units[entry.0 as usize - crate::check::world::STD_MODULES].path
             )),
         };
     };
-    let program = compile(checked, units);
+    let program = match compile(checked, units) {
+        Ok(program) => program,
+        Err(error) => {
+            driver.finish();
+            return crate::interp::RunOutcome {
+                code: 1,
+                entry_error: None,
+                failure: Some(format!("error: {error}")),
+            };
+        }
+    };
     let result = {
-        let mut vm = Vm::new(&program, checked, driver);
+        let mut vm = Vm::new_validated(&program, checked, driver);
         vm.call_named_fn(main)
     };
     crate::interp::main_outcome(result, checked, units, driver)
@@ -72,8 +93,8 @@ pub fn run_tests(
     units: &[ModuleUnit],
     seed: u64,
     filter: Option<&str>,
-) -> TestOutcome {
-    let program = compile(checked, units);
+) -> Result<TestOutcome, crate::interp::ExecutionError> {
+    let program = compile(checked, units)?;
     let mut tests = Vec::new();
     for index in crate::interp::selected(checked, filter) {
         let name = checked.world.tests[index].name.clone();
@@ -82,7 +103,7 @@ pub fn run_tests(
         let mut driver =
             crate::runtime::ProductionDriver::new(Vec::new(), seed, &mut captured, &mut stderr);
         let failure = {
-            let mut vm = Vm::new(&program, checked, &mut driver);
+            let mut vm = Vm::new(&program, checked, &mut driver)?;
             match vm.call_test(index) {
                 Ok(()) => None,
                 Err(panic) => Some(render_panic(&panic, units)),
@@ -95,5 +116,5 @@ pub fn run_tests(
             failure,
         });
     }
-    TestOutcome { tests }
+    Ok(TestOutcome { tests })
 }

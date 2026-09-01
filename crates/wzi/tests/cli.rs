@@ -21,9 +21,19 @@ fn out(output: &Output) -> String {
     text
 }
 
+fn assert_no_build_stage(path: &Path) {
+    assert!(std::fs::read_dir(path).expect("directory").all(|entry| {
+        !entry
+            .expect("entry")
+            .file_name()
+            .to_string_lossy()
+            .starts_with(".wizbuild-")
+    }));
+}
+
 /// A scaffolded project, made the way `wzi new` makes one.
 fn project(name: &str) -> PathBuf {
-    let root = std::env::temp_dir().join(format!("wizzy-cli-{name}"));
+    let root = std::env::temp_dir().join(format!("wizzy-cli-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).expect("temp");
     let made = wzi(&root, &["new", "app"]);
@@ -93,6 +103,227 @@ fn a_scaffolded_project_says_hello_and_passes_its_test() {
     let tested = wzi(&root, &["test"]);
     assert!(tested.status.success(), "{}", out(&tested));
     assert!(out(&tested).contains("1 passed"), "{}", out(&tested));
+    let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
+}
+
+#[test]
+fn build_emits_a_valid_new_artifact_and_never_replaces_it() {
+    let root = project("build");
+    let artifact = root.join("hello.wzb");
+    let path = artifact.to_str().expect("temporary path is UTF-8");
+    let built = wzi(&root, &["build", "--output", path]);
+    assert!(built.status.success(), "{}", out(&built));
+    let bytes = std::fs::read(&artifact).expect("artifact");
+    assert!(wizrt::decode(&bytes).is_ok());
+
+    let repeated = wzi(&root, &["build", "--output", path]);
+    assert_eq!(repeated.status.code(), Some(1), "{}", out(&repeated));
+    assert_eq!(std::fs::read(&artifact).expect("artifact"), bytes);
+    assert!(std::fs::read_dir(&root).expect("project").all(|entry| {
+        !entry
+            .expect("entry")
+            .file_name()
+            .to_string_lossy()
+            .contains(".wizbuild-")
+    }));
+    let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
+}
+
+#[test]
+fn build_never_replaces_an_existing_hard_link_or_directory() {
+    let root = project("build-aliases");
+    let precious = root.join("precious.txt");
+    std::fs::write(&precious, "keep me").expect("sentinel");
+
+    let hard_link = root.join("hard-link.wzb");
+    std::fs::hard_link(&precious, &hard_link).expect("hard link");
+    let refused = wzi(
+        &root,
+        &[
+            "build",
+            "--output",
+            hard_link.to_str().expect("temporary path is UTF-8"),
+        ],
+    );
+    assert_eq!(refused.status.code(), Some(1), "{}", out(&refused));
+    assert_eq!(std::fs::read_to_string(&precious).unwrap(), "keep me");
+    assert_eq!(std::fs::read_to_string(&hard_link).unwrap(), "keep me");
+
+    let directory = root.join("directory.wzb");
+    std::fs::create_dir(&directory).expect("sentinel directory");
+    std::fs::write(directory.join("sentinel"), "keep me").expect("directory sentinel");
+    let refused = wzi(
+        &root,
+        &[
+            "build",
+            "--output",
+            directory.to_str().expect("temporary path is UTF-8"),
+        ],
+    );
+    assert_eq!(refused.status.code(), Some(1), "{}", out(&refused));
+    assert_eq!(
+        std::fs::read_to_string(directory.join("sentinel")).unwrap(),
+        "keep me"
+    );
+    assert_no_build_stage(&root);
+    let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
+}
+
+#[cfg(unix)]
+#[test]
+fn build_never_follows_an_existing_symbolic_link() {
+    let root = project("build-symlink");
+    let precious = root.join("precious.txt");
+    let artifact = root.join("symbolic-link.wzb");
+    std::fs::write(&precious, "keep me").expect("sentinel");
+    std::os::unix::fs::symlink(&precious, &artifact).expect("symbolic link");
+
+    let refused = wzi(
+        &root,
+        &[
+            "build",
+            "--output",
+            artifact.to_str().expect("temporary path is UTF-8"),
+        ],
+    );
+    assert_eq!(refused.status.code(), Some(1), "{}", out(&refused));
+    assert!(
+        std::fs::symlink_metadata(&artifact)
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
+    assert_eq!(std::fs::read_to_string(&precious).unwrap(), "keep me");
+    assert_no_build_stage(&root);
+    let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
+}
+
+#[test]
+fn racing_builds_publish_exactly_one_complete_artifact() {
+    let root = project("build-race");
+    let artifact = root.join("race.wzb");
+    let path = artifact.to_str().expect("temporary path is UTF-8");
+    let spawn = || {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_wzi"));
+        command
+            .current_dir(&root)
+            .args(["build", "--output", path])
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped());
+        command.spawn().expect("build starts")
+    };
+    let first = spawn();
+    let second = spawn();
+    let first = first.wait_with_output().expect("first build exits");
+    let second = second.wait_with_output().expect("second build exits");
+    assert_eq!(
+        usize::from(first.status.success()) + usize::from(second.status.success()),
+        1,
+        "first:\n{}\nsecond:\n{}",
+        out(&first),
+        out(&second)
+    );
+    let bytes = std::fs::read(&artifact).expect("published artifact");
+    assert!(wizrt::decode(&bytes).is_ok());
+    assert_no_build_stage(&root);
+    let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
+}
+
+#[test]
+fn independent_directories_produce_identical_artifact_bytes() {
+    let first = project("build-reproducible-a");
+    let second = project("build-reproducible-b");
+    let first_artifact = first.join("program.wzb");
+    let second_artifact = second.join("program.wzb");
+    let first_build = wzi(
+        &first,
+        &[
+            "build",
+            "--output",
+            first_artifact.to_str().expect("temporary path is UTF-8"),
+        ],
+    );
+    let second_build = wzi(
+        &second,
+        &[
+            "build",
+            "--output",
+            second_artifact.to_str().expect("temporary path is UTF-8"),
+        ],
+    );
+    assert!(first_build.status.success(), "{}", out(&first_build));
+    assert!(second_build.status.success(), "{}", out(&second_build));
+    assert_eq!(
+        std::fs::read(&first_artifact).unwrap(),
+        std::fs::read(&second_artifact).unwrap()
+    );
+    let _ = std::fs::remove_dir_all(first.parent().expect("parent"));
+    let _ = std::fs::remove_dir_all(second.parent().expect("parent"));
+}
+
+#[test]
+fn staging_names_do_not_duplicate_a_long_output_filename() {
+    let root = project("build-long-name");
+    let artifact = root.join(format!("{}.wzb", "a".repeat(170)));
+    let built = wzi(
+        &root,
+        &[
+            "build",
+            "--output",
+            artifact.to_str().expect("temporary path is UTF-8"),
+        ],
+    );
+    assert!(built.status.success(), "{}", out(&built));
+    assert!(wizrt::decode(&std::fs::read(&artifact).unwrap()).is_ok());
+    assert_no_build_stage(&root);
+    let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
+}
+
+#[test]
+fn a_refused_build_leaves_no_artifact_or_stage() {
+    let root = project("build-refusal");
+    std::fs::write(
+        root.join("src/main.wzi"),
+        "fn main() {\n    let values = [1, 2, 3]\n}\n",
+    )
+    .expect("source");
+    let artifact = root.join("refused.wzb");
+    let output = wzi(
+        &root,
+        &[
+            "build",
+            "--output",
+            artifact.to_str().expect("temporary path is UTF-8"),
+        ],
+    );
+    assert_eq!(output.status.code(), Some(1), "{}", out(&output));
+    assert!(!artifact.exists());
+    assert!(std::fs::read_dir(&root).expect("project").all(|entry| {
+        !entry
+            .expect("entry")
+            .file_name()
+            .to_string_lossy()
+            .contains(".wizbuild-")
+    }));
+    let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
+}
+
+#[test]
+fn an_entry_error_is_host_stderr_not_a_guest_exit() {
+    let root = project("entry-error");
+    std::fs::write(
+        root.join("src/main.wzi"),
+        include_str!(
+            "../../wizc/tests/fixtures/embedded/programs/termination/entry_results_are_host_outcomes-01.wzi"
+        ),
+    )
+    .expect("write");
+    for args in [&["run"][..], &["run", "--tree-walk"][..]] {
+        let output = wzi(&root, args);
+        assert_eq!(output.status.code(), Some(1), "{}", out(&output));
+        assert!(output.stdout.is_empty(), "{}", out(&output));
+        assert_eq!(String::from_utf8_lossy(&output.stderr), "guest:problem");
+    }
     let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
 }
 
@@ -350,7 +581,7 @@ fn a_failure_without_a_format_flag_is_still_prose_on_stderr() {
 /// hole: a name that is not an identifier is not a project name.
 #[test]
 fn a_project_name_that_is_not_a_name_is_refused_before_anything_is_written() {
-    let root = std::env::temp_dir().join("wizzy-cli-newname");
+    let root = std::env::temp_dir().join(format!("wizzy-cli-{}-newname", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(root.join("src")).expect("temp");
     let precious = root.join("src/main.wzi");

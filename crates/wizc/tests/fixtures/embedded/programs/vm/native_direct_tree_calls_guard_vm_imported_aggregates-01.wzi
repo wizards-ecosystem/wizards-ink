@@ -1,0 +1,12 @@
+struct Box {
+    value: Int
+}
+
+fn read(box: Box) -> Int {
+    box.value
+}
+
+fn main() uses io {
+    let box = Box(value: 42)
+    print("{read(box)}")
+}

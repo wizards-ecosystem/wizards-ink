@@ -7,10 +7,7 @@ fn word_break(text: String, dictionary: List<String>) -> Bool {
     }
 
     let characters = text.chars()
-    var reachable = List<Bool>()
-    for _slot in 0..=characters.len() {
-        reachable.push(false)
-    }
+    var reachable = filled(count: characters.len() + 1, value: false)
     reachable[0] = true
 
     for end in 1..=characters.len() {

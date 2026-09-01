@@ -1,0 +1,17 @@
+import std.fs as fs
+import std.fs.Error as FsError
+
+fn label(error: FsError) -> String {
+    match error {
+        NotFound(path) => "missing:{path}"
+        PermissionDenied(path) => "denied:{path}"
+        Other(detail) => "other:{detail}"
+    }
+}
+
+fn main() uses io {
+    let missing = fs.Error.NotFound("a")
+    let denied = FsError.PermissionDenied("b")
+    let other: FsError = Other("c")
+    print("{label(missing)} {label(denied)} {label(other)}")
+}

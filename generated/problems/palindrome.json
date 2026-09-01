@@ -1,5 +1,5 @@
 {
-  "schema": 1,
+  "schema": 2,
   "id": "palindrome",
   "problem": "Valid Palindrome",
   "source": "LeetCode 125; ASCII alphanumeric two-pointer reference",
@@ -26,25 +26,33 @@
     "machinery": [
       "String.byte_count and one-byte String.byte_slice ranges",
       "Per-character String.to_lower",
-      "A hand-written ASCII letter-or-digit predicate"
+      "is_ascii_alphanumeric as the classifier"
     ]
   },
   "bound": "meets",
   "reading": {
     "python": {
       "grade": "worse",
-      "note": "Python supplies indexing and isalnum; Wizzy needs a Range slice helper plus explicit letter and digit comparisons."
+      "note": "Classification now matches: `is_ascii_alphanumeric()` against `isalnum()`. Access does not: Python indexes `s[i]` where holding O(1) space in Wizzy means a one-byte `byte_slice(i..i + 1)` through a helper."
     },
     "rust": {
       "grade": "worse",
-      "note": "Rust byte access and is_ascii_alphanumeric avoid one-character String slices and a hand-written alphabet."
+      "note": "Rust reads `bytes[i]` and calls `is_ascii_alphanumeric` on the byte itself; Wizzy allocates a one-character String at each position to ask the same question."
     }
   },
   "bucket_three": [
     {
       "kind": "standard_library",
-      "summary": "ASCII traversal and character classification are expressible at the bound but read substantially worse.",
-      "evidence": "The printable-ASCII contract makes one-byte byte_slice calls constant-time, but each access needs an explicit Range and one-character String, and classification still spells four ordered comparisons instead of a named predicate."
+      "summary": "There is no O(1) access to one character of a String, so a scan that must hold O(1) space goes through byte slices.",
+      "evidence": "`chars()` is O(n) space and `s[i]` is refused by ADR-0057 because character indexing would make a positional loop quadratic. Holding the reference's O(1) space therefore means `text.byte_slice(index..index + 1)`, which is correct only while the input is ASCII and allocates a String per position. The classification half of this finding is closed: `is_ascii_alphanumeric` replaced a hand-written four-comparison predicate.",
+      "checks": {
+        "rejects": [
+          {
+            "source": "fn character_at(text: String) -> String { text[0] }",
+            "codes": ["no-string-index"]
+          }
+        ]
+      }
     }
   ]
 }

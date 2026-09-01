@@ -87,7 +87,10 @@ One limit has no answering form. **A guest call stack deeper than 4,000 frames p
 `call depth limit reached`**, on every backend, and no `checked_` form exists because the
 failure belongs to the call rather than to a value. A recursive-descent parser reading
 untrusted text therefore counts its own nesting and refuses deep input before the runtime
-does. The limit is fixed, not a tuning knob.
+does. The limit is fixed, not a tuning knob. The panic is still a structured exit: a call
+that reached admission owns its transferred arguments, closes them without running its
+body, and then unwinds its callers. Compiler-invoked cleanup remains admissible at the
+limit, so reaching the limit cannot disable `close`.
 
 ## `panic` and `assert`
 

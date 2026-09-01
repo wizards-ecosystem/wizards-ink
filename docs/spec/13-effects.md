@@ -4,7 +4,8 @@ Decision: [ADR-0008](../decisions/0008-effects-dial-3.md), with
 [ADR-0034](../decisions/0034-effect-versioning.md) on versioning and
 [ADR-0038](../decisions/0038-signature-disclosure.md) on what gets written into source,
 and [ADR-0080](../decisions/0080-uses-projects-nominal-captures.md) on the full capture
-summary and its authority projection.
+summary and its authority projection, with
+[ADR-0103](../decisions/0103-uses-merge-is-base-aware.md) governing semantic merges.
 Design and rationale: [design/effects.md](../design/effects.md).
 
 An **effect** in source is a nominal authority kind a function may exercise: `io`,
@@ -92,7 +93,10 @@ A clause is checked against the canonical rendering: sorted, and rolled up when 
 effect under a namespace applies. Writing `uses fs.write, fs.read` is
 `uncanonical-effects`, with the fix. One spelling per set is what lets `wzi fmt`, which
 sorts, and `wzi fix`, which rolls up, agree without the formatter knowing anything about
-effects — and it is why a `uses` line never produces a merge conflict that means nothing.
+effects. The semantic merge driver handles independent clause maintenance with a
+base-aware set merge; it deliberately conflicts when combining public additions would
+create compatibility headroom neither side approved
+([ADR-0103](../decisions/0103-uses-merge-is-base-aware.md)).
 
 Only a *namespace* rolls up. Membership is sealed by the compiled module interface; adding
 a public child is an authority/interface change rather than a silent widening of old

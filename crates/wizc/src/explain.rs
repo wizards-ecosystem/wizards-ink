@@ -234,6 +234,43 @@ a match guard, an `assert` message, and the body of a closure passed alongside.
 See docs/spec/02-bindings-and-mutation.md.",
     ),
     (
+        "inout-for-list",
+        "\
+Mutating iteration needs a mutable `List` place.
+
+Use `for inout x in &xs` when each turn must write its final `x` back to the same list
+element. The collection must be a `var` (or a mutable field/index below one), and `&` is
+part of the loop spelling:
+
+    var xs = [1, 2, 3]
+    for inout x in &xs {
+        x *= 2
+    }
+
+Ordinary `for x in xs` remains the form for `List`, `Map`, `Set`, `Deque`, and `Range`.
+Only `List` has mutating iteration because its stable integer positions identify the
+element that receives each writeback.
+
+See docs/spec/04-expressions-and-control-flow.md.",
+    ),
+    (
+        "inout-loop-pattern",
+        "\
+A mutating iteration binder must be one plain name.
+
+Ordinary iteration may destructure with a pattern. Mutating iteration instead gives one
+element one temporary mutable place and writes that whole place back after the turn, so
+there must be exactly one destination:
+
+    for inout point in &points {
+        point.y += 1
+    }
+
+If no writeback is needed, use ordinary `for` and destructure there.
+
+See docs/spec/04-expressions-and-control-flow.md.",
+    ),
+    (
         "numeric-op",
         "\
 Arithmetic was applied to something that is not a number.
@@ -749,7 +786,7 @@ See docs/spec/07-errors.md.",
     (
         "inout-needs-ref",
         "\
-An `inout` parameter needs `&` at the call.
+An `inout` operation needs `&` where it names the caller's place.
 
     fn grow(xs: inout List<Int>) {
         xs.push(0)
@@ -757,11 +794,32 @@ An `inout` parameter needs `&` at the call.
 
     grow(&items)
 
-Mutation through a call is always visible at the call site. That is the whole
-point of `inout`: you never have to read a function's signature to know whether
-your variable can change.
+Mutating iteration uses the same visible writeback marker:
 
-See docs/spec/05-functions.md.",
+    for inout item in &items {
+        item += 1
+    }
+
+Mutation is always visible at the use site. That is the whole point of `inout`:
+you never have to read a declaration to know whether your variable can change.
+
+See docs/spec/04-expressions-and-control-flow.md and docs/spec/05-functions.md.",
+    ),
+    (
+        "amp-spacing",
+        "\
+The `&` writeback marker must touch the place to its right.
+
+    grow(&items)
+    for inout item in &items {
+        item += 1
+    }
+
+Write `&items`, not `& items`. Wizzy has no reference value or standalone address-of
+operator; the flush spelling keeps `&` visibly attached to the place an `inout` call or
+mutating loop temporarily owns.
+
+See docs/spec/02-bindings-and-mutation.md.",
     ),
     (
         "ref-not-inout",
@@ -1292,22 +1350,9 @@ declaration instead, and never reaches a match.
 See docs/spec/06-pattern-matching.md.",
     ),
     (
-        "string-len-migration",
+        "no-string-slice",
         "\
-`String.len()` is temporarily refused because its unit changed.
-
-It used to count UTF-8 bytes and will count Unicode code points. A silent change could
-keep compiling while producing a different answer, so this transition requires the
-unit at every old call site: use `text.chars().len()` for code points or
-`text.byte_count()` for bytes. Collection `len()` calls are unchanged.
-
-See docs/decisions/0057-strings-count-characters.md and
-docs/decisions/0063-migration-mechanics.md.",
-    ),
-    (
-        "string-slice-migration",
-        "\
-String bracket slicing was removed because its unit was implicit.
+Strings are not bracket-sliceable because a bracket would hide its unit.
 
 Use `text.slice(range)` for Unicode code points or `text.byte_slice(range)` for UTF-8
 bytes. The byte form traps if either bound splits a code point. Lists still accept a

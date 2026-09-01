@@ -48,8 +48,8 @@ entry : function id
 A datatype declaration fixes its type parameters, structural bounds, opacity bit,
 resource bit, and ordered constructors. A one-constructor declaration is a struct. The
 primitive descriptors are exactly the rows marked `primitive` in the generated inventory;
-each carries its signature, nominal authority set, behavior facets, and deterministic
-scope requirement.
+each carries its signature, nominal authority set, behavior facets, possible and
+ordinary-path cleanup type-parameter positions, and deterministic-scope requirement.
 
 `[G-TYPE]` Closed Core types are:
 
@@ -57,7 +57,7 @@ scope requirement.
 tau ::= Int | Float | Bool | String | Unit | Never | Error
       | Tuple(tau*)
       | DataType(d, tau*)
-      | List(tau) | Map(tau, tau) | Set(tau) | Deque(tau)
+      | List(tau) | Map(tau, tau) | Set(tau) | Deque(tau) | Heap(tau)
       | Fn(tau*; inout tau* -> tau)
       | Task(tau) | Channel(tau)
 ```
@@ -104,14 +104,16 @@ as a place. Index expressions are evaluated before the place is formed.
 ```text
 v ::= integer | finite-float | Boolean | string | ()
     | tuple(v*) | ctor(d, c, v*)
-    | list(v*) | map((v, v)*) | set(v*) | deque(v*)
+    | list(v*) | map((v, v)*) | set(v*) | deque(v*) | heap(v*)
     | closure(f, rho, S) | builtin(b)
     | task(i) | channel(i)
 ```
 
 Map and set sequences are insertion order. Set membership and map lookup use structural
-hash/equality, but iteration uses the stored sequence. `rho` captures values and internal
-cells; cells are machine locations and cannot occur inside a guest value.
+hash/equality, but iteration uses the stored sequence. A heap sequence is its canonical
+nondecreasing pop order; it is a semantic value, not an exposed backing-array layout.
+`rho` captures values and internal cells; cells are machine locations and cannot occur
+inside a guest value.
 
 `[G-PATTERN]` Patterns are:
 
@@ -136,7 +138,7 @@ e ::= v | read(p) | move(p) | mark(tau)
     | block(stmt*, e) | closure(f, captures)
     | call(e, value-args*; place-args*) | primitive(b, value-args*; place-args*)
     | return(e) | break | continue
-    | for(q, e, e) | loop(e)
+    | for(q, e, e) | for_inout(x, p, e) | loop(e)
     | spawn(e) | scope(mode, e)
 
 stmt ::= bind(immutable | mutable, q, e)
@@ -174,15 +176,16 @@ ready   ordered runnable task ids
 current task id or none
 event   scheduler decision number
 primary absent or the first process-termination signal
-result  absent or {code, stdout, stderr, trace, failure?}
+result  absent or {code, stdout, stderr, trace, entry-error?, failure?}
 ```
 
 A task state is `<control, env, store, frames, scopes, fuel, cancel-level, cleanup-shield,
 spawn-site>`. Control is `eval(e)`, `deliver(r)`, `blocked(reason)`, `unwind(r, plan)`, or
-`retired(r)`. A frame is one of the evaluation contexts in section 5. A scope records its
-owner, children in spawn order, live count, first child failure, and whether cancellation
-has begun. A channel is `<capacity, open, queue, send-waiters, receive-waiters>`; waiter
-lists are FIFO.
+`retired(r)`. A frame is one of the evaluation contexts in section 5 or the internal
+`inout-loop(p, x, body, next, length, taken?)` frame defined by `[R-FOR-INOUT]`. A scope
+records its owner, children in spawn order, live count, first child failure, and whether
+cancellation has begun. A channel is `<capacity, open, queue, send-waiters,
+receive-waiters>`; waiter lists are FIFO.
 
 Machine identifiers are chosen by the least unused natural number. This removes address
 identity and makes allocation choices exact.
@@ -200,8 +203,9 @@ the following equations:
   have `Hash`; `Float` does not;
 - tuples and transparent datatypes have a trait exactly when every reachable field has
   it, except resources have none;
-- `List`, `Deque`, and `Option` follow their element; `Map` follows key and value; `Set`
-  follows its element; `Result` follows both parameters;
+- `List`, `Deque`, and `Option` follow their element; `Result` follows both parameters;
+- `Map` follows key and value except it never has `Ord`; `Set` follows its element except
+  it never has `Ord`; `Heap` follows its element except it never has `Ord` or `Hash`;
 - `Fn`, `Task`, and `Channel` have only `Copy`;
 - across its module boundary, an opaque non-resource has only `Copy`; an opaque resource
   has none;
@@ -242,15 +246,25 @@ missing leaves restores it to live.
 
 `[S-BIND]` A binding checks its initializer, matches the irrefutable binding pattern, and
 adds its structural leaves to `L`. Assignment requires a mutable/inout root, checks the
-right side before writing, cleans the overwritten live value, and marks the assigned
-aggregate live. Branches join only when their live/moved shapes agree; a diverging branch
-does not constrain the continuing branch.
+right side before writing, and marks the assigned aggregate live. A linear assignment
+target must be the exact moved place being restored; a live target, a borrowed target, or
+an ancestor with only some moved descendants is rejected rather than implicitly
+abandoned. Branches join only when their live/moved shapes agree; a diverging branch does
+not constrain the continuing branch.
 
 `[S-CONTROL]` `if` requires `Bool`; `match` checks each reachable guard as `Bool` and each
-body against one result type. `for` requires `List`, `Deque`, `Set`, `Map`, `String`, or
-`Range`; a linear iterable is consumed and each element is moved to the binder. `break`,
+body against one result type. `for` requires `List`, `Deque`, `Set`, `Map`, or `Range`;
+a linear iterable is consumed and each element is moved to the binder. `break`,
 `continue`, and `return` have `Never`. A loop back-edge requires every place declared
 outside it to have its entry ownership state.
+
+`[S-FOR-INOUT]` `for_inout(x, p, body)` requires a mutable/inout place
+`p : List(tau)` and one fresh mutable binder `x : tau`. The collection value is borrowed,
+not consumed; a linear element is borrowed by `x` for normal ownership checking and owned
+by the active loop frame only for abnormal cleanup. Every place in `Reads(body)`, every
+assignment target, and every place captured or passed by the body must not overlap `p`;
+statically disjoint sibling fields remain independent. Every continuing back-edge and
+normal exit restores the outer ownership map.
 
 `[S-CLOSURE]` A closure captures `FV(body) - parameters`. A nonescaping closure may retain
 ordinary captured cells in the current task. A stored/returned closure and a spawn thunk
@@ -406,6 +420,13 @@ discarded; resolved binding/constructor paths become `bind`/`ctor`; tuple, liter
 and `or` patterns map componentwise. Labels reorder constructor fields before Core;
 `..` supplies wildcards.
 
+`[E-PLACE]` A resolved local name denotes `local(x)`. A resolved field or index whose base
+is a place extends it with `.field(i)` or `.index(E(index))`; index expressions elaborate
+once, left-to-right. Assignment targets and `&` arguments require this place form. In a
+value position, a place of type `tau` becomes `read(p)` when `Copy(tau)` and `move(p)`
+otherwise. Constants, functions, constructors, temporaries, and fields or indices rooted
+in temporaries are expressions, not places.
+
 `[E-EXPR]` Every lowered expression variant maps as follows:
 
 | Surface/lowered form | Core result |
@@ -413,8 +434,8 @@ and `or` patterns map componentwise. Labels reorder constructor fields before Co
 | missing, `???` | `mark(expected-type)` |
 | integer, finite float, Boolean | the corresponding value |
 | interpolated string | left-to-right `show/format` primitive calls joined as a string |
-| resolved name | `read(place)`, constant force, function closure, builtin, or constructor |
-| field / index | `field(E(base), i)` / `index(E(base), E(index))` |
+| resolved name | `[E-PLACE]`, constant force, function closure, builtin, or constructor |
+| field / index | `[E-PLACE]` when place-rooted; otherwise `field(E(base), i)` / `index(E(base), E(index))` |
 | optional field/call | one `match` on the receiver: `None => None`, `Some(x) => Some(...)` |
 | method call | the resolved call with receiver inserted as argument zero |
 | call | `call` or `primitive`; labels/defaults reorder/fill arguments; `&` arguments become places |
@@ -436,6 +457,11 @@ whose old value is read exactly once for the compound operation; an expression s
 becomes `evaluate`; `assert c, m` becomes `if(c, (), panic(m))`, with the compiler's
 standard comparison message when absent. `for q in xs` becomes `for`; recovery-only
 lowered `While`/`Infinite` nodes become marks because accepted source has no such loop.
+
+`[E-FOR-INOUT]` Checked `for inout x in &p { body }` becomes
+`for_inout(x, E-PLACE(p), E(body))`. The surface binder is already proven to be one name.
+All index expressions in `p` retain their written left-to-right order and are evaluated
+once when the loop frame is initialized, not once per turn.
 
 `[E-SUGAR]` Collection literals/constructors, UFCS, constructor shorthand, bare variants,
 explicit type application, defaults, and formatting specs have no residual runtime
@@ -480,12 +506,35 @@ become values when all children are values. `read(p)` copies its semantic value;
 `move(p)` takes it and writes the internal hole marker. Field/index/range and pure
 primitive results follow `[P-PURE]`. A primitive panic becomes `deliver(panic)`.
 
+`[R-MAP]` A fully evaluated map literal inserts its pairs in source order using structural
+hash/equality. A later equal key replaces the stored key and value without changing the
+first insertion position. The displaced values form context-owned explicit abandonments
+in collision order. Before delivering the map, their cleanup plans run in reverse order.
+The map remains a pending owned result; if a displaced-value cleanup fails, its plan runs
+before that failure propagates.
+
 `[R-CONTROL]` `if(true,a,b) -> a`, `if(false,a,b) -> b`. A match chooses the first arm
 whose pattern succeeds and guard evaluates true, extends the environment with its
 bindings, and evaluates the body. `return`, `break`, and `continue` become their signal.
 A `for` obtains the next item in the iterable's specified order, binds it, runs the body,
 and repeats; `continue` advances, `break` returns `()`, and `return`/panic/cancel/terminate
 propagate. An inclusive range at `Int.MAX` finishes after yielding it without incrementing.
+
+`[R-FOR-INOUT]` Initializing `for_inout(x, p, body)` evaluates and fixes `p` once, reads
+its `List` length `n`, and pushes `inout-loop(p, x, body, 0, n, absent)`. When `next = n`,
+the frame returns `()`. Otherwise it takes `p.index(next)`, leaving a hole, binds the value
+to `x`, records `taken`, and evaluates `body`.
+
+- On body value or `continue`, take the final `x`, write it to the fixed element place,
+  clear `taken`, increment `next`, consume one loop-back-edge fuel unit, and repeat.
+- On `break`, perform the same writeback and return `()` without incrementing.
+- On `return(v)`, perform the same writeback and propagate `return(v)`.
+- On panic, cancel, or terminate, perform no writeback. The taken value remains owned by
+  the loop frame and enters `[R-UNWIND]`; the collection owns all untaken elements.
+
+The static exclusivity rule makes the element hole unobservable. A COW or reuse
+implementation may optimize these steps only when it preserves the semantic values of
+the collection and every pre-loop copy.
 
 ### 5.2 Calls, constants, and writeback
 
@@ -501,9 +550,22 @@ propagate. An inclusive range at `Int.MAX` finishes after yielding it without in
 6. on panic/cancel/terminate, do not write back: the taken values are owned by this frame
    and its structural cleanup closes them while the caller is also unwinding.
 
-Calling a closure first installs its captured values/cells. Calling a primitive follows
-`[P-PURE]`, `[P-DRIVER]`, or the concurrency rules. Function entry consumes one fuel unit
-and is a cancellation checkpoint.
+Call-depth admission occurs after step 2. A frame beyond the fixed 4,000-frame limit runs
+no body and follows step 6 with `panic("call depth limit reached")`; cleanup calls themselves
+remain admissible so that this unwind cannot be disabled by the limit it is servicing.
+
+Calling a closure first installs its captured values/cells. A primitive call owns every
+by-value argument it receives. Values moved into the primitive result or an ordinary
+inout writeback leave that owner; every argument remainder enters structural cleanup in
+reverse parameter order before the outcome is delivered. The result remains an owned
+intermediate until delivery, so a cleanup failure cleans a still-pending linear result
+before propagating the failure. An inout primitive also follows steps 1, 4, and 6: a
+failure outcome retains every taken value in the call owner and performs no writeback.
+Here, failure outcome means an abnormal Core signal (`panic`, cancellation, or termination),
+not an ordinary `Result.Err` value returned by a primitive.
+Dropping a host representation is never a Core transition. Other primitive behavior
+follows `[P-PURE]`, `[P-DRIVER]`, or the concurrency rules. Function entry consumes one
+fuel unit and is a cancellation checkpoint.
 
 `[R-CONST]` Forcing an uninitialized constant evaluates dependencies in `K` order and then
 its initializer in a scheduler-atomic root frame. The first value is cached. A first
@@ -529,10 +591,11 @@ suppressed list, its own cleanup plan is run, and the remaining original plan co
 Thus one failing `close` cannot skip a later one. When the last affected frame/scope is
 quiescent, the primary signal resumes propagation.
 
-`[R-DROP]` Explicit abandonment (`let _`, wildcard, overwritten value, or unvisited part
-of a consuming iterator) invokes the same plan and transition immediately, not a separate
-destructor path. Its owner is cleared before cleanup begins, so cleanup failure cannot
-cause a second cleanup of the same value.
+`[R-DROP]` Explicit abandonment (`let _`, wildcard, an unvisited part of a consuming
+iterator, or a value displaced by `[R-MAP]`) invokes the same plan and transition, not a
+separate destructor path. Its owner is cleared before cleanup begins, so cleanup failure
+cannot cause a second cleanup of the same value. Assignment never supplies this transition
+for a live linear place; `[S-BIND]` rejects that program.
 
 ---
 
@@ -613,13 +676,14 @@ its active unwind. Open scopes cancel and wait; all tasks run shielded structura
 Later termination requests and cleanup panics are suppressed on `primary`. Only when all
 tasks/scopes retire does the machine finish.
 
-`[R-MAIN]` Root `()` or `Ok(())` finishes with code 0. Root `Err(e)` displays `e` to
-stderr, records `exit(1)`, and follows `[R-TERMINATE]`. A root panic with no termination
-finishes code 1 and renders the panic. For a termination primary, code is the requested
-code except that code 0 becomes 1 when any nonsuppressed-cancellation cleanup panic is
-attached; an already nonzero code is preserved. Suppressed failures are rendered. The
-driver's `finish` check runs before the result is returned. The compiler library returns
-this result as data and never terminates its host process.
+`[R-MAIN]` Root `()` or `Ok(())` finishes with code 0. Root `Err(e)` finishes with code 1
+and `entry-error = Show(e)` after ordinary root cleanup; it emits no driver stderr or exit
+request. A root panic with no termination finishes code 1 and renders the panic. For a
+termination primary, code is the requested code except that code 0 becomes 1 when any
+nonsuppressed-cancellation cleanup panic is attached; an already nonzero code is
+preserved. Suppressed failures are rendered. The driver's `finish` check runs before the
+result is returned. The production frontend writes an entry error to host stderr; the
+compiler library returns the result as data and never terminates its host process.
 
 ---
 
@@ -653,7 +717,8 @@ artifact in this repository.
 - **T3 Value semantics.** Replacing semantic copies by COW sharing/reuse does not change a
   Core observation: values contain no guest-observable mutable location.
 - **T4 Exclusivity.** A checked transition never reads the internal hole left by an
-  inout take; `[S-READS]` and `[S-OVERLAP]` exclude every concurrent read in that window.
+  inout call or mutating-loop take; `[S-READS]`, `[S-OVERLAP]`, `[S-CALL]`, and
+  `[S-FOR-INOUT]` exclude every overlapping access in that window.
 - **T5 Data-race freedom.** In this shipped Core (without `Shared`), two tasks never own
   access to the same mutable guest place: spawn copies `Copy` captures and identity-owned
   payloads require `Data`. This proposition is `specified`, not `argued` or `mechanized`.

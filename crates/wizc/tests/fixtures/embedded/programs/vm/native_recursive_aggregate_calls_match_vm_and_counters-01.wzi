@@ -10,7 +10,9 @@ struct Node {
 }
 
 fn build(depth: Int, seed: Int) -> Tree {
-    if depth == 0 { Tree.End } else {
+    if depth == 0 {
+        Tree.End
+    } else {
         Tree.Branch(
             Node(
                 value: seed,

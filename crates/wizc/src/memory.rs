@@ -52,18 +52,9 @@ pub struct FnMemory {
 }
 
 /// Reads the engine's decisions back out of the compiled program.
-pub fn explain(session: &Session) -> Vec<FnMemory> {
-    let units: Vec<ModuleUnit> = session
-        .modules
-        .iter()
-        .map(|m| ModuleUnit {
-            name: m.name.clone(),
-            path: m.path.clone(),
-            source: &m.source,
-            ast: &m.lowered.module,
-        })
-        .collect();
-    let program = crate::vm::compile(&session.checked, &units);
+pub fn explain(session: &Session) -> Result<Vec<FnMemory>, crate::interp::ExecutionError> {
+    let units: Vec<ModuleUnit> = session.modules.iter().map(|m| m.unit()).collect();
+    let program = crate::vm::compile(&session.checked, &units)?;
 
     let mut out = Vec::new();
     for body in &program.bodies {
@@ -82,7 +73,9 @@ pub fn explain(session: &Session) -> Vec<FnMemory> {
             .filter_map(|(at, (op, span))| {
                 let (kind, path) = match op {
                     Op::TakePlace(_, _, path) => ("threaded", *path),
-                    Op::WritePath(_, path, _) | Op::TakeWritePath(_, path, _) => ("written", *path),
+                    Op::WritePath(_, path, _)
+                    | Op::TakeWritePath(_, path, _)
+                    | Op::TupleWrite(_, path, _, _) => ("written", *path),
                     _ => return None,
                 };
                 let hops = program.paths[path as usize]
@@ -110,7 +103,7 @@ pub fn explain(session: &Session) -> Vec<FnMemory> {
         });
     }
     out.sort_by(|a, b| (&a.at.file, a.at.span.start).cmp(&(&b.at.file, b.at.span.start)));
-    out
+    Ok(out)
 }
 
 /// The human rendering of [`explain`], which the `--json` twin is the data for.

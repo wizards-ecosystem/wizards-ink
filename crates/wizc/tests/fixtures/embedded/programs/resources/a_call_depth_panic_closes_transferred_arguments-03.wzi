@@ -1,0 +1,26 @@
+resource Fragile {
+    name: String
+}
+
+fn close(value: Fragile) uses io {
+    match value {
+        Fragile(name: name) => {
+            print("closing {name}")
+            if name == "right" {
+                panic("close failed")
+            }
+        }
+    }
+}
+
+fn descend(first: inout Fragile, second: inout Fragile, remaining: Int) uses io {
+    if remaining > 0 {
+        descend(&first, &second, remaining - 1)
+    }
+}
+
+fn main() uses io {
+    var first = Fragile(name: "left")
+    var second = Fragile(name: "right")
+    descend(&first, &second, 5000)
+}

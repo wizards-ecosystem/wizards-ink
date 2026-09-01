@@ -1,0 +1,7 @@
+fn unused() {
+    let values = [1, 2, 3]
+}
+
+fn main() uses io {
+    print("reachable")
+}

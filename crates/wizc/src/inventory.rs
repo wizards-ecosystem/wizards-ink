@@ -5,8 +5,8 @@ use std::collections::{BTreeSet, HashMap};
 use crate::check::traits::Trait;
 use crate::check::types::{BuiltinId, Ty, WithParams, display};
 use crate::check::world::{
-    self, BuiltinBehavior, DeterminismRequirement, ValueDef, builtin_behavior, builtin_determinism,
-    builtin_effects,
+    self, DeterminismRequirement, ValueDef, builtin_behavior, builtin_cleanup_params,
+    builtin_determinism, builtin_effects, builtin_normal_cleanup_params,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -78,8 +78,12 @@ pub fn standard_inventory() -> Vec<InventoryEntry> {
             signature: builtin_signature(world, builtin),
             implementation: "primitive",
             authority: list(builtin_effects(builtin.kind).iter().copied()),
-            behavior: behavior(builtin_behavior(builtin.kind)),
-            deterministic_scope: determinism(builtin_determinism(builtin.kind)),
+            behavior: builtin_behavior_description(builtin.kind),
+            deterministic_scope: if builtin_normal_cleanup_params(builtin.kind).is_empty() {
+                determinism(builtin_determinism(builtin.kind))
+            } else {
+                "checked with the concrete cleanup"
+            },
         });
     }
 
@@ -148,12 +152,23 @@ pub fn standard_inventory() -> Vec<InventoryEntry> {
                 display(&info.ret, &names)
             );
             let authority = world.effects.render(&found.ground);
-            let mut facts: Vec<&str> = found.facets.iter().map(|facet| facet.name()).collect();
+            let mut facts: Vec<String> = found
+                .facets
+                .iter()
+                .map(|facet| facet.name().to_string())
+                .collect();
             if !found.params.is_empty() {
-                facts.push("forwards callback");
+                facts.push("forwards callback".to_string());
+            }
+            if let Some(cleanup) = cleanup_fact(
+                found.cleanup_params.iter().copied(),
+                &info.generic_names,
+                "forwards cleanup",
+            ) {
+                facts.push(cleanup);
             }
             if found.unknown {
-                facts.push("unknown");
+                facts.push("unknown".to_string());
             }
             facts.sort_unstable();
             entries.push(InventoryEntry {
@@ -165,8 +180,12 @@ pub fn standard_inventory() -> Vec<InventoryEntry> {
                 behavior: shown(facts.join(", ")),
                 deterministic_scope: if found.unknown {
                     "rejected while unknown"
+                } else if !found.params.is_empty() && !found.cleanup_params.is_empty() {
+                    "checked with the concrete callback and cleanup"
                 } else if !found.params.is_empty() {
                     "checked with the concrete callback"
+                } else if !found.cleanup_params.is_empty() {
+                    "checked with the concrete cleanup"
                 } else {
                     "allowed"
                 },
@@ -304,24 +323,64 @@ fn type_parameter(index: u32) -> String {
         .map_or_else(|| format!("T{index}"), |name| (*name).to_string())
 }
 
-fn behavior(facts: BuiltinBehavior) -> String {
-    let mut names = Vec::new();
+fn builtin_behavior_description(kind: world::Builtin) -> String {
+    let facts = builtin_behavior(kind);
+    let mut names: Vec<String> = Vec::new();
     if facts.state {
-        names.push("state");
+        names.push("state".to_string());
     }
     if facts.suspend {
-        names.push("suspend");
+        names.push("suspend".to_string());
     }
     if facts.nondeterministic {
-        names.push("nondeterministic");
+        names.push("nondeterministic".to_string());
     }
     if facts.terminate {
-        names.push("terminate");
+        names.push("terminate".to_string());
     }
     if facts.nonportable {
-        names.push("nonportable");
+        names.push("nonportable".to_string());
+    }
+    let cleanup = builtin_cleanup_params(kind);
+    let normal = builtin_normal_cleanup_params(kind);
+    if let Some(fact) = cleanup_fact(
+        cleanup
+            .iter()
+            .copied()
+            .filter(|param| normal.contains(param)),
+        &[],
+        "forwards cleanup",
+    ) {
+        names.push(fact);
+    }
+    if let Some(fact) = cleanup_fact(
+        cleanup
+            .iter()
+            .copied()
+            .filter(|param| !normal.contains(param)),
+        &[],
+        "forwards cleanup on panic",
+    ) {
+        names.push(fact);
     }
     shown(names.join(", "))
+}
+
+fn cleanup_fact(
+    params: impl IntoIterator<Item = u32>,
+    names: &[String],
+    prefix: &str,
+) -> Option<String> {
+    let params = params
+        .into_iter()
+        .map(|index| {
+            names
+                .get(index as usize)
+                .cloned()
+                .unwrap_or_else(|| type_parameter(index))
+        })
+        .collect::<Vec<_>>();
+    (!params.is_empty()).then(|| format!("{prefix} {}", params.join(" + ")))
 }
 
 fn determinism(requirement: DeterminismRequirement) -> &'static str {

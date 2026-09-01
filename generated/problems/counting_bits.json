@@ -1,5 +1,5 @@
 {
-  "schema": 1,
+  "schema": 2,
   "id": "counting_bits",
   "problem": "Counting Bits",
   "source": "LeetCode 338; lowest-set-bit recurrence reference",
@@ -43,8 +43,29 @@
   "bucket_three": [
     {
       "kind": "syntax",
-      "summary": "Bitwise operations are named functions, and a self-referential append is rejected by the exclusivity rule.",
-      "evidence": "`counts.push(counts[n.bit_and(n - 1)] + 1)` is `error[exclusivity]: `counts` is passed inout in this call, so it cannot also be read here`, so the value is lifted into `let fewer = counts[n.bit_and(n - 1)]` first. The masking itself reads as `rest.bit_and(rest - 1)` against `rest & (rest - 1)` in both references."
+      "summary": "Bitwise operations are named functions rather than operators.",
+      "evidence": "The masking reads as `rest.bit_and(rest - 1)` against `rest & (rest - 1)` in both references.",
+      "checks": {
+        "rejects": [
+          {
+            "source": "fn shift(n: Int) -> Int { n >> 2 }",
+            "codes": ["no-bitwise-operators"]
+          }
+        ]
+      }
+    },
+    {
+      "kind": "syntax",
+      "summary": "A self-referential append is rejected by the exclusivity rule.",
+      "evidence": "`counts.push(counts[n.bit_and(n - 1)] + 1)` is `error[exclusivity]`, so the value is lifted into a temporary binding first.",
+      "checks": {
+        "rejects": [
+          {
+            "source": "fn f() {\n    var xs = [1, 2, 3]\n    xs.push(xs.len())\n}",
+            "codes": ["exclusivity"]
+          }
+        ]
+      }
     }
   ]
 }

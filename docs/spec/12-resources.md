@@ -2,7 +2,8 @@
 
 Decision: [ADR-0015](../decisions/0015-object-model.md) §resources, refined by
 [ADR-0025](../decisions/0025-resource-cleanup.md) and
-[ADR-0082](../decisions/0082-linearity-is-structural.md). Design:
+[ADR-0082](../decisions/0082-linearity-is-structural.md), with map-literal collisions in
+[ADR-0116](../decisions/0116-map-literal-collisions-are-explicit-abandonment.md). Design:
 [design/resources.md](../design/resources.md).
 
 Some values *are* unique in the world: a file handle, a socket, a database transaction, a
@@ -128,6 +129,13 @@ fn record(l: inout Ledger, amount: Int) uses io {
 The clause is not about the ordinary path. It is the honest statement that this frame can
 be the last one holding the ledger.
 
+A primitive is an owner too. Calling one transfers its by-value arguments into the call;
+the result and a successful `inout` writeback move their values back out. Any linear part
+left behind is structurally cleaned in reverse parameter order before the result or panic
+is delivered. Until that delivery, a linear result is itself owned by the call and is
+cleaned if an earlier argument cleanup fails. A primitive trap performs no `inout`
+writeback, and host-language destruction is never a substitute for Wizzy `close`.
+
 ## Structural linearity
 
 A tuple, struct, enum, `List`, `Map`, or `Deque` is linear when any value it may contain is
@@ -140,6 +148,11 @@ field or element is a partial move tracked by its place; it cannot be read again
 whole value is reassembled. A `for` over a linear iterable consumes it and moves each
 element into the binder. Operations such as `pop` and `remove` transfer ownership rather
 than copying.
+
+Assignment may restore the exact linear place that was moved. It cannot overwrite a live
+linear place or replace an ancestor when only some descendants were moved: consume or
+explicitly abandon every live part first. This keeps normal-path cleanup written down and
+prevents replacing one missing field from silently discarding a live sibling.
 
 Abandoning an aggregate recursively closes its live resource leaves in deterministic
 reverse order: fields/payloads back to front, lists/deques back to front, and maps in

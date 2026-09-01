@@ -36,6 +36,7 @@ A type has a trait exactly when everything it is built from has it.
 | opaque non-resource | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ |
 | `Map<K, V>` | as `K`, `V` | as `K`, `V` | **✗** | as `K`, `V` | as `K`, `V` | as `K`, `V` |
 | `Set<T>` | as `T` | as `T` | **✗** | as `T` | as `T` | as `T` |
+| `Heap<T>` | as `T` | as `T` | **✗** | **✗** | as `T` | as `T` |
 | tuple, `List<T>`, `Deque<T>`, ordinary struct, enum | as its parts | as its parts | as its parts | as its parts | as its parts | as its parts |
 | `Desc<T>` | as `T` | as `T` | reverse of `T` | as `T` | as `T` | as `T` |
 

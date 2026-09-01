@@ -1,0 +1,14 @@
+struct State {
+    indices: List<Int>
+    values: List<Int>
+}
+
+fn update(indices: inout List<Int>, value: inout Int) {
+    indices.push(0)
+    value += 1
+}
+
+fn f() {
+    var state = State(indices: [0], values: [10])
+    update(&state.indices, &state.values[state.indices[0]])
+}

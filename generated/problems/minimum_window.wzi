@@ -14,8 +14,32 @@ fn minimum_window(target: Int, nums: List<Int>) -> Int {
     if best == nums.len() + 1 { 0 } else { best }
 }
 
+fn minimum_window_slow(target: Int, nums: List<Int>) -> Int {
+    var best = nums.len() + 1
+    for left in 0..nums.len() {
+        var total = 0
+        for right in left..nums.len() {
+            total += nums[right]
+            if total >= target {
+                best = min(best, right - left + 1)
+                break
+            }
+        }
+    }
+    if best == nums.len() + 1 { 0 } else { best }
+}
+
 test "minimum window" {
     assert minimum_window(7, [2, 3, 1, 2, 4, 3]) == 2
     assert minimum_window(4, [1, 4, 4]) == 1
     assert minimum_window(20, [1, 2, 3]) == 0
+}
+
+test "the sliding window agrees with a quadratic scan" {
+    let samples = [[], [1], [1, 2, 3], [2, 3, 1, 2, 4, 3], [5, 1, 1, 1], [1, 1, 1, 1]]
+    for nums in samples {
+        for target in 1..=12 {
+            assert minimum_window(target, nums) == minimum_window_slow(target, nums)
+        }
+    }
 }

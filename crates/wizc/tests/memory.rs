@@ -22,12 +22,7 @@ fn execute_vm(source: &str) -> (Result<(), String>, wizc::memory::RuntimeCounter
     let units = session
         .modules
         .iter()
-        .map(|module| wizc::interp::ModuleUnit {
-            name: module.name.clone(),
-            path: module.path.clone(),
-            source: &module.source,
-            ast: &module.lowered.module,
-        })
+        .map(|module| module.unit())
         .collect::<Vec<_>>();
     let mut output = Vec::new();
     wizc::memory::reset_runtime_counters();
@@ -96,7 +91,7 @@ fn cancelled_tasks_reclaim_deferred_drops() {
 
 #[test]
 fn every_inout_argument_is_threaded_rather_than_copied() {
-    let report = wizc::memory::explain(&session(PROGRAM));
+    let report = wizc::memory::explain(&session(PROGRAM)).expect("program is executable");
     let main = report
         .iter()
         .find(|entry| entry.function == "main")
@@ -115,7 +110,7 @@ fn every_inout_argument_is_threaded_rather_than_copied() {
 
 #[test]
 fn a_path_reports_the_hops_it_uniquifies() {
-    let report = wizc::memory::explain(&session(PROGRAM));
+    let report = wizc::memory::explain(&session(PROGRAM)).expect("program is executable");
     let main = report.iter().find(|e| e.function == "main").expect("main");
     let hops: Vec<(&str, usize)> = main
         .decisions
@@ -137,7 +132,8 @@ fn a_path_reports_the_hops_it_uniquifies() {
 fn the_prelude_is_not_a_decision_anyone_asked_about() {
     let report = wizc::memory::explain(&session(include_str!(
         "fixtures/embedded/programs/memory/the_prelude_is_not_a_decision_anyone_asked_about-01.wzi"
-    )));
+    )))
+    .expect("program is executable");
     assert!(
         report
             .iter()
@@ -149,7 +145,8 @@ fn the_prelude_is_not_a_decision_anyone_asked_about() {
 
 #[test]
 fn the_report_names_the_engine_that_backed_its_decisions() {
-    let text = wizc::memory::render(&wizc::memory::explain(&session(PROGRAM)));
+    let report = wizc::memory::explain(&session(PROGRAM)).expect("program is executable");
+    let text = wizc::memory::render(&report);
     assert!(
         text.contains("moved out and put back around `push`"),
         "{text}"
@@ -164,9 +161,11 @@ fn the_report_names_the_engine_that_backed_its_decisions() {
 
 #[test]
 fn a_program_that_decides_nothing_says_so() {
-    let text = wizc::memory::render(&wizc::memory::explain(&session(include_str!(
+    let report = wizc::memory::explain(&session(include_str!(
         "fixtures/embedded/programs/memory/a_program_that_decides_nothing_says_so-01.wzi"
-    ))));
+    )))
+    .expect("program is executable");
+    let text = wizc::memory::render(&report);
     assert!(text.starts_with("nothing here owns anything"), "{text}");
 }
 

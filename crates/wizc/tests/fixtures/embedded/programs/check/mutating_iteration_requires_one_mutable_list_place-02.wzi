@@ -1,0 +1,20 @@
+fn immutable_list() {
+    let xs = [1]
+    for inout x in &xs {
+        x += 1
+    }
+}
+
+fn non_list() {
+    var n = 1
+    for inout x in &n {
+        x += 1
+    }
+}
+
+fn destructuring() {
+    var xs = [(1, 2)]
+    for inout (x, y) in &xs {
+        x += y
+    }
+}

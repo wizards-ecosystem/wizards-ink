@@ -1,18 +1,16 @@
 //! The `uses`-clause merge driver.
 //!
-//! Effect clauses are written by `wzi fix`, not by hand, so two branches that
-//! touch the same function almost always conflict on a line neither author
-//! typed. Git cannot tell that line apart from any other; this can
-//! ([docs/design/tooling.md]).
+//! Private effect clauses are normally written by `wzi fix`, so two branches
+//! often conflict on a line neither author typed. Git cannot tell that line
+//! apart from any other; this can ([docs/design/tooling.md]).
 //!
 //! The rule is narrow on purpose. If the two sides differ **anywhere except**
 //! their `uses` clauses, the driver declines and git falls back to conflict
 //! markers — a merge driver that guesses at real code is worse than no merge
 //! driver. If the only disagreement is the clauses, it emits the code with the
-//! **union** of both sides' effects. A union is never a silent lie: a clause
-//! that is too small is unsound, but one that is too big is a `dead-effect`
-//! error with a machine-applicable fix, so the worst case is a program that
-//! refuses to compile and tells you to run `wzi fix`.
+//! three-way set merge. Removals therefore remain removals. Divergent additions
+//! to public headroom are refused because their union is a public contract that
+//! neither branch approved.
 
 use std::collections::BTreeSet;
 
@@ -27,6 +25,7 @@ use crate::syntax::tree::{NodeId, SyntaxTree};
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Clause {
     name: String,
+    public: bool,
     /// The whole ` uses a, b` run, so replacing it needs no re-lexing.
     span: Span,
     effects: Vec<String>,
@@ -41,16 +40,21 @@ pub enum Outcome {
 }
 
 /// Merges two versions of one file.
-pub fn merge(_base: &str, ours: &str, theirs: &str) -> Outcome {
+pub fn merge(base: &str, ours: &str, theirs: &str) -> Outcome {
     if ours == theirs {
         return Outcome::Merged(ours.to_string());
     }
+    let (base_lexed, base_tree) = analyze(base);
     let (ours_lexed, ours_tree) = analyze(ours);
     let (theirs_lexed, theirs_tree) = analyze(theirs);
-    if !ours_lexed.diagnostics.is_empty() || !theirs_lexed.diagnostics.is_empty() {
+    if !base_lexed.diagnostics.is_empty()
+        || !ours_lexed.diagnostics.is_empty()
+        || !theirs_lexed.diagnostics.is_empty()
+    {
         return Outcome::Conflict("a side does not lex");
     }
 
+    let base_clauses = clauses(base, &base_lexed, &base_tree);
     let ours_clauses = clauses(ours, &ours_lexed, &ours_tree);
     let theirs_clauses = clauses(theirs, &theirs_lexed, &theirs_tree);
     if ours_clauses.is_empty() != theirs_clauses.is_empty() {
@@ -65,23 +69,27 @@ pub fn merge(_base: &str, ours: &str, theirs: &str) -> Outcome {
         return Outcome::Conflict("the two sides declare different functions");
     }
 
-    // Rebuild ours, replacing each clause with the union. Back to front, so
+    // Rebuild ours, replacing each clause with the set merge. Back to front, so
     // earlier spans stay valid.
     let mut merged = ours.to_string();
     for (mine, yours) in ours_clauses.iter().zip(&theirs_clauses).rev() {
-        if mine.name != yours.name {
+        if mine.name != yours.name || mine.public != yours.public {
             return Outcome::Conflict("the two sides declare different functions");
         }
-        let union: BTreeSet<&str> = mine
-            .effects
-            .iter()
-            .chain(&yours.effects)
-            .map(String::as_str)
-            .collect();
-        let replacement = if union.is_empty() {
+        let Some(original) = unique_clause(&base_clauses, &mine.name) else {
+            return Outcome::Conflict("the base does not declare the same functions");
+        };
+        let effects = match merge_effects(original, mine, yours) {
+            Ok(effects) => effects,
+            Err(why) => return Outcome::Conflict(why),
+        };
+        let replacement = if effects.is_empty() {
             String::new()
         } else {
-            format!(" uses {}", union.into_iter().collect::<Vec<_>>().join(", "))
+            format!(
+                " uses {}",
+                effects.into_iter().collect::<Vec<_>>().join(", ")
+            )
         };
         merged.replace_range(
             mine.span.start as usize..mine.span.end as usize,
@@ -89,6 +97,38 @@ pub fn merge(_base: &str, ours: &str, theirs: &str) -> Outcome {
         );
     }
     Outcome::Merged(merged)
+}
+
+fn unique_clause<'a>(clauses: &'a [Clause], name: &str) -> Option<&'a Clause> {
+    let mut found = clauses.iter().filter(|clause| clause.name == name);
+    let clause = found.next()?;
+    found.next().is_none().then_some(clause)
+}
+
+fn merge_effects(
+    base: &Clause,
+    ours: &Clause,
+    theirs: &Clause,
+) -> Result<BTreeSet<String>, &'static str> {
+    let public = ours.public;
+    let base_effects: BTreeSet<String> = base.effects.iter().cloned().collect();
+    let our_effects: BTreeSet<String> = ours.effects.iter().cloned().collect();
+    let their_effects: BTreeSet<String> = theirs.effects.iter().cloned().collect();
+    let added_ours: BTreeSet<String> = our_effects.difference(&base_effects).cloned().collect();
+    let added_theirs: BTreeSet<String> = their_effects.difference(&base_effects).cloned().collect();
+    let added: BTreeSet<String> = added_ours.union(&added_theirs).cloned().collect();
+    if public && added != added_ours && added != added_theirs {
+        return Err("both sides added different public effect headroom");
+    }
+    let removed: BTreeSet<String> = base_effects
+        .difference(&our_effects)
+        .chain(base_effects.difference(&their_effects))
+        .cloned()
+        .collect();
+    let mut merged = base_effects;
+    merged.retain(|effect| !removed.contains(effect));
+    merged.extend(added);
+    Ok(merged)
 }
 
 fn analyze(source: &str) -> (Lexed, SyntaxTree) {
@@ -103,6 +143,9 @@ fn analyze(source: &str) -> (Lexed, SyntaxTree) {
 fn clauses(source: &str, lexed: &Lexed, tree: &SyntaxTree) -> Vec<Clause> {
     let mut out = Vec::new();
     for item in tree.nodes_of(tree.root, NodeKind::FnItem) {
+        let public = tree
+            .tokens(lexed, item)
+            .any(|token| token.kind == TokenKind::Pub);
         let Some(name) = tree
             .tokens(lexed, item)
             .find(|token| token.kind == TokenKind::Ident)
@@ -124,6 +167,7 @@ fn clauses(source: &str, lexed: &Lexed, tree: &SyntaxTree) -> Vec<Clause> {
                     .unwrap_or(span.start as usize) as u32;
                 out.push(Clause {
                     name,
+                    public,
                     span: Span::new(start, span.end),
                     effects: effect_paths(source, tree, clause),
                 });
@@ -134,6 +178,7 @@ fn clauses(source: &str, lexed: &Lexed, tree: &SyntaxTree) -> Vec<Clause> {
                 };
                 out.push(Clause {
                     name,
+                    public,
                     span: Span::new(at, at),
                     effects: Vec::new(),
                 });
@@ -245,14 +290,46 @@ mod tests {
 
     #[test]
     fn both_sides_gained_a_different_one() {
-        // The union is never a silent lie: too many effects is a `dead-effect`
-        // error with a machine-applicable fix, and `wzi fix` trims it.
         let ours = "fn work() uses io {\n    let x = 1\n}\n";
         let theirs = "fn work() uses fs.read {\n    let x = 1\n}\n";
         assert_eq!(
             merged(BASE, ours, theirs),
             "fn work() uses fs.read, io {\n    let x = 1\n}\n"
         );
+    }
+
+    #[test]
+    fn a_removal_is_not_resurrected_by_the_unchanged_side() {
+        let base = "fn work() uses io {\n    let x = 1\n}\n";
+        assert_eq!(merged(base, BASE, base), BASE);
+        assert_eq!(merged(base, base, BASE), BASE);
+    }
+
+    #[test]
+    fn independent_removals_are_combined() {
+        let base = "fn work() uses fs.read, io {\n    let x = 1\n}\n";
+        let ours = "fn work() uses io {\n    let x = 1\n}\n";
+        let theirs = "fn work() uses fs.read {\n    let x = 1\n}\n";
+        assert_eq!(merged(base, ours, theirs), BASE);
+    }
+
+    #[test]
+    fn divergent_public_headroom_is_a_conflict() {
+        let base = "pub fn work() {\n    let x = 1\n}\n";
+        let ours = "pub fn work() uses io {\n    let x = 1\n}\n";
+        let theirs = "pub fn work() uses fs.read {\n    let x = 1\n}\n";
+        assert_eq!(
+            conflicted(base, ours, theirs),
+            "both sides added different public effect headroom"
+        );
+    }
+
+    #[test]
+    fn public_headroom_one_side_already_approved_can_merge() {
+        let base = "pub fn work() {\n    let x = 1\n}\n";
+        let ours = "pub fn work() uses io {\n    let x = 1\n}\n";
+        let theirs = "pub fn work() uses fs.read, io {\n    let x = 1\n}\n";
+        assert_eq!(merged(base, ours, theirs), theirs);
     }
 
     #[test]

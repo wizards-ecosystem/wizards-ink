@@ -32,8 +32,8 @@ pub struct Repl {
     state: MainState,
     /// How many values the session has shown, so each gets its own name.
     values: u32,
-    /// The clause `main` has earned. It is shown, never compiled: an entry
-    /// that adds an effect would be rejected by a clause it does not have yet.
+    /// The canonical clause `main` has earned. Each candidate is first checked
+    /// without it to infer the clause, then compiled with it.
     clause: String,
     /// One seed for the whole session, so a session that draws from
     /// `std.random` replays the same way twice.
@@ -237,22 +237,14 @@ impl Repl {
             spans,
             clause,
         } = built;
-        let units: Vec<ModuleUnit> = modules
-            .iter()
-            .map(|m| ModuleUnit {
-                name: m.name.clone(),
-                path: m.path.clone(),
-                source: &m.source,
-                ast: &m.lowered.module,
-            })
-            .collect();
+        let units: Vec<ModuleUnit> = modules.iter().map(|m| m.unit()).collect();
 
         // Where this entry begins: the first instruction compiled from source
         // at or after it. Every opcode carries the span it came from, so the
         // boundary is a fact about the program rather than a guess — and
         // register numbers, which shift as a session gains bindings, do not
         // come into it.
-        let at = self.offset_of(before);
+        let at = self.offset_of(before, &clause);
         let from = spans.iter().position(|span| span.start >= at);
         // An entry that compiles to nothing — a comment — has nothing to run.
         let Some(from) = from else {
@@ -269,7 +261,10 @@ impl Repl {
                 &mut out,
                 &mut stderr,
             );
-            let mut machine = vm::Vm::new(&program, &checked, &mut driver);
+            let mut machine = match vm::Vm::new(&program, &checked, &mut driver) {
+                Ok(machine) => machine,
+                Err(error) => return Answer::Rejected(Rejection::bare(format!("error: {error}"))),
+            };
             // Hydration gives the entry its own runtime cells: a failed one leaves
             // the session exactly as it was, bindings included.
             machine.resume_main(main, from, &self.state)
@@ -305,13 +300,18 @@ impl Repl {
     }
 
     /// The byte offset where statement `index` begins in the rendered source.
-    fn offset_of(&self, index: usize) -> u32 {
+    fn offset_of(&self, index: usize, clause: &str) -> u32 {
         let mut text = String::new();
         for item in &self.items {
             text.push_str(item);
             text.push_str("\n\n");
         }
-        text.push_str("fn main() {\n");
+        text.push_str("fn main()");
+        if !clause.is_empty() {
+            text.push(' ');
+            text.push_str(clause);
+        }
+        text.push_str(" {\n");
         for statement in &self.statements[..index] {
             text.push_str("    ");
             text.push_str(statement);
@@ -371,14 +371,26 @@ impl Repl {
                 "error: `return` would end the session, which keeps going — bind the value instead",
             ));
         }
-        let checked = project::check_modules(&modules, 0);
-        // `main` has no `uses` clause, and a session should not be nagged into
-        // writing one it cannot see, so effect diagnostics about it are the
-        // one thing filtered out.
-        let complaints: Vec<&crate::diagnostics::Diagnostic> = checked.module_tables[0]
+        let inferred = project::check_modules(&modules, 0);
+        let inferred_main = inferred
+            .world
+            .module(inferred.entry)
+            .values
+            .get("main")
+            .and_then(ValueDef::sole_fn)
+            .expect("the session renders a `main`, and this program checked");
+        let main_span = inferred.world.fn_info(inferred_main).span;
+        // The generated `main` is deliberately bare during inference. Its one
+        // provisional missing-effect diagnostic is replaced by the inferred
+        // canonical clause below; effect errors on user-written items remain
+        // ordinary errors.
+        let complaints: Vec<&crate::diagnostics::Diagnostic> = inferred.module_tables[0]
             .diagnostics
             .iter()
-            .filter(|d| d.severity == Severity::Error && !is_main_effect(d.code))
+            .filter(|d| {
+                d.severity == Severity::Error
+                    && !(d.code == "missing-effect" && d.span == main_span)
+            })
             .collect();
         if let Some(lead) = complaints.first() {
             // The first code leads, so deciding what an entry *was* is a test
@@ -391,16 +403,43 @@ impl Repl {
                 .then(|| lead.span.text(&modules[0].source).to_string());
             return Err(Rejection::new(lead.code, text.join("\n\n"), taken));
         }
-        let units: Vec<ModuleUnit> = modules
-            .iter()
-            .map(|m| ModuleUnit {
-                name: m.name.clone(),
-                path: m.path.clone(),
-                source: &m.source,
-                ast: &m.lowered.module,
-            })
-            .collect();
-        let program = vm::compile(&checked, &units);
+        let clause = inferred.world.effects.clause(
+            &inferred
+                .world
+                .effects
+                .canonical(&inferred.effects.fns[inferred_main.0 as usize].ground),
+        );
+
+        // Execution accepts only the exact, error-free checked program. When
+        // `main` earned authority, rebuild the same session with that clause
+        // written into its source rather than compiling an intentionally
+        // incomplete inference pass.
+        let (modules, checked) = if clause.is_empty() {
+            (modules, inferred)
+        } else {
+            let source = self.render_with(items, statements, &clause);
+            let modules =
+                project::with_prelude(vec![project::analyze_source("repl", "repl.wzi", source)]);
+            let checked = project::check_modules(&modules, 0);
+            let complaints: Vec<&crate::diagnostics::Diagnostic> = checked.module_tables[0]
+                .diagnostics
+                .iter()
+                .filter(|diagnostic| diagnostic.severity == Severity::Error)
+                .collect();
+            if let Some(lead) = complaints.first() {
+                let text: Vec<String> = complaints
+                    .iter()
+                    .map(|diagnostic| {
+                        crate::diagnostics::render(diagnostic, "repl", &modules[0].source)
+                    })
+                    .collect();
+                return Err(Rejection::new(lead.code, text.join("\n\n"), None));
+            }
+            (modules, checked)
+        };
+        let units: Vec<ModuleUnit> = modules.iter().map(|m| m.unit()).collect();
+        let program = vm::compile(&checked, &units)
+            .map_err(|error| Rejection::bare(format!("error: {error}")))?;
         // Not a rejection: `render_with` writes `fn main` every time, and the
         // program checked clean above. A missing one is this file being wrong,
         // and telling the person at the prompt that their entry was bad would
@@ -414,13 +453,6 @@ impl Repl {
             .expect("the session renders a `main`, and this program checked");
         let body = program.body(program.fns[main.0 as usize]);
         let spans = body.spans.clone();
-        // What `main` has earned, rendered the way `wzi fix` would write it.
-        let clause = checked.world.effects.clause(
-            &checked
-                .world
-                .effects
-                .canonical(&checked.effects.fns[main.0 as usize].ground),
-        );
         drop(units);
         Ok(Built {
             modules,
@@ -448,15 +480,6 @@ impl Default for Repl {
     fn default() -> Self {
         Repl::new()
     }
-}
-
-/// A session's `main` claims no effects, so the two clause diagnostics about it
-/// are noise rather than news.
-fn is_main_effect(code: &str) -> bool {
-    matches!(
-        code,
-        "missing-effect" | "dead-effect" | "uncanonical-effects"
-    )
 }
 
 /// Rewrites every occurrence of `from` in one entry.
@@ -724,15 +747,7 @@ mod tests {
             project::with_prelude(vec![project::analyze_source("repl", "repl.wzi", source)]);
         let checked = project::check_modules(&modules, 0);
         assert!(!checked.has_errors(), "the saved session must still check");
-        let units: Vec<ModuleUnit> = modules
-            .iter()
-            .map(|module| ModuleUnit {
-                name: module.name.clone(),
-                path: module.path.clone(),
-                source: &module.source,
-                ast: &module.lowered.module,
-            })
-            .collect();
+        let units: Vec<ModuleUnit> = modules.iter().map(|module| module.unit()).collect();
 
         let mut walked = Vec::new();
         crate::interp::run_main(&checked, &units, Vec::new(), 0, &mut walked)
@@ -931,6 +946,18 @@ mod tests {
             ""
         );
         assert_eq!(printed(&mut repl, "twice(21)"), "42\n");
+    }
+
+    #[test]
+    fn only_the_generated_main_borrows_effect_inference() {
+        let mut repl = Repl::new();
+        let report = rejected(&mut repl, "fn noisy() { print(\"noise\") }");
+        assert!(report.contains("error[missing-effect]"), "{report}");
+        assert!(report.contains("`noisy`"), "{report}");
+        assert!(!repl.source().contains("noisy"), "{}", repl.source());
+
+        printed(&mut repl, "fn noisy() uses io { print(\"noise\") }");
+        assert_eq!(printed(&mut repl, "noisy()"), "noise\n");
     }
 
     #[test]

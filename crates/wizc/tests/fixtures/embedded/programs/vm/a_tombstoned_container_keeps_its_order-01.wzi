@@ -1,0 +1,117 @@
+/// A removal leaves a tombstone in both ordered containers ([ADR-0097]), so
+/// what the `for` protocol walks runs ahead of what the program can see. What
+/// must not change is the order, the live count, or where a reinserted key
+/// lands, on either backend.
+fn removed_then_read(size: Int) -> List<Int> {
+    var set = Set<Int>()
+    for n in 0..size {
+        set.add(n)
+    }
+    for n in 0..size {
+        if n % 2 == 0 {
+            let _ = set.remove(n)
+        }
+    }
+
+    var seen = List<Int>()
+    for value in set {
+        seen.push(value)
+    }
+    seen
+}
+
+fn oldest_after_eviction(size: Int) -> List<Int> {
+    var cache = Map<Int, Int>()
+    for n in 0..size {
+        cache[n] = n * 10
+    }
+
+    var evicted = List<Int>()
+    for _step in 0..size {
+        let (oldest, value) = cache.first_entry() ?? break
+        evicted.push(value)
+        let _ = cache.remove(oldest)
+    }
+    evicted
+}
+
+fn main() {
+    // Removing every other element leaves the survivors in insertion order,
+    // whatever the physical positions between them now hold.
+    assert removed_then_read(10) == [1, 3, 5, 7, 9]
+    assert removed_then_read(1) == []
+    assert removed_then_read(0) == []
+
+    // Enough elements to cross the compaction threshold more than once.
+    var expected = List<Int>()
+    for n in 0..200 {
+        if n % 2 == 1 {
+            expected.push(n)
+        }
+    }
+    assert removed_then_read(200) == expected
+
+    // The oldest entry is the one inserted first, all the way down, and the
+    // dead prefix in front of it never changes the answer.
+    var counted = List<Int>()
+    for n in 0..64 {
+        counted.push(n * 10)
+    }
+    assert oldest_after_eviction(64) == counted
+
+    // A tombstoned set still answers membership, length and the set algebra
+    // against its live elements only.
+    var set = Set<String>()
+    for word in ["a", "b", "c", "d"] {
+        set.add(word)
+    }
+    let _ = set.remove("a")
+    let _ = set.remove("c")
+    assert set.len() == 2
+    assert !set.contains("a")
+    assert set.contains("b")
+    assert "{set}" == "Set([\"b\", \"d\"])"
+
+    var other = Set<String>()
+    other.add("d")
+    other.add("e")
+    assert "{set.union(other)}" == "Set([\"b\", \"d\", \"e\"])"
+    assert "{set.intersect(other)}" == "Set([\"d\"])"
+    assert "{set.difference(other)}" == "Set([\"b\"])"
+
+    // Iteration state belongs to each loop, even when both read the same
+    // tombstoned container.
+    var products = List<String>()
+    for left in set {
+        for right in set {
+            products.push("{left}{right}")
+        }
+    }
+    assert products == ["bb", "bd", "db", "dd"]
+
+    // Reinserting a removed element moves it to the end, and equality is the
+    // elements rather than the array underneath.
+    set.add("a")
+    assert "{set}" == "Set([\"b\", \"d\", \"a\"])"
+    var same = Set<String>()
+    for word in ["a", "b", "d"] {
+        same.add(word)
+    }
+    assert set == same
+    assert [same: 1][set] == Some(1)
+
+    // A map that has been emptied by removal is empty on every surface.
+    var map = Map<Int, Int>()
+    for n in 0..8 {
+        map[n] = n
+    }
+    for n in 0..8 {
+        let _ = map.remove(n)
+    }
+    assert map.len() == 0
+    assert map.first_entry() == None
+    assert map.keys() == []
+    assert "{map}" == "[:]"
+    map[9] = 9
+    assert map.first_entry() == Some((9, 9))
+}

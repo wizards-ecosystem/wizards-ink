@@ -3,7 +3,8 @@
 Decision: [ADR-0008](../decisions/0008-effects-dial-3.md), amended by
 [ADR-0018](../decisions/0018-research-pass-refinements.md) after the adversarial
 research pass ([research/effects.md](../research/effects.md)), and reconciled by
-[ADR-0080](../decisions/0080-uses-projects-nominal-captures.md).
+[ADR-0080](../decisions/0080-uses-projects-nominal-captures.md). Clause merging follows
+[ADR-0103](../decisions/0103-uses-merge-is-base-aware.md).
 
 **The normative surface is [spec/13](../spec/13-effects.md).** What a clause means, what
 the compiler checks, and what is not built yet are settled there; this document is the
@@ -120,7 +121,9 @@ review blindness) are designed against, not hoped away:
 
 - Canonical formatting: sorted effects, deterministic layout, `uses fs` rollup when all
   sub-effects are present — the formatter and fixer can never disagree.
-- A **semantic merge driver for `uses` lines** ships with the toolchain from day one.
+- A **semantic merge driver for `uses` lines** ships with the toolchain from day one. It
+  performs a base-aware set merge, so removals survive and divergent public headroom is
+  never invented ([ADR-0103](../decisions/0103-uses-merge-is-base-aware.md)).
 - CI distinguishes **effect added** (requires human acknowledgment, reviewed like a
   lockfile change) from **effect removed** (auto-cleaned silently). Annotation blindness
   is prevented by making only the dangerous direction demand attention.

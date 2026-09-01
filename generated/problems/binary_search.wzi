@@ -17,3 +17,12 @@ test "binary search" {
     assert binary_search([-1, 0, 3, 5, 9, 12], 2) == None
     assert binary_search([], 2) == None
 }
+
+test "binary search agrees with a linear lookup" {
+    let samples = [[], [-3], [-3, -1, 0, 4], [-1, -1, 2, 2], [0, 1, 2, 3, 4]]
+    for nums in samples {
+        for target in -4..=5 {
+            assert binary_search(nums, target) == nums.index_of(target)
+        }
+    }
+}

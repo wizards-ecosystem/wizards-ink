@@ -9,9 +9,18 @@ use std::io::{BufRead, Write};
 
 use serde_json::{Value, json};
 
-use crate::queries::{QUERIES, Service};
+use crate::queries::{ParamRule, ParamType, QUERIES, Service};
+use crate::wire::{Line, MAX_MESSAGE_BYTES};
 
 pub fn run(input: &mut dyn BufRead, out: &mut dyn Write) -> std::io::Result<()> {
+    run_with_limit(input, out, MAX_MESSAGE_BYTES)
+}
+
+fn run_with_limit(
+    input: &mut dyn BufRead,
+    out: &mut dyn Write,
+    message_limit: usize,
+) -> std::io::Result<()> {
     let mut service = Service::new();
     let banner = json!({
         "service": "wzi",
@@ -23,11 +32,23 @@ pub fn run(input: &mut dyn BufRead, out: &mut dyn Write) -> std::io::Result<()> 
                 "summary": q.summary,
                 "params": q.params
                     .iter()
-                    .map(|(name, required, about)| json!({
-                        "name": name,
-                        "required": required,
-                        "about": about,
-                    }))
+                    .map(|param| {
+                        let kind = match param.kind {
+                            ParamType::String => "string",
+                            ParamType::Position => "non-negative integer",
+                        };
+                        let exactly_one = match param.rule {
+                            ParamRule::Required => None,
+                            ParamRule::ExactlyOne(group) => Some(group),
+                        };
+                        json!({
+                            "name": param.name,
+                            "type": kind,
+                            "required": param.rule == ParamRule::Required,
+                            "exactlyOneGroup": exactly_one,
+                            "about": param.about,
+                        })
+                    })
                     .collect::<Vec<_>>(),
             }))
             .collect::<Vec<_>>(),
@@ -35,16 +56,25 @@ pub fn run(input: &mut dyn BufRead, out: &mut dyn Write) -> std::io::Result<()> 
     writeln!(out, "{banner}")?;
     out.flush()?;
 
-    let mut line = String::new();
     loop {
-        line.clear();
-        if input.read_line(&mut line)? == 0 {
-            return Ok(());
-        }
-        if line.trim().is_empty() {
+        let line = match crate::wire::read_line_with_limit(input, message_limit)? {
+            Line::Bytes(line) => line,
+            Line::Eof => return Ok(()),
+            Line::TooLong => {
+                respond(
+                    out,
+                    &Value::Null,
+                    Err(format!(
+                        "bad request: message exceeds the {message_limit}-byte limit"
+                    )),
+                )?;
+                continue;
+            }
+        };
+        if line.iter().all(u8::is_ascii_whitespace) {
             continue;
         }
-        let request: Value = match serde_json::from_str(&line) {
+        let request: Value = match serde_json::from_slice(&line) {
             Ok(value) => value,
             Err(error) => {
                 respond(out, &Value::Null, Err(format!("bad request: {error}")))?;
@@ -81,7 +111,7 @@ pub mod tests {
     /// Writes a program to a scratch file and returns its path, so the
     /// frontends can be driven exactly as an editor would drive them.
     pub fn scratch(name: &str, source: &str) -> String {
-        let dir = std::env::temp_dir().join("wzi-frontend-tests");
+        let dir = std::env::temp_dir().join(format!("wzi-frontend-tests-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("scratch directory");
         let path = dir.join(name);
         std::fs::write(&path, source).expect("scratch file");
@@ -147,6 +177,21 @@ pub mod tests {
         let lines: Vec<&str> = std::str::from_utf8(&out).expect("utf-8").lines().collect();
         assert_eq!(lines.len(), 3, "banner, error, shutdown");
         assert!(lines[1].contains("bad request"), "{}", lines[1]);
+    }
+
+    #[test]
+    fn an_oversized_request_is_drained_before_the_next_line() {
+        let mut input = Cursor::new(b"12345\n{}\n".to_vec());
+        let mut out = Vec::new();
+        super::run_with_limit(&mut input, &mut out, 4).expect("the service runs");
+        let lines: Vec<Value> = std::str::from_utf8(&out)
+            .expect("utf-8")
+            .lines()
+            .map(|line| serde_json::from_str(line).expect("JSON response"))
+            .collect();
+        assert_eq!(lines.len(), 3, "banner and two answers");
+        assert!(lines[1]["error"].as_str().unwrap().contains("4-byte limit"));
+        assert_eq!(lines[2]["ok"], json!(false));
     }
 
     #[test]

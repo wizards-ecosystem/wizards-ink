@@ -1,0 +1,4 @@
+fn main() uses io {
+    let values = ["a": Ledger(name: "first"), "b": Ledger(name: "second")]
+    print("{values.len()}")
+}

@@ -1,5 +1,5 @@
 {
-  "schema": 1,
+  "schema": 2,
   "id": "number_of_islands",
   "problem": "Number of Islands",
   "source": "LeetCode 200; in-place flood-fill reference",
@@ -16,10 +16,11 @@
     "space": "O(min(m, n))"
   },
   "achieved": {
-    "approach": "The same flood fill with a separate visited set, leaving the caller's grid intact",
+    "approach": "Materialize each row once, then flood fill with a separate visited set while leaving the caller's grid intact",
     "time": "O(m n)",
     "space": "O(m n)",
     "machinery": [
+      "List<List<String>> character grid materialized once",
       "Set<(Int, Int)> visited",
       "Deque<(Int, Int)> frontier",
       "Tuple keys in a Set"
@@ -40,7 +41,15 @@
     {
       "kind": "complexity",
       "summary": "The reference's O(min(m, n)) space depends on writing a character back into the grid, which no String supports.",
-      "evidence": "A grid row is a String, and a String has no character assignment, so a visited cell cannot be marked in place. Matching the reference needs the grid re-typed to `List<List<String>>` and taken `inout`, which meets the bound but destroys the caller's value; the solution instead carries a `Set<(Int, Int)>` and is O(m n) in space."
+      "evidence": "A grid row is a String, and a String has no character assignment, so a visited cell cannot be marked in place. Matching the reference needs the grid re-typed to `List<List<String>>` and taken `inout`, which meets the bound but destroys the caller's value; the solution instead carries a `Set<(Int, Int)>` and is O(m n) in space.",
+      "checks": {
+        "rejects": [
+          {
+            "source": "fn mark(text: inout String) { text[0] = \"0\" }",
+            "codes": ["no-string-position-write"]
+          }
+        ]
+      }
     }
   ]
 }

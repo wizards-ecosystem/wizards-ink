@@ -1,0 +1,5 @@
+import foo as foo
+
+fn main() {
+    let _ = foo.value()
+}

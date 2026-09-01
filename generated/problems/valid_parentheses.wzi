@@ -5,7 +5,7 @@ fn is_valid(text: String) -> Bool {
         match character {
             "(" => expected.push(")")
             "[" => expected.push("]")
-            "{{" => expected.push("}}")
+            raw"{" => expected.push(raw"}")
             _ => {
                 let wanted = expected.pop() ?? return false
                 if character != wanted {
@@ -20,7 +20,7 @@ fn is_valid(text: String) -> Bool {
 
 test "the official examples" {
     assert is_valid("()")
-    assert is_valid("()[]{{}}")
+    assert is_valid(raw"()[]{}")
     assert !is_valid("(]")
     assert is_valid("([])")
     assert !is_valid("([)]")
@@ -32,13 +32,15 @@ test "openers and closers must balance" {
     assert !is_valid(")")
     assert !is_valid("((")
     assert !is_valid("))")
-    assert is_valid("{{[()]}}")
-    assert !is_valid("{{[(])}}")
+    assert is_valid(raw"{[()]}")
+    assert !is_valid(raw"{[(])}")
     assert is_valid("(((())))")
+    assert !is_valid(raw"{")
+    assert !is_valid(raw"}")
 }
 
 fn main() uses io {
-    for text in ["()", "()[]{{}}", "(]", "([)]", "{{[()]}}"] {
+    for text in ["()", raw"()[]{}", "(]", "([)]", raw"{[()]}"] {
         print("{text}: {is_valid(text)}")
     }
 }

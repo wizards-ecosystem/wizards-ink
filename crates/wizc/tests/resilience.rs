@@ -427,7 +427,7 @@ fn a_statement_after_a_deep_one_is_still_read() {
             .map(|d| d.code)
             .chain(
                 checked
-                    .module_tables
+                    .module_tables()
                     .iter()
                     .flat_map(|t| t.diagnostics.iter().map(|d| d.code)),
             )
@@ -478,7 +478,7 @@ fn one_mistake_is_reported_once() {
             .map(|d| d.code)
             .chain(
                 checked
-                    .module_tables
+                    .module_tables()
                     .iter()
                     .flat_map(|t| t.diagnostics.iter().map(|d| d.code)),
             )
@@ -502,7 +502,7 @@ fn the_arguments_of_an_unknown_call_are_still_checked() {
     let lowered = lower::lower(source, &lexed, &parsed.tree);
     let checked = check::check_program(&[("main".to_string(), &lowered.module)], 0);
     let messages: Vec<&String> = checked
-        .module_tables
+        .module_tables()
         .iter()
         .flat_map(|t| t.diagnostics.iter().map(|d| &d.message))
         .collect();
@@ -536,7 +536,7 @@ fn an_else_on_its_own_line_is_read_anyway() {
         .map(|d| d.code)
         .chain(
             checked
-                .module_tables
+                .module_tables()
                 .iter()
                 .flat_map(|t| t.diagnostics.iter().map(|d| d.code)),
         )
@@ -592,7 +592,7 @@ fn an_item_with_no_name_still_has_its_body_checked() {
         let lowered = lower::lower(source, &lexed, &parsed.tree);
         let checked = check::check_program(&[("main".to_string(), &lowered.module)], 0);
         let messages: Vec<String> = checked
-            .module_tables
+            .module_tables()
             .iter()
             .flat_map(|t| t.diagnostics.iter().map(|d| d.message.clone()))
             .collect();
@@ -612,7 +612,7 @@ fn an_item_with_no_name_still_has_its_body_checked() {
     let lowered = lower::lower(source, &lexed, &parsed.tree);
     let checked = check::check_program(&[("main".to_string(), &lowered.module)], 0);
     let codes: Vec<&str> = checked
-        .module_tables
+        .module_tables()
         .iter()
         .flat_map(|t| t.diagnostics.iter().map(|d| d.code))
         .collect();

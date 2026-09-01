@@ -1,5 +1,5 @@
 {
-  "schema": 1,
+  "schema": 2,
   "id": "word_break",
   "problem": "Word Break",
   "source": "LeetCode 139; reachability reference",
@@ -25,27 +25,20 @@
     "space": "O(n)",
     "machinery": [
       "Set<String> dictionary",
-      "List<Bool> reachability table",
-      "String slice by character range",
-      "A push loop standing in for a sized fill"
+      "List<Bool> reachability table sized by `filled(count:, value:)`",
+      "String slice by character range"
     ]
   },
   "bound": "meets",
   "reading": {
     "python": {
-      "grade": "worse",
-      "note": "The scan itself matches Python's, but the table again opens with a push loop where Python writes `[False] * (n + 1)`."
+      "grade": "comparable",
+      "note": "`filled(count: n + 1, value: false)` is Python's `[False] * (n + 1)`, and the scan itself matches."
     },
     "rust": {
       "grade": "comparable",
-      "note": "`text.slice(start..end)` by character index is simpler than Rust's byte-offset slicing, which offsets the explicit table fill."
+      "note": "`text.slice(start..end)` by character index is simpler than Rust's byte-offset slicing."
     }
   },
-  "bucket_three": [
-    {
-      "kind": "standard_library",
-      "summary": "A Bool table cannot be created at a size, so the reachability array is filled by a loop before the algorithm starts.",
-      "evidence": "`var reachable = List<Bool>()` then `for _slot in 0..=characters.len() { reachable.push(false) }` replaces `[False] * (n + 1)`."
-    }
-  ]
+  "bucket_three": []
 }

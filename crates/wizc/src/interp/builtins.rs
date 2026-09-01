@@ -10,7 +10,7 @@ use crate::check::world::{Builtin, World};
 use crate::interp::Panic;
 use crate::interp::value::{
     Heap, MapKey, Value, WzList, byte_slice_string, checked_float, compare_values, float_binary,
-    render_debug, slice_string,
+    float_to_int, render_debug, slice_string,
 };
 use crate::span::Span;
 
@@ -21,7 +21,110 @@ pub trait Host {
     fn raise(&self, module: ModuleId, span: Span, message: String) -> Box<Panic>;
 }
 
-pub type Outcome = Result<(Value, Option<Value>), Box<Panic>>;
+pub struct BuiltinFailure {
+    pub panic: Box<Panic>,
+    pub owned: Vec<OwnedValue>,
+}
+
+pub struct BuiltinSuccess {
+    pub value: Value,
+    pub writeback: Option<Value>,
+    pub owned: Vec<OwnedValue>,
+}
+
+pub struct OwnedValue {
+    pub param: usize,
+    pub value: Value,
+}
+
+#[derive(Default)]
+pub(crate) struct RetainMask {
+    leading_false: usize,
+    values: Vec<bool>,
+}
+
+impl RetainMask {
+    pub(crate) fn push(&mut self, retained: bool) {
+        if self.values.is_empty() {
+            if !retained {
+                self.leading_false += 1;
+                return;
+            }
+            self.values.resize(self.leading_false, false);
+        }
+        self.values.push(retained);
+    }
+
+    pub(crate) fn as_slice(&self) -> &[bool] {
+        &self.values
+    }
+}
+
+pub type Outcome = Result<BuiltinSuccess, BuiltinFailure>;
+type RawOutcome = Result<(Value, Option<Value>), Box<Panic>>;
+
+struct BuiltinArgs {
+    values: Vec<Value>,
+    params: Option<Vec<usize>>,
+}
+
+impl BuiltinArgs {
+    fn new(values: Vec<Value>, retain: &[bool]) -> Self {
+        let params = retain
+            .iter()
+            .copied()
+            .any(std::convert::identity)
+            .then(|| (0..values.len()).collect());
+        Self { values, params }
+    }
+
+    fn pop(&mut self) -> Option<Value> {
+        if let Some(params) = &mut self.params {
+            params.pop();
+        }
+        self.values.pop()
+    }
+
+    fn swap_remove(&mut self, index: usize) -> Value {
+        if let Some(params) = &mut self.params {
+            params.swap_remove(index);
+        }
+        self.values.swap_remove(index)
+    }
+
+    fn retained(self, retain: &[bool]) -> Vec<OwnedValue> {
+        let Some(params) = self.params else {
+            return Vec::new();
+        };
+        let mut owned: Vec<_> = params
+            .into_iter()
+            .zip(self.values)
+            .filter_map(|(param, value)| {
+                retain
+                    .get(param)
+                    .copied()
+                    .unwrap_or(false)
+                    .then_some(OwnedValue { param, value })
+            })
+            .collect();
+        owned.sort_by_key(|owned| owned.param);
+        owned
+    }
+}
+
+impl std::ops::Index<usize> for BuiltinArgs {
+    type Output = Value;
+
+    fn index(&self, index: usize) -> &Self::Output {
+        &self.values[index]
+    }
+}
+
+impl std::ops::IndexMut<usize> for BuiltinArgs {
+    fn index_mut(&mut self, index: usize) -> &mut Self::Output {
+        &mut self.values[index]
+    }
+}
 
 impl dyn Host + '_ {
     fn panic_at(&self, module: ModuleId, span: Span, message: impl Into<String>) -> Box<Panic> {
@@ -33,10 +136,32 @@ impl dyn Host + '_ {
     pub fn builtin(
         &mut self,
         kind: Builtin,
-        mut args: Vec<Value>,
+        args: Vec<Value>,
+        retain: &[bool],
         module: ModuleId,
         span: Span,
     ) -> Outcome {
+        let mut owned = BuiltinArgs::new(args, retain);
+        match self.builtin_inner(kind, &mut owned, module, span) {
+            Ok((value, writeback)) => Ok(BuiltinSuccess {
+                value,
+                writeback,
+                owned: owned.retained(retain),
+            }),
+            Err(panic) => Err(BuiltinFailure {
+                panic,
+                owned: owned.retained(retain),
+            }),
+        }
+    }
+
+    fn builtin_inner(
+        &mut self,
+        kind: Builtin,
+        args: &mut BuiltinArgs,
+        module: ModuleId,
+        span: Span,
+    ) -> RawOutcome {
         use Builtin as B;
 
         let plain = |value: Value| Ok((value, None));
@@ -128,15 +253,10 @@ impl dyn Host + '_ {
                 let Value::Float(f) = args[0] else {
                     unreachable!()
                 };
-                let t = f.trunc();
-                if !t.is_finite() || t < i64::MIN as f64 || t >= i64::MAX as f64 {
-                    return Err(self.panic_at(
-                        module,
-                        span,
-                        format!("Float value {f} does not fit in Int"),
-                    ));
-                }
-                plain(Value::Int(t as i64))
+                let value = float_to_int(f).ok_or_else(|| {
+                    self.panic_at(module, span, format!("Float value {f} does not fit in Int"))
+                })?;
+                plain(Value::Int(value))
             }
             B::BitAnd | B::BitOr | B::BitXor => {
                 let (Value::Int(left), Value::Int(right)) = (&args[0], &args[1]) else {
@@ -252,9 +372,7 @@ impl dyn Host + '_ {
                 let Value::Float(f) = args[0] else {
                     unreachable!()
                 };
-                let t = f.trunc();
-                let fits = t.is_finite() && t >= i64::MIN as f64 && t < i64::MAX as f64;
-                plain(self.checked_int(fits.then_some(t as i64)))
+                plain(self.checked_int(float_to_int(f)))
             }
 
             B::ListPush => {
@@ -300,12 +418,13 @@ impl dyn Host + '_ {
                 Ok((Value::unit(), Some(Value::List(items))))
             }
             B::ListConcat => {
-                let (Value::List(left), Value::List(right)) = (&args[0], &args[1]) else {
+                let Value::List(right) = args.pop().expect("arg") else {
                     unreachable!()
                 };
-                let mut joined: Vec<Value> = left.iter().cloned().collect();
-                joined.extend(right.iter().cloned());
-                plain(Value::List(WzList::new(joined)))
+                let Value::List(left) = args.pop().expect("arg") else {
+                    unreachable!()
+                };
+                plain(Value::List(left.concat(right)))
             }
             B::ListIndexOf => {
                 let Value::List(items) = &args[0] else {
@@ -369,14 +488,20 @@ impl dyn Host + '_ {
                 let Value::Int(i) = args[1] else {
                     unreachable!()
                 };
-                let Value::List(mut items) = args.swap_remove(0) else {
+                let Value::List(items) = &args[0] else {
                     unreachable!()
                 };
                 let len = items.len();
                 let valid = |n: i64| usize::try_from(n).ok().filter(|&n| n < len);
                 match (valid(i), valid(j)) {
                     (Some(a), Some(b)) => {
+                        let Value::List(items) = &mut args[0] else {
+                            unreachable!()
+                        };
                         items.swap(a, b);
+                        let Value::List(items) = args.swap_remove(0) else {
+                            unreachable!()
+                        };
                         Ok((Value::unit(), Some(Value::List(items))))
                     }
                     _ => Err(self.panic_at(
@@ -703,10 +828,18 @@ impl dyn Host + '_ {
                 let (Value::Str(s), Value::Int(count)) = (&args[0], &args[1]) else {
                     unreachable!()
                 };
-                let times = usize::try_from(*count).map_err(|_| {
-                    self.panic_at(module, span, format!("repeat count {count} is negative"))
-                })?;
-                plain(Value::str(s.repeat(times)))
+                if *count < 0 {
+                    return Err(self.panic_at(
+                        module,
+                        span,
+                        format!("repeat count {count} is negative"),
+                    ));
+                }
+                let times = usize::try_from(*count)
+                    .map_err(|_| self.panic_at(module, span, "repeat result is too large"))?;
+                let repeated = super::value::repeat_text(s, times)
+                    .map_err(|message| self.panic_at(module, span, message))?;
+                plain(Value::str(repeated))
             }
             B::StrIsAsciiDigit
             | B::StrIsAsciiAlpha
@@ -810,30 +943,32 @@ impl dyn Host + '_ {
             }
 
             B::OptUnwrap => {
-                let Value::Enum {
-                    variant, payload, ..
-                } = &args[0]
-                else {
+                let Value::Enum { variant, .. } = &args[0] else {
                     unreachable!()
                 };
                 if *variant == 0 {
-                    plain(payload[0].clone())
+                    let Value::Enum { mut payload, .. } = args.swap_remove(0) else {
+                        unreachable!()
+                    };
+                    let value = std::mem::replace(&mut payload.make_mut()[0], Value::unit());
+                    plain(value)
                 } else {
                     Err(self.panic_at(module, span, "unwrap on None"))
                 }
             }
             B::OptUnwrapOr => {
-                let Value::Enum {
-                    variant, payload, ..
-                } = &args[0]
-                else {
+                let Value::Enum { variant, .. } = &args[0] else {
                     unreachable!()
                 };
-                plain(if *variant == 0 {
-                    payload[0].clone()
+                if *variant == 0 {
+                    let Value::Enum { mut payload, .. } = args.swap_remove(0) else {
+                        unreachable!()
+                    };
+                    let value = std::mem::replace(&mut payload.make_mut()[0], Value::unit());
+                    plain(value)
                 } else {
-                    args[1].clone()
-                })
+                    plain(args.pop().expect("fallback argument"))
+                }
             }
             B::OptIsSome | B::OptIsNone => {
                 let Value::Enum { variant, .. } = &args[0] else {
@@ -854,24 +989,29 @@ impl dyn Host + '_ {
                     unreachable!()
                 };
                 if *variant == 0 {
-                    plain(payload[0].clone())
+                    let Value::Enum { mut payload, .. } = args.swap_remove(0) else {
+                        unreachable!()
+                    };
+                    let value = std::mem::replace(&mut payload.make_mut()[0], Value::unit());
+                    plain(value)
                 } else {
                     let shown = render_debug(&payload[0], self.world());
                     Err(self.panic_at(module, span, format!("unwrap on Err({shown})")))
                 }
             }
             B::ResUnwrapOr => {
-                let Value::Enum {
-                    variant, payload, ..
-                } = &args[0]
-                else {
+                let Value::Enum { variant, .. } = &args[0] else {
                     unreachable!()
                 };
-                plain(if *variant == 0 {
-                    payload[0].clone()
+                if *variant == 0 {
+                    let Value::Enum { mut payload, .. } = args.swap_remove(0) else {
+                        unreachable!()
+                    };
+                    let value = std::mem::replace(&mut payload.make_mut()[0], Value::unit());
+                    plain(value)
                 } else {
-                    args[1].clone()
-                })
+                    plain(args.pop().expect("fallback argument"))
+                }
             }
             B::ResIsOk | B::ResIsErr => {
                 let Value::Enum { variant, .. } = &args[0] else {
@@ -1066,5 +1206,44 @@ impl dyn Host + '_ {
             variant,
             payload: Heap::new(vec![Value::str(detail)]),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn retained_arguments_keep_their_original_parameter_identity() {
+        let mut args = BuiltinArgs::new(
+            vec![Value::Int(1), Value::Int(2), Value::Int(3)],
+            &[false, true, false],
+        );
+        assert!(matches!(args.swap_remove(0), Value::Int(1)));
+        let retained = args.retained(&[false, true, false]);
+        assert_eq!(retained.len(), 1);
+        assert_eq!(retained[0].param, 1);
+        assert!(matches!(retained[0].value, Value::Int(2)));
+    }
+
+    #[test]
+    fn unretained_arguments_reuse_the_call_buffer() {
+        let values = vec![Value::Int(1), Value::Int(2)];
+        let allocation = values.as_ptr();
+        let args = BuiltinArgs::new(values, &[false, false]);
+        assert!(args.params.is_none());
+        assert_eq!(args.values.as_ptr(), allocation);
+    }
+
+    #[test]
+    fn an_all_false_retain_mask_allocates_nothing() {
+        let mut retain = RetainMask::default();
+        retain.push(false);
+        retain.push(false);
+        assert!(retain.as_slice().is_empty());
+
+        retain.push(true);
+        retain.push(false);
+        assert_eq!(retain.as_slice(), [false, false, true, false]);
     }
 }

@@ -182,7 +182,7 @@ fn expr(rng: &mut Rng, ty: Ty, depth: usize, scope: &Scope) -> String {
             }
         }
         Ty::Bool => {
-            let choice = if leaf { 0 } else { rng.below(6) };
+            let choice = if leaf { 0 } else { rng.below(9) };
             match choice {
                 0 => rng.pick(&["true", "false"]).to_string(),
                 1 => format!(
@@ -203,10 +203,28 @@ fn expr(rng: &mut Rng, ty: Ty, depth: usize, scope: &Scope) -> String {
                     expr(rng, Ty::Bool, depth - 1, scope),
                     expr(rng, Ty::Bool, depth - 1, scope)
                 ),
-                _ => format!(
+                5 => format!(
                     "({} || {})",
                     expr(rng, Ty::Bool, depth - 1, scope),
                     expr(rng, Ty::Bool, depth - 1, scope)
+                ),
+                6 => format!(
+                    "({} {} {})",
+                    expr(rng, Ty::Rec, depth - 1, scope),
+                    rng.pick(&["==", "!="]),
+                    expr(rng, Ty::Rec, depth - 1, scope)
+                ),
+                7 => format!(
+                    "({} {} {})",
+                    expr(rng, Ty::Tag, depth - 1, scope),
+                    rng.pick(&["==", "!="]),
+                    expr(rng, Ty::Tag, depth - 1, scope)
+                ),
+                _ => format!(
+                    "({} {} {})",
+                    expr(rng, Ty::Ints, depth - 1, scope),
+                    rng.pick(&["==", "!="]),
+                    expr(rng, Ty::Ints, depth - 1, scope)
                 ),
             }
         }
@@ -421,6 +439,12 @@ const ANY: &[Ty] = &[
 /// What one program did on each backend: `(output, panic)`.
 type Ran = ((String, String), (String, String));
 
+#[cfg(not(target_family = "wasm"))]
+type NativeObserved = (String, String, String);
+
+#[cfg(not(target_family = "wasm"))]
+type NativeRan = (NativeObserved, NativeObserved);
+
 /// Runs one program on both backends, or says why it never ran.
 ///
 /// Fallible because the shrinker asks about programs the generator did not
@@ -439,7 +463,7 @@ fn outcome(source: &str) -> Result<Ran, String> {
             }
         }
         let checked = project::check_modules(&modules, 0);
-        for tables in &checked.module_tables {
+        for tables in checked.module_tables() {
             // Errors only. A warning says the program is unfinished, not that
             // it does not check — and a generator that binds a name it then
             // chooses not to read has written an unfinished program, which
@@ -453,15 +477,7 @@ fn outcome(source: &str) -> Result<Ran, String> {
                 return Err(format!("does not check: {refused:?}"));
             }
         }
-        let units: Vec<ModuleUnit<'_>> = modules
-            .iter()
-            .map(|m| ModuleUnit {
-                name: m.name.clone(),
-                path: m.path.clone(),
-                source: &m.source,
-                ast: &m.lowered.module,
-            })
-            .collect();
+        let units: Vec<ModuleUnit<'_>> = modules.iter().map(|m| m.unit()).collect();
 
         let args = vec!["main.wzi".to_string()];
         let mut walked = Vec::new();
@@ -491,6 +507,82 @@ fn outcome(source: &str) -> Result<Ran, String> {
     })
 }
 
+#[cfg(not(target_family = "wasm"))]
+fn native_outcome(source: &str) -> Result<NativeRan, String> {
+    let source = source.to_string();
+    wizc::on_big_stack(move || {
+        let modules =
+            project::with_prelude(vec![project::analyze_source("main", "main.wzi", source)]);
+        for module in &modules {
+            let found = module.syntax_diagnostics();
+            if !found.is_empty() {
+                return Err(format!("bad syntax: {found:?}"));
+            }
+        }
+        let checked = project::check_modules(&modules, 0);
+        for tables in checked.module_tables() {
+            let refused: Vec<&wizc::diagnostics::Diagnostic> = tables
+                .diagnostics
+                .iter()
+                .filter(|diagnostic| diagnostic.severity == wizc::diagnostics::Severity::Error)
+                .collect();
+            if !refused.is_empty() {
+                return Err(format!("does not check: {refused:?}"));
+            }
+        }
+        let units: Vec<ModuleUnit<'_>> = modules.iter().map(|module| module.unit()).collect();
+        let program = vm::compile(&checked, &units).map_err(|error| error.to_string())?;
+        let native = wizc::native::NativeProgram::compile(&program)?;
+        let twice = program
+            .bodies()
+            .iter()
+            .position(|body| body.name == "twice")
+            .map(|index| vm::code::BodyId(index as u32))
+            .ok_or_else(|| "generated program has no `twice` body".to_string())?;
+        if !native.supports(twice) {
+            return Err("generated scalar helper has no complete native lowering".to_string());
+        }
+        let main = checked
+            .main_fn()
+            .ok_or_else(|| "generated program has no main".to_string())?;
+
+        let mut outcomes = Vec::new();
+        for use_native in [false, true] {
+            let mut stdout = Vec::new();
+            let mut stderr = Vec::new();
+            let result = {
+                let mut driver = wizc::runtime::ProductionDriver::new(
+                    vec!["main.wzi".to_string()],
+                    interp::eval::TEST_SEED,
+                    &mut stdout,
+                    &mut stderr,
+                );
+                if use_native {
+                    let mut machine = vm::Vm::new_native(&program, &checked, &mut driver, &native)
+                        .map_err(|error| error.to_string())?;
+                    machine.call_named_fn(main)
+                } else {
+                    let mut machine = vm::Vm::new(&program, &checked, &mut driver)
+                        .map_err(|error| error.to_string())?;
+                    machine.call_named_fn(main)
+                }
+            };
+            let panic = result
+                .err()
+                .map(|panic| interp::render_panic(&panic, &units))
+                .unwrap_or_default();
+            outcomes.push((
+                String::from_utf8(stdout).expect("guest stdout is UTF-8"),
+                String::from_utf8(stderr).expect("guest stderr is UTF-8"),
+                panic,
+            ));
+        }
+        let native = outcomes.pop().expect("native outcome");
+        let bytecode = outcomes.pop().expect("bytecode outcome");
+        Ok((bytecode, native))
+    })
+}
+
 /// The same, for a program the generator wrote — where anything but a run is
 /// a generator bug and the test says so rather than skipping it.
 fn both(source: &str) -> Ran {
@@ -514,6 +606,22 @@ fn report(statements: &[String], seed: u64, case: usize, what: &str) -> String {
          {smallest}\n\
          tree-walker: {walked:?}\n\
          vm:          {compiled:?}"
+    )
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn native_report(statements: &[String], seed: u64, case: usize) -> String {
+    let smallest = shrink(
+        statements,
+        |source| matches!(native_outcome(source), Ok((bytecode, native)) if bytecode != native),
+    );
+    let (bytecode, native) =
+        native_outcome(&smallest).expect("a retained native counterexample still compiles");
+    format!(
+        "seed {seed}, case {case}: native execution diverged\n\
+         {smallest}\n\
+         bytecode: {bytecode:?}\n\
+         native:   {native:?}"
     )
 }
 
@@ -555,6 +663,55 @@ fn the_two_backends_agree_on_programs_nobody_wrote() {
         "only {trapped} of {ran} programs trapped: the generator has stopped \
          producing the case worth testing"
     );
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn assert_native_regions_agree(cases: usize) {
+    for &seed in SEEDS {
+        let mut rng = Rng(seed ^ 0x4e41_5449_5645);
+        for case in 0..cases {
+            let mut statements = program(&mut rng);
+            statements.push("    print(\"{twice(21)}\")\n".to_string());
+            let source = assemble(&statements);
+            let (bytecode, native) = native_outcome(&source)
+                .unwrap_or_else(|why| panic!("seed {seed}, case {case}: {why}\n{source}"));
+            assert_eq!(
+                bytecode,
+                native,
+                "{}",
+                native_report(&statements, seed, case)
+            );
+        }
+    }
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[test]
+fn native_regions_agree_on_generated_programs() {
+    assert_native_regions_agree(8);
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[test]
+fn native_regions_preserve_a_captured_inout_value_across_calls() {
+    let source = format!(
+        "{PRELUDE}\nfn main() uses io {{\n\
+         \x20   var value = 9223372036854775807\n\
+         \x20   bump(&value, -9223372036854775808)\n\
+         \x20   print(\"{{apply(0, fn(n) {{ n + value }})}}\")\n\
+         \x20   let record = P(a: twice(value), b: \"kept\")\n\
+         \x20   print(\"{{record}}\")\n\
+         }}\n"
+    );
+    let (bytecode, native) = native_outcome(&source).expect("compile captured inout regression");
+    assert_eq!(bytecode, native, "{source}");
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[test]
+#[ignore = "long native differential soak"]
+fn native_regions_agree_on_a_larger_generated_corpus() {
+    assert_native_regions_agree(60);
 }
 
 /// Formatting a generated program does not change what it does.

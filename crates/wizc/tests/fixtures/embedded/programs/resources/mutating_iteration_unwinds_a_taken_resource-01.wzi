@@ -1,0 +1,7 @@
+fn main() uses io {
+    var ledgers = [Ledger(name: "a"), Ledger(name: "b")]
+    for inout ledger in &ledgers {
+        print(label(&ledger))
+        assert false, "stop"
+    }
+}

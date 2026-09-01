@@ -9,8 +9,36 @@ fn maximum_subarray(nums: List<Int>) -> Int {
     best
 }
 
+fn maximum_subarray_slow(nums: List<Int>) -> Int {
+    assert nums.len() > 0
+    var best = nums[0]
+    for start in 0..nums.len() {
+        var total = 0
+        for end in start..nums.len() {
+            total += nums[end]
+            best = max(best, total)
+        }
+    }
+    best
+}
+
 test "maximum subarray" {
     assert maximum_subarray([-2, 1, -3, 4, -1, 2, 1, -5, 4]) == 6
     assert maximum_subarray([-8, -3, -5]) == -3
     assert maximum_subarray([7]) == 7
+}
+
+test "Kadane agrees with every contiguous sum" {
+    let samples = [
+        [0],
+        [-1],
+        [1, -1],
+        [-2, -1],
+        [1, 2, 3],
+        [3, -5, 4, -1, 2],
+        [-2, 1, -3, 4, -1, 2, 1, -5, 4],
+    ]
+    for nums in samples {
+        assert maximum_subarray(nums) == maximum_subarray_slow(nums)
+    }
 }

@@ -1079,6 +1079,16 @@ impl<'a> Builder<'a> {
     /// blocks whose final expression is their value, so an `if` there is an
     /// expression rather than a statement.
     fn block(&mut self, node: NodeId, inline_allowed: bool, value_tail: bool) -> DocId {
+        self.block_grouped(node, inline_allowed, value_tail, true)
+    }
+
+    fn block_grouped(
+        &mut self,
+        node: NodeId,
+        inline_allowed: bool,
+        value_tail: bool,
+        group_inline: bool,
+    ) -> DocId {
         let kids = self.kids(node);
         let mut open = None;
         let mut close = None;
@@ -1121,7 +1131,11 @@ impl<'a> Builder<'a> {
             let all = self
                 .arena
                 .concat(vec![open_doc, inner, close_line, close_doc]);
-            return self.arena.group(all);
+            return if group_inline {
+                self.arena.group(all)
+            } else {
+                all
+            };
         }
         let nl = self.arena.hardline();
         let inner = self.arena.concat(vec![nl, body]);
@@ -1275,6 +1289,7 @@ impl<'a> Builder<'a> {
     fn for_stmt(&mut self, node: NodeId) -> DocId {
         let mut parts = Vec::new();
         let mut body: Option<NodeId> = None;
+        let mut flush_next = false;
         let kids = self.kids(node);
         let last_block = kids
             .iter()
@@ -1286,11 +1301,12 @@ impl<'a> Builder<'a> {
                         let doc = self.tok(index);
                         parts.push(doc);
                     }
-                    T::In => {
+                    T::In | T::Inout | T::Amp => {
                         let space = self.arena.text(" ");
                         parts.push(space);
                         let doc = self.tok(index);
                         parts.push(doc);
+                        flush_next = self.kind(index) == T::Amp;
                     }
                     _ => {
                         let doc = self.tok(index);
@@ -1302,8 +1318,11 @@ impl<'a> Builder<'a> {
                         body = Some(n);
                         continue;
                     }
-                    let space = self.arena.text(" ");
-                    parts.push(space);
+                    if !flush_next {
+                        let space = self.arena.text(" ");
+                        parts.push(space);
+                    }
+                    flush_next = false;
                     let doc = if is_pattern(self.tree.kind(n)) {
                         self.pattern(n)
                     } else {
@@ -1738,13 +1757,17 @@ impl<'a> Builder<'a> {
     /// An `if` with no `else` has no value, so it is always laid out as a
     /// statement — that is the syntactic form of "this result is unused".
     fn if_expr(&mut self, node: NodeId, stmt_pos: bool) -> DocId {
+        self.if_expr_grouped(node, stmt_pos, true)
+    }
+
+    // An `else if` contributes its branch breaks to the outer chain's group.
+    fn if_expr_grouped(&mut self, node: NodeId, stmt_pos: bool, group: bool) -> DocId {
         let stmt_pos = stmt_pos
             || !self
                 .kids(node)
                 .iter()
                 .any(|kid| matches!(kid, Kid::Tok(index) if self.kind(*index) == T::Else));
         let mut parts = Vec::new();
-        let mut branches = Vec::new();
         for kid in self.kids(node) {
             match kid {
                 Kid::Tok(index) => match self.kind(index) {
@@ -1769,13 +1792,11 @@ impl<'a> Builder<'a> {
                 },
                 Kid::Node(n) => match self.tree.kind(n) {
                     K::Block => {
-                        let doc = self.block(n, !stmt_pos, !stmt_pos);
-                        branches.push(doc);
+                        let doc = self.block_grouped(n, !stmt_pos, !stmt_pos, false);
                         parts.push(doc);
                     }
                     K::IfExpr => {
-                        let doc = self.if_expr(n, stmt_pos);
-                        branches.push(doc);
+                        let doc = self.if_expr_grouped(n, stmt_pos, false);
                         parts.push(doc);
                     }
                     _ => {
@@ -1787,16 +1808,8 @@ impl<'a> Builder<'a> {
                 },
             }
         }
-        // One `if` is one shape: a branch too long for its line, or holding a
-        // comment, breaks the others with it. Each branch is its own group and
-        // measures itself alone, which laid `if c {\n    // note\n    x\n}` next
-        // to `else { 0 }` on the same statement.
-        if branches.iter().any(|&doc| self.arena.must_break(doc)) {
-            for doc in branches {
-                self.arena.force_break(doc);
-            }
-        }
-        self.arena.concat(parts)
+        let doc = self.arena.concat(parts);
+        if group { self.arena.group(doc) } else { doc }
     }
 
     fn match_expr(&mut self, node: NodeId) -> DocId {

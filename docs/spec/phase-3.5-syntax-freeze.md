@@ -259,8 +259,9 @@ now costs a good error.
 `chars()` returned `List<String>` of one-code-point strings while `s.len()` counted bytes.
 The decision keeps the one-character `String` model, makes eventual `len()` count code
 points, names encoded length `byte_count()`, and removes bracket slicing in favor of
-unit-explicit `slice(range)` and `byte_slice(range)`. During ADR-0063's transition every
-old `String.len()` spelling is an error, so no call is silently reinterpreted.
+unit-explicit `slice(range)` and `byte_slice(range)`. ADR-0104 closed the planned
+ADR-0063 transition before the first release because no byte-semantic compatibility
+baseline existed; `String.len()` now counts code points.
 
 **L4. `?.` cannot continue a line — *evidence-bearing*.** [01](01-lexical.md) rule 3
 continues a line only when the next one starts with `.` — deliberately a single token. So an
@@ -324,6 +325,11 @@ you to**, not about which forms it has. **Options:** keep, and let A3 say whethe
 model reaches for the guard-break too · a diagnostic or a lint that names form 2 when a
 `for { }` opens with `if <cond> { break }` · nothing, if the second run does not reproduce
 it.
+
+[ADR-0106](../decisions/0106-mutating-iteration-is-an-exclusive-element-projection.md)
+later completed `for inout x in &xs`. It is a mutation mode of form 1, not a fourth loop
+shape: the same front-to-back List iteration owns each element projection and writes it
+back. The three control shapes in ADR-0019 remain closed.
 
 **E2. No `if let` or `while let` — *evidence-bearing, A3-gated*.** [06](06-pattern-matching.md)
 names its own reopening condition: "sugar is added only if the example corpus shows it earning

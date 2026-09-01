@@ -19,15 +19,7 @@ fn on_big_stack<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T 
 }
 
 fn units(modules: &[ModuleData]) -> Vec<ModuleUnit<'_>> {
-    modules
-        .iter()
-        .map(|m| ModuleUnit {
-            name: m.name.clone(),
-            path: m.path.clone(),
-            source: &m.source,
-            ast: &m.lowered.module,
-        })
-        .collect()
+    modules.iter().map(|m| m.unit()).collect()
 }
 
 /// Compiles and runs a program on the VM. Returns what it printed and the
@@ -41,9 +33,9 @@ fn run(source: &str) -> (String, String) {
         assert!(syntax.is_empty(), "{syntax:?}");
         let checked = project::check_modules(&modules, 0);
         assert!(
-            checked.module_tables[0].diagnostics.is_empty(),
+            checked.module_tables()[0].diagnostics.is_empty(),
             "{:?}",
-            checked.module_tables[0].diagnostics
+            checked.module_tables()[0].diagnostics
         );
         let units = units(&modules);
         let mut out = Vec::new();
@@ -74,7 +66,7 @@ fn diagnostics(source: &str) -> Vec<String> {
         source.to_string(),
     )]);
     let checked = project::check_modules(&modules, 0);
-    checked.module_tables[0]
+    checked.module_tables()[0]
         .diagnostics
         .iter()
         .map(|d| format!("{}: {}", d.code, d.message))

@@ -1,7 +1,5 @@
-fn is_ascii_alphanumeric(character: String) -> Bool {
-    (character >= "a" && character <= "z") || (character >= "0" && character <= "9")
-}
-
+/// One ASCII byte, lowercased. This problem's input contract is ASCII, so byte
+/// positions keep the scan O(1) in space without splitting a code point.
 fn ascii_at(text: String, index: Int) -> String {
     text.byte_slice(index..index + 1).to_lower()
 }
@@ -13,10 +11,10 @@ fn is_palindrome(text: String) -> Bool {
     var left = 0
     var right = text.byte_count() - 1
     for left < right {
-        for left < right && !is_ascii_alphanumeric(ascii_at(text, left)) {
+        for left < right && !ascii_at(text, left).is_ascii_alphanumeric() {
             left += 1
         }
-        for left < right && !is_ascii_alphanumeric(ascii_at(text, right)) {
+        for left < right && !ascii_at(text, right).is_ascii_alphanumeric() {
             right -= 1
         }
         if ascii_at(text, left) != ascii_at(text, right) {
@@ -28,9 +26,28 @@ fn is_palindrome(text: String) -> Bool {
     true
 }
 
-test "palindrome" {
+test "the official examples" {
     assert is_palindrome("A man, a plan, a canal: Panama")
     assert !is_palindrome("race a car")
     assert is_palindrome(" ")
+}
+
+test "case, punctuation and edges" {
+    assert is_palindrome("")
+    assert is_palindrome("a")
+    assert is_palindrome(".,")
     assert !is_palindrome("0P")
+    assert is_palindrome("aa")
+    assert !is_palindrome("ab")
+    assert is_palindrome("Aa")
+    assert is_palindrome("ab_a")
+    assert is_palindrome("12321")
+    assert !is_palindrome("12345")
+    assert is_palindrome("Was it a car or a cat I saw?")
+}
+
+fn main() uses io {
+    for text in ["A man, a plan, a canal: Panama", "race a car", " ", "0P"] {
+        print("{text}: {is_palindrome(text)}")
+    }
 }

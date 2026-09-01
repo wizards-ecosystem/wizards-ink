@@ -7,6 +7,8 @@
   [ADR-0062](0062-bootstrap-subset.md)
 - Depends on: [ADR-0080](0080-uses-projects-nominal-captures.md) and
   [ADR-0082](0082-linearity-is-structural.md)
+- Amended by: [ADR-0088](0088-deterministic-scopes-count-owners-by-task.md) and
+  [ADR-0105](0105-entry-errors-are-host-outcomes.md)
 
 ## Problem
 
@@ -102,8 +104,10 @@ because the production strategy is itself deterministic.
 - Bare `proc` means termination only. `proc.spawn` remains a distinct
   full-authority-equivalent effect in manifests and is not granted by `--allow proc`.
 
-`main` may return `()` or `Result<(), E>` where `E: Show`. `Err(error)` writes its `Show`
-text to stderr, requests code 1, and enters the same termination protocol as `exit(1)`.
+`main` may return `()` or `Result<(), E>` where `E: Show`. Under ADR-0105, `Err(error)`
+becomes host outcome data with code 1 and rendered entry-error text; it does not write
+through the guest stderr driver or request guest `exit`. The production frontend writes
+the text to host stderr, and library convenience runners return it as their `Err` value.
 
 ### Termination protocol
 

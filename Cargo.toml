@@ -1,20 +1,23 @@
 [workspace]
 resolver = "3"
-members = ["crates/wizc", "crates/wzi"]
+members = ["crates/wizc", "crates/wzi", "crates/wizrt", "crates/wizrun"]
 
 [workspace.package]
 version = "0.0.1"
 edition = "2024"
+rust-version = "1.95"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/wizards-ecosystem/wizards-ink"
 
 [workspace.dependencies]
 wizc = { path = "crates/wizc", version = "0.0.1" }
+wizrt = { path = "crates/wizrt", version = "0.0.1" }
 salsa = "0.24"
 line-index = "0.1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 clap = { version = "4", features = ["derive"] }
+getrandom = "0.4"
 # UAX #11 East Asian Width. A column is a column on a terminal, and the table
 # that says which characters take two of them is not one to keep by hand.
 unicode-width = "0.1"

@@ -1,5 +1,5 @@
 {
-  "schema": 1,
+  "schema": 2,
   "id": "longest_unique_substring",
   "problem": "Longest Substring Without Repeating Characters",
   "source": "LeetCode 3; sliding-window reference",

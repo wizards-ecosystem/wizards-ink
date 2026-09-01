@@ -333,11 +333,10 @@ fn a_partly_known_hole_still_shows_what_is_known() {
 fn a_hole_the_run_reaches_says_what_belonged_there() {
     // And when nothing pinned it down, it does not say `{error}`: a sentinel
     // is the compiler's word for "already complained", not an answer.
-    let world = &session(include_str!(
+    let session = session(include_str!(
         "fixtures/embedded/programs/holes/a_hole_the_run_reaches_says_what_belonged_there-01.wzi"
-    ))
-    .checked
-    .world;
+    ));
+    let world = session.checked.world();
     assert_eq!(
         wizc::interp::eval::hole_message(world, Some(&wizc::check::types::Ty::Error)),
         "reached a hole"

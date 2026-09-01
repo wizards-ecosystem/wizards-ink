@@ -12,6 +12,7 @@ pub mod types;
 pub mod world;
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use crate::ast;
 use crate::diagnostics::{Diagnostic, Severity};
@@ -21,15 +22,52 @@ use world::World;
 /// A whole checked program: the entry module plus everything it imports.
 #[derive(Debug)]
 pub struct Checked {
-    pub world: World,
-    pub module_tables: Vec<ModuleTables>,
-    pub const_tys: Vec<Ty>,
-    pub effects: effect_check::EffectAnalysis,
-    pub entry: ModuleId,
+    pub(crate) world: World,
+    pub(crate) module_tables: Vec<ModuleTables>,
+    pub(crate) const_tys: Vec<Ty>,
+    pub(crate) effects: effect_check::EffectAnalysis,
+    pub(crate) entry: ModuleId,
     const_graph: ConstGraph,
+    execution_modules: Option<Vec<ExecutionModule>>,
+    execution_identity: Arc<()>,
+}
+
+#[derive(Debug)]
+pub(crate) struct ExecutionModule {
+    pub name: String,
+    pub path: String,
+    pub source: String,
+    pub ast: AstIdentity,
+    pub assembly: Arc<()>,
+    pub is_prelude: bool,
+    pub has_syntax_errors: bool,
+}
+
+pub(crate) struct AstIdentity(pub usize);
+
+impl std::fmt::Debug for AstIdentity {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("<bound AST>")
+    }
 }
 
 impl Checked {
+    pub fn world(&self) -> &World {
+        &self.world
+    }
+
+    pub fn module_tables(&self) -> &[ModuleTables] {
+        &self.module_tables
+    }
+
+    pub fn effects(&self) -> &effect_check::EffectAnalysis {
+        &self.effects
+    }
+
+    pub fn entry(&self) -> ModuleId {
+        self.entry
+    }
+
     pub fn tables(&self, module: ModuleId) -> &ModuleTables {
         // User modules start after the 4 std entries; tables are indexed from there.
         &self.module_tables[module.0 as usize - crate::check::world::STD_MODULES]
@@ -47,6 +85,37 @@ impl Checked {
         self.module_tables
             .iter()
             .any(|t| t.diagnostics.iter().any(|d| d.severity == Severity::Error))
+    }
+
+    pub(crate) fn bind_execution_modules(&mut self, modules: &[crate::project::ModuleData]) {
+        if modules.len() != self.module_tables.len() {
+            return;
+        }
+        self.execution_modules = Some(
+            modules
+                .iter()
+                .map(|module| ExecutionModule {
+                    name: module.name.clone(),
+                    path: module.path.clone(),
+                    source: module.source.clone(),
+                    ast: AstIdentity(std::ptr::from_ref(&module.lowered.module) as usize),
+                    assembly: Arc::clone(module.execution_identity()),
+                    is_prelude: module.is_prelude(),
+                    has_syntax_errors: module
+                        .syntax_diagnostics()
+                        .iter()
+                        .any(|diagnostic| diagnostic.severity == Severity::Error),
+                })
+                .collect(),
+        );
+    }
+
+    pub(crate) fn execution_modules(&self) -> Option<&[ExecutionModule]> {
+        self.execution_modules.as_deref()
+    }
+
+    pub(crate) fn execution_identity(&self) -> &Arc<()> {
+        &self.execution_identity
     }
 
     pub(crate) fn const_plan(
@@ -84,6 +153,7 @@ struct ConstGraph {
 pub struct ModuleTables {
     pub diagnostics: Vec<Diagnostic>,
     pub name_res: HashMap<ast::ExprId, NameRes>,
+    pub(crate) storage_roots: HashMap<ast::ExprId, StorageRoot>,
     pub call_res: HashMap<ast::ExprId, CallRes>,
     pub call_type_args: HashMap<ast::ExprId, Vec<types::Ty>>,
     pub field_res: HashMap<ast::ExprId, u32>,
@@ -118,6 +188,12 @@ pub struct ModuleTables {
     /// tool never re-derives one.
     pub expr_tys: HashMap<ast::ExprId, types::Ty>,
     pub pat_tys: HashMap<ast::PatId, types::Ty>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) struct StorageRoot {
+    pub body: ast::ExprId,
+    pub slot: u32,
 }
 
 /// A `???`: a place the program does not fill in yet, and the type that
@@ -234,19 +310,22 @@ pub enum CaptureSource {
 /// prelude in its own module list too, so the bodies are there to execute
 /// ([`crate::project::with_prelude`]).
 pub fn check_program(modules: &[(String, &ast::Module)], entry: usize) -> Checked {
-    if modules
-        .iter()
-        .any(|(name, _)| name == crate::project::PRELUDE)
-    {
-        return check_all(modules, entry);
-    }
     let prelude = crate::project::prelude();
     let mut all = modules.to_vec();
+    let prelude_index = all.len();
     all.push((crate::project::PRELUDE.to_string(), &prelude.lowered.module));
-    check_all(&all, entry)
+    check_all(&all, entry, prelude_index)
 }
 
-fn check_all(modules: &[(String, &ast::Module)], entry: usize) -> Checked {
+pub(crate) fn check_loaded_program(
+    modules: &[(String, &ast::Module)],
+    entry: usize,
+    prelude_index: usize,
+) -> Checked {
+    check_all(modules, entry, prelude_index)
+}
+
+fn check_all(modules: &[(String, &ast::Module)], entry: usize, prelude_index: usize) -> Checked {
     let mut world = World::new();
     let mut module_diags: Vec<Vec<Diagnostic>> = vec![Vec::new(); modules.len()];
     let mut ids = Vec::new();
@@ -283,14 +362,7 @@ fn check_all(modules: &[(String, &ast::Module)], entry: usize) -> Checked {
         world.check_public_signatures(*id, diags);
     }
 
-    if let Some(prelude) = modules
-        .iter()
-        .zip(&ids)
-        .find(|((name, _), _)| name == crate::project::PRELUDE)
-        .map(|(_, id)| *id)
-    {
-        world.publish_prelude(prelude);
-    }
+    world.publish_prelude(ids[prelude_index]);
 
     world.resolve_resource_cleanups(&mut module_diags);
     inhabited::check(&world, &mut module_diags);
@@ -369,8 +441,21 @@ fn check_all(modules: &[(String, &ast::Module)], entry: usize) -> Checked {
         );
     }
 
-    let entry_id = ids[entry];
-    validate_main(&world, entry_id, &mut tables[entry]);
+    let entry_index = if entry < ids.len() { entry } else { 0 };
+    let entry_id = ids[entry_index];
+    if entry >= ids.len() {
+        tables[entry_index].diagnostics.push(Diagnostic::error(
+            "invalid-entry-module",
+            crate::span::Span::new(0, 0),
+            format!(
+                "entry module index {entry} is out of range for {} loaded module{}",
+                ids.len(),
+                if ids.len() == 1 { "" } else { "s" }
+            ),
+        ));
+    } else {
+        validate_main(&world, entry_id, &mut tables[entry_index]);
+    }
 
     // Effects read the resolution tables, so they are only meaningful once
     // names and types check out; running them over a broken program would
@@ -407,6 +492,8 @@ fn check_all(modules: &[(String, &ast::Module)], entry: usize) -> Checked {
         effects,
         entry: entry_id,
         const_graph,
+        execution_modules: None,
+        execution_identity: Arc::new(()),
     }
 }
 

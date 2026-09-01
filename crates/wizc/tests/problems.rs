@@ -4,7 +4,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
 
 use serde::Deserialize;
+use wizc::diagnostics::Severity;
 use wizc::interp::{self, ModuleUnit, TestRun};
+use wizc::inventory::InventoryEntry;
 use wizc::project;
 use wizc::vm;
 
@@ -24,6 +26,8 @@ const CATEGORIES: [&str; 14] = [
     "bit_manipulation",
     "design",
 ];
+
+const MINIMUM_CATALOGUE_RECORDS: usize = 36;
 
 #[derive(Debug, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -88,10 +92,35 @@ struct Reading {
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
+struct AbsentSurface {
+    scope: String,
+    name: String,
+    signature: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RejectedProgram {
+    source: String,
+    codes: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ClaimChecks {
+    #[serde(default)]
+    absent: Vec<AbsentSurface>,
+    #[serde(default)]
+    rejects: Vec<RejectedProgram>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Finding {
     kind: FindingKind,
     summary: String,
     evidence: String,
+    checks: ClaimChecks,
 }
 
 #[derive(Debug, Deserialize)]
@@ -142,7 +171,11 @@ fn files_with_extension(root: &Path, extension: &str) -> Vec<PathBuf> {
 fn entries() -> Vec<Entry> {
     let root = root();
     let records = files_with_extension(&root, "json");
-    assert!(!records.is_empty(), "the graded catalogue is empty");
+    assert!(
+        records.len() >= MINIMUM_CATALOGUE_RECORDS,
+        "the graded catalogue regressed from its established {MINIMUM_CATALOGUE_RECORDS} records to {}",
+        records.len()
+    );
     records
         .into_iter()
         .map(|record_path| {
@@ -201,10 +234,42 @@ fn complexity(label: &str, value: &str, path: &Path) {
     );
 }
 
-fn validate(entry: &Entry) {
+fn rejected_codes(source: &str) -> BTreeSet<String> {
+    let modules = project::with_prelude(vec![project::analyze_source(
+        "claim",
+        "claim.wzi",
+        source.to_string(),
+    )]);
+    let mut codes = BTreeSet::new();
+    for module in &modules {
+        codes.extend(
+            module
+                .syntax_diagnostics()
+                .iter()
+                .filter(|diagnostic| diagnostic.severity == Severity::Error)
+                .map(|diagnostic| diagnostic.code.to_string()),
+        );
+    }
+    if !codes.is_empty() {
+        return codes;
+    }
+    let checked = project::check_modules(&modules, 0);
+    for tables in checked.module_tables() {
+        codes.extend(
+            tables
+                .diagnostics
+                .iter()
+                .filter(|diagnostic| diagnostic.severity == Severity::Error)
+                .map(|diagnostic| diagnostic.code.to_string()),
+        );
+    }
+    codes
+}
+
+fn validate(entry: &Entry, inventory: &[InventoryEntry]) {
     let record = &entry.record;
     let path = &entry.record_path;
-    assert_eq!(record.schema, 1, "{}: unsupported schema", path.display());
+    assert_eq!(record.schema, 2, "{}: unsupported schema", path.display());
     let canonical_id = record.id.split('_').all(|word| {
         word.starts_with(|character: char| character.is_ascii_lowercase())
             && word
@@ -309,12 +374,60 @@ fn validate(entry: &Entry) {
     for finding in &record.bucket_three {
         present("finding summary", &finding.summary, path);
         present("finding evidence", &finding.evidence, path);
+        assert!(
+            !finding.checks.absent.is_empty() || !finding.checks.rejects.is_empty(),
+            "{}: every finding needs a falsifiable check",
+            path.display()
+        );
+        for absent in &finding.checks.absent {
+            present("absent scope", &absent.scope, path);
+            present("absent name", &absent.name, path);
+            if let Some(signature) = &absent.signature {
+                present("absent signature", signature, path);
+            }
+            let found = inventory.iter().find(|entry| {
+                entry.scope == absent.scope
+                    && entry.name == absent.name
+                    && absent
+                        .signature
+                        .as_ref()
+                        .is_none_or(|signature| entry.signature == *signature)
+            });
+            assert!(
+                found.is_none(),
+                "{}: finding is stale because `{}` now exists: {found:?}",
+                path.display(),
+                absent.name
+            );
+        }
+        for rejected in &finding.checks.rejects {
+            assert!(
+                !rejected.source.trim().is_empty(),
+                "{}: rejected probe source is empty",
+                path.display()
+            );
+            let expected: BTreeSet<_> = rejected.codes.iter().cloned().collect();
+            assert!(
+                !expected.is_empty() && expected.len() == rejected.codes.len(),
+                "{}: rejected probe codes must be non-empty and unique",
+                path.display()
+            );
+            let actual = rejected_codes(&rejected.source);
+            assert_eq!(
+                actual,
+                expected,
+                "{}: a finding's rejected probe changed:\n{}",
+                path.display(),
+                rejected.source
+            );
+        }
     }
 }
 
 #[test]
 fn catalogue_records_are_complete() {
     let entries = entries();
+    let inventory = wizc::inventory::standard_inventory();
     let mut ids = BTreeSet::new();
     let mut solutions = BTreeSet::new();
     let mut coverage: BTreeMap<&str, usize> = CATEGORIES
@@ -322,7 +435,7 @@ fn catalogue_records_are_complete() {
         .map(|category| (category, 0))
         .collect();
     for entry in &entries {
-        validate(entry);
+        validate(entry, &inventory);
         assert!(
             ids.insert(entry.record.id.as_str()),
             "duplicate catalogue id {}",
@@ -358,15 +471,7 @@ fn catalogue_records_are_complete() {
 }
 
 fn units(modules: &[project::ModuleData]) -> Vec<ModuleUnit<'_>> {
-    modules
-        .iter()
-        .map(|module| ModuleUnit {
-            name: module.name.clone(),
-            path: module.path.clone(),
-            source: &module.source,
-            ast: &module.lowered.module,
-        })
-        .collect()
+    modules.iter().map(|module| module.unit()).collect()
 }
 
 #[test]
@@ -394,7 +499,7 @@ fn catalogue_solutions_pass_both_backends() {
                         }));
                     }
                     let checked = project::check_modules(&modules, 0);
-                    for tables in &checked.module_tables {
+                    for tables in checked.module_tables() {
                         diagnostics.extend(tables.diagnostics.iter().map(|diagnostic| {
                             format!("[{}] {}", diagnostic.code, diagnostic.message)
                         }));
@@ -403,8 +508,10 @@ fn catalogue_solutions_pass_both_backends() {
                         return Err(diagnostics);
                     }
                     let units = units(&modules);
-                    let walked = interp::run_tests(&checked, &units, interp::eval::TEST_SEED, None);
-                    let compiled = vm::run_tests(&checked, &units, interp::eval::TEST_SEED, None);
+                    let walked = interp::run_tests(&checked, &units, interp::eval::TEST_SEED, None)
+                        .map_err(|error| vec![error.to_string()])?;
+                    let compiled = vm::run_tests(&checked, &units, interp::eval::TEST_SEED, None)
+                        .map_err(|error| vec![error.to_string()])?;
                     Ok((walked.tests, compiled.tests))
                 })
             });

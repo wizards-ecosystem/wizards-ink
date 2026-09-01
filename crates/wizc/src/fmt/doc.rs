@@ -63,15 +63,6 @@ impl Arena {
         DocId(self.nodes.len() as u32 - 1)
     }
 
-    /// Make this document break, whatever it contains.
-    ///
-    /// For a decision no single document can reach: the branches of one `if`
-    /// are separate groups, and each measuring itself alone laid one out broken
-    /// and the other inline.
-    pub fn force_break(&mut self, id: DocId) {
-        self.must_break[id.0 as usize] = true;
-    }
-
     /// Whether this document has to be laid out broken.
     pub fn must_break(&self, id: DocId) -> bool {
         self.must_break[id.0 as usize]

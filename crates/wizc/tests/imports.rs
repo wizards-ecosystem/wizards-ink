@@ -22,7 +22,7 @@ fn module(name: &str, source: &str) -> ModuleData {
 
 fn codes(modules: &[ModuleData]) -> Vec<&'static str> {
     project::check_modules(modules, 0)
-        .module_tables
+        .module_tables()
         .iter()
         .flat_map(|tables| tables.diagnostics.iter().map(|diagnostic| diagnostic.code))
         .collect()
@@ -62,6 +62,60 @@ fn a_private_type_does_not_cross_and_the_binding_takes_the_paths_case() {
 }
 
 #[test]
+fn ambiguous_imported_variants_name_their_local_type_bindings() {
+    let modules = [
+        module(
+            "main",
+            include_str!(
+                "fixtures/embedded/programs/imports/ambiguous_imported_variants_name_their_bindings-01.wzi"
+            ),
+        ),
+        module(
+            "alpha",
+            include_str!(
+                "fixtures/embedded/programs/imports/ambiguous_imported_variants_name_their_bindings-02.wzi"
+            ),
+        ),
+        module(
+            "beta",
+            include_str!(
+                "fixtures/embedded/programs/imports/ambiguous_imported_variants_name_their_bindings-03.wzi"
+            ),
+        ),
+    ];
+    let checked = project::check_modules(&modules, 0);
+    let diagnostic = checked.module_tables()[0]
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "ambiguous-variant")
+        .expect("the shared bare variant is ambiguous");
+    assert_eq!(
+        diagnostic.message,
+        "`Shared` is declared by more than one enum; write AlphaKind.Shared or BetaKind.Shared"
+    );
+}
+
+#[test]
+fn imported_variant_case_guidance_uses_the_local_type_binding() {
+    let modules = [
+        module(
+            "main",
+            include_str!(
+                "fixtures/embedded/programs/imports/imported_variant_case_uses_the_local_binding-01.wzi"
+            ),
+        ),
+        module("lexer", TYPE_IMPORT_LEXER),
+    ];
+    let checked = project::check_modules(&modules, 0);
+    let diagnostic = checked.module_tables()[0]
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "variant-case")
+        .expect("the lowercase variant is diagnosed");
+    assert!(diagnostic.message.contains("`Kind.End`"), "{diagnostic:?}");
+}
+
+#[test]
 fn the_written_binding_is_the_only_qualifier() {
     let main = module("main", ALIAS_MAIN);
     let geometry = module("geometry", ALIAS_GEOMETRY);
@@ -85,7 +139,7 @@ fn import_bindings_never_overwrite_each_other_or_items() {
 
 #[test]
 fn program_loading_follows_the_path_not_the_alias() {
-    let root = std::env::temp_dir().join("wizzy-import-alias-path");
+    let root = std::env::temp_dir().join(format!("wizzy-import-alias-path-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).expect("temp directory");
     std::fs::write(root.join("main.wzi"), ALIAS_MAIN).expect("entry");

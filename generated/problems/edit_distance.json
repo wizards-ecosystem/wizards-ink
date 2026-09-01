@@ -1,5 +1,5 @@
 {
-  "schema": 1,
+  "schema": 2,
   "id": "edit_distance",
   "problem": "Edit Distance",
   "source": "LeetCode 72; Levenshtein table reference",
@@ -29,7 +29,7 @@
   "reading": {
     "python": {
       "grade": "worse",
-      "note": "Beyond the missing row constructor, `min` is binary only, so the three-way choice is written `min(corner, min(costs[j], costs[j - 1]))` where Python writes `min(a, b, c)`."
+      "note": "Scalar `min` is binary, so the allocation-free three-way choice is written `min(corner, min(costs[j], costs[j - 1]))` where Python writes `min(a, b, c)`. A temporary List has `min()`, but allocating one in every table cell is the wrong mechanism."
     },
     "rust": {
       "grade": "comparable",
@@ -39,8 +39,16 @@
   "bucket_three": [
     {
       "kind": "standard_library",
-      "summary": "`min` and `max` take exactly two arguments and no list, so every three-way choice nests them.",
-      "evidence": "The recurrence writes `1 + min(corner, min(costs[j], costs[j - 1]))`, and the row still opens with a `for j in 0..=target.len() { costs.push(j) }` fill because no sized constructor exists."
+      "summary": "Scalar `min` and `max` take exactly two arguments, so a fixed three-way hot-loop choice must nest calls or allocate a temporary List.",
+      "evidence": "The recurrence writes `1 + min(corner, min(costs[j], costs[j - 1]))`. `[corner, costs[j], costs[j - 1]].min()` now exists, but would allocate a List in every dynamic-programming cell; the scalar surface still has no allocation-free variadic form.",
+      "checks": {
+        "rejects": [
+          {
+            "source": "fn smallest() -> Int { min(1, 2, 3) }",
+            "codes": ["arity"]
+          }
+        ]
+      }
     }
   ]
 }

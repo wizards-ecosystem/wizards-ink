@@ -1,5 +1,5 @@
 {
-  "schema": 1,
+  "schema": 2,
   "id": "two_sum",
   "problem": "Two Sum",
   "source": "LeetCode 1; hash-table reference",

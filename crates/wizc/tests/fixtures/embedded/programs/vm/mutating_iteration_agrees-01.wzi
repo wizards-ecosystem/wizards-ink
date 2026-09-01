@@ -1,0 +1,65 @@
+struct Grid {
+    rows: List<List<Int>>
+    visits: Int
+}
+
+fn stop_early(grid: inout List<List<Int>>) -> Int {
+    for inout row in &grid {
+        row.push(7)
+        for inout n in &row {
+            n += 1
+            if n == 3 {
+                return n
+            }
+        }
+    }
+    0
+}
+
+fn fail() -> Result<(), String> {
+    Err("stop")
+}
+
+fn propagate(xs: inout List<Int>) -> Result<(), String> {
+    for inout x in &xs {
+        x += 5
+        try fail()
+    }
+    Ok(())
+}
+
+fn main() uses io {
+    var xs = [1, 2, 3, 4]
+    let snapshot = xs
+    for inout x in &xs {
+        x *= 10
+        if x == 20 {
+            continue
+        }
+        if x == 30 {
+            break
+        }
+    }
+    print("{xs} {snapshot}")
+
+    var grid = Grid(rows: [[1, 2], [3]], visits: 0)
+    for inout n in &grid.rows[1] {
+        grid.visits += 1
+        n += grid.visits
+    }
+    print("{grid.rows} {grid.visits}")
+
+    var nested = [[1, 2], [3]]
+    let stopped = stop_early(&nested)
+    print("{stopped} {nested}")
+
+    var propagated = [4, 5]
+    let failed = propagate(&propagated)
+    print("{failed} {propagated}")
+
+    var empty: List<Int> = []
+    for inout x in &empty {
+        x = 99
+    }
+    print("{empty}")
+}

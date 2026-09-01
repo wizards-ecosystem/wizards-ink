@@ -2,6 +2,7 @@
 name = "wzi"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 description = "The Wizzy CLI"
@@ -13,3 +14,7 @@ categories = ["command-line-utilities", "development-tools", "compilers"]
 wizc.workspace = true
 clap.workspace = true
 serde_json.workspace = true
+getrandom.workspace = true
+
+[dev-dependencies]
+wizrt.workspace = true

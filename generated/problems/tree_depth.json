@@ -1,5 +1,5 @@
 {
-  "schema": 1,
+  "schema": 2,
   "id": "tree_depth",
   "problem": "Maximum Depth of Binary Tree",
   "source": "LeetCode 104; recursive depth-first reference",

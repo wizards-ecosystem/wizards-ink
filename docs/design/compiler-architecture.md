@@ -2,7 +2,10 @@
 
 Decision: [ADR-0011](../decisions/0011-interpreter-before-vm.md),
 [ADR-0001](../decisions/0001-rust-stage0.md),
-[ADR-0086](../decisions/0086-native-execution-holds-the-performance-gate.md).
+[ADR-0086](../decisions/0086-native-execution-holds-the-performance-gate.md), and
+[ADR-0107](../decisions/0107-native-optimization-follows-pointwise-proofs-and-ownership.md).
+The serialized WIR-L boundary is specified separately in
+[portable-bytecode.md](portable-bytecode.md).
 
 ## Pipeline and IR levels
 
@@ -66,6 +69,23 @@ Backend specifics decided by the research pass ([research/runtime.md](../researc
   inference, drop specialization, drop-guided reuse — happens in **WIR-M before
   lowering** (as Perceus does in Koka). This is also what keeps RC behavior identical
   across backends.
+- **Native facts are pointwise.** WIR-M carries an optional scalar representation for
+  each instruction result, kept aligned through memory rewrites; a reused register's
+  later type never proves an earlier producer. Direct tree-field caching requires a
+  transitive read-only proof. Tree aggregates use state-local append-only arenas, while a
+  compiled program may retain one cleared high-water buffer only after the last handle to
+  its former storage dies. Native return exports parameter state before `inout` delivery,
+  and a taken place keeps its `Unit` writeback hole across tier exits. Specialized direct
+  frames never address root-register helpers: an unproved representation falls back before
+  mutation, explicit-window helpers validate the whole window, and the caller accepts only
+  a result tag consistent with the checked signature. Native borrows retain their exact
+  representation family. Yielded direct frames preserve and later consume the exact call
+  argument window, reuse bounded snapshot storage, and abandon partial suspension
+  transactionally. Compact task slots retire at the final native handle, successful joins
+  consume that handle, and map capacity proofs remain geometrically bounded allocation
+  hints. These proof and ownership boundaries are executable invariants, not profile
+  assumptions
+  ([ADR-0107](../decisions/0107-native-optimization-follows-pointwise-proofs-and-ownership.md)).
 - **Wasm**: the VM-compiled-to-Wasm backend runs green threads with no Wasm support at
   all; the direct-AOT backend gates on the stack-switching proposal (Asyncify as
   fallback); linear-memory RC always, never WasmGC; emitted WASI components carry WIT
@@ -93,6 +113,13 @@ its first commit** ([research/syntax-tooling.md](../research/syntax-tooling.md))
 - One library crate; the `wzi` CLI, the persistent JSON-RPC service, the LSP server, and
   an **MCP server** are four thin frontends over identical queries.
 
+Execution is a fallible transition, not a convention between those queries and a backend.
+Only a diagnostic-free check bound to the exact analyzed module order can compile or run;
+the bound AST is available to clients only by immutable reference,
+bytecode is privately tied to that check, and native code to that bytecode. Invalid entry
+indices, stale units, and cross-program backend objects are structured preparation errors
+([ADR-0100](../decisions/0100-only-bound-clean-programs-execute.md)).
+
 The service API (same engine the CLI uses), **shipped in v0.2** as `wzi serve`,
 `wzi lsp` and `wzi mcp` over one dispatch table:
 
@@ -106,6 +133,23 @@ definition(position)             effects()
 holes()                          fits(position)
 format(file)                     explain(code) / explained()
 ```
+
+Open editor buffers are inputs to this database, not patches applied to an arbitrary
+session. An edit transaction rebuilds every entry/project containing the file with all
+open buffers overlaid, then publishes every replacement together. Closing a document
+restores disk source without closing an independently open project; virtual-document URIs
+remain opaque identities ([ADR-0102](../decisions/0102-editor-buffers-are-program-inputs.md)).
+The LSP keeps exact client URI spellings as transport identities, validates URI components
+and positions before querying, republishes every close-affected program, and negotiates
+position/workspace-edit representations explicitly
+([ADR-0109](../decisions/0109-editor-protocol-state-is-lossless-and-negotiated.md)).
+The MCP frontend is dual-era: initialization-era clients retain their negotiated implicit
+service, while modern `2026-07-28` requests are independently self-describing and name
+compiler state with an explicit bounded workspace handle. Query parameter names, scalar
+kinds, required/exclusive rules, discovery schemas, runtime validation, and the exhaustive
+dispatcher come from one typed catalogue; the modern wrapper adds only workspace lifetime
+([ADR-0110](../decisions/0110-tool-protocol-state-and-query-schemas-are-one-contract.md),
+[ADR-0113](../decisions/0113-mcp-eras-and-application-state-are-explicit.md)).
 
 `members` is what can follow a `.`: the receiver's own fields, then every function in
 scope whose first parameter it fits. There are no methods in Wizzy, so this is not a

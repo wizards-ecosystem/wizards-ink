@@ -1,4 +1,5 @@
 pub mod api;
+pub mod artifact;
 pub mod ast;
 pub mod authority;
 pub mod check;

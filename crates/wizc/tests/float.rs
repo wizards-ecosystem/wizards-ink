@@ -1,4 +1,4 @@
-use wizc::interp::{self, ModuleUnit};
+use wizc::interp;
 use wizc::project;
 use wizc::vm;
 
@@ -14,7 +14,7 @@ fn both(source: &str) -> (Run, Run) {
             assert!(diagnostics.is_empty(), "{diagnostics:?}");
         }
         let checked = project::check_modules(&modules, 0);
-        for tables in &checked.module_tables {
+        for tables in checked.module_tables() {
             let errors: Vec<_> = tables
                 .diagnostics
                 .iter()
@@ -22,15 +22,7 @@ fn both(source: &str) -> (Run, Run) {
                 .collect();
             assert!(errors.is_empty(), "{errors:?}");
         }
-        let units: Vec<_> = modules
-            .iter()
-            .map(|module| ModuleUnit {
-                name: module.name.clone(),
-                path: module.path.clone(),
-                source: &module.source,
-                ast: &module.lowered.module,
-            })
-            .collect();
+        let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
         let args = vec!["main.wzi".to_string()];
         let seed = interp::eval::TEST_SEED;
 

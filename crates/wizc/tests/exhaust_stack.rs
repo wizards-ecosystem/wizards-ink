@@ -10,7 +10,7 @@ fn witnesses_keep_constructor_and_column_order() {
     let lowered = wizc::lower::lower(source, &lexed, &parsed.tree);
     let checked = wizc::check::check_program(&[("main".to_string(), &lowered.module)], 0);
     let messages: Vec<&str> = checked
-        .module_tables
+        .module_tables()
         .iter()
         .flat_map(|table| table.diagnostics.iter())
         .map(|diagnostic| diagnostic.message.as_str())
@@ -47,7 +47,7 @@ fn a_very_wide_product_is_checked_on_a_small_host_stack() {
             assert!(lowered.diagnostics.is_empty(), "{:?}", lowered.diagnostics);
             let checked = wizc::check::check_program(&[("main".to_string(), &lowered.module)], 0);
             checked
-                .module_tables
+                .module_tables()
                 .iter()
                 .flat_map(|table| table.diagnostics.iter())
                 .map(|diagnostic| diagnostic.code.to_string())

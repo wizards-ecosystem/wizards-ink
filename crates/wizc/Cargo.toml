@@ -2,6 +2,7 @@
 name = "wizc"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 description = "The Wizzy compiler library — every tool is a thin client of its queries"
@@ -10,6 +11,7 @@ keywords = ["wizzy", "compiler", "language", "effects", "type-checker"]
 categories = ["compilers", "development-tools"]
 
 [dependencies]
+wizrt.workspace = true
 salsa.workspace = true
 line-index.workspace = true
 serde.workspace = true

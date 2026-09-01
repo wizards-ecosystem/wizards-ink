@@ -23,4 +23,7 @@ test "shortest path" {
     let graph = [[1, 2], [0, 3], [0, 3, 4], [1, 2, 4], [2, 3]]
     assert shortest_path(graph, 0, 4) == Some(2)
     assert shortest_path([[1], [0], []], 0, 2) == None
+    assert shortest_path(graph, 3, 3) == Some(0)
+    assert shortest_path([[1, 2], [2], [0, 3], []], 0, 3) == Some(2)
+    assert shortest_path([[0, 1], [1]], 0, 1) == Some(1)
 }

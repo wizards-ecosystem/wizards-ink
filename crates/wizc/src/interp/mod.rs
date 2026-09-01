@@ -13,6 +13,49 @@ use crate::check::types::ModuleId;
 use crate::span::Span;
 use eval::{Interp, Signal};
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ExecutionError {
+    NotAssembled,
+    UnitCount { expected: usize, found: usize },
+    UnitMismatch { index: usize, expected: String },
+    InvalidEntry,
+    PreludeEntry,
+    SyntaxErrors { module: String },
+    CheckingErrors,
+    ProgramMismatch,
+}
+
+impl std::fmt::Display for ExecutionError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NotAssembled => formatter.write_str(
+                "the checked program is not bound to loaded modules; assemble it with `project::check_modules`",
+            ),
+            Self::UnitCount { expected, found } => write!(
+                formatter,
+                "the checker saw {expected} modules but execution received {found}"
+            ),
+            Self::UnitMismatch { index, expected } => write!(
+                formatter,
+                "execution module {index} is not the checked `{expected}` module"
+            ),
+            Self::InvalidEntry => formatter.write_str("the checked entry module is invalid"),
+            Self::PreludeEntry => formatter.write_str("the prelude cannot be an entry module"),
+            Self::SyntaxErrors { module } => {
+                write!(formatter, "`{module}` has syntax errors and cannot execute")
+            }
+            Self::CheckingErrors => {
+                formatter.write_str("a program with checking errors cannot execute")
+            }
+            Self::ProgramMismatch => {
+                formatter.write_str("the bytecode program belongs to a different check")
+            }
+        }
+    }
+}
+
+impl std::error::Error for ExecutionError {}
+
 /// What the tree-walker says when it meets something only the VM implements.
 /// The tree-walker is the v0.1 reference backend and is frozen there; green
 /// threads need frames that are data, which is the VM's whole design.
@@ -24,6 +67,77 @@ pub struct ModuleUnit<'a> {
     pub path: String,
     pub source: &'a str,
     pub ast: &'a ast::Module,
+    assembly: Option<&'a std::sync::Arc<()>>,
+}
+
+impl<'a> ModuleUnit<'a> {
+    pub(crate) fn bound(module: &'a crate::project::ModuleData) -> Self {
+        Self {
+            name: module.name.clone(),
+            path: module.path.clone(),
+            source: &module.source,
+            ast: module.ast(),
+            assembly: Some(module.execution_identity()),
+        }
+    }
+
+    pub fn unbound(name: String, path: String, source: &'a str, ast: &'a ast::Module) -> Self {
+        Self {
+            name,
+            path,
+            source,
+            ast,
+            assembly: None,
+        }
+    }
+}
+
+pub(crate) fn validate_execution(
+    checked: &Checked,
+    units: &[ModuleUnit<'_>],
+) -> Result<(), ExecutionError> {
+    let Some(expected) = checked.execution_modules() else {
+        return Err(ExecutionError::NotAssembled);
+    };
+    if units.len() != expected.len() {
+        return Err(ExecutionError::UnitCount {
+            expected: expected.len(),
+            found: units.len(),
+        });
+    }
+    for (index, (unit, expected)) in units.iter().zip(expected).enumerate() {
+        let matches = unit.name == expected.name
+            && unit.path == expected.path
+            && unit.source == expected.source
+            && std::ptr::from_ref(unit.ast) as usize == expected.ast.0
+            && unit
+                .assembly
+                .is_some_and(|assembly| std::sync::Arc::ptr_eq(assembly, &expected.assembly));
+        if !matches {
+            return Err(ExecutionError::UnitMismatch {
+                index,
+                expected: expected.name.clone(),
+            });
+        }
+    }
+    let Some(entry) = (checked.entry.0 as usize)
+        .checked_sub(crate::check::world::STD_MODULES)
+        .and_then(|index| expected.get(index))
+    else {
+        return Err(ExecutionError::InvalidEntry);
+    };
+    if entry.is_prelude {
+        return Err(ExecutionError::PreludeEntry);
+    }
+    if let Some(module) = expected.iter().find(|module| module.has_syntax_errors) {
+        return Err(ExecutionError::SyntaxErrors {
+            module: module.name.clone(),
+        });
+    }
+    if checked.has_errors() {
+        return Err(ExecutionError::CheckingErrors);
+    }
+    Ok(())
 }
 
 pub struct Panic {
@@ -36,6 +150,13 @@ pub struct Panic {
     pub(crate) unwind_span: Span,
     pub(crate) cancellation: bool,
     pub(crate) termination: Option<u8>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CallAdmission {
+    Guest,
+    /// Cleanup must remain callable when guest admission is saturated.
+    Cleanup,
 }
 
 #[derive(Clone)]
@@ -53,6 +174,8 @@ pub struct TestOutcome {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RunOutcome {
     pub code: u8,
+    /// A recoverable error returned by the entry point, rendered for its host.
+    pub entry_error: Option<String>,
     pub failure: Option<String>,
 }
 
@@ -81,7 +204,12 @@ pub struct TestRun {
     pub failure: Option<String>,
 }
 
-/// Runs `fn main()` of the entry module. `Err` is a rendered panic report.
+/// Runs `fn main()` of the entry module, writing guest stdout to `out`.
+///
+/// The returned error is the rendered entry error, panic report, explicit
+/// nonzero exit, or captured guest stderr explaining a failed run. Use
+/// [`run_main_with_driver`] when the host needs the complete outcome and
+/// separate output streams.
 ///
 /// `seed` fixes every draw `std.random` makes. Scheduling is deterministic
 /// already, so a program with a seed is reproducible from it
@@ -96,10 +224,17 @@ pub fn run_main(
     let mut stderr = Vec::new();
     let mut driver = crate::runtime::ProductionDriver::new(args, seed, out, &mut stderr);
     let outcome = run_main_with_driver(checked, units, &mut driver);
-    match (outcome.code, outcome.failure) {
-        (0, None) => Ok(()),
-        (_, Some(failure)) => Err(failure),
-        (code, None) => Err(format!("process exited with code {code}")),
+    drop(driver);
+    production_result(outcome, &stderr)
+}
+
+pub(crate) fn production_result(outcome: RunOutcome, stderr: &[u8]) -> Result<(), String> {
+    match (outcome.code, outcome.entry_error, outcome.failure) {
+        (0, None, None) => Ok(()),
+        (_, _, Some(failure)) => Err(failure),
+        (_, Some(error), None) => Err(error),
+        (_, None, None) if !stderr.is_empty() => Err(String::from_utf8_lossy(stderr).into_owned()),
+        (code, None, None) => Err(format!("process exited with code {code}")),
     }
 }
 
@@ -108,11 +243,20 @@ pub fn run_main_with_driver(
     units: &[ModuleUnit],
     driver: &mut dyn crate::runtime::RuntimeDriver,
 ) -> RunOutcome {
+    if let Err(error) = validate_execution(checked, units) {
+        driver.finish();
+        return RunOutcome {
+            code: 1,
+            entry_error: None,
+            failure: Some(format!("error: {error}")),
+        };
+    }
     let entry = checked.entry;
     let Some(main) = checked.main_fn() else {
         driver.finish();
         return RunOutcome {
             code: 1,
+            entry_error: None,
             failure: Some(format!(
                 "error: `{}` has no `fn main()`",
                 unit_of(units, entry).path
@@ -143,15 +287,15 @@ pub(crate) fn main_outcome(
             payload,
         }) if id == checked.world.result => {
             let text = value::render_display(&payload[0], &checked.world);
-            let failure = driver
-                .stderr(&text)
-                .err()
-                .map(|error| format!("stderr failed: {error}"));
-            driver.request_exit(1);
-            RunOutcome { code: 1, failure }
+            RunOutcome {
+                code: 1,
+                entry_error: Some(text),
+                failure: None,
+            }
         }
         Ok(_) => RunOutcome {
             code: 0,
+            entry_error: None,
             failure: None,
         },
         Err(panic) => match panic.termination {
@@ -167,10 +311,15 @@ pub(crate) fn main_outcome(
                     requested
                 };
                 let failure = has_suppressed.then(|| render_suppressed(&panic, units));
-                RunOutcome { code, failure }
+                RunOutcome {
+                    code,
+                    entry_error: None,
+                    failure,
+                }
             }
             None => RunOutcome {
                 code: 1,
+                entry_error: None,
                 failure: Some(render_panic(&panic, units)),
             },
         },
@@ -199,7 +348,8 @@ pub fn run_tests(
     units: &[ModuleUnit],
     seed: u64,
     filter: Option<&str>,
-) -> TestOutcome {
+) -> Result<TestOutcome, ExecutionError> {
+    validate_execution(checked, units)?;
     let mut tests = Vec::new();
     for index in selected(checked, filter) {
         let name = checked.world.tests[index].name.clone();
@@ -221,7 +371,7 @@ pub fn run_tests(
             failure,
         });
     }
-    TestOutcome { tests }
+    Ok(TestOutcome { tests })
 }
 
 fn unit_of<'a>(units: &'a [ModuleUnit<'a>], module: ModuleId) -> &'a ModuleUnit<'a> {

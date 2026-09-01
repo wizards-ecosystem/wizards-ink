@@ -5,7 +5,8 @@
 //! whether calling one works, which is what this checks: every advertised tool,
 //! called for real, on the real binary.
 
-use std::process::{Command, Output, Stdio};
+use std::io::{BufRead, BufReader, BufWriter, Write};
+use std::process::{ChildStdin, ChildStdout, Command, Output, Stdio};
 
 fn speak(lines: &[serde_json::Value]) -> Vec<serde_json::Value> {
     static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
@@ -45,6 +46,22 @@ fn rpc(id: u32, method: &str, params: serde_json::Value) -> serde_json::Value {
     serde_json::json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params })
 }
 
+fn initialize(id: u32) -> serde_json::Value {
+    rpc(
+        id,
+        "initialize",
+        serde_json::json!({
+            "protocolVersion": "2025-11-25",
+            "capabilities": {},
+            "clientInfo": { "name": "wzi-integration-test", "version": "1" },
+        }),
+    )
+}
+
+fn initialized() -> serde_json::Value {
+    serde_json::json!({ "jsonrpc": "2.0", "method": "notifications/initialized" })
+}
+
 fn call(id: u32, tool: &str, arguments: serde_json::Value) -> serde_json::Value {
     rpc(
         id,
@@ -53,10 +70,40 @@ fn call(id: u32, tool: &str, arguments: serde_json::Value) -> serde_json::Value 
     )
 }
 
+fn modern(id: u32, method: &str, mut params: serde_json::Value) -> serde_json::Value {
+    params
+        .as_object_mut()
+        .expect("modern request parameters")
+        .insert(
+            "_meta".to_string(),
+            serde_json::json!({
+                "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                "io.modelcontextprotocol/clientCapabilities": {},
+                "io.modelcontextprotocol/clientInfo": {
+                    "name": "wzi-integration-test",
+                    "version": "1",
+                },
+            }),
+        );
+    rpc(id, method, params)
+}
+
+fn exchange(
+    input: &mut BufWriter<ChildStdin>,
+    output: &mut BufReader<ChildStdout>,
+    request: &serde_json::Value,
+) -> serde_json::Value {
+    writeln!(input, "{request}").expect("write request");
+    input.flush().expect("flush request");
+    let mut line = String::new();
+    assert_ne!(output.read_line(&mut line).expect("read response"), 0);
+    serde_json::from_str(&line).unwrap_or_else(|error| panic!("{error}: {line}"))
+}
+
 fn program(name: &str) -> String {
     // One directory per test: they run in parallel, and a shared one meant the
     // first to finish deleted the file the other was still asking about.
-    let root = std::env::temp_dir().join(format!("wizzy-mcp-{name}"));
+    let root = std::env::temp_dir().join(format!("wizzy-mcp-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).expect("temp");
     let file = root.join("main.wzi");
@@ -69,7 +116,7 @@ fn program(name: &str) -> String {
 }
 
 fn project_program(name: &str) -> (String, String) {
-    let root = std::env::temp_dir().join(format!("wizzy-mcp-{name}"));
+    let root = std::env::temp_dir().join(format!("wizzy-mcp-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(root.join("src")).expect("temp");
     let file = root.join("src/main.wzi");
@@ -81,6 +128,102 @@ fn project_program(name: &str) -> (String, String) {
     (root.display().to_string(), file.display().to_string())
 }
 
+#[test]
+fn modern_stdio_uses_explicit_workspace_state_end_to_end() {
+    let file = program("modern-roundtrip");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_wzi"))
+        .arg("mcp")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("start MCP server");
+    let mut input = BufWriter::new(child.stdin.take().expect("stdin"));
+    let mut output = BufReader::new(child.stdout.take().expect("stdout"));
+
+    let discovered = exchange(
+        &mut input,
+        &mut output,
+        &modern(1, "server/discover", serde_json::json!({})),
+    );
+    assert_eq!(
+        discovered["result"]["supportedVersions"],
+        serde_json::json!(["2026-07-28"])
+    );
+    let opened = exchange(
+        &mut input,
+        &mut output,
+        &modern(
+            2,
+            "tools/call",
+            serde_json::json!({ "name": "open", "arguments": { "file": file } }),
+        ),
+    );
+    let workspace = opened["result"]["structuredContent"]["workspace"]
+        .as_str()
+        .expect("workspace")
+        .to_string();
+    let diagnostics = exchange(
+        &mut input,
+        &mut output,
+        &modern(
+            3,
+            "tools/call",
+            serde_json::json!({
+                "name": "diagnostics",
+                "arguments": { "workspace": workspace },
+            }),
+        ),
+    );
+    assert_eq!(diagnostics["result"]["isError"], false);
+    assert!(diagnostics["result"]["structuredContent"].is_array());
+    let closed = exchange(
+        &mut input,
+        &mut output,
+        &modern(
+            4,
+            "tools/call",
+            serde_json::json!({
+                "name": "closeWorkspace",
+                "arguments": { "workspace": workspace },
+            }),
+        ),
+    );
+    assert_eq!(
+        closed["result"]["structuredContent"],
+        serde_json::json!({ "closed": true })
+    );
+    let stale = exchange(
+        &mut input,
+        &mut output,
+        &modern(
+            5,
+            "tools/call",
+            serde_json::json!({
+                "name": "diagnostics",
+                "arguments": { "workspace": workspace },
+            }),
+        ),
+    );
+    assert_eq!(stale["result"]["isError"], true);
+    assert!(
+        stale["result"]["structuredContent"]["error"]
+            .as_str()
+            .expect("error")
+            .contains("closed workspace")
+    );
+
+    drop(input);
+    drop(output);
+    let finished = child.wait_with_output().expect("server exits at EOF");
+    assert!(
+        finished.status.success(),
+        "{}",
+        String::from_utf8_lossy(&finished.stderr)
+    );
+    let _ = std::fs::remove_dir_all(std::path::Path::new(&file).parent().expect("parent"));
+}
+
 /// Every tool the server advertises can be called.
 ///
 /// A list and an implementation that disagree is the failure mode a generated
@@ -89,7 +232,8 @@ fn project_program(name: &str) -> (String, String) {
 #[test]
 fn every_advertised_tool_can_be_called() {
     let listing = speak(&[
-        rpc(1, "initialize", serde_json::json!({})),
+        initialize(1),
+        initialized(),
         rpc(2, "tools/list", serde_json::json!({})),
     ]);
     let tools = listing
@@ -103,7 +247,8 @@ fn every_advertised_tool_can_be_called() {
 
     let (root, file) = project_program("every-tool");
     let mut session = vec![
-        rpc(1, "initialize", serde_json::json!({})),
+        initialize(1),
+        initialized(),
         call(2, "open", serde_json::json!({ "root": root })),
     ];
     let mut id = 100;
@@ -160,7 +305,8 @@ fn every_advertised_tool_can_be_called() {
 fn a_tool_called_wrongly_answers_rather_than_dying() {
     let file = program("called-wrongly");
     let session = vec![
-        rpc(1, "initialize", serde_json::json!({})),
+        initialize(1),
+        initialized(),
         rpc(2, "ping", serde_json::json!({})),
         // A tool that does not exist.
         call(3, "nonsense", serde_json::json!({})),
@@ -200,6 +346,19 @@ fn a_tool_called_wrongly_answers_rather_than_dying() {
             "a reply that is neither: {reply}"
         );
     }
+    let reply = |id| {
+        replies
+            .iter()
+            .find(|reply| reply["id"] == id)
+            .expect("reply by ID")
+    };
+    assert_eq!(reply(3)["error"]["code"], -32602);
+    assert_eq!(reply(4)["result"]["isError"], true);
+    assert_eq!(reply(5)["result"]["isError"], true);
+    assert_eq!(reply(6)["result"]["isError"], true);
+    assert_eq!(reply(7)["error"]["code"], -32602);
+    assert_eq!(reply(8)["error"]["code"], -32601);
+    assert_eq!(reply(9)["result"]["isError"], true);
     let _ = std::fs::remove_dir_all(std::path::Path::new(&file).parent().expect("parent"));
 }
 

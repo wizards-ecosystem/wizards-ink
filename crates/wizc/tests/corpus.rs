@@ -67,7 +67,7 @@ fn v01_examples_check_clean() {
         let lowered = lower::lower(&source, &lexed, &parsed.tree);
         let name = path.file_stem().unwrap().to_string_lossy().to_string();
         let checked = wizc::check::check_program(&[(name, &lowered.module)], 0);
-        for tables in &checked.module_tables {
+        for tables in checked.module_tables() {
             for d in &tables.diagnostics {
                 failures.push(format!("{}: [{}] {}", path.display(), d.code, d.message));
             }
@@ -123,7 +123,7 @@ fn v02_examples_check_clean() {
         }
         let name = path.file_stem().unwrap().to_string_lossy().to_string();
         let checked = wizc::check::check_program(&[(name, &lowered.module)], 0);
-        for tables in &checked.module_tables {
+        for tables in checked.module_tables() {
             for d in &tables.diagnostics {
                 failures.push(format!("{}: [{}] {}", path.display(), d.code, d.message));
             }
@@ -138,8 +138,10 @@ fn the_prelude_holds_itself_to_the_corpus_standard() {
     // already in canonical format, and carries the effect clause inference
     // would write — a prelude that failed its own standards would be the one
     // place the language got an exemption.
-    let source = include_str!("../src/prelude.wzi").to_string();
-    let module = wizc::project::analyze_source("prelude", "<prelude>", source.clone());
+    let mut modules = wizc::project::with_prelude(Vec::new());
+    let module = modules.pop().expect("the compiler supplies its prelude");
+    assert!(module.is_prelude());
+    let source = module.source.clone();
     let syntax = module.syntax_diagnostics();
     assert!(syntax.is_empty(), "{syntax:?}");
     let session = wizc::api::Session::from_modules(vec![module], 0);

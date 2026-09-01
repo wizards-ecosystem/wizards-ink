@@ -128,15 +128,7 @@ fn analyze(source: String) -> Vec<ModuleData> {
 }
 
 fn units(modules: &[ModuleData]) -> Vec<ModuleUnit<'_>> {
-    modules
-        .iter()
-        .map(|module| ModuleUnit {
-            name: module.name.clone(),
-            path: module.path.clone(),
-            source: &module.source,
-            ast: &module.lowered.module,
-        })
-        .collect()
+    modules.iter().map(|module| module.unit()).collect()
 }
 
 type Run = (Result<(), String>, Vec<u8>);
@@ -152,7 +144,7 @@ fn run_both(source: &str) -> (Run, Run) {
         );
     }
     let checked = project::check_modules(&modules, 0);
-    for (module, tables) in modules.iter().zip(&checked.module_tables) {
+    for (module, tables) in modules.iter().zip(checked.module_tables()) {
         assert!(
             tables.diagnostics.is_empty(),
             "{}: {:?}",
@@ -191,7 +183,7 @@ fn exercise() {
         );
     }
     let checked = project::check_modules(&modules, 0);
-    for (module, tables) in modules.iter().zip(&checked.module_tables) {
+    for (module, tables) in modules.iter().zip(checked.module_tables()) {
         assert!(
             tables.diagnostics.is_empty(),
             "{}: {:?}",
@@ -241,7 +233,7 @@ fn exercise() {
     let checked = project::check_modules(&modules, 0);
     assert!(
         checked
-            .module_tables
+            .module_tables()
             .iter()
             .flat_map(|tables| &tables.diagnostics)
             .any(|diagnostic| diagnostic.code == "const-cycle"),
@@ -253,7 +245,7 @@ fn exercise_shared_failure() {
     let modules = analyze(shared_failed_chain());
     assert!(modules[0].syntax_diagnostics().is_empty());
     let checked = project::check_modules(&modules, 0);
-    assert!(checked.module_tables[0].diagnostics.is_empty());
+    assert!(checked.module_tables()[0].diagnostics.is_empty());
     let units = units(&modules);
 
     let mut walked = Vec::new();
@@ -345,7 +337,7 @@ fn qualified_constant_edges_participate_in_cycle_checks() {
     let checked = project::check_modules(&modules, 0);
     assert!(
         checked
-            .module_tables
+            .module_tables()
             .iter()
             .flat_map(|tables| &tables.diagnostics)
             .any(|diagnostic| diagnostic.code == "const-cycle")
@@ -362,7 +354,7 @@ fn an_acyclic_dependent_is_not_blamed_for_a_constant_cycle() {
     );
     let checked = project::check_modules(&modules, 0);
     let cycles: Vec<_> = checked
-        .module_tables
+        .module_tables()
         .iter()
         .flat_map(|tables| &tables.diagnostics)
         .filter(|diagnostic| diagnostic.code == "const-cycle")
@@ -407,7 +399,7 @@ fn vm_constant_evaluation_is_one_scheduler_turn() {
     let modules = analyze(scheduler_chain());
     assert!(modules[0].syntax_diagnostics().is_empty());
     let checked = project::check_modules(&modules, 0);
-    assert!(checked.module_tables[0].diagnostics.is_empty());
+    assert!(checked.module_tables()[0].diagnostics.is_empty());
     let units = units(&modules);
     let mut out = Vec::new();
     vm::run_main(

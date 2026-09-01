@@ -1,0 +1,4 @@
+fn main() {
+    let value: Ledger? = Some(Ledger(name: "effect"))
+    assert value.is_some()
+}

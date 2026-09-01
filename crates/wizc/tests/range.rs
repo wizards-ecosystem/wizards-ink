@@ -1,4 +1,4 @@
-use wizc::interp::{self, ModuleUnit};
+use wizc::interp;
 use wizc::project;
 use wizc::vm;
 use wizc::vm::code::{Callee, Op};
@@ -13,7 +13,7 @@ fn both(source: &str) -> ((String, String), (String, String)) {
             assert!(diagnostics.is_empty(), "{diagnostics:?}");
         }
         let checked = project::check_modules(&modules, 0);
-        for tables in &checked.module_tables {
+        for tables in checked.module_tables() {
             let errors: Vec<_> = tables
                 .diagnostics
                 .iter()
@@ -21,15 +21,7 @@ fn both(source: &str) -> ((String, String), (String, String)) {
                 .collect();
             assert!(errors.is_empty(), "{errors:?}");
         }
-        let units: Vec<_> = modules
-            .iter()
-            .map(|module| ModuleUnit {
-                name: module.name.clone(),
-                path: module.path.clone(),
-                source: &module.source,
-                ast: &module.lowered.module,
-            })
-            .collect();
+        let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
         let args = vec!["main.wzi".to_string()];
         let seed = interp::eval::TEST_SEED;
 
@@ -62,7 +54,7 @@ fn main_range_constructions(source: &str) -> usize {
         let modules =
             project::with_prelude(vec![project::analyze_source("main", "main.wzi", source)]);
         let checked = project::check_modules(&modules, 0);
-        for tables in &checked.module_tables {
+        for tables in checked.module_tables() {
             let errors: Vec<_> = tables
                 .diagnostics
                 .iter()
@@ -70,19 +62,11 @@ fn main_range_constructions(source: &str) -> usize {
                 .collect();
             assert!(errors.is_empty(), "{errors:?}");
         }
-        let units: Vec<_> = modules
-            .iter()
-            .map(|module| ModuleUnit {
-                name: module.name.clone(),
-                path: module.path.clone(),
-                source: &module.source,
-                ast: &module.lowered.module,
-            })
-            .collect();
-        let range = checked.world.range;
+        let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
+        let range = checked.world().range;
         let main = checked.main_fn().expect("main");
-        let program = vm::compile(&checked, &units);
-        let body = program.fns[main.0 as usize];
+        let program = vm::compile(&checked, &units).expect("program is executable");
+        let body = program.fn_body(main).expect("compiled function body");
         program
             .body(body)
             .code

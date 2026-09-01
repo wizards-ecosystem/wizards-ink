@@ -14,15 +14,15 @@ use std::rc::Rc;
 use crate::ast::BinOp;
 use crate::check::types::{ConstId, FnId, ModuleId};
 use crate::check::{Checked, world};
-use crate::interp::builtins::Host;
+use crate::interp::builtins::{Host, RetainMask};
 use crate::interp::heap::{self, FrameContext, TaskContext};
 use crate::interp::value::{
     Capture, ChanSender, ChanState, ClosureValue, Heap, MapKey, TaskKey, TaskResult, Value, WzList,
-    WzMap, WzSet, checked_float, cleanup_plan, compare_values, drain_deferred, float_binary,
-    format_value, iter_advance, iter_element, iter_len, range_slice_bounds, render_display,
-    slice_list, take_field, take_iter_element, values_equal,
+    WzMap, WzSet, checked_float, cleanup_plan, cleanup_values, compare_values, drain_deferred,
+    float_binary, format_value, iter_advance, iter_element, iter_len, range_slice_bounds,
+    render_display, slice_list, take_field, take_iter_element, values_equal,
 };
-use crate::interp::{Panic, StackEntry};
+use crate::interp::{CallAdmission, Panic, StackEntry};
 use crate::span::Span;
 use crate::vm::code::*;
 
@@ -49,6 +49,14 @@ type Trap<T> = Result<T, Box<Panic>>;
 struct Site {
     module: ModuleId,
     span: Span,
+}
+
+#[derive(Clone, Copy)]
+struct DeliveryTarget {
+    frame: usize,
+    base: usize,
+    dst: Reg,
+    site: Site,
 }
 
 /// One `Op::Call`'s operands, together: where the result goes, what is being
@@ -105,6 +113,16 @@ impl Slot {
     }
 }
 
+fn parameter_drops(count: u32) -> Vec<CleanupDrop> {
+    (0..count)
+        .rev()
+        .map(|slot| CleanupDrop {
+            slot,
+            moved: Vec::new(),
+        })
+        .collect()
+}
+
 /// The logical locals left by one completed REPL entry.
 ///
 /// Cells belong to one execution of `main`: only non-escaping closures share
@@ -136,6 +154,8 @@ struct Frame {
     persistent_slots: Option<usize>,
     cleanup: Option<Cleanup>,
     deferred: Option<Box<Panic>>,
+    /// Complete parameters owned by a rejected call, newest first.
+    entry_drops: Option<Vec<CleanupDrop>>,
     call_site: Site,
     #[cfg(not(target_family = "wasm"))]
     native: Option<crate::native::NativeState>,
@@ -149,6 +169,19 @@ struct Cleanup {
     pc: usize,
     leaves: VecDeque<(FnId, Value)>,
     shield_depth: usize,
+    site: Site,
+    arg: Reg,
+    after: CleanupAfter,
+}
+
+struct WriteFailure {
+    panic: Box<Panic>,
+    value: Value,
+}
+
+enum CleanupAfter {
+    Instruction,
+    Delivery { dst: Reg, value: Option<Value> },
 }
 
 struct Unwind {
@@ -173,7 +206,7 @@ enum UnwindResume {
 
 struct FrameUnwind {
     site: Site,
-    drops: Vec<crate::check::linear::Drop>,
+    drops: Vec<CleanupDrop>,
     next: usize,
     leaves: VecDeque<(FnId, Value)>,
     arg: u32,
@@ -404,6 +437,17 @@ impl<'a> Vm<'a> {
         program: &'a Program,
         checked: &'a Checked,
         driver: &'a mut dyn crate::runtime::RuntimeDriver,
+    ) -> Result<Self, crate::interp::ExecutionError> {
+        if !program.belongs_to(checked) {
+            return Err(crate::interp::ExecutionError::ProgramMismatch);
+        }
+        Ok(Self::new_validated(program, checked, driver))
+    }
+
+    pub(crate) fn new_validated(
+        program: &'a Program,
+        checked: &'a Checked,
+        driver: &'a mut dyn crate::runtime::RuntimeDriver,
     ) -> Self {
         let root_heap = TaskContext::new(true);
         Vm {
@@ -466,10 +510,13 @@ impl<'a> Vm<'a> {
         checked: &'a Checked,
         driver: &'a mut dyn crate::runtime::RuntimeDriver,
         native: &'a crate::native::NativeProgram,
-    ) -> Self {
-        let mut vm = Self::new(program, checked, driver);
+    ) -> Result<Self, crate::interp::ExecutionError> {
+        if !native.belongs_to(program) {
+            return Err(crate::interp::ExecutionError::ProgramMismatch);
+        }
+        let mut vm = Self::new(program, checked, driver)?;
         vm.native = Some(native);
-        vm
+        Ok(vm)
     }
 
     pub fn call_named_fn(&mut self, id: FnId) -> Trap<Value> {
@@ -553,6 +600,7 @@ impl<'a> Vm<'a> {
             cells,
             cleanup: None,
             deferred: None,
+            entry_drops: None,
             call_site: Site { module, span },
             #[cfg(not(target_family = "wasm"))]
             native: None,
@@ -599,9 +647,10 @@ impl<'a> Vm<'a> {
         captures: Vec<Capture>,
         ret: Ret,
         site: Site,
+        admission: CallAdmission,
     ) -> Trap<()> {
         let args = args.into_iter().map(Slot::from_value).collect();
-        self.push_frame_slots(body, args, captures, ret, site)
+        self.push_frame_slots(body, args, captures, ret, site, admission)
     }
 
     fn push_frame_slots(
@@ -611,14 +660,11 @@ impl<'a> Vm<'a> {
         captures: Vec<Capture>,
         ret: Ret,
         site: Site,
+        admission: CallAdmission,
     ) -> Trap<()> {
-        if self.stack.len() > crate::interp::eval::MAX_CALL_DEPTH {
-            return Err(self.raise_boxed(
-                site.module,
-                site.span,
-                "call depth limit reached".to_string(),
-            ));
-        }
+        let over_depth = admission == CallAdmission::Guest
+            && self.stack.len() > crate::interp::eval::MAX_CALL_DEPTH;
+        let param_count = args.len() as u32;
         let Ret {
             dst,
             caller_base,
@@ -651,6 +697,7 @@ impl<'a> Vm<'a> {
             persistent_slots: None,
             cleanup: None,
             deferred: None,
+            entry_drops: None,
             call_site: site,
             #[cfg(not(target_family = "wasm"))]
             native: None,
@@ -673,6 +720,18 @@ impl<'a> Vm<'a> {
             } else {
                 self.regs[base + index as usize] = slot;
             }
+        }
+        if over_depth {
+            self.frames.last_mut().expect("rejected frame").entry_drops =
+                Some(parameter_drops(param_count));
+            let mut panic = self.raise_boxed(
+                site.module,
+                site.span,
+                "call depth limit reached".to_string(),
+            );
+            panic.unwind_module = info.module;
+            panic.unwind_span = info.span;
+            return Err(panic);
         }
         Ok(())
     }
@@ -1011,6 +1070,7 @@ impl<'a> Vm<'a> {
                 cache_const: None,
             },
             Site { module, span },
+            CallAdmission::Guest,
         )?;
         loop {
             if let Some(panic) = self.root_failure.take() {
@@ -1121,8 +1181,8 @@ impl<'a> Vm<'a> {
         }
         self.cancel_open_children(self.current);
         let site = Site {
-            module: panic.module,
-            span: panic.span,
+            module: panic.unwind_module,
+            span: panic.unwind_span,
         };
         let cleanup_owner = self
             .frames
@@ -1143,7 +1203,20 @@ impl<'a> Vm<'a> {
             }
             None => (panic, 0, UnwindResume::Escape),
         };
-        let cursor = self.unwind_cursor(site);
+        let cursor = match self
+            .frames
+            .last_mut()
+            .and_then(|frame| frame.entry_drops.take())
+        {
+            Some(drops) => FrameUnwind {
+                site,
+                drops,
+                next: 0,
+                leaves: VecDeque::new(),
+                arg: 0,
+            },
+            None => self.unwind_cursor(site),
+        };
         self.unwind = Some(Unwind {
             primary,
             contexts: vec![UnwindContext {
@@ -1163,7 +1236,13 @@ impl<'a> Vm<'a> {
             .unwind_drops
             .get(&site.span)
             .cloned()
-            .unwrap_or_default();
+            .unwrap_or_default()
+            .into_iter()
+            .map(|drop| CleanupDrop {
+                slot: drop.slot,
+                moved: drop.moved,
+            })
+            .collect();
         FrameUnwind {
             site,
             drops,
@@ -1175,8 +1254,8 @@ impl<'a> Vm<'a> {
 
     fn suppress_unwind(&mut self, failure: Panic, target_depth: usize) {
         let site = Site {
-            module: failure.module,
-            span: failure.span,
+            module: failure.unwind_module,
+            span: failure.unwind_span,
         };
         self.unwind
             .as_mut()
@@ -1247,6 +1326,7 @@ impl<'a> Vm<'a> {
                         writebacks: 0,
                     },
                     site,
+                    CallAdmission::Cleanup,
                 ) {
                     Ok(_) => return Ok(None),
                     Err(failure) => {
@@ -1320,13 +1400,99 @@ impl<'a> Vm<'a> {
                 UnwindResume::Cursor => continue,
                 UnwindResume::CleanupOp => {
                     let unwind = self.unwind.take().expect("active unwind");
-                    self.frames.last_mut().expect("cleanup owner").deferred = Some(unwind.primary);
+                    let mut primary = unwind.primary;
+                    primary.unwind_module = frame.call_site.module;
+                    primary.unwind_span = frame.call_site.span;
+                    self.frames.last_mut().expect("cleanup owner").deferred = Some(primary);
                     return Ok(None);
                 }
                 UnwindResume::Escape => {
                     let unwind = self.unwind.take().expect("active unwind");
                     return Err(unwind.primary);
                 }
+            }
+        }
+    }
+
+    fn drive_frame_cleanup(&mut self, index: usize) -> Trap<Option<Value>> {
+        let (leaf, site, arg, rewind) = {
+            let cleanup = self.frames[index]
+                .cleanup
+                .as_mut()
+                .expect("active frame cleanup");
+            (
+                cleanup.leaves.pop_front(),
+                cleanup.site,
+                cleanup.arg,
+                matches!(&cleanup.after, CleanupAfter::Instruction),
+            )
+        };
+        if let Some((close, value)) = leaf {
+            if rewind {
+                let pc = self.frames[index]
+                    .cleanup
+                    .as_ref()
+                    .expect("active frame cleanup")
+                    .pc;
+                self.frames[index].pc = pc;
+            }
+            let base = self.frames[index].base;
+            self.set_reg(base, arg, value);
+            return self.call(
+                index,
+                base,
+                Invocation {
+                    dst: arg,
+                    callee: Callee::Fn(close),
+                    start: arg,
+                    count: 1,
+                    writebacks: 0,
+                },
+                site,
+                CallAdmission::Cleanup,
+            );
+        }
+        if self.frames[index].deferred.is_some() {
+            let pending = match &mut self.frames[index]
+                .cleanup
+                .as_mut()
+                .expect("active frame cleanup")
+                .after
+            {
+                CleanupAfter::Delivery { value, .. } => value.take(),
+                CleanupAfter::Instruction => None,
+            };
+            if let Some(value) = pending {
+                let leaves = cleanup_values(vec![value], &self.checked.world);
+                if !leaves.is_empty() {
+                    self.frames[index]
+                        .cleanup
+                        .as_mut()
+                        .expect("active frame cleanup")
+                        .leaves = leaves;
+                    return self.drive_frame_cleanup(index);
+                }
+            }
+        }
+        let cleanup = self.frames[index]
+            .cleanup
+            .take()
+            .expect("active frame cleanup");
+        if let Some(panic) = self.frames[index].deferred.take() {
+            return Err(panic);
+        }
+        match cleanup.after {
+            CleanupAfter::Instruction => Ok(None),
+            CleanupAfter::Delivery {
+                dst,
+                value: Some(value),
+            } => {
+                let base = self.frames[index].base;
+                self.set_reg(base, dst, value);
+                Ok(None)
+            }
+            CleanupAfter::Delivery { value: None, .. } => {
+                unreachable!("a failed delivery cleanup retains its panic")
             }
         }
     }
@@ -1365,6 +1531,13 @@ impl<'a> Vm<'a> {
                 self.park(None, Site { module, span })?;
                 return Ok(None);
             }
+        }
+        if self.frames[index]
+            .cleanup
+            .as_ref()
+            .is_some_and(|cleanup| matches!(&cleanup.after, CleanupAfter::Delivery { .. }))
+        {
+            return self.drive_frame_cleanup(index);
         }
         #[cfg(not(target_family = "wasm"))]
         if let Some(native) = self.native {
@@ -1464,6 +1637,7 @@ impl<'a> Vm<'a> {
                             cache_const: Some(id),
                         },
                         site,
+                        CallAdmission::Guest,
                     )?;
                 }
             }
@@ -1662,10 +1836,9 @@ impl<'a> Vm<'a> {
                 return Ok(Some(self.finish_frame_slot(value)?));
             }
             Op::Cleanup(src, cleanup) => {
-                let starts = self.frames[index]
-                    .cleanup
-                    .as_ref()
-                    .is_none_or(|state| state.pc != pc);
+                let starts = self.frames[index].cleanup.as_ref().is_none_or(|state| {
+                    state.pc != pc || !matches!(&state.after, CleanupAfter::Instruction)
+                });
                 if starts {
                     let mut leaves = VecDeque::new();
                     let program = self.program;
@@ -1678,34 +1851,12 @@ impl<'a> Vm<'a> {
                         pc,
                         leaves,
                         shield_depth,
+                        site: Site { module, span },
+                        arg: src,
+                        after: CleanupAfter::Instruction,
                     });
                 }
-                let leaf = self.frames[index]
-                    .cleanup
-                    .as_mut()
-                    .expect("cleanup state")
-                    .leaves
-                    .pop_front();
-                if let Some((close, value)) = leaf {
-                    self.frames[index].pc = pc;
-                    self.set_reg(base, src, value);
-                    return self.call(
-                        index,
-                        base,
-                        Invocation {
-                            dst: src,
-                            callee: Callee::Fn(close),
-                            start: src,
-                            count: 1,
-                            writebacks: 0,
-                        },
-                        Site { module, span },
-                    );
-                }
-                self.frames[index].cleanup = None;
-                if let Some(panic) = self.frames[index].deferred.take() {
-                    return Err(panic);
-                }
+                return self.drive_frame_cleanup(index);
             }
 
             Op::List(dst, start, count) => {
@@ -1723,15 +1874,30 @@ impl<'a> Vm<'a> {
             Op::Deque(dst) => {
                 self.set_reg(base, dst, Value::Deque(Heap::new(VecDeque::new())));
             }
-            Op::MapLit(dst, start, pairs) => {
+            Op::MapLit(dst, start, pairs, cleanup_displaced) => {
                 let mut map = WzMap::default();
+                let mut displaced = Vec::new();
                 for pair in 0..pairs {
                     let key = self.take_reg(base, start + pair * 2);
                     let value = self.take_reg(base, start + pair * 2 + 1);
                     let key = MapKey::of(&key).expect("the checker proved this key hashes");
-                    map.insert(key, value);
+                    if let Some(previous) = map.insert(key, value)
+                        && cleanup_displaced
+                    {
+                        displaced.push(previous);
+                    }
                 }
-                self.set_reg(base, dst, Value::Map(Heap::new(map)));
+                return self.finish_delivery(
+                    DeliveryTarget {
+                        frame: index,
+                        base,
+                        dst,
+                        site: Site { module, span },
+                    },
+                    displaced,
+                    Some(Value::Map(Heap::new(map))),
+                    None,
+                );
             }
             Op::Closure(dst, body, captures) => {
                 let value = self.make_closure(index, body, captures);
@@ -1770,11 +1936,30 @@ impl<'a> Vm<'a> {
             }
             Op::WritePath(root, path, src) => {
                 let new = self.read_reg(base, src);
-                self.write_place(index, root, path, new, base, Site { module, span })?;
+                if let Err(failure) =
+                    self.write_place(index, root, path, new, base, Site { module, span })
+                {
+                    return Err(failure.panic);
+                }
             }
             Op::TakeWritePath(root, path, src) => {
                 let new = self.take_reg(base, src);
-                self.write_place(index, root, path, new, base, Site { module, span })?;
+                if let Err(failure) =
+                    self.write_place(index, root, path, new, base, Site { module, span })
+                {
+                    self.set_reg(base, src, failure.value);
+                    return Err(failure.panic);
+                }
+            }
+            Op::TupleWrite(root, path, source, source_path) => {
+                let value = self.swap_tuple_reg(base, source, source_path, Value::unit());
+                if let Err(failure) =
+                    self.write_place(index, root, path, value, base, Site { module, span })
+                {
+                    let displaced = self.swap_tuple_reg(base, source, source_path, failure.value);
+                    debug_assert!(matches!(displaced, Value::Unit));
+                    return Err(failure.panic);
+                }
             }
             Op::Project(dst, src, field) => {
                 let value = match self.read_reg(base, src) {
@@ -1844,6 +2029,7 @@ impl<'a> Vm<'a> {
                         writebacks,
                     },
                     Site { module, span },
+                    CallAdmission::Guest,
                 );
             }
             Op::CallDefault(dst, body) => {
@@ -1861,6 +2047,7 @@ impl<'a> Vm<'a> {
                         cache_const: None,
                     },
                     Site { module, span },
+                    CallAdmission::Guest,
                 )?;
             }
 
@@ -2026,6 +2213,11 @@ impl<'a> Vm<'a> {
                     NativeValue::Bool(value) => Value::Bool(value),
                     NativeValue::Unit => Value::Unit,
                 };
+                let frame = &mut self.frames[index];
+                frame.pc = state.pc() as usize;
+                frame.native = Some(state);
+                frame.native_resident = true;
+                self.export_native(index);
                 Ok(Some(self.finish_frame(value)?))
             }
             NativeChunk::Trapped(trap) => {
@@ -2128,11 +2320,19 @@ impl<'a> Vm<'a> {
                 _ => continue,
             };
             let value = if (base..base + registers).contains(&owner) {
-                let owner = (owner - base) as Reg;
-                if state.write_borrowed(reg as Reg, owner) {
+                let owner_reg = (owner - base) as Reg;
+                if state.write_borrowed(reg as Reg, owner_reg) {
                     None
                 } else {
-                    state.read(owner)
+                    state
+                        .read(owner_reg)
+                        .or_else(|| match self.read_absolute(owner) {
+                            Value::Int(value) => Some(NativeValue::Int(value)),
+                            Value::Float(value) => Some(NativeValue::Float(value)),
+                            Value::Bool(value) => Some(NativeValue::Bool(value)),
+                            Value::Unit => Some(NativeValue::Unit),
+                            _ => None,
+                        })
                 }
             } else {
                 match self.read_absolute(owner) {
@@ -2229,9 +2429,10 @@ impl<'a> Vm<'a> {
             frame.writebacks,
             frame.cache_const,
         );
-        let finals: Vec<(Root, u32, Span, Value)> = self.program.writebacks[writebacks as usize]
-            .iter()
-            .map(|w| (w.root, w.path, w.span, self.read_reg(base, w.param)))
+        let entries = self.program.writebacks[writebacks as usize].clone();
+        let finals: Vec<(Root, u32, Span, Value)> = entries
+            .into_iter()
+            .map(|w| (w.root, w.path, w.span, self.take_cleanup_reg(base, w.param)))
             .collect();
         self.pop_frame();
         if let Some(id) = cache_const {
@@ -2240,7 +2441,8 @@ impl<'a> Vm<'a> {
         if caller_base == usize::MAX {
             return Ok(self.materialize(value));
         }
-        for (root, path, at, final_value) in finals {
+        let mut finals = finals.into_iter();
+        while let Some((root, path, at, final_value)) = finals.next() {
             let frame = self.frames.len() - 1;
             let caller_frame = self.frames.last().expect("caller");
             let caller = caller_frame.base;
@@ -2248,14 +2450,31 @@ impl<'a> Vm<'a> {
             // The callee can invalidate the place it was handed — shortening
             // the list the inout argument pointed into — so writing back is a
             // second chance to trap, not a formality.
-            self.write_place(
+            if let Err(failure) = self.write_place(
                 frame,
                 root,
                 path,
                 final_value,
                 caller,
                 Site { module, span: at },
-            )?;
+            ) {
+                let mut owned = vec![failure.value];
+                owned.extend(finals.map(|(_, _, _, value)| value));
+                let pending = self.materialize(value);
+                let cleanup = self.finish_delivery(
+                    DeliveryTarget {
+                        frame,
+                        base: caller,
+                        dst,
+                        site: Site { module, span: at },
+                    },
+                    owned,
+                    Some(pending),
+                    Some(failure.panic),
+                )?;
+                debug_assert!(cleanup.is_none(), "a failed delivery has no value");
+                return Ok(Value::Unit);
+            }
         }
         self.set_slot(caller_base, dst, value);
         Ok(Value::Unit)
@@ -2674,12 +2893,37 @@ impl<'a> Vm<'a> {
         new: Value,
         base: usize,
         site: Site,
-    ) -> Trap<()> {
+    ) -> Result<(), WriteFailure> {
         let mut target = self.take_root(frame, root);
         let projs = self.program.paths[path as usize].clone();
-        let done = self.write_projected(&mut target, &projs, new, base, site);
+        let mut new = Some(new);
+        let done = self.write_projected(&mut target, &projs, &mut new, base, site);
         self.write_root(root, target);
-        done
+        done.map_err(|panic| WriteFailure {
+            panic,
+            value: new.expect("a failed place write has not consumed its value"),
+        })
+    }
+
+    fn swap_tuple_reg(&mut self, base: usize, source: Reg, path: u32, value: Value) -> Value {
+        let mut source_value = self.take_reg(base, source);
+        let path = self.program.paths[path as usize].clone();
+        let previous = Self::swap_tuple_path(&mut source_value, &path, value);
+        self.set_reg(base, source, source_value);
+        previous
+    }
+
+    fn swap_tuple_path(target: &mut Value, path: &[Proj], value: Value) -> Value {
+        let Some((first, rest)) = path.split_first() else {
+            return std::mem::replace(target, value);
+        };
+        let Proj::Field(field) = first else {
+            unreachable!("a tuple assignment source path contains only fields")
+        };
+        let Value::Tuple(parts) = target else {
+            unreachable!("a tuple assignment source holds its checked tuple")
+        };
+        Self::swap_tuple_path(&mut parts.make_mut()[*field as usize], rest, value)
     }
 
     /// Moves the value at a path out of `target`, leaving a hole behind.
@@ -2762,13 +3006,13 @@ impl<'a> Vm<'a> {
         &mut self,
         target: &mut Value,
         projs: &[Proj],
-        new: Value,
+        new: &mut Option<Value>,
         base: usize,
         site: Site,
     ) -> Trap<()> {
         let Site { module, span } = site;
         let Some((first, rest)) = projs.split_first() else {
-            *target = new;
+            *target = new.take().expect("a write has a value");
             return Ok(());
         };
         match (first, target) {
@@ -2796,14 +3040,14 @@ impl<'a> Vm<'a> {
                 let key = MapKey::of(&key).expect("the checker proved this key hashes");
                 let map = map.make_mut();
                 if rest.is_empty() {
-                    map.insert(key, new);
+                    let _ = map.insert(key, new.take().expect("a write has a value"));
                     return Ok(());
                 }
                 match map.get(&key) {
                     Some(existing) => {
                         let mut inner = existing.clone();
                         self.write_projected(&mut inner, rest, new, base, site)?;
-                        map.insert(key, inner);
+                        let _ = map.insert(key, inner);
                         Ok(())
                     }
                     None => {
@@ -2815,7 +3059,7 @@ impl<'a> Vm<'a> {
                 let len = items.len();
                 let (a, b) = self.slice_bounds(base, *range, len, site)?;
                 if rest.is_empty() {
-                    let Value::List(segment) = new else {
+                    let Value::List(segment) = new.take().expect("a write has a value") else {
                         unreachable!("slice assignment type survived checking")
                     };
                     items.replace_range(a..b, segment);
@@ -2835,12 +3079,122 @@ impl<'a> Vm<'a> {
 
     // ---- calls ----
 
+    fn retained_call_args(
+        &self,
+        frame: usize,
+        start: Reg,
+        count: u32,
+        writebacks: u32,
+    ) -> RetainMask {
+        let owner = &self.frames[frame];
+        let pc = owner
+            .pc
+            .checked_sub(1)
+            .expect("a call instruction is active");
+        let body = self.program.body(owner.body);
+        let writebacks = &self.program.writebacks[writebacks as usize];
+        let mut retain = RetainMask::default();
+        for offset in 0..count {
+            let kept = body.holds_resource(pc, start + offset)
+                || writebacks.iter().any(|entry| entry.param == offset);
+            retain.push(kept);
+        }
+        retain
+    }
+
+    fn finish_builtin(
+        &mut self,
+        frame: usize,
+        base: usize,
+        dst: Reg,
+        writebacks: u32,
+        site: Site,
+        outcome: crate::interp::builtins::Outcome,
+    ) -> Trap<Option<Value>> {
+        let entries = self.program.writebacks[writebacks as usize].clone();
+        let (value, mut owned, primary) = match outcome {
+            Ok(mut success) => {
+                let mut primary = None;
+                if let Some(new_first) = success.writeback {
+                    let entry = entries
+                        .first()
+                        .copied()
+                        .expect("an inout builtin has a place");
+                    if let Err(failure) =
+                        self.write_place(frame, entry.root, entry.path, new_first, base, site)
+                    {
+                        primary = Some(failure.panic);
+                        success.owned.push(crate::interp::builtins::OwnedValue {
+                            param: entry.param as usize,
+                            value: failure.value,
+                        });
+                    }
+                }
+                (Some(success.value), success.owned, primary)
+            }
+            Err(failure) => (None, failure.owned, Some(failure.panic)),
+        };
+        owned.sort_by_key(|owned| owned.param);
+        self.finish_delivery(
+            DeliveryTarget {
+                frame,
+                base,
+                dst,
+                site,
+            },
+            owned.into_iter().map(|owned| owned.value).collect(),
+            value,
+            primary,
+        )
+    }
+
+    fn finish_delivery(
+        &mut self,
+        target: DeliveryTarget,
+        owned: Vec<Value>,
+        mut value: Option<Value>,
+        mut primary: Option<Box<Panic>>,
+    ) -> Trap<Option<Value>> {
+        let mut leaves = cleanup_values(owned, &self.checked.world);
+        if primary.is_some()
+            && let Some(pending) = value.take()
+        {
+            leaves.extend(cleanup_plan(pending, &self.checked.world, &[]));
+        }
+        if leaves.is_empty() {
+            if let Some(panic) = primary {
+                return Err(panic);
+            }
+            self.set_reg(
+                target.base,
+                target.dst,
+                value.expect("a successful builtin has a value"),
+            );
+            return Ok(None);
+        }
+        let shield_depth = self.task(self.current).open.len();
+        self.frames[target.frame].cleanup = Some(Cleanup {
+            pc: self.frames[target.frame].pc,
+            leaves,
+            shield_depth,
+            site: target.site,
+            arg: target.dst,
+            after: CleanupAfter::Delivery {
+                dst: target.dst,
+                value,
+            },
+        });
+        self.frames[target.frame].deferred = primary.take();
+        self.drive_frame_cleanup(target.frame)
+    }
+
     fn call(
         &mut self,
         frame: usize,
         base: usize,
         call: Invocation,
         site: Site,
+        admission: CallAdmission,
     ) -> Trap<Option<Value>> {
         let Site { module, span } = site;
         let Invocation {
@@ -2855,7 +3209,10 @@ impl<'a> Vm<'a> {
                 let body = self.program.fns[id.0 as usize];
                 let name = self.checked.world.fn_info(id).name.clone();
                 #[cfg(not(target_family = "wasm"))]
-                if writebacks == 0 && self.native.is_some_and(|native| native.supports(body)) {
+                if admission == CallAdmission::Guest
+                    && writebacks == 0
+                    && self.native.is_some_and(|native| native.supports(body))
+                {
                     let args = self.collect_slots(base, start, count);
                     return self.call_native(body, args, dst, base, site, name);
                 }
@@ -2873,11 +3230,13 @@ impl<'a> Vm<'a> {
                         cache_const: None,
                     },
                     site,
+                    admission,
                 )?;
                 Ok(None)
             }
             Callee::Builtin(id) => {
                 let kind = self.checked.world.builtin(id).kind;
+                let retain = self.retained_call_args(frame, start, count, writebacks);
                 let args = self.collect(base, start, count, blocking(kind));
                 if let Some(outcome) = self.concurrency(kind, &args, site) {
                     if let Some(value) = outcome? {
@@ -2892,17 +3251,8 @@ impl<'a> Vm<'a> {
                     return Ok(None);
                 }
                 let host: &mut dyn Host = self;
-                let called = host.builtin(kind, args, module, span);
-                let (result, writeback) = called?;
-                if let Some(new_first) = writeback {
-                    let entry = self.program.writebacks[writebacks as usize]
-                        .first()
-                        .copied()
-                        .expect("an inout builtin has a place");
-                    self.write_place(frame, entry.root, entry.path, new_first, base, site)?;
-                }
-                self.set_reg(base, dst, result);
-                Ok(None)
+                let called = host.builtin(kind, args, retain.as_slice(), module, span);
+                self.finish_builtin(frame, base, dst, writebacks, site, called)
             }
             Callee::Struct(id) => {
                 let fields = self.collect_heap(base, start, count);
@@ -2928,8 +3278,13 @@ impl<'a> Vm<'a> {
                 // instruction, so its argument window must survive the retry.
                 let restartable = matches!(&value, Value::Builtin(id)
                     if blocking(self.checked.world.builtin(*id).kind));
+                let retain = if matches!(&value, Value::Builtin(_)) {
+                    self.retained_call_args(frame, start, count, writebacks)
+                } else {
+                    RetainMask::default()
+                };
                 let args = self.collect(base, start, count, restartable);
-                if let Some(result) = self.enter_value(value, args, dst, base, site)? {
+                if let Some(result) = self.enter_value(value, args, retain, dst, base, site)? {
                     if restartable {
                         for offset in 0..count {
                             let at = base + (start + offset) as usize;
@@ -2967,12 +3322,19 @@ impl<'a> Vm<'a> {
                 value => unreachable!("a native scalar parameter received {value:?}"),
             })
             .collect();
-        if self.stack.len() > crate::interp::eval::MAX_CALL_DEPTH {
-            return Err(self.raise_boxed(
+        if self.stack.len() >= crate::interp::eval::MAX_CALL_DEPTH {
+            Rc::make_mut(&mut self.stack).push(StackEntry {
+                name,
+                module: site.module,
+                span: site.span,
+            });
+            let panic = self.raise_boxed(
                 site.module,
                 site.span,
                 "call depth limit reached".to_string(),
-            ));
+            );
+            Rc::make_mut(&mut self.stack).pop();
+            return Err(panic);
         }
         let state = self
             .native
@@ -3001,6 +3363,7 @@ impl<'a> Vm<'a> {
             persistent_slots: None,
             cleanup: None,
             deferred: None,
+            entry_drops: None,
             call_site: site,
             native: Some(state),
             native_resident: true,
@@ -3016,6 +3379,7 @@ impl<'a> Vm<'a> {
         &mut self,
         value: Value,
         args: Vec<Value>,
+        retain: RetainMask,
         dst: Reg,
         base: usize,
         site: Site,
@@ -3039,6 +3403,7 @@ impl<'a> Vm<'a> {
                         cache_const: None,
                     },
                     site,
+                    CallAdmission::Guest,
                 )?;
                 Ok(None)
             }
@@ -3062,6 +3427,7 @@ impl<'a> Vm<'a> {
                         cache_const: None,
                     },
                     site,
+                    CallAdmission::Guest,
                 )?;
                 Ok(None)
             }
@@ -3071,8 +3437,8 @@ impl<'a> Vm<'a> {
                     return outcome;
                 }
                 let host: &mut dyn Host = self;
-                let called = host.builtin(kind, args, module, span);
-                Ok(Some(called?.0))
+                let called = host.builtin(kind, args, retain.as_slice(), module, span);
+                self.finish_builtin(self.frames.len() - 1, base, dst, 0, site, called)
             }
             Value::StructCtor(id) => Ok(Some(Value::Struct {
                 id,
@@ -3530,7 +3896,7 @@ impl<'a> Vm<'a> {
             named: false,
             cache_const: None,
         };
-        self.push_frame(body, Vec::new(), captures, ret, site)
+        self.push_frame(body, Vec::new(), captures, ret, site, CallAdmission::Guest)
     }
 
     fn open_scope(&mut self) {
@@ -3632,13 +3998,10 @@ impl<'a> Vm<'a> {
 
     /// Takes a finished thread out of its scope's ledger and wakes whoever is
     /// waiting on that scope.
-    fn retire(&mut self, key: TaskKey) {
-        let Some((scope, slot)) = self
+    fn retire_from_scope(&mut self, key: TaskKey) -> Option<TaskKey> {
+        let (scope, slot) = self
             .task_by_key(key)
-            .and_then(|task| Some((task.scope?, task.child_slot)))
-        else {
-            return;
-        };
+            .and_then(|task| Some((task.scope?, task.child_slot)))?;
         let entry = self.scope_mut(scope);
         entry.live -= 1;
         entry.children[slot] = None;
@@ -3651,6 +4014,14 @@ impl<'a> Vm<'a> {
         if empty {
             self.wake(owner, WaitToken::Scope(scope));
             self.wake(owner, WaitToken::ScopeFailure(scope));
+            Some(owner)
+        } else {
+            None
+        }
+    }
+
+    fn retire(&mut self, key: TaskKey) {
+        if let Some(owner) = self.retire_from_scope(key) {
             self.try_finish_exit(owner);
         }
     }
@@ -3753,38 +4124,40 @@ impl<'a> Vm<'a> {
     }
 
     fn cancel_task(&mut self, key: TaskKey) {
-        let Some(task) = self.task_by_key(key) else {
-            return;
-        };
-        if matches!(task.state, TaskState::Exiting(_)) || task.cancelling {
-            return;
-        }
-        let scopes = task.open.clone();
-        self.task_by_key_mut(key)
-            .expect("the task stays live")
-            .cancelling = true;
-        let state = {
-            let task = self.task_by_key_mut(key).expect("the task stays live");
-            std::mem::replace(&mut task.state, TaskState::Running)
-        };
-        let (state, old_wait, woke) = match state {
-            TaskState::Blocked(saved, reason) | TaskState::Waiting(saved, reason) => {
-                (TaskState::Ready(saved), Some(reason), true)
+        let mut pending = vec![key];
+        while let Some(key) = pending.pop() {
+            let Some(task) = self.task_by_key(key) else {
+                continue;
+            };
+            if matches!(task.state, TaskState::Exiting(_)) || task.cancelling {
+                continue;
             }
-            state => (state, None, false),
-        };
-        self.task_by_key_mut(key)
-            .expect("the task stays live")
-            .state = state;
-        if let Some(reason) = old_wait {
-            self.unlink_wait(key, &reason);
-        }
-        if woke {
-            self.enqueue_ready(key.slot as usize);
-        }
-        for scope in scopes {
-            for child in self.scope(scope).living_children() {
-                self.cancel_task(child);
+            let scopes = task.open.clone();
+            self.task_by_key_mut(key)
+                .expect("the task stays live")
+                .cancelling = true;
+            let state = {
+                let task = self.task_by_key_mut(key).expect("the task stays live");
+                std::mem::replace(&mut task.state, TaskState::Running)
+            };
+            let (state, old_wait, woke) = match state {
+                TaskState::Blocked(saved, reason) | TaskState::Waiting(saved, reason) => {
+                    (TaskState::Ready(saved), Some(reason), true)
+                }
+                state => (state, None, false),
+            };
+            self.task_by_key_mut(key)
+                .expect("the task stays live")
+                .state = state;
+            if let Some(reason) = old_wait {
+                self.unlink_wait(key, &reason);
+            }
+            if woke {
+                self.enqueue_ready(key.slot as usize);
+            }
+            for scope in scopes.into_iter().rev() {
+                let children = self.scope(scope).living_children();
+                pending.extend(children.into_iter().rev());
             }
         }
     }
@@ -3852,63 +4225,71 @@ impl<'a> Vm<'a> {
         self.try_finish_exit(key);
     }
 
-    fn try_finish_exit(&mut self, key: TaskKey) {
-        let Some(task) = self.task_by_key(key) else {
-            return;
-        };
-        if !matches!(task.state, TaskState::Exiting(_))
-            || task.open.iter().any(|scope| self.scope(*scope).live > 0)
-        {
-            return;
-        }
+    fn try_finish_exit(&mut self, mut key: TaskKey) {
+        loop {
+            let Some(task) = self.task_by_key(key) else {
+                return;
+            };
+            if !matches!(task.state, TaskState::Exiting(_))
+                || task.open.iter().any(|scope| self.scope(*scope).live > 0)
+            {
+                return;
+            }
 
-        let id = key.slot as usize;
-        let scopes = std::mem::take(&mut self.task_by_key_mut(key).expect("a live task").open);
-        let mut failures = Vec::new();
-        for scope in scopes.into_iter().rev() {
-            if let Some(failure) = self.scope_mut(scope).failure.take() {
-                failures.push(failure);
-            }
-            self.free_scope(scope);
-        }
-        let state = std::mem::replace(&mut self.task_mut(id).state, TaskState::Running);
-        let TaskState::Exiting(exit) = state else {
-            unreachable!("an exiting task stays exiting until its children retire")
-        };
-        let global_cancel = self.task(id).global_cancel;
-        match exit {
-            TaskExit::Root(mut primary) => {
-                for failure in failures {
-                    primary.suppressed.push(*failure);
+            let id = key.slot as usize;
+            let scopes = std::mem::take(&mut self.task_by_key_mut(key).expect("a live task").open);
+            let mut failures = Vec::new();
+            for scope in scopes.into_iter().rev() {
+                if let Some(failure) = self.scope_mut(scope).failure.take() {
+                    failures.push(failure);
                 }
-                self.root_failure = Some(primary);
+                self.free_scope(scope);
             }
-            TaskExit::GlobalRoot => {
-                for failure in failures {
-                    self.suppress_global(*failure);
+            let state = std::mem::replace(&mut self.task_mut(id).state, TaskState::Running);
+            let TaskState::Exiting(exit) = state else {
+                unreachable!("an exiting task stays exiting until its children retire")
+            };
+            let global_cancel = self.task(id).global_cancel;
+            match exit {
+                TaskExit::Root(mut primary) => {
+                    for failure in failures {
+                        primary.suppressed.push(*failure);
+                    }
+                    self.root_failure = Some(primary);
+                    return;
                 }
-                let mut primary = self.global_exit.take().expect("a primary exit request");
-                primary.suppressed.append(&mut self.global_suppressed);
-                self.root_failure = Some(primary);
-            }
-            TaskExit::Child => {
-                let parent = self.task(id).scope.expect("a spawned task has a scope");
-                if global_cancel {
+                TaskExit::GlobalRoot => {
                     for failure in failures {
                         self.suppress_global(*failure);
                     }
-                } else {
-                    for failure in failures {
-                        Self::append_failure(&mut self.scope_mut(parent).failure, failure);
+                    let mut primary = self.global_exit.take().expect("a primary exit request");
+                    primary.suppressed.append(&mut self.global_suppressed);
+                    self.root_failure = Some(primary);
+                    return;
+                }
+                TaskExit::Child => {
+                    let parent = self.task(id).scope.expect("a spawned task has a scope");
+                    if global_cancel {
+                        for failure in failures {
+                            self.suppress_global(*failure);
+                        }
+                    } else {
+                        for failure in failures {
+                            Self::append_failure(&mut self.scope_mut(parent).failure, failure);
+                        }
                     }
+                    self.task(id).handle.set_cancelled();
+                    let joiners = std::mem::take(&mut self.task_mut(id).joiners);
+                    for joiner in joiners {
+                        self.wake(joiner, WaitToken::Join(key));
+                    }
+                    let owner = self.retire_from_scope(key);
+                    self.free_task(id);
+                    let Some(owner) = owner else {
+                        return;
+                    };
+                    key = owner;
                 }
-                self.task(id).handle.set_cancelled();
-                let joiners = std::mem::take(&mut self.task_mut(id).joiners);
-                for joiner in joiners {
-                    self.wake(joiner, WaitToken::Join(key));
-                }
-                self.retire(key);
-                self.free_task(id);
             }
         }
     }
@@ -4259,16 +4640,8 @@ mod tests {
             "{:?}",
             checked.module_tables[0].diagnostics
         );
-        let units: Vec<ModuleUnit> = modules
-            .iter()
-            .map(|m| ModuleUnit {
-                name: m.name.clone(),
-                path: m.path.clone(),
-                source: &m.source,
-                ast: &m.lowered.module,
-            })
-            .collect();
-        let program = crate::vm::compile(&checked, &units);
+        let units: Vec<ModuleUnit> = modules.iter().map(|m| m.unit()).collect();
+        let program = crate::vm::compile(&checked, &units).expect("program is executable");
         let mut out = Vec::new();
         let main = match checked.world.module(checked.entry).values.get("main") {
             Some(def) if def.sole_fn().is_some() => def.sole_fn().expect("checked"),
@@ -4281,7 +4654,7 @@ mod tests {
             &mut out,
             &mut stderr,
         );
-        let mut vm = Vm::new(&program, &checked, &mut driver);
+        let mut vm = Vm::new(&program, &checked, &mut driver).expect("program matches its check");
         assert!(vm.call_named_fn(main).is_ok(), "the program panicked");
         (vm.tasks.len(), vm.scopes.len())
     }
@@ -4324,5 +4697,87 @@ mod tests {
             "fn main() {\n    scope {\n        let a = spawn 1\n        let b = spawn 2\n        let c = spawn 3\n        let _ = a.join() + b.join() + c.join()\n    }\n}\n",
         );
         assert_eq!(tasks, 4);
+    }
+
+    #[test]
+    fn deep_task_trees_cancel_and_retire_without_host_recursion() {
+        let modules = project::with_prelude(vec![project::analyze_source(
+            "main",
+            "main.wzi",
+            "fn main() {}".to_string(),
+        )]);
+        let checked = project::check_modules(&modules, 0);
+        assert!(checked.module_tables[0].diagnostics.is_empty());
+        let units: Vec<ModuleUnit> = modules.iter().map(|module| module.unit()).collect();
+        let program = crate::vm::compile(&checked, &units).expect("program is executable");
+        let mut out = Vec::new();
+        let mut stderr = Vec::new();
+        let mut driver = crate::runtime::ProductionDriver::new(
+            Vec::new(),
+            crate::interp::eval::TEST_SEED,
+            &mut out,
+            &mut stderr,
+        );
+        let mut vm = Vm::new(&program, &checked, &mut driver).expect("program matches its check");
+
+        const DEPTH: usize = 20_000;
+        vm.task_mut(0).open.push(0);
+        for owner in 0..DEPTH {
+            let child = owner + 1;
+            let owner_key = TaskKey {
+                slot: owner as u32,
+                generation: 0,
+            };
+            let child_key = TaskKey {
+                slot: child as u32,
+                generation: 0,
+            };
+            vm.scopes.push(Some(Scope {
+                owner: owner_key,
+                children: vec![Some(child_key)],
+                retired: 0,
+                live: 1,
+                failure: None,
+            }));
+            vm.tasks.push(Some(Task {
+                key: child_key,
+                heap: None,
+                state: TaskState::Running,
+                scope: Some(owner),
+                open: (child < DEPTH).then_some(child).into_iter().collect(),
+                joiners: VecDeque::new(),
+                child_slot: 0,
+                resume: None,
+                handle: SchedulerTaskHandle::Heap(Heap::new(RefCell::new(TaskResult::Running(
+                    child_key,
+                )))),
+                cancelling: false,
+                global_cancel: false,
+            }));
+            vm.task_generations.push(0);
+            vm.ready_queued.push(false);
+        }
+
+        vm.cancel_task(TaskKey {
+            slot: 1,
+            generation: 0,
+        });
+        assert!(
+            vm.tasks[1..]
+                .iter()
+                .all(|task| task.as_ref().is_some_and(|task| task.cancelling))
+        );
+
+        for task in vm.tasks[1..].iter_mut().flatten() {
+            task.state = TaskState::Exiting(TaskExit::Child);
+        }
+        vm.try_finish_exit(TaskKey {
+            slot: DEPTH as u32,
+            generation: 0,
+        });
+
+        assert!(vm.tasks[1..].iter().all(Option::is_none));
+        assert_eq!(vm.scope(0).live, 0);
+        assert!(vm.scopes[1..].iter().all(Option::is_none));
     }
 }

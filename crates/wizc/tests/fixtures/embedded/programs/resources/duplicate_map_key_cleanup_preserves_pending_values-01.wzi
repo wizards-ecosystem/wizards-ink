@@ -1,0 +1,21 @@
+resource Fragile {
+    name: String
+}
+
+fn close(value: Fragile) uses io {
+    match value {
+        Fragile(name: name) => {
+            print("closing {name}")
+            panic("close failed {name}")
+        }
+    }
+}
+
+fn main() uses io {
+    let map = [
+        1: Fragile(name: "first"),
+        1: Fragile(name: "second"),
+        1: Fragile(name: "third"),
+    ]
+    let _ = map
+}

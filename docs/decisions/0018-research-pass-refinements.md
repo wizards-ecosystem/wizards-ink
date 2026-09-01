@@ -8,7 +8,10 @@
   [ADR-0069](0069-float-order-agrees-with-equality.md) (`Float` equality/order law);
   `@nosuspend` superseded by
   [ADR-0078](0078-contracts-use-clauses-not-closed-syntax.md), and effect-exempt tracing
-  superseded by [ADR-0080](0080-uses-projects-nominal-captures.md)
+  superseded by [ADR-0080](0080-uses-projects-nominal-captures.md); the merge-driver
+  algorithm is refined by [ADR-0103](0103-uses-merge-is-base-aware.md); mutating iteration
+  is completed by
+  [ADR-0106](0106-mutating-iteration-is-an-exclusive-element-projection.md)
 
 > The historical `Float` and canonical-NaN text below is superseded. `Float` is finite
 > under [ADR-0058](0058-float-is-total.md), and its equality and order follow
@@ -67,7 +70,7 @@ are valid inout arguments; exclusivity extends to path disjointness; overlapping
 same-base indexed paths rejected (`xs.swap(i, j)` in stdlib). **Slices**: `xs[a..b]`,
 `s[a..b]` are COW values sharing the buffer. ADR-0057 later removes the String bracket
 form in favor of unit-explicit named slicing; the List rule remains. `for inout x in &xs`
-sugar (v0.2).
+is v0.2 ownership-threaded element projection, completed by ADR-0106.
 **Closures**: escaping closures capture by value and mutating a captured variable in
 one is a **compile error**; non-escaping closure parameters (not stored/returned —
 inferred) may capture `inout`; the reducer pattern is the documented architecture for

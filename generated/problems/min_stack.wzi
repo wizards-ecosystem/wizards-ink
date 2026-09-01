@@ -27,13 +27,17 @@ fn pop(stack: inout MinStack) -> Int? {
 }
 
 fn top(stack: MinStack) -> Int? {
-    if stack.values.len() == 0 { None } else {
+    if stack.values.len() == 0 {
+        None
+    } else {
         Some(stack.values[stack.values.len() - 1])
     }
 }
 
 fn minimum(stack: MinStack) -> Int? {
-    if stack.minima.len() == 0 { None } else {
+    if stack.minima.len() == 0 {
+        None
+    } else {
         Some(stack.minima[stack.minima.len() - 1])
     }
 }

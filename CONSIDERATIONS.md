@@ -132,9 +132,9 @@ was one coherent, uncommitted checkpoint:
   populated, removing declaration-order-dependent trait legality;
 - made List slicing dispatch on the inferred `Range` value in the checker, evaluator, VM,
   assignment, nested write-back, and inout paths;
-- completed ADR-0057's transition: String brackets and every old `String.len()` are
-  migration errors, while `slice`, `byte_slice`, and `byte_count` name their units; String
-  writes now explain that named slices are values rather than pretending they are write fixes;
+- implemented ADR-0057's unit boundary: `String.len()` counts code points, `byte_count`
+  counts UTF-8 bytes, and `slice`/`byte_slice` name their units; String brackets and writes
+  explain the permanent boundary rather than carrying an unbounded migration;
 - restricted callable-field fixes to exact punctuation/name spans and filtered candidates
   by declaration shape without deleting comments, labels, `&`, or layout;
 - moved legal Map/Set keys to a flat arena with iterative conversion, comparison, hashing,
@@ -388,13 +388,14 @@ permanently shuts `@`, and ADR-0047 rejects annotation/suppression syntax genera
 This requires explicit supersession, not prose cleanup. Resolve Q07, then align the lexer,
 reserved ledger, vision, roadmap, ADR notes and teaching diagnostics.
 
-#### F11. The recorded `String.len()` transition is implemented
+#### F11. The recorded `String.len()` transition is closed before release
 
 ADR-0057 changes the meaning of the exact spelling `s.len()`, and ADR-0063 requires an
-error-only transition. The current checker rejects **every** `String.len()`, requiring
-`chars().len()` or `byte_count()`; String brackets likewise diagnose the named
-`slice(range)` and `byte_slice(range)` replacements. `len` can acquire character semantics
-only after the recorded transition. No edition or silent reinterpretation was needed.
+error-only transition when an older accepted release exposed the previous behavior. No
+release tag, published artifact, or acceptance program established byte-count semantics,
+so ADR-0104 closes the planned transition without manufacturing a compatibility epoch.
+`String.len()` now counts code points; `byte_count()` names bytes, and String brackets
+diagnose the named `slice(range)` and `byte_slice(range)` replacements permanently.
 
 #### F12. Constants had incompatible naming laws — resolved and implemented
 

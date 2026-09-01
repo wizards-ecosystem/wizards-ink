@@ -115,6 +115,7 @@ impl Walk<'_> {
                         pat,
                         iterable,
                         body,
+                        ..
                     } => {
                         self.expr(*iterable);
                         self.binds(*pat);

@@ -1,5 +1,5 @@
 {
-  "schema": 1,
+  "schema": 2,
   "id": "validate_bst",
   "problem": "Validate Binary Search Tree",
   "source": "LeetCode 98; bounded recursive-descent reference",
@@ -39,8 +39,33 @@
   "bucket_three": [
     {
       "kind": "syntax",
-      "summary": "Comparisons do not chain and Int has no infinity, so a two-sided range test on an optional bound takes two lines and a closure.",
-      "evidence": "Against `low < node.val < high` the solution writes `let above_low = low.map(fn(bound) { node.value > bound }) ?? true` and a matching `below_high`, then tests `if !above_low || !below_high`."
+      "summary": "Comparisons do not chain, so a two-sided range test repeats its middle operand.",
+      "evidence": "Against `low < node.val < high` the solution writes separate `above_low` and `below_high` checks.",
+      "checks": {
+        "rejects": [
+          {
+            "source": "fn between(low: Int, value: Int, high: Int) -> Bool { low < value < high }",
+            "codes": ["comparison-chain"]
+          }
+        ]
+      }
+    },
+    {
+      "kind": "standard_library",
+      "summary": "Int has no infinity or extrema constants, so an unbounded side is represented as Option<Int>.",
+      "evidence": "The traversal carries `low: Int?` and `high: Int?`, mapping a closure over each present bound instead of seeding the traversal with integer extrema.",
+      "checks": {
+        "absent": [
+          {
+            "scope": "prelude",
+            "name": "int_max"
+          },
+          {
+            "scope": "prelude",
+            "name": "int_min"
+          }
+        ]
+      }
     }
   ]
 }

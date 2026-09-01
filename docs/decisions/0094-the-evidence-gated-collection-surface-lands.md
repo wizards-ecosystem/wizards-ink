@@ -1,6 +1,7 @@
 # ADR-0094: The Evidence-Gated Collection Surface Lands
 
-- Status: accepted
+- Status: accepted; heap-ordering clause superseded by
+  [ADR-0111](0111-a-heap-has-multiset-equality-but-no-language-order.md)
 - Date: 2026-08-29
 - Amends: [ADR-0067](0067-set-and-deque.md), [ADR-0028](0028-stdlib-scope.md),
   [ADR-0089](0089-characters-convert-to-code-points.md)

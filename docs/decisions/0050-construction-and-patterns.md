@@ -3,8 +3,9 @@
 - Status: accepted
 - Date: 2026-08-25
 - Amends: [ADR-0017](0017-call-syntax-constructors.md)
-- Amended by: [ADR-0076](0076-nullary-variants-are-values-not-calls.md)
-  and [ADR-0079](0079-one-explicit-type-application.md)
+- Amended by: [ADR-0076](0076-nullary-variants-are-values-not-calls.md),
+  [ADR-0079](0079-one-explicit-type-application.md), and
+  [ADR-0093](0093-an-import-may-name-a-type.md)
 
 ## Problem
 
@@ -26,8 +27,8 @@ and has been corrected.
 ## Decision
 
 **1. A bare uppercase name is a variant, in expressions and in patterns alike.** It
-resolves against the enums **declared in this module, plus the prelude**. Imported enums
-always qualify.
+resolves against the enums **declared in this module, imported by type name, plus the
+prelude**. An enum reached only through a module import remains qualified.
 
 ```wzi
 enum Color { Red Blue }
@@ -36,7 +37,8 @@ let c = Red                  // ok
 let o = Some(3)              // the same rule, not a special case
 match c { Red => ... }       // the same rule
 let c = Color.Red            // always ok
-let s = http.Status.Ok       // imported: qualified
+let s = http.Status.Ok       // module import: qualified
+// import http.Status as Status would also make bare Ok a candidate
 ```
 
 When two enums in scope declare the same variant name, that is always
@@ -83,11 +85,11 @@ would have been the elegant symmetric answer and is unavailable:
 [ADR-0053](0053-line-continuation.md) takes `.` at line start as the continuation token, so
 `.Red` on its own line is a continuation.
 
-Scoping resolution to this module plus the prelude is what keeps
+Scoping resolution to enums explicitly named in this module plus the prelude is what keeps
 [ADR-0052](0052-imports-name-their-binding.md)'s guarantee — every name traces to a visible
-binding. Admitting imported enums would let a variant name arrive from a module the reader
-cannot see it declared in, and would let an upstream addition make a downstream file
-ambiguous.
+binding. [ADR-0093](0093-an-import-may-name-a-type.md) later allowed a type import to put
+one foreign enum in that scope explicitly. Merely importing its module does not admit its
+variants, so an upstream addition cannot silently change a downstream program.
 
 On struct shorthand: [ADR-0017](0017-call-syntax-constructors.md) required labels so that a
 reader sees which field gets which value. That argument survives shorthand intact, because

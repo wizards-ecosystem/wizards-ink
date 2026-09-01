@@ -27,12 +27,12 @@ const PROGRAM: &str = include_str!("fixtures/embedded/programs/authority/any_ses
 fn ground(session: &Session, name: &str) -> EffectSet {
     let index = session
         .checked
-        .world
+        .world()
         .fns
         .iter()
         .position(|f| f.name == name)
         .expect("a function");
-    session.checked.effects.fns[index].ground.clone()
+    session.checked.effects().fns[index].ground.clone()
 }
 
 #[test]
@@ -77,7 +77,7 @@ fn a_forwarding_parameter_is_not_a_requirement() {
 #[test]
 fn a_grant_is_a_namespace() {
     let session = session(PROGRAM);
-    let world = &session.checked.world;
+    let world = session.checked.world();
     let allowance = Allowance::parse(world, &["fs".to_string()], false).expect("a grant");
     assert!(allowance.permits(world, "fs.read"));
     assert!(allowance.permits(world, "fs.write"));
@@ -87,7 +87,7 @@ fn a_grant_is_a_namespace() {
 #[test]
 fn no_flags_grants_everything_the_program_declares() {
     let session = session(PROGRAM);
-    let world = &session.checked.world;
+    let world = session.checked.world();
     let allowance = Allowance::parse(world, &[], false).expect("no grant");
     assert!(allowance.permits(world, "io"));
     assert!(
@@ -100,7 +100,7 @@ fn no_flags_grants_everything_the_program_declares() {
 #[test]
 fn deny_all_grants_nothing() {
     let session = session(PROGRAM);
-    let world = &session.checked.world;
+    let world = session.checked.world();
     let allowance = Allowance::parse(world, &[], true).expect("a denial");
     assert_eq!(
         allowance.missing(world, &ground(&session, "main")),
@@ -111,7 +111,7 @@ fn deny_all_grants_nothing() {
 #[test]
 fn an_effect_nobody_declared_cannot_be_granted() {
     let session = session(PROGRAM);
-    let world = &session.checked.world;
+    let world = session.checked.world();
     assert!(Allowance::parse(world, &["nonsense".to_string()], false).is_err());
     // A scoped grant is refused rather than silently widened.
     assert!(Allowance::parse(world, &["fs.read:./data".to_string()], false).is_err());

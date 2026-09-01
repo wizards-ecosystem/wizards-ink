@@ -10,8 +10,25 @@ fn house_robber(amounts: List<Int>) -> Int {
     one_back
 }
 
+fn house_robber_slow(amounts: List<Int>, at: Int) -> Int {
+    if at >= amounts.len() {
+        return 0
+    }
+    max(
+        house_robber_slow(amounts, at + 1),
+        amounts[at] + house_robber_slow(amounts, at + 2),
+    )
+}
+
 test "house robber" {
     assert house_robber([1, 2, 3, 1]) == 4
     assert house_robber([2, 7, 9, 3, 1]) == 12
     assert house_robber([]) == 0
+}
+
+test "the rolling recurrence agrees with the choice tree" {
+    let samples = [[], [0], [1], [1, 2], [2, 1], [2, 1, 4], [5, 1, 1, 5], [2, 7, 9, 3, 1]]
+    for amounts in samples {
+        assert house_robber(amounts) == house_robber_slow(amounts, 0)
+    }
 }

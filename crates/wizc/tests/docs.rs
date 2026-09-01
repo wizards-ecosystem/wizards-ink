@@ -26,7 +26,7 @@ fn a_doc_comment_belongs_to_the_item_below_it() {
     let session = session(PROGRAM);
     let distance = session
         .checked
-        .world
+        .world()
         .fns
         .iter()
         .find(|f| f.name == "distance")
@@ -44,7 +44,7 @@ fn a_blank_line_ends_the_run() {
     ));
     let main = session
         .checked
-        .world
+        .world()
         .fns
         .iter()
         .find(|f| f.name == "main")

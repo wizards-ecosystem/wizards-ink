@@ -452,6 +452,7 @@ pub enum StmtKind {
 #[derive(Clone, Debug)]
 pub enum ForLoop {
     Iter {
+        inout: bool,
         pat: PatId,
         iterable: ExprId,
         body: ExprId,
@@ -532,6 +533,8 @@ pub enum TypeRefKind {
 }
 
 /// A validated `{expr:spec}` format spec — `[align][sign][0][width][,][.prec][type]`.
+pub const MAX_FORMAT_COUNT: u32 = u16::MAX as u32;
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct FormatSpec {
     pub align: Option<Align>,

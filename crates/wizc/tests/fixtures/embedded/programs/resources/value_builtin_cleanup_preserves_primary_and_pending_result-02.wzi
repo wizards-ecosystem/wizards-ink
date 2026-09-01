@@ -1,0 +1,17 @@
+resource Fragile {
+    name: String
+}
+
+fn close(value: Fragile) uses io {
+    match value {
+        Fragile(name: name) => {
+            print("closing {name}")
+            panic("close failed {name}")
+        }
+    }
+}
+
+fn main() uses io {
+    let chosen: Result<Fragile, String> = Ok(Fragile(name: "chosen"))
+    let _ = chosen.unwrap_or(Fragile(name: "fallback"))
+}

@@ -1,11 +1,13 @@
 # Design: Memory Management
 
 Decision: [ADR-0010](../decisions/0010-memory-optimized-rc.md), amended by
-[ADR-0018](../decisions/0018-research-pass-refinements.md) after the round-2 deep dive
+[ADR-0018](../decisions/0018-research-pass-refinements.md),
+[ADR-0086](../decisions/0086-native-execution-holds-the-performance-gate.md), and
+[ADR-0107](../decisions/0107-native-optimization-follows-pointwise-proofs-and-ownership.md)
+after the round-2 deep dive
 ([research/memory.md](../research/memory.md)). Status: **decided** — compiler-optimized
 reference counting with reuse analysis. This document records the research, the refined
-engine specification, and the benchmark gate the bytecode VM must pass before the engine
-is committed in code.
+engine specification, and the native benchmark gate that holds the implemented engine.
 
 ## The decision in one paragraph
 
@@ -128,6 +130,22 @@ walks payloads iteratively, and large drops move to a per-green-thread queue dra
 256-value scheduler batches. Runtime counters cover every allocation/free, retain/release,
 COW clone, reuse, immortal hit, and deferred-queue level.
 
+Native compact collections materialize through `Heap::make_mut`, so a shared backing store
+detaches at the same checked COW boundary as the VM. Direct JIT append windows are restricted
+to uniquely owned compact storage; release builds validate the published length/capacity,
+tree pointer, handle width, and suspended register window before rebuilding Rust slices or
+lengths ([ADR-0107](../decisions/0107-native-optimization-follows-pointwise-proofs-and-ownership.md)).
+Tree import, cross-arena transfer, and materialization use explicit worklists, so runtime
+value depth never consumes the parser's host-stack allowance.
+Compact native task records use last-handle retirement and a reusable slot arena; an
+escaping materialized task owns its result through the ordinary guest heap, and a completed
+join consumes the native handle. Sequential spawn/join therefore retains storage
+proportional to peak live tasks, not total spawns. Suspended direct calls likewise recycle
+their register snapshots in proportion to peak suspended depth and consume the same
+argument window as synchronous calls when they complete. Native map cardinality estimates
+can accelerate growth only within the next geometric capacity step; they never authorize a
+one-shot allocation proportional to an arbitrary key bound.
+
 `WzList` stores shared storage plus an offset and length: slicing is O(1), observations see
 only the window, shared mutation detaches the visible window, and resizing normalizes it.
 
@@ -144,10 +162,12 @@ the current production scheduler deliberately uses one OS thread.
 Correctness alone is not the performance gate. The first seven-workload VM comparison
 missed every 1.5× row by 26×–790× even where counters proved zero hot-loop allocation or
 near-total reuse. ADR-0086 consequently assigned the gate to general native execution.
-A five-sample Cranelift comparison reported every row within the threshold with matching
-checksums, exact counters, and mechanically verified native loop/recursion coverage. Its
-raw samples and executable hashes were not retained, so it is a historical summary rather
-than an auditable gate record. See [the benchmark record and rerun requirements](../../benchmarks/memory/RESULTS.md).
+The retained five-sample schema-2 Cranelift comparison now holds all seven rows with
+matching checksums, exact counters, mechanically verified native loop/recursion coverage,
+toolchain and artifact identities, and every raw measurement. Recursive aggregate
+storage is state-local, but the compiled program reuses one ownership-released high-water
+field buffer; this representation reuse is outside guest heap accounting and is governed
+by ADR-0107. See [the benchmark record and rerun requirements](../../benchmarks/memory/RESULTS.md).
 
 ## Benchmark gate (must pass before the package boundary)
 

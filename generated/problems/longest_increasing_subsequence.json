@@ -1,5 +1,5 @@
 {
-  "schema": 1,
+  "schema": 2,
   "id": "longest_increasing_subsequence",
   "problem": "Longest Increasing Subsequence",
   "source": "LeetCode 300; patience-sorting reference",
@@ -20,31 +20,24 @@
     "space": "O(n)"
   },
   "achieved": {
-    "approach": "The same tails array with a hand-written lower-bound search",
+    "approach": "The same tails array, the search asked for by name",
     "time": "O(n log n)",
     "space": "O(n)",
     "machinery": [
       "List<Int> pile tails",
-      "Hand-written lower-bound binary search",
-      "Condition-form `for` as the search loop"
+      "insertion_point as the lower bound"
     ]
   },
   "bound": "meets",
   "reading": {
     "python": {
-      "grade": "worse",
-      "note": "Python's whole loop body is `i = bisect_left(piles, x)`; the prelude has no binary search, so six lines of index arithmetic sit inside the scan."
+      "grade": "comparable",
+      "note": "`piles.insertion_point(number)` is `bisect_left(piles, x)`, and the pile update either side of it is the same two branches."
     },
     "rust": {
-      "grade": "worse",
-      "note": "Rust reaches for `partition_point` or `binary_search_by` for the same line; the hand-written low/high loop is the part most likely to be written wrong."
+      "grade": "comparable",
+      "note": "`insertion_point` is `partition_point` with the predicate already chosen, so the loop body is a line shorter than Rust's."
     }
   },
-  "bucket_three": [
-    {
-      "kind": "standard_library",
-      "summary": "There is no binary search over a sorted List, so the lower-bound loop is rewritten by hand wherever it is needed.",
-      "evidence": "`var low = 0`, `var high = piles.len()`, and a `for low < high` loop with `let middle = low + (high - low) / 2` stand in for `bisect_left(piles, number)`. The catalogue already carries a separate `binary_search` entry, so this is the second record rebuilding the same loop."
-    }
-  ]
+  "bucket_three": []
 }

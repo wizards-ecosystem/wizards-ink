@@ -1,5 +1,5 @@
 {
-  "schema": 1,
+  "schema": 2,
   "id": "evaluate_rpn",
   "problem": "Evaluate Reverse Polish Notation",
   "source": "LeetCode 150; operand-stack reference",

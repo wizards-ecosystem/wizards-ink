@@ -117,15 +117,7 @@ fn modules(source: &str) -> Vec<ModuleData> {
 }
 
 fn units(modules: &[ModuleData]) -> Vec<interp::ModuleUnit<'_>> {
-    modules
-        .iter()
-        .map(|m| interp::ModuleUnit {
-            name: m.name.clone(),
-            path: m.path.clone(),
-            source: &m.source,
-            ast: &m.lowered.module,
-        })
-        .collect()
+    modules.iter().map(|m| m.unit()).collect()
 }
 
 /// One program, through everything.
@@ -166,7 +158,7 @@ fn judge(source: &str) -> Verdict {
             );
         }
         let checked = project::check_modules(&modules, 0);
-        for tables in &checked.module_tables {
+        for tables in checked.module_tables() {
             codes.extend(tables.diagnostics.iter().map(|d| d.code.to_string()));
         }
         if !codes.is_empty() {

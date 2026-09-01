@@ -328,6 +328,8 @@ the capability runtime in v0.3.
 capability runtime lands. It carries an authority clause like any other function, so a
 `main` that prints is `fn main() uses io`
 ([chapter 13](13-effects.md)). Command-line arguments come from `std.env`
-([chapter 9](09-modules.md)). An `Err` writes its displayed value to stderr and enters
-structured termination with code 1. In v0.3+, `main` is also where the root capability
-arrives ([design/authority.md](../design/authority.md)).
+([chapter 9](09-modules.md)). After the root call and its ordinary cleanup complete, the
+host maps an `Err` to its displayed stderr text and process code 1. This mapping is not a
+guest `io` or `proc` operation ([ADR-0105](../decisions/0105-entry-errors-are-host-outcomes.md)).
+In v0.3+, `main` is also where the root capability arrives
+([design/authority.md](../design/authority.md)).

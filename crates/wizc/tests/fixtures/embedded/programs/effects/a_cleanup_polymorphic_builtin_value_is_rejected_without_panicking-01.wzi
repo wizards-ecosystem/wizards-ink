@@ -1,0 +1,14 @@
+resource Token {
+    label: String
+}
+
+fn close(token: Token) uses io {
+    match token {
+        Token(label: label) => print("closed {label}")
+    }
+}
+
+fn inspect(value: Token?) -> Bool uses io {
+    let predicate: fn(Token?) -> Bool = is_some
+    predicate(value)
+}

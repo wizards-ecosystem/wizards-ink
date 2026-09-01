@@ -69,8 +69,19 @@ fn open(uri: &str, text: &str) -> serde_json::Value {
     serde_json::json!({
         "jsonrpc": "2.0",
         "method": "textDocument/didOpen",
-        "params": { "textDocument": { "uri": uri, "text": text } },
+        "params": {
+            "textDocument": {
+                "uri": uri,
+                "languageId": "wizzy",
+                "version": 1,
+                "text": text,
+            },
+        },
     })
+}
+
+fn initialized() -> serde_json::Value {
+    serde_json::json!({ "jsonrpc": "2.0", "method": "initialized", "params": {} })
 }
 
 fn request(id: u32, method: &str, params: serde_json::Value) -> serde_json::Value {
@@ -90,7 +101,22 @@ const PROGRAM: &str = "fn greet(name: String) uses io {\n    print(\"hello, {nam
 #[test]
 fn the_server_answers_every_request_it_is_given() {
     let output = talk(&[
-        request(1, "initialize", serde_json::json!({})),
+        request(
+            1,
+            "initialize",
+            serde_json::json!({
+                "capabilities": {
+                    "textDocument": {
+                        "codeAction": {
+                            "codeActionLiteralSupport": {
+                                "codeActionKind": { "valueSet": ["", "quickfix"] },
+                            },
+                        },
+                    },
+                },
+            }),
+        ),
+        initialized(),
         open(URI, PROGRAM),
         request(2, "textDocument/hover", at(URI, 5, 4)),
         request(3, "textDocument/definition", at(URI, 5, 4)),
@@ -102,6 +128,7 @@ fn the_server_answers_every_request_it_is_given() {
                 "textDocument": { "uri": URI },
                 "range": { "start": { "line": 0, "character": 0 },
                            "end": { "line": 0, "character": 0 } },
+                "context": { "diagnostics": [] },
             }),
         ),
         request(
@@ -128,6 +155,34 @@ fn the_server_answers_every_request_it_is_given() {
     assert!(published > 0, "nothing was published");
 }
 
+#[test]
+fn initialize_accepts_vendor_completion_kinds() {
+    let output = talk(&[
+        request(
+            1,
+            "initialize",
+            serde_json::json!({
+                "capabilities": {
+                    "textDocument": {
+                        "completion": {
+                            "completionItemKind": { "valueSet": [0, 1, 22, 118115] },
+                        },
+                    },
+                },
+            }),
+        ),
+        request(2, "shutdown", serde_json::json!({})),
+        serde_json::json!({ "jsonrpc": "2.0", "method": "exit", "params": {} }),
+    ]);
+    assert!(output.status.success(), "{output:?}");
+    let all = replies(&output);
+    assert!(
+        all.iter()
+            .any(|reply| reply["id"] == 1 && reply["result"].is_object()),
+        "{all:?}"
+    );
+}
+
 /// A cursor can sit anywhere, and an editor moves it on every keystroke.
 ///
 /// Past the end of a line, past the end of the file, inside a character, on a
@@ -139,6 +194,7 @@ fn no_position_crashes_the_server() {
     let text = "fn main() uses io {\n    let s = \"\u{1f600}\u{1f600}\u{4e2d}\"\n    print(s)\n}\n";
     let mut messages = vec![
         request(1, "initialize", serde_json::json!({})),
+        initialized(),
         open(URI, text),
     ];
     let mut id = 100;
@@ -196,6 +252,7 @@ fn a_column_is_a_utf16_code_unit() {
     let text = "fn main() {\n    let x = \"\u{1f600}\u{1f600}\" + wrong\n}\n";
     let output = talk(&[
         request(1, "initialize", serde_json::json!({})),
+        initialized(),
         open(URI, text),
         request(2, "shutdown", serde_json::json!({})),
         serde_json::json!({ "jsonrpc": "2.0", "method": "exit", "params": {} }),
@@ -240,12 +297,13 @@ fn an_edit_is_rechecked() {
     let broken = "fn main() {\n    let x: Int = \"s\"\n}\n";
     let output = talk(&[
         request(1, "initialize", serde_json::json!({})),
+        initialized(),
         open(URI, broken),
         serde_json::json!({
             "jsonrpc": "2.0",
             "method": "textDocument/didChange",
             "params": {
-                "textDocument": { "uri": URI },
+                "textDocument": { "uri": URI, "version": 2 },
                 "contentChanges": [{
                     "text": "fn main() uses io {\n    let x: Int = 1\n    print(\"{x}\")\n}\n",
                 }],
@@ -316,6 +374,7 @@ fn malformed_framing_is_answered_rather_than_fatal() {
 fn an_unknown_request_still_gets_a_reply() {
     let output = talk(&[
         request(1, "initialize", serde_json::json!({})),
+        initialized(),
         request(2, "textDocument/inlayHint", serde_json::json!({})),
         request(3, "shutdown", serde_json::json!({})),
         serde_json::json!({ "jsonrpc": "2.0", "method": "exit", "params": {} }),

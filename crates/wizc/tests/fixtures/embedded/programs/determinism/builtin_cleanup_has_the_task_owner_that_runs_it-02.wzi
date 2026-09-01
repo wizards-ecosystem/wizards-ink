@@ -1,0 +1,16 @@
+resource Marker {
+    name: String
+}
+
+fn close(Marker(name: name): Marker) uses io {
+    print("closed {name}")
+}
+
+fn main() uses io {
+    scope deterministic {
+        let value: Result<Int, Marker> = Ok(1)
+        let _: Int = value.unwrap()
+        let worker = spawn print("worker")
+        worker.join()
+    }
+}

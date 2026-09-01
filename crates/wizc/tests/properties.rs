@@ -515,7 +515,7 @@ fn the_checker_survives_a_program_that_did_not_parse() {
         let checked = project::check_modules(&modules, 0);
         // Reached here without panicking, and the tables exist to be asked.
         // (There is one per module *and* one for the prelude.)
-        assert!(!checked.module_tables.is_empty(), "{text:?}");
+        assert!(!checked.module_tables().is_empty(), "{text:?}");
     }
 }
 

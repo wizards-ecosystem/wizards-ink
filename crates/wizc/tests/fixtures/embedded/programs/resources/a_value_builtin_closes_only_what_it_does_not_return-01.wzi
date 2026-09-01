@@ -1,0 +1,4 @@
+fn main() uses io {
+    let value: Ledger? = Some(Ledger(name: "predicate"))
+    assert value.is_some()
+}

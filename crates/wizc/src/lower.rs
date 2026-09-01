@@ -796,12 +796,14 @@ impl<'s> Lowerer<'s> {
             None => self.missing_expr(span),
         };
         if self.has(node, T::In) {
+            let inout = self.has(node, T::Inout);
             let pat = match self.pat_child(node) {
                 Some(p) => self.lower_pat(p),
                 None => self.alloc_pat(PatKind::Missing, span),
             };
             let iterable = self.lower_expr_opt(self.expr_after(node, T::In), span);
             return Some(StmtKind::For(ForLoop::Iter {
+                inout,
                 pat,
                 iterable,
                 body,
@@ -1679,11 +1681,13 @@ fn parse_format_spec(spec: &str) -> Result<FormatSpec, String> {
         width.push(chars.next().unwrap());
     }
     if !width.is_empty() {
-        out.width = Some(
-            width
-                .parse()
-                .map_err(|_| "width is too large".to_string())?,
-        );
+        let value = width
+            .parse()
+            .map_err(|_| "width is too large".to_string())?;
+        if value > MAX_FORMAT_COUNT {
+            return Err(format!("width exceeds the maximum of {MAX_FORMAT_COUNT}"));
+        }
+        out.width = Some(value);
     } else if out.zero {
         return Err("`0` must be followed by a width, e.g. `{n:08}`".to_string());
     }
@@ -1700,10 +1704,15 @@ fn parse_format_spec(spec: &str) -> Result<FormatSpec, String> {
         if prec.is_empty() {
             return Err("`.` must be followed by a precision, e.g. `{price:.2}`".to_string());
         }
-        out.precision = Some(
-            prec.parse()
-                .map_err(|_| "precision is too large".to_string())?,
-        );
+        let value = prec
+            .parse()
+            .map_err(|_| "precision is too large".to_string())?;
+        if value > MAX_FORMAT_COUNT {
+            return Err(format!(
+                "precision exceeds the maximum of {MAX_FORMAT_COUNT}"
+            ));
+        }
+        out.precision = Some(value);
     }
     out.kind = match chars.next() {
         None => None,
@@ -2069,7 +2078,7 @@ mod tests {
     #[test]
     fn for_forms_lower() {
         let module = lower_ok(
-            "fn f() {\n    for x in xs {\n    }\n    for i < 3 {\n    }\n    for {\n        break\n    }\n}\n",
+            "fn f() {\n    for x in xs {\n    }\n    for inout x in &xs {\n    }\n    for i < 3 {\n    }\n    for {\n        break\n    }\n}\n",
         );
         let Item::Fn(f) = &module.items[0] else {
             panic!()
@@ -2079,14 +2088,18 @@ mod tests {
         };
         assert!(matches!(
             &block.stmts[0].kind,
-            StmtKind::For(ForLoop::Iter { .. })
+            StmtKind::For(ForLoop::Iter { inout: false, .. })
         ));
         assert!(matches!(
             &block.stmts[1].kind,
-            StmtKind::For(ForLoop::While { .. })
+            StmtKind::For(ForLoop::Iter { inout: true, .. })
         ));
         assert!(matches!(
             &block.stmts[2].kind,
+            StmtKind::For(ForLoop::While { .. })
+        ));
+        assert!(matches!(
+            &block.stmts[3].kind,
             StmtKind::For(ForLoop::Infinite { .. })
         ));
     }
@@ -2126,6 +2139,16 @@ mod tests {
         );
         assert!(parse_format_spec("q").is_err());
         assert!(parse_format_spec(".").is_err());
+        assert_eq!(
+            parse_format_spec("65535").unwrap().width,
+            Some(MAX_FORMAT_COUNT)
+        );
+        assert!(parse_format_spec("65536").is_err());
+        assert_eq!(
+            parse_format_spec(".65535").unwrap().precision,
+            Some(MAX_FORMAT_COUNT)
+        );
+        assert!(parse_format_spec(".65536").is_err());
     }
 
     #[test]

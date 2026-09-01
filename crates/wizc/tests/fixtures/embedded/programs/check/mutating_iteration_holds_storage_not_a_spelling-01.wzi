@@ -1,0 +1,14 @@
+fn direct_read() {
+    var xs = [1, 2]
+    for inout x in &xs {
+        x += xs.len()
+    }
+}
+
+fn captured_read() {
+    var xs = [1, 2]
+    for inout x in &xs {
+        let read_later = fn() -> Int { xs.len() }
+        x += read_later()
+    }
+}

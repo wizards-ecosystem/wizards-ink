@@ -99,7 +99,7 @@ insertion/elision, and reuse remain v0.2 VM-engine work.
   memory-engine work. Gate held by a **differential test**: every corpus program,
   every test block, and eighteen semantics probes must produce byte-identical output
   on both backends, including the text and stack trace of every panic.
-- **Memory engine and native performance tier (implementation done; gate revalidation pending)**: WIR-M owns
+- **Memory engine and native performance tier (done; retained gate held)**: WIR-M owns
   explicit duplicate, borrow, transfer, and CFG-edge release operations; raw non-atomic
   headers, immortal literal strings, COW uniqueness, exact-type same-frame reuse, and
   budgeted per-green-thread deferred destruction are implemented and counter-tested.
@@ -110,10 +110,13 @@ insertion/elision, and reuse remain v0.2 VM-engine work.
   hundreds of times. ADR-0086 kept optimized RC and brought the general Cranelift tier
   forward. General native loops and direct recursive calls now preserve scheduler turns,
   traps, fallback, and exact tracked-memory behavior. A five-sample seven-workload
-  comparison reported every row within 1.5× Go, and the runner mechanically refuses any
-  reachable loop or recursive hot path that would cross the generic VM boundary. The raw
-  samples and executable hashes were not retained, so a schema-2 rerun is required before
-  the performance gate is auditable ([historical summary](benchmarks/memory/RESULTS.md)).
+  schema-2 comparison holds every row within 1.5× Go, and the runner mechanically refuses
+  any reachable loop or recursive hot path that would cross the generic VM boundary. The
+  retained record carries all raw samples, executable and toolchain identities, and source
+  hashes. Native aggregate arenas remain VM-state-local while one ownership-released
+  high-water buffer is reused by the compiled program
+  ([ADR-0107](docs/decisions/0107-native-optimization-follows-pointwise-proofs-and-ownership.md),
+  [performance record](benchmarks/memory/RESULTS.md)).
 - **Dial-3 authority and full capture model (done)**: rank-1 inference over the call graph
   (transitive, fixpointed through recursion, implicitly polymorphic in `fn`-typed
   parameters); private `uses` clauses checked in both directions and public clauses held
@@ -122,8 +125,9 @@ insertion/elision, and reuse remain v0.2 VM-engine work.
   sorted-and-rolled-up rendering shared by `wzi fmt` and `wzi fix`; `wzi effects`;
   `std.time` and `std.random` added with their namespaces. The `uses`-line **merge
   driver** ships too (`wzi merge`): it resolves a conflict only when the two sides differ
-  nowhere but their clauses, and resolves it to the union, so the worst case is a
-  `dead-effect` error with a machine-applicable fix rather than a silent lie. Nominal
+  nowhere but their clauses. Its base-aware set merge preserves removals, combines
+  private additions, and refuses to invent divergent public compatibility headroom
+  ([ADR-0103](docs/decisions/0103-uses-merge-is-base-aware.md)). Nominal
   module-owned identities, visibility, provenance, forwarding positions, cleanup type
   positions, behavior facets, and unknown/top now form one summary spine. Stored
   structural callables deliberately lose authority precision; effect rows in stored
@@ -171,6 +175,15 @@ insertion/elision, and reuse remain v0.2 VM-engine work.
   panic/cancellation/termination unwind machine ship. Cleanup failures are suppressed
   without skipping later cleanup. `Task` and `Channel` payloads require `Data`; no
   `Option`/`Result` checker exceptions exist in the language law.
+- **Mutating List iteration (done)**
+  ([ADR-0106](docs/decisions/0106-mutating-iteration-is-an-exclusive-element-projection.md),
+  [spec/04](docs/spec/04-expressions-and-control-flow.md)): `for inout x in &place`
+  evaluates one mutable List place and length, takes each element into a nonescaping
+  mutable binder, and writes it back on normal loop/function control. Resolved-storage
+  exclusivity keeps the internal hole unobservable while allowing disjoint sibling
+  fields; structural unwind owns a taken resource element on panic, cancellation, or
+  termination. Tree-walker/VM differential fixtures cover nested paths and loops, COW
+  snapshots, every normal exit, `try` propagation, and abnormal resource cleanup.
 - **Compiler query API (done)** ([design/compiler-architecture.md](docs/design/compiler-architecture.md),
   [design/tooling.md](docs/design/tooling.md)): `wizc::api::Session` answers
   `diagnostics`, `typeAt`, `expectedType`, `allowedEffects`, `symbols`, `hover`,
@@ -367,11 +380,13 @@ answers with the expected type, the scope, and the semantically related definiti
 - Exact standard-library determinism requirements and a generated prelude inventory
 - A closed executable Core relation and rule/surface/property index
 
-**Pre-package performance implementation (held; measured gate awaiting retained rerun)**
+**Pre-package performance implementation and measured gate (held)**
 
 - General Cranelift lowering over the same WIR-M, VM/native differential coverage, and
-  the reproducible 1.5× Go churn-gate harness
-  ([ADR-0086](docs/decisions/0086-native-execution-holds-the-performance-gate.md))
+  the reproducible 1.5× Go churn gate. The retained five-sample schema-2 record holds all
+  seven rows
+  ([ADR-0086](docs/decisions/0086-native-execution-holds-the-performance-gate.md),
+  [results](benchmarks/memory/RESULTS.md)).
 
 **Pre-package engine tranche (open: cleanup-slot unification)**
 
