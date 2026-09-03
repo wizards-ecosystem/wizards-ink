@@ -1744,10 +1744,7 @@ fn generated(body: impl Fn(&mut Vec<String>)) -> String {
     body(&mut lines);
     lines.push("}".to_string());
     lines.push(String::new());
-    lines.join(
-        "
-",
-    )
+    lines.join("\n")
 }
 
 /// A type can grow faster than the source that builds it, so a bound on how
@@ -1802,4 +1799,49 @@ fn an_ordinary_nested_type_is_nowhere_near_the_ceiling() {
         lines.push("    let _ = v40".to_string());
     });
     assert_clean(&source);
+}
+
+/// `fn pair<T>(x: T) -> (T, T)`, generated so the nesting depth is a parameter.
+fn doubling_program(inner: &str) -> String {
+    let lines = vec![
+        "fn pair<T>(x: T) -> (T, T) {".to_string(),
+        "    return (x, x)".to_string(),
+        "}".to_string(),
+        String::new(),
+        "fn sink<T>(x: T) -> Int {".to_string(),
+        "    return 1".to_string(),
+        "}".to_string(),
+        String::new(),
+        "fn main() {".to_string(),
+        format!("    let _ = {inner}"),
+        "}".to_string(),
+        String::new(),
+    ];
+    lines.join("\n")
+}
+
+fn nested_pairs(depth: usize) -> String {
+    format!("{}1{}", "pair(".repeat(depth), ")".repeat(depth))
+}
+
+/// The ceiling has to be charged where the growth happens, not where it is
+/// stored. `pair` doubles whatever it is handed, and nesting the call doubles
+/// per level from source that grows five characters a level, so a bound on what
+/// a *name* may hold never sees it: 24 of these is 222 bytes that took 16.5
+/// seconds before the call result was bounded too.
+#[test]
+fn a_call_that_doubles_its_argument_is_bounded_at_the_call() {
+    for depth in [24, 40] {
+        let codes = check_codes(&doubling_program(&nested_pairs(depth)));
+        assert_eq!(codes, vec!["type-size-limit".to_string()], "depth {depth}");
+    }
+}
+
+/// Argument position is bounded by the same charge, because it reaches the
+/// ceiling through a call rather than through a binding.
+#[test]
+fn a_doubling_call_is_bounded_in_argument_position_too() {
+    let inner = format!("sink({})", nested_pairs(30));
+    let codes = check_codes(&doubling_program(&inner));
+    assert_eq!(codes, vec!["type-size-limit".to_string()]);
 }

@@ -499,9 +499,18 @@ or is building a shape that wants a name. Either way the answer is the same:
 
     struct Pair { left: Int, right: Int }
 
+A call can do the same without a name in sight, because its result may be
+larger than what it was handed:
+
+    fn pair<T>(x: T) -> (T, T) { (x, x) }
+
+    let _ = pair(pair(pair(pair(...))))    // doubles every level
+
 A struct or an enum is one part however many fields it has, so naming the
-shape is what stops the growth. The refusal is a mark, so the name becomes
-unknown and the rest of the function is still checked.
+shape is what stops the growth. The refusal is a mark, so the type becomes
+unknown and the rest of the function is still checked; it is reported once a
+body, because past the ceiling every later type grows from a mark and would
+report again.
 
 The parser bounds how deeply a program may be *written*; this bounds how
 deeply one may be inferred.",

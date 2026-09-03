@@ -33,13 +33,27 @@ So the toolchain refused a deeply written program and accepted a deeply inferred
 
 ## Decision
 
-**A name's inferred type may have at most 512 nodes, counted through bindings.** Over that,
-the binding is refused with `type-size-limit` and the name becomes a mark.
+**An inferred type may have at most 512 nodes, counted through bindings.** Over that, the
+type is refused with `type-size-limit` and becomes a mark.
 
-The ceiling sits at the name, because a name is where growth compounds: a type doubles only
-by being named and used twice. Refusing there stops the compounding at its source, and
-because the refusal is a mark ([ADR-0029](0029-marked-core.md)), the rest of the function
-still checks and the file still answers queries.
+The ceiling is charged at the two places a type can grow faster than the source that builds
+it, and nowhere else:
+
+- **A binding.** `let v = (u, u)` makes a type twice the size of what `u` names, from a
+  line of constant length. The growth compounds through the name.
+- **A call's result.** `fn pair<T>(x: T) -> (T, T)` doubles whatever it is handed, so
+  `pair(pair(pair(...)))` doubles per level from source that grows five characters a level.
+  Charging the result covers argument and return position too, since both reach the ceiling
+  through a call.
+
+Every other expression's type is at most a constant larger than its parts', so its size is
+bounded by the source that writes it and needs no charge.
+
+Because the refusal is a mark ([ADR-0029](0029-marked-core.md)), the rest of the function
+still checks and the file still answers queries. It is reported **once per body**: past the
+ceiling every later type is built on a mark and grows again, so reporting each crossing
+turns one mistake into a column of them. This follows the parser, which reports
+`nesting-limit` once per file for the same reason.
 
 512 is far above anything real. Nothing in the acceptance corpus or the self-hosting
 rehearsal, the largest Wizzy program that exists, comes near it; a struct or an enum counts
@@ -81,5 +95,8 @@ both the written-depth bound and every real program available to measure.
   the program; raise it and record what needed the room.
 - `Ty` gains structural sharing. The cap should stay, because it is the general guard, but
   the number can rise a long way once size stops implying work.
-- A blowup is found that does not pass through a name. The ceiling would then be in the
-  wrong place, and the next candidate is the point where a composite type is constructed.
+- A blowup is found that passes through neither a binding nor a call result. Those are the
+  only two places a type can outgrow its source today, and a third would mean the argument
+  for charging exactly these two no longer holds. The next candidate is a running per-body
+  budget charged as nodes are allocated, which covers every site at the cost of touching
+  every allocation.

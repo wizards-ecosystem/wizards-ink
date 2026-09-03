@@ -438,6 +438,10 @@ struct Checker<'a> {
     scope_spans: Vec<Span>,
     /// Every `???` and the type it has to have.
     holes_found: Vec<(ExprId, Ty)>,
+    /// One refusal per body. Past the ceiling every later type is built on a
+    /// mark and grows again, so reporting each crossing turns one mistake into
+    /// a column of them.
+    reported_type_size: bool,
     /// Where the binding being declared becomes nameable, when that is later
     /// than its own name.
     visible_from: Option<u32>,
@@ -492,6 +496,7 @@ impl<'a> Checker<'a> {
             pat_tys: Vec::new(),
             scope_spans: Vec::new(),
             holes_found: Vec::new(),
+            reported_type_size: false,
             visible_from: None,
             bindings_start,
             holes: Vec::new(),
@@ -2754,7 +2759,13 @@ impl<'a> Checker<'a> {
             },
         );
         self.call_type_args.push((expr, generic_args));
-        ret
+        // A call is the only expression whose result can be larger than its
+        // parts by more than a constant: `fn pair<T>(x: T) -> (T, T)` doubles
+        // whatever it is handed, so nesting it doubles per level from source
+        // that grows by five characters ([ADR-0121]). Charging the ceiling here
+        // stops the growth at the call that crossed it, before the next one
+        // copies it.
+        self.bounded_type(ret, span, "this call's result")
     }
 
     /// Picks among the functions one module offers under a name.
@@ -6032,13 +6043,23 @@ impl<'a> Checker<'a> {
     /// from ever compounding, and the refusal is a mark, so the rest of the
     /// function still checks ([ADR-0029]).
     fn bounded_binding_type(&mut self, ty: Ty, span: Span) -> Ty {
+        self.bounded_type(ty, span, "this name's type")
+    }
+
+    fn bounded_type(&mut self, ty: Ty, span: Span, what: &str) -> Ty {
         if !self.u.size_exceeds(&ty, MAX_TYPE_NODES) {
             return ty;
         }
+        if self.reported_type_size {
+            return Ty::Error;
+        }
+        self.reported_type_size = true;
         self.error(
             "type-size-limit",
             span,
-            "this name's type is larger than Wizzy will infer — give part of it a name of its own",
+            format!(
+                "{what} is larger than Wizzy will infer — name the shape with a `struct` or an `enum`"
+            ),
         );
         Ty::Error
     }
