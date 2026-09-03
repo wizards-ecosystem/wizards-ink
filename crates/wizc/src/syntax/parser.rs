@@ -330,8 +330,7 @@ impl<'s> Parser<'s> {
     }
 
     fn reserved_diagnostic(&mut self) -> Diagnostic {
-        // `opaque` is active syntax, not a word held for a future version, so
-        // it gets the same answer here as anywhere else it is misplaced.
+        // `opaque` is active syntax, not a word held for a future version.
         if self.nth(0) == T::Opaque {
             return self.name_keyword_diagnostic();
         }
@@ -1296,11 +1295,8 @@ impl<'s> Parser<'s> {
         self.advance();
         let saved = self.set_nl(false);
         self.skip_newlines();
-        // A map entry with no key. Recovering to this literal's own bracket
-        // keeps one error instead of the cascade an absent expression would
-        // raise at the colon, the value, and the close. It counts depth, so a
-        // nested `]` does not end the literal early, and it stops at a brace it
-        // did not open, so an unclosed literal cannot eat the rest of the file.
+        // Recover to this literal's own bracket: one error instead of three,
+        // without ending early on a nested `]` or running past a brace.
         if self.at(T::Colon) {
             self.err_here(
                 "map-entry-needs-a-key",

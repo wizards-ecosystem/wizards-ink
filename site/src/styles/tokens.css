@@ -18,12 +18,17 @@
   --wiz-radius-sm: 0.4rem;
   --wiz-radius: 0.75rem;
   --wiz-radius-lg: 1.15rem;
+  /* No webfont is fetched: third-party availability is not a build dependency here,
+     and a downloaded face would make every visitor's first paint wait on one. The
+     variable system faces on Windows and macOS honour the intermediate weights this
+     design uses; elsewhere they round to the nearest static weight. */
   --wiz-font:
-    Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont,
-    "Segoe UI", sans-serif;
+    system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
+    "Helvetica Neue", Arial, sans-serif;
   --wiz-mono:
     "Cascadia Code", "IBM Plex Mono", "JetBrains Mono", ui-monospace,
     SFMono-Regular, Consolas, monospace;
+  --wiz-tap: 2.75rem;
 }
 
 :root[data-theme="dark"] {

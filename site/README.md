@@ -2,7 +2,8 @@
 
 This directory builds the static Wizzy homepage and Starlight documentation site. The
 site has no server, database, hosted search, analytics, or runtime dependency on the
-compiler. Pagefind, the sitemap, and every page are produced in `site/dist/`.
+compiler. Pagefind, the sitemap, `llms.txt`, and every page are produced in
+`site/dist/`.
 
 The production stack is pinned to Astro 7.2.10, Starlight 0.41.10, Node 24.20.0 LTS,
 and pnpm 11.25.0. Astro 7 requires Node 22.12 or newer; Node 24 is the production LTS
@@ -69,13 +70,26 @@ $env:BASE_PATH = ''
 pnpm --dir site build
 ```
 
+`SITE_PUBLIC` decides whether the build is a published one. Leave it unset and every page
+carries `noindex, nofollow`, `robots.txt` disallows every crawler, and the Open Graph card
+stays the SVG. That is what keeps a preview or staging deploy from being indexed before
+the launch gate permits it. Set `SITE_PUBLIC=1` and the build instead requires
+`public/social-card.png` at exactly 1200 by 630, refuses any page still carrying a robots
+directive, and checks that `robots.txt` advertises the sitemap under the real origin.
+
+```sh
+SITE_PUBLIC=1 SITE_URL=https://docs.example.org pnpm --dir site build
+```
+
 The build stages canonical docs, runs Node tests and Astro checks with warnings treated
-as failures, emits static files to `site/dist/`, builds the local Pagefind index and
-sitemap, then blocks on broken internal links, anchors, base-path escapes, missing
+as failures, emits static files to `site/dist/`, builds the local Pagefind index, sitemap,
+and `llms.txt`, then blocks on broken internal links, anchors, base-path escapes, missing
 metadata, a missing or repeated page-level H1, duplicate element IDs, inaccessible
-unnamed links, or missing required routes.
+unnamed links, missing required routes, a sitemap entry outside the published origin and
+base, or an indexing state that disagrees with `SITE_PUBLIC`.
 Probe external sites separately with `pnpm --dir site links:external`; network failures
-are warnings because third-party availability is not a reliable build dependency.
+are warnings because third-party availability is not a reliable build dependency. Nothing
+else in the build reaches the network either, which is why the site ships no webfont.
 
 Serve the result with any static file server. For example, from `site/`:
 
@@ -119,6 +133,7 @@ and use:
 - `PNPM_VERSION`: `11.25.0`
 - `SITE_URL`: the final `https://` origin
 - `BASE_PATH`: unset for a root or custom-domain deployment
+- `SITE_PUBLIC`: unset until publication is authorized, then `1`
 
 Cloudflare Git integration supplies branch and pull-request previews after a maintainer
 connects it. No `wrangler.toml` is used. When the custom domain changes, update
@@ -131,8 +146,14 @@ The site supports a repository base path. This produces the shape for
 `https://wizards-ecosystem.github.io/wizards-ink/`:
 
 ```sh
-SITE_URL=https://wizards-ecosystem.github.io BASE_PATH=/wizards-ink pnpm --dir site build
+MSYS_NO_PATHCONV=1 SITE_URL=https://wizards-ecosystem.github.io BASE_PATH=/wizards-ink pnpm --dir site build
 ```
+
+Git Bash rewrites a leading-slash argument into a Windows path, so without
+`MSYS_NO_PATHCONV=1` the base arrives as `C:/Program Files/Git/wizards-ink`. A mangled
+base stays self-consistent across canonical URLs, internal links, and the sitemap, so the
+build refuses any `BASE_PATH` that is not a slash-separated URL path rather than shipping
+one nothing downstream would notice. PowerShell and CI need no such prefix.
 
 The checked-in site workflow validates exactly that shape and uploads `site/dist/` as a
 build artifact. It deliberately does not deploy. A maintainer must authorize and add the
@@ -157,12 +178,15 @@ Before the first public deployment, a maintainer must:
 2. connect the repository and preview builds in that host's UI;
 3. choose the public domain and set the exact `SITE_URL` (and `BASE_PATH` if needed);
 4. set the repository homepage after the site is public;
-5. rasterize `public/social-card.svg` to a 1200 by 630 PNG for the site's Open Graph
-   metadata and update both metadata paths, because major social crawlers do not reliably
-   accept SVG preview images;
+5. rasterize `public/social-card.svg` to a 1200 by 630 PNG at `public/social-card.png`,
+   because major social crawlers do not reliably accept SVG preview images. The build
+   enforces this: `SITE_PUBLIC=1` fails without a PNG of exactly that size, so no
+   metadata path needs editing by hand;
 6. rasterize the same canonical artwork to a separate 1280 by 640 PNG and set it as the
-   GitHub repository social preview; and
-7. decide whether GitHub Discussions should be enabled before adding any Discussions
+   GitHub repository social preview;
+7. set `SITE_PUBLIC=1` in the host's build environment, which is the one switch that
+   turns indexing on; and
+8. decide whether GitHub Discussions should be enabled before adding any Discussions
    link. The current Community page uses Contributions and Issues only.
 
 These are external publication decisions, not build blockers. No credentials or paid

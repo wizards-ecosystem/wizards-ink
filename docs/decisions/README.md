@@ -126,6 +126,7 @@ date nor untracked prose silently wins.
 | [0116](0116-map-literal-collisions-are-explicit-abandonment.md) | Map literal collisions retain displaced values for ordered structural cleanup before result delivery |
 | [0117](0117-one-spelling-per-loop-intent.md) | One canonical spelling per loop intent: `for`, `while`, `loop` |
 | [0118](0118-unreleased-migrations-close-with-their-spelling.md) | Pre-release migration clauses close with their spelling; an invalid import gains no binding |
+| [0119](0119-a-rejected-import-is-a-mark.md) | A rejected import answers queries under its own fix-it and binds nothing |
 
 ## Researched and not taken
 

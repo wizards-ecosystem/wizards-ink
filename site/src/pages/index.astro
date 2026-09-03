@@ -10,11 +10,35 @@ const capabilityTranscript = `$ wzi capabilities examples/site/authority.wzi\n${
 const denialTranscript = `$ wzi run examples/site/authority.wzi --allow io\n${denied.trimEnd()}`;
 const typedHoleCommand =
   "$ wzi check --format json examples/site/diagnostics/typed_hole.wzi";
+
+const repository = "https://github.com/wizards-ecosystem/wizards-ink";
+const canonical = Astro.site
+  ? new URL(Astro.url.pathname, Astro.site).href
+  : undefined;
+
+// Wizzy is source-only, so the repository is the thing being described. Nothing here
+// asserts more than the status page does.
+const structuredData = {
+  "@context": "https://schema.org",
+  "@type": "SoftwareSourceCode",
+  name: "Wizzy",
+  alternateName: "Wizards Ink",
+  description:
+    "An experimental, pre-0.1, source-only language for readable systems software, with value semantics, structured concurrency, inferred effects, and compiler-reported authority.",
+  ...(canonical ? { url: canonical } : {}),
+  codeRepository: repository,
+  runtimePlatform: "Wizzy bytecode VM",
+  license: [
+    "https://spdx.org/licenses/MIT.html",
+    "https://spdx.org/licenses/Apache-2.0.html",
+  ],
+};
 ---
 
 <BaseLayout
   title="Wizzy | Readable systems programming"
   description="Wizzy is an experimental language for readable systems software, with value semantics, structured concurrency, and compiler-checked authority."
+  structuredData={structuredData}
 >
   <section class="hero" aria-labelledby="hero-title">
     <div class="shell hero-grid">

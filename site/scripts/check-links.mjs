@@ -2,6 +2,8 @@ import { access, readFile, readdir, stat } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse } from "parse5";
+import { normalizedBase } from "./route-manifest.mjs";
+import { sitePublic } from "./site-metadata.mjs";
 
 const siteRoot = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -10,13 +12,10 @@ const siteRoot = path.resolve(
 const outputRoot = path.join(siteRoot, "dist");
 const externalMode = process.argv.includes("--external");
 const base = normalizedBase(process.env.BASE_PATH);
+const indexable = sitePublic();
+const rasterSocialImage = /\.(?:png|jpe?g)$/i;
 const basePrefix = base === "/" ? "" : base;
 const origin = new URL(process.env.SITE_URL ?? "https://wizzy.invalid");
-
-function normalizedBase(value) {
-  if (!value || value === "/") return "/";
-  return `/${value.replace(/^\/+|\/+$/g, "")}`;
-}
 
 async function filesBelow(directory) {
   const files = [];
@@ -184,6 +183,20 @@ function checkPageStructure(file, facts) {
   ) {
     throw new Error(`${label}: missing absolute production og:image`);
   }
+  if (indexable && !rasterSocialImage.test(new URL(socialImage).pathname)) {
+    throw new Error(
+      `${label}: a published build needs a raster og:image, not ${socialImage}`,
+    );
+  }
+  const robots = metadataValue(facts.elements, "name", "robots");
+  if (indexable && robots) {
+    throw new Error(`${label}: published build still carries robots=${robots}`);
+  }
+  if (!indexable && robots !== "noindex, nofollow") {
+    throw new Error(
+      `${label}: an unpublished build must carry robots=noindex, nofollow`,
+    );
+  }
   for (const image of facts.elements.filter(
     (element) => element.tagName === "img",
   )) {
@@ -265,6 +278,7 @@ async function checkInternal(pages) {
     "community/index.html",
     "404.html",
     "robots.txt",
+    "llms.txt",
     "sitemap-index.xml",
   ]) {
     try {
@@ -381,15 +395,29 @@ async function checkInternal(pages) {
   if (!roadmap.includes("/edit/main/ROADMAP.md")) {
     failures.push("staged edit link does not point at ROADMAP.md");
   }
+  // A base path that survived shell mangling stays self-consistent across canonical
+  // URLs and internal links, so the published origin is checked here directly.
+  const publicPrefix = `${origin.origin}${basePrefix}/`;
   for (const file of outputFiles.filter((candidate) =>
-    /^(?:robots\.txt|sitemap.*\.xml)$/.test(candidate),
+    /^sitemap.*\.xml$/.test(candidate),
   )) {
     const source = await readFile(
       path.join(outputRoot, ...file.split("/")),
       "utf8",
     );
-    if (/localhost|\.invalid/.test(source))
-      failures.push(`${file} contains a placeholder origin`);
+    for (const [, location] of source.matchAll(/<loc>([^<]+)<\/loc>/g)) {
+      if (!location.startsWith(publicPrefix))
+        failures.push(`${file}: ${location} is not under ${publicPrefix}`);
+    }
+  }
+  const robotsTxt = await readFile(path.join(outputRoot, "robots.txt"), "utf8");
+  if (/localhost|\.invalid/.test(robotsTxt))
+    failures.push("robots.txt contains a placeholder origin");
+  if (indexable) {
+    if (!robotsTxt.includes(`Sitemap: ${publicPrefix}sitemap-index.xml`))
+      failures.push("robots.txt does not advertise the published sitemap");
+  } else if (!/^Disallow: \/$/m.test(robotsTxt)) {
+    failures.push("an unpublished build must disallow crawlers in robots.txt");
   }
   if (failures.length) {
     throw new Error(

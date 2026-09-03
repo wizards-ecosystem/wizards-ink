@@ -74,8 +74,9 @@ v0.2 and the interval has to run through a whole version from the last accepted 
   `deterministic` scope buys.
 - Reproducible builds are a v0.4 gate, not a current property. Runtime behavior varies
   through declared host effects and through concurrency.
-- `CONSIDERATIONS.md` is a nonnormative recovery ledger and a record of historical design
-  review. Accepted ADRs and the spec override it.
+- Everything under [docs/research/](docs/research/) is evidence, not law: dated passes and
+  ledgers kept so a conclusion can be traced to what justified it. Accepted ADRs and the
+  spec override all of it.
 
 ## Performance evidence
 

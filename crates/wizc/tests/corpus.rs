@@ -154,10 +154,8 @@ fn the_prelude_holds_itself_to_the_corpus_standard() {
     );
 }
 
-/// A sketch that names no accepted record is a proposal, and proposals go through
-/// the decision process rather than into the corpus. The line is also what keeps
-/// the directory current: when a feature lands its sketch is promoted or deleted,
-/// and the record named here is where a reader checks which happened.
+/// A sketch naming no accepted record is a proposal, and proposals go through the
+/// decision process rather than into the corpus.
 #[test]
 fn every_future_sketch_names_what_delivers_it() {
     let mut failures = Vec::new();
@@ -177,8 +175,7 @@ fn every_future_sketch_names_what_delivers_it() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-/// The sketches are exempt from the grammar, not from the naming rule every other
-/// file the compiler reads follows ([ADR-0075]). `01-effects.wzi` was a module
+/// Exempt from the grammar, not from [ADR-0075]. `01-effects.wzi` was a module
 /// filename the compiler itself rejects.
 #[test]
 fn every_future_sketch_has_a_canonical_module_filename() {

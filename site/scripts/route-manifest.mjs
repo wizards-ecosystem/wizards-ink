@@ -153,6 +153,25 @@ for (const name of [
   );
 }
 
+const basePathSegment = /^[A-Za-z0-9._~-]+$/;
+
+// Git Bash rewrites a leading-slash value into a Windows path, so BASE_PATH=/wizards-ink
+// arrives as C:/Program Files/Git/wizards-ink. That mangled base stays self-consistent
+// across canonical URLs, internal links, and the sitemap, so it has to be refused here.
+export function normalizedBase(value) {
+  if (!value || value === "/") return "/";
+  const segments = value.split("/").filter(Boolean);
+  if (
+    segments.length === 0 ||
+    !segments.every((segment) => basePathSegment.test(segment))
+  ) {
+    throw new Error(
+      `BASE_PATH must be a slash-separated URL path such as /wizards-ink, not ${JSON.stringify(value)}. On Git Bash, prefix the command with MSYS_NO_PATHCONV=1.`,
+    );
+  }
+  return `/${segments.join("/")}`;
+}
+
 export function toPosix(value) {
   return value.split(path.sep).join("/");
 }

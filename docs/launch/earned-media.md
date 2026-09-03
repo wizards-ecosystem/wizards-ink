@@ -146,8 +146,8 @@ for missing prior art.
 **Are the benchmarks credible?**
 
 Lead with the limitations: seven purpose-built memory workloads, five samples, one
-Windows machine, paired Go programs, ratios from 0.205x to 1.346x, and a source-bound
-schema-3 record. Link raw JSON, both sources, runner, environment and every row. The
+Windows machine, paired Go programs, ratios from 0.226x to 1.284x in the current
+retained record, and a source-bound schema-3 record. Link raw JSON, both sources, runner, environment and every row. The
 record validates the project's gate, not general superiority.
 
 **Is the language sound or formally verified?**

@@ -5,7 +5,8 @@
 - Amends: [ADR-0028](0028-stdlib-scope.md)
 - Amended by: [ADR-0093](0093-an-import-may-name-a-type.md),
   [ADR-0118](0118-unreleased-migrations-close-with-their-spelling.md) (an invalid
-  import gains no binding)
+  import gains no binding), [ADR-0119](0119-a-rejected-import-is-a-mark.md) (it answers
+  queries anyway)
 
 ## Problem
 

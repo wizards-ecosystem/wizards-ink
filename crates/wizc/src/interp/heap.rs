@@ -59,8 +59,7 @@ pub struct RuntimeCounters {
     pub deferred_drained: u64,
     pub deferred_turns: u64,
     pub max_deferred_batch: u64,
-    /// Values retired outside a scheduler turn. Only teardown reaches this:
-    /// everything a running program defers is retired at the per-turn budget.
+    /// Values retired outside a scheduler turn. Only teardown reaches this.
     pub unbudgeted_drained: u64,
 }
 
@@ -147,8 +146,7 @@ struct Engine {
     next_task: u64,
     tasks: HashMap<u64, DeferredQueue>,
     /// Drops left by a retired green thread. They keep the scheduler's per-turn
-    /// budget ([ADR-0018]) instead of being paid for in one step at retirement;
-    /// only teardown, which has no next turn, drains them whole.
+    /// budget ([ADR-0018]); only teardown drains them whole.
     orphaned: DeferredQueue,
     live: u64,
     counters: RuntimeCounters,
@@ -419,15 +417,10 @@ pub(crate) fn return_deferred_chunk(values: Vec<Value>, orphaned: bool) {
     assert!(returned, "deferred work belongs to an active heap task");
 }
 
-/// Teardown only: no turn remains to pay a budget, so what a program left
-/// behind is retired here rather than leaked past the counters.
+/// Teardown only: no turn remains to pay a budget.
 ///
-/// The queue has no owning task, so it is shared by every VM on this thread.
-/// A VM that leaves while another still has tasks is not the last turn: it
-/// leaves the work to whoever is still running, and only the machine that
-/// finds no task left pays for it. Without that test, tearing down one VM
-/// would drain another program's pending drops in one step, mid-run, which is
-/// the latency [ADR-0018] forbids rather than the shutdown it allows.
+/// The queue is shared by every VM on this thread, so a machine that leaves
+/// while another still has tasks is not the last turn and drains nothing.
 pub(crate) fn drain_orphaned_deferred() {
     let measured = tracking();
     let chunks = engine(|engine| {
@@ -476,8 +469,7 @@ pub(crate) fn reset_counters() {
                 .active_frame
                 .as_ref()
                 .map_or(0, |(_, frame)| frame.count as u64);
-        // Orphans are pending work with no task, so a recount that skipped them
-        // would start below zero and underflow on the next drain.
+        // Skipping orphans here underflows on the next drain.
         let deferred = engine.orphaned.len as u64
             + engine
                 .tasks
@@ -1049,8 +1041,7 @@ mod tests {
         assert_eq!(counters().deferred_turns, 1);
         assert_eq!(counters().max_deferred_batch, 256);
 
-        // Retirement hands the rest to the scheduler rather than paying for it
-        // in one unbounded step ([ADR-0018]).
+        // Retirement hands the rest to the scheduler ([ADR-0018]).
         first.finish();
         assert_eq!(counters().deferred, 768);
         assert_eq!(counters().deferred_drained, 256);
@@ -1063,8 +1054,7 @@ mod tests {
         assert_eq!(counters().deferred_turns, 4);
     }
 
-    /// Two VMs share one thread's engine, so the queue with no owning task is
-    /// shared too. The first to leave is not the last turn.
+    /// The first of two VMs to leave is not the last turn.
     #[test]
     fn a_departing_machine_leaves_orphans_to_whoever_is_still_running() {
         let mut leaving = TaskContext::new(true);
@@ -1112,8 +1102,6 @@ mod tests {
         assert_eq!(counters().deferred, 1024, "retirement drains nothing");
         assert_eq!(counters().deferred_drained, 0);
 
-        // With no task active the orphaned chunks are still reachable, so a
-        // scheduler turn retires them at its budget.
         super::super::value::drain_deferred(256);
         assert_eq!(counters().deferred, 768);
         assert_eq!(counters().max_deferred_batch, 256);

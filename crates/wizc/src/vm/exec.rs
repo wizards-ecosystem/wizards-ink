@@ -429,9 +429,7 @@ impl Drop for Vm<'_> {
                 heap.finish();
             }
         }
-        // Retirement hands a thread's remaining drops to the scheduler, which
-        // pays for them a budget at a time. Here the scheduler is gone, so this
-        // is the one drain the per-turn bound does not cover.
+        // The scheduler is gone, so this is the one drain the bound misses.
         heap::drain_orphaned_deferred();
     }
 }
@@ -3935,9 +3933,7 @@ impl<'a> Vm<'a> {
         if let Some(heap) = &mut task.heap {
             heap.finish();
         }
-        // Retirement inherits the thread's remaining drops, so it pays one
-        // budget here as well as on each park: the queue then drains at the
-        // rate threads retire instead of growing with them.
+        // Pay a budget here too, so the queue drains at the rate threads retire.
         drain_deferred(DEFERRED_DROP_BUDGET);
         self.free_tasks.insert(id);
     }

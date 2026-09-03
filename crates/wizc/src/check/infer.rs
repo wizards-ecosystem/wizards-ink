@@ -204,6 +204,9 @@ enum Resolved {
     EnumType(EnumId),
     StructType(StructId),
     Module(ModuleId),
+    /// A name a rejected import would have bound. The module is present when
+    /// only the `as` clause was missing ([ADR-0119]).
+    MarkedImport(Option<ModuleId>),
     AmbiguousBuiltin,
     Unknown,
 }
@@ -1064,6 +1067,9 @@ impl<'a> Checker<'a> {
         if let Some(&id) = module.imports.get(name) {
             return Resolved::Module(id);
         }
+        if let Some(&marked) = module.marked_imports.get(name) {
+            return Resolved::MarkedImport(marked);
+        }
         let variants = self.world.bare_variants(self.module_id, name);
         if !variants.is_empty() {
             return match module.types.get(name).copied() {
@@ -1634,6 +1640,7 @@ impl<'a> Checker<'a> {
                 );
                 Ty::Error
             }
+            Resolved::MarkedImport(_) => Ty::Error,
             Resolved::AmbiguousBuiltin => {
                 self.error(
                     "ambiguous-name",
@@ -1685,9 +1692,10 @@ impl<'a> Checker<'a> {
             && !optional
         {
             match self.resolve_field_base_name(base_name, &name.text) {
-                Resolved::Module(id) => {
+                Resolved::Module(id) | Resolved::MarkedImport(Some(id)) => {
                     return self.module_member(expr, id, name, span);
                 }
+                Resolved::MarkedImport(None) => return Ty::Error,
                 Resolved::EnumType(id) => {
                     return self.variant_value(expr, id, name, span);
                 }
@@ -4115,7 +4123,7 @@ impl<'a> Checker<'a> {
             && !optional
         {
             match self.resolve_field_base_name(&base_name, &name.text) {
-                Resolved::Module(module) => {
+                Resolved::Module(module) | Resolved::MarkedImport(Some(module)) => {
                     let module_name = self.world.module(module).name.clone();
                     match self.world.declared_type(module, &name.text) {
                         Some(TypeDef::Struct(id)) => {
@@ -4356,8 +4364,7 @@ impl<'a> Checker<'a> {
         {
             let target = candidates[0];
             self.restore(checkpoint);
-            // A target with no first parameter carries no receiver context, so the
-            // base is inferred on its own rather than answered as an error type.
+            // No first parameter means no receiver context to infer against.
             recv_ty = match self.contextual_receiver_expected(target) {
                 Some((expected, _, true)) => {
                     let receiver = self.check_place(base, true);
@@ -4578,8 +4585,8 @@ impl<'a> Checker<'a> {
                     let shown = self.show(&recv_ty);
                     let mut message =
                         format!("no in-scope function `{}` takes {shown} first", name.text);
-                    // A map entry has two identities, so naming only the one that
-                    // failed leaves the reader looking at a signature that matches.
+                    // Naming only the failed identity leaves the reader looking at
+                    // a signature that matches.
                     match &map_place {
                         Some((place_ty, true)) => {
                             let place = self.show(place_ty);

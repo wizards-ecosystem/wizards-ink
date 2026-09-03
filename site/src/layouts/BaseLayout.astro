@@ -1,21 +1,32 @@
 ---
 import SiteHeader from "../components/SiteHeader.astro";
 import { sitePath } from "../lib/urls";
+import {
+  siteName,
+  sitePublic,
+  socialCard,
+  socialImageAlt,
+  socialImageHeight,
+  socialImageWidth,
+} from "../../scripts/site-metadata.mjs";
 import "../styles/tokens.css";
 import "../styles/homepage.css";
 
 interface Props {
   title: string;
   description: string;
+  structuredData?: Record<string, unknown>;
 }
 
-const { title, description } = Astro.props;
+const { title, description, structuredData } = Astro.props;
 const canonical = Astro.site
   ? new URL(Astro.url.pathname, Astro.site)
   : undefined;
-const socialCard = Astro.site
-  ? new URL(sitePath("social-card.svg"), Astro.site)
-  : sitePath("social-card.svg");
+const indexable = sitePublic();
+const card = socialCard(indexable);
+const socialImage = Astro.site
+  ? new URL(sitePath(card.file), Astro.site).href
+  : sitePath(card.file);
 ---
 
 <!doctype html>
@@ -25,16 +36,42 @@ const socialCard = Astro.site
     <meta name="viewport" content="width=device-width" />
     <meta name="generator" content={Astro.generator} />
     <meta name="description" content={description} />
-    <meta name="theme-color" content="#241345" />
+    {!indexable && <meta name="robots" content="noindex, nofollow" />}
+    <meta
+      name="theme-color"
+      content="#fffaf0"
+      media="(prefers-color-scheme: light)"
+    />
+    <meta
+      name="theme-color"
+      content="#100d15"
+      media="(prefers-color-scheme: dark)"
+    />
     <meta property="og:type" content="website" />
-    <meta property="og:site_name" content="Wizzy" />
+    <meta property="og:site_name" content={siteName} />
+    <meta property="og:locale" content="en" />
     <meta property="og:title" content={title} />
     <meta property="og:description" content={description} />
-    <meta property="og:image" content={socialCard.toString()} />
+    {canonical && <meta property="og:url" content={canonical.href} />}
+    <meta property="og:image" content={socialImage.toString()} />
+    <meta property="og:image:type" content={card.type} />
+    <meta property="og:image:width" content={String(socialImageWidth)} />
+    <meta property="og:image:height" content={String(socialImageHeight)} />
+    <meta property="og:image:alt" content={socialImageAlt} />
     <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:image:alt" content={socialImageAlt} />
     {canonical && <link rel="canonical" href={canonical} />}
     <link rel="icon" href={sitePath("favicon.svg")} type="image/svg+xml" />
     <title>{title}</title>
+    {
+      structuredData && (
+        <script
+          type="application/ld+json"
+          is:inline
+          set:html={JSON.stringify(structuredData)}
+        />
+      )
+    }
     <script is:inline>
       (() => {
         const saved = localStorage.getItem("starlight-theme");

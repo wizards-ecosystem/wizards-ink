@@ -155,6 +155,13 @@ impl Import {
     pub fn bound_name(&self) -> Option<&Name> {
         self.binding.as_ref()
     }
+
+    /// The compiler's own machine-applicable insertion, read back. It resolves
+    /// to a mark, never to a binding, so [`Import::bound_name`] still answers
+    /// `None` ([ADR-0119]).
+    pub fn recovered_name(&self) -> Option<&Name> {
+        self.binding.is_none().then(|| self.path.last()).flatten()
+    }
 }
 
 #[derive(Clone, Debug)]

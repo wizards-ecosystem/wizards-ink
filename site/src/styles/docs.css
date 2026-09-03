@@ -88,10 +88,24 @@ header.header {
   padding-top: 1.15em;
 }
 
-.sl-markdown-content table {
-  display: block;
+.sl-markdown-content :is(h1, h2, h3, h4) {
+  text-wrap: balance;
+}
+
+.sl-markdown-content :is(p, li) {
+  text-wrap: pretty;
+  overflow-wrap: break-word;
+}
+
+/* The wrapper scrolls so the table keeps its semantics, and it takes focus so the
+   scroll is reachable without a pointer. */
+.sl-markdown-content .table-scroll {
   max-width: 100%;
   overflow-x: auto;
+  overscroll-behavior-x: contain;
+}
+
+.sl-markdown-content table {
   border-collapse: collapse;
 }
 
@@ -116,6 +130,12 @@ header.header {
 .canonical-note {
   color: var(--sl-color-gray-3);
   font-size: 0.84rem;
+}
+
+/* WCAG 2.2 target size: padding grows the hit area without changing the inline
+   layout the responsive rules below depend on. */
+.wiz-doc-nav a {
+  padding-block: 0.7rem;
 }
 
 @media (max-width: 74rem) {

@@ -4,6 +4,16 @@ import { satteri } from "@astrojs/markdown-satteri";
 import mdx from "@astrojs/mdx";
 import starlight from "@astrojs/starlight";
 import canonicalDocsIntegration from "./scripts/docs-integration.mjs";
+import { normalizedBase } from "./scripts/route-manifest.mjs";
+import tableScroll from "./scripts/table-scroll.mjs";
+import {
+  siteDescription,
+  socialCard,
+  socialImageAlt,
+  socialImageHeight,
+  socialImageWidth,
+  sitePublic,
+} from "./scripts/site-metadata.mjs";
 import { stageDocs } from "./scripts/stage-docs.mjs";
 
 await stageDocs();
@@ -14,17 +24,15 @@ const wziGrammar = JSON.parse(
   ),
 );
 
-function normalizedBase(value) {
-  if (!value || value === "/") return "/";
-  return `/${value.replace(/^\/+|\/+$/g, "")}`;
-}
-
 const base = normalizedBase(process.env.BASE_PATH);
 const site = process.env.SITE_URL;
+const indexable = sitePublic();
 const asset = (name) => `${base === "/" ? "" : base}/${name}`;
+
+const card = socialCard(indexable);
 const socialImage = site
-  ? new URL(asset("social-card.svg"), site).href
-  : asset("social-card.svg");
+  ? new URL(asset(card.file), site).href
+  : asset(card.file);
 
 export default defineConfig({
   site,
@@ -33,6 +41,7 @@ export default defineConfig({
   trailingSlash: "always",
   markdown: {
     processor: satteri({
+      hastPlugins: [tableScroll()],
       features: {
         smartPunctuation: { quotes: true, dashes: false, ellipses: false },
       },
@@ -43,8 +52,7 @@ export default defineConfig({
     canonicalDocsIntegration(),
     starlight({
       title: "Wizzy",
-      description:
-        "Readable systems programming with compiler-checked authority.",
+      description: siteDescription,
       favicon: "favicon.svg",
       disable404Route: true,
       credits: false,
@@ -75,13 +83,57 @@ export default defineConfig({
         styleOverrides: { borderRadius: "0.55rem" },
       },
       head: [
-        { tag: "meta", attrs: { name: "theme-color", content: "#241345" } },
-        { tag: "meta", attrs: { property: "og:site_name", content: "Wizzy" } },
+        {
+          tag: "meta",
+          attrs: {
+            name: "theme-color",
+            content: "#fffaf0",
+            media: "(prefers-color-scheme: light)",
+          },
+        },
+        {
+          tag: "meta",
+          attrs: {
+            name: "theme-color",
+            content: "#100d15",
+            media: "(prefers-color-scheme: dark)",
+          },
+        },
         { tag: "meta", attrs: { property: "og:image", content: socialImage } },
         {
           tag: "meta",
-          attrs: { name: "twitter:card", content: "summary_large_image" },
+          attrs: { property: "og:image:type", content: card.type },
         },
+        {
+          tag: "meta",
+          attrs: {
+            property: "og:image:width",
+            content: String(socialImageWidth),
+          },
+        },
+        {
+          tag: "meta",
+          attrs: {
+            property: "og:image:height",
+            content: String(socialImageHeight),
+          },
+        },
+        {
+          tag: "meta",
+          attrs: { property: "og:image:alt", content: socialImageAlt },
+        },
+        {
+          tag: "meta",
+          attrs: { name: "twitter:image:alt", content: socialImageAlt },
+        },
+        ...(indexable
+          ? []
+          : [
+              {
+                tag: "meta",
+                attrs: { name: "robots", content: "noindex, nofollow" },
+              },
+            ]),
       ],
       sidebar: [
         { label: "Home", link: "/" },

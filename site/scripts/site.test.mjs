@@ -10,7 +10,8 @@ import {
   runnableExamples,
 } from "../examples-manifest.mjs";
 import { canonicalWatchPaths } from "./docs-integration.mjs";
-import { repoRoot } from "./route-manifest.mjs";
+import { normalizedBase, repoRoot } from "./route-manifest.mjs";
+import { sitePublic, socialCard } from "./site-metadata.mjs";
 
 const siteRoot = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -65,6 +66,28 @@ test("every displayed example has canonical source and verified artifacts", asyn
       readFile(path.join(repoRoot, "examples", "site", artifact)),
     ),
   );
+});
+
+// A mangled base stays self-consistent across canonical URLs, internal links, and the
+// sitemap, so nothing downstream can notice it. It has to be refused at the source.
+test("BASE_PATH must be a URL path", () => {
+  assert.equal(normalizedBase(undefined), "/");
+  assert.equal(normalizedBase("/"), "/");
+  assert.equal(normalizedBase("wizards-ink"), "/wizards-ink");
+  assert.equal(normalizedBase("/wizards-ink/"), "/wizards-ink");
+  for (const mangled of ["C:/Program Files/Git/wizards-ink", "/a b", "//"]) {
+    assert.throws(() => normalizedBase(mangled), /BASE_PATH/);
+  }
+});
+
+test("publication switches indexing and the preview-card format", () => {
+  assert.equal(sitePublic({}), false);
+  assert.equal(sitePublic({ SITE_PUBLIC: "0" }), false);
+  assert.equal(sitePublic({ SITE_PUBLIC: "1" }), true);
+  assert.equal(sitePublic({ SITE_PUBLIC: "true" }), true);
+  assert.equal(socialCard(false).type, "image/svg+xml");
+  assert.equal(socialCard(true).file, "social-card.png");
+  assert.equal(socialCard(true).type, "image/png");
 });
 
 test("canonical watch inputs include every mapped source family", () => {

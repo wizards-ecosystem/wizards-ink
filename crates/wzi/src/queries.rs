@@ -5,12 +5,9 @@
 //! and MCP literally share this catalogue. LSP maps the editor operations it
 //! supports through [`Service`], rather than exposing every catalogue entry.
 //!
-//! One question is answered with less precision here than in the editor, and
-//! deliberately so far: catalogued `members` answers with a list, so a position
-//! that is no member access at all and one whose receiver admits nothing both
-//! answer `[]`. LSP asks [`Service::member_context`], which keeps that
-//! distinction. Widening the wire answer is a query-schema change under
-//! [ADR-0110], not a local edit.
+//! Catalogued `members` answers with a list, so "no member access" and "no
+//! candidates" both answer `[]`; LSP asks [`Service::member_context`], which
+//! keeps them apart. Widening the wire answer is an [ADR-0110] schema change.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};

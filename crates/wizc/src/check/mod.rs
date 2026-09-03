@@ -266,10 +266,9 @@ pub enum IndexKind {
     MapKey,
 }
 
-/// What an index projection names as a place, and whether it reached it through a
-/// map entry. The checker and the query API both read this table, so completion
-/// cannot assert a place identity checking never validated. An index the checker
-/// never classified is not a place.
+/// What an index projection names as a place, and whether it went through a map
+/// entry. Read by the checker and the query API, so the two cannot disagree.
+/// An index the checker never classified is not a place.
 pub fn index_projection(base: &Ty, kind: Option<IndexKind>) -> Option<(Ty, bool)> {
     match (base, kind?) {
         (Ty::List(element), IndexKind::ListIndex) => Some(((**element).clone(), false)),

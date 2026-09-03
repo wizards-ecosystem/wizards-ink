@@ -754,10 +754,8 @@ fn project_codes(modules: &[(&str, &str)]) -> Vec<&'static str> {
         .collect()
 }
 
-/// ADR-0092 sends a dot-call to the receiver type's home module and ADR-0093
-/// brings an imported type's variants into scope bare. Both move where a name
-/// resolves, and a capture summary that did not follow them would let authority
-/// arrive without a clause naming it.
+/// ADR-0092 and ADR-0093 both move where a name resolves. A capture summary that
+/// did not follow them would let authority arrive with no clause naming it.
 #[test]
 fn authority_follows_a_home_module_dot_call_and_an_imported_variant() {
     let modules = [
@@ -793,9 +791,7 @@ fn authority_cannot_hide_behind_a_home_module_dot_call() {
             ),
         ),
     ];
-    // Both the function that makes the call and its caller are named: an
-    // unclaimed effect is reported everywhere it reaches, not only where it
-    // originates.
+    // Reported everywhere it reaches, not only where it originates.
     assert_eq!(
         project_codes(&modules),
         vec!["missing-effect", "missing-effect"]

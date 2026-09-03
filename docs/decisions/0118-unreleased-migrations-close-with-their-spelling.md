@@ -5,6 +5,8 @@
 - Amends: [ADR-0081](0081-opaque-types-seal-construction.md),
   [ADR-0052](0052-imports-name-their-binding.md)
 - Extends: [ADR-0104](0104-unreleased-semantics-need-no-migration-epoch.md)
+- Amended by: [ADR-0119](0119-a-rejected-import-is-a-mark.md) (a rejected import still
+  answers queries)
 
 ## Problem
 

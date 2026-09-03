@@ -150,3 +150,33 @@ fn program_loading_follows_the_path_not_the_alias() {
     assert!(codes(&modules).is_empty());
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// [ADR-0119]: the file answers as if the fix-it had been applied, and is still
+/// rejected. Every use of the unbound name used to raise its own `unknown-name`.
+#[test]
+fn a_rejected_import_answers_and_binds_nothing() {
+    let written = module(
+        "main.wzi",
+        include_str!(
+            "fixtures/embedded/programs/imports/a_rejected_import_answers_and_binds_nothing-01.wzi"
+        ),
+    );
+    let rejected = project::analyze_source(
+        "main.wzi",
+        "main.wzi",
+        include_str!(
+            "fixtures/embedded/programs/imports/a_rejected_import_answers_and_binds_nothing-02.wzi"
+        )
+        .to_string(),
+    );
+    assert_eq!(codes(&[written]), Vec::<&str>::new());
+    assert_eq!(
+        rejected
+            .syntax_diagnostics()
+            .iter()
+            .map(|diagnostic| diagnostic.code)
+            .collect::<Vec<_>>(),
+        vec!["missing-import-alias"]
+    );
+    assert_eq!(codes(&[rejected]), Vec::<&str>::new());
+}

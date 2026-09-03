@@ -202,6 +202,9 @@ pub struct ModuleInfo {
     pub values: HashMap<String, ValueDef>,
     pub variants: HashMap<String, Vec<(EnumId, u32)>>,
     pub imports: HashMap<String, ModuleId>,
+    /// Names an invalid import would have bound, kept apart so nothing reading
+    /// `imports` can mistake one for a binding ([ADR-0119]).
+    pub marked_imports: HashMap<String, Option<ModuleId>>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -1177,10 +1180,8 @@ impl World {
         (owner == module).then_some(def)
     }
 
-    /// Only the compiler-owned block is searched: this answers on every
-    /// `Name.member`, and scanning every enum in the program would be paid per
-    /// access. `fs.Error` lives in that block but belongs to `fs`, so the
-    /// module still decides which names are unqualified.
+    /// Searches only the compiler-owned block: this answers on every
+    /// `Name.member`. `fs.Error` is in that block but belongs to `fs`.
     pub fn prelude_enum(&self, name: &str) -> Option<EnumId> {
         self.enums[..PRELUDE_ENUMS]
             .iter()
@@ -2219,6 +2220,7 @@ impl World {
                 .collect(),
             variants: HashMap::new(),
             imports: HashMap::new(),
+            marked_imports: HashMap::new(),
         };
 
         let modules = vec![
@@ -2228,6 +2230,7 @@ impl World {
                 values: HashMap::new(),
                 variants: HashMap::new(),
                 imports: HashMap::new(),
+                marked_imports: HashMap::new(),
             },
             std_module(
                 "fs",
@@ -2240,8 +2243,7 @@ impl World {
             std_module("random", &[B::RandomInt, B::RandomFloat], &[]),
         ];
         debug_assert_eq!(modules.len(), STD_MODULES);
-        // `prelude_enum` slices this block, and it answers on every `Name.member`,
-        // so a sixth prelude enum must not go missing in a release build.
+        // `prelude_enum` slices this block, in release too.
         assert_eq!(enums.len(), PRELUDE_ENUMS);
 
         let mut effects = Effects::default();
@@ -2295,6 +2297,7 @@ impl World {
             values: HashMap::new(),
             variants: HashMap::new(),
             imports: HashMap::new(),
+            marked_imports: HashMap::new(),
         };
 
         for item in &module.items {
@@ -2481,11 +2484,15 @@ impl World {
             let ast::Item::Import(import) = item else {
                 continue;
             };
-            let Some(binding) = import.bound_name() else {
+            // A rejected import answers under the name its fix-it would insert,
+            // and binds nothing ([ADR-0119]).
+            let marked = import.bound_name().is_none();
+            let Some(binding) = import.bound_name().or_else(|| import.recovered_name()) else {
                 continue;
             };
             let alias = binding.text.clone();
-            if !declared.insert(alias.clone()) {
+            if marked {
+            } else if !declared.insert(alias.clone()) {
                 diagnostics.push(Diagnostic::error(
                     "duplicate-name",
                     binding.span,
@@ -2494,12 +2501,17 @@ impl World {
                 continue;
             }
             let module_info = &self.modules[module_id.0 as usize];
-            if module_info.values.contains_key(&alias) || module_info.types.contains_key(&alias) {
+            let taken =
+                module_info.values.contains_key(&alias) || module_info.types.contains_key(&alias);
+            if taken && !marked {
                 diagnostics.push(Diagnostic::error(
                     "duplicate-name",
                     binding.span,
                     format!("`{alias}` is already defined in this module"),
                 ));
+                continue;
+            }
+            if taken {
                 continue;
             }
             let segments: Vec<&str> = import.path.iter().map(|n| n.text.as_str()).collect();
@@ -2551,16 +2563,25 @@ impl World {
                 }
             };
             let Some(id) = resolved else {
+                self.modules[module_id.0 as usize]
+                    .marked_imports
+                    .insert(alias, None);
                 continue;
             };
             let Some(type_name) = type_name else {
-                assert!(
+                if marked {
                     self.modules[module_id.0 as usize]
-                        .imports
-                        .insert(alias, id)
-                        .is_none(),
-                    "an import binding was overwritten"
-                );
+                        .marked_imports
+                        .insert(alias, Some(id));
+                } else {
+                    assert!(
+                        self.modules[module_id.0 as usize]
+                            .imports
+                            .insert(alias, id)
+                            .is_none(),
+                        "an import binding was overwritten"
+                    );
+                }
                 continue;
             };
             let found = self.declared_type(id, type_name);
@@ -2574,8 +2595,17 @@ impl World {
                         None => format!("`{module_name}` has no type `{type_name}`"),
                     },
                 ));
+                self.modules[module_id.0 as usize]
+                    .marked_imports
+                    .insert(alias, None);
                 continue;
             };
+            if marked {
+                self.modules[module_id.0 as usize]
+                    .marked_imports
+                    .insert(alias, None);
+                continue;
+            }
             self.modules[module_id.0 as usize].types.insert(alias, def);
         }
     }
