@@ -797,3 +797,47 @@ fn authority_cannot_hide_behind_a_home_module_dot_call() {
         vec!["missing-effect", "missing-effect"]
     );
 }
+
+/// [ADR-0120] lets one name resolve to different callees in one module, so
+/// effect inference has to follow the fall-through rather than the name. If it
+/// did not, `s.save()` would inherit the local function's empty summary and
+/// `wzi capabilities` would understate what the program can do.
+#[test]
+fn authority_follows_a_shadowed_fall_through() {
+    let modules = [
+        (
+            "store",
+            include_str!(
+                "fixtures/embedded/projects/effects/authority_follows_a_shadowed_fall_through/store.wzi"
+            ),
+        ),
+        (
+            "main",
+            include_str!(
+                "fixtures/embedded/projects/effects/authority_follows_a_shadowed_fall_through/main.wzi"
+            ),
+        ),
+    ];
+    assert_eq!(project_codes(&modules), Vec::<&str>::new());
+
+    let loaded: Vec<_> = modules
+        .iter()
+        .map(|(name, source)| {
+            project::analyze_source(name, &format!("{name}.wzi"), (*source).to_string())
+        })
+        .collect();
+    let session = Session::from_modules(loaded, 1);
+    let effects_of = |module: &str, function: &str| {
+        session
+            .effects()
+            .into_iter()
+            .find(|row| row.module == module && row.function == function)
+            .map(|row| row.effects)
+            .unwrap_or_else(|| panic!("{module}.{function} missing"))
+    };
+    // `s.save(2)` takes the local function, which does nothing.
+    assert_eq!(effects_of("main", "quiet"), Vec::<String>::new());
+    // `s.save()` falls past it to the home module's, which does.
+    assert_eq!(effects_of("main", "loud"), vec!["io".to_string()]);
+    assert_eq!(effects_of("store", "save"), vec!["io".to_string()]);
+}
