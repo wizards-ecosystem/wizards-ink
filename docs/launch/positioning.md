@@ -152,6 +152,8 @@ this directory, `STATUS.md`, the authored site pages, and the normative spec and
 documents the site stages from `docs/`. It stops at the record. Accepted decisions in
 `docs/decisions/` and dated audits in `docs/research/` are evidence of what was decided
 and when, so they are not restyled after the fact, and `docs/spec/prelude-inventory.md` is
-generated from the compiler tables rather than written. `site/scripts/site.test.mjs`
-enforces exactly this boundary; widening or narrowing it is a change to that test, not a
-judgment call per file.
+generated from the compiler tables rather than written. It also stops at anything quoted:
+a fenced block is a transcript or a program, and a transcript of a diagnostic has to match
+the compiler exactly, so restyling one would make the document wrong rather than tidy.
+`site/scripts/site.test.mjs` enforces exactly this boundary; widening or narrowing it is a
+change to that test, not a judgment call per file.

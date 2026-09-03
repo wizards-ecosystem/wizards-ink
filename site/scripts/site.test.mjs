@@ -86,7 +86,8 @@ test("canonical watch inputs include every mapped source family", () => {
 // The rule and its boundary are stated in docs/launch/positioning.md under Voice:
 // everything written to be read now, stopping at the record. Accepted decisions and
 // dated audits are evidence of what was decided and when, and the prelude inventory is
-// generated, so none of the three is restyled after the fact.
+// generated, so none of the three is restyled after the fact. Nor is anything quoted:
+// see the fence handling below.
 test("published copy does not use em dashes", async () => {
   const extensions = new Set([
     ".astro",
@@ -130,11 +131,14 @@ test("published copy does not use em dashes", async () => {
   );
   assert.ok(checked.length > 50, `too few files checked: ${checked.length}`);
   for (const file of checked) {
-    assert.doesNotMatch(
-      await readFile(file, "utf8"),
-      /\u2014/,
-      path.relative(repoRoot, file),
+    // Fenced blocks are quoted, not written: a transcript of a compiler
+    // diagnostic has to match the compiler, and a code sample has to be the
+    // code. The rule is about prose.
+    const prose = (await readFile(file, "utf8")).replace(
+      /^```[\s\S]*?^```/gm,
+      "",
     );
+    assert.doesNotMatch(prose, /\u2014/, path.relative(repoRoot, file));
   }
 });
 
