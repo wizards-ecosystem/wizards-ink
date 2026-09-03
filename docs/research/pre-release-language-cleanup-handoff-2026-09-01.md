@@ -2,6 +2,11 @@
 
 This is a nonnormative handoff for the cleanup discovered after
 [ADR-0117](../decisions/0117-one-spelling-per-loop-intent.md) split loop syntax by intent.
+
+> **Acted on, 2026-09-02.** The confirmed cleanup and decisions D1 through D3 are
+> settled in [ADR-0118](../decisions/0118-unreleased-migrations-close-with-their-spelling.md)
+> and implemented. This record stays as the analysis that produced them.
+
 ADRs and the v0.1 specification remain authoritative. No design fork below is accepted
 merely because it is recorded here.
 

@@ -9,9 +9,8 @@ const LINE_CONTINUATIONS: &str =
 const STANDALONE_NUMERIC_DOT: &str = include_str!(
     "fixtures/embedded/syntax-errors/line-continuation/a_standalone_numeric_dot_needs_a_field-01.wzi"
 );
-const REMOVED_EMPTY_MAP: &str = include_str!(
-    "fixtures/embedded/syntax-errors/type-syntax/empty_map_literal_was_removed-01.wzi"
-);
+const KEYLESS_MAP_ENTRY: &str =
+    include_str!("fixtures/embedded/syntax-errors/type-syntax/a_map_entry_needs_a_key-01.wzi");
 const TRIPLE_QUOTED_LAYOUT: &str =
     include_str!("fixtures/embedded/layout-inputs/strings/triple_quoted_blank_lines-01.wzi");
 const INLINE_TRIPLE_QUOTE: &str = include_str!(
@@ -293,8 +292,11 @@ fn a_standalone_numeric_dot_is_an_int_followed_by_a_missing_field() {
 }
 
 #[test]
-fn removed_collection_forms_name_their_replacements() {
-    assert_eq!(syntax_codes(REMOVED_EMPTY_MAP), vec!["empty-map-literal"]);
+fn a_keyless_map_entry_is_one_error_naming_the_typed_construction() {
+    assert_eq!(
+        syntax_codes(KEYLESS_MAP_ENTRY),
+        vec!["map-entry-needs-a-key"]
+    );
 }
 
 /// Both continuation directions parse, and `wzi fmt` writes the leading one

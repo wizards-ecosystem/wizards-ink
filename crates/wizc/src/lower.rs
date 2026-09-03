@@ -1796,7 +1796,7 @@ mod tests {
                 .iter()
                 .map(|diagnostic| diagnostic.code)
                 .collect::<Vec<_>>(),
-            ["opaque-keyword", "opaque-keyword"]
+            ["keyword-name", "keyword-name"]
         );
         let module = lower(source, &lexed, &parsed.tree).module;
         let Item::Struct(recovered) = &module.items[0] else {
@@ -1999,7 +1999,7 @@ mod tests {
     }
 
     #[test]
-    fn a_bare_import_has_one_exact_insertion_and_a_recovery_binding() {
+    fn a_bare_import_has_one_exact_insertion_and_no_binding() {
         let source = include_str!(
             "../tests/fixtures/embedded/templates/imports/a_bare_import_names_its_binding-01.wzi"
         );
@@ -2019,11 +2019,10 @@ mod tests {
         let Item::Import(import) = &lowered.module.items[0] else {
             panic!("expected an import")
         };
+        // The insertion is exact, and the rejected import still has no name:
+        // an accurate fix-it is not a promise about an older language ([ADR-0118]).
         assert!(import.binding.is_none());
-        assert_eq!(
-            import.bound_name().map(|name| name.text.as_str()),
-            Some("fs")
-        );
+        assert_eq!(import.bound_name(), None);
         assert_eq!(
             crate::diagnostics::apply(source, &diagnostic.fixits[0].edits).as_deref(),
             Some("import std.fs as fs\n")

@@ -12,8 +12,8 @@ fn idempotent(source: &str) -> String {
     once
 }
 
-const LEGACY_OPTION_FORMS: &str = include_str!(
-    "../../tests/fixtures/embedded/layout-inputs/type-syntax/legacy_option_forms-01.wzi"
+const EXPLICIT_OPTION_FORMS: &str = include_str!(
+    "../../tests/fixtures/embedded/layout-inputs/type-syntax/explicit_option_forms-01.wzi"
 );
 const CANONICAL_OPTION_FORMS: &str =
     include_str!("../../tests/fixtures/embedded/programs/fmt/canonical_optional_forms-01.wzi");
@@ -49,7 +49,7 @@ fn parameter_patterns_round_trip() {
 
 #[test]
 fn option_types_use_the_canonical_suffix_without_changing_meaning() {
-    assert_eq!(idempotent(LEGACY_OPTION_FORMS), CANONICAL_OPTION_FORMS);
+    assert_eq!(idempotent(EXPLICIT_OPTION_FORMS), CANONICAL_OPTION_FORMS);
 }
 
 #[test]

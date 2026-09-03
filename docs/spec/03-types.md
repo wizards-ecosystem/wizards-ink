@@ -299,7 +299,11 @@ operator works on `Result`; failure handling belongs to `try`
   buffer alive; there are no dangling views and no lifetime annotations. String slicing
   is named and uses explicit character or byte units ([chapter 8](08-strings.md)).
 - `Map<K, V>`: hash map, value semantics. Non-empty literal: `["a": 1, "b": 2]`;
-  `Map<K, V>()` constructs an empty map. The former `[:]` spelling is a migration error.
+  `Map<K, V>()` constructs an empty map, and it is the only way to write one: a literal
+  with no entries names neither the collection nor its key and value types. An entry
+  written without a key is `map-entry-needs-a-key`. `Show` renders an empty map as `[:]`,
+  which is the `["a": 1]` form with nothing in it; a rendering is not a construction, and
+  this one deliberately is not writable.
   Literal pairs are evaluated and inserted in written order. A later equal key replaces
   the stored key and value while retaining the first insertion position. Replaced linear
   values are closed after every literal operand has evaluated, newest replacement first;

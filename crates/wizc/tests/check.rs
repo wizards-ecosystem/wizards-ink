@@ -1000,7 +1000,7 @@ fn string_positions_require_explicit_units() {
     let codes = check_codes(old_positions);
     assert_eq!(codes, vec!["no-string-slice", "no-string-slice"]);
     let messages = check_messages(old_positions);
-    let slice_message = "String bracket slicing was removed — use `text.slice(range)` for Unicode code points or `text.byte_slice(range)` for UTF-8 bytes";
+    let slice_message = "a bracket does not say whether its unit is code points or bytes — use `text.slice(range)` or `text.byte_slice(range)`";
     assert_eq!(messages, vec![slice_message, slice_message]);
     assert_clean(include_str!(
         "fixtures/embedded/programs/check/string_positions_require_explicit_units-03.wzi"

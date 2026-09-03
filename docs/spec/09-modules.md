@@ -77,8 +77,11 @@ import geometry.Shape as Shape      // a pub type inside that module
 - **Case is grammar in the path too.** A `snake_case` last segment names a module and an
   `UpperCamel` one names a type, and the binding takes that segment's class:
   `import lexer.TokenKind as tok` is a naming error.
-- A bare import is `missing-import-alias` with a machine-applicable insertion of the last
-  path segment. There are no glob or selective imports.
+- A bare import is `missing-import-alias`, with a machine-applicable insertion of the last
+  path segment. The insertion is a suggestion, not a rule: an import without `as` binds
+  nothing, so its module is unreachable until the clause is written
+  ([ADR-0118](../decisions/0118-unreleased-migrations-close-with-their-spelling.md)).
+  There are no glob or selective imports.
 - Project module path components and their real `.wzi` filename stems are canonical
   `snake_case`. Renaming a module changes the path, filename, and every resolved import
   as one project transaction; an import binding rename changes only its `as` name and

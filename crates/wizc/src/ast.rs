@@ -148,10 +148,12 @@ pub struct Import {
 }
 
 impl Import {
-    /// The visible name, including the last path segment used solely to keep
-    /// checking useful after `missing-import-alias`.
+    /// The visible name, and only one the author wrote. An import missing its
+    /// `as` clause is already rejected, so lending it the last path segment
+    /// would give a rejected program the semantics of a language Wizzy no
+    /// longer has ([ADR-0118]).
     pub fn bound_name(&self) -> Option<&Name> {
-        self.binding.as_ref().or_else(|| self.path.last())
+        self.binding.as_ref()
     }
 }
 

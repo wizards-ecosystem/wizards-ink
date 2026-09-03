@@ -318,7 +318,7 @@ impl<'s> Parser<'s> {
     }
 
     fn name_keyword_diagnostic(&mut self) -> Diagnostic {
-        if matches!(self.nth(0), T::Reserved | T::Opaque) {
+        if self.nth(0) == T::Reserved {
             return self.reserved_diagnostic();
         }
         let text = self.cur_text();
@@ -330,6 +330,11 @@ impl<'s> Parser<'s> {
     }
 
     fn reserved_diagnostic(&mut self) -> Diagnostic {
+        // `opaque` is active syntax, not a word held for a future version, so
+        // it gets the same answer here as anywhere else it is misplaced.
+        if self.nth(0) == T::Opaque {
+            return self.name_keyword_diagnostic();
+        }
         let text = self.cur_text();
         let span = self.cur_span();
         match text {
@@ -359,11 +364,6 @@ impl<'s> Parser<'s> {
                 "no-unsafe",
                 span,
                 "Wizzy has no `unsafe` escape hatch — foreign authority belongs behind a component boundary",
-            ),
-            "opaque" => Diagnostic::error(
-                "opaque-keyword",
-                span,
-                "`opaque` is now the representation-sealing modifier — rename this identifier before compiling",
             ),
             // A word reserved for a decided feature says which one, and where
             // the decision is written. "Reserved" alone is a dead end; this is
@@ -1296,13 +1296,18 @@ impl<'s> Parser<'s> {
         self.advance();
         let saved = self.set_nl(false);
         self.skip_newlines();
+        // A map entry with no key. Recovering to the bracket keeps this one
+        // error instead of the cascade an absent expression would raise at the
+        // colon, the value, and the close.
         if self.at(T::Colon) {
             self.err_here(
-                "empty-map-literal",
-                "the empty-map literal `[:]` was removed — write `Map<K, V>()` with the key and value types",
+                "map-entry-needs-a-key",
+                "a map entry needs a key before `:`; an empty map is `Map<K, V>()`",
             );
-            self.advance();
-            self.expect(T::RBracket);
+            while !self.at(T::RBracket) && !self.at_eof() {
+                self.advance();
+            }
+            self.eat(T::RBracket);
             self.restore_nl(saved);
             return self.close(m, MapExpr);
         }
@@ -2272,9 +2277,9 @@ mod tests {
     }
 
     #[test]
-    fn the_claimed_opaque_word_names_its_migration() {
+    fn opaque_in_a_name_position_is_an_ordinary_keyword_name_error() {
         let source = include_str!(
-            "../../tests/fixtures/embedded/syntax-errors/type-syntax/opaque_keyword_migration-01.wzi"
+            "../../tests/fixtures/embedded/syntax-errors/type-syntax/opaque_is_a_keyword_not_a_name-01.wzi"
         );
         let lexed = lex(source);
         let parsed = parse(source, &lexed);
@@ -2283,15 +2288,12 @@ mod tests {
             parsed
                 .diagnostics
                 .iter()
-                .all(|diagnostic| diagnostic.code == "opaque-keyword"),
+                .all(|diagnostic| diagnostic.code == "keyword-name"),
             "{:?}",
             parsed.diagnostics
         );
         assert!(parsed.diagnostics.iter().all(|diagnostic| {
-            diagnostic
-                .message
-                .contains("representation-sealing modifier")
-                && diagnostic.message.contains("rename this identifier")
+            diagnostic.message == "`opaque` is a keyword and cannot be used as a name"
         }));
         assert_eq!(parsed.tree.reconstruct(&lexed, source), source);
     }
@@ -2332,7 +2334,7 @@ mod tests {
     }
 
     #[test]
-    fn an_import_without_as_is_left_for_the_migration_diagnostic() {
+    fn an_import_without_as_parses_and_is_reported_by_lowering() {
         parse_ok("import std.fs\n");
         assert_eq!(parse_codes("import std.fs as\n"), vec!["expected"]);
     }

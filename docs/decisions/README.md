@@ -125,6 +125,7 @@ date nor untracked prose silently wins.
 | [0115](0115-portable-images-are-verified-and-budgeted.md) | Portable images carry exact imports and scalar signatures, validate before effects, and execute within explicit budgets |
 | [0116](0116-map-literal-collisions-are-explicit-abandonment.md) | Map literal collisions retain displaced values for ordered structural cleanup before result delivery |
 | [0117](0117-one-spelling-per-loop-intent.md) | One canonical spelling per loop intent: `for`, `while`, `loop` |
+| [0118](0118-unreleased-migrations-close-with-their-spelling.md) | Pre-release migration clauses close with their spelling; an invalid import gains no binding |
 
 ## Researched and not taken
 

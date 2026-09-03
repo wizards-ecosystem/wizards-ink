@@ -4949,7 +4949,7 @@ impl<'a> Checker<'a> {
                     self.error(
                         "no-string-slice",
                         span,
-                        "String bracket slicing was removed — use `text.slice(range)` for Unicode code points or `text.byte_slice(range)` for UTF-8 bytes",
+                        "a bracket does not say whether its unit is code points or bytes — use `text.slice(range)` or `text.byte_slice(range)`",
                     );
                 } else {
                     self.error(

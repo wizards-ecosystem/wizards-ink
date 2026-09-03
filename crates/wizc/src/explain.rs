@@ -1062,20 +1062,6 @@ an operator.
 See docs/spec/03-types.md.",
     ),
     (
-        "empty-map-literal",
-        "\
-The old `[:]` spelling for an empty map was removed because it neither names
-the collection nor carries the key and value types.
-
-Construct the typed empty value directly:
-
-    var counts = Map<String, Int>()
-
-Non-empty maps still use literals such as `[1: 1]`.
-
-See docs/spec/03-types.md.",
-    ),
-    (
         "cannot-infer",
         "\
 There is not enough information to know this type.
@@ -1648,19 +1634,6 @@ hide the rest of the declaration. Rename the declaration and its semantic refere
 the recovered tree does not make the program valid.
 
 See docs/spec/01-lexical.md.",
-    ),
-    (
-        "opaque-keyword",
-        "\
-`opaque` became Wizzy's representation-sealing modifier in ADR-0081.
-
-Code that previously used it as an identifier must rename that declaration and all of
-its semantic references. The compiler keeps parsing the old name so this one migration
-error does not cascade, but it cannot choose a collision-free project-wide replacement
-from a single syntax occurrence.
-
-See docs/decisions/0081-opaque-types-seal-construction.md and
-docs/decisions/0075-naming-grammar-and-semantic-renames.md.",
     ),
     (
         "opaque-item",
