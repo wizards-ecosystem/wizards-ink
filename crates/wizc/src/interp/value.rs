@@ -1840,6 +1840,49 @@ mod tests {
         FormatSpec::default()
     }
 
+    /// A `Map` or `Set` used as a key is canonicalized by sorting its entries,
+    /// and each comparison walks the subkeys structurally. That is the cost the
+    /// spec now names; this pins that it is paid on content and not on
+    /// insertion history, which is the property the sort exists for.
+    #[test]
+    fn a_collection_key_is_canonical_regardless_of_how_it_was_built() {
+        let mut forward = WzMap::default();
+        forward.insert(key(Value::Int(1)), Value::Int(10));
+        forward.insert(key(Value::Int(2)), Value::Int(20));
+
+        let mut backward = WzMap::default();
+        backward.insert(key(Value::Int(2)), Value::Int(20));
+        backward.insert(key(Value::Int(9)), Value::Int(90));
+        backward.remove(&key(Value::Int(9)));
+        backward.insert(key(Value::Int(1)), Value::Int(10));
+
+        let left = key(Value::Map(Heap::new(forward)));
+        let right = key(Value::Map(Heap::new(backward)));
+        assert_eq!(left, right);
+
+        let hash = |value: &MapKey| {
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            value.hash(&mut hasher);
+            hasher.finish()
+        };
+        assert_eq!(hash(&left), hash(&right));
+
+        let mut plain = WzSet::default();
+        plain.insert(key(Value::Int(1)));
+        plain.insert(key(Value::Int(2)));
+
+        let mut churned = WzSet::default();
+        churned.insert(key(Value::Int(2)));
+        churned.insert(key(Value::Int(7)));
+        churned.remove(&key(Value::Int(7)));
+        churned.insert(key(Value::Int(1)));
+
+        let left = key(Value::Set(Heap::new(plain)));
+        let right = key(Value::Set(Heap::new(churned)));
+        assert_eq!(left, right);
+        assert_eq!(hash(&left), hash(&right));
+    }
+
     #[test]
     fn one_code_point_strings_need_no_heap_cell() {
         super::super::heap::reset_counters();

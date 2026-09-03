@@ -329,6 +329,14 @@ operator works on `Result`; failure handling belongs to `try`
   ([ADR-0097](../decisions/0097-the-ordered-containers-share-one-representation.md)).
   A `Map` and a `Set` both hold a removed entry's slot until the next compaction, so one
   that has removed most of its entries occupies about twice what its live entries need.
+  **A collection used as a key costs more than a scalar one.** A `Map` or `Set` key is
+  canonicalized so that equal content hashes and compares equal whatever order it was
+  built in or removed from, and that canonical form is a sort of its entries, whose
+  comparisons walk nested keys structurally. Keying by a `k`-entry collection is therefore
+  `k log k` comparisons of subkey-sized work, paid on each insert and lookup, and nested
+  collections multiply it at every level. Keying by a scalar, a string, or a small tuple
+  does not pay it. This is a cost, not a surprise about semantics: the answer is the same
+  either way.
   A removed key is released immediately and `Map.remove` returns the value; the tombstone
   retains neither.
 - `Deque<T>`: double-ended queue with amortized O(1) `push_front`, `push_back`,
