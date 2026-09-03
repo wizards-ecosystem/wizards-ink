@@ -3948,20 +3948,6 @@ impl<'a> Checker<'a> {
         if found.is_empty() || !self.u.is_resolved(known_first) {
             return None;
         }
-        let raw = if receiver.is_some() {
-            self.world
-                .ufcs_candidates(self.module_id, name, known_first, &self.param_bounds)
-        } else {
-            self.world.direct_receiver_candidates(
-                self.module_id,
-                name,
-                known_first,
-                &self.param_bounds,
-            )
-        };
-        if raw.is_empty() {
-            return None;
-        }
         let hidden = self
             .world
             .shadowed_direct_candidates(self.module_id, name, known_first, &self.param_bounds)

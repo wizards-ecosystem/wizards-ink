@@ -1400,19 +1400,28 @@ impl World {
         scope: ReceiverCandidateScope,
     ) -> UfcsCandidates {
         let tiers = self.receiver_candidate_tiers(module, name, receiver, caller_bounds, scope);
-        let mut past_winner = false;
+        let mut winner: Option<UfcsCandidates> = None;
         let mut shadowed = UfcsCandidates::default();
         for tier in tiers {
             let matched = tier.has_receiver_match();
-            if past_winner {
-                shadowed.functions.extend(tier.functions);
-                shadowed.builtins.extend(tier.builtins);
-                shadowed.rejected_functions.extend(tier.rejected_functions);
-                shadowed.rejected_builtins.extend(tier.rejected_builtins);
+            match (&winner, matched) {
+                (None, true) => winner = Some(tier),
+                (Some(_), _) => {
+                    shadowed.functions.extend(tier.functions);
+                    shadowed.builtins.extend(tier.builtins);
+                    shadowed.rejected_functions.extend(tier.rejected_functions);
+                    shadowed.rejected_builtins.extend(tier.rejected_builtins);
+                }
+                (None, false) => {}
             }
-            past_winner |= matched;
         }
-        self.restrict_to_use(shadowed, receiver_use)
+        // A tier that won on a bound-rejected candidate keeps the name: the author
+        // wrote that function for this receiver, so `missing-bound` is the answer
+        // rather than a silent fall-through to something that satisfies the bound.
+        winner
+            .filter(|tier| !tier.is_empty())
+            .map(|_| self.restrict_to_use(shadowed, receiver_use))
+            .unwrap_or_default()
     }
 
     pub fn ufcs_candidates_for_use(
