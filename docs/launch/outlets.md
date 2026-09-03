@@ -53,6 +53,14 @@ community, expects self-promotion to remain a minority of participation, and cur
 prevents accounts in their first 70 days from submitting new domains or using `show` or
 `announce`. It also treats content without meaningful human authorship as spam.
 
+Lobsters additionally contains AI-built project posts under a dedicated `vibecoding`
+tag, and its moderation removes showcases of AI-built work "unless they're a deep dive
+into implementation"
+([tag announcement](https://lobste.rs/s/lkngrz/new_tag_vibecoding), verified
+2026-09-02). The Wizzy submission that fits this rule is not a release announcement but
+an implementation deep-dive, for example how the acceptance corpus, ADR process, and
+retained records keep an AI-assisted compiler honest.
+
 Do not recruit an invitation for launch. If the author is already a real participant and
 eligible at Beat 1, a human-written technical submission may fit. Otherwise let another
 community member discover it organically or wait. Never coordinate votes or duplicate
@@ -74,6 +82,13 @@ argue semantics with moderators. A future reconsideration requires reading the c
 rule and obtaining a transparent moderator answer before posting. Adjacent subreddits
 are not substitutes unless their own subject and self-promotion rules genuinely fit a
 specific technical artifact.
+
+Two operational facts, verified 2026-09-02: r/programming banned all LLM-related
+content in April 2026 ([discussion](https://news.ycombinator.com/item?id=47610336)),
+so it is not a target either; and Reddit blocks automated fetching of subreddit rules,
+so every pre-submission recheck of a subreddit rule must be a person reading the
+subreddit's rules page directly in a browser, with a moderator message when the rule's
+application is unclear.
 
 ## Tier 3: later, low-probability press
 

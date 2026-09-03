@@ -108,6 +108,11 @@ moves alone. Flipping visibility is therefore one change, not a setting:
 - [ ] A first contribution can pass CI with documented tool versions and no private
   service dependency.
 - [ ] Security reports have a private route with an acknowledgement expectation.
+- [ ] The project publishes its own policy for AI-assisted incoming contributions:
+  what is accepted, what review and disclosure it requires, and how low-effort
+  generated submissions are handled. AI-heavy projects attract AI-generated pull
+  requests and reports at elevated rates, and major projects now state such policies
+  explicitly.
 - [ ] Discussion moderation and community venue ownership are explicit. Do not open a
   chat server until the maintainer can moderate it and answer support questions.
 - [ ] The maintainer has time reserved to staff launch discussion and the next 72 hours
@@ -124,6 +129,10 @@ prominent and the core path is still excellent:
   cross-machine aggregation and all raw records retained.
 - [ ] A browser playground or hermetic container runs the language tour without local
   setup.
+- [ ] The Beat 1 agent-enablement set exists at the candidate SHA: `llms.txt` linked
+  from the README and docs, Markdown routes for docs pages, an `AGENTS.md` in the
+  `wzi new` template, and the regenerated agent primer
+  ([adoption](adoption.md#agent-facing-adoption)).
 - [ ] Two external technical readers complete installation and the authority demo
   without maintainer intervention, and their friction results are fixed or documented.
 - [ ] Editor installation is one command or one marketplace action on the supported

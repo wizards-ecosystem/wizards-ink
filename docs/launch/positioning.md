@@ -109,7 +109,9 @@ it relevant. It is not the project's reason to exist. The useful AI-era observat
 that readable source and compiler-enforced contracts help both generated and human code:
 models can propose edits, humans can review small source, and the compiler can reject
 violations. This is a supporting demonstration after the systems-language and authority
-case has been made.
+case has been made. The concrete disclosure practice, one human-written statement
+repeated on every public surface plus a published accountability rule, is specified in
+[earned media](earned-media.md#ai-provenance-disclosure).
 
 Do not use any of these definitions:
 

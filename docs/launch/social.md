@@ -2,7 +2,8 @@
 
 Social work begins when there is public evidence worth amplifying. It does not create a
 separate story, simulate a community, or turn the maintainer into a full-time content
-team.
+team. The between-beat cadence it amplifies (release posts, the devlog, the newsletter
+policy, the annual survey) is owned by the [adoption system](adoption.md).
 
 External platform guidance was verified on 2026-09-01 and must be rechecked before
 execution.

@@ -52,6 +52,17 @@ Publish complete tested sources, expected output and commands for:
 Snippets are extracted from these files in CI. Do not maintain hand-copied variants for
 the website, README and kit.
 
+### Agent evaluation path
+
+Many evaluators will hand the release to a coding agent before reading anything
+themselves. Give that path its own entry point:
+
+- a link to the site's `llms.txt` and the Markdown routes for docs pages;
+- the single-file agent primer regenerated at the release SHA;
+- the `wzi mcp` setup guide with its captured, release-tested transcript; and
+- a note on what agents cannot yet be claimed to do, matching the
+  [claims matrix](claims.md) agent-writability row.
+
 ### Install and platform record
 
 For every advertised target include artifact name, target triple, build workflow,
@@ -98,6 +109,8 @@ Include:
 - contributor and governance model;
 - code of conduct and community venue;
 - license and dependency-license summary;
+- the AI-assistance disclosure statement and accountability rule, matching the
+  README's wording ([disclosure practice](earned-media.md#ai-provenance-disclosure));
 - maintainer biography limited to verifiable relevant background;
 - funding, sponsorship or employer relationships, including "none" when accurate; and
 - public contact and security contact.

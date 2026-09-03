@@ -175,6 +175,59 @@ Describe only the adapters and effect categories exercised by the release. Disti
 language authority from OS sandboxing, explain unknown/top behavior, FFI and host escape
 boundaries, and link permit/deny/bypass tests. If a class is not enforced, say so.
 
+## AI-provenance disclosure
+
+How AI assistance is disclosed is a launch-defining decision, not a FAQ entry. The
+2025 and 2026 record is consistent about what works. Cloudflare's OAuth library
+disclosed AI authorship in its README's first lines, published the prompts in commit
+history, named the human review, and its author answered every criticism personally;
+it survived intense scrutiny and even real CVEs
+([repository](https://github.com/cloudflare/workers-oauth-provider),
+[discussion](https://news.ycombinator.com/item?id=44159166)). A Rust XML library that
+disclosed "agent-made" in its launch title but not in its registry README had the gap
+itself become the story, and recovered only by shipping the fuzzing evidence skeptics
+demanded ([thread](https://news.ycombinator.com/item?id=47201816)). An agent-loop
+language project whose commit messages claimed work the commits did not contain was
+audited within hours and the hallucinated history was treated as dishonesty
+([Lobsters audit](https://lobste.rs/s/ydgmi6/i_ran_claude_loop_for_three_months_it)).
+Sources verified 2026-09-02.
+
+The practice that follows, binding for Beat 1 and after:
+
+1. **One disclosure statement, written by the maintainer, repeated on every surface.**
+   A short human-written paragraph states what AI did, what the human did, and how
+   review works. The same substance appears in the README, the site, the press kit,
+   and any package registry page. Partial disclosure on one surface but not another
+   reads as concealment.
+2. **A published accountability rule.** The form that both optimists and skeptics
+   accepted across the record is Simon Willison's: nothing ships that the author could
+   not explain to another engineer
+   ([source](https://simonw.substack.com/p/not-all-ai-assisted-programming-is)). Wizzy's
+   version can be stated from existing practice: AI drafts; the maintainer reviews
+   against the spec and ADRs; the gates, corpus, and retained records decide.
+3. **The ADR trail and acceptance corpus are the answer to "no human has a mental
+   model," so put them on stage.** Provenance, named review, and adversarial evidence
+   are exactly what skeptical threads demand. The launch post links the decision index
+   and the corpus policy directly rather than asserting review happened.
+4. **Audit the history before publishing it.** Commit messages, docs, and README lines
+   must not contain claims the code cannot back, because third parties will diff them.
+   Published provenance becomes the best marketing asset or the obituary; publish only
+   what has actually been reviewed.
+5. **Ship the adversarial evidence skeptics demand from AI-heavy projects:** fuzzing
+   or adversarial parser behavior, malformed-input handling, and honest baseline
+   numbers. When a thread demands a specific missing test, the correct response is to
+   add it publicly and quickly.
+6. **Expect elevated scrutiny and treat the first hostile bug report as the launch
+   continuing, not failing.** The security route, disclosure policy, and fast candid
+   fixes are prepared in [readiness](readiness.md) before the announcement.
+7. **Every word humans read is human-written**, per the HN rule and the same standard
+   everywhere else, and the launch surfaces should not pattern-match to generated
+   defaults in prose or design.
+
+This section owns the disclosure practice;
+[positioning](positioning.md#ai-is-an-amplifier) owns the story boundary, and ATTN-7
+still holds: AI never leads.
+
 ## Press and editorial conduct
 
 ### Pitch structure
@@ -262,4 +315,6 @@ Measure whether attention produces independent evaluation, not vanity totals:
 - downstream citations or independently written explanations.
 
 Stars, raw impressions, follower count and day-one traffic are descriptive only. They do
-not trigger roadmap changes or justify adoption claims.
+not trigger roadmap changes or justify adoption claims. Between beats, the funnel
+measures in [adoption](adoption.md#measurement-between-beats) take over from launch
+measurement.

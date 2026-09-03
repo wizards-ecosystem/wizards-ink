@@ -58,6 +58,11 @@ candidate release SHA.
    recognition before organic eligibility; do not pitch r/ProgrammingLanguages while
    its current rule rejects LLM-reliant projects; and do not submit AI-written or
    AI-edited prose to Hacker News.
+9. **Between beats.** Launch events do not create adoption on their own. After Beat 1
+   the project runs the [adoption system](adoption.md): feature-led release posts on a
+   steady cadence, a zero-install first touch, one community venue, a contributor
+   ladder, honest funding transparency, and the agent-enablement set that gives coding
+   assistants a working path into a language absent from their training data.
 
 ## Shared timing map
 
@@ -87,6 +92,9 @@ candidate release SHA.
 - [Claims matrix](claims.md) maps possible language to evidence, caveats, and surfaces.
 - [Press-kit specification](press-kit.md) lists the exact verification package to
   assemble at a candidate SHA.
+- [Adoption system](adoption.md) owns the machinery between beats: the onboarding
+  funnel, release cadence and owned audience, community architecture, contributor
+  ladder, ecosystem seeding, funding, and agent-facing enablement.
 
 ## Ownership and refresh rule
 
@@ -118,3 +126,9 @@ the maintainer rather than hidden assumptions:
 | ATTN-12 | What community and governance surface launches? | Publish the real single-maintainer decision process, a private security-report route, issues, and at most one durable discussion venue. Do not open chat until named moderation capacity exists. | [Contributor readiness](readiness.md#contributor-and-community-readiness) |
 | ATTN-13 | Which result becomes Beat 3? | Prefer a capability-security result if its model and independent reproduction are ready; otherwise choose the query-compiler result. Never announce a mixed or incomplete proof package. | [Beat 3](news-beats.md#beat-3-technical-proof) |
 | ATTN-14 | Does the press kit use personal attribution or a photo? | Use a factual maintainer biography. A photo is optional and included only with the maintainer's affirmative choice. | [Media assets](press-kit.md#media-assets) |
+| ATTN-15 | What runs between beats? | The adoption system: feature-led release posts on a steady cadence, an RSS devlog, one community venue, a maintained contributor ladder, and honest annual numbers. | [Adoption system](adoption.md) |
+| ATTN-16 | What is the zero-install first touch if the browser playground is not ready at Beat 1? | A tested broken-program exercise repository in the Ziglings style. The playground remains strongly preferred and must run the release it claims to demonstrate. | [Funnel](adoption.md#the-funnel) |
+| ATTN-17 | What agent enablement ships at Beat 1? | The linked `llms.txt`, Markdown doc routes, template `AGENTS.md`, and the agent primer; the MCP guide ships only if its transcript passes the release gate. | [Agent-facing adoption](adoption.md#agent-facing-adoption) |
+| ATTN-18 | May Wizzy claim that coding agents write it well? | Only with a published eval set and per-release pass rates, as a supporting story in its own later post. Never "AI-native" positioning. | [Claims](claims.md) and [sequencing](adoption.md#sequencing) |
+| ATTN-19 | What funding surface exists at launch? | GitHub Sponsors from the first public day, plain-terms funding transparency, and a corporate anchor treated as an earned goal, not a claim. | [Funding](adoption.md#funding-and-sustainability) |
+| ATTN-20 | How is AI assistance disclosed? | One maintainer-written disclosure statement repeated on every public surface, a published accountability rule, a pre-publication audit of history and docs for unbacked claims, and provenance published only after review. | [Disclosure practice](earned-media.md#ai-provenance-disclosure) |

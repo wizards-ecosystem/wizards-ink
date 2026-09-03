@@ -141,6 +141,7 @@ const auditSkippedPrefixes = [
 ];
 
 for (const name of [
+  "adoption.md",
   "earned-media.md",
   "news-beats.md",
   "outlets.md",
