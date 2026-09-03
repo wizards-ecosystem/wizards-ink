@@ -115,8 +115,13 @@ insertion/elision, and reuse remain v0.2 VM-engine work.
   counter-tested. Task finalization used to drain its remaining queue in one synchronous
   step, outside the accepted per-turn bound; it now hands that queue to the scheduler,
   which retires it at the same budget on each park and each retirement. VM teardown is
-  the one place that still drains whole, because no turn remains to charge, and
-  `unbudgeted_drained` counts exactly what it pays
+  the one place that still drains whole, because no turn remains to charge, and it is
+  skipped while any task is registered, so a machine leaving early cannot pay another
+  program's bill mid-run. `unbudgeted_drained` counts what teardown pays. The benchmark
+  gate does not measure this: none of its seven workloads retires a thread that still
+  holds deferred work while others run, so its deferred counters are unchanged by the
+  repair. The evidence is `a_retiring_task_hands_its_drops_to_the_scheduler` in
+  `crates/wizc/tests/memory.rs`
   ([readiness audit](docs/research/self-hosting-readiness-2026-09-01.md)). Targeted nightly
   Miri tests hold the raw allocator, reuse, and deferred paths. Representation-specialized
   slots, borrowed

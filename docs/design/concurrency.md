@@ -136,7 +136,7 @@ Two explicit constructs, v0.3:
 - **`Shared<T>`**: a reference-semantic cell with synchronized access
   (`shared.read(fn(v) {...})` / `shared.update(fn(v: inout T) {...})`). Using one adds
   the `state` effect, so shared mutation is visible in every signature that touches it.
-- **Actors**: for state with behavior: an actor owns its `var` fields; methods run one
+- **Actors**, for state with behavior: an actor owns its `var` fields; methods run one
   at a time on the actor's own green thread; calls are messages.
 
 ```wzi

@@ -101,7 +101,7 @@ trapping is right for `Int` and wrong for a `u32` that is meant to wrap.
 keeps one mechanism; a distinct `Bytes` is what the memory engine would want for
 a page-sized read that must not be element-boxed.
 
-### 3.2 No raw pointers, ever, and what that forces
+### 3.2 No raw pointers ever, and what that forces
 
 Wizzy has no way to name an address and should not acquire one for this. The
 consequence is a rule rather than a feature: **the ABI is reached through
@@ -129,7 +129,7 @@ The builtins reach the host directly today.
 `std::io::stdin().read_line` and `std::io::Write`. Every one of those is
 unavailable, differently shaped, or deliberately absent on the target.
 
-**One trait, two implementations, host and `wizos`, is the whole seam.** It
+**One trait with two implementations, host and `wizos`, is the whole seam.** It
 should be cut before it acquires more callers, and it must not be `#[cfg]`
 sprinkled through the builtin table; that is the shortcut AGENTS.md forbids.
 
@@ -254,10 +254,10 @@ almost line for line:
 
 | Layer | Wizzy | The OS |
 | --- | --- | --- |
-| 1, effects | proved by the compiler | none |
-| 2, capability values | root `Caps` injected into `main`, attenuated by ordinary methods | the bootstrap channel and what it hands over; rights attenuate on transfer (D-110) |
-| 3, launch flags | `--allow io --allow fs.read` shrinks the root before `main` | what the **spawner** chose to grant |
-| 4, manifests | derived from effects, never written | the reserved `PT_NOTE` namespace |
+| 1. effects | proved by the compiler | none |
+| 2. capability values | root `Caps` injected into `main`, attenuated by ordinary methods | the bootstrap channel and what it hands over; rights attenuate on transfer (D-110) |
+| 3. launch flags | `--allow io --allow fs.read` shrinks the root before `main` | what the **spawner** chose to grant |
+| 4. manifests | derived from effects, never written | the reserved `PT_NOTE` namespace |
 
 **Layer 3 stops being a development convenience.** On a host, `--deny-all` is a
 flag someone remembered to pass. Here, a capability the spawner did not send
@@ -290,7 +290,7 @@ behaviour by booting, and a boot per test is expensive.
 
 What has to change in the surface:
 
-- **`fs` becomes capability-first.** Not "also supports directory handles",
+- **`fs` becomes capability-first.** Not "also supports directory handles";
   there is no other form. The free functions have no implementation there.
 - **`time` splits.** Monotonic and wall are different capabilities on a machine
   that has one and not the other, which is what WASI settled on.
@@ -383,9 +383,10 @@ Written down so the answer is falsifiable rather than enthusiastic.
   are settled; its bootstrap protocol, cancellation, exit status and filesystem
   are not. Writing a runtime against an ABI in motion is how a runtime gets
   rewritten.
-- **Attention.** Wizzy's own exit gates, the memory benchmark comparison,
-  effect-aware semver, and the generated corpus harness, are unfinished. A second
-  consumer is a good forcing function only when the first one is done.
+- **Attention.** Some of Wizzy's own exit gates are unfinished: effect-aware semver and
+  the generated corpus harness. The memory benchmark comparison has since been held
+  ([results](../benchmarks/memory/RESULTS.md)). A second consumer is a good forcing
+  function only when the first one is done.
 - **The one-mechanism rule.** If the OS seam ends up as a second standard
   library rather than a second implementation of the first, the design has been
   violated rather than extended, and §9 is where that would show first.
@@ -399,7 +400,7 @@ Written down so the answer is falsifiable rather than enthusiastic.
   userland, which is a different claim, stated explicitly so the existing
   non-goal is not read as having already settled this question.
 - **No FFI is required, and none should be added for this.** §3.2.
-- **This document decides nothing.** Every fork it names, the integer schedule,
-  the component bet, the channel naming, the seam's owner, the manifest
-  placement, needs an ADR before any code, and several of them belong in the
-  OS's decision log rather than in [docs/decisions/](decisions/).
+- **This document decides nothing.** Every fork it names needs an ADR before any code:
+  the integer schedule, the component bet, the channel naming, the seam's owner, and the
+  manifest placement. Several of them belong in the OS's decision log rather than in
+  [docs/decisions/](decisions/).

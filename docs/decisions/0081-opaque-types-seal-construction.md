@@ -5,6 +5,8 @@
 - Amends: [ADR-0015](0015-object-model.md),
   [ADR-0024](0024-derived-traits.md), and
   [ADR-0039](0039-ambient-boundary.md)
+- Amended by: [ADR-0118](0118-unreleased-migrations-close-with-their-spelling.md)
+  (the identifier migration clause)
 
 ## Problem
 

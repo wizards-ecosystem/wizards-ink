@@ -117,10 +117,6 @@ impl Effects {
         self.by_path.get(&(Some(module), path.to_string())).copied()
     }
 
-    pub fn lookup_visible(&self, module: ModuleId, path: &str) -> Option<EffectId> {
-        self.lookup_in(module, path).or_else(|| self.lookup(path))
-    }
-
     pub fn path(&self, id: EffectId) -> &str {
         &self.infos[id.0 as usize].path
     }

@@ -29,13 +29,24 @@ comparable: nothing regressed, and same-frame reuse moved from 1.492× to 1.284�
 edge of the gate it was 0.008× inside. It remains source-bound evidence on one machine,
 not a general speed or variance claim.
 
-The record also carries `unbudgeted_drained`, which counts values retired outside a
-scheduler turn. Only VM teardown reaches it, and the counters show what that means in
-practice: a program whose large drop happens as its last act has no remaining turns to
-spread the work over, so it pays at exit. `green_fanout` retires all 98,976 of its
-deferred values there, and `deep_drop` retires 1,992,576 of its 1,998,976 after 25
-budgeted turns. The per-turn bound is a latency law about threads that are still
-running; at teardown none is.
+**These seven workloads cannot see that repair, and their counters say so.** Every
+deferred-drop counter in this record is byte-identical to the 2026-09-01 one:
+`peak_deferred`, `deferred_enqueued`, `deferred_drained`, `deferred_turns`, and
+`max_deferred_batch` all match, row for row. That is not a null result about the repair;
+it is a fact about the gate. None of these workloads retires a green thread that is still
+holding deferred work while other threads run, which is the only shape the repair changes.
+`green_fanout` defers all 98,976 of its values in `main` after the joins, and `deep_drop`
+is sequential, so in both the queue simply outlives the program either way.
+
+The new `unbudgeted_drained` field counts values retired outside a scheduler turn. Only
+teardown reaches it, and the counters show what that costs: `green_fanout` retires all
+98,976 there, and `deep_drop` retires 1,992,576 of its 1,998,976 after 25 budgeted turns.
+A program whose large drop is its last act has no remaining turns to spread the work over.
+The per-turn bound is a latency law about threads that are still running; at teardown none
+is. The evidence that the retirement path is bounded is
+`a_retiring_task_hands_its_drops_to_the_scheduler` in `crates/wizc/tests/memory.rs`, not
+this gate, and adding a workload of that shape here would be the honest way to close the
+distance.
 
 ## Source-bound run, 2026-09-01 (schema 3)
 

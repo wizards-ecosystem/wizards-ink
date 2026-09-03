@@ -717,3 +717,34 @@ fn a_name_nothing_mentions_is_still_reported() {
     ));
     assert_eq!(found, vec!["unused-binding"], "{found:?}");
 }
+
+/// Recovery counts depth and stops at a brace it did not open. Before it did
+/// either, a keyless map entry consumed forward to the first `]` anywhere in
+/// the file, so an unclosed one swallowed every following item and a nested
+/// list ended the literal early and stranded its own bracket.
+#[test]
+fn a_keyless_map_entry_does_not_eat_the_rest_of_the_file() {
+    let unclosed = include_str!(
+        "fixtures/embedded/syntax-errors/resilience/a_keyless_map_entry_does_not_eat_the_rest_of_the_file-01.wzi"
+    );
+    let found = codes(unclosed);
+    assert!(found.contains(&"map-entry-needs-a-key"), "{found:?}");
+    // The literal is unclosed, so the bracket is still reported, and `later`
+    // is still a function whose body resolved: nothing after the mistake was
+    // consumed into it.
+    assert!(found.contains(&"expected"), "{found:?}");
+    assert!(!found.contains(&"unknown-name"), "{found:?}");
+
+    let nested = include_str!(
+        "fixtures/embedded/syntax-errors/resilience/a_keyless_map_entry_does_not_eat_the_rest_of_the_file-02.wzi"
+    );
+    // One syntax error, not a stray-bracket cascade behind it.
+    assert_eq!(
+        wizc::syntax::parser::parse(nested, &lexer::lex(nested))
+            .diagnostics
+            .iter()
+            .map(|diagnostic| diagnostic.code)
+            .collect::<Vec<_>>(),
+        vec!["map-entry-needs-a-key"]
+    );
+}

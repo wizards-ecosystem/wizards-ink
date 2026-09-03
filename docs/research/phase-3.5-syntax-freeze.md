@@ -63,7 +63,7 @@ a chapter in this folder should say, and it is the only file here that is not no
 exemption is stated rather than assumed. These are the forks that have to be resolved
 *before* syntax locks, and collecting them somewhere is the only way to resolve them as a
 set rather than one at a time as each is tripped over. The terms are the same ones
-[the 2026-08-24 corpus review](../research/review-2026-08-24.md) ran under: every entry
+[the 2026-08-24 corpus review](review-2026-08-24.md) ran under: every entry
 terminates in a decision record, and this file is *deleted* by those records rather than
 living beside them. An entry still open when the exit gate is tested is a failed phase, not
 a deferred one.
@@ -155,9 +155,9 @@ argument for A2 rather than open work.
 
 | | Defect | Resolution |
 | --- | --- | --- |
-| B1 | [ADR-0037](../decisions/0037-surface-forks.md) §3 specified `Other(rendered: String, …)`; named enum payloads are not Wizzy ([03](03-types.md)), so an accepted ADR named an unwritable type | `Other` is positional; ADR carries a correction note |
-| B2 | [08 — Strings](08-strings.md) specified `struct TemplateValue<T>`; ADR-0037 §3 replaced it with an `enum`, silently dropping `expr` and `format` | `TemplateValue` stays the per-hole record and wraps a new `TemplateScalar` enum; `expr` and `format` stand |
-| B3 | [01 — Lexical](01-lexical.md) claimed naming conventions were "enforced by `wzi fmt` as warnings"; nothing enforced them | now "not yet machine-enforced" — the fork moves to N1 |
+| B1 | [ADR-0037](../decisions/0037-surface-forks.md) §3 specified `Other(rendered: String, …)`; named enum payloads are not Wizzy ([03](../spec/03-types.md)), so an accepted ADR named an unwritable type | `Other` is positional; ADR carries a correction note |
+| B2 | [08 — Strings](../spec/08-strings.md) specified `struct TemplateValue<T>`; ADR-0037 §3 replaced it with an `enum`, silently dropping `expr` and `format` | `TemplateValue` stays the per-hole record and wraps a new `TemplateScalar` enum; `expr` and `format` stand |
+| B3 | [01 — Lexical](../spec/01-lexical.md) claimed naming conventions were "enforced by `wzi fmt` as warnings"; nothing enforced them | now "not yet machine-enforced" — the fork moves to N1 |
 | B4 | `escaping-effectful-fn` advised "take it as a parameter instead of returning it"; doing so was rejected again ([run finding 8](../../generated/runs/2026-08-24-opus-5.md)) | escape inference landed; both spec sites reworded; `explain.rs` rewritten in `c4ba44f` |
 
 **Two things worth carrying forward.**
@@ -171,8 +171,8 @@ an accepted ADR and wants ratification** — it is the one item here that is not
 clerical.
 
 *B3 and B4 are the same defect shape, twice in one week:* a chapter asserting a behaviour
-that was never implemented — naming enforcement in [01](01-lexical.md), escape inference in
-[05](05-functions.md). Both are **prose, not fences**, so A2's fence checker would have
+that was never implemented — naming enforcement in [01](../spec/01-lexical.md), escape inference in
+[05](../spec/05-functions.md). Both are **prose, not fences**, so A2's fence checker would have
 caught neither. If A2 is scoped to fences only, this class stays uncaught; two instances in
 a week is a rate, not a coincidence.
 
@@ -209,7 +209,7 @@ has *sections* (parameters, returns, panics, examples), and whether examples in 
 checked the way A2 will check chapter fences. Expensive at v0.3, not v0.4 — it is the shape
 of every package's rendered docs.
 
-**N4. Block comments.** [01 — Lexical](01-lexical.md): "There are no block comments." The
+**N4. Block comments.** [01 — Lexical](../spec/01-lexical.md): "There are no block comments." The
 "in v0.1" qualifier is gone and `/* ... */` is a compile error naming itself, so the chapter
 now reads as permanent — and no ADR gives a reason, which is a deferral wearing a decision's
 clothes and now wearing a firmer one. Either an ADR says why line comments are the whole
@@ -225,7 +225,7 @@ wrong.
 
 Taken: a finite `Float` always carries a point or an exponent, `1e300` stops printing three
 hundred digits, and a format spec still overrides both — `"{2.0:.0}"` is `2`, because that
-is what it asked for. [03 — Types](03-types.md) says so with the cases; three golden files
+is what it asked for. [03 — Types](../spec/03-types.md) says so with the cases; three golden files
 and six expectations moved with it. Verified at `b2ecadd`. **What remains is the record**:
 this is a `Show` decision, so it is the rule for every interpolation in every program, and
 it is currently a rule the chapter states and no ADR decided.
@@ -269,7 +269,7 @@ unit-explicit `slice(range)` and `byte_slice(range)`. ADR-0104 closed the planne
 ADR-0063 transition before the first release because no byte-semantic compatibility
 baseline existed; `String.len()` now counts code points.
 
-**L4. `?.` cannot continue a line — *evidence-bearing*.** [01](01-lexical.md) rule 3
+**L4. `?.` cannot continue a line — *evidence-bearing*.** [01](../spec/01-lexical.md) rule 3
 continues a line only when the next one starts with `.` — deliberately a single token. So an
 optional chain can never break across lines: `wzi fmt` refused every `a?.b?.c` past 90
 columns until `c4ba44f` taught it to overflow instead, the treatment every unbreakable
@@ -295,7 +295,7 @@ Construction requires every label: `User(id: 1, name: "Ada")`, and leaving one o
 `missing-fields`. A pattern takes positional shorthand *and* a label with a rest —
 `User(id, name)` and `User(name: n, ..)` both compile, and the chapter documented neither
 while claiming patterns "mirror call-syntax construction". The claim is what was wrong: a
-constructor supplies values and a reader should see which, a pattern selects. [06](06-pattern-matching.md)
+constructor supplies values and a reader should see which, a pattern selects. [06](../spec/06-pattern-matching.md)
 now says that, with both forms shown.
 
 **Still a fork:** whether the asymmetry is worth keeping at all, and it doubles if B1 admits
@@ -322,7 +322,7 @@ lexers.
 
 **The entry's own diagnosis was wrong, and correcting it is the finding.** It offered "a
 superseding ADR admitting `for cond { }`" as an option; `for cond { }` is
-[ADR-0019](../decisions/0019-one-loop.md)'s **form 2**, [04](04-expressions-and-control-flow.md)
+[ADR-0019](../decisions/0019-one-loop.md)'s **form 2**, [04](../spec/04-expressions-and-control-flow.md)
 teaches it under that number, and it compiles and runs at `b2ecadd` — `for i < cs.len() { }`
 is exactly what those five loops could have said. So nothing here is a syntax fork. What is
 left is a question with a smaller shape: an author who knew the language wrote form 3 with a
@@ -337,7 +337,7 @@ later completed `for inout x in &xs`. It is a mutation mode of form 1, not a fou
 shape: the same front-to-back List iteration owns each element projection and writes it
 back. The three control shapes in ADR-0019 remain closed.
 
-**E2. No `if let` or `while let` — *evidence-bearing, A3-gated*.** [06](06-pattern-matching.md)
+**E2. No `if let` or `while let` — *evidence-bearing, A3-gated*.** [06](../spec/06-pattern-matching.md)
 names its own reopening condition: "sugar is added only if the example corpus shows it earning
 its complexity." The corpus now exists.
 [Run finding 12](../../generated/runs/2026-08-24-opus-5.md): draining a channel is a five-line
@@ -347,7 +347,7 @@ form on `for` would not help here, and `while let` presupposes a `while` that do
 
 **E3. `try` does not distribute over an operand — *evidence-bearing; the diagnosis was
 backwards, and the diagnostic is fixed*.**
-[07 — Errors](07-errors.md) gives `try parse(read_line()) + parse(peek())` as the example, and
+[07 — Errors](../spec/07-errors.md) gives `try parse(read_line()) + parse(peek())` as the example, and
 the compiler rejected it as arithmetic on a `Result`. This entry read that as `try` failing to
 reach the second call. It reaches too far: the operand runs to the end of the expression, so
 the line is `try (parse(a) + parse(b))` — and a *nested* `try` does the same, so
@@ -383,7 +383,7 @@ are empty and inclusive equal bounds contain that one value.
 
 **E6. `for` binder destructuring is specified only for `Map` — ~~*evidence-bearing*~~ *closed*.**
 It works generally, and [the run](../../generated/runs/2026-08-24-opus-5.md) records two
-programs depending on that. [04](04-expressions-and-control-flow.md) now says so: the binder is
+programs depending on that. [04](../spec/04-expressions-and-control-flow.md) now says so: the binder is
 an irrefutable pattern and `for (n, name) in pairs` is the same rule as `for x in xs`. Nothing
 here was a fork — the spec understated what the language does, which is the safer direction to
 be wrong in and still wrong. Kept on the slate only until the record says the general rule is

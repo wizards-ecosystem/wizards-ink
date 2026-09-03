@@ -37,7 +37,7 @@ let lit = "a literal {{brace}}"          // → a literal {brace}
   matching `\"`, and the rest of the file lexes as written. Inside a nested string,
   where the author is writing string text again, `\"` stays the ordinary escape it is
   everywhere else, so `"{f("a\"b")}"` is `a"b`.
-- Interpolation is compiled to direct concatenation/formatting calls at compile time,
+- Interpolation is compiled to direct concatenation/formatting calls at compile time;
   there is no runtime template parser.
 
 An unescaped `{` that opens a hole whose contents are not an expression is

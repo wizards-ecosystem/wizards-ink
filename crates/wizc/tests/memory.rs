@@ -192,3 +192,27 @@ fn an_abandoned_owner_moves_into_its_cleanup() {
     assert_eq!(counters.live, 0, "{counters:?}");
     assert_eq!(counters.allocations, counters.logical_frees, "{counters:?}");
 }
+
+/// The gate's seven workloads cannot see this: none of them retires a thread
+/// that is still holding deferred work while other threads run, so their
+/// counters were byte-identical before and after retirement stopped draining.
+/// This is the shape the law is about, and the only place the repair is
+/// visible.
+#[test]
+fn a_retiring_task_hands_its_drops_to_the_scheduler() {
+    let counters = run_vm(include_str!(
+        "fixtures/embedded/programs/memory/a_retiring_task_hands_its_drops_to_the_scheduler-01.wzi"
+    ));
+    assert!(counters.deferred_enqueued > 0, "{counters:?}");
+    assert!(counters.deferred_turns > 0, "{counters:?}");
+    // The retiring builder's queue outlives it and is retired a budget at a
+    // time while its sibling still runs. What the program does not reach
+    // before it ends is paid at teardown, which is the one place with no next
+    // turn to charge; `drain_orphaned_deferred` asserts it is reachable
+    // nowhere else.
+    assert!(counters.max_deferred_batch <= 256, "{counters:?}");
+    assert!(counters.unbudgeted_drained > 0, "{counters:?}");
+    assert_eq!(counters.deferred, 0, "{counters:?}");
+    assert_eq!(counters.live, 0, "{counters:?}");
+    assert_eq!(counters.allocations, counters.logical_frees);
+}

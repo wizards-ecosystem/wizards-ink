@@ -39,7 +39,7 @@ the outer for its scope). Redeclaring a name in the **same** scope is a compile 
 
 ## Value semantics
 
-Structs, enums, `String`, `List`, `Map`, `Set`, `Deque`, every ordinary data type, has
+Structs, enums, `String`, `List`, `Map`, `Set`, `Deque`: every ordinary data type has
 **value semantics**:
 assignment, argument passing, and returning are semantically **copies**. Mutation is never
 observable through another variable.
@@ -81,7 +81,8 @@ sort(&scores)          // scores is now [1, 2, 3]
 
 ## Inout paths
 
-`&` accepts not just whole variables but **lvalue paths**: fields, indexes, and slices:
+`&` accepts not just whole variables but **lvalue paths**, meaning fields, indexes, and
+slices:
 
 ```wzi
 heal(&party.members[i])        // mutate one element in place, through a call

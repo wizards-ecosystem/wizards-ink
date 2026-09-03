@@ -69,8 +69,9 @@ identity-owned route with one structural `Data` law. Channel messages and task r
 cannot contain functions, tasks, channels, resources, or values that contain them.
 Immutable aggregates and escaping closures may capture older identities, and spawning
 does the same; all such construction edges point backward in creation order. Values
-installed later behind a published identity, so channel messages, task results, and future
-`Shared<T>` or actor state all require `Data`, so they cannot carry an identity back. A
+installed later behind a published identity all require `Data`, which is why channel
+messages, task results, and future `Shared<T>` or actor state cannot carry an identity
+back. A
 non-escaping closure may share a cell only for its synchronous call and cannot be stored
 or returned. Creation order therefore remains a topological order for the language heap.
 Regions remain the researched growth path only if a real shared-graph program justifies a
@@ -92,8 +93,8 @@ superseding ADR.
   shareable across green threads with no promotion or copying.
 - **Channel-send ladder**: unique root → **move** (transfer confinement; the uniqueness
   test is the same COW oracle); aliased → deep copy. Lean-style eager `mark_mt`
-  promotion happens *only* at `Shared<T>`/actor-state construction, so promotion is
-  irreversible (it permanently de-optimizes a structure to atomic counts), so it is
+  promotion happens *only* at `Shared<T>`/actor-state construction. Promotion is
+  irreversible, permanently de-optimizing a structure to atomic counts, so it is
   reserved for genuinely shared data.
 - **`inout` compiles as ownership threading** (`f(&x)` ⇒ `x = f(x_owned)` in the IR,
   moves are free, and reuse turns deconstruct+reconstruct into in-place mutation).

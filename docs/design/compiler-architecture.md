@@ -182,7 +182,7 @@ An agent asks *"what can legally appear here?"* instead of guessing:
 Priority order, set by evidence about what agents actually use (the
 generate → compile → read structured diagnostics → fix loop dominates):
 (1) `diagnostics(partial_program)` with fix-its, (2) `expected_type` + ranked hole fits,
-(3) the MCP server exposing both, (4) `allowed_effects`, (5) `possible_tokens` **last**
+(3) the MCP server exposing both, (4) `allowed_effects`, (5) `possible_tokens` **last**.
 Logit masking only pays inside an inference server, so it waits for a completion/FIM
 integration; until then the grammar is published machine-readably to keep that door
 open.
@@ -194,8 +194,9 @@ says AI-era compilers will be judged on *generation-time* queries, not just afte
 fact diagnostics: incremental **prefix-typability** ("can this token sequence still
 extend to a well-typed program?") and **type-inhabitation search** (candidate
 expressions for a hole, ranked). The Salsa spine makes both natural incremental
-queries; they land with the v0.2 query API. They serve other clients identically,
-structure editors and refactoring tools and `wzi check --watch`: one API, two audiences.
+queries; they land with the v0.2 query API. They serve clients that are not agents just as
+well, among them structure editors, refactoring tools, and `wzi check --watch`: one API,
+two audiences.
 
 ## Partial programs and typed holes
 

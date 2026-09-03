@@ -3,6 +3,9 @@
 - Status: accepted
 - Date: 2026-08-25
 - Amends: [ADR-0028](0028-stdlib-scope.md)
+- Amended by: [ADR-0093](0093-an-import-may-name-a-type.md),
+  [ADR-0118](0118-unreleased-migrations-close-with-their-spelling.md) (an invalid
+  import gains no binding)
 
 ## Problem
 

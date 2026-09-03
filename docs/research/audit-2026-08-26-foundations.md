@@ -66,7 +66,7 @@ endpoint linearity as complete repairs.
 
 The implementation work was not paused in an unstaged Rust patch. It was committed as
 `9035c2e`; the later worktree contained only a rewrite of
-[CONSIDERATIONS.md](../../CONSIDERATIONS.md) and an untracked
+[the recovery ledger](recovery-ledger-2026-08-29.md) and an untracked
 [AI-era research plan](ai-era-native-plan.md). The latter is a separate investigation,
 not part of the syntax-freeze correctness checkpoint.
 

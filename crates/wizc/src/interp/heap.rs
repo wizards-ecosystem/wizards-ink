@@ -421,9 +421,19 @@ pub(crate) fn return_deferred_chunk(values: Vec<Value>, orphaned: bool) {
 
 /// Teardown only: no turn remains to pay a budget, so what a program left
 /// behind is retired here rather than leaked past the counters.
+///
+/// The queue has no owning task, so it is shared by every VM on this thread.
+/// A VM that leaves while another still has tasks is not the last turn: it
+/// leaves the work to whoever is still running, and only the machine that
+/// finds no task left pays for it. Without that test, tearing down one VM
+/// would drain another program's pending drops in one step, mid-run, which is
+/// the latency [ADR-0018] forbids rather than the shutdown it allows.
 pub(crate) fn drain_orphaned_deferred() {
     let measured = tracking();
     let chunks = engine(|engine| {
+        if !engine.tasks.is_empty() || engine.active_task.is_some() {
+            return Vec::new();
+        }
         let queue = std::mem::take(&mut engine.orphaned);
         if measured {
             engine.counters.deferred -= queue.len as u64;
@@ -466,7 +476,14 @@ pub(crate) fn reset_counters() {
                 .active_frame
                 .as_ref()
                 .map_or(0, |(_, frame)| frame.count as u64);
-        let deferred = engine.tasks.values().map(|task| task.len as u64).sum();
+        // Orphans are pending work with no task, so a recount that skipped them
+        // would start below zero and underflow on the next drain.
+        let deferred = engine.orphaned.len as u64
+            + engine
+                .tasks
+                .values()
+                .map(|task| task.len as u64)
+                .sum::<u64>();
         engine.counters = RuntimeCounters {
             live,
             peak_live: live,
@@ -1044,6 +1061,37 @@ mod tests {
         assert_eq!(counters().deferred_drained, 1024);
         assert_eq!(counters().max_deferred_batch, 256);
         assert_eq!(counters().deferred_turns, 4);
+    }
+
+    /// Two VMs share one thread's engine, so the queue with no owning task is
+    /// shared too. The first to leave is not the last turn.
+    #[test]
+    fn a_departing_machine_leaves_orphans_to_whoever_is_still_running() {
+        let mut leaving = TaskContext::new(true);
+        reset_counters();
+        let children = (0..2048)
+            .map(|_| Value::Tuple(Heap::new(Vec::new())))
+            .collect();
+        drop(Heap::new_with(
+            children,
+            super::super::value::drain_payload::<Vec<Value>>,
+            super::super::value::reset_payload::<Vec<Value>>,
+        ));
+        assert_eq!(counters().deferred, 1024);
+
+        let mut still_running = TaskContext::new(false);
+        leaving.finish();
+        drain_orphaned_deferred();
+        assert_eq!(
+            counters().deferred,
+            1024,
+            "another machine's tasks still have turns to charge"
+        );
+
+        still_running.finish();
+        drain_orphaned_deferred();
+        assert_eq!(counters().deferred, 0);
+        assert_eq!(counters().unbudgeted_drained, 1024);
     }
 
     #[test]

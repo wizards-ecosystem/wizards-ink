@@ -142,7 +142,7 @@ Because `time`, `random`, and `net` are effects backed by opaque capability valu
 swaps implementations: fake clock, seeded randomness, recorded network,
 `with time = FakeClock(start: 0) { body }`. These are **tail-resumptive capability
 values** (a fake clock is just a record of functions), *not* delimited-continuation
-effect handlers: multi-shot continuations are permanently out of the language, and they
+effect handlers: multi-shot continuations are permanently out of the language because they
 duplicate stack references, which is poison for the non-atomic refcounting memory model
 ([research/effects.md](../research/effects.md)), and mocking never needs them.
 Generators, if ever wanted, arrive as green-thread coroutines instead. (**Not yet

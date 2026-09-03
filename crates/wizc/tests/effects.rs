@@ -192,13 +192,6 @@ fn a_partial_namespace_does_not_roll_up() {
 }
 
 #[test]
-fn a_namespace_clause_covers_its_children() {
-    clean(include_str!(
-        "fixtures/embedded/programs/effects/a_namespace_clause_covers_its_children-01.wzi"
-    ));
-}
-
-#[test]
 fn a_public_namespace_ceiling_may_reserve_unreached_children() {
     clean(include_str!(
         "fixtures/embedded/programs/effects/a_public_namespace_ceiling_may_reserve_unreached_children-01.wzi"

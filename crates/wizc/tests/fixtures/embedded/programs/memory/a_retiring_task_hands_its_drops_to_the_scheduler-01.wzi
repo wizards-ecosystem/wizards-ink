@@ -1,0 +1,29 @@
+struct Node {
+    next: Node?
+}
+
+fn build_and_drop(depth: Int) -> Int {
+    var node = Node(next: None)
+    for _ in 0..depth {
+        node = Node(next: Some(node))
+    }
+    depth
+}
+
+fn spin(rounds: Int) -> Int {
+    var total = 0
+    for i in 0..rounds {
+        total += i
+    }
+    total
+}
+
+fn main() uses io {
+    var done = 0
+    scope {
+        let builder = spawn build_and_drop(40000)
+        let sibling = spawn spin(400000)
+        done = builder.join() + sibling.join()
+    }
+    print("{done}")
+}

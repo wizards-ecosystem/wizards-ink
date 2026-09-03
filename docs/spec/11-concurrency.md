@@ -188,7 +188,7 @@ panic: every task is blocked: the program cannot make progress
 
 ## Runtime boundary
 
-- **Suspending inside a builtin's callback, closed.** `map` and `filter` are prelude
+- **Suspending inside a builtin's callback: closed.** `map` and `filter` are prelude
   functions written in Wizzy, on `List` and on `Option` alike, so a callback that blocks
   parks like anything else. No builtin calls back into Wizzy any more, and the host-stack
   edge is gone rather than narrowed.

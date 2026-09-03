@@ -235,7 +235,6 @@ at `wzi mcp`. Both speak their protocol over stdio and need no configuration.
 | Where | What |
 | --- | --- |
 | [docs/vision.md](docs/vision.md) | Thesis, goals, evaluation criteria, research inspirations |
-| [CONSIDERATIONS.md](CONSIDERATIONS.md) | Nonnormative recovery ledger and historical design-review hypotheses; the accepted ADRs and spec override it |
 | [docs/os-userland.md](docs/os-userland.md) | Considerations for Wizzy as an operating system's userland; decides nothing, names the forks |
 | [docs/spec/](docs/spec/) | The language specification (13 chapters) |
 | [docs/decisions/](docs/decisions/) | Accepted decision records and supersessions, with rationale; known unresolved conflicts are indexed by the syntax-lock handoff |
@@ -245,6 +244,7 @@ at `wzi mcp`. Both speak their protocol over stdio and need no configuration.
 | [examples/v0.1/](examples/v0.1/) | Programs the v0.1 interpreter must run |
 | [examples/v0.2/](examples/v0.2/) | Programs exercising v0.2: effects, traits, concurrency, resources |
 | [examples/future/](examples/future/) | Design sketches of what is not built yet |
+| [STATUS.md](STATUS.md) | What is true of this tree today: what is built, what is only specified, what is missing |
 | [ROADMAP.md](ROADMAP.md) | v0.1 → v0.2 → v0.3 → self-hosting |
 
 The compiler library is [crates/wizc](crates/wizc/); the

@@ -106,8 +106,6 @@ const excludedExact = new Map([
     "README.md",
     "repository landing copy is linked as evidence but is not the site status source",
   ],
-  ["CONSIDERATIONS.md", "historical notebook superseded by accepted ADRs"],
-  ["loop_keyword_split.md", "historical migration note"],
   ["generated/README.md", "generated-workspace instructions"],
   ["generated/problems/README.md", "generated benchmark instructions"],
   ["generated/tasks.md", "generated internal task ledger"],

@@ -4,6 +4,8 @@
 - Date: 2026-08-30
 - Amends: [ADR-0057](0057-strings-count-characters.md),
   [ADR-0063](0063-migration-mechanics.md)
+- Extended by: [ADR-0118](0118-unreleased-migrations-close-with-their-spelling.md)
+  (the `opaque`, bare-import, and `[:]` clauses)
 
 ## Problem
 

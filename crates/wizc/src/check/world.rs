@@ -2240,7 +2240,9 @@ impl World {
             std_module("random", &[B::RandomInt, B::RandomFloat], &[]),
         ];
         debug_assert_eq!(modules.len(), STD_MODULES);
-        debug_assert_eq!(enums.len(), PRELUDE_ENUMS);
+        // `prelude_enum` slices this block, and it answers on every `Name.member`,
+        // so a sixth prelude enum must not go missing in a release build.
+        assert_eq!(enums.len(), PRELUDE_ENUMS);
 
         let mut effects = Effects::default();
         for path in STD_EFFECTS {

@@ -1,195 +1,26 @@
-# Considerations — recovery ledger and nonnormative design review
+# Recovery ledger and design review, 2026-08-29
 
-- Updated: 2026-08-29
+A finished work session's evidence, kept for the trail rather than as an agenda. It was
+`CONSIDERATIONS.md` at the repository root until 2026-09-02, when its resume state,
+implementation queue, and continuation prompt were dropped: every item in them was closed
+or had moved into a durable record, which is the condition that document set for its own
+retirement. What survives here is what the session found, not what it planned to do next.
+
+Nothing here is normative. Accepted records in [../decisions/](../decisions/) and the
+[specification](../spec/) govern; where this disagrees with them, they win. The
+[foundation audit](audit-2026-08-26-foundations.md) is the corrected evidence record for
+the same checkpoint.
+
 - Audited baseline: `9035c2e8f78ee64fa1db2b24c3bfc2ff7a6c5e8e`
   (`Implement the nonbreaking syntax-freeze tranche`), then six commits ahead of
   `origin/main`
-- Purpose: preserve implementation state, confirmed defects, unfinished accepted work,
-  nonnormative redesign hypotheses, and the safe order of continuation.
-- Authority: this file is **not normative**. Accepted records in `docs/decisions/` and the
-  specification govern until explicitly superseded. Section 5 retains design hypotheses
-  and alternatives; the [foundation audit](docs/research/audit-2026-08-26-foundations.md)
-  validates and corrects their evidence without making them decisions.
-
-The project standard is literal: **no hacks, no shortcuts, and no workarounds**. A feature
-is complete only when its language law is coherent, every supported backend implements the
-same semantics, diagnostics teach the real rule, normative documents agree, and the full
-Rust gate is green. A passing example is not evidence that a contradictory design is sound.
 
 ---
 
-## 1. Safe resume state
-
-At the audited baseline the implementation checkpoint had passed:
-
-```powershell
-cargo fmt --all
-cargo clippy --all-targets -- -D warnings
-cargo test
-```
-
-No `Desc`/descending-order implementation existed at the interrupted baseline. An internal
-`Map`/`Set` ordered-table
-refactor was considered after the checkpoint, but its patch did not apply and therefore
-made no filesystem change. Do not assume either piece of work is partially present.
-
-The pause itself happened during prose work, not in an unstaged Rust implementation. The
-post-baseline worktree contained this rewritten ledger and
-`docs/research/ai-era-native-plan.md`. The AI-era plan is a separate queued investigation.
-
-Before resuming in a new context, inspect the actual state rather than requiring the
-baseline hash to remain current:
-
-```powershell
-git status --short --branch
-git rev-parse HEAD
-cargo fmt --all --check
-cargo clippy --all-targets -- -D warnings
-cargo test
-```
-
-Preserve later user changes. A handoff that requires its own baseline hash to remain HEAD
-would invalidate itself as soon as a correction is committed.
-
-### Normative discipline
-
-1. Read `AGENTS.md`, then the relevant accepted ADRs and spec chapters in full.
-2. Never edit an accepted ADR into a different decision. Add a superseding ADR and put a
-   correction note on the old record.
-3. Keep representation-aware runtime work behind `Value`/`Heap`; both evaluator backends
-   must agree wherever both are supported.
-4. Do not weaken, delete, or special-case a test to make a change pass. Fix the underlying
-   law and add the smallest tests that would have caught it.
-5. Commit only at a green, coherent checkpoint. Documentation-only contradiction repairs
-   and semantic implementation changes should normally be separate commits.
-
----
-
-## 2. Completed baseline and current recovery work
-
-The old version of this handoff said only two of ADR-0043 through ADR-0068 were
-implemented. That is no longer true.
-
-### Earlier checkpoints
-
-- ADR-0043: prefix `try` consumes one unary operand.
-- ADR-0045: `return`, `break`, and `continue` are `Never`-typed expressions.
-- A prior shortcut audit removed lint suppressions, discarded structured data, silent
-  fix fallbacks, duplicated layout mechanisms, and other implementation shortcuts. Its
-  record is `docs/research/audit-2026-08-26-shortcuts.md`.
-
-### Commit `9035c2e`
-
-The nonbreaking syntax-freeze tranche implemented and tested:
-
-- **ADR-0053 — line continuation.** Leading and trailing `.`/`?.` continuations parse;
-  the formatter emits the canonical leading form; the REPL buffers incomplete entries.
-- **ADR-0051 — ranges as values.** `Range` is a real checked/runtime value in both
-  backends, remains lazy in `for`, and participates in the intended structural traits.
-- **ADR-0049 — callable fields.** Dot-call resolution distinguishes callable fields,
-  noncallable fields, and UFCS candidates, with a real ambiguity diagnostic.
-- **ADR-0047 — answerable unused bindings.** `_name` intentionally suppresses the
-  unused-binding diagnostic.
-- **ADR-0044 — multiline strings.** Triple-quoted strings implement interpolation,
-  escapes, indentation stripping, formatting, and round-trip tests.
-- **ADR-0065 — type syntax.** `T?`, named empty collection constructors, removal of
-  `[:]`, formatter normalization, and nested-optional exceptions are implemented.
-- **ADR-0058 — finite Float operational semantics.** Non-finite literals/results are
-  rejected or panic consistently, conversions and rendering are tested, and both
-  backends agree. ADR-0069 in the current worktree resolves the later signed-zero
-  `Eq`/`Ord` contradiction before further ordering machinery.
-- **ADR-0067 — `Set<T>` and `Deque<T>`.** Checking, runtime values, traits, iteration,
-  APIs, rendering, examples, and differential backend tests landed. The current recovery
-  corrects the false complexity premises and states Deque's end operations as amortized.
-- **ADR-0056 — shut syntax diagnostics.** Reserved/shut punctuation receives deliberate
-  teaching diagnostics rather than generic parser fallout.
-- **Fixture extraction.** Hundreds of embedded `.wzi` programs moved into reachable
-  fixture files with taxonomy and integrity checks, making formatter/migration coverage
-  materially stronger.
-- **Parser-depth root fix.** Excessively deep binary and `else if` input is consumed into
-  one marked error subtree and produces one nesting diagnostic without overflowing the
-  host stack. Tests were added; nesting limits were not raised and failures were not
-  hidden.
-- **Documentation corrections.** Several spec/ADR vocabulary and implementation-state
-  mismatches found during the tranche were corrected.
-
-The change was formatted, lint-clean under `-D warnings`, and test-clean before commit.
-
-### Earlier recovery checkpoint (subsequently completed)
-
-The resumed review found defects that the baseline gate did not exercise. At that
-checkpoint, the worktree implemented these corrections and passed the full debug, release,
-lint, formatting, fixture, differential, corpus, and whitespace gates on 2026-08-26. It
-was one coherent, uncommitted checkpoint:
-
-- restored the complete ADR inventory and made the index/file set an exact tested
-  invariant;
-- made nested closures and `spawn` callback boundaries escape boundaries, with returned-
-  closure and concurrent-callback regressions;
-- replaced nominal-ID trait-cycle acceptance with a finite fixed point over generic
-  parameter requirements;
-- deferred signature Map/Set/bound obligations until every module's nominal fields are
-  populated, removing declaration-order-dependent trait legality;
-- made List slicing dispatch on the inferred `Range` value in the checker, evaluator, VM,
-  assignment, nested write-back, and inout paths;
-- implemented ADR-0057's unit boundary: `String.len()` counts code points, `byte_count`
-  counts UTF-8 bytes, and `slice`/`byte_slice` name their units; String brackets and writes
-  explain the permanent boundary rather than carrying an unbounded migration;
-- restricted callable-field fixes to exact punctuation/name spans and filtered candidates
-  by declaration shape without deleting comments, labels, `&`, or layout;
-- moved legal Map/Set keys to a flat arena with iterative conversion, comparison, hashing,
-  rendering, reconstruction, and cleanup, while compacting reconstructed subkeys so a tiny
-  nested collection cannot retain an unrelated giant parent arena;
-- made percent formatting scale the decimal representation without manufacturing an
-  infinite host Float;
-- moved every recursive runtime payload behind `Heap<T>` and made last-owner destruction
-  iterative for acyclic graphs, with a 120,000-level mixed-payload proof on a 512 KiB
-  stack;
-- replaced copied List slices with `WzList` storage windows, including COW detachment,
-  resizing normalization, hidden-window laws, self-aliasing replacement, and evaluator/VM
-  writeback parity;
-- hardened fixture policy against raw or escaped-string embeddings—including encoded
-  newlines—and fake `include_str!` references;
-- isolated `wzi serve` integration projects so parallel all-target test binaries cannot
-  delete one another's input;
-- repaired malformed Unicode in new user-facing diagnostics and made their assertions
-  exact enough to catch the encoding failure;
-- made bitwise diagnostics admit that ADR-0056's named functions were accepted but not yet
-  implemented; the functions subsequently landed under ADR-0073; and
-- corrected stale Range, collection, explanation, complexity, roadmap, and status prose.
-
-The exact gate evidence for that checkpoint is recorded in
-[`docs/research/audit-2026-08-26-foundations.md`](docs/research/audit-2026-08-26-foundations.md).
-The debug and release all-target suites were rerun after the last source correction, and an
-independent post-fix review found no additional confirmed defect in the diff. No commit was
-created by this recovery pass.
-
-The adversarial boundary at that checkpoint mattered. Its destruction proof covered
-**acyclic** value graphs, while identity-owned channel messages and task results could
-still create RC cycles. ADR-0071's `Data` boundary subsequently closed both paths;
-stack-safe compiler/runtime work and ADR-0070's input-local transactional probes closed
-the recorded host-stack and callable-viability gaps. The current remainder is maintained
-in the syntax-lock handoff, not hidden in this historical checkpoint.
-
-### `Deque` versus `Desc` — resolved by ADR-0077
-
-They are not two implementations of one data structure:
-
-- `Deque<T>` is a double-ended sequence with efficient operations at both ends.
-- `Desc<T>` is an order-transforming key wrapper: `Desc(x)` compares in the
-  reverse direction, primarily for one component of a compound sort key.
-
-The naming concern was weighed before implementation, but it supplied no new program or
-prototype satisfying accepted ADR-0048's revisit clause. ADR-0077 keeps `Desc`, represents
-it as an ordinary one-payload nominal value, and makes only its reversed `Ord`
-compiler-known. `Deque` remains unrelated.
-
----
-
-## 3. Audit scope and evidence
+## Audit scope and evidence
 
 The durable result is
-[the foundation audit](docs/research/audit-2026-08-26-foundations.md). It distinguishes
+[the foundation audit](audit-2026-08-26-foundations.md). It distinguishes
 reproduced defects from normative contradictions, unfinished accepted work, and design
 hypotheses. Where the interrupted text below disagrees with that report, the report is the
 corrected evidence record; neither document overrides an ADR.
@@ -239,7 +70,7 @@ Primary research anchors for the next context:
 
 ---
 
-## 4. Root defects and contradictions
+## Root defects and contradictions
 
 This was the interrupted audit's working list. It includes confirmed defects, real
 cross-record contradictions, and several redesign arguments that do **not** satisfy the
@@ -310,7 +141,7 @@ guest semantics, or remove it. Presentation may fold the effect; semantics may n
 
 #### F05. Channel endpoint/resource design is internally unwritable
 
-**Resolved by [ADR-0071](docs/decisions/0071-identity-payloads-require-data.md).** The
+**Resolved by [ADR-0071](../decisions/0071-identity-payloads-require-data.md).** The
 shared `Channel<T>` surface remains, identity-owned payloads require structural `Data`,
 and the endpoint/static-liveness parts of ADR-0031 are explicitly superseded. The
 all-blocked detector remains the liveness mechanism.
@@ -585,7 +416,7 @@ consistency mechanism.
 
 ---
 
-## 5. Design hypotheses and genuine dependency decisions
+## Design hypotheses and genuine dependency decisions
 
 The interrupted audit called all of the following “owner decisions.” That was too broad.
 Some are genuine contradictions with no coherent current answer; many others reopen an
@@ -643,7 +474,7 @@ facet, or explicit trusted boundaries.
 
 ### Q04. What does `uses` mean, and what separately proves purity/query safety? — answered
 
-[ADR-0080](docs/decisions/0080-uses-projects-nominal-captures.md) accepts the two-level
+[ADR-0080](../decisions/0080-uses-projects-nominal-captures.md) accepts the two-level
 model below: `uses` projects nominal authority; referential determinism and query safety
 are derived from the full capture summary.
 
@@ -662,7 +493,7 @@ handed capabilities. Do not call “no ambient authority” pure.
 
 ### Q05. What concurrency guarantee should channels provide?
 
-**Answered by [ADR-0071](docs/decisions/0071-identity-payloads-require-data.md):** ordinary
+**Answered by [ADR-0071](../decisions/0071-identity-payloads-require-data.md):** ordinary
 shared, closeable channels; structured scopes; a runtime all-blocked detector; and no
 static deadlock-freedom claim. `Data` is the separate memory boundary and does not pretend
 to be a protocol theorem.
@@ -680,7 +511,7 @@ acyclicity theorem from endpoint linearity alone.
 
 ### Q06. How far does the mode/multiplicity system go? — answered for pre-package work
 
-[ADR-0082](docs/decisions/0082-linearity-is-structural.md) accepts structural linearity,
+[ADR-0082](../decisions/0082-linearity-is-structural.md) accepts structural linearity,
 partial moves, `Copy`, and derived cleanup for ordinary products and collections. Other
 future mode axes remain separate decisions.
 
@@ -705,7 +536,7 @@ graph.
 
 ### Q07. Is the punctuation/reserved ledger permanent? — answered for the conflicts
 
-[ADR-0078](docs/decisions/0078-contracts-use-clauses-not-closed-syntax.md) keeps `where`
+[ADR-0078](../decisions/0078-contracts-use-clauses-not-closed-syntax.md) keeps `where`
 and `@` shut, uses `requires`/`ensures` for contracts, and infers non-suspension without an
 annotation. The unrelated raw-string and ledger hypotheses below do not meet their
 governing ADRs' revisit clauses.
@@ -901,7 +732,8 @@ format specs, but Wizzy can retain stronger static typing through elaboration.
 
 ---
 
-## 6. Decisions that survived the audit
+
+## Decisions that survived the audit
 
 Subject to the targeted corrections above, these foundations remain strong:
 
@@ -929,138 +761,3 @@ Subject to the targeted corrections above, these foundations remain strong:
 
 ---
 
-## 7. Remaining implementation queue
-
-Do not resume either the old numeric queue or the interrupted audit's Stage A blindly.
-Split work by authority and root mechanism.
-
-### Stage A — verified recovery checkpoint
-
-The direct repairs listed in §2 were implemented and their full gate held. Stages B and C
-below then held as separate representation and Float-law checkpoints, and the implemented
-parts of Stage D followed. The live queue is Stage D's remaining items plus Stage E and the
-readiness gates, in the dependency order maintained by the syntax-lock handoff.
-
-### Stage B — safe-Rust `Value`/`Heap` representation held
-
-`Heap<T>` now intercepts last-owner destruction and drains recursive children through an
-explicit worklist. `WzList` represents a slice as shared storage plus offset and length;
-observations use only that window, shared mutation detaches it, and resizing normalizes it.
-The proof suite covers every recursive payload at 120,000 levels on a 512 KiB stack,
-hidden-window equality/order/render/key laws, alias-safe replacement, and both evaluators'
-slice mutation and nested writeback.
-
-This closes the safe-Rust placeholder checkpoint, not ADR-0018's final engine. Destruction
-is eager and may use O(n) auxiliary space; dead-object pointer reversal, deferred-free
-budgeting, raw headers, precise RC insertion/elision, and reuse remain open. Cyclic graphs
-also never enter a last-owner path. The Channel/Task cycles found in F05/F09 therefore
-required a type/concurrency law rather than a collector workaround; ADR-0071's structural
-`Data` boundary subsequently closed those language paths.
-
-### Stage C — Float law checkpoint held
-
-ADR-0069 records numeric finite order, explicitly supersedes the conflicting clauses,
-and aligns scalar and aggregate comparisons, stable sort, `min`/`max`, both backends, and
-the spec law. Direct finite-bit-class and every ordered aggregate-branch regressions close
-the evidence gap without mixing this checkpoint with effects or syntax migration.
-
-### Stage D — complete callable viability and restore the accepted implementation ledger
-
-Callable-field/UFCS collision testing now uses reversible, input-local candidate probes,
-including argument types, labels, defaults, bounds, closure escape, mutable-place
-viability, recovery, and nested collisions (ADRs 0049 and 0070).
-
-ADR-0079's general explicit type application and direct/stored call-interface boundary
-are implemented and gated across syntax, formatting, checking, and both backends.
-
-Foundation review did not repeal accepted records. Implement or explicitly supersede:
-
-1. **Done:** ADR-0046/0072 parameter binder patterns and their call-label law.
-2. **Done:** ADR-0050/0076 construction shorthand, bare-variant resolution, nullary value
-   semantics, imported qualification, and collision rules.
-3. **Done:** ADR-0052 mandatory import aliases with real migration diagnostics.
-4. **Done:** ADR-0055/0075 exact naming checks and semantic cross-file/project rename.
-5. **Done:** ADR-0056/0073 named fixed-width Int bitwise functions.
-6. **Open:** ADR-0062 bootstrap functions, `proc` effect, and runtime simulators.
-7. **Done:** ADR-0048/0077 `sort_by_key` and `Desc`.
-8. **Done:** ADR-0068's graded problem catalogue using the corrected complexity
-   categories.
-
-Migrate affected versioned examples with each mechanism. Do not postpone all acceptance
-corpus work until after a speculative v0.3 redesign.
-
-### Stage E — governing-law reconciliation held; implementation remains
-
-[The foundation law matrix](docs/research/foundation-law-matrix.md) now maps each accepted
-feature to:
-
-- governing/current ADR;
-- superseded records;
-- normative spec section;
-- design rationale;
-- implementation backend status;
-- acceptance fixtures;
-- evidence class for theoretical claims.
-
-ADRs 0078–0085 resolve the effect/capture model, capability abstraction, structural
-resources/unwind, deterministic/runtime-driver law, information flow, reserved-ledger
-conflicts, and formal evidence classification. The matrix test prevents an accepted ADR
-from disappearing. Its backend-status column is now the implementation queue; a law row
-being indexed does not make an open feature complete.
-
-### Stage F — readiness gates
-
-- Migrate all 17 versioned examples through the actual migration path.
-- Build a spec prose/fence consistency checker that catches claims as well as code blocks.
-- Run a second independent model/auditor over the final corpus and law matrix.
-- Delete the syntax-freeze slate and this handoff only when every item is closed or moved
-  into a durable tracked record.
-
-The AI-era-native plan is a separate queued research program. It does not preempt these
-correctness and acceptance obligations.
-
----
-
-## 8. Commit/checkpoint policy for the continuation
-
-A reasonable sequence is:
-
-1. `repair recovered invariants` — preserve the now-verified Range/String, callback, trait,
-   callable-source, deep-key, percent, fixture, diagnostic, and documentation checkpoint;
-2. **Held:** `repair Value/Heap representation` — stack-safe last-owner destruction for
-   acyclic graphs and actual shared-window/COW List slices, with small-stack and
-   both-backend evidence;
-3. `make Float ordering lawful` — its own superseding ADR, code/spec/law tests, all gates;
-4. `complete callable viability` — reversible type and mutable-place resolution;
-5. one accepted syntax or migration mechanism per coherent checkpoint, with its affected
-   versioned examples;
-6. one evidence-backed foundational supersession per root mechanism;
-7. final spec/corpus/readiness checkpoint after every backend and example agrees.
-
-Never combine an unresolved semantic choice with a large mechanical migration. Never
-commit generated or formatter churn before the governing law is stable. Before every
-commit:
-
-```powershell
-cargo fmt --all
-cargo clippy --all-targets -- -D warnings
-cargo test --all-targets
-cargo test --doc
-cargo test --release
-cargo test --release --test differential a_long_soak_finds_nothing_either -- --ignored
-git diff --check
-git status --short
-```
-
----
-
-## 9. Compact continuation prompt
-
-If context is lost, the next agent should be told:
-
-> Resume Wizzy by inspecting the actual worktree and recent commits, then read `AGENTS.md`,
-> this ledger, and `docs/research/foundation-law-matrix.md`. The matrix is the live indexed
-> status; `docs/research/syntax-lock-handoff-2026-08-26.md` is retained as a historical
-> checkpoint. Accepted ADRs remain law until evidence and an explicit supersession say
-> otherwise. Preserve both-backend agreement, canonical fixtures, and the debug/release
-> gates; do not replace a recorded missing foundation with a runtime fallback.

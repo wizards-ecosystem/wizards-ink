@@ -107,7 +107,6 @@ test("published copy does not use em dashes", async () => {
     path.join("docs", "decisions"),
     path.join("docs", "research"),
     path.join("docs", "spec", "prelude-inventory.md"),
-    path.join("docs", "spec", "phase-3.5-syntax-freeze.md"),
   ];
   const staged = [
     path.join(repoRoot, "docs"),

@@ -1296,18 +1296,28 @@ impl<'s> Parser<'s> {
         self.advance();
         let saved = self.set_nl(false);
         self.skip_newlines();
-        // A map entry with no key. Recovering to the bracket keeps this one
-        // error instead of the cascade an absent expression would raise at the
-        // colon, the value, and the close.
+        // A map entry with no key. Recovering to this literal's own bracket
+        // keeps one error instead of the cascade an absent expression would
+        // raise at the colon, the value, and the close. It counts depth, so a
+        // nested `]` does not end the literal early, and it stops at a brace it
+        // did not open, so an unclosed literal cannot eat the rest of the file.
         if self.at(T::Colon) {
             self.err_here(
                 "map-entry-needs-a-key",
                 "a map entry needs a key before `:`; an empty map is `Map<K, V>()`",
             );
-            while !self.at(T::RBracket) && !self.at_eof() {
+            let mut depth = 1usize;
+            while !self.at_eof() {
+                match self.nth(0) {
+                    T::LBracket | T::LParen | T::LBrace => depth += 1,
+                    T::RBracket | T::RParen if depth == 1 => break,
+                    T::RBrace => break,
+                    T::RBracket | T::RParen => depth -= 1,
+                    _ => {}
+                }
                 self.advance();
             }
-            self.eat(T::RBracket);
+            self.expect(T::RBracket);
             self.restore_nl(saved);
             return self.close(m, MapExpr);
         }

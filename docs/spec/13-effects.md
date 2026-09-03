@@ -199,8 +199,8 @@ without impersonating another module's authority or requiring a compiler change.
   which declares `effect ai` and hands a capability to a client.
 - **Effect rows in function types.** `on_click: fn() uses net` parses and is refused with
   a note. Until it lands, an effectful function value may be called, bound, or passed to
-  a parameter the callee only calls, not stored or returned, or placed in a container
-  (`List<fn() -> Int>` is a data position).
+  a parameter the callee only calls. It may not be stored, returned, or placed in a
+  container (`List<fn() -> Int>` is a data position).
 - **Capability-value mocking.** `with time = FakeClock(start: 0) { ... }` is specified in
   [design/effects.md](../design/effects.md) and needs the v0.3 capability runtime.
 - **`ambient`.** The convenience-mode authority effect ([design/authority.md](../design/authority.md),
