@@ -1,5 +1,12 @@
 # Alignment Audit: Wizzy's Decisions vs. 2026 Practice and 2025-26 Research
 
+> **Superseded in part by [alignment-2026-09-03.md](alignment-2026-09-03.md).** Two claims
+> about *position* are withdrawn there: the AI-first compiler being "ahead of the field",
+> and the bottom line's "no incumbent competition". A catalogue of 41 agent-facing
+> languages was public by 2026-09-01, several claiming capability-based security and
+> effect systems. The design assessment below stands; the absence claims do not, which is
+> what a keyword pass can never establish. Both are marked inline.
+
 Date: 2026-08-23 · Sources: two dedicated research passes — practitioner sentiment
 (surveys, adoption data, incident response) and the academic PL landscape
 (POPL/PLDI/ICFP/OOPSLA 2024-2026). Full citations in the per-section reports; key ones
@@ -18,7 +25,7 @@ inline.
 | Perceus RC + reuse + COW (0010, 0018) | Contrarian-but-defensible — no survey measures it; the systems crowd we court will benchmark skeptically; must be defended with numbers (our benchmark gate exists for exactly this) | Riding the wave — the Koka line delivered 3 strong results 2024-25 (FIP at PLDI'24, TRMC JFP'25, ICFP'25 distinguished paper); **but** the momentum alternative is modes/regions (OxCaml, Verona), and RC-under-green-threads is unstudied — we'll be generating the first data | ⚠️ benchmark-gated |
 | Small surface: one loop mechanism with intent-specific spellings, UFCS, no operator overloading, no `++` (0117, 0020-0022) | Aligned — Go's frozen surface sustains 91% satisfaction; Zig's appeal is "no hidden control flow"; Swift's creator warns against its own feature creep. Caveats: no-operator-overloading is a persistent complaint from numeric users; **UFCS has no mainstream validation** (Nim/D only) | No signal | ✅ with two caveats |
 | Ergonomic sugar: labels, defaults, `??`/`?.`, `{}` interpolation (0021-0022) | **Strongly aligned** — `?.`/`??` are table stakes in TS/C#/Swift/Kotlin; labels+defaults are a known Go gap | No signal | ✅✅ |
-| AI-first queryable compiler + typed holes (0018) | **Strongly aligned** — 84% AI adoption vs 3% high trust *is* the market; 94% of LLM compile failures are type errors; 66% cite "almost right, but not quite" | **Ahead of the field** — Hazel's typed-holes-for-LLMs (OOPSLA 2024) + incremental typing (OOPSLA 2025) and type-constrained decoding (PLDI 2025) prescribe exactly our architecture; to stay ahead, add generation-time queries (below) | ✅✅✅ |
+| AI-first queryable compiler + typed holes (0018) | **Strongly aligned** — 84% AI adoption vs 3% high trust *is* the market; 94% of LLM compile failures are type errors; 66% cite "almost right, but not quite" | ~~**Ahead of the field**~~ (retracted 2026-09-03: a field formed, see [successor](alignment-2026-09-03.md)) — Hazel's typed-holes-for-LLMs (OOPSLA 2024) + incremental typing (OOPSLA 2025) and type-constrained decoding (PLDI 2025) prescribe exactly our architecture; add generation-time queries (below) | ✅✅ |
 
 ## The three biggest practitioner-rejection risks
 
@@ -69,10 +76,14 @@ remain live engineering obligations regardless of stance.
 
 Of ten decision clusters: **five strongly aligned** with both practice and research
 (value semantics, Result/try, colorless+structured concurrency, capabilities/manifests,
-ergonomic sugar), **one ahead of the field** (the AI-first compiler — our single
-strongest bet), **two aligned** (immutability, small surface), and **two
+ergonomic sugar), **one scored ahead of the field** (the AI-first compiler, our single
+strongest bet; that score is retracted above), **two aligned** (immutability, small
+surface), and **two
 contrarian-but-defensible** (Dial-3 effects, Perceus RC) — both already protected by
 explicit evidence gates in their ADRs. Nothing is contradicted by the data. The
-differentiators practitioners are measurably asking for in 2026 — supply-chain
-capability auditing and a compiler agents can trust — are precisely the two places
-Wizzy has no incumbent competition.
+differentiators practitioners are measurably asking for in 2026 are supply-chain
+capability auditing and a compiler agents can trust.
+
+> **Retracted 2026-09-03.** This paragraph ended by calling those "the two places Wizzy
+> has no incumbent competition". Both have incumbents; see
+> [alignment-2026-09-03.md](alignment-2026-09-03.md). The rest of the bottom line stands.

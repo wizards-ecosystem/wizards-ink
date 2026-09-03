@@ -395,13 +395,18 @@ each row reads *no treatment was found*, not *none exists*, and the claims share
 since one refutation costs the reader confidence in the other five. Any row promoted to
 an unqualified first carries the search that justifies it.
 
+A second pass on 2026-09-03 found treatment for two of them and narrowed both rows to what
+is actually open ([alignment-2026-09-03.md](docs/research/alignment-2026-09-03.md)). That
+is the mechanism working, not a failure of it: an absence claim decays, and this table is
+where the decay has to be recorded.
+
 | Theorem | Why it is open | Decided in |
 | --- | --- | --- |
 | **Information-flow theorem** over the labeled-value core | authority capture is separate from value/PC labels; the theorem remains track work and is not yet `specified` | [ADR-0084](docs/decisions/0084-information-flow-is-not-authority.md) |
-| **Totality**: marking succeeds on every parse tree | the recipe is mechanized (Hazel, POPL 2024); nobody has applied it to *effects* | [ADR-0029](docs/decisions/0029-marked-core.md) |
-| **Incremental ≡ batch** for the query spine | no language has proved this about a production incremental checker | [ADR-0029](docs/decisions/0029-marked-core.md) |
+| **Totality**: marking succeeds on every parse tree, effect rows included | the recipe is mechanized for types (Hazel, POPL 2024). Gradual *effects* are older than that (A Theory of Gradual Effect Systems, ICFP 2014; JFP 26, 2016), so what is open is not gradualizing effects but marking them **totally**: no parse tree left meaningless | [ADR-0029](docs/decisions/0029-marked-core.md) |
+| **Incremental ≡ batch** for the query spine, marks included | from-scratch consistency is proved for an incremental calculus (Incremental Computation with Names, OOPSLA 2015), so the theorem class is settled. What is open is the same property over a *marked* core, where the incremental result must agree with the batch result about the marks too | [ADR-0029](docs/decisions/0029-marked-core.md) |
 | **Nursery semantics**: quiescence, error groups, shielded cleanup | Trio-style structured concurrency has *never* been formalized by anyone | [ADR-0031](docs/decisions/0031-liveness.md) |
-| **Acyclicity**: the safe fragment ⇒ every heap is a DAG ⇒ RC is complete | the load-bearing lemma under the no-GC identity, now closed at every identity-owned payload by `Data` | [ADR-0032](docs/decisions/0032-shared-acyclic.md), [ADR-0071](docs/decisions/0071-identity-payloads-require-data.md) |
+| **Acyclicity**: `Data` holding transitively at every identity-owned payload ⇒ every heap is a DAG ⇒ RC is complete | the load-bearing lemma under the no-GC identity, now closed at every identity-owned payload by `Data` | [ADR-0032](docs/decisions/0032-shared-acyclic.md), [ADR-0071](docs/decisions/0071-identity-payloads-require-data.md) |
 | **Simulation adequacy**: the test scheduler explores real schedules | no mechanized link exists between any simulator and a real runtime | [ADR-0030](docs/decisions/0030-deterministic-simulation.md) |
 
 ## What the 2026-08-24 decisions schedule
