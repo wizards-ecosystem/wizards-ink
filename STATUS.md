@@ -54,8 +54,10 @@ is not a backend: nothing emits or executes Wasm.
 
 **Self-hosting does not exist.** `generated/selfhost/` is a compiler-shaped rehearsal
 written in Wizzy that runs on both backends. It is preparation, not a compiler that builds
-the compiler, and the v0.4 entry gate is not held: it asks for the memory model and syntax
-to be closed and stable through one full version, and syntax moved during v0.2
+the compiler, and the v0.4 entry gate is not held. That gate asks for the memory model and
+syntax to be closed and stable through one full version. The memory half is closed now
+that the deferred-drop path conforms; the syntax half is not, because syntax moved during
+v0.2 and the interval has to run through a whole version from the last accepted change
 ([readiness audit](docs/research/self-hosting-readiness-2026-09-01.md)).
 
 ## Known defects and limitations

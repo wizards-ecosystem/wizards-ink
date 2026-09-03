@@ -1062,6 +1062,22 @@ an operator.
 See docs/spec/03-types.md.",
     ),
     (
+        "map-entry-needs-a-key",
+        "\
+A map literal is a list of `key: value` pairs, so an entry written without a key
+has nothing to store the value under.
+
+An empty map is constructed rather than written as a literal, because a literal with
+no entries names neither the collection nor its key and value types:
+
+    var counts = Map<String, Int>()
+
+Non-empty maps still use literals such as `[\"a\": 1]`. `Show` renders an empty map
+as `[:]`, which is that form with nothing in it; a rendering is not a construction.
+
+See docs/spec/03-types.md.",
+    ),
+    (
         "cannot-infer",
         "\
 There is not enough information to know this type.

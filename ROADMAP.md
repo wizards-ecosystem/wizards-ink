@@ -331,7 +331,12 @@ values and packaging remain the unheld half of the v0.3 gate.
 - Self-hosted lexer → parser → full compiler (`wzi build compiler.wzi`; A builds B builds
   C, B ≡ C). **Gated on both the memory model and syntax being closed and stable through
   one full version**, not on a calendar: a compiler written on shifting aliasing or syntax
-  rules gets rewritten.
+  rules gets rewritten. The memory half is closed: the deferred-drop path now conforms to
+  ADR-0018. The syntax half is not, and it is not closed by waiting either. Syntax moved
+  during v0.2, so the stability interval starts from the last accepted surface change and
+  has to run through a whole version. Removing a spelling the language never accepted does
+  not restart it ([ADR-0118](docs/decisions/0118-unreleased-migrations-close-with-their-spelling.md));
+  accepting or changing one does.
 - Reproducible builds
 - Deferred until here or later: sized/unsigned integer types (FFI milestone), C FFI,
   refinement/contract checking, and metaprogramming (typed derives first). Regions are the
