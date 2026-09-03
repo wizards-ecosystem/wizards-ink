@@ -27,6 +27,14 @@ const card = socialCard(indexable);
 const socialImage = Astro.site
   ? new URL(sitePath(card.file), Astro.site).href
   : sitePath(card.file);
+
+// JSON.stringify leaves `<` alone, so `</script>` inside a value would close the
+// block and make the rest markup. Nothing dynamic reaches this today, and the build
+// stops rather than emit the page where that stopped being true.
+const jsonLd = structuredData ? JSON.stringify(structuredData) : undefined;
+if (jsonLd?.includes("<")) {
+  throw new Error("structured data must not contain '<'");
+}
 ---
 
 <!doctype html>
@@ -64,12 +72,8 @@ const socialImage = Astro.site
     <link rel="icon" href={sitePath("favicon.svg")} type="image/svg+xml" />
     <title>{title}</title>
     {
-      structuredData && (
-        <script
-          type="application/ld+json"
-          is:inline
-          set:html={JSON.stringify(structuredData)}
-        />
+      jsonLd && (
+        <script type="application/ld+json" is:inline set:html={jsonLd} />
       )
     }
     <script is:inline>
