@@ -4,9 +4,8 @@ import { sitePath } from "../lib/urls";
 
 export const prerender = true;
 
-// A curated index, not a dump: the record directories are represented by their own
-// index pages so a reader that follows every link still lands on current law rather
-// than 118 individual decisions and every dated audit.
+// Curated, not a dump: the record directories arrive as their own index pages
+// rather than 118 decisions and every dated audit.
 const sections: { title: string; prefix: string }[] = [
   { title: "Learn", prefix: "learn" },
   { title: "Guides", prefix: "guides" },
@@ -23,8 +22,7 @@ const summarizedPrefixes = [
   "design/formal",
 ];
 
-// Launch operations constrain what maintainers may publish. They are repository
-// records, not reader documentation, and the site keeps them out of search too.
+// Launch operations are repository records, and the site keeps them out of search too.
 const withheldPrefixes = ["project/launch"];
 
 function underPrefix(id: string, prefix: string): boolean {
@@ -42,7 +40,7 @@ function oneLine(value: string): string {
 export async function GET(context: { site: URL | undefined }) {
   const origin = context.site;
   const absolute = (id: string) => {
-    const route = sitePath(id === "index" ? "" : `${id}/`);
+    const route = sitePath(`${id}/`);
     return origin ? new URL(route, origin).href : route;
   };
 

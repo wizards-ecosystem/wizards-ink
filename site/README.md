@@ -70,10 +70,10 @@ $env:BASE_PATH = ''
 pnpm --dir site build
 ```
 
-`SITE_PUBLIC` decides whether the build is a published one. Leave it unset and every page
-carries `noindex, nofollow`, `robots.txt` disallows every crawler, and the Open Graph card
-stays the SVG. That is what keeps a preview or staging deploy from being indexed before
-the launch gate permits it. Set `SITE_PUBLIC=1` and the build instead requires
+`SITE_PUBLIC` marks a build as published. Leave it unset and every page carries
+`noindex, nofollow`, `robots.txt` disallows every crawler, and the Open Graph card stays
+the SVG. That is what keeps a preview or staging deploy from being indexed before the
+launch gate permits it. Set `SITE_PUBLIC=1` and the build instead requires
 `public/social-card.png` at exactly 1200 by 630, refuses any page still carrying a robots
 directive, and checks that `robots.txt` advertises the sitemap under the real origin.
 

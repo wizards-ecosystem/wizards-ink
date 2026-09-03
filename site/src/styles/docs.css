@@ -97,8 +97,7 @@ header.header {
   overflow-wrap: break-word;
 }
 
-/* The wrapper scrolls so the table keeps its semantics, and it takes focus so the
-   scroll is reachable without a pointer. */
+/* The wrapper scrolls so the table keeps its semantics. */
 .sl-markdown-content .table-scroll {
   max-width: 100%;
   overflow-x: auto;
@@ -132,8 +131,7 @@ header.header {
   font-size: 0.84rem;
 }
 
-/* WCAG 2.2 target size: padding grows the hit area without changing the inline
-   layout the responsive rules below depend on. */
+/* WCAG 2.2 target size: padding, not min-height, so the rules below still apply. */
 .wiz-doc-nav a {
   padding-block: 0.7rem;
 }

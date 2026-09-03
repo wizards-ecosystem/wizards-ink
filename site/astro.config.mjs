@@ -41,7 +41,7 @@ export default defineConfig({
   trailingSlash: "always",
   markdown: {
     processor: satteri({
-      hastPlugins: [tableScroll()],
+      hastPlugins: [tableScroll],
       features: {
         smartPunctuation: { quotes: true, dashes: false, ellipses: false },
       },
