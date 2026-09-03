@@ -128,6 +128,7 @@ date nor untracked prose silently wins.
 | [0118](0118-unreleased-migrations-close-with-their-spelling.md) | Pre-release migration clauses close with their spelling; an invalid import gains no binding |
 | [0119](0119-a-rejected-import-is-a-mark.md) | A rejected import answers queries under its own fix-it and binds nothing |
 | [0120](0120-shadowing-yields-a-call-it-cannot-take.md) | Shadowing is decided per call: a tier that cannot take the call yields to the tiers it hid |
+| [0121](0121-an-inferred-type-has-a-ceiling.md) | An inferred type has a node ceiling, so growth that outruns its source is a mark rather than a hang |
 
 ## Researched and not taken
 

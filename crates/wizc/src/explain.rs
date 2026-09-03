@@ -482,6 +482,31 @@ Give the inner part a name and use the name. The rest of the file is still
 parsed and checked — only the over-deep construct is skipped.",
     ),
     (
+        "type-size-limit",
+        "\
+A name's inferred type has more parts than Wizzy will infer.
+
+A type can grow faster than the source that builds it. Each of these lines
+gives a name to a pair of the line before, so the type doubles every line and
+a file of twenty-odd lines names a type of a million parts:
+
+    let v0 = 1
+    let v1 = (v0, v0)
+    let v2 = (v1, v1)                   // and so on
+
+Nothing written by hand reaches the ceiling; the file that does is generated,
+or is building a shape that wants a name. Either way the answer is the same:
+
+    struct Pair { left: Int, right: Int }
+
+A struct or an enum is one part however many fields it has, so naming the
+shape is what stops the growth. The refusal is a mark, so the name becomes
+unknown and the rest of the function is still checked.
+
+The parser bounds how deeply a program may be *written*; this bounds how
+deeply one may be inferred.",
+    ),
+    (
         "unconstructible-type",
         "\
 A type leads back to itself with no way out, so it holds no values.

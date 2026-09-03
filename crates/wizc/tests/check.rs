@@ -1735,3 +1735,71 @@ fn a_public_signature_cannot_name_a_private_type() {
          pub fn fine(o: Open) -> Open {{\n    o\n}}\n"
     ));
 }
+
+/// These three programs are generated rather than checked in as fixtures
+/// because their *size* is the property under test: a fixture would pin one
+/// length and stop measuring the growth that [ADR-0121] bounds.
+fn generated(body: impl Fn(&mut Vec<String>)) -> String {
+    let mut lines = vec!["fn main() {".to_string(), "    let v0 = 1".to_string()];
+    body(&mut lines);
+    lines.push("}".to_string());
+    lines.push(String::new());
+    lines.join(
+        "
+",
+    )
+}
+
+/// A type can grow faster than the source that builds it, so a bound on how
+/// deeply a program may be *written* bounds nothing about what it infers.
+/// Twenty-two of these lines is 518 bytes that took 92 seconds to check and
+/// 8.3 GB to die on, with no diagnostic and no panic message.
+#[test]
+fn an_inferred_type_that_doubles_per_line_is_refused_not_expanded() {
+    let source = generated(|lines| {
+        for i in 1..=22 {
+            lines.push(format!("    let v{i} = (v{}, v{})", i - 1, i - 1));
+        }
+        lines.push("    let _ = v22".to_string());
+    });
+    let codes = check_codes(&source);
+    assert!(codes.contains(&"type-size-limit".to_string()), "{codes:?}");
+    // Every line past the ceiling builds on a mark, so the refusal is reported
+    // where the growth crossed it rather than once per remaining line.
+    assert!(
+        codes
+            .iter()
+            .filter(|code| *code == "type-size-limit")
+            .count()
+            < 22,
+        "{codes:?}"
+    );
+}
+
+/// The same ceiling reached by a shape whose types stay linear and whose total
+/// work is quadratic. The cap bounds this one's constant rather than removing
+/// it, which is the residual ADR-0121 records.
+#[test]
+fn an_inferred_type_that_grows_one_layer_per_line_is_refused_too() {
+    let source = generated(|lines| {
+        for i in 1..=600 {
+            lines.push(format!("    let v{i} = [v{}]", i - 1));
+        }
+        lines.push("    let _ = v600".to_string());
+    });
+    let codes = check_codes(&source);
+    assert!(codes.contains(&"type-size-limit".to_string()), "{codes:?}");
+}
+
+/// The ceiling is far above anything ordinary code infers, so a type that
+/// nests well past what a reader would write still checks clean.
+#[test]
+fn an_ordinary_nested_type_is_nowhere_near_the_ceiling() {
+    let source = generated(|lines| {
+        for i in 1..=40 {
+            lines.push(format!("    let v{i} = [v{}]", i - 1));
+        }
+        lines.push("    let _ = v40".to_string());
+    });
+    assert_clean(&source);
+}

@@ -1,0 +1,85 @@
+# ADR-0121: An Inferred Type Has a Ceiling
+
+- Status: accepted
+- Date: 2026-09-03
+- Extends: [ADR-0029](0029-marked-core.md),
+  [ADR-0047](0047-diagnostics-are-answerable.md)
+
+## Problem
+
+The parser bounds how deeply a program may be **written**: `MAX_NESTING` is 256, applied to
+blocks, expressions, patterns, types and `if` chains, and a file that exceeds it gets
+`nesting-limit`. The checker had no equivalent bound on what a program may **infer**, and
+the two are not the same thing, because a type can grow faster than the source that builds
+it.
+
+`Ty` is a fully expanded owned tree with no sharing. Each of these lines names a pair of the
+line before, so the inferred type doubles every line:
+
+```wzi
+let v0 = 1
+let v1 = (v0, v0)
+let v2 = (v1, v1)
+```
+
+Twenty-two of them is a 518-byte file. Measured on a release build it took 92 seconds to
+check; twenty-four did not finish in 100. On a debug build the same 518 bytes reached
+8.3 GB resident in 33 seconds and then died with no diagnostic, no panic message, and exit
+code 127. A silent process death under memory pressure is not a refusal, and every consumer
+inherited it: `wzi check`, `run`, `test`, `build`, an editor's LSP session, an agent-supplied
+buffer through `wzi mcp`, and CI.
+
+So the toolchain refused a deeply written program and accepted a deeply inferred one.
+
+## Decision
+
+**A name's inferred type may have at most 512 nodes, counted through bindings.** Over that,
+the binding is refused with `type-size-limit` and the name becomes a mark.
+
+The ceiling sits at the name, because a name is where growth compounds: a type doubles only
+by being named and used twice. Refusing there stops the compounding at its source, and
+because the refusal is a mark ([ADR-0029](0029-marked-core.md)), the rest of the function
+still checks and the file still answers queries.
+
+512 is far above anything real. Nothing in the acceptance corpus or the self-hosting
+rehearsal, the largest Wizzy program that exists, comes near it; a struct or an enum counts
+as one node however many fields it has, so only tuples, containers, function types and
+generic arguments contribute. It is also comfortably above the 256 levels the parser will
+accept, so no type that can be *written* is refused for its size.
+
+The diagnostic names the shape rather than the number, and the explanation points at the
+repair that always works: give the shape a `struct` or an `enum` name, which collapses it
+to one node.
+
+## Rationale
+
+The alternative is to remove the class rather than cap it, by making `Ty` a DAG: intern
+subterms behind an index or an `Rc`, keep union-find bindings, and expand only for display.
+That is the better end state. It also fixes the cost this decision leaves behind, and it is
+not a pre-freeze change: it touches every representation-aware path in the checker, and the
+freeze is about the surface, not the checker's internals.
+
+The cap is what holds when the next blowup shape is found, which is why it lands regardless.
+
+**What this does not fix, stated plainly.** The cap converts an unbounded exponential into a
+bounded linear cost, not into a cheap one. A shape whose types grow one layer per line
+(`let v = [u]`, repeated) keeps types linear and total work quadratic, and the cap only
+bounds the constant: a 458 KB file of that shape went from over 60 seconds to 5.7 seconds,
+and a 108 KB one from 14.4 seconds to 1.1. That is linear in file size with a large
+constant, which is ordinary compiler behaviour rather than a denial of service, and it is
+the interning change that makes it cheap. Until then the residual is recorded here rather
+than left for someone to rediscover.
+
+The number is a judgement, not a derivation, and the two directions cost differently.
+Raising it costs time on pathological input in proportion; lowering it risks refusing a
+legitimate program, which is much worse. 512 was chosen as the smallest value that clears
+both the written-depth bound and every real program available to measure.
+
+## Revisit if
+
+- Any program a person actually wrote reports `type-size-limit`. The ceiling is wrong, not
+  the program; raise it and record what needed the room.
+- `Ty` gains structural sharing. The cap should stay, because it is the general guard, but
+  the number can rise a long way once size stops implying work.
+- A blowup is found that does not pass through a name. The ceiling would then be in the
+  wrong place, and the next candidate is the point where a composite type is constructed.

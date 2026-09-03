@@ -80,6 +80,11 @@ impl Ty {
     }
 }
 
+/// How many nodes an inferred type may have. Reached only by types that grow
+/// faster than the source that builds them, so the ceiling is far above anything
+/// a program writes and well below what makes the checker crawl.
+pub const MAX_TYPE_NODES: usize = 512;
+
 /// Unification over inference variables. `Never` and `Error` unify with anything
 /// without binding — divergence and prior errors never cascade.
 ///
@@ -149,6 +154,18 @@ impl Unifier {
             match &self.bindings[v as usize] {
                 Some(bound) => ty = bound.clone(),
                 None => return Ty::Var(v),
+            }
+        }
+        ty
+    }
+
+    /// [`Self::shallow`] without the clone, for walks that only read.
+    fn shallow_ref<'a>(&'a self, ty: &'a Ty) -> &'a Ty {
+        let mut ty = ty;
+        while let Ty::Var(v) = ty {
+            match &self.bindings[*v as usize] {
+                Some(bound) => ty = bound,
+                None => return ty,
             }
         }
         ty
@@ -229,6 +246,34 @@ impl Unifier {
             Ty::Enum(id, args) => Ty::Enum(id, args.iter().map(|t| self.known(t)).collect()),
             other => other,
         }
+    }
+
+    /// Whether the type has more than `limit` nodes, counted through bindings and
+    /// stopped as soon as the answer is known.
+    ///
+    /// A type's written size bounds nothing: `let v = (u, u)` doubles what `u`
+    /// names, so a type grows `2^n` over `n` lines of ordinary source. The parser
+    /// bounds how deeply a program may be *written*
+    /// ([`MAX_NESTING`](../syntax/parser.rs)); this bounds how deeply one may be
+    /// inferred.
+    pub fn size_exceeds(&self, ty: &Ty, limit: usize) -> bool {
+        fn walk(u: &Unifier, ty: &Ty, budget: &mut usize) -> bool {
+            if *budget == 0 {
+                return true;
+            }
+            *budget -= 1;
+            let mut over = |parts: &[Ty]| parts.iter().any(|t| walk(u, t, budget));
+            match u.shallow_ref(ty) {
+                Ty::Tuple(parts) | Ty::Struct(_, parts) | Ty::Enum(_, parts) => over(parts),
+                Ty::List(t) | Ty::Set(t) | Ty::Deque(t) | Ty::Heap(t) => walk(u, t, budget),
+                Ty::Task(t) | Ty::Chan(t) => walk(u, t, budget),
+                Ty::Map(k, v) => walk(u, k, budget) || walk(u, v, budget),
+                Ty::Fn(params, ret) => over(params) || walk(u, ret, budget),
+                _ => false,
+            }
+        }
+        let mut budget = limit;
+        walk(self, ty, &mut budget)
     }
 
     pub fn is_resolved(&self, ty: &Ty) -> bool {

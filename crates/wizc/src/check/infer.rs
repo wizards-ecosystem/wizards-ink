@@ -5989,6 +5989,7 @@ impl<'a> Checker<'a> {
                 let annotation = ty.map(|t| self.lower_type(t));
                 let value_ty = self.infer_expr(*value, annotation.as_ref());
                 let bind_ty = annotation.unwrap_or(value_ty.clone());
+                let bind_ty = self.bounded_binding_type(bind_ty, stmt.span);
                 // A name comes into scope after the statement that makes it, not
                 // before: `let y = y` is an unknown name, and a query has to
                 // agree with the checker about that.
@@ -6023,6 +6024,23 @@ impl<'a> Checker<'a> {
                 false
             }
         }
+    }
+
+    /// A name is where an inferred type can double. `let v = (u, u)` makes a type
+    /// twice the size of what `u` names, so `n` such lines infer a type of size
+    /// `2^n` from a file that stays small. Refusing at the name keeps the growth
+    /// from ever compounding, and the refusal is a mark, so the rest of the
+    /// function still checks ([ADR-0029]).
+    fn bounded_binding_type(&mut self, ty: Ty, span: Span) -> Ty {
+        if !self.u.size_exceeds(&ty, MAX_TYPE_NODES) {
+            return ty;
+        }
+        self.error(
+            "type-size-limit",
+            span,
+            "this name's type is larger than Wizzy will infer — give part of it a name of its own",
+        );
+        Ty::Error
     }
 
     fn check_loop(&mut self, loop_kind: &ast::LoopKind) {
