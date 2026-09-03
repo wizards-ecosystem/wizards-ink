@@ -602,6 +602,17 @@ fn map_entry_method_identities_use_full_call_viability() {
         "{touches:?}"
     );
 
+    // The second occurrence is the one checking resolved to the inout place
+    // identity. Completion at the dot still offers both, because the arguments
+    // that decide between them are not written yet.
+    let placed = members_after(&checked, "main.wzi", source, "groups[\"k\"].", 1);
+    let placed_touches: Vec<_> = placed
+        .iter()
+        .filter(|symbol| symbol.name == "touch")
+        .filter_map(|symbol| symbol.ty.as_deref())
+        .collect();
+    assert_eq!(placed_touches, touches, "{placed_touches:?}");
+
     let bucket = members_after(&checked, "main.wzi", source, "buckets[\"k\"].", 0);
     let bucket_names: Vec<_> = bucket.iter().map(|symbol| symbol.name.as_str()).collect();
     assert!(
@@ -638,22 +649,65 @@ fn map_entry_dot_calls_reject_the_two_invalid_receiver_identities() {
     let value_read = session(include_str!(
         "fixtures/embedded/programs/queries/map_entry_dot_calls_reject_invalid_receiver_identities-01.wzi"
     ));
-    let value_codes: Vec<_> = value_read
-        .diagnostics()
-        .iter()
-        .map(|diagnostic| diagnostic.diagnostic.code)
-        .collect();
-    assert_eq!(value_codes, vec!["unknown-method"]);
+    // The message has to name both identities: the failing one alone leaves the
+    // reader looking at a signature that matches what the diagnostic quotes.
+    let value = reported(&value_read);
+    assert_eq!(
+        value,
+        vec![(
+            "unknown-method",
+            "no in-scope function `len` takes Option<List<Int>> first — a map entry reads as \
+             Option<List<Int>>, and only an `inout` first parameter takes its List<Int>"
+                .to_string()
+        )]
+    );
 
     let option_write = session(include_str!(
         "fixtures/embedded/programs/queries/map_entry_dot_calls_reject_invalid_receiver_identities-02.wzi"
     ));
-    let option_codes: Vec<_> = option_write
+    let option = reported(&option_write);
+    assert_eq!(
+        option,
+        vec![(
+            "unknown-method",
+            "no in-scope function `mutate` takes Option<List<Int>> first — a map entry reads as \
+             Option<List<Int>>, and only an `inout` first parameter takes its List<Int>"
+                .to_string()
+        )]
+    );
+
+    // A nested entry and a field through an entry have no read identity at all.
+    let derived = session(include_str!(
+        "fixtures/embedded/programs/queries/map_entry_dot_calls_reject_invalid_receiver_identities-03.wzi"
+    ));
+    let nested_note =
+        " — a nested map entry is a place, so it needs an `inout` first parameter".to_string();
+    assert_eq!(
+        reported(&derived),
+        vec![
+            (
+                "unknown-method",
+                format!("no in-scope function `len` takes List<Int> first{nested_note}")
+            ),
+            (
+                "unknown-method",
+                format!("no in-scope function `len` takes List<Int> first{nested_note}")
+            ),
+        ]
+    );
+}
+
+fn reported(session: &Session) -> Vec<(&'static str, String)> {
+    session
         .diagnostics()
         .iter()
-        .map(|diagnostic| diagnostic.diagnostic.code)
-        .collect();
-    assert_eq!(option_codes, vec!["unknown-method"]);
+        .map(|diagnostic| {
+            (
+                diagnostic.diagnostic.code,
+                diagnostic.diagnostic.message.clone(),
+            )
+        })
+        .collect()
 }
 
 #[test]
@@ -1044,6 +1098,13 @@ fn unresolved_receivers_use_the_same_full_call_inputs_as_prefix_form() {
             .iter()
             .any(|entry| entry.diagnostic.code == "ambiguous-variant")
     );
+    // `Unique.` is the control: without it an empty answer for `Same.` would also
+    // be what a member resolver that had stopped working entirely returns.
+    let unique: Vec<_> = members_after(&ambiguous, "main.wzi", ambiguous_source, "Unique.", 0)
+        .into_iter()
+        .map(|member| member.name)
+        .collect();
+    assert!(unique.contains(&"only_kind".to_string()), "{unique:?}");
     assert!(members_after(&ambiguous, "main.wzi", ambiguous_source, "Same.", 0).is_empty());
 
     let shadow_source = include_str!(

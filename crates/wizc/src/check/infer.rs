@@ -4262,6 +4262,9 @@ impl<'a> Checker<'a> {
         };
 
         if matches!(self.u.shallow(&recv_ty), Ty::Error) {
+            if let Some(checkpoint) = base_checkpoint.take() {
+                self.commit(checkpoint);
+            }
             for arg in args {
                 self.infer_arg(arg.value, None, false);
             }
@@ -4269,7 +4272,7 @@ impl<'a> Checker<'a> {
         }
         let mut recv_ty = recv_ty;
         let mut field_allowed = true;
-        let mut candidates = if let Some((place_ty, direct_entry)) = map_place {
+        let mut candidates = if let Some((place_ty, direct_entry)) = map_place.clone() {
             if direct_entry {
                 let read = self.dot_candidates_for_use(&name.text, &recv_ty, ReceiverUse::Read);
                 let place = self.dot_candidates_for_use(&name.text, &place_ty, ReceiverUse::Inout);
@@ -4353,21 +4356,23 @@ impl<'a> Checker<'a> {
         {
             let target = candidates[0];
             self.restore(checkpoint);
-            let Some((expected, nonescaping, inout)) = self.contextual_receiver_expected(target)
-            else {
-                return Ty::Error;
-            };
-            recv_ty = if inout {
-                let receiver = self.check_place(base, true);
-                self.unify_at(
-                    &receiver,
-                    &expected,
-                    self.ast.expr(base).span,
-                    "the receiver",
-                );
-                receiver
-            } else {
-                self.infer_arg(base, Some(&expected), nonescaping)
+            // A target with no first parameter carries no receiver context, so the
+            // base is inferred on its own rather than answered as an error type.
+            recv_ty = match self.contextual_receiver_expected(target) {
+                Some((expected, _, true)) => {
+                    let receiver = self.check_place(base, true);
+                    self.unify_at(
+                        &receiver,
+                        &expected,
+                        self.ast.expr(base).span,
+                        "the receiver",
+                    );
+                    receiver
+                }
+                Some((expected, nonescaping, false)) => {
+                    self.infer_arg(base, Some(&expected), nonescaping)
+                }
+                None => self.infer_expr(base, None),
             };
             candidates = self.dot_candidates(&name.text, &recv_ty);
         }
@@ -4573,8 +4578,23 @@ impl<'a> Checker<'a> {
                     let shown = self.show(&recv_ty);
                     let mut message =
                         format!("no in-scope function `{}` takes {shown} first", name.text);
-                    if let Some(suggestion) = self.suggest_for(&name.text, &recv_ty) {
-                        message.push_str(&format!(" — did you mean `{suggestion}`?"));
+                    // A map entry has two identities, so naming only the one that
+                    // failed leaves the reader looking at a signature that matches.
+                    match &map_place {
+                        Some((place_ty, true)) => {
+                            let place = self.show(place_ty);
+                            message.push_str(&format!(
+                                " — a map entry reads as {shown}, and only an `inout` first parameter takes its {place}"
+                            ));
+                        }
+                        Some((_, false)) => message.push_str(
+                            " — a nested map entry is a place, so it needs an `inout` first parameter",
+                        ),
+                        None => {
+                            if let Some(suggestion) = self.suggest_for(&name.text, &recv_ty) {
+                                message.push_str(&format!(" — did you mean `{suggestion}`?"));
+                            }
+                        }
                     }
                     self.error("unknown-method", name.span, message);
                     for arg in args {
@@ -6183,7 +6203,11 @@ impl<'a> Checker<'a> {
                 Resolved::Value(_, ty) => ty,
                 _ => Ty::Error,
             },
-            ExprKind::Field { base, name, .. } => {
+            ExprKind::Field {
+                base,
+                name,
+                optional: false,
+            } => {
                 let base_ty = self.place_type_only(base);
                 match self.u.shallow(&base_ty) {
                     Ty::Struct(id, args) => {
@@ -6199,13 +6223,9 @@ impl<'a> Checker<'a> {
             }
             ExprKind::Index { base, .. } => {
                 let base_ty = self.place_type_only(base);
-                let kind = self.tables.index_kind.get(&expr);
-                match (self.u.shallow(&base_ty), kind) {
-                    (Ty::List(elem), Some(IndexKind::ListSlice)) => Ty::List(elem),
-                    (Ty::List(elem), Some(IndexKind::ListIndex)) => (*elem).clone(),
-                    (Ty::Map(_, value), Some(IndexKind::MapKey)) => (*value).clone(),
-                    _ => Ty::Error,
-                }
+                let kind = self.tables.index_kind.get(&expr).copied();
+                super::index_projection(&self.u.shallow(&base_ty), kind)
+                    .map_or(Ty::Error, |(ty, _)| ty)
             }
             _ => Ty::Error,
         }

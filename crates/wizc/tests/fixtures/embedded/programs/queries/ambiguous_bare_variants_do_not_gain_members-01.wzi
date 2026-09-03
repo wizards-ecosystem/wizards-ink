@@ -10,6 +10,10 @@ struct Same {
     value: Bool
 }
 
+enum Only {
+    Unique(Int)
+}
+
 fn first_kind(_make: fn(Int) -> First) -> String {
     "first"
 }
@@ -22,6 +26,12 @@ fn struct_kind(_make: fn(Bool) -> Same) -> String {
     "struct"
 }
 
+fn only_kind(_make: fn(Int) -> Only) -> String {
+    "only"
+}
+
 fn main() {
+    let unique = Unique.only_kind()
+    print(unique)
     let _ = Same.first_kind()
 }

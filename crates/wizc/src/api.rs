@@ -19,7 +19,9 @@ use crate::ast::{self, ExprId};
 use crate::check::traits::Trait;
 use crate::check::types::{EnumId, FnId, ModuleId, StructId, Ty, display};
 use crate::check::world::{ReceiverUse, TypeDef, ValueDef};
-use crate::check::{CallTarget, CaptureSource, Checked, IndexKind, NameRes, PatRes};
+use crate::check::{
+    CallTarget, CaptureSource, Checked, IndexKind, NameRes, PatRes, index_projection,
+};
 use crate::diagnostics::Diagnostic;
 use crate::project::{self, ModuleData};
 use crate::span::Span;
@@ -1264,7 +1266,7 @@ impl Session {
             })
             .min_by_key(|id| {
                 let span = tree.node(*id).span;
-                span.end - span.start
+                span.end.saturating_sub(span.start)
             })
             .and_then(|field| {
                 tree.child_nodes(field)
@@ -1323,7 +1325,7 @@ impl Session {
                 .is_some_and(|(ty, derived)| {
                     !derived
                         && matches!(ty, Ty::Map(_, _))
-                        && matches!(tables.index_kind.get(&expr), Some(IndexKind::MapKey) | None)
+                        && tables.index_kind.get(&expr) == Some(&IndexKind::MapKey)
                 }),
             _ => false,
         };
@@ -1363,14 +1365,9 @@ impl Session {
             }
             ast::ExprKind::Index { base, .. } => {
                 let (base_ty, derived) = self.place_projection_type(index, *base)?;
-                match (base_ty, tables.index_kind.get(&expr)) {
-                    (Ty::List(element), Some(IndexKind::ListIndex)) => Some((*element, derived)),
-                    (Ty::List(element), Some(IndexKind::ListSlice)) => {
-                        Some((Ty::List(element), derived))
-                    }
-                    (Ty::Map(_, value), Some(IndexKind::MapKey) | None) => Some((*value, true)),
-                    _ => None,
-                }
+                let kind = tables.index_kind.get(&expr).copied();
+                let (ty, through_map) = index_projection(&base_ty, kind)?;
+                Some((ty, derived || through_map))
             }
             _ => tables.expr_tys.get(&expr).cloned().map(|ty| (ty, false)),
         }
@@ -1439,7 +1436,7 @@ impl Session {
             .collect();
         closures.sort_by_key(|closure| {
             let span = module.expr(*closure).span;
-            span.end - span.start
+            span.end.saturating_sub(span.start)
         });
 
         let mut source = CaptureSource::Capture(capture);
@@ -2550,12 +2547,12 @@ fn member_access(source: &str, offset: u32) -> Option<MemberAccess> {
                 before -= 1;
             }
             let alias = lexed.tokens.get(before.checked_sub(1)?)?;
-            (alias.kind == TokenKind::Ident).then(|| {
-                (
-                    head[alias.span.start as usize..alias.span.end as usize].to_string(),
-                    alias.span.start,
-                )
-            })
+            (alias.kind == TokenKind::Ident)
+                .then(|| {
+                    head.get(alias.span.start as usize..alias.span.end as usize)
+                        .map(|text| (text.to_string(), alias.span.start))
+                })
+                .flatten()
         } else {
             None
         };

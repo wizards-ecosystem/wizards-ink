@@ -1,0 +1,14 @@
+struct Bucket {
+    items: List<Int>
+}
+
+fn main() {
+    var outer = Map<String, Map<String, List<Int>>>()
+    outer["a"] = ["b": []]
+    let nested = outer["a"]["b"].len()
+
+    var buckets = Map<String, Bucket>()
+    buckets["k"] = Bucket(items: [1])
+    let field = buckets["k"].items.len()
+    print("{nested} {field}")
+}

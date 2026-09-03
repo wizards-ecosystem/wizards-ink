@@ -969,6 +969,10 @@ pub const STD_EFFECTS: &[&str] = &["env", "fs.read", "fs.write", "io", "proc", "
 /// `std`, then one entry per std module. User modules are numbered after these.
 pub const STD_MODULES: usize = 6;
 
+/// The compiler-owned enums, which lead `World::enums`. Program enums are
+/// numbered after these.
+pub const PRELUDE_ENUMS: usize = 5;
+
 pub const RESERVED_TYPE_NAMES: &[&str] = &[
     "Int",
     "Float",
@@ -1173,13 +1177,12 @@ impl World {
         (owner == module).then_some(def)
     }
 
-    pub fn exported_type(&self, module: ModuleId, name: &str) -> Option<TypeDef> {
-        self.declared_type(module, name)
-            .filter(|def| self.type_is_pub(*def))
-    }
-
+    /// Only the compiler-owned block is searched: this answers on every
+    /// `Name.member`, and scanning every enum in the program would be paid per
+    /// access. `fs.Error` lives in that block but belongs to `fs`, so the
+    /// module still decides which names are unqualified.
     pub fn prelude_enum(&self, name: &str) -> Option<EnumId> {
-        self.enums
+        self.enums[..PRELUDE_ENUMS]
             .iter()
             .position(|info| info.module == ModuleId(0) && info.name == name)
             .map(|index| EnumId(index as u32))
@@ -2237,6 +2240,7 @@ impl World {
             std_module("random", &[B::RandomInt, B::RandomFloat], &[]),
         ];
         debug_assert_eq!(modules.len(), STD_MODULES);
+        debug_assert_eq!(enums.len(), PRELUDE_ENUMS);
 
         let mut effects = Effects::default();
         for path in STD_EFFECTS {
