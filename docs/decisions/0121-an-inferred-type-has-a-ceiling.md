@@ -49,6 +49,15 @@ it, and nowhere else:
 Every other expression's type is at most a constant larger than its parts', so its size is
 bounded by the source that writes it and needs no charge.
 
+Those two are not a list of the sites found so far. Type expansion in this representation
+has exactly two mechanisms: a tuple expands structurally, and generic instantiation
+substitutes. Struct and enum types are **nominal**, so a type never grows by traversing a
+definition, however large the definition is. The only ways to turn one written occurrence
+into two type occurrences are therefore a name, which lets one type be used twice from a
+line of constant length, and a call, which can mention a type parameter twice in a return
+type. The charge points are the mechanisms, which is why they are exhaustive rather than
+merely sufficient so far.
+
 Because the refusal is a mark ([ADR-0029](0029-marked-core.md)), the rest of the function
 still checks and the file still answers queries. It is reported **once per body**: past the
 ceiling every later type is built on a mark and grows again, so reporting each crossing
@@ -95,8 +104,13 @@ both the written-depth bound and every real program available to measure.
   the program; raise it and record what needed the room.
 - `Ty` gains structural sharing. The cap should stay, because it is the general guard, but
   the number can rise a long way once size stops implying work.
-- A blowup is found that passes through neither a binding nor a call result. Those are the
-  only two places a type can outgrow its source today, and a third would mean the argument
-  for charging exactly these two no longer holds. The next candidate is a running per-body
-  budget charged as nodes are allocated, which covers every site at the cost of touching
-  every allocation.
+- **Struct or enum types stop being nominal**, or a construct is added that mentions a type
+  parameter twice outside a return type. The exhaustiveness argument rests on nominality:
+  it is what stops a type expanding through a definition. Either change breaks the argument
+  itself rather than the constant, and the ceiling would need a third charge point or a
+  different shape entirely. This is the design trigger, and it fires before any measurement
+  does.
+- A blowup is found that passes through neither a binding nor a call result. That would
+  mean the argument above is wrong, not merely incomplete. The next candidate is a running
+  per-body budget charged as nodes are allocated, which covers every site at the cost of
+  touching every allocation.
