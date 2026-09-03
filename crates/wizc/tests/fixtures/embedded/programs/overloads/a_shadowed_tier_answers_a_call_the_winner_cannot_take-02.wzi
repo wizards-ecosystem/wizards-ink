@@ -1,0 +1,10 @@
+import shapes as shapes
+
+fn area(c: shapes.Crate, scale: Int) -> Int {
+    c.area() * scale
+}
+
+fn main() uses io {
+    let c = shapes.Crate(side: 3)
+    print("{c.area(2)} {c.area()}")
+}

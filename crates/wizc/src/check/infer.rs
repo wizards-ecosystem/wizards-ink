@@ -6,7 +6,7 @@ use crate::check::types::*;
 use std::collections::BTreeSet;
 
 use crate::check::traits::{self, Trait};
-use crate::check::world::{Builtin, ReceiverUse, TypeDef, ValueDef, World};
+use crate::check::world::{Builtin, ReceiverUse, TypeDef, UfcsCandidates, ValueDef, World};
 use crate::check::{
     ArgSource, Binding, BodyInfo, CallRes, CallTarget, CaptureSource, ClosureInfo, IndexKind,
     ModuleTables, NameRes, PatRes, StorageRoot,
@@ -3843,6 +3843,166 @@ impl<'a> Checker<'a> {
             .collect()
     }
 
+    /// [ADR-0092] gives the name to a *fitting* local function. When the tier that
+    /// won shadowing cannot accept this call, the tiers it hid get their turn, so a
+    /// wrapper like `fn get(xs: List<Int>, i: Int, fallback: Int)` does not make the
+    /// prelude's `get` unreachable from inside its own body.
+    #[allow(clippy::too_many_arguments)]
+    fn shadowed_fallback(
+        &mut self,
+        expr: ExprId,
+        base: ExprId,
+        name: &ast::Name,
+        recv_ty: &Ty,
+        optional: bool,
+        args: &[ast::Arg],
+        span: Span,
+        candidates: &[CallTarget],
+    ) -> Option<CallTarget> {
+        if candidates.is_empty() || !self.u.is_resolved(recv_ty) {
+            return None;
+        }
+        // A tier that won on a bound-rejected candidate keeps the name: the author
+        // wrote that function for this receiver, so `missing-bound` is the answer,
+        // not a silent fall-through to something that satisfies the bound.
+        if self
+            .world
+            .ufcs_candidates(
+                self.module_id,
+                &name.text,
+                &self.u.known(recv_ty),
+                &self.param_bounds,
+            )
+            .is_empty()
+        {
+            return None;
+        }
+        let receiver = MethodReceiver {
+            expr: base,
+            ty: recv_ty.clone(),
+            optional,
+        };
+        let hidden = self
+            .world
+            .shadowed_dot_candidates(
+                self.module_id,
+                &name.text,
+                &self.u.known(recv_ty),
+                ReceiverUse::Any,
+                &self.param_bounds,
+            )
+            .for_checking();
+        if hidden.is_empty() {
+            return None;
+        }
+        if self
+            .probe_method_candidates(expr, args, &receiver, span, candidates)
+            .iter()
+            .any(|(_, probe)| probe.is_possible())
+        {
+            return None;
+        }
+        let hidden: Vec<CallTarget> = hidden
+            .functions
+            .into_iter()
+            .map(CallTarget::Fn)
+            .chain(hidden.builtins.into_iter().map(CallTarget::Builtin))
+            .collect();
+        let viable: Vec<CallTarget> = self
+            .probe_method_candidates(expr, args, &receiver, span, &hidden)
+            .into_iter()
+            .filter(|(_, probe)| probe.is_possible())
+            .map(|(target, _)| target)
+            .collect();
+        match viable.as_slice() {
+            [target] => Some(*target),
+            _ => None,
+        }
+    }
+
+    /// The direct form of [`Self::shadowed_fallback`]. Both spellings resolve to
+    /// the same function, so a call the winning tier cannot accept has to fall
+    /// through here too or `get(xs, i)` and `xs.get(i)` stop agreeing.
+    #[allow(clippy::too_many_arguments)]
+    fn shadowed_direct_fallback(
+        &mut self,
+        expr: ExprId,
+        name: &str,
+        args: &[ast::Arg],
+        receiver: &Option<(ExprId, Ty)>,
+        known_first: &Ty,
+        span: Span,
+        found: &UfcsCandidates,
+    ) -> Option<UfcsCandidates> {
+        if found.is_empty() || !self.u.is_resolved(known_first) {
+            return None;
+        }
+        let raw = if receiver.is_some() {
+            self.world
+                .ufcs_candidates(self.module_id, name, known_first, &self.param_bounds)
+        } else {
+            self.world.direct_receiver_candidates(
+                self.module_id,
+                name,
+                known_first,
+                &self.param_bounds,
+            )
+        };
+        if raw.is_empty() {
+            return None;
+        }
+        let hidden = self
+            .world
+            .shadowed_direct_candidates(self.module_id, name, known_first, &self.param_bounds)
+            .for_checking();
+        if hidden.is_empty() {
+            return None;
+        }
+        let targets = |set: &UfcsCandidates| -> Vec<CallTarget> {
+            set.functions
+                .iter()
+                .copied()
+                .map(CallTarget::Fn)
+                .chain(set.builtins.iter().copied().map(CallTarget::Builtin))
+                .collect()
+        };
+        if targets(found)
+            .into_iter()
+            .any(|target| self.probe_direct_call(expr, target, args, receiver, span))
+        {
+            return None;
+        }
+        let viable: Vec<CallTarget> = targets(&hidden)
+            .into_iter()
+            .filter(|target| self.probe_direct_call(expr, *target, args, receiver, span))
+            .collect();
+        match viable.as_slice() {
+            [target] => match *target {
+                CallTarget::Fn(id) => Some(UfcsCandidates::just_function(id)),
+                CallTarget::Builtin(id) => Some(UfcsCandidates::just_builtin(id)),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    fn probe_direct_call(
+        &mut self,
+        expr: ExprId,
+        target: CallTarget,
+        args: &[ast::Arg],
+        receiver: &Option<(ExprId, Ty)>,
+        span: Span,
+    ) -> bool {
+        let receiver = receiver
+            .as_ref()
+            .map(|(expr, ty)| CallReceiver::Known(*expr, ty.clone()));
+        self.probe_call(|checker| {
+            checker.check_fn_call(expr, target, args, receiver, span);
+        })
+        .is_possible()
+    }
+
     /// An overloaded name resolves on the type of its first argument, whether
     /// the candidates are builtins or written in Wizzy.
     fn check_builtin_overload(
@@ -3936,6 +4096,9 @@ impl<'a> Checker<'a> {
             )
         }
         .for_checking();
+        let found = self
+            .shadowed_direct_fallback(expr, name, args, &receiver, &known_first, span, &found)
+            .unwrap_or(found);
         let fn_matches = found.functions;
         let matches = found.builtins;
         if let [id] = fn_matches.as_slice() {
@@ -4575,6 +4738,20 @@ impl<'a> Checker<'a> {
                 (false, false) => candidates = viable_candidates,
                 _ => {}
             }
+        }
+
+        let shadowed = self.shadowed_fallback(
+            expr,
+            base,
+            name,
+            &recv_ty,
+            optional,
+            args,
+            span,
+            &candidates,
+        );
+        if let Some(target) = shadowed {
+            candidates = vec![target];
         }
 
         let result_ty = match candidates.as_slice() {

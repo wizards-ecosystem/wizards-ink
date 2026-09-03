@@ -448,6 +448,20 @@ impl UfcsCandidates {
         self
     }
 
+    pub(super) fn just_function(id: FnId) -> Self {
+        Self {
+            functions: vec![id],
+            ..Self::default()
+        }
+    }
+
+    pub(super) fn just_builtin(id: BuiltinId) -> Self {
+        Self {
+            builtins: vec![id],
+            ..Self::default()
+        }
+    }
+
     fn has_receiver_match(&self) -> bool {
         !self.functions.is_empty()
             || !self.builtins.is_empty()
@@ -1263,8 +1277,27 @@ impl World {
         caller_bounds: &[BTreeSet<Trait>],
         scope: ReceiverCandidateScope,
     ) -> UfcsCandidates {
+        self.receiver_candidate_tiers(module, name, receiver, caller_bounds, scope)
+            .into_iter()
+            .find(UfcsCandidates::has_receiver_match)
+            .unwrap_or_default()
+    }
+
+    /// Every tier a receiver sees, nearest first: this module, then the receiver
+    /// type's home module together with the prelude's functions, then the
+    /// prelude's builtins. Shadowing takes the nearest tier that matches the
+    /// receiver, and [`Self::shadowed_receiver_candidates`] hands the rest to a
+    /// call the winner turns out not to fit.
+    fn receiver_candidate_tiers(
+        &self,
+        module: ModuleId,
+        name: &str,
+        receiver: &Ty,
+        caller_bounds: &[BTreeSet<Trait>],
+        scope: ReceiverCandidateScope,
+    ) -> Vec<UfcsCandidates> {
         if matches!(receiver, Ty::Error) {
-            return UfcsCandidates::default();
+            return Vec::new();
         }
         let local = self
             .module(module)
@@ -1273,9 +1306,6 @@ impl World {
             .map(ValueDef::fns)
             .map(|set| self.function_candidates(module, set, receiver, caller_bounds))
             .unwrap_or_default();
-        if local.has_receiver_match() {
-            return local;
-        }
 
         let mut outer = if scope == ReceiverCandidateScope::Dot {
             self.receiver_home_module(receiver)
@@ -1298,9 +1328,6 @@ impl World {
             }
         }
         let outer = self.function_candidates(module, &outer, receiver, caller_bounds);
-        if outer.has_receiver_match() {
-            return outer;
-        }
 
         let mut builtins = UfcsCandidates::default();
         if let Some(ValueDef::Builtins(set)) = self.prelude_values.get(name) {
@@ -1322,7 +1349,70 @@ impl World {
                 }
             }
         }
-        builtins
+        vec![local, outer, builtins]
+    }
+
+    /// The tiers a nearer one shadowed. [ADR-0092] gives the name to a *fitting*
+    /// local function, so a call the winning tier cannot accept falls through to
+    /// these rather than failing against a signature nobody meant.
+    pub fn shadowed_dot_candidates(
+        &self,
+        module: ModuleId,
+        name: &str,
+        receiver: &Ty,
+        receiver_use: ReceiverUse,
+        caller_bounds: &[BTreeSet<Trait>],
+    ) -> UfcsCandidates {
+        self.shadowed_candidates(
+            module,
+            name,
+            receiver,
+            receiver_use,
+            caller_bounds,
+            ReceiverCandidateScope::Dot,
+        )
+    }
+
+    pub fn shadowed_direct_candidates(
+        &self,
+        module: ModuleId,
+        name: &str,
+        receiver: &Ty,
+        caller_bounds: &[BTreeSet<Trait>],
+    ) -> UfcsCandidates {
+        self.shadowed_candidates(
+            module,
+            name,
+            receiver,
+            ReceiverUse::Any,
+            caller_bounds,
+            ReceiverCandidateScope::Direct,
+        )
+    }
+
+    fn shadowed_candidates(
+        &self,
+        module: ModuleId,
+        name: &str,
+        receiver: &Ty,
+        receiver_use: ReceiverUse,
+        caller_bounds: &[BTreeSet<Trait>],
+        scope: ReceiverCandidateScope,
+    ) -> UfcsCandidates {
+        let tiers = self.receiver_candidate_tiers(module, name, receiver, caller_bounds, scope);
+        let mut past_winner = false;
+        let mut shadowed = UfcsCandidates::default();
+        for tier in tiers {
+            let matched = tier.has_receiver_match();
+            if past_winner {
+                shadowed.functions.extend(tier.functions);
+                shadowed.builtins.extend(tier.builtins);
+                shadowed.rejected_functions.extend(tier.rejected_functions);
+                shadowed.rejected_builtins.extend(tier.rejected_builtins);
+            }
+            past_winner |= matched;
+        }
+        self.restrict_to_use(shadowed, receiver_use)
     }
 
     pub fn ufcs_candidates_for_use(
@@ -1333,26 +1423,28 @@ impl World {
         receiver_use: ReceiverUse,
         caller_bounds: &[BTreeSet<Trait>],
     ) -> UfcsCandidates {
-        let mut found = self.ufcs_candidates(module, name, receiver, caller_bounds);
-        found.functions.retain(|id| {
+        let found = self.ufcs_candidates(module, name, receiver, caller_bounds);
+        self.restrict_to_use(found, receiver_use)
+    }
+
+    fn restrict_to_use(
+        &self,
+        mut found: UfcsCandidates,
+        receiver_use: ReceiverUse,
+    ) -> UfcsCandidates {
+        let takes_place = |id: &FnId| {
             receiver_use.accepts(
                 self.fn_info(*id)
                     .params
                     .first()
                     .is_some_and(|param| param.inout),
             )
-        });
+        };
+        found.functions.retain(takes_place);
+        found.rejected_functions.retain(takes_place);
         found
             .builtins
             .retain(|id| receiver_use.accepts(self.builtin(*id).first_inout));
-        found.rejected_functions.retain(|id| {
-            receiver_use.accepts(
-                self.fn_info(*id)
-                    .params
-                    .first()
-                    .is_some_and(|param| param.inout),
-            )
-        });
         found
             .rejected_builtins
             .retain(|id| receiver_use.accepts(self.builtin(*id).first_inout));

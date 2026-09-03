@@ -1,0 +1,15 @@
+fn get(xs: List<Int>, i: Int, fallback: Int) -> Int {
+    match xs.get(i) {
+        Some(v) => v
+        None => fallback
+    }
+}
+
+fn first_or(xs: List<Int>, fallback: Int) -> Int {
+    get(xs, 0, fallback)
+}
+
+fn main() uses io {
+    let xs = [7, 8]
+    print("{xs.get(0, 0)} {get(xs, 5, -1)} {first_or(xs, -1)}")
+}

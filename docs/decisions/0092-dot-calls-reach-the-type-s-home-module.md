@@ -3,6 +3,8 @@
 - Status: accepted
 - Date: 2026-08-29
 - Amends: [ADR-0020](0020-simplicity-triple.md), [ADR-0021](0021-calls-and-constants.md)
+- Amended by: [ADR-0120](0120-shadowing-yields-a-call-it-cannot-take.md) (shadowing is
+  decided per call, not per name)
 
 ## Problem
 

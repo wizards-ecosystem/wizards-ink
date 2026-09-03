@@ -244,6 +244,65 @@ fn a_dot_call_reaches_the_types_home_module() {
     assert_eq!(run(&session), "9\n999 6\nsquare 2 kind\n");
 }
 
+/// [ADR-0092] gives the name to a *fitting* local function. A wrapper that shares a
+/// name and a receiver type with the prelude but takes different arguments used to
+/// make the prelude's function unreachable, including from inside the wrapper's own
+/// body, which turned one natural definition into a four-error cascade.
+#[test]
+fn a_shadowed_tier_answers_a_call_the_winner_cannot_take() {
+    let session = program(&[(
+        "main",
+        include_str!(
+            "fixtures/embedded/programs/overloads/a_shadowed_tier_answers_a_call_the_winner_cannot_take-01.wzi"
+        ),
+    )]);
+    let found = session.diagnostics();
+    assert!(found.is_empty(), "{found:?}");
+    // `xs.get(0, 0)` and `get(xs, 5, -1)` are the local one; `xs.get(i)` inside it
+    // and `get(xs, 0, fallback)` reach past it to the prelude and back again.
+    assert_eq!(run(&session), "7 -1 7\n");
+    assert_eq!(run_tree(&session), "7 -1 7\n");
+}
+
+/// The same fall-through across a home module, in both spellings.
+#[test]
+fn a_shadowed_home_module_function_answers_the_arity_it_declared() {
+    let session = program(&[
+        (
+            "main",
+            include_str!(
+                "fixtures/embedded/programs/overloads/a_shadowed_tier_answers_a_call_the_winner_cannot_take-02.wzi"
+            ),
+        ),
+        (
+            "shapes",
+            include_str!(
+                "fixtures/embedded/programs/overloads/a_dot_call_reaches_the_types_home_module-02.wzi"
+            ),
+        ),
+    ]);
+    let found = session.diagnostics();
+    assert!(found.is_empty(), "{found:?}");
+    assert_eq!(run(&session), "6 3\n");
+}
+
+/// Falling through is for a call the winner cannot take, never for one it takes
+/// badly: a local function rejected for a missing bound still owns the name, so the
+/// answer stays `missing-bound` rather than a silent prelude call that satisfies it.
+#[test]
+fn a_bound_rejected_local_still_shadows() {
+    let session = program(&[(
+        "main",
+        include_str!("fixtures/embedded/programs/queries/receiver_bound_shadowing-01.wzi"),
+    )]);
+    let codes: Vec<&str> = session
+        .diagnostics()
+        .iter()
+        .map(|d| d.diagnostic.code)
+        .collect();
+    assert_eq!(codes, vec!["missing-bound", "missing-bound"]);
+}
+
 #[test]
 fn a_private_function_does_not_leave_its_module_by_dot_call() {
     let session = program(&[

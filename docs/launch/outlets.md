@@ -83,12 +83,14 @@ rule and obtaining a transparent moderator answer before posting. Adjacent subre
 are not substitutes unless their own subject and self-promotion rules genuinely fit a
 specific technical artifact.
 
-Two operational facts, verified 2026-09-02: r/programming banned all LLM-related
-content in April 2026 ([discussion](https://news.ycombinator.com/item?id=47610336)),
-so it is not a target either; and Reddit blocks automated fetching of subreddit rules,
-so every pre-submission recheck of a subreddit rule must be a person reading the
-subreddit's rules page directly in a browser, with a moderator message when the rule's
-application is unclear.
+Two operational facts, verified 2026-09-02. First, r/programming's moderators banned
+LLM-related submissions in April 2026, announced as a two-to-four-week trial that could
+be made permanent ([discussion](https://news.ycombinator.com/item?id=47610336)). Whether
+it still stands is exactly the kind of fact this document must not assume; treat the
+subreddit as closed to anything framed around AI until a person confirms otherwise.
+Second, Reddit blocks automated fetching of subreddit rules, so every pre-submission
+recheck of a subreddit rule must be a person reading the subreddit's rules page directly
+in a browser, with a moderator message when the rule's application is unclear.
 
 ## Tier 3: later, low-probability press
 

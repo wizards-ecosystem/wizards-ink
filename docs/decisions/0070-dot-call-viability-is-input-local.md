@@ -3,6 +3,8 @@
 - Status: accepted
 - Date: 2026-08-26
 - Clarifies: [ADR-0049](0049-callable-fields.md)
+- Extended by: [ADR-0120](0120-shadowing-yields-a-call-it-cannot-take.md) (viability also
+  decides which tier holds the name)
 
 ## Problem
 

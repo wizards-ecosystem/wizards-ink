@@ -127,6 +127,7 @@ date nor untracked prose silently wins.
 | [0117](0117-one-spelling-per-loop-intent.md) | One canonical spelling per loop intent: `for`, `while`, `loop` |
 | [0118](0118-unreleased-migrations-close-with-their-spelling.md) | Pre-release migration clauses close with their spelling; an invalid import gains no binding |
 | [0119](0119-a-rejected-import-is-a-mark.md) | A rejected import answers queries under its own fix-it and binds nothing |
+| [0120](0120-shadowing-yields-a-call-it-cannot-take.md) | Shadowing is decided per call: a tier that cannot take the call yields to the tiers it hid |
 
 ## Researched and not taken
 
