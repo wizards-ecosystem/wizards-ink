@@ -59,6 +59,9 @@ pub struct RuntimeCounters {
     pub deferred_drained: u64,
     pub deferred_turns: u64,
     pub max_deferred_batch: u64,
+    /// Values retired outside a scheduler turn. Only teardown reaches this:
+    /// everything a running program defers is retired at the per-turn budget.
+    pub unbudgeted_drained: u64,
 }
 
 #[derive(Clone, Copy)]
@@ -143,6 +146,10 @@ struct Engine {
     active_task: Option<u64>,
     next_task: u64,
     tasks: HashMap<u64, DeferredQueue>,
+    /// Drops left by a retired green thread. They keep the scheduler's per-turn
+    /// budget ([ADR-0018]) instead of being paid for in one step at retirement;
+    /// only teardown, which has no next turn, drains them whole.
+    orphaned: DeferredQueue,
     live: u64,
     counters: RuntimeCounters,
 }
@@ -245,8 +252,7 @@ impl TaskContext {
         let Some(id) = self.id.take() else {
             return;
         };
-        let measured = tracking();
-        let (queue, restore_task, restore_frame) = engine(|engine| {
+        let (restore_task, restore_frame) = engine(|engine| {
             let restore_task = (engine.active_task != Some(id))
                 .then_some(engine.active_task)
                 .flatten();
@@ -254,13 +260,11 @@ impl TaskContext {
             engine.active_task = None;
             engine.suspend_frame();
             let queue = engine.tasks.remove(&id).expect("heap task is registered");
-            if measured {
-                engine.counters.deferred -= queue.len as u64;
-            }
-            (queue, restore_task, restore_frame)
+            engine.orphaned.len += queue.len;
+            engine.orphaned.chunks.extend(queue.chunks);
+            (restore_task, restore_frame)
         })
         .expect("heap engine is available while a VM runs");
-        super::value::drain_deferred_chunks(queue.chunks);
         let _ = engine(|engine| {
             engine.active_task = restore_task.filter(|task| engine.tasks.contains_key(task));
             if let Some(frame) = restore_frame.filter(|frame| engine.has_frame(*frame)) {
@@ -366,32 +370,42 @@ pub(crate) fn defer_values(values: Vec<Value>) -> Result<(), Vec<Value>> {
     }
 }
 
-pub(crate) fn take_deferred_chunk() -> Option<Vec<Value>> {
+/// A chunk to retire this turn, and whether it outlived its thread. Orphans go
+/// first: nothing else will ask for them.
+pub(crate) fn take_deferred_chunk() -> Option<(Vec<Value>, bool)> {
     let measured = tracking();
     engine(|engine| {
-        let queue = engine
-            .active_task
-            .and_then(|task| engine.tasks.get_mut(&task))?;
+        let (queue, orphaned) = match engine.orphaned.chunks.is_empty() {
+            false => (&mut engine.orphaned, true),
+            true => (
+                engine
+                    .active_task
+                    .and_then(|task| engine.tasks.get_mut(&task))?,
+                false,
+            ),
+        };
         let chunk = queue.chunks.pop()?;
         queue.len -= chunk.len();
         if measured {
             engine.counters.deferred -= chunk.len() as u64;
         }
-        Some(chunk)
+        Some((chunk, orphaned))
     })
     .flatten()
 }
 
-pub(crate) fn return_deferred_chunk(values: Vec<Value>) {
+pub(crate) fn return_deferred_chunk(values: Vec<Value>, orphaned: bool) {
     if values.is_empty() {
         return;
     }
     let measured = tracking();
     let returned = engine(|engine| {
-        let Some(queue) = engine
-            .active_task
-            .and_then(|task| engine.tasks.get_mut(&task))
-        else {
+        let Some(queue) = (match orphaned {
+            true => Some(&mut engine.orphaned),
+            false => engine
+                .active_task
+                .and_then(|task| engine.tasks.get_mut(&task)),
+        }) else {
             return false;
         };
         queue.len += values.len();
@@ -405,6 +419,21 @@ pub(crate) fn return_deferred_chunk(values: Vec<Value>) {
     assert!(returned, "deferred work belongs to an active heap task");
 }
 
+/// Teardown only: no turn remains to pay a budget, so what a program left
+/// behind is retired here rather than leaked past the counters.
+pub(crate) fn drain_orphaned_deferred() {
+    let measured = tracking();
+    let chunks = engine(|engine| {
+        let queue = std::mem::take(&mut engine.orphaned);
+        if measured {
+            engine.counters.deferred -= queue.len as u64;
+        }
+        queue.chunks
+    })
+    .unwrap_or_default();
+    super::value::drain_deferred_chunks(chunks);
+}
+
 pub(crate) fn record_deferred_drained(values: usize, scheduler_turn: bool) {
     if !tracking() {
         return;
@@ -415,6 +444,8 @@ pub(crate) fn record_deferred_drained(values: usize, scheduler_turn: bool) {
             engine.counters.deferred_turns += 1;
             engine.counters.max_deferred_batch =
                 engine.counters.max_deferred_batch.max(values as u64);
+        } else {
+            engine.counters.unbudgeted_drained += values as u64;
         }
     });
 }
@@ -934,6 +965,7 @@ mod tests {
                 deferred_drained: 0,
                 deferred_turns: 0,
                 max_deferred_batch: 0,
+                unbudgeted_drained: 0,
             }
         );
     }
@@ -999,7 +1031,46 @@ mod tests {
         assert_eq!(counters().deferred_drained, 256);
         assert_eq!(counters().deferred_turns, 1);
         assert_eq!(counters().max_deferred_batch, 256);
+
+        // Retirement hands the rest to the scheduler rather than paying for it
+        // in one unbounded step ([ADR-0018]).
         first.finish();
+        assert_eq!(counters().deferred, 768);
+        assert_eq!(counters().deferred_drained, 256);
+        for expected in [512, 256, 0] {
+            super::super::value::drain_deferred(256);
+            assert_eq!(counters().deferred, expected);
+        }
+        assert_eq!(counters().deferred_drained, 1024);
+        assert_eq!(counters().max_deferred_batch, 256);
+        assert_eq!(counters().deferred_turns, 4);
+    }
+
+    #[test]
+    fn orphaned_deferred_work_outlives_its_task_and_is_retired_at_teardown() {
+        let mut task = TaskContext::new(true);
+        reset_counters();
+        let children = (0..2048)
+            .map(|_| Value::Tuple(Heap::new(Vec::new())))
+            .collect();
+        drop(Heap::new_with(
+            children,
+            super::super::value::drain_payload::<Vec<Value>>,
+            super::super::value::reset_payload::<Vec<Value>>,
+        ));
+        assert_eq!(counters().deferred, 1024);
+
+        task.finish();
+        assert_eq!(counters().deferred, 1024, "retirement drains nothing");
+        assert_eq!(counters().deferred_drained, 0);
+
+        // With no task active the orphaned chunks are still reachable, so a
+        // scheduler turn retires them at its budget.
+        super::super::value::drain_deferred(256);
+        assert_eq!(counters().deferred, 768);
+        assert_eq!(counters().max_deferred_batch, 256);
+
+        drain_orphaned_deferred();
         assert_eq!(counters().deferred, 0);
         assert_eq!(counters().deferred_drained, 1024);
     }

@@ -149,8 +149,10 @@ pub fn render(report: &[FnMemory]) -> String {
          WIR-M borrows read-only arguments, transfers last uses, and releases dead\n\
          registers on their exact CFG edge. Raw non-atomic headers answer uniqueness;\n\
          dead exact-type cells may be reused only by the same active frame; large\n\
-         drops are drained by budget on their owning green thread. Runtime event\n\
-         totals are available through `wizc::memory::runtime_counters`.\n",
+         drops are drained by budget on their owning green thread, and a thread\n\
+         that retires still holding drops hands them to the scheduler at the same\n\
+         budget rather than paying for them in one step. Runtime event totals are\n\
+         available through `wizc::memory::runtime_counters`.\n",
     );
     text
 }

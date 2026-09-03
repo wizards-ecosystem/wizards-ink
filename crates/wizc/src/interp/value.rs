@@ -1176,12 +1176,12 @@ fn drain_values_for(work: &mut Vec<Value>, budget: usize) -> usize {
 }
 
 pub(crate) fn drain_deferred(budget: usize) {
-    let Some(mut work) = super::heap::take_deferred_chunk() else {
+    let Some((mut work, orphaned)) = super::heap::take_deferred_chunk() else {
         return;
     };
     let drained = drain_values_for(&mut work, budget);
     super::heap::record_deferred_drained(drained, true);
-    super::heap::return_deferred_chunk(work);
+    super::heap::return_deferred_chunk(work, orphaned);
 }
 
 pub(crate) fn drain_deferred_chunks(chunks: Vec<Vec<Value>>) {
