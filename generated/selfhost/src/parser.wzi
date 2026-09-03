@@ -4,29 +4,41 @@
 import diagnostics as diag
 import lexer as lex
 import ast as ast
+import ast.BinOp as BinOp
+import ast.Expr as Expr
+import ast.FnDecl as FnDecl
+import ast.Param as Param
+import ast.Program as Program
+import ast.Stmt as Stmt
+import ast.TypeRef as TypeRef
+import ast.UnOp as UnOp
+import diagnostics.Diagnostic as Diagnostic
+import diagnostics.Pos as Pos
+import lexer.Token as Token
+import lexer.TokenKind as TokenKind
 
 let nesting_limit = 256
 
 struct Parser {
-    tokens: List<lex.Token>
+    tokens: List<Token>
     at: Int
     depth: Int
 }
 
-pub fn parse(tokens: List<lex.Token>) -> Result<ast.Program, diag.Diagnostic> {
+pub fn parse(tokens: List<Token>) -> Result<Program, Diagnostic> {
     var parser = try open(tokens)
-    var functions = List<ast.FnDecl>()
+    var functions = List<FnDecl>()
 
     while !at_end(parser) {
         let decl = try parse_fn(&parser)
         functions.push(decl)
     }
 
-    Ok(ast.Program(functions))
+    Ok(Program(functions))
 }
 
 /// One expression and nothing after it — what a test or a REPL line needs.
-pub fn parse_expression(tokens: List<lex.Token>) -> Result<ast.Expr, diag.Diagnostic> {
+pub fn parse_expression(tokens: List<Token>) -> Result<Expr, Diagnostic> {
     var parser = try open(tokens)
     let e = try parse_expr(&parser, 0)
 
@@ -39,19 +51,19 @@ pub fn parse_expression(tokens: List<lex.Token>) -> Result<ast.Expr, diag.Diagno
     Ok(e)
 }
 
-fn open(tokens: List<lex.Token>) -> Result<Parser, diag.Diagnostic> {
+fn open(tokens: List<Token>) -> Result<Parser, Diagnostic> {
     if tokens.len() == 0 {
-        return Err(diag.parse_error("no tokens to parse", diag.Pos(line: 1, col: 1)))
+        return Err(diag.parse_error("no tokens to parse", Pos(line: 1, col: 1)))
     }
     Ok(Parser(tokens, at: 0, depth: 0))
 }
 
-fn current(p: Parser) -> lex.Token {
+fn current(p: Parser) -> Token {
     p.tokens.get(min(p.at, p.tokens.len() - 1)).unwrap()
 }
 
 fn at_end(p: Parser) -> Bool {
-    current(p).kind == lex.TokenKind.End
+    current(p).kind == TokenKind.End
 }
 
 fn advance(p: inout Parser) {
@@ -60,7 +72,7 @@ fn advance(p: inout Parser) {
     }
 }
 
-fn eat(p: inout Parser, kind: lex.TokenKind) -> Bool {
+fn eat(p: inout Parser, kind: TokenKind) -> Bool {
     if current(p).kind == kind {
         advance(&p)
         true
@@ -69,11 +81,7 @@ fn eat(p: inout Parser, kind: lex.TokenKind) -> Bool {
     }
 }
 
-fn expect(
-    p: inout Parser,
-    kind: lex.TokenKind,
-    what: String,
-) -> Result<(), diag.Diagnostic> {
+fn expect(p: inout Parser, kind: TokenKind, what: String) -> Result<(), Diagnostic> {
     let token = current(p)
     if token.kind == kind {
         advance(&p)
@@ -82,10 +90,10 @@ fn expect(
     Err(diag.parse_error("expected {what}, found {lex.describe(token.kind)}", token.pos))
 }
 
-fn expect_name(p: inout Parser) -> Result<(String, diag.Pos), diag.Diagnostic> {
+fn expect_name(p: inout Parser) -> Result<(String, Pos), Diagnostic> {
     let token = current(p)
     match token.kind {
-        lex.TokenKind.Name(name) => {
+        TokenKind.Name(name) => {
             advance(&p)
             Ok((name, token.pos))
         }
@@ -99,7 +107,7 @@ fn expect_name(p: inout Parser) -> Result<(String, diag.Pos), diag.Diagnostic> {
     }
 }
 
-fn descend(p: inout Parser) -> Result<(), diag.Diagnostic> {
+fn descend(p: inout Parser) -> Result<(), Diagnostic> {
     if p.depth >= nesting_limit {
         let token = current(p)
         return Err(
@@ -117,51 +125,51 @@ fn ascend(p: inout Parser) {
     p.depth -= 1
 }
 
-fn parse_fn(p: inout Parser) -> Result<ast.FnDecl, diag.Diagnostic> {
+fn parse_fn(p: inout Parser) -> Result<FnDecl, Diagnostic> {
     let token = current(p)
-    try expect(&p, lex.TokenKind.KwFn, "`fn`")
+    try expect(&p, TokenKind.KwFn, "`fn`")
     let (name, _) = try expect_name(&p)
-    try expect(&p, lex.TokenKind.ParenOpen, "an opening parenthesis")
+    try expect(&p, TokenKind.ParenOpen, "an opening parenthesis")
 
-    var params = List<ast.Param>()
-    if current(p).kind != lex.TokenKind.ParenClose {
+    var params = List<Param>()
+    if current(p).kind != TokenKind.ParenClose {
         loop {
             let param = try parse_param(&p)
             params.push(param)
-            if eat(&p, lex.TokenKind.Comma) {
+            if eat(&p, TokenKind.Comma) {
                 continue
             }
             break
         }
     }
 
-    try expect(&p, lex.TokenKind.ParenClose, "a closing parenthesis")
-    try expect(&p, lex.TokenKind.Arrow, "`->` and a result type")
+    try expect(&p, TokenKind.ParenClose, "a closing parenthesis")
+    try expect(&p, TokenKind.Arrow, "`->` and a result type")
     let result = try parse_type(&p)
     let body = try parse_block(&p)
 
-    Ok(ast.FnDecl(name, params, result, body, pos: token.pos))
+    Ok(FnDecl(name, params, result, body, pos: token.pos))
 }
 
-fn parse_param(p: inout Parser) -> Result<ast.Param, diag.Diagnostic> {
+fn parse_param(p: inout Parser) -> Result<Param, Diagnostic> {
     let (name, pos) = try expect_name(&p)
-    try expect(&p, lex.TokenKind.Colon, "`:` and a parameter type")
+    try expect(&p, TokenKind.Colon, "`:` and a parameter type")
     let ty = try parse_type(&p)
-    Ok(ast.Param(name, ty, pos))
+    Ok(Param(name, ty, pos))
 }
 
-fn parse_type(p: inout Parser) -> Result<ast.TypeRef, diag.Diagnostic> {
+fn parse_type(p: inout Parser) -> Result<TypeRef, Diagnostic> {
     let (name, pos) = try expect_name(&p)
-    Ok(ast.TypeRef(name, pos))
+    Ok(TypeRef(name, pos))
 }
 
-fn parse_block(p: inout Parser) -> Result<List<ast.Stmt>, diag.Diagnostic> {
-    try expect(&p, lex.TokenKind.BraceOpen, "an opening brace")
+fn parse_block(p: inout Parser) -> Result<List<Stmt>, Diagnostic> {
+    try expect(&p, TokenKind.BraceOpen, "an opening brace")
     try descend(&p)
-    var stmts = List<ast.Stmt>()
+    var stmts = List<Stmt>()
 
     loop {
-        if eat(&p, lex.TokenKind.BraceClose) {
+        if eat(&p, TokenKind.BraceClose) {
             break
         }
         if at_end(p) {
@@ -176,32 +184,32 @@ fn parse_block(p: inout Parser) -> Result<List<ast.Stmt>, diag.Diagnostic> {
     Ok(stmts)
 }
 
-fn parse_stmt(p: inout Parser) -> Result<ast.Stmt, diag.Diagnostic> {
+fn parse_stmt(p: inout Parser) -> Result<Stmt, Diagnostic> {
     let token = current(p)
     match token.kind {
-        lex.TokenKind.KwLet => {
+        TokenKind.KwLet => {
             advance(&p)
             let (name, _) = try expect_name(&p)
-            try expect(&p, lex.TokenKind.Assign, "`=`")
+            try expect(&p, TokenKind.Assign, "`=`")
             let value = try parse_expr(&p, 0)
-            try expect(&p, lex.TokenKind.Semi, "`;`")
-            Ok(ast.Stmt.Let(name, value, token.pos))
+            try expect(&p, TokenKind.Semi, "`;`")
+            Ok(Stmt.Let(name, value, token.pos))
         }
-        lex.TokenKind.KwReturn => {
+        TokenKind.KwReturn => {
             advance(&p)
             let value = try parse_expr(&p, 0)
-            try expect(&p, lex.TokenKind.Semi, "`;`")
-            Ok(ast.Stmt.Return(value, token.pos))
+            try expect(&p, TokenKind.Semi, "`;`")
+            Ok(Stmt.Return(value, token.pos))
         }
-        lex.TokenKind.KwIf => {
+        TokenKind.KwIf => {
             advance(&p)
             let condition = try parse_expr(&p, 0)
             let taken = try parse_block(&p)
-            var skipped = List<ast.Stmt>()
-            if eat(&p, lex.TokenKind.KwElse) {
+            var skipped = List<Stmt>()
+            if eat(&p, TokenKind.KwElse) {
                 skipped = try parse_block(&p)
             }
-            Ok(ast.Stmt.Branch(condition, taken, skipped, token.pos))
+            Ok(Stmt.Branch(condition, taken, skipped, token.pos))
         }
         _ =>
             Err(
@@ -213,7 +221,7 @@ fn parse_stmt(p: inout Parser) -> Result<ast.Stmt, diag.Diagnostic> {
     }
 }
 
-fn parse_expr(p: inout Parser, min_power: Int) -> Result<ast.Expr, diag.Diagnostic> {
+fn parse_expr(p: inout Parser, min_power: Int) -> Result<Expr, Diagnostic> {
     try descend(&p)
     var left = try parse_unary(&p)
 
@@ -231,62 +239,62 @@ fn parse_expr(p: inout Parser, min_power: Int) -> Result<ast.Expr, diag.Diagnost
 
         advance(&p)
         let right = try parse_expr(&p, power + 1)
-        left = ast.Expr.Binary(op, left, right, token.pos)
+        left = Expr.Binary(op, left, right, token.pos)
     }
 
     ascend(&p)
     Ok(left)
 }
 
-fn parse_unary(p: inout Parser) -> Result<ast.Expr, diag.Diagnostic> {
+fn parse_unary(p: inout Parser) -> Result<Expr, Diagnostic> {
     let token = current(p)
     match token.kind {
-        lex.TokenKind.Minus => {
+        TokenKind.Minus => {
             advance(&p)
             try descend(&p)
             let operand = try parse_unary(&p)
             ascend(&p)
-            Ok(ast.Expr.Unary(ast.UnOp.Neg, operand, token.pos))
+            Ok(Expr.Unary(UnOp.Neg, operand, token.pos))
         }
-        lex.TokenKind.Bang => {
+        TokenKind.Bang => {
             advance(&p)
             try descend(&p)
             let operand = try parse_unary(&p)
             ascend(&p)
-            Ok(ast.Expr.Unary(ast.UnOp.Not, operand, token.pos))
+            Ok(Expr.Unary(UnOp.Not, operand, token.pos))
         }
         _ => parse_primary(&p)
     }
 }
 
-fn parse_primary(p: inout Parser) -> Result<ast.Expr, diag.Diagnostic> {
+fn parse_primary(p: inout Parser) -> Result<Expr, Diagnostic> {
     let token = current(p)
     match token.kind {
-        lex.TokenKind.Num(n) => {
+        TokenKind.Num(n) => {
             advance(&p)
-            Ok(ast.Expr.NumLit(n, token.pos))
+            Ok(Expr.NumLit(n, token.pos))
         }
-        lex.TokenKind.Truth(b) => {
+        TokenKind.Truth(b) => {
             advance(&p)
-            Ok(ast.Expr.BoolLit(b, token.pos))
+            Ok(Expr.BoolLit(b, token.pos))
         }
-        lex.TokenKind.Text(t) => {
+        TokenKind.Text(t) => {
             advance(&p)
-            Ok(ast.Expr.StrLit(t, token.pos))
+            Ok(Expr.StrLit(t, token.pos))
         }
-        lex.TokenKind.ParenOpen => {
+        TokenKind.ParenOpen => {
             advance(&p)
             let inner = try parse_expr(&p, 0)
-            try expect(&p, lex.TokenKind.ParenClose, "a closing parenthesis")
+            try expect(&p, TokenKind.ParenClose, "a closing parenthesis")
             Ok(inner)
         }
-        lex.TokenKind.Name(name) => {
+        TokenKind.Name(name) => {
             advance(&p)
-            if current(p).kind == lex.TokenKind.ParenOpen {
+            if current(p).kind == TokenKind.ParenOpen {
                 let args = try parse_args(&p)
-                return Ok(ast.Expr.Call(name, args, token.pos))
+                return Ok(Expr.Call(name, args, token.pos))
             }
-            Ok(ast.Expr.Read(name, token.pos))
+            Ok(Expr.Read(name, token.pos))
         }
         _ =>
             Err(
@@ -298,61 +306,61 @@ fn parse_primary(p: inout Parser) -> Result<ast.Expr, diag.Diagnostic> {
     }
 }
 
-fn parse_args(p: inout Parser) -> Result<List<ast.Expr>, diag.Diagnostic> {
-    try expect(&p, lex.TokenKind.ParenOpen, "an opening parenthesis")
-    var args = List<ast.Expr>()
+fn parse_args(p: inout Parser) -> Result<List<Expr>, Diagnostic> {
+    try expect(&p, TokenKind.ParenOpen, "an opening parenthesis")
+    var args = List<Expr>()
 
-    if eat(&p, lex.TokenKind.ParenClose) {
+    if eat(&p, TokenKind.ParenClose) {
         return Ok(args)
     }
 
     loop {
         let arg = try parse_expr(&p, 0)
         args.push(arg)
-        if eat(&p, lex.TokenKind.Comma) {
+        if eat(&p, TokenKind.Comma) {
             continue
         }
         break
     }
 
-    try expect(&p, lex.TokenKind.ParenClose, "a closing parenthesis")
+    try expect(&p, TokenKind.ParenClose, "a closing parenthesis")
     Ok(args)
 }
 
-fn binary_op(kind: lex.TokenKind) -> ast.BinOp? {
+fn binary_op(kind: TokenKind) -> BinOp? {
     match kind {
-        lex.TokenKind.Plus => Some(ast.BinOp.Add)
-        lex.TokenKind.Minus => Some(ast.BinOp.Sub)
-        lex.TokenKind.Star => Some(ast.BinOp.Mul)
-        lex.TokenKind.Slash => Some(ast.BinOp.Div)
-        lex.TokenKind.Percent => Some(ast.BinOp.Rem)
-        lex.TokenKind.EqEq => Some(ast.BinOp.Eq)
-        lex.TokenKind.BangEq => Some(ast.BinOp.Ne)
-        lex.TokenKind.Lt => Some(ast.BinOp.Lt)
-        lex.TokenKind.Le => Some(ast.BinOp.Le)
-        lex.TokenKind.Gt => Some(ast.BinOp.Gt)
-        lex.TokenKind.Ge => Some(ast.BinOp.Ge)
-        lex.TokenKind.AndAnd => Some(ast.BinOp.And)
-        lex.TokenKind.OrOr => Some(ast.BinOp.Or)
+        TokenKind.Plus => Some(BinOp.Add)
+        TokenKind.Minus => Some(BinOp.Sub)
+        TokenKind.Star => Some(BinOp.Mul)
+        TokenKind.Slash => Some(BinOp.Div)
+        TokenKind.Percent => Some(BinOp.Rem)
+        TokenKind.EqEq => Some(BinOp.Eq)
+        TokenKind.BangEq => Some(BinOp.Ne)
+        TokenKind.Lt => Some(BinOp.Lt)
+        TokenKind.Le => Some(BinOp.Le)
+        TokenKind.Gt => Some(BinOp.Gt)
+        TokenKind.Ge => Some(BinOp.Ge)
+        TokenKind.AndAnd => Some(BinOp.And)
+        TokenKind.OrOr => Some(BinOp.Or)
         _ => None
     }
 }
 
-fn binding_power(op: ast.BinOp) -> Int {
+fn binding_power(op: BinOp) -> Int {
     match op {
-        ast.BinOp.Or => 1
-        ast.BinOp.And => 2
-        ast.BinOp.Eq => 3
-        ast.BinOp.Ne => 3
-        ast.BinOp.Lt => 3
-        ast.BinOp.Le => 3
-        ast.BinOp.Gt => 3
-        ast.BinOp.Ge => 3
-        ast.BinOp.Add => 4
-        ast.BinOp.Sub => 4
-        ast.BinOp.Mul => 5
-        ast.BinOp.Div => 5
-        ast.BinOp.Rem => 5
+        BinOp.Or => 1
+        BinOp.And => 2
+        BinOp.Eq => 3
+        BinOp.Ne => 3
+        BinOp.Lt => 3
+        BinOp.Le => 3
+        BinOp.Gt => 3
+        BinOp.Ge => 3
+        BinOp.Add => 4
+        BinOp.Sub => 4
+        BinOp.Mul => 5
+        BinOp.Div => 5
+        BinOp.Rem => 5
     }
 }
 

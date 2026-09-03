@@ -2,6 +2,8 @@
 // line comments, and a line/column on every token.
 
 import diagnostics as diag
+import diagnostics.Diagnostic as Diagnostic
+import diagnostics.Pos as Pos
 
 pub enum TokenKind {
     Num(Int)
@@ -41,7 +43,7 @@ pub enum TokenKind {
 
 pub struct Token {
     kind: TokenKind
-    pos: diag.Pos
+    pos: Pos
 }
 
 struct Scan {
@@ -50,17 +52,17 @@ struct Scan {
     line: Int
     col: Int
     tokens: List<Token>
-    diagnostics: List<diag.Diagnostic>
+    diagnostics: List<Diagnostic>
 }
 
-pub fn tokenize(source: String) -> Result<List<Token>, List<diag.Diagnostic>> {
+pub fn tokenize(source: String) -> Result<List<Token>, List<Diagnostic>> {
     var scan = Scan(
         chars: source.chars(),
         at: 0,
         line: 1,
         col: 1,
         tokens: List<Token>(),
-        diagnostics: List<diag.Diagnostic>(),
+        diagnostics: List<Diagnostic>(),
     )
 
     while scan.at < scan.chars.len() {
@@ -111,8 +113,8 @@ pub fn describe(kind: TokenKind) -> String {
     }
 }
 
-fn here(scan: Scan) -> diag.Pos {
-    diag.Pos(line: scan.line, col: scan.col)
+fn here(scan: Scan) -> Pos {
+    Pos(line: scan.line, col: scan.col)
 }
 
 fn peek(scan: Scan) -> String {
@@ -134,11 +136,11 @@ fn advance(scan: inout Scan) {
     }
 }
 
-fn emit(scan: inout Scan, kind: TokenKind, pos: diag.Pos) {
+fn emit(scan: inout Scan, kind: TokenKind, pos: Pos) {
     scan.tokens.push(Token(kind, pos))
 }
 
-fn report(scan: inout Scan, message: String, pos: diag.Pos) {
+fn report(scan: inout Scan, message: String, pos: Pos) {
     scan.diagnostics.push(diag.lex_error(message, pos))
 }
 
@@ -192,7 +194,7 @@ fn skip_comment(scan: inout Scan) {
     }
 }
 
-fn scan_number(scan: inout Scan, start: diag.Pos) {
+fn scan_number(scan: inout Scan, start: Pos) {
     var digits = List<String>()
     while is_digit(peek(scan)) {
         digits.push(peek(scan))
@@ -206,7 +208,7 @@ fn scan_number(scan: inout Scan, start: diag.Pos) {
     }
 }
 
-fn scan_word(scan: inout Scan, start: diag.Pos) {
+fn scan_word(scan: inout Scan, start: Pos) {
     var letters = List<String>()
     while is_name_part(peek(scan)) {
         letters.push(peek(scan))
@@ -227,7 +229,7 @@ fn scan_word(scan: inout Scan, start: diag.Pos) {
     emit(&scan, kind, start)
 }
 
-fn scan_text(scan: inout Scan, start: diag.Pos) {
+fn scan_text(scan: inout Scan, start: Pos) {
     advance(&scan)
     var parts = List<String>()
 
@@ -343,7 +345,7 @@ fn hex_value(digit: String) -> Int? {
     }
 }
 
-fn scan_operator(scan: inout Scan, start: diag.Pos) {
+fn scan_operator(scan: inout Scan, start: Pos) {
     let pair = "{peek(scan)}{peek_at(scan, 1)}"
     match two_char(pair) {
         Some(kind) => {
@@ -401,10 +403,10 @@ fn one_char(c: String) -> TokenKind? {
 test "positions are tracked across lines" {
     let tokens = tokenize("let x = 1;\nx + 2\n").unwrap()
 
-    assert tokens.get(0).unwrap().pos == diag.Pos(line: 1, col: 1)
-    assert tokens.get(1).unwrap().pos == diag.Pos(line: 1, col: 5)
-    assert tokens.get(5).unwrap().pos == diag.Pos(line: 2, col: 1)
-    assert tokens.get(6).unwrap().pos == diag.Pos(line: 2, col: 3)
+    assert tokens.get(0).unwrap().pos == Pos(line: 1, col: 1)
+    assert tokens.get(1).unwrap().pos == Pos(line: 1, col: 5)
+    assert tokens.get(5).unwrap().pos == Pos(line: 2, col: 1)
+    assert tokens.get(6).unwrap().pos == Pos(line: 2, col: 3)
 }
 
 test "keywords, names, and literals are told apart" {

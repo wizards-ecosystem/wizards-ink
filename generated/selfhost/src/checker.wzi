@@ -5,6 +5,16 @@ import diagnostics as diag
 import ast as ast
 import lexer as lex
 import parser as syntax
+import ast.BinOp as BinOp
+import ast.Expr as Expr
+import ast.FnDecl as FnDecl
+import ast.Param as Param
+import ast.Program as Program
+import ast.Stmt as Stmt
+import ast.TypeRef as TypeRef
+import ast.UnOp as UnOp
+import diagnostics.Diagnostic as Diagnostic
+import diagnostics.Pos as Pos
 
 enum Ty {
     IntTy
@@ -21,15 +31,15 @@ struct Checker {
     signatures: Map<String, Signature>
     scopes: List<Map<String, Ty>>
     wanted: Ty
-    diagnostics: List<diag.Diagnostic>
+    diagnostics: List<Diagnostic>
 }
 
-pub fn check(program: ast.Program) -> List<diag.Diagnostic> {
+pub fn check(program: Program) -> List<Diagnostic> {
     var checker = Checker(
         signatures: Map<String, Signature>(),
         scopes: List<Map<String, Ty>>(),
         wanted: Unknown,
-        diagnostics: List<diag.Diagnostic>(),
+        diagnostics: List<Diagnostic>(),
     )
 
     collect_signatures(&checker, program)
@@ -50,7 +60,7 @@ fn name_of(ty: Ty) -> String {
     }
 }
 
-fn report(c: inout Checker, d: diag.Diagnostic) {
+fn report(c: inout Checker, d: Diagnostic) {
     c.diagnostics.push(d)
 }
 
@@ -62,7 +72,7 @@ fn pop_scope(c: inout Checker) {
     let _ = c.scopes.pop()
 }
 
-fn declare(c: inout Checker, name: String, ty: Ty, pos: diag.Pos) {
+fn declare(c: inout Checker, name: String, ty: Ty, pos: Pos) {
     let depth = c.scopes.len()
     let frame = c.scopes.get(depth - 1).unwrap()
 
@@ -91,7 +101,7 @@ fn lookup(c: Checker, name: String) -> Ty? {
 
 /// Answers with `wanted` when the types agree and `Unknown` when they do not, so
 /// the node above a reported mistake is unknown rather than wrong a second time.
-fn expect(c: inout Checker, actual: Ty, wanted: Ty, pos: diag.Pos) -> Ty {
+fn expect(c: inout Checker, actual: Ty, wanted: Ty, pos: Pos) -> Ty {
     if actual == Unknown || wanted == Unknown {
         return Unknown
     }
@@ -103,7 +113,7 @@ fn expect(c: inout Checker, actual: Ty, wanted: Ty, pos: diag.Pos) -> Ty {
     wanted
 }
 
-fn resolve_type(c: inout Checker, named: ast.TypeRef) -> Ty {
+fn resolve_type(c: inout Checker, named: TypeRef) -> Ty {
     match named.name {
         "Int" => IntTy
         "Bool" => BoolTy
@@ -115,7 +125,7 @@ fn resolve_type(c: inout Checker, named: ast.TypeRef) -> Ty {
     }
 }
 
-fn collect_signatures(c: inout Checker, program: ast.Program) {
+fn collect_signatures(c: inout Checker, program: Program) {
     for decl in program.functions {
         if c.signatures.contains_key(decl.name) {
             let message = "`{decl.name}` is defined more than once"
@@ -134,7 +144,7 @@ fn collect_signatures(c: inout Checker, program: ast.Program) {
     }
 }
 
-fn check_entry_point(c: inout Checker, program: ast.Program) {
+fn check_entry_point(c: inout Checker, program: Program) {
     for decl in program.functions {
         if decl.name != "main" {
             continue
@@ -145,11 +155,11 @@ fn check_entry_point(c: inout Checker, program: ast.Program) {
         return
     }
 
-    let start = diag.Pos(line: 1, col: 1)
+    let start = Pos(line: 1, col: 1)
     report(&c, diag.resolve_error("this program has no `main` function", start))
 }
 
-fn check_fn(c: inout Checker, decl: ast.FnDecl) {
+fn check_fn(c: inout Checker, decl: FnDecl) {
     let signature = match c.signatures[decl.name] {
         Some(found) => found
         None => return
@@ -173,7 +183,7 @@ fn check_fn(c: inout Checker, decl: ast.FnDecl) {
     }
 }
 
-fn param_type(signature: Signature, decl: ast.FnDecl, param: ast.Param) -> Ty {
+fn param_type(signature: Signature, decl: FnDecl, param: Param) -> Ty {
     for i in 0..decl.params.len() {
         if decl.params.get(i).unwrap().pos == param.pos {
             return signature.params.get(i) ?? Unknown
@@ -182,24 +192,24 @@ fn param_type(signature: Signature, decl: ast.FnDecl, param: ast.Param) -> Ty {
     Unknown
 }
 
-fn check_block(c: inout Checker, stmts: List<ast.Stmt>) {
+fn check_block(c: inout Checker, stmts: List<Stmt>) {
     for stmt in stmts {
         check_stmt(&c, stmt)
     }
 }
 
-fn check_stmt(c: inout Checker, stmt: ast.Stmt) {
+fn check_stmt(c: inout Checker, stmt: Stmt) {
     match stmt {
-        ast.Stmt.Let(name, value, pos) => {
+        Stmt.Let(name, value, pos) => {
             let ty = infer(&c, value)
             declare(&c, name, ty, pos)
         }
-        ast.Stmt.Return(value, _) => {
+        Stmt.Return(value, _) => {
             let actual = infer(&c, value)
             let wanted = c.wanted
             let _ = expect(&c, actual, wanted, ast.pos_of(value))
         }
-        ast.Stmt.Branch(condition, taken, skipped, _) => {
+        Stmt.Branch(condition, taken, skipped, _) => {
             let actual = infer(&c, condition)
             let _ = expect(&c, actual, BoolTy, ast.pos_of(condition))
 
@@ -214,16 +224,16 @@ fn check_stmt(c: inout Checker, stmt: ast.Stmt) {
     }
 }
 
-fn infer(c: inout Checker, e: ast.Expr) -> Ty {
+fn infer(c: inout Checker, e: Expr) -> Ty {
     match e {
-        ast.Expr.NumLit(_, _) => IntTy
-        ast.Expr.BoolLit(_, _) => BoolTy
-        ast.Expr.StrLit(_, pos) => {
+        Expr.NumLit(_, _) => IntTy
+        Expr.BoolLit(_, _) => BoolTy
+        Expr.StrLit(_, pos) => {
             let message = "a string has no type here: this language has Int and Bool"
             report(&c, diag.check_error(message, pos))
             Unknown
         }
-        ast.Expr.Read(name, pos) => {
+        Expr.Read(name, pos) => {
             let found = lookup(c, name)
             match found {
                 Some(ty) => ty
@@ -233,39 +243,39 @@ fn infer(c: inout Checker, e: ast.Expr) -> Ty {
                 }
             }
         }
-        ast.Expr.Unary(op, operand, pos) => {
+        Expr.Unary(op, operand, pos) => {
             let inner = infer(&c, operand)
             match op {
-                ast.UnOp.Neg => expect(&c, inner, IntTy, pos)
-                ast.UnOp.Not => expect(&c, inner, BoolTy, pos)
+                UnOp.Neg => expect(&c, inner, IntTy, pos)
+                UnOp.Not => expect(&c, inner, BoolTy, pos)
             }
         }
-        ast.Expr.Binary(op, left, right, pos) => {
+        Expr.Binary(op, left, right, pos) => {
             let lhs = infer(&c, left)
             let rhs = infer(&c, right)
             infer_binary(&c, op, lhs, rhs, pos)
         }
-        ast.Expr.Call(name, args, pos) => infer_call(&c, name, args, pos)
+        Expr.Call(name, args, pos) => infer_call(&c, name, args, pos)
     }
 }
 
-fn infer_binary(c: inout Checker, op: ast.BinOp, lhs: Ty, rhs: Ty, pos: diag.Pos) -> Ty {
+fn infer_binary(c: inout Checker, op: BinOp, lhs: Ty, rhs: Ty, pos: Pos) -> Ty {
     match op {
-        ast.BinOp.Add | ast.BinOp.Sub | ast.BinOp.Mul | ast.BinOp.Div | ast.BinOp.Rem => {
+        BinOp.Add | BinOp.Sub | BinOp.Mul | BinOp.Div | BinOp.Rem => {
             let left = expect(&c, lhs, IntTy, pos)
             let right = expect(&c, rhs, IntTy, pos)
             settled(left, right, IntTy)
         }
-        ast.BinOp.Lt | ast.BinOp.Le | ast.BinOp.Gt | ast.BinOp.Ge => {
+        BinOp.Lt | BinOp.Le | BinOp.Gt | BinOp.Ge => {
             let left = expect(&c, lhs, IntTy, pos)
             let right = expect(&c, rhs, IntTy, pos)
             settled(left, right, BoolTy)
         }
-        ast.BinOp.Eq | ast.BinOp.Ne => {
+        BinOp.Eq | BinOp.Ne => {
             let right = expect(&c, rhs, lhs, pos)
             settled(lhs, right, BoolTy)
         }
-        ast.BinOp.And | ast.BinOp.Or => {
+        BinOp.And | BinOp.Or => {
             let left = expect(&c, lhs, BoolTy, pos)
             let right = expect(&c, rhs, BoolTy, pos)
             settled(left, right, BoolTy)
@@ -277,7 +287,7 @@ fn settled(left: Ty, right: Ty, result: Ty) -> Ty {
     if left == Unknown || right == Unknown { Unknown } else { result }
 }
 
-fn infer_call(c: inout Checker, name: String, args: List<ast.Expr>, pos: diag.Pos) -> Ty {
+fn infer_call(c: inout Checker, name: String, args: List<Expr>, pos: Pos) -> Ty {
     var actuals = List<Ty>()
     for arg in args {
         let ty = infer(&c, arg)
@@ -308,16 +318,16 @@ fn infer_call(c: inout Checker, name: String, args: List<ast.Expr>, pos: diag.Po
     signature.result
 }
 
-fn always_returns(stmts: List<ast.Stmt>) -> Bool {
+fn always_returns(stmts: List<Stmt>) -> Bool {
     for stmt in stmts {
         match stmt {
-            ast.Stmt.Return(_, _) => return true
-            ast.Stmt.Branch(_, taken, skipped, _) => {
+            Stmt.Return(_, _) => return true
+            Stmt.Branch(_, taken, skipped, _) => {
                 if always_returns(taken) && always_returns(skipped) {
                     return true
                 }
             }
-            ast.Stmt.Let(_, _, _) => {}
+            Stmt.Let(_, _, _) => {}
         }
     }
     false

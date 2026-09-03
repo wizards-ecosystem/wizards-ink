@@ -6,6 +6,14 @@ import ast as ast
 import lexer as lex
 import parser as syntax
 import checker as sema
+import ast.BinOp as BinOp
+import ast.Expr as Expr
+import ast.FnDecl as FnDecl
+import ast.Program as Program
+import ast.Stmt as Stmt
+import ast.UnOp as UnOp
+import diagnostics.Diagnostic as Diagnostic
+import diagnostics.Pos as Pos
 
 let call_limit = 200
 
@@ -19,15 +27,15 @@ enum Flow {
     Returned(Value)
 }
 
-pub fn run(program: ast.Program) -> Result<Value, diag.Diagnostic> {
-    var functions = Map<String, ast.FnDecl>()
+pub fn run(program: Program) -> Result<Value, Diagnostic> {
+    var functions = Map<String, FnDecl>()
     for decl in program.functions {
         if !functions.contains_key(decl.name) {
             functions[decl.name] = decl
         }
     }
 
-    let start = diag.Pos(line: 1, col: 1)
+    let start = Pos(line: 1, col: 1)
     let entry = match functions["main"] {
         Some(found) => found
         None => return Err(diag.run_error("there is no `main` to run", start))
@@ -44,11 +52,11 @@ pub fn show(value: Value) -> String {
 }
 
 fn call(
-    functions: Map<String, ast.FnDecl>,
-    decl: ast.FnDecl,
+    functions: Map<String, FnDecl>,
+    decl: FnDecl,
     args: List<Value>,
     depth: Int,
-) -> Result<Value, diag.Diagnostic> {
+) -> Result<Value, Diagnostic> {
     if depth > call_limit {
         let message = "recursion went deeper than {call_limit} calls in `{decl.name}`"
         return Err(diag.run_error(message, decl.pos))
@@ -67,22 +75,22 @@ fn call(
 }
 
 fn exec_block(
-    functions: Map<String, ast.FnDecl>,
-    stmts: List<ast.Stmt>,
+    functions: Map<String, FnDecl>,
+    stmts: List<Stmt>,
     env: inout Map<String, Value>,
     depth: Int,
-) -> Result<Flow, diag.Diagnostic> {
+) -> Result<Flow, Diagnostic> {
     for stmt in stmts {
         match stmt {
-            ast.Stmt.Let(name, value, _) => {
+            Stmt.Let(name, value, _) => {
                 let bound = try eval(functions, value, env, depth)
                 env[name] = bound
             }
-            ast.Stmt.Return(value, _) => {
+            Stmt.Return(value, _) => {
                 let answer = try eval(functions, value, env, depth)
                 return Ok(Returned(answer))
             }
-            ast.Stmt.Branch(condition, taken, skipped, pos) => {
+            Stmt.Branch(condition, taken, skipped, pos) => {
                 let tested = try eval(functions, condition, env, depth)
                 let yes = try as_bool(tested, pos)
 
@@ -103,51 +111,50 @@ fn exec_block(
 }
 
 fn eval(
-    functions: Map<String, ast.FnDecl>,
-    e: ast.Expr,
+    functions: Map<String, FnDecl>,
+    e: Expr,
     env: Map<String, Value>,
     depth: Int,
-) -> Result<Value, diag.Diagnostic> {
+) -> Result<Value, Diagnostic> {
     match e {
-        ast.Expr.NumLit(n, _) => Ok(IntVal(n))
-        ast.Expr.BoolLit(b, _) => Ok(BoolVal(b))
-        ast.Expr.StrLit(_, pos) => Err(diag.run_error("a string has no value here", pos))
-        ast.Expr.Read(name, pos) => {
+        Expr.NumLit(n, _) => Ok(IntVal(n))
+        Expr.BoolLit(b, _) => Ok(BoolVal(b))
+        Expr.StrLit(_, pos) => Err(diag.run_error("a string has no value here", pos))
+        Expr.Read(name, pos) => {
             match env[name] {
                 Some(bound) => Ok(bound)
                 None => Err(diag.run_error("`{name}` is not bound", pos))
             }
         }
-        ast.Expr.Unary(op, operand, pos) => {
+        Expr.Unary(op, operand, pos) => {
             let inner = try eval(functions, operand, env, depth)
             match op {
-                ast.UnOp.Neg => {
+                UnOp.Neg => {
                     let n = try as_int(inner, pos)
                     wrap(n.checked_neg(), "-", pos)
                 }
-                ast.UnOp.Not => {
+                UnOp.Not => {
                     let b = try as_bool(inner, pos)
                     Ok(BoolVal(!b))
                 }
             }
         }
-        ast.Expr.Binary(op, left, right, pos) => {
+        Expr.Binary(op, left, right, pos) => {
             eval_binary(functions, op, left, right, pos, env, depth)
         }
-        ast.Expr.Call(name, args, pos) =>
-            eval_call(functions, name, args, pos, env, depth)
+        Expr.Call(name, args, pos) => eval_call(functions, name, args, pos, env, depth)
     }
 }
 
 fn eval_binary(
-    functions: Map<String, ast.FnDecl>,
-    op: ast.BinOp,
-    left: ast.Expr,
-    right: ast.Expr,
-    pos: diag.Pos,
+    functions: Map<String, FnDecl>,
+    op: BinOp,
+    left: Expr,
+    right: Expr,
+    pos: Pos,
     env: Map<String, Value>,
     depth: Int,
-) -> Result<Value, diag.Diagnostic> {
+) -> Result<Value, Diagnostic> {
     let lhs = try eval(functions, left, env, depth)
 
     match short_circuit(op, lhs) {
@@ -159,70 +166,65 @@ fn eval_binary(
     combine(op, lhs, rhs, pos)
 }
 
-fn short_circuit(op: ast.BinOp, lhs: Value) -> Value? {
+fn short_circuit(op: BinOp, lhs: Value) -> Value? {
     match (op, lhs) {
-        (ast.BinOp.And, BoolVal(false)) => Some(BoolVal(false))
-        (ast.BinOp.Or, BoolVal(true)) => Some(BoolVal(true))
+        (BinOp.And, BoolVal(false)) => Some(BoolVal(false))
+        (BinOp.Or, BoolVal(true)) => Some(BoolVal(true))
         _ => None
     }
 }
 
-fn combine(
-    op: ast.BinOp,
-    lhs: Value,
-    rhs: Value,
-    pos: diag.Pos,
-) -> Result<Value, diag.Diagnostic> {
+fn combine(op: BinOp, lhs: Value, rhs: Value, pos: Pos) -> Result<Value, Diagnostic> {
     match op {
-        ast.BinOp.Eq => Ok(BoolVal(lhs == rhs))
-        ast.BinOp.Ne => Ok(BoolVal(lhs != rhs))
-        ast.BinOp.And => {
+        BinOp.Eq => Ok(BoolVal(lhs == rhs))
+        BinOp.Ne => Ok(BoolVal(lhs != rhs))
+        BinOp.And => {
             let (a, b) = try both_bools(lhs, rhs, pos)
             Ok(BoolVal(a && b))
         }
-        ast.BinOp.Or => {
+        BinOp.Or => {
             let (a, b) = try both_bools(lhs, rhs, pos)
             Ok(BoolVal(a || b))
         }
-        ast.BinOp.Add => {
+        BinOp.Add => {
             let (a, b) = try both_ints(lhs, rhs, pos)
             wrap(a.checked_add(b), "+", pos)
         }
-        ast.BinOp.Sub => {
+        BinOp.Sub => {
             let (a, b) = try both_ints(lhs, rhs, pos)
             wrap(a.checked_sub(b), "-", pos)
         }
-        ast.BinOp.Mul => {
+        BinOp.Mul => {
             let (a, b) = try both_ints(lhs, rhs, pos)
             wrap(a.checked_mul(b), "*", pos)
         }
-        ast.BinOp.Div => {
+        BinOp.Div => {
             let (a, b) = try both_ints(lhs, rhs, pos)
             if b == 0 {
                 return Err(diag.run_error("division by zero", pos))
             }
             wrap(a.checked_div(b), "/", pos)
         }
-        ast.BinOp.Rem => {
+        BinOp.Rem => {
             let (a, b) = try both_ints(lhs, rhs, pos)
             if b == 0 {
                 return Err(diag.run_error("remainder by zero", pos))
             }
             wrap(a.checked_rem(b), "%", pos)
         }
-        ast.BinOp.Lt => {
+        BinOp.Lt => {
             let (a, b) = try both_ints(lhs, rhs, pos)
             Ok(BoolVal(a < b))
         }
-        ast.BinOp.Le => {
+        BinOp.Le => {
             let (a, b) = try both_ints(lhs, rhs, pos)
             Ok(BoolVal(a <= b))
         }
-        ast.BinOp.Gt => {
+        BinOp.Gt => {
             let (a, b) = try both_ints(lhs, rhs, pos)
             Ok(BoolVal(a > b))
         }
-        ast.BinOp.Ge => {
+        BinOp.Ge => {
             let (a, b) = try both_ints(lhs, rhs, pos)
             Ok(BoolVal(a >= b))
         }
@@ -230,13 +232,13 @@ fn combine(
 }
 
 fn eval_call(
-    functions: Map<String, ast.FnDecl>,
+    functions: Map<String, FnDecl>,
     name: String,
-    args: List<ast.Expr>,
-    pos: diag.Pos,
+    args: List<Expr>,
+    pos: Pos,
     env: Map<String, Value>,
     depth: Int,
-) -> Result<Value, diag.Diagnostic> {
+) -> Result<Value, Diagnostic> {
     var values = List<Value>()
     for arg in args {
         let value = try eval(functions, arg, env, depth)
@@ -251,42 +253,34 @@ fn eval_call(
     call(functions, decl, values, depth + 1)
 }
 
-fn wrap(answer: Int?, op: String, pos: diag.Pos) -> Result<Value, diag.Diagnostic> {
+fn wrap(answer: Int?, op: String, pos: Pos) -> Result<Value, Diagnostic> {
     match answer {
         Some(n) => Ok(IntVal(n))
         None => Err(diag.run_error("Int overflow in `{op}`", pos))
     }
 }
 
-fn as_int(value: Value, pos: diag.Pos) -> Result<Int, diag.Diagnostic> {
+fn as_int(value: Value, pos: Pos) -> Result<Int, Diagnostic> {
     match value {
         IntVal(n) => Ok(n)
         BoolVal(_) => Err(diag.run_error("this is a Bool where an Int was needed", pos))
     }
 }
 
-fn as_bool(value: Value, pos: diag.Pos) -> Result<Bool, diag.Diagnostic> {
+fn as_bool(value: Value, pos: Pos) -> Result<Bool, Diagnostic> {
     match value {
         BoolVal(b) => Ok(b)
         IntVal(_) => Err(diag.run_error("this is an Int where a Bool was needed", pos))
     }
 }
 
-fn both_ints(
-    lhs: Value,
-    rhs: Value,
-    pos: diag.Pos,
-) -> Result<(Int, Int), diag.Diagnostic> {
+fn both_ints(lhs: Value, rhs: Value, pos: Pos) -> Result<(Int, Int), Diagnostic> {
     let a = try as_int(lhs, pos)
     let b = try as_int(rhs, pos)
     Ok((a, b))
 }
 
-fn both_bools(
-    lhs: Value,
-    rhs: Value,
-    pos: diag.Pos,
-) -> Result<(Bool, Bool), diag.Diagnostic> {
+fn both_bools(lhs: Value, rhs: Value, pos: Pos) -> Result<(Bool, Bool), Diagnostic> {
     let a = try as_bool(lhs, pos)
     let b = try as_bool(rhs, pos)
     Ok((a, b))

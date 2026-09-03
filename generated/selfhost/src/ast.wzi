@@ -1,6 +1,7 @@
 // The typed syntax tree the parser builds and every later stage walks.
 
 import diagnostics as diag
+import diagnostics.Pos as Pos
 
 pub enum BinOp {
     Add
@@ -24,30 +25,30 @@ pub enum UnOp {
 }
 
 pub enum Expr {
-    NumLit(Int, diag.Pos)
-    BoolLit(Bool, diag.Pos)
-    StrLit(String, diag.Pos)
-    Read(String, diag.Pos)
-    Unary(UnOp, Expr, diag.Pos)
-    Binary(BinOp, Expr, Expr, diag.Pos)
-    Call(String, List<Expr>, diag.Pos)
+    NumLit(Int, Pos)
+    BoolLit(Bool, Pos)
+    StrLit(String, Pos)
+    Read(String, Pos)
+    Unary(UnOp, Expr, Pos)
+    Binary(BinOp, Expr, Expr, Pos)
+    Call(String, List<Expr>, Pos)
 }
 
 pub enum Stmt {
-    Let(String, Expr, diag.Pos)
-    Return(Expr, diag.Pos)
-    Branch(Expr, List<Stmt>, List<Stmt>, diag.Pos)
+    Let(String, Expr, Pos)
+    Return(Expr, Pos)
+    Branch(Expr, List<Stmt>, List<Stmt>, Pos)
 }
 
 pub struct TypeRef {
     name: String
-    pos: diag.Pos
+    pos: Pos
 }
 
 pub struct Param {
     name: String
     ty: TypeRef
-    pos: diag.Pos
+    pos: Pos
 }
 
 pub struct FnDecl {
@@ -55,14 +56,14 @@ pub struct FnDecl {
     params: List<Param>
     result: TypeRef
     body: List<Stmt>
-    pos: diag.Pos
+    pos: Pos
 }
 
 pub struct Program {
     functions: List<FnDecl>
 }
 
-pub fn pos_of(e: Expr) -> diag.Pos {
+pub fn pos_of(e: Expr) -> Pos {
     match e {
         NumLit(_, pos) => pos
         BoolLit(_, pos) => pos
@@ -74,7 +75,7 @@ pub fn pos_of(e: Expr) -> diag.Pos {
     }
 }
 
-pub fn pos_of(s: Stmt) -> diag.Pos {
+pub fn pos_of(s: Stmt) -> Pos {
     match s {
         Let(_, _, pos) => pos
         Return(_, pos) => pos
