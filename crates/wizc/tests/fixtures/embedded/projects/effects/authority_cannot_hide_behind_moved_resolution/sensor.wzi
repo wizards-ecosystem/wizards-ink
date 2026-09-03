@@ -1,0 +1,24 @@
+import std.fs as fs
+
+pub enum Source {
+    Disk(String)
+    Memory(String)
+}
+
+pub struct Reading {
+    from: Source
+}
+
+pub fn load(reading: Reading) -> String uses fs.read {
+    match reading.from {
+        Source.Disk(path) => fs.read_text(path).unwrap_or("")
+        Source.Memory(text) => text
+    }
+}
+
+pub fn label(reading: Reading) -> String {
+    match reading.from {
+        Source.Disk(path) => "disk:{path}"
+        Source.Memory(_) => "memory"
+    }
+}

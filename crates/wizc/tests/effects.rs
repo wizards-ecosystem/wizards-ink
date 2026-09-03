@@ -105,9 +105,9 @@ fn the_full_capture_summary_keeps_behavior_unknown_and_provenance() {
 // ---- the contract ----
 
 #[test]
-fn a_bare_signature_is_a_proof_of_purity() {
+fn a_bare_signature_proves_authority_freedom() {
     clean(include_str!(
-        "fixtures/embedded/programs/effects/a_bare_signature_is_a_proof_of_purity-01.wzi"
+        "fixtures/embedded/programs/effects/a_bare_signature_proves_authority_freedom-01.wzi"
     ));
 }
 
@@ -241,9 +241,9 @@ fn a_higher_order_caller_absorbs_its_callbacks_effects() {
 }
 
 #[test]
-fn a_pure_callback_costs_nothing() {
+fn an_authority_free_callback_costs_nothing() {
     clean(include_str!(
-        "fixtures/embedded/programs/effects/a_pure_callback_costs_nothing-01.wzi"
+        "fixtures/embedded/programs/effects/an_authority_free_callback_costs_nothing-01.wzi"
     ));
 }
 
@@ -296,9 +296,9 @@ fn an_effectful_function_value_may_not_escape() {
 }
 
 #[test]
-fn a_pure_function_value_escapes_freely() {
+fn an_authority_free_function_value_escapes_freely() {
     clean(include_str!(
-        "fixtures/embedded/programs/effects/a_pure_function_value_escapes_freely-01.wzi"
+        "fixtures/embedded/programs/effects/an_authority_free_function_value_escapes_freely-01.wzi"
     ));
 }
 
@@ -475,9 +475,9 @@ fn the_v02_corpus_is_effect_honest() {
 /// A single source-order walk called this `main` pure, and running it printed
 /// and wrote a file.
 #[test]
-fn a_slot_assigned_later_in_a_loop_is_not_pure() {
+fn a_slot_assigned_later_in_a_loop_is_not_authority_free() {
     let source = include_str!(
-        "fixtures/embedded/programs/effects/a_slot_assigned_later_in_a_loop_is_not_pure-01.wzi"
+        "fixtures/embedded/programs/effects/a_slot_assigned_later_in_a_loop_is_not_authority_free-01.wzi"
     );
     assert!(
         codes(source).contains(&"missing-effect"),
@@ -487,20 +487,20 @@ fn a_slot_assigned_later_in_a_loop_is_not_pure() {
     assert_eq!(
         fixed(source),
         include_str!(
-            "fixtures/embedded/programs/effects/a_slot_assigned_later_in_a_loop_is_not_pure-02.wzi"
+            "fixtures/embedded/programs/effects/a_slot_assigned_later_in_a_loop_is_not_authority_free-02.wzi"
         )
     );
     // The same, through every loop form and one level of indirection.
     for body in [
         "for x in [1, 2] {\n        f()\n        f = fn() { print(\"x\") }\n    }",
         include_str!(
-            "fixtures/embedded/templates/effects/a_slot_assigned_later_in_a_loop_is_not_pure-03.wzi"
+            "fixtures/embedded/templates/effects/a_slot_assigned_later_in_a_loop_is_not_authority_free-03.wzi"
         ),
         "for i in 0..2 {\n        let g = fn() { f() }\n        g()\n        f = fn() { print(\"x\") }\n    }",
     ] {
         let source = format!(
             include_str!(
-                "fixtures/embedded/templates/effects/a_slot_assigned_later_in_a_loop_is_not_pure-04.wzi"
+                "fixtures/embedded/templates/effects/a_slot_assigned_later_in_a_loop_is_not_authority_free-04.wzi"
             ),
             body = body
         );
@@ -738,5 +738,73 @@ fn the_fixpoint_is_not_quadratic_in_call_depth() {
     assert!(
         elapsed < std::time::Duration::from_secs(3),
         "600-deep chain took {elapsed:?}"
+    );
+}
+
+// ---- authority across the resolution paths that moved ----
+
+fn project(modules: &[(&str, &str)]) -> Checked {
+    let loaded: Vec<_> = modules
+        .iter()
+        .map(|(name, source)| {
+            project::analyze_source(name, &format!("{name}.wzi"), (*source).to_string())
+        })
+        .collect();
+    project::check_modules(&loaded, 0)
+}
+
+fn project_codes(modules: &[(&str, &str)]) -> Vec<&'static str> {
+    project(modules)
+        .module_tables()
+        .iter()
+        .flat_map(|table| table.diagnostics.iter().map(|d| d.code))
+        .collect()
+}
+
+/// ADR-0092 sends a dot-call to the receiver type's home module and ADR-0093
+/// brings an imported type's variants into scope bare. Both move where a name
+/// resolves, and a capture summary that did not follow them would let authority
+/// arrive without a clause naming it.
+#[test]
+fn authority_follows_a_home_module_dot_call_and_an_imported_variant() {
+    let modules = [
+        (
+            "sensor",
+            include_str!(
+                "fixtures/embedded/projects/effects/authority_follows_moved_resolution/sensor.wzi"
+            ),
+        ),
+        (
+            "main",
+            include_str!(
+                "fixtures/embedded/projects/effects/authority_follows_moved_resolution/main.wzi"
+            ),
+        ),
+    ];
+    assert_eq!(project_codes(&modules), Vec::<&str>::new());
+}
+
+#[test]
+fn authority_cannot_hide_behind_a_home_module_dot_call() {
+    let modules = [
+        (
+            "sensor",
+            include_str!(
+                "fixtures/embedded/projects/effects/authority_cannot_hide_behind_moved_resolution/sensor.wzi"
+            ),
+        ),
+        (
+            "main",
+            include_str!(
+                "fixtures/embedded/projects/effects/authority_cannot_hide_behind_moved_resolution/main.wzi"
+            ),
+        ),
+    ];
+    // Both the function that makes the call and its caller are named: an
+    // unclaimed effect is reported everywhere it reaches, not only where it
+    // originates.
+    assert_eq!(
+        project_codes(&modules),
+        vec!["missing-effect", "missing-effect"]
     );
 }

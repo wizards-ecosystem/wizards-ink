@@ -1,0 +1,18 @@
+import sensor as sensor
+import sensor.Reading as Reading
+import sensor.Source as Source
+
+fn describe(reading: Reading) -> String uses fs.read {
+    "{reading.label()}={reading.load()}"
+}
+
+fn name_only(reading: Reading) -> String {
+    reading.label()
+}
+
+fn main() uses fs.read, io {
+    let disk = Reading(from: Disk("notes.txt"))
+    let held = Reading(from: Source.Memory("inline"))
+    print(describe(disk))
+    print(name_only(held))
+}
