@@ -1,0 +1,36 @@
+// DESIGN SKETCH: tagged strings at the use site.
+// Delivered by: ADR-0006, ADR-0064, ROADMAP post-0.1. Only has to lex.
+//
+// A tag turns a string literal into structure rather than text, which is how
+// `sql"... id = {id}"` emits a parameterized query and makes injection unwritable,
+// and how `html"<li>{comment}</li>"` escapes without anyone remembering to.
+//
+// This sketch shows the use site and nothing else, on purpose. ADR-0064 struck the
+// protocol a tag function receives and recorded no replacement: a protocol that
+// cannot carry a typed value is not the protocol, and the shape that can is designed
+// in the phase that gives Wizzy user-written trait implementations. Those are
+// deferred until the corpus needs them (ADR-0024), so this sketch cannot honestly
+// draw the library side, and does not guess at it.
+//
+// `sql"..."` is a parse error today, exactly as it was when ADR-0064 was accepted.
+
+import std.sql as sql
+import std.html as html
+
+fn find_user(db: sql.Db, id: Int, org: String) -> Result<User, sql.Error>
+    uses sql.query
+{
+    // The tag sees the text and the holes separately, so `org` is a bound value
+    // rather than text spliced into a query. Concatenated SQL stays unwritable.
+    db.one(sql"SELECT * FROM users WHERE id = {id} AND org = {org}")
+}
+
+fn comment_page(comments: List<String>) -> html.Doc {
+    // Markup inside a hole renders as text, because the hole is a value.
+    html"<ul>{comments.map(fn(c) { html"<li>{c}</li>" })}</ul>"
+}
+
+fn main() uses io {
+    let page = comment_page(["nice!", "<script>alert(1)</script>"])
+    print(page.render())
+}

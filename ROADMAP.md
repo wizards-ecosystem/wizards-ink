@@ -324,7 +324,12 @@ drain; dynamic totals are exposed by `wizc::memory::runtime_counters`.
 - **Actors** for isolated shared state; `Shared<T>`, **acyclic by type**: no weak
   references, no cycle detector, no cycle collector, ever
   ([ADR-0032](docs/decisions/0032-shared-acyclic.md))
-- Tagged strings (`sql"..."`, `html"..."`): library protocol over `{}` interpolation
+- Tagged strings (`sql"..."`, `html"..."`) are **not** in this tranche. The feature
+  stands and the guarantee is decided, but ADR-0064 struck the protocol a tag receives
+  and recorded no replacement, and the shape that can carry a typed value needs
+  user-written trait implementations, which ADR-0024 defers until the corpus asks for
+  them. The lexical form stays reserved so the syntax freeze covers it
+  ([sketch](examples/future/tagged_strings.wzi)).
 
 **Exit gate:** a sandboxed third-party package can be installed, capability-audited, and
 run with attenuated authority end-to-end. The prerequisite Core half already satisfies

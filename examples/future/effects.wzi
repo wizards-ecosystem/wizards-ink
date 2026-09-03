@@ -1,0 +1,45 @@
+// DESIGN SKETCH: effect rows in stored function types.
+// Delivered by: ADR-0037 §4, ROADMAP v0.3. Only has to lex.
+//
+// Ordinary effects shipped with v0.2 and are demonstrated by a program that runs:
+// examples/v0.2/effects.wzi. What is left is the boundary v0.2 deliberately drew.
+// A function value carries its authority only while it is being called or passed to
+// a parameter the callee calls. Store it, return it, or put it in a list, and the
+// authority is lost, because a bare `fn(A) -> B` in a data position means
+// authority-free. That is why `on_click: fn() uses net` parses today and is refused
+// with a note naming the version that will accept it.
+//
+// A bare signature proves authority freedom, not referential purity: it says nothing
+// about termination, determinism, allocation, or suspension (spec/13).
+
+import std.net as net
+
+struct Button {
+    label: String
+    // Today: refused. The field would have to be `fn()`, which claims
+    // authority-freedom that `report` does not have.
+    on_click: fn() uses net
+}
+
+// Rows are ordered by set inclusion, and that is the only subtyping in the language.
+// A button wanting `fn() uses net` accepts a handler that uses nothing.
+fn wire(label: String, handler: fn() uses net) -> Button {
+    Button(label: label, on_click: handler)
+}
+
+fn report(url: String) uses net {
+    net.post_text(url, "clicked")
+}
+
+fn quiet() {}
+
+fn main() uses io, net {
+    let buttons = [
+        wire("report", fn() { report("https://example.com/events") }),
+        wire("nothing", quiet),
+    ]
+    for button in buttons {
+        button.on_click()
+        print("fired {button.label}")
+    }
+}

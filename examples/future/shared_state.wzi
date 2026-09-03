@@ -1,4 +1,5 @@
-// DESIGN SKETCH — v0.3 (Shared<T>). Not runnable on the v0.1 interpreter.
+// DESIGN SKETCH: `Shared<T>`, acyclic by type.
+// Delivered by: ADR-0032, ROADMAP v0.3. `shared` is reserved for it. Only has to lex.
 //
 // Shared<T> is the ONLY way (besides actors) to get reference semantics — and using
 // it is visible in every signature that touches it, via the `state` effect.

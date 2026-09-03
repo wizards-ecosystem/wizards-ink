@@ -153,3 +153,47 @@ fn the_prelude_holds_itself_to_the_corpus_standard() {
         "the prelude is not in canonical format"
     );
 }
+
+/// A sketch that names no accepted record is a proposal, and proposals go through
+/// the decision process rather than into the corpus. The line is also what keeps
+/// the directory current: when a feature lands its sketch is promoted or deleted,
+/// and the record named here is where a reader checks which happened.
+#[test]
+fn every_future_sketch_names_what_delivers_it() {
+    let mut failures = Vec::new();
+    for path in corpus("future") {
+        let source = std::fs::read_to_string(&path).expect("readable example");
+        let named = source
+            .lines()
+            .take(4)
+            .any(|line| line.starts_with("// Delivered by:") && line.contains("ADR-"));
+        if !named {
+            failures.push(format!(
+                "{}: needs a `// Delivered by:` line naming an accepted record",
+                path.display()
+            ));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// The sketches are exempt from the grammar, not from the naming rule every other
+/// file the compiler reads follows ([ADR-0075]). `01-effects.wzi` was a module
+/// filename the compiler itself rejects.
+#[test]
+fn every_future_sketch_has_a_canonical_module_filename() {
+    let mut failures = Vec::new();
+    for path in corpus("future") {
+        let stem = path
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .expect("named example");
+        if !wizc::naming::is_canonical(stem, wizc::naming::NameClass::Snake) {
+            failures.push(format!(
+                "{}: not a canonical snake_case stem",
+                path.display()
+            ));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}

@@ -1,4 +1,5 @@
-// DESIGN SKETCH — v0.3 (std.http + capabilities). Not runnable on the v0.1 interpreter.
+// DESIGN SKETCH: a service over the standard library's outer ring.
+// Delivered by: ADR-0028, ROADMAP v0.3. Only has to lex.
 //
 // A small HTTP service. One green thread per connection — plain functions all the way.
 

@@ -1,4 +1,5 @@
-// DESIGN SKETCH — v0.3 (actors). Not runnable on the v0.1 interpreter.
+// DESIGN SKETCH: actors.
+// Delivered by: ADR-0032, ROADMAP v0.3. `actor` is reserved for it. Only has to lex.
 //
 // Shared state with behavior lives in an actor: it owns its `var` fields, methods run
 // one at a time on the actor's own green thread, calls are messages. No locks, no races.

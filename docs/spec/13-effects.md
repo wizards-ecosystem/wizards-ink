@@ -195,7 +195,7 @@ without impersonating another module's authority or requiring a compiler change.
   component boundary ([ADR-0026](../decisions/0026-interop-components.md)) provides one,
   this resolves itself. The same wait blocks two other things:
   [ADR-0039](../decisions/0039-ambient-boundary.md)'s obligation to promote a
-  capability-passing program into the running corpus, and `examples/future/08-ai.wzi`,
+  capability-passing program into the running corpus, and `examples/future/ai.wzi`,
   which declares `effect ai` and hands a capability to a client.
 - **Effect rows in function types.** `on_click: fn() uses net` parses and is refused with
   a note. Until it lands, an effectful function value may be called, bound, or passed to
