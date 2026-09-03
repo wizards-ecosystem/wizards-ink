@@ -4,6 +4,12 @@ The evidence trail. Nothing here is normative — the spec, the ADRs and the des
 are. These are the passes that produced them, kept so a conclusion can be traced to what
 justified it.
 
+One file is not a report: [foundation-law-matrix.md](foundation-law-matrix.md) is the
+indexed status view [ADR-0085](../decisions/0085-the-core-gate-is-an-executable-relation.md)
+requires, and it is gated. `crates/wizc/tests/law.rs` fails when an ADR is missing from it
+or a row is incomplete, so it is a map of the law rather than another report about it.
+A second test keeps this index complete, so every file below is listed.
+
 Three kinds of report, in the order they were run: the **audit** of the original draft
 brief; the **deep-research pass** over every decided pillar (2026-08-23), run *before*
 implementation began — six parallel investigations, each mandated to **break** the
@@ -34,11 +40,17 @@ found was resolved in [ADR-0017](../decisions/0017-call-syntax-constructors.md) 
 | [syntax-lock-handoff-2026-08-26.md](syntax-lock-handoff-2026-08-26.md) | Historical consolidation checkpoint and dependency order | Records the handoff that led to naming/rename, variants, ordering keys, opaque types, structural unwind, nominal summaries, driver/determinism, inventory, and the Core gate; the foundation matrix is current |
 | [memory-engine-handoff-2026-08-27.md](memory-engine-handoff-2026-08-27.md) | Tested pause at the v0.2 memory gate | Records the WIR-M/raw-heap checkpoint, the failing Go comparison, exact verification, and the ordered performance work before packaging |
 | [pre-package-handoff-2026-08-29.md](pre-package-handoff-2026-08-29.md) | Historical pre-package checkpoint | Records general native recursion/aggregate lowering, the mechanically enforced hot-path gate, the reported five-sample Go comparison whose raw record was not retained, full debug/release validation, and the exact next boundary |
+| [foundation-law-matrix.md](foundation-law-matrix.md) | Not a report: the gated index of every decision's governing edge, spec, backend status, fixtures and evidence class | Required by ADR-0085 and enforced by `crates/wizc/tests/law.rs`; the tiebreak when a date and a document disagree |
+| [pre-bootstrap-readiness-2026-08-29.md](pre-bootstrap-readiness-2026-08-29.md) | The syntax-lock exit audit: what stood between the tree and a v0.4 self-hosted compiler, run as three independent passes against the spec and a full compiler written in Wizzy | Closed 2026-08-29/30, every remaining item and every friction finding this project intended to take |
+| [pre-bootstrap-handoff-2026-08-29.md](pre-bootstrap-handoff-2026-08-29.md) | Where the tree stood once that audit closed | Records state and sequence at `0cfff66` rather than reopening decisions |
 | [audit-2026-08-30-containers-and-catalogue.md](audit-2026-08-30-containers-and-catalogue.md) | Adversarial pass plus continuation resolution after the pre-bootstrap handoff | `Set.remove` and `Map.first_entry` complexity defects closed by ADR-0097; stale catalogue claims closed by ADR-0098; string-length drift, conditional layout asymmetry, and the suspected deep-key drop were respectively fixed or disproved |
 | [linear-channel-endpoints.md](linear-channel-endpoints.md) | Deterministic-scope channel ownership | Linear send endpoints (linear π-calculus, session types, Rust `oneshot`, Pony caps) would let structural linearity enforce one-owner by construction and retire the identity dataflow ADR-0088 patches conservatively; open questions listed for the deciding ADR |
 | [ai-era-native-plan.md](ai-era-native-plan.md) | Queued cross-project investigation of trustworthy AI-built and AI-operated software across language, compiler, runtime, library, and ecosystem layers | A research plan only: prototypes and threats route through ADR-0041/0068's existing evidence process before any language decision |
 | [brief-audit.md](brief-audit.md) | The original ChatGPT-generated draft brief | Contradictions, semantic holes and sequencing errors in the first brief — every defect resolved, each linking the ADR that closed it |
 | [pre-release-language-cleanup-handoff-2026-09-01.md](pre-release-language-cleanup-handoff-2026-09-01.md) | Post-ADR-0117 audit of unreleased migration and dual-spelling surface | Separates removable `opaque`, empty-map, and import-binding migration machinery from durable error recovery and external protocol support; records the import-alias, optional-type, and empty-map decisions required before implementation |
+| [batch-6-integration-gate-2026-09-01.md](batch-6-integration-gate-2026-09-01.md) | The final adversarial integration pass over language, runtime, queries, catalogue, rehearsal, performance gate and public docs | Identifies retained measurements by their actual source, since the fixes formed a later tree than the audited commit |
+| [module-ergonomics-at-scale-2026-09-02.md](module-ergonomics-at-scale-2026-09-02.md) | ADR-0092/0093 measured against the only compiler-shaped Wizzy program there is, `generated/selfhost/` | The evidence those ADRs were accepted expecting: nine modules, lexer through evaluator, 47 tests |
+| [capability-runtime-handoff-2026-09-02.md](capability-runtime-handoff-2026-09-02.md) | What the v0.3 capability runtime may assume from the layers below it | Separates what holds and what pins it from what must not be mistaken for already built |
 | [self-hosting-readiness-2026-09-01.md](self-hosting-readiness-2026-09-01.md) | Bootstrap primitives, rehearsal modernization, hostile input, and the v0.4 entry judgment | Finds the implementation ready but the one-version stability gate unheld after four post-freeze surface changes; recommends using v0.3 as the proving version and gives the exact proposed ROADMAP status line |
 
 Method note: reports were produced by independent web-research agents with full context

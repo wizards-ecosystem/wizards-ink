@@ -54,3 +54,29 @@ fn every_matrix_row_is_complete_and_uniquely_indexed() {
         "foundation matrix unexpectedly shrank to {rows} rows"
     );
 }
+
+/// The research directory is the evidence trail, and a report nobody can find
+/// from the index is not a trail. This is the same rule the site applies to
+/// every Markdown file it stages: routed or excluded, never neither.
+#[test]
+fn every_research_report_is_listed_by_its_index() {
+    let root = root();
+    let research = root.join("docs/research");
+    let index = std::fs::read_to_string(research.join("README.md")).expect("research index");
+    let mut missing = Vec::new();
+    for entry in std::fs::read_dir(&research).expect("research directory") {
+        let name = entry.expect("research entry").file_name();
+        let name = name.to_string_lossy();
+        if name == "README.md" || !name.ends_with(".md") {
+            continue;
+        }
+        if !index.contains(&format!("({name})")) {
+            missing.push(name.into_owned());
+        }
+    }
+    missing.sort();
+    assert!(
+        missing.is_empty(),
+        "reports absent from the index: {missing:?}"
+    );
+}

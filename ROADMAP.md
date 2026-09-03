@@ -328,7 +328,10 @@ drain; dynamic totals are exposed by `wizc::memory::runtime_counters`.
   stands and the guarantee is decided, but ADR-0064 struck the protocol a tag receives
   and recorded no replacement, and the shape that can carry a typed value needs
   user-written trait implementations, which ADR-0024 defers until the corpus asks for
-  them. The lexical form stays reserved so the syntax freeze covers it
+  them. The lexical form is **not** reserved, and does not need to be: `sql"..."` is
+  refused today as an unknown name beside a string, and giving a rejected form meaning
+  later takes nothing from anyone
+  ([ADR-0122](docs/decisions/0122-the-freeze-covers-what-compiles.md))
   ([sketch](examples/future/tagged_strings.wzi)).
 
 **Exit gate:** a sandboxed third-party package can be installed, capability-audited, and
