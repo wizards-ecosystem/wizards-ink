@@ -1,4 +1,4 @@
-# Wizzy v0.1 Spec — 9. Modules, Projects, and Testing
+# Wizzy v0.1 Spec, 9. Modules, Projects, and Testing
 
 Decisions: [ADR-0052](../decisions/0052-imports-name-their-binding.md),
 [ADR-0075](../decisions/0075-naming-grammar-and-semantic-renames.md),
@@ -40,7 +40,7 @@ valid Unicode stem, and unreadable project directories or entries are host load 
 Every file under `src/` is a module named by its filename. Imports:
 
 ```wzi
-import std.fs as fs                 // standard library — always std-qualified
+import std.fs as fs                 // standard library, always std-qualified
 import std.env as environment
 import geometry as shapes           // project-local module (src/geometry.wzi)
 import geometry.Shape as Shape      // a pub type inside that module
@@ -96,13 +96,13 @@ pub fn area(p: Polygon) -> Float { ... }
 fn helper() { ... }        // private to this module
 ```
 
-A `pub` item's **signature may not name a private type** — `private-in-public`. A public
+A `pub` item's **signature may not name a private type**, which is `private-in-public`. A public
 function's parameters and return, a public struct's fields, a public enum's payloads, and
 an annotated public constant's type are all part of what the module exports, so a private
 type in one of them is exported too: the importing module is refused the name `Closed`
 and can still hold one, and read every field of it. Privacy that a single public function
 undoes is not privacy. Either mark the type `pub`, or keep the item off the module's
-surface — and the author hears about it at the signature, which is where the decision was
+surface, and the author hears about it at the signature, which is where the decision was
 made, rather than at somebody else's use.
 
 ### Opaque public types
@@ -135,8 +135,8 @@ The compiler enforces this boundary in checking, construction, patterns, trait
 availability, and cross-module diagnostics. The capability runtime can therefore reuse
 the ordinary `pub opaque` mechanism rather than receiving a privileged representation.
 
-Constants are **top-level `let`** ([ADR-0021](../decisions/0021-calls-and-constants.md))
-— restricted to compile-time-evaluable expressions, so no initialization order exists;
+Constants are **top-level `let`** ([ADR-0021](../decisions/0021-calls-and-constants.md)).
+They are restricted to compile-time-evaluable expressions, so no initialization order exists;
 naming is `snake_case`, like every value binding
 ([ADR-0074](../decisions/0074-top-level-let-uses-value-case.md)). Top-level `var` does not exist:
 global mutable state is impossible.
@@ -176,7 +176,7 @@ Each standard module declares the nominal effect identities its primitives carry
 compiler has builtin primitive descriptors but no closed list of user-declarable effect
 names ([chapter 13](13-effects.md)).
 
-`std.http`, `std.json`, `std.net`, `std.process` are later — their sketches live in
+`std.http`, `std.json`, `std.net`, `std.process` are later; their sketches live in
 [examples/future/](../../examples/future/), and each arrives together with its effect
 namespace.
 

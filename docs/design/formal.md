@@ -1,4 +1,4 @@
-# Design: the theory track — Wizzy Core and its theorems
+# Design: the theory track, Wizzy Core and its theorems
 
 Decision: [ADR-0023](../decisions/0023-theory-first.md), sequencing amended by
 [ADR-0042](../decisions/0042-theory-sequencing.md) and its executable-relation gate
@@ -71,7 +71,7 @@ proposition and everything it quantifies over are closed; it is not a proof clai
 | Scope and termination quiescence | results emerge only after structural children and cleanup plans retire | `specified` as [T7](../formal/core.md#8-stated-properties) | structured concurrency and shielded cleanup |
 | Manifest soundness | derived package capabilities conservatively describe runtime and public API reachability | not yet `specified`; package manifests and capability values are outside Core | capslock's caveats as the negative baseline |
 
-Memory-engine correctness—Perceus garbage freedom, drop-guided reuse, and TRMC—is
+Memory-engine correctness (Perceus garbage freedom, drop-guided reuse, and TRMC) is
 imported rather than reproved. The published algorithms' results and the claim that a
 future implementation faithfully instantiates them are `assumed`; green-thread
 confinement will be an explicit premise of the later proof.

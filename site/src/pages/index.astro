@@ -30,7 +30,8 @@ const typedHoleCommand =
           every line you write.
         </p>
         <p class="status-line">
-          Experimental · pre-0.1 · source-only · not for production
+          Experimental · pre-0.1 · source-only · not for production · repository
+          not public yet
         </p>
         <div class="actions">
           <a class="button primary" href={sitePath("learn/tour/")}
@@ -125,7 +126,7 @@ const typedHoleCommand =
           <Code
             code={typedHole.trimEnd()}
             lang="json"
-            title="verified typed-hole diagnostic"
+            title="typed-hole diagnostic, stored from the CLI"
           />
           <p class="terminal-note">
             Stored from the real CLI and checked for exact drift in CI.
@@ -166,7 +167,7 @@ const typedHoleCommand =
 
   <section class="section" aria-labelledby="proof-title">
     <div class="shell">
-      <p class="section-kicker">Proof, not promises</p>
+      <p class="section-kicker">Evidence, not promises</p>
       <h2 id="proof-title">Keep the evidence close.</h2>
       <p class="section-intro">
         Every number and status claim below points back to retained source,
@@ -212,8 +213,9 @@ const typedHoleCommand =
           <h3><strong>Measured, scoped performance</strong></h3>
           <p>
             All seven workloads held the project's 1.5x gate in one
-            source-bound, five-sample Windows schema-3 record at commit <code
-              >b7b248a</code
+            source-bound, five-sample Windows schema-3 record,
+            <code>gate-2026-09-02.json</code>, measured 2026-09-02 at commit <code
+              >12e1564</code
             >. It used a 13th Gen Intel Core i7-13700KF, Rust 1.97.1, and Go
             1.27.0. This native-tier result is not a general speed claim.
             {" "}<a href={sitePath("design/evidence/memory-results/")}

@@ -1,4 +1,4 @@
-# Design: Concurrency — Colorless and Structured
+# Design: Concurrency, Colorless and Structured
 
 Decision: [ADR-0005](../decisions/0005-colorless-concurrency.md), amended by
 [ADR-0018](../decisions/0018-research-pass-refinements.md) after the research pass
@@ -24,7 +24,7 @@ consumer requires it, with no assertion syntax.
 Scheduling is **fuel-based, BEAM-style**: every green thread gets a budget of reduction
 units (≈4000 to start), decremented and checked at **call entries and loop back-edges**;
 exhaustion yields to the scheduler. Straight-line code between back-edges is finite, so
-latency is bounded without per-instruction cost — and *every* Wizzy loop is preemptible,
+latency is bounded without per-instruction cost, and *every* Wizzy loop is preemptible,
 with no Go-style async-signal machinery. Builtins declare a cost; FFI calls run "dirty"
 on native stacks (unpreemptible, counted against a dirty budget, BEAM's answer). The
 VM implements those checkpoints. The tree-walker is a sequential reference backend and
@@ -45,11 +45,11 @@ fn dashboard(id: Int) -> Page uses net {
 
 - `spawn expr` starts the expression on a new green thread and returns a
   `Task<T>`; `task.join()` suspends until the value is ready.
-- `scope { }` is the structure: **no task outlives its scope**. Leaving the scope —
-  normally, by early return, or by panic — first guarantees every child task has
+- `scope { }` is the structure: **no task outlives its scope**. Leaving the scope,
+  normally or by early return or by panic, first guarantees every child task has
   completed, failed, or been cancelled. Leaks are impossible by construction.
 - A `try`-style failing task returns its `Result` through `join()` like any value.
-- Detaching (rare, explicit) is a stdlib call that requires a capability — an escaped
+- Detaching (rare, explicit) is a stdlib call that requires a capability; an escaped
   background task is an authority, not a default.
 
 ### Failure and cancellation semantics (Trio's, made exact)
@@ -59,7 +59,7 @@ fn dashboard(id: Int) -> Page uses net {
   shielded cleanup and are attached as suppressed reasons in cleanup order. `Cancelled`
   results of siblings are swallowed by the scope that cancelled them.
 - **Cancellation is level-triggered**, delivered at every suspension point *and* every
-  fuel check — so even an authority-free spinning loop is cancellable (the trap Swift and Kotlin
+  fuel check, so even an authority-free spinning loop is cancellable (the trap Swift and Kotlin
   cannot escape). Once a scope is cancelled, every subsequent checkpoint re-delivers
   until it exits. User code may observe cancellation (for cleanup) but cannot discard
   it: it propagates on scope exit unless the cancelling scope is the one exiting.
@@ -68,7 +68,7 @@ fn dashboard(id: Int) -> Page uses net {
   A cancelled task can still flush and close; an all-blocked cleanup remains an
   all-blocked runtime error rather than acquiring a hidden timeout.
 - **Channel handoff is atomic**: a send/receive interrupted by cancellation either fully
-  transfers the message or leaves it with the sender — cancellation can never corrupt a
+  transfers the message or leaves it with the sender, so cancellation can never corrupt a
   channel.
 - FFI calls are not cancellation points; a task blocked in FFI sees cancellation on
   return.
@@ -117,7 +117,7 @@ Data-race freedom for the shipped Core without `Shared` is `specified` as T5. It
 Value semantics does the heavy lifting: values crossing task boundaries are semantically
 copies. There is no shared mutable memory to race on. Channels (`Channel<T>`, v0.2)
 implement the send ladder from [memory.md](memory.md): a uniquely-held message **moves**
-(zero copy, zero atomics — the common freshly-built-message case is free); an aliased
+(zero copy, zero atomics, so the common freshly-built-message case is free); an aliased
 one deep-copies. Never a semantic difference, only speed. Closures passed to `spawn`
 follow the escaping-capture rules ([spec/05](../spec/05-functions.md)): captures are
 values, so a spawned task can never share mutable state by accident.
@@ -133,10 +133,10 @@ backstop.
 
 Two explicit constructs, v0.3:
 
-- **`Shared<T>`** — a reference-semantic cell with synchronized access
+- **`Shared<T>`**: a reference-semantic cell with synchronized access
   (`shared.read(fn(v) {...})` / `shared.update(fn(v: inout T) {...})`). Using one adds
   the `state` effect, so shared mutation is visible in every signature that touches it.
-- **Actors** — for state with behavior: an actor owns its `var` fields; methods run one
+- **Actors**: for state with behavior: an actor owns its `var` fields; methods run one
   at a time on the actor's own green thread; calls are messages.
 
 ```wzi

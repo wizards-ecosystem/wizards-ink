@@ -1,4 +1,4 @@
-# Research: Syntax, Grammar Ambiguities, and AI-First Tooling
+# Research: Syntax, Grammar Ambiguities, and Queryable-Compiler Tooling
 
 Date: 2026-08-23 · Status: findings adopted via
 [ADR-0017](../decisions/0017-call-syntax-constructors.md) and

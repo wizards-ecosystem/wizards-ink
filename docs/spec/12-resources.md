@@ -1,4 +1,4 @@
-# Wizzy Spec — 12. Resources (v0.2)
+# Wizzy Spec, 12. Resources (v0.2)
 
 Decision: [ADR-0015](../decisions/0015-object-model.md) §resources, refined by
 [ADR-0025](../decisions/0025-resource-cleanup.md) and
@@ -7,7 +7,7 @@ Decision: [ADR-0015](../decisions/0015-object-model.md) §resources, refined by
 [design/resources.md](../design/resources.md).
 
 Some values *are* unique in the world: a file handle, a socket, a database transaction, a
-lock. Declaring the type `resource` makes that part of its public API — the compiler then
+lock. Declaring the type `resource` makes that part of its public API, and the compiler then
 enforces it, and use-after-close stops being a class of bug.
 
 ```wzi
@@ -22,7 +22,7 @@ A `resource` has the ordinary struct surface: fields, construction
 boundary is different: the declared resource is one linear leaf. A direct field access
 may copy a `Copy` field, but cannot move a linear field out separately. A consuming
 pattern takes the whole resource first and may then transfer its fields. The keyword is
-deliberately rare — ordinary data never needs it.
+deliberately rare; ordinary data never needs it.
 
 ## Non-copyable: using it by value moves it
 
@@ -36,9 +36,9 @@ close(l)            // error[use-after-move]: this resource was already moved
 Passing a resource to a function that takes it **by value** gives it away. So does
 binding it to another name, returning it, or matching on it. What does *not* move it:
 
-- reading a `Copy` field — `l.name`; moving one of a resource's linear fields directly
+- reading a `Copy` field, as in `l.name`; moving one of a resource's linear fields directly
   is rejected because the resource is one closeable leaf
-- passing it `inout` — `record(&l, 10)`, or the receiver of a dot-call whose first
+- passing it `inout`, as in `record(&l, 10)`, or the receiver of a dot-call whose first
   parameter is `inout`
 
 ## Every live leaf is consumed or cleaned up
@@ -175,9 +175,9 @@ copied, interpolated, compared, ordered, hashed, or installed behind an identity
 
 ## Loops
 
-Moving a resource declared outside a loop is `resource-moved-in-loop` — the next turn
+Moving a resource declared outside a loop is `resource-moved-in-loop`, because the next turn
 would move it again. Creating and consuming one inside the body is fine, and `break` or
-`continue` closes it on the way out — and only it: a jump leaves the loop, not the
+`continue` closes it on the way out, and only it: a jump leaves the loop, not the
 function, so what was live above the loop is still live afterwards.
 
 ## Unwind implementation
@@ -193,6 +193,6 @@ shared re-entrant protocol. Normal end, named exits, panic, VM cancellation, and
 termination preserve reverse cleanup order; a cleanup failure is suppressed under the
 primary signal and cannot skip later cleanup.
 
-The standard library has no resource types yet — `fs.read_text`/`fs.write_text` open and
+The standard library has no resource types yet; `fs.read_text`/`fs.write_text` open and
 close in one call. `fs.open` returning a `FileHandle` arrives with the capability runtime
 in v0.3, where a handle is also an authority ([design/authority.md](../design/authority.md)).

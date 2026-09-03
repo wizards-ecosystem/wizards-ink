@@ -1,4 +1,4 @@
-# Wizzy v0.1 Spec — 4. Expressions and Control Flow
+# Wizzy v0.1 Spec, 4. Expressions and Control Flow
 
 Decisions: [ADR-0117](../decisions/0117-one-spelling-per-loop-intent.md),
 [ADR-0061](../decisions/0061-loops-and-matching-stand.md), and
@@ -67,13 +67,13 @@ let area = match shape {
 }
 ```
 
-## Loops — one spelling per intent
+## Loops: one spelling per intent
 
 Wizzy has three loop forms and one canonical spelling for each intent. They lower to one
 shared loop mechanism ([ADR-0117](../decisions/0117-one-spelling-per-loop-intent.md)):
 
 ```wzi
-// 1. Iteration — by far the most common form
+// 1. Iteration, by far the most common form
 for user in users {
     print(user.name)
 }
@@ -82,13 +82,13 @@ for i in 0..10 {       // range: 0,1,...,9 (end-exclusive). `..=` is end-inclusi
     print("{i}")
 }
 
-// 2. Condition loop — check before each pass
+// 2. Condition loop, checked before each pass
 var count = 0
 while count < limit {
     count += 1
 }
 
-// 3. Infinite loop — exit from the middle with break
+// 3. Infinite loop, exited from the middle with break
 loop {
     let msg = inbox.receive()
     if msg.is_done() { break }
@@ -105,11 +105,11 @@ Condition-form and bare `for` are outside the grammar. They are not aliases,
 compatibility forms, or special migration cases in the parser.
 
 `for x in e` iterates a `List<T>`, `Set<T>`, or `Deque<T>` (binding each element by
-value), a range, or a `Map<K, V>` (binding `(key, value)` in insertion order — see tuple
+value), a range, or a `Map<K, V>` (binding `(key, value)` in insertion order; see tuple
 note below). Set iteration is insertion order; deque iteration is front to back. Loops
 are statements and evaluate to `()`.
 
-The binder is a **pattern**, not a name, and it destructures whatever it is given —
+The binder is a **pattern**, not a name, and it destructures whatever it is given,
 not only the pair a `Map` yields:
 
 ```wzi
@@ -173,7 +173,7 @@ or iterator type; it is the per-element ownership threading specified by
   rechecks its condition, and `loop` starts its next pass.
 - `break`, `continue` and `return` are **expressions of type `Never`**
   ([ADR-0045](../decisions/0045-never-expressions.md)). They produce no value, so they
-  unify with whatever type the position wants — which is why a match arm needs no block
+  unify with whatever type the position wants, which is why a match arm needs no block
   around one, and why a guard can sit in a binding:
 
   ```wzi
@@ -222,7 +222,7 @@ A hole is a **warning**, not an error: the program still checks, and one hole ne
 cascades into errors about the code around it, because a hole takes the expected type
 instead of producing one. `wzi check --deny-warnings` is how CI says that a `???` left in
 the code is not done. A `uses` clause on a function that still has a hole is not
-checked in either direction — a clause is a proof about a body, and this body is not
+checked in either direction: a clause is a proof about a body, and this body is not
 written yet.
 
 Running a program until it *reaches* a hole is a panic that says what belonged there:
@@ -233,7 +233,7 @@ panic: reached a hole: `???` here has to be User
 
 Ask what would fill it with the `fits` query ([design/compiler-architecture.md](../design/compiler-architecture.md)):
 what already has the type comes first, then what would have it after a call, smallest and
-quietest first — and a candidate whose effects the enclosing clause does not allow is not
+quietest first, and a candidate whose effects the enclosing clause does not allow is not
 a fit at all, however well it types.
 
 ## Ranges
@@ -267,7 +267,7 @@ A range whose start is past its end is **empty**, and iterating it is not an err
 `5..5`, and `1..=0` all run their body zero times, and `5..=5` runs it once. `for i in
 0..n` is the shape almost every loop has, and `n == 0` is an ordinary thing for a length to
 be; a language that made it a panic would make every such loop wrong. Ranges never count
-down — `for` over `b..a` with `b > a` is empty, not reversed.
+down: `for` over `b..a` with `b > a` is empty, not reversed.
 
 An inclusive range reaching `Int`'s largest value terminates and does not overflow.
 
@@ -279,7 +279,7 @@ one.
 ## Tuples
 
 Fixed-size anonymous products: `(1, "a")`, type `(Int, String)`, accessed by
-destructuring only (`let (n, s) = pair`) — no `.0`/`.1` field syntax in v0.1. Tuples exist
+destructuring only (`let (n, s) = pair`); there is no `.0`/`.1` field syntax in v0.1. Tuples exist
 mainly to serve multiple returns and map iteration.
 
 Destructuring also works on **assignment** to existing `var`s
@@ -301,7 +301,7 @@ then targets are assigned left-to-right.
 == != < <= > >=
 &&
 ||
-??                        or-else (lowest — parenthesize inside arithmetic:
+??                        or-else (lowest; parenthesize inside arithmetic:
                           (counts[w] ?? 0) + 1)
 ```
 
@@ -310,6 +310,6 @@ Comparison operators do not chain (`a < b < c` is a compile error).
 **Operators never run user-written code**
 ([ADR-0021](../decisions/0021-calls-and-constants.md)): arithmetic operators are
 built-in and purely numeric; comparison operators are structural, supplied by the
-compiler's derived `Eq`/`Ord` ([chapter 10](10-traits.md)) — so `p1 == p2` and
+compiler's derived `Eq`/`Ord` ([chapter 10](10-traits.md)), so `p1 == p2` and
 `points.sort()` work for your structs, but there is no operator overloading. Math-flavored APIs read via UFCS:
 `v1.plus(v2)`, `p.offset(d).scaled(2.0)`.

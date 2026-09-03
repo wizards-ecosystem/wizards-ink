@@ -1,4 +1,4 @@
-# Wizzy v0.1 Spec — 5. Functions
+# Wizzy v0.1 Spec, 5. Functions
 
 ## Declaration
 
@@ -10,7 +10,7 @@ fn distance(a: Point, b: Point) -> Float {
 }
 ```
 
-- Parameter types are always written (inference is local to bodies, not signatures —
+- Parameter types are always written (inference is local to bodies, not signatures,
   signatures are contracts, for humans and tools alike).
 - A parameter binder is an irrefutable name, `_`, tuple, or struct pattern, recursively
   ([ADR-0046](../decisions/0046-binders-are-patterns.md)). Literals, ranges, or-patterns,
@@ -19,7 +19,7 @@ fn distance(a: Point, b: Point) -> Float {
 - `-> Type` is omitted for unit-returning functions.
 - Parameters are immutable inside the body unless declared `inout`
   ([chapter 2](02-bindings-and-mutation.md)).
-- One name carries as many functions as can be told apart by what they take *first* —
+- One name carries as many functions as can be told apart by what they take *first*,
   never two whose first parameters could be the same value
   ([ADR-0037](../decisions/0037-surface-forks.md) §2, spelled out below). Everything
   after the first parameter is settled by defaults and labels rather than by more
@@ -27,7 +27,7 @@ fn distance(a: Point, b: Point) -> Float {
 
 ## Argument labels and defaults
 
-A plain-name parameter may be **labeled** with that name — the caller's choice, never
+A plain-name parameter may be **labeled** with that name, at the caller's choice, never
 required ([ADR-0021](../decisions/0021-calls-and-constants.md)). Wildcard, tuple, and
 struct parameter patterns are positional-only; the language never invents a label from a
 pattern ([ADR-0072](../decisions/0072-parameter-patterns-without-names-are-positional.md)):
@@ -65,7 +65,7 @@ try connect("db.local")               // both defaults
 try connect("db.local", timeout: 5)   // skip the middle one by label
 ```
 
-## Uniform function call syntax — there are no methods
+## Uniform function call syntax: there are no methods
 
 `a.f(b)` is uniform call syntax ([ADR-0020](../decisions/0020-simplicity-triple.md)), with
 one additional value case from [ADR-0049](../decisions/0049-callable-fields.md). The
@@ -82,7 +82,7 @@ fn scaled(s: Shape, k: Float) -> Shape { ... }
 fn area(s: Shape) -> Float { ... }
 
 let a = shape.scaled(2.0).area()      // identical to
-let b = area(scaled(shape, 2.0))      // this — pick what reads better
+let b = area(scaled(shape, 2.0))      // this: pick what reads better
 ```
 
 Rules:
@@ -90,7 +90,7 @@ Rules:
 - Resolution is type-directed: after `x.`, exactly the in-scope functions accepting
   `x`'s type as first parameter are candidates (that is also what autocomplete shows).
   **In scope** means this module's functions, and the `pub` functions of the module that
-  declares `x`'s type — its **home module**
+  declares `x`'s type, its **home module**
   ([ADR-0092](../decisions/0092-dot-calls-reach-the-type-s-home-module.md)). A function
   written beside the type it takes is therefore callable on that type from anywhere, and
   the prelude is every value's fallback because the prelude declares `List`, `Map`,
@@ -107,13 +107,13 @@ Rules:
   never change what an existing dot-call means. The cost is that a helper in a third
   module is written `utils.twice(b)` rather than `b.twice()`.
 - **A name therefore carries several functions**, as long as no single argument could
-  match two of them — `describe(p: Pixel)` and `describe(s: Sound)` coexist, and so do
+  match two of them: `describe(p: Pixel)` and `describe(s: Sound)` coexist, and so do
   a `close` per resource in a module ([chapter 12](12-resources.md)). Two whose first
   parameters overlap is `duplicate-name`, naming the other one; a type parameter matches
   everything, so `f(n: Int)` and `f<T>(x: T)` overlap. A function with no parameters has
-  nothing to resolve on and is always alone under its name — which is why `main` cannot
+  nothing to resolve on and is always alone under its name, which is why `main` cannot
   be overloaded ([ADR-0037](../decisions/0037-surface-forks.md) §2).
-- A function whose first parameter is `inout` is dot-callable on a `var` lvalue —
+- A function whose first parameter is `inout` is dot-callable on a `var` lvalue,
   `xs.push(7)` means `push(&xs, 7)`; the receiver position is the explicitness, so no
   `&` is written in dot form.
 - A non-callable field never hides a UFCS function of the same name. A callable field and
@@ -160,8 +160,8 @@ push_twice(&xs, 7)     // xs == [1, 7, 7]
 
 `inout` is **call-by-value-result**, not a reference: the argument's value is copied in,
 the body works on its own copy, and the copy is written back when the callee returns.
-That keeps value semantics exact — nothing the callee does is visible through any other
-name while it runs — and it is the whole of the rule, so the write-back happens on *every*
+That keeps value semantics exact, because nothing the callee does is visible through any other
+name while it runs, and it is the whole of the rule, so the write-back happens on *every*
 return, an `Err` or an early `return` as much as a fallthrough.
 
 The call site says so, and the place has to be one:
@@ -169,12 +169,12 @@ The call site says so, and the place has to be one:
 - **`&` at the call, always.** `push_twice(xs, 7)` is `inout-needs-ref`; `&` on a
   parameter that is not `inout` is `ref-not-inout`. Which arguments a call can change is
   something its reader should not have to look up.
-- **A place, and a mutable one.** `&` takes a `var`, a field path, or an index —
+- **A place, and a mutable one.** `&` takes a `var`, a field path, or an index:
   `&xs`, `&p.x`, `&xs[i]`, and paths through them. A `let` is `immutable`; anything that
   is not a place at all, like `&f()` or `&1`, is `invalid-place`.
 - **Exclusivity.** Nothing else in the same call may touch a place passed `inout`:
   `f(&n, n)` is `exclusivity`, and so is passing two paths that might be the same place.
-  Two paths are disjoint only when *statically distinct fields* tell them apart —
+  Two paths are disjoint only when *statically distinct fields* tell them apart,
   `both(&p.a, &p.b)` is fine, `both(&xs[0], &xs[1])` is not, because an index is a value
   and the rule does not evaluate one to decide whether a program is legal.
 - **Only called, never passed.** A function with an `inout` parameter is not a value:
@@ -182,7 +182,7 @@ The call site says so, and the place has to be one:
   argument is written back.
 
 A function whose first parameter is `inout` is dot-callable on a mutable place, and the
-receiver is the `inout` argument — `xs.push_twice(7)` is `push_twice(&xs, 7)`. On a `let`
+receiver is the `inout` argument, so `xs.push_twice(7)` is `push_twice(&xs, 7)`. On a `let`
 it is `immutable`, at the receiver.
 
 ## First-class functions
@@ -210,7 +210,7 @@ let evens = numbers.filter(fn(n) { n % 2 == 0 })
 ### Closure capture rules
 
 A closure parameter is **non-escaping** unless the function stores or returns it (the
-compiler infers this — nothing to write). The capture rules
+compiler infers this, so there is nothing to write). The capture rules
 ([ADR-0018](../decisions/0018-research-pass-refinements.md)):
 
 A direct call is non-escaping only in the function's own synchronous body. A callback
@@ -218,7 +218,7 @@ captured by a nested closure or invoked from a spawned task is escaping, even wh
 source use is written as `callback()`: the new closure or task, not the current call,
 owns that use.
 
-- A **non-escaping** closure may capture enclosing `var`s as `inout` — so accumulating
+- A **non-escaping** closure may capture enclosing `var`s as `inout`, so accumulating
   in a loop-style HOF just works:
 
   ```wzi
@@ -232,7 +232,7 @@ owns that use.
 
 - An **escaping** closure (stored in a struct, returned, kept for later) captures
   **immutable copies**, and mutating a captured variable inside one is a **compile
-  error** — never a silent write to a dead copy:
+  error**, never a silent write to a dead copy:
 
   ```text
   error: `count` is captured by value in an escaping closure
@@ -248,13 +248,13 @@ inherits this rule rather than adding one: a spawned task captures copies, and c
 reach back into the frame that started it.
 
 The reducer pattern named in that error
- — handlers that take and return values, with the
-runtime owning the state — is Wizzy's standard architecture for long-lived state; the
+, handlers that take and return values with the
+runtime owning the state, is Wizzy's standard architecture for long-lived state; the
 compiler's in-place reuse makes it as fast as mutation.
 
 ### Function types and effects
 
-A bare `fn` type in **parameter position** is implicitly capture-polymorphic — `map`,
+A bare `fn` type in **parameter position** is implicitly capture-polymorphic: `map`,
 `filter`, and `retry` accept authority-free and authority-using functions alike, and
 forward their argument's full capture summary. A bare `fn` type in a **struct field or
 return position** means authority-free; storing or returning a function that exercises
@@ -262,7 +262,7 @@ authority requires the row in its type: `fn() -> Response uses net`. Behavior fa
 remain flow-sensitive while concrete and become unknown when a structural annotation
 erases them ([chapter 13](13-effects.md)).
 
-## Effect clauses (`uses`) — enforced
+## Effect clauses (`uses`): enforced
 
 A signature may carry an effect clause:
 
@@ -271,14 +271,14 @@ fn read_config(path: String) -> Result<Config, fs.Error> uses fs.read { ... }
 ```
 
 `wzi fmt` keeps the clause on the signature line while it fits the 90-column limit, and
-moves it to its own indented line — with the opening brace below it — when it does not.
+moves it to its own indented line, with the opening brace below it, when it does not.
 Effects inside a clause are always sorted, and a namespace is rolled up (`uses fs`) when
 every effect under it is present.
 
 The clause is an authority contract checked in **both** directions: an authority kind the
 body reaches and the clause omits is an error, and one the clause claims and the body never
 reaches is an error too. **A bare signature is a compiler-verified proof of authority
-freedom, not referential purity.** Nobody writes a clause by hand — every such error carries a machine-applicable fix, and
+freedom, not referential purity.** Nobody writes a clause by hand; every such error carries a machine-applicable fix, and
 `wzi fix` applies them all. The whole of it is [chapter 13](13-effects.md); decision:
 [ADR-0008](../decisions/0008-effects-dial-3.md).
 
@@ -292,7 +292,7 @@ effect ai                   // and `pub effect ai` to export the name
 `std.io` declares `io`, `std.fs` declares `fs.read` and `fs.write`, `std.env` declares
 `env`, `std.time` declares `time`, `std.random` declares `random`. Declaring `fs.read`
 also declares the namespace `fs`, which is what makes `uses fs` mean "everything under
-`fs`" — and only an effect namespace rolls up that way, so a declared `ai.ask` never
+`fs`", and only an effect namespace rolls up that way, so a declared `ai.ask` never
 renders as `ai`.
 
 An effect belongs to the module that declared it: it may be declared once, `pub effect`
@@ -312,10 +312,10 @@ fine).
 
 Higher-order functions are effect-polymorphic with nothing written: a bare `fn` type in
 **parameter** position forwards whatever its argument does, so `map`'s bare-looking
-signature is *polymorphic*, not a claim of authority freedom. Anywhere else — a struct
-field, a return type, a list element — a bare `fn` type means **authority-free**, and the
+signature is *polymorphic*, not a claim of authority freedom. Anywhere else, in a struct
+field or a return type or a list element, a bare `fn` type means **authority-free**, and the
 compiler enforces it: a function value exercising authority may be called, bound to a local, or passed to a
-parameter the callee only *calls* — but not stored or returned. That rule follows the
+parameter the callee only *calls*, but not stored or returned. That rule follows the
 value: a parameter the callee stores or returns escapes too, and a bare `fn` nested
 inside a parameter's type (`List<fn() -> Int>`) is a data position, not a parameter.
 Writing the authority row into the type

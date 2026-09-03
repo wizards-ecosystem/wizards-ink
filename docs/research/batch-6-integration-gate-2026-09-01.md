@@ -10,6 +10,10 @@ The audit began from clean commit
 tree, so retained measurements are identified by their actual source rather than
 relabelled as evidence for that tree.
 
+> **Superseded in part, 2026-09-02.** The P1 accepted-law gap this report carries
+> forward, the unbounded drain at task finalization, has since been repaired. The rest
+> is the record of its checkpoint.
+
 ## Verdict
 
 **Proceed into v0.3, but do not start the v0.4 self-hosted compiler.** No known P0

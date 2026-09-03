@@ -1,4 +1,4 @@
-# Design: Compiler Architecture — IRs, Backends, and the AI-Facing Compiler
+# Design: Compiler Architecture, IRs, Backends, and the Queryable Compiler
 
 Decision: [ADR-0011](../decisions/0011-interpreter-before-vm.md),
 [ADR-0001](../decisions/0001-rust-stage0.md),
@@ -15,7 +15,7 @@ The serialized WIR-L boundary is specified separately in
 AST (concrete enough for wzi fmt; loses nothing)
    ↓ name resolution, type + effect checking
 WIR-H   high-level typed IR: generics, effects, capabilities, ownership facts,
-        pattern matches, structured concurrency — nothing semantic erased
+        pattern matches, structured concurrency, nothing semantic erased
    ↓ lowering: monomorphization, match compilation, RC insertion + elision + reuse,
      explicit suspension points
 WIR-M   mid-level: explicit control flow, resolved memory decisions
@@ -23,11 +23,11 @@ WIR-M   mid-level: explicit control flow, resolved memory decisions
 WIR-L   low-level: bytecode / Wasm / Cranelift input
 ```
 
-MLIR's lesson, applied: **don't erase semantic information prematurely** — diagnostics,
+MLIR's lesson, applied: **don't erase semantic information prematurely**: diagnostics,
 security audits (`wzi effects`, `wzi capabilities`), `wzi explain-memory`, and AI tooling
 all read WIR-H. Backend order: tree-walking interpreter over typed AST (v0.1) → bytecode
 VM (v0.2, **shipped**) → Cranelift native (pre-package gate, **shipped**) → WebAssembly
-(v0.3; LLVM not planned). **A supported semantic surface never depends on the backend** —
+(v0.3; LLVM not planned). **A supported semantic surface never depends on the backend**,
 the spec plus decided designs define one meaning, and each backend must implement it or
 refuse the unsupported program explicitly. The shared non-concurrent corpus and semantics
 probes run on both live backends and require byte-identical output, panic text and stack
@@ -36,7 +36,7 @@ and successful VM execution.
 The tree-walker is **frozen at the v0.1 language** and serves as that oracle: green
 threads need frames that are data, which is the VM's design and not the walker's, so a
 program using `spawn`/`scope`/`Channel` is refused there in as many words. The gate reads
-that refusal and checks the VM ran the program — the two backends are held identical over
+that refusal and checks the VM ran the program, so the two backends are held identical over
 everything both implement, and nothing is quietly skipped.
 Both backends keep guest call frames as data. The tree-walker drives the typed AST with
 its own explicit continuation machine; it does not borrow the VM's bytecode or native
@@ -50,14 +50,14 @@ Backend specifics decided by the research pass ([research/runtime.md](../researc
 
 - **The VM is register-based** (wasmi/Lua-5 lineage; ~46% fewer executed instructions
   than stack designs), with function-local register frames on a contiguous per-task
-  value stack. Opcodes are **specialized by static type at compile time** (`add.i64`) —
+  value stack. Opcodes are **specialized by static type at compile time** (`add.i64`),
   no inline caches, no NaN-boxing (both solve dynamic-language problems Wizzy doesn't
   have). Dispatch: structured `loop+match` first, tail-call dispatch behind the same
   handler interface when Rust's `become` stabilizes. VM generics execute **type-erased**
   (dictionary passing once trait bounds exist); monomorphization is an AOT-backend
   concern.
 - **Green threads are plain data** (shipped in v0.2): guest frames live on heap-allocated
-  VM stacks, and a context switch is three vector swaps back into the scheduler loop — no
+  VM stacks, and a context switch is three vector swaps back into the scheduler loop, with no
   assembly, portable everywhere including Wasm. Every blocking instruction is written to
   be **restartable**: parking rewinds the program counter by one, so a wake-up needs no
   resume point and a spurious one costs nothing. There is no host-stack edge left: the
@@ -67,8 +67,8 @@ Backend specifics decided by the research pass ([research/runtime.md](../researc
   retires its slot goes back on a free list, and a program that spawns forever does not
   grow forever. Channels are reference-counted like any other value.
 - **Cranelift's division of labor**: it contributes register allocation and local
-  optimization only; every ownership-aware transform — RC insertion and elision, borrow
-  inference, drop specialization, drop-guided reuse — happens in **WIR-M before
+  optimization only; every ownership-aware transform, meaning RC insertion and elision, borrow
+  inference, drop specialization, and drop-guided reuse, happens in **WIR-M before
   lowering** (as Perceus does in Koka). This is also what keeps RC behavior identical
   across backends.
 - **Native facts are pointwise.** WIR-M carries an optional scalar representation for
@@ -93,25 +93,27 @@ Backend specifics decided by the research pass ([research/runtime.md](../researc
   fallback); linear-memory RC always, never WasmGC; emitted WASI components carry WIT
   worlds mirroring the capability manifest.
 
-## The compiler is a queryable service — built that way from day one
+## The compiler is a queryable service, built that way from day one
 
 Traditional compilers serve one client (a human running a batch build). Wizzy's compiler
 assumes five: human, IDE, CI, static analyzers, and AI agents. To avoid the rewrite
 every batch compiler eventually faces, **stage 0 is built on a Salsa query spine from
 its first commit** ([research/syntax-tooling.md](../research/syntax-tooling.md)):
 
-- Crates: `salsa` (incremental memoized queries — the extraction of rustc's query
+- Crates: `salsa` (incremental memoized queries, the extraction of rustc's query
   system), `rowan` (lossless error-tolerant CST), `la-arena`, `line-index`.
 - Parser: hand-written resilient recursive descent + Pratt (matklad's rust-analyzer
-  recipe) — never panics, always yields a full tree with error nodes.
+  recipe), never panics, always yields a full tree with error nodes.
 - Query graph: `parse(file)` → `item_tree(file)` (**outline-first**: signatures without
   bodies, the Kentucky Mule result that makes body-checking embarrassingly parallel and
   incremental) → `type_of(def)` → `check_body(def) -> Vec<Diagnostic>` → `eval(def)`.
   **The v0.1 tree-walker is just another query** over the same database.
-- The typed AST is a **flattened arena** (u32 indices, types in side tables — ~2.4×
-  interpreter speedup from locality, and a postorder flattened AST is already half a
-  bytecode); environments are per-frame slot vectors resolved at check time (which *is*
-  the VM's register model). v0.1 carries into v0.2 instead of being thrown away.
+- The typed AST is a **flattened arena** (u32 indices, types in side tables: the
+  design literature reports large interpreter speedups from that locality, and a
+  postorder flattened AST is already half a bytecode; this repository retains no
+  measurement of its own for that choice); environments are per-frame slot vectors
+  resolved at check time (which *is* the VM's register model). v0.1 carries into v0.2
+  instead of being thrown away.
 - One library crate; the `wzi` CLI, the persistent JSON-RPC service, the LSP server, and
   an **MCP server** are thin frontends over one compiler query engine. Each protocol maps
   the operations it supports; their wire-level catalogues are not identical.
@@ -181,28 +183,28 @@ Priority order, set by evidence about what agents actually use (the
 generate → compile → read structured diagnostics → fix loop dominates):
 (1) `diagnostics(partial_program)` with fix-its, (2) `expected_type` + ranked hole fits,
 (3) the MCP server exposing both, (4) `allowed_effects`, (5) `possible_tokens` **last**
-— logit masking only pays inside an inference server, so it waits for a completion/FIM
+Logit masking only pays inside an inference server, so it waits for a completion/FIM
 integration; until then the grammar is published machine-readably to keep that door
 open.
 
-**Generation-time API (committed — ADR-0023, from the 2026 alignment audit
+**Generation-time API (committed in ADR-0023, from the 2026 alignment audit
 [research/alignment.md](../research/alignment.md)):** the 2025 research wave
 (type-constrained decoding at PLDI 2025, Hazel's incremental typing at OOPSLA 2025)
 says AI-era compilers will be judged on *generation-time* queries, not just after-the-
 fact diagnostics: incremental **prefix-typability** ("can this token sequence still
 extend to a well-typed program?") and **type-inhabitation search** (candidate
 expressions for a hole, ranked). The Salsa spine makes both natural incremental
-queries; they land with the v0.2 query API. They serve non-AI clients identically —
-structure editors, refactoring tools, `wzi check --watch` — one API, two audiences.
+queries; they land with the v0.2 query API. They serve other clients identically,
+structure editors and refactoring tools and `wzi check --watch`: one API, two audiences.
 
 ## Partial programs and typed holes
 
 Editors and agents live in broken intermediate states, so the frontend degrades
 
-gracefully — with Hazel's marked-calculus principle adopted from day one: **the checker
+gracefully, with Hazel's marked-calculus principle adopted from day one: **the checker
 produces a typed result for every parseable program** (error nodes get an error type
 that unifies with everything, so one mistake never cascades into fifty). `???` is a
-first-class **typed hole**, **shipped early** — it arrived with the query API rather
+first-class **typed hole**, **shipped early**: it arrived with the query API rather
 than waiting for v0.3, because the queries are what make it worth having:
 
 ```wzi
@@ -222,11 +224,11 @@ Hole fits follow GHC's proven design: expected type from bidirectional checking,
 candidates (exact match first, then refinement fits needing ≤2 arguments, capped), served
 as JSON by the `holes` and `fits` queries. Wizzy adds one question GHC cannot ask: a
 candidate whose effects the enclosing `uses` clause does not allow **is not a fit**,
-however well it types — so the ranking knows the difference between code that would
+however well it types, so the ranking knows the difference between code that would
 compile and code that would compile *here*. A function that still has a hole is exempt
 from clause checking in both directions, because a clause is a proof about a body and
 this body is not written yet. *Executing* a hole traps with the type that belonged there,
-identically on both backends — Hazel-style evaluation *around* holes is a research option
+identically on both backends; Hazel-style evaluation *around* holes is a research option
 for later.
 
 ## Diagnostics are data
@@ -240,8 +242,8 @@ Diagnostic { code, severity, spans+labels, message,
 
 The **applicability** field (Rust's lesson) is what makes `wzi fix` trustworthy: only
 `MachineApplicable` suggestions are auto-applied; everything else asks. One diagnostic
-serves terminal, IDE, CI, and agents — including Dial-3 effect fix-its (`add uses net`)
-and review-facing capability summaries ("this change adds `proc.spawn` — full-authority
+serves terminal, IDE, CI, and agents, including Dial-3 effect fix-its (`add uses net`)
+and review-facing capability summaries ("this change adds `proc.spawn`, full-authority
 equivalent"). Message style: state the fact, show the code, list concrete fixes; never
 bare codes. `--format=sarif` is emitted for GitHub code scanning and CI interop (SARIF
 is an interchange format, never the internal model).
@@ -249,8 +251,8 @@ is an interchange format, never the internal model).
 ## Stage 0 and self-hosting
 
 Stage 0 is **Rust** (implementation tool, not conceptual foundation), optimized for
-correctness, simplicity, debuggability, and speed of semantic experimentation — in that
+correctness, simplicity, debuggability, and speed of semantic experimentation, in that
 order. Self-hosting (lexer → parser → full compiler in Wizzy; A builds B builds C with
 B ≡ C) is **gated on the memory model surviving one full stable version**, not on a date.
-The low-level runtime (scheduler, RC primitives) may stay Rust indefinitely —
+The low-level runtime (scheduler, RC primitives) may stay Rust indefinitely:
 self-hosting means the compiler, not zero Rust.

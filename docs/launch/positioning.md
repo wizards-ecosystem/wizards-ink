@@ -146,3 +146,12 @@ Use direct, technically modest language. Prefer "the compiler rejects this progr
 "unparalleled safety." Prefer "the retained record contains seven workloads" to
 "blazing fast." Label each statement as current, designed, measured, or future when the
 boundary is not obvious. Public copy uses no em dash.
+
+That rule covers everything written to be read now: the README, the roadmap, the vision,
+this directory, `STATUS.md`, the authored site pages, and the normative spec and design
+documents the site stages from `docs/`. It stops at the record. Accepted decisions in
+`docs/decisions/` and dated audits in `docs/research/` are evidence of what was decided
+and when, so they are not restyled after the fact, and `docs/spec/prelude-inventory.md` is
+generated from the compiler tables rather than written. `site/scripts/site.test.mjs`
+enforces exactly this boundary; widening or narrowing it is a change to that test, not a
+judgment call per file.

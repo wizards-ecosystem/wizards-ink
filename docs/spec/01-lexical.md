@@ -1,4 +1,4 @@
-# Wizzy v0.1 Spec — 1. Lexical Structure
+# Wizzy v0.1 Spec, 1. Lexical Structure
 
 This chapter is normative for v0.1. Source files are UTF-8 text with extension `.wzi`.
 
@@ -16,11 +16,11 @@ fn documented() {}
 ```
 
 There are no block comments. `/* ... */` is a compile error naming itself, the way
-`do while` and `++` are — every language a newcomer arrives from has one, and read as the
+`do while` and `++` are, because every language a newcomer arrives from has one, and read as the
 two arithmetic operators it otherwise is, it produces errors about anything but itself:
 
 ```text
-error: Wizzy has no block comments — a comment is `//` to the end of the line
+error: Wizzy has no block comments; a comment is `//` to the end of the line
    2 │     /* a note */
        ^^^^^^^^^^^^
        = help: write `//`
@@ -50,7 +50,7 @@ become exceptions to Wizzy naming.
 
 Statements are **newline-terminated**. There are no semicolons.
 
-A **line terminator** is `\n`, `\r\n`, or a lone `\r` — all three, because in a language
+A **line terminator** is `\n`, `\r\n`, or a lone `\r`, all three, because in a language
 where a newline ends a statement, which byte sequences end a line decides what the
 program *is*, and a file whose line endings the compiler does not recognise is not a
 file with an odd style but a file with one enormous line. None of the three is a
@@ -59,11 +59,11 @@ encoding detail the formatter canonicalises and `--check` reports like any other
 
 A line **continues** onto the next (the newline is not a terminator) if and only if:
 
-1. it ends inside an open delimiter — `(`, `[`, `{` of an expression context — or
-2. it ends with a binary operator, `=`, `=>`, or `,` — or
+1. it ends inside an open delimiter, one of `(`, `[`, or `{` in an expression context, or
+2. it ends with a binary operator, `=`, `=>`, or `,`, or
 3. it ends with `.`, or `?.`, or the **next** line's first token is `.`, `?.`, or **an
    operator that cannot begin an expression**
-   ([ADR-0096](../decisions/0096-a-leading-operator-continues-its-line.md)) — or
+   ([ADR-0096](../decisions/0096-a-leading-operator-continues-its-line.md)), or
 4. it is part of a `fn` or `test` header and the **next** line's first token is `->`, `uses`,
    or `{`
 
@@ -77,8 +77,8 @@ leading form for operators as it does for dots.
 Rule 4 covers headers only, and exists because a header has parts a body does not: a
 signature too long for one line breaks before its return type or its effects, and the `{`
 then reads as the start of the body rather than as the tail of a wrapped line. Everything
-that opens a block *inside* a body — `if`, `else`, `for`, `while`, `loop`, `match`,
-`scope`, a closure —
+that opens a block *inside* a body, namely `if`, `else`, `for`, `while`, `loop`, `match`,
+`scope`, or a closure,
 takes its `{` on the line that introduces it, with no exception, because there is nothing
 there to wrap.
 
@@ -123,13 +123,13 @@ Two companion rules close the classic newline-inference bug holes
 - **A name bound and never mentioned is a warning.** `_` discards a value; a leading
   underscore on a real name records intentional non-use while keeping it referable:
   `let _reason = reason`. An ordinary unused name is a *warning*, not an error, because
-  an unfinished body is in progress rather than broken — the same reason `???` is one —
+  an unfinished body is in progress rather than broken, the same reason `???` is one,
   and `wzi check --deny-warnings` makes it fatal in CI. Parameters and `resource`
   bindings are also exempt: a parameter is the caller's contract, and a resource name
   records its lifetime even when it is only consumed by cleanup.
 
 Struct fields, enum variants, function parameters and arguments, list/map elements, type
-arguments, and match arms are separated by **newlines or commas** — a trailing comma is
+arguments, and match arms are separated by **newlines or commas**, and a trailing comma is
 always allowed, in every one of them. (The original draft's ambiguous "two spaces"
 separator does not exist.)
 
@@ -181,14 +181,14 @@ other value ([ADR-0074](../decisions/0074-top-level-let-uses-value-case.md)).
 ## Literals
 
 - Integer: `0`, `42`, `1_000_000` (underscore separators). Type `Int`.
-- Float: `3.14`, `0.5`, `1_000.25`, and scientific notation — `1.0e16`, `1e-9`,
+- Float: `3.14`, `0.5`, `1_000.25`, and scientific notation such as `1.0e16`, `1e-9`,
   `2.5E+3`. An exponent makes a literal a `Float` with or without a decimal point, and
   needs at least one digit after its optional sign, which is what keeps the `e` in
   `5.each(f)` the start of a name. A leading or trailing bare `.` is not a float
   (`1.` and `.5` are errors). A literal outside what binary64 holds is an error, not an
   infinity. Type `Float`.
 - Boolean: `true`, `false`.
-- String: double-quoted, always interpolating — see
+- String: double-quoted, always interpolating; see
   [chapter 8](08-strings.md). Escapes: `\n \t \\ \" \r \0 \u{XXXX}`; `{{` and `}}` for
   literal braces. `"""` spans lines; a `raw` prefix (`raw"..."`, `raw"""..."""`) turns off
   escapes and holes, so every character between the delimiters is content.
@@ -196,8 +196,8 @@ other value ([ADR-0074](../decisions/0074-top-level-let-uses-value-case.md)).
 ## Operators and punctuation
 
 ```
-+  -  *  /  %          arithmetic — Int and Float ONLY (no string +; no implicit mixing)
-== != <  <= >  >=      comparison (structural, derived — never user code)
++  -  *  /  %          arithmetic, Int and Float ONLY (no string +; no implicit mixing)
+== != <  <= >  >=      comparison (structural, derived, never user code)
 && || !                boolean (short-circuiting)
 ??                     or-else: a ?? b unwraps Some(a) or evaluates b (Option sugar)
 ?.                     optional chaining: expr?.field / expr?.f(args), None short-circuits
@@ -216,7 +216,7 @@ error: Wizzy has no ++ operator
 ```
 
 `&` is legal only as the first token of a call argument, flush against its operand
-(`f(&x)`, `sort(&scores)`) — see [chapter 5](05-functions.md). Bitwise operations are
+(`f(&x)`, `sort(&scores)`); see [chapter 5](05-functions.md). Bitwise operations are
 named prelude functions; Wizzy has no bitwise operators. `?` after a type spells
 `Option` ([ADR-0065](../decisions/0065-type-syntax.md)); in expressions, the only
 question-mark forms are `??` and `?.` ([ADR-0022](../decisions/0022-shortcuts.md)), and

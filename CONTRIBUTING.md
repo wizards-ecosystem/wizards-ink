@@ -96,6 +96,21 @@ Why this over the alternatives (name them).
 The concrete evidence that would justify a superseding ADR.
 ```
 
+## Where a document lives
+
+The repository is the source and the site is a view of it: `site/scripts/stage-docs.mjs`
+stages `docs/` one way, under an assertion that every Markdown file is either routed or
+explicitly excluded. So:
+
+**A fact with a canonical source in the repository is never restated in an authored page.
+It is staged, generated, or bound by a drift test.** Authored site pages carry teaching
+prose, navigation, and presentation.
+
+That is why [ROADMAP.md](ROADMAP.md) holds sequence and gates while
+[STATUS.md](STATUS.md) holds what is true today, and why the site's CLI reference is
+pinned to `wzi --help` by a test rather than kept in step by hand. A second copy of a fact
+does not stay true; it just fails quietly somewhere a reader will find it first.
+
 ## Doc style
 
 - Specs are normative: "is", "must", "traps", not "could", "might", "ideally".

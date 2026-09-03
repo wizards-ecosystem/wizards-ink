@@ -1,4 +1,4 @@
-# Wizzy v0.1 Spec — 7. Errors, Panics, and `assert`
+# Wizzy v0.1 Spec, 7. Errors, Panics, and `assert`
 
 Decision: [ADR-0004 (try prefix)](../decisions/0004-try-prefix-errors.md).
 
@@ -10,7 +10,7 @@ Wizzy has exactly two failure channels, with a bright line between them:
    division by zero, a Float operation with no real result, a failed `assert`, explicit
    `panic("...")`. Panics abort the
    program with a stack trace. They are **not** catchable in v0.1 and are **not tracked
-   as effects** — a `throw`/`panics` annotation system would end up on nearly every
+   as effects**, because a `throw`/`panics` annotation system would end up on nearly every
    function and prove nothing (see [brief-audit.md](../research/brief-audit.md), defect 11).
 
 ## `try`
@@ -48,13 +48,13 @@ fn load_config(path: String) -> Result<Config, ConfigError> {
   Parentheses are legal everywhere and required nowhere. `try` appearing more than once
   on a line means the line has more than one failure point, which is the information the
   prefix form exists to show.
-- The operand must begin on the **same line** as `try` (restricted production — a bare
+- The operand must begin on the **same line** as `try` (a restricted production, since a bare
   `try` at end of line is a parse error, closing the JS-`return` newline hazard).
 - `try expr` where `expr: Result<T, E>` has type `T`.
 - A function containing `try` must return `Result<_, E2>` where the propagated `E`
   converts to `E2` (in v0.1: `E` and `E2` must be the same type; error-type conversion
   comes with traits in v0.2).
-- Scanning the left edge of a function shows every failure point — that's why the prefix
+- Scanning the left edge of a function shows every failure point, which is why the prefix
   form won over postfix `?`.
 
 ## Handling without propagation
@@ -69,7 +69,7 @@ match load_config("app.toml") {
 }
 ```
 
-Convenience methods on `Result` (prelude): `.unwrap()` (panic on `Err` — for programs
+Convenience methods on `Result` (prelude): `.unwrap()` (panic on `Err`, for programs
 where `Err` is a bug), `.unwrap_or(default)`, `.is_ok()`, `.is_err()`. On `Option`:
 `.unwrap()`, `.unwrap_or(default)`, `.map(f)`, `.is_some()`, `.is_none()`.
 
@@ -101,10 +101,10 @@ assert xs.len() > 0
 assert total == 100, "percentages must sum to 100, got {total}"
 ```
 
-- `panic(message)` — prelude function, never returns.
-- `assert cond` / `assert cond, message` — builtin statement, panics when `cond` is
+- `panic(message)`: a prelude function that never returns.
+- `assert cond` / `assert cond, message`: a builtin statement that panics when `cond` is
   false. Usable **anywhere**, not just tests; it is always evaluated (no release-mode
-  stripping in v0.1 — predictability first).
+  stripping in v0.1, predictability first).
 
 A failed `assert` with no message of its own, on a **comparison**, says what the two
 sides were: `assert total == 100` on a total of 97 panics with
@@ -114,7 +114,7 @@ assertion failed: 97 == 100
 ```
 
 The caret already says which `assert` failed, so the values are the part a reader does
-not otherwise have — and it is the most-read message in a test suite. Both sides are
+not otherwise have, and it is the most-read message in a test suite. Both sides are
 evaluated exactly once, left then right, which is what comparing them did anyway, and
 each is rendered the way interpolation renders it, so a value looks the same wherever it
 is shown. A condition that is not a comparison has no two sides to name and panics with

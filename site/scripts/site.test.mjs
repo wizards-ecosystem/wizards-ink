@@ -83,7 +83,11 @@ test("canonical watch inputs include every mapped source family", () => {
   }
 });
 
-test("site-authored copy does not use em dashes", async () => {
+// The rule and its boundary are stated in docs/launch/positioning.md under Voice:
+// everything written to be read now, stopping at the record. Accepted decisions and
+// dated audits are evidence of what was decided and when, and the prelude inventory is
+// generated, so none of the three is restyled after the fact.
+test("published copy does not use em dashes", async () => {
   const extensions = new Set([
     ".astro",
     ".css",
@@ -99,16 +103,38 @@ test("site-authored copy does not use em dashes", async () => {
     `${path.sep}content${path.sep}docs${path.sep}canonical${path.sep}`,
     `${path.sep}generated${path.sep}`,
   ];
-  for (const file of await filesBelow(authoredRoot)) {
-    if (
-      !extensions.has(path.extname(file)) ||
-      ignored.some((part) => file.includes(part))
-    )
-      continue;
+  const record = [
+    path.join("docs", "decisions"),
+    path.join("docs", "research"),
+    path.join("docs", "spec", "prelude-inventory.md"),
+    path.join("docs", "spec", "phase-3.5-syntax-freeze.md"),
+  ];
+  const staged = [
+    path.join(repoRoot, "docs"),
+    path.join(repoRoot, "benchmarks", "memory"),
+  ];
+  const authored = (await filesBelow(authoredRoot)).filter(
+    (file) => !ignored.some((part) => file.includes(part)),
+  );
+  const repository = [
+    path.join(repoRoot, "README.md"),
+    path.join(repoRoot, "ROADMAP.md"),
+    path.join(repoRoot, "STATUS.md"),
+    path.join(repoRoot, "CONTRIBUTING.md"),
+  ];
+  for (const root of staged) repository.push(...(await filesBelow(root)));
+
+  const checked = [...authored, ...repository].filter(
+    (file) =>
+      extensions.has(path.extname(file)) &&
+      !record.some((part) => path.relative(repoRoot, file).startsWith(part)),
+  );
+  assert.ok(checked.length > 50, `too few files checked: ${checked.length}`);
+  for (const file of checked) {
     assert.doesNotMatch(
       await readFile(file, "utf8"),
       /\u2014/,
-      path.relative(siteRoot, file),
+      path.relative(repoRoot, file),
     );
   }
 });

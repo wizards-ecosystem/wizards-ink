@@ -66,7 +66,9 @@ The full thesis, goals, and evaluation criteria live in [docs/vision.md](docs/vi
 
 ## Status
 
-Wizzy is **pre-0.1**, but Wizzy programs run, and everything below is tested.
+Wizzy is **pre-0.1**, but Wizzy programs run. Each implementation claim below is backed
+by tests in this repository; where a line reports a specification or evidence status
+instead, it says so. [STATUS.md](STATUS.md) is the full current picture.
 
 **The original v0.1 implementation checkpoint is held.** A lossless mode-stack lexer, a
 resilient event-based parser
@@ -81,11 +83,13 @@ clean. Later accepted syntax and migration work is incorporated; the syntax-lock
 is retained as historical evidence.
 
 **The v0.2 semantic foundation and native performance gate are held.** The retained,
-source-bound five-sample schema-3 record holds all seven workloads within 1.5× Go with
-matching output, exact counters, artifact identities, and mechanically native hot paths.
-The performance result does not close the known unbounded deferred-drop drain at task
-finalization; that accepted-memory-law mismatch must close before the memory model is
-called stable. The package boundary is the next tranche.
+source-bound five-sample schema-3 record
+[gate-2026-09-02.json](benchmarks/memory/gate-2026-09-02.json), measured 2026-09-02,
+holds all seven workloads within 1.5× Go with matching output, exact counters, artifact
+identities, and mechanically native hot paths. The deferred-drop drain that task
+finalization used to pay in one unbounded step now keeps the scheduler's per-turn budget,
+so the memory model no longer contradicts its own accepted law. The package boundary is
+the next tranche.
 
 - **Current authority boundaries are checked.** `uses` clauses are inferred across the
   call graph (private clauses checked in both directions, public clauses held as canonical
@@ -175,9 +179,12 @@ See [ROADMAP.md](ROADMAP.md) for the path from v0.1 through self-hosting.
 
 ## Getting started
 
+The repository is private and there are no published release artifacts, so the clone
+below works for people who have been given access; the public step turns on at the v0.3
+package and authority gate ([launch readiness](docs/launch/readiness.md)).
+
 Install [rustup](https://rustup.rs/); the repository selects the exact release toolchain,
-and the workspace crates are continuously checked on their declared Rust 1.95 minimum;
-there are no published release artifacts yet. On
+and the workspace crates are continuously checked on their declared Rust 1.95 minimum. On
 Windows, clone somewhere shallow or run `git config --global core.longpaths true` first:
 fixtures are named after
 what they prove, the longest path here is 139 characters, and git's default limit of 260

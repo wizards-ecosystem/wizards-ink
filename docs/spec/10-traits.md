@@ -1,4 +1,4 @@
-# Wizzy Spec — 10. Traits (v0.2)
+# Wizzy Spec, 10. Traits (v0.2)
 
 Decisions: [ADR-0024](../decisions/0024-derived-traits.md),
 [ADR-0058](../decisions/0058-float-is-total.md), and
@@ -91,7 +91,7 @@ struct Keyed<K: Hash, V> {
 - `Data` implies `Copy`; no other bound implies `Data`.
 - For every ordered value, `a == b` exactly when its derived order compares equal.
 - An unbounded parameter supports only what every type supports
-  ([chapter 3](03-types.md)) — it can be moved once, stored, returned, and matched.
+  ([chapter 3](03-types.md)), so it can be moved once, stored, returned, and matched.
   Duplicating it requires `T: Copy`.
 - `Map<K, V>` carries built-in `K: Hash + Copy`, so the error lands on the type
   (`Map<Float, Int>`), not on a lookup deep inside a body.
@@ -101,7 +101,7 @@ struct Keyed<K: Hash, V> {
 Bounds are checked wherever a generic is used, against the resolved type arguments:
 
 ```text
-error: `Map<String, Int>` must be ordered here — `largest` needs it — but `Map<String, Int>` does not
+error: `Map<String, Int>` must be ordered here, because `largest` needs it, but `Map<String, Int>` does not
 ```
 
 ## `sort` and `sort_by_key`
@@ -138,7 +138,7 @@ Float ties under `Desc`.
 
 ## User-defined traits
 
-There are none yet, and when they arrive they will not be `trait`/`impl` blocks — Wizzy
+There are none yet, and when they arrive they will not be `trait`/`impl` blocks; Wizzy
 has no methods to attach an impl to. The shape is a named set of function signatures
 satisfied **structurally**, the same way `x.draw()` already resolves to an in-scope
 `draw` whose first parameter fits. Nothing is built until the example corpus contains a

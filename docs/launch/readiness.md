@@ -58,6 +58,21 @@ or a false core claim.
 - [ ] The project has an explicit open-source license, dependency license inventory,
   reporting route for vulnerabilities, and release signing/identity policy.
 
+#### Making the repository public
+
+The repository is private today, and several surfaces already show public-repository
+affordances (a clone URL, a "View on GitHub" link, a live Issues link). They are
+consistent only because nothing is published yet, and they diverge the moment either side
+moves alone. Flipping visibility is therefore one change, not a setting:
+
+- [ ] `README.md` drops the note that the clone works for people with access.
+- [ ] `site/src/content/docs/learn/installation.md` drops "the repository is private" and
+  the contributors-with-access framing.
+- [ ] `docs/launch/README.md` drops "do not make the repository public yet".
+- [ ] `site/src/content/docs/learn/index.md` drops the repository-access qualifier.
+- [ ] The repository description, topics, and homepage are set in the same session
+  ([outlets.md](outlets.md)).
+
 ### Package and authority path
 
 - [ ] A package manifest, lock or resolution record, artifact-integrity check, and local

@@ -1,4 +1,4 @@
-# Wizzy v0.1 Spec — 3. Types
+# Wizzy v0.1 Spec, 3. Types
 
 Decisions: [ADR-0012 (generics in v0.1)](../decisions/0012-generics-in-v01.md),
 [ADR-0013 (numerics)](../decisions/0013-numeric-semantics.md),
@@ -20,7 +20,7 @@ Decisions: [ADR-0012 (generics in v0.1)](../decisions/0012-generics-in-v01.md),
 | --- | --- |
 | `Int` | 64-bit signed integer. **Overflow traps (panics) in every build mode.** Division or modulo by zero traps. Division truncates toward zero; `%` takes the dividend's sign (`-7 / 2 == -3`, `-7 % 2 == -1`). |
 | `Float` | A finite IEEE 754 binary64 value. An operation that would produce NaN or an infinity panics; division or modulo by zero has the same panic as `Int`. Equality and ordering are numeric: `-0.0 == 0.0`, and neither zero is less than the other. The sign remains observable through `Show`. Float remains excluded from map keys. |
-| `Bool` | `true` / `false`. Conditions must be `Bool` — no truthiness. |
+| `Bool` | `true` / `false`. Conditions must be `Bool`; no truthiness. |
 | `String` | Immutable UTF-8 text with value semantics. Always interpolating ([chapter 8](08-strings.md)). |
 
 There is no implicit numeric conversion: `Int` and `Float` never mix silently
@@ -31,7 +31,7 @@ exist in v0.1.
 Because they never mix, they never *print* alike either: `Show` for `Float` is the shortest
 decimal text that parses back to the same value, and always contains a decimal point or an
 exponent. Thus `"{2.0}"` is `2.0`, never `2`, while a large magnitude is `1e300` rather
-than three hundred digits. A format spec overrides this rendering — `"{2.0:.0}"` is `2`,
+than three hundred digits. A format spec overrides this rendering, so `"{2.0:.0}"` is `2`,
 because that is what it asked for.
 
 ```wzi
@@ -95,7 +95,7 @@ program computed itself stays plain, because an overflow there is a bug and
 ## No null
 
 No reference is implicitly nullable. Absence is `T?` (the canonical spelling of
-`Option<T>`), and failure is `Result<T, E>` — both ordinary enums (below).
+`Option<T>`), and failure is `Result<T, E>`, both ordinary enums (below).
 
 ## Structs
 
@@ -117,7 +117,7 @@ first-class structural function value (`xs.map(Wrap)` works). A call through a s
 `fn(...) -> User` value is positional and exact-arity; required labels and shorthand
 belong to a direct constructor call ([ADR-0079](../decisions/0079-one-explicit-type-application.md)).
 Declarations keep braces; braces in
-expressions mean exactly one thing — blocks — so `if p { }` is never ambiguous. Field
+expressions mean exactly one thing, blocks, so `if p { }` is never ambiguous. Field
 access is `.`. Structs are values ([chapter 2](02-bindings-and-mutation.md)).
 
 An `opaque` modifier on a struct, enum, or resource seals its construction and
@@ -192,8 +192,8 @@ pointer wide whatever it holds. A generic wrapper carries the recursion like any
 other field, so `struct A { b: Box<A> }` is rejected when `Box<T>` holds a `T`,
 and accepted when it can be empty.
 
-An uninhabited type that does *not* recurse — an empty `enum`, or a struct
-holding one — is a deliberate thing and is left alone.
+An uninhabited type that does *not* recurse, an empty `enum` or a struct
+holding one, is a deliberate thing and is left alone.
 
 ## Generics (restricted)
 
@@ -226,7 +226,7 @@ them specially.
 
 ## `T?`, `Option`, and `Result`
 
-Defined in the prelude as ordinary generic enums — not compiler magic:
+Defined in the prelude as ordinary generic enums, not compiler magic:
 
 ```wzi
 enum Option<T> {
@@ -267,13 +267,13 @@ let len = maybe_line?.trim()?.chars()?.len() // Int?; character count; UFCS work
 `a ?? b` requires `a: Option<T>` and `b: T`, yields `T`, and evaluates `b` only when
 needed. `expr?.f(...)` requires `expr: Option<T>` and yields `Option` of the result;
 when the accessed member is itself an `Option` (like `nickname` above), the chain
-**flattens** — Swift's rule — so `?.` never produces `Option<Option<T>>`. Neither
-operator works on `Result` — failure handling belongs to `try`
+**flattens**, which is Swift's rule, so `?.` never produces `Option<Option<T>>`. Neither
+operator works on `Result`; failure handling belongs to `try`
 ([chapter 7](07-errors.md)).
 
 ## Collections
 
-- `List<T>` — growable random-access array (a "vector" in C++/Rust terms), with value
+- `List<T>`: growable random-access array (a "vector" in C++/Rust terms), with value
   semantics. Fixed-size arrays are deferred to the native/FFI milestone as an
   optimization concern ([ADR-0022](../decisions/0022-shortcuts.md)).
   Literal: `[1, 2, 3]`; empty `[]` (needs
@@ -293,12 +293,12 @@ operator works on `Result` — failure handling belongs to `try`
 - **List slices**: `xs[range]` accepts any `Range` value; `a..b` and `a..=b` are
   ordinary inline cases. Pure reads also have the UFCS spelling `xs.slice(range)`. A
   slice is a **value** that shares the
-  underlying buffer — taking a slice is O(1) (a reference-count bump), and mutating a
+  underlying buffer, so taking a slice is O(1) (a reference-count bump), and mutating a
   shared slice copies-on-write like any value. Write-back is `xs[a..b] = seg` or an
   inout path (`sort(&xs[2..8])`). A slice that outlives its source simply keeps the
   buffer alive; there are no dangling views and no lifetime annotations. String slicing
   is named and uses explicit character or byte units ([chapter 8](08-strings.md)).
-- `Map<K, V>` — hash map, value semantics. Non-empty literal: `["a": 1, "b": 2]`;
+- `Map<K, V>`: hash map, value semantics. Non-empty literal: `["a": 1, "b": 2]`;
   `Map<K, V>()` constructs an empty map. The former `[:]` spelling is a migration error.
   Literal pairs are evaluated and inserted in written order. A later equal key replaces
   the stored key and value while retaining the first insertion position. Replaced linear
@@ -313,8 +313,8 @@ operator works on `Result` — failure handling belongs to `try`
   **Iteration order is insertion order, guaranteed on every backend**: updating an
   existing key keeps its position; removing and reinserting moves it to the end. (The
   only order that is identical across interpreter/VM/Wasm/native by construction and
-  reproducible in tests — [research](../research/runtime.md).)
-- `Set<T>` — insertion-ordered hash set whose element type must have `Hash`, constructed
+  reproducible in tests; see [research](../research/runtime.md).)
+- `Set<T>`: insertion-ordered hash set whose element type must have `Hash`, constructed
   empty as `Set<T>()`.
   `add(value)` mutates and returns `()`; `remove(value)` returns whether an element was
   removed; `contains`, `len`, `union`, `intersect`, and `difference` are pure queries.
@@ -327,24 +327,24 @@ operator works on `Result` — failure handling belongs to `try`
   that has removed most of its entries occupies about twice what its live entries need.
   A removed key is released immediately and `Map.remove` returns the value; the tombstone
   retains neither.
-- `Deque<T>` — double-ended queue with amortized O(1) `push_front`, `push_back`,
+- `Deque<T>`: double-ended queue with amortized O(1) `push_front`, `push_back`,
   `pop_front`, and `pop_back`, constructed empty as `Deque<T>()`. The pushes mutate and
   return `()`; the pops return `T?`. `front()` and `back()` inspect without mutation and
   return `T?`; `len()` reports the number of elements. Iteration is front to back. A deque
   has value semantics, not channel-like shared identity.
-- `Heap<T: Ord>` — a **min-heap** priority queue, constructed empty as `Heap<T>()`
+- `Heap<T: Ord>`: a **min-heap** priority queue, constructed empty as `Heap<T>()`
   ([ADR-0094](../decisions/0094-the-evidence-gated-collection-surface-lands.md)).
   `push(value)` mutates and returns `()`; `pop()` removes and returns the smallest as
   `T?`; `peek()` reads it without removing; `len()` counts. A **max-heap is
   `Heap<Desc<T>>`**, because `Desc` already reverses a derived order
   ([chapter 10](10-traits.md)).
   A heap has one observable order and it is the order things leave it in, so it is **not
-  iterable** — `for x in h` is `not-iterable` rather than an order the type does not have —
+  iterable**: `for x in h` is `not-iterable` rather than an order the type does not have,
   and `Show` renders it in pop order. Equality is the multiset it holds, not the array
   underneath, exactly as a `Set`'s is not its insertion vector. A heap derives no `Ord` and
   no `Hash`, so it is neither sorted nor used as a map key or set element.
 
-Map keys are any type with a derived `Hash` ([chapter 10](10-traits.md)) — `Int`, `String`,
+Map keys are any type with a derived `Hash` ([chapter 10](10-traits.md)): `Int`, `String`,
 `Bool`, `Range`, unit and tuples, lists, deques, sets, structs, enums, and maps composed of
 hashable values. Set elements follow the same rule. That mechanically excludes `Float` and
 anything containing one. That boundary is deliberately conservative: numeric equality is
@@ -354,8 +354,8 @@ or `String` key explicitly.
 ## Concurrency handles
 
 `Task<T>` is what `spawn` returns and `Channel<T>` is what `channel(capacity)` returns
-([chapter 11](11-concurrency.md)). Both are ordinary values — they can be bound, passed,
-and collected in a `List` — but neither is `Data` or supports any derived operation
+([chapter 11](11-concurrency.md)). Both are ordinary values, so they can be bound, passed,
+and collected in a `List`, but neither is `Data` or supports any derived operation
 trait, so neither can be interpolated, compared, ordered, used as a map key, sent through
 a channel, or returned from a spawned task.
 
@@ -371,4 +371,4 @@ Everything else that crosses a task boundary crosses as a value.
 
 Wizzy's object model is **structs + enums (+ traits from v0.2)**. There are no classes and
 no inheritance; composition and traits carry that weight. This is settled
-([ADR-0015](../decisions/0015-object-model.md)) — not revisited per-version.
+([ADR-0015](../decisions/0015-object-model.md)), not revisited per-version.

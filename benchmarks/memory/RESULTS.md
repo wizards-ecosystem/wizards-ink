@@ -1,6 +1,43 @@
 # Memory gate results
 
-## Source-bound run — 2026-09-01 (schema 3)
+## Source-bound run, 2026-09-02 (schema 3)
+
+**All seven rows hold.** Five samples, retained record in
+[gate-2026-09-02.json](gate-2026-09-02.json), measured at
+`2026-09-03T01:26:23.5310200Z` from clean commit
+`12e15648c58d6d3703af6284ad2bf881f1168804` and tree
+`5c13af7f16f7053904e356360a80c3fe1ef2fb1e`. Its SHA-256 is
+`e3de26dfcbe86dfc8391664f17219ff4a2027ae974b49b2554dfeba1fb17d28f`.
+
+| Workload | Wizzy native | Go | Ratio | 1.5× gate |
+| --- | ---: | ---: | ---: | --- |
+| recursive allocation churn | 2.051331 ms | 2.559205 ms | 0.802× | pass |
+| unique COW mutation | 0.477989 ms | 0.379406 ms | 1.260× | pass |
+| shared COW mutation | 1.473677 ms | 4.062579 ms | 0.363× | pass |
+| 100k green-thread fan-out | 49.460866 ms | 55.287400 ms | 0.895× | pass |
+| one-million-node deep drop | 3.712182 ms | 16.409231 ms | 0.226× | pass |
+| same-frame reuse | 9.262596 ms | 7.211320 ms | 1.284× | pass |
+| list/map churn | 2.555359 ms | 1.992913 ms | 1.282× | pass |
+
+Windows 10.0.26200 x64, 13th Gen Intel Core i7-13700KF,
+`rustc 1.97.1 (8bab26f4f 2026-07-14)`,
+`cargo 1.97.1 (c980f4866 2026-06-30)`, and
+`go version go1.27.0 windows/amd64`, with five samples. This is the first record taken
+after task retirement stopped draining its remaining deferred-drop queue in one step. It
+is the same machine and toolchain as the 2026-09-01 run below, so the rows are
+comparable: nothing regressed, and same-frame reuse moved from 1.492× to 1.284×, off the
+edge of the gate it was 0.008× inside. It remains source-bound evidence on one machine,
+not a general speed or variance claim.
+
+The record also carries `unbudgeted_drained`, which counts values retired outside a
+scheduler turn. Only VM teardown reaches it, and the counters show what that means in
+practice: a program whose large drop happens as its last act has no remaining turns to
+spread the work over, so it pays at exit. `green_fanout` retires all 98,976 of its
+deferred values there, and `deep_drop` retires 1,992,576 of its 1,998,976 after 25
+budgeted turns. The per-turn bound is a latency law about threads that are still
+running; at teardown none is.
+
+## Source-bound run, 2026-09-01 (schema 3)
 
 **All seven rows hold.** Five samples, retained record in
 [gate-2026-09-01.json](gate-2026-09-01.json), measured at
@@ -32,12 +69,13 @@ not a general speed or variance claim.
 
 The later Batch 6 working-tree changes affect compiler candidate-selection and query code,
 tests, and public wording only; they do not change the memory engine, native hot paths,
-benchmark sources, or runner bound by this record. The record also does not close the known task-finalization
-conformance gap: finalization still drains a remaining deferred-drop queue without the
-accepted per-turn bound. Zero-live counters and a performance pass do not establish that
-latency law ([readiness audit](../../docs/research/self-hosting-readiness-2026-09-01.md)).
+benchmark sources, or runner bound by this record. At the time of this run task
+finalization still drained its remaining deferred-drop queue without the accepted
+per-turn bound, and this record did not close that gap: zero-live counters and a
+performance pass do not establish a latency law. The 2026-09-02 run above is the first
+taken after that path was repaired.
 
-## Source-bound run — 2026-08-31 (schema 3)
+## Source-bound run, 2026-08-31 (schema 3)
 
 **All seven rows hold.** Five samples, retained record in
 [gate-2026-08-31.json](gate-2026-08-31.json), produced from a detached clean checkout of
@@ -105,7 +143,7 @@ still reports exactly 614,002 logical allocations and frees, 613,742 system allo
 and frees, 260 guest reuses, and zero live objects. This distinguishes native
 representation-buffer reuse from changing the language heap or its accounting.
 
-## Historical summary — 2026-08-29 (not reproducible)
+## Historical summary, 2026-08-29 (not reproducible)
 
 This preserves the medians and counters reported for an earlier five-sample native
 comparison. It is not a reproducible gate record: the raw per-sample JSON, executable

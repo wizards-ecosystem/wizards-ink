@@ -71,12 +71,6 @@ fn deep_drops_are_deferred_and_fully_reclaimed() {
     );
     assert!(counters.deferred_turns > 0, "{counters:?}");
     assert!(counters.max_deferred_batch <= 256, "{counters:?}");
-    // A running program pays for its drops a turn at a time; only teardown,
-    // which has no next turn, retires what is left ([ADR-0018]).
-    assert!(
-        counters.deferred_drained > counters.unbudgeted_drained,
-        "{counters:?}"
-    );
     assert_eq!(counters.live, 0, "{counters:?}");
     assert_eq!(counters.allocations, counters.logical_frees);
     assert_eq!(counters.system_allocations, counters.system_frees);

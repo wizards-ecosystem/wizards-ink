@@ -1,4 +1,4 @@
-# Design: Effects — Always Visible, Machine-Maintained ("Dial 3")
+# Design: Effects, Always Visible and Machine-Maintained ("Dial 3")
 
 Decision: [ADR-0008](../decisions/0008-effects-dial-3.md), amended by
 [ADR-0018](../decisions/0018-research-pass-refinements.md) after the adversarial
@@ -8,7 +8,7 @@ research pass ([research/effects.md](../research/effects.md)), and reconciled by
 
 **The normative surface is [spec/13](../spec/13-effects.md).** What a clause means, what
 the compiler checks, and what is not built yet are settled there; this document is the
-rationale — why Dial 3 rather than the four alternatives, why suspension is never
+rationale: why Dial 3 rather than the four alternatives, why suspension is never
 displayed, why mocking is capability values and not handlers. Where the two differ, the
 chapter is right and this is stale.
 
@@ -38,7 +38,7 @@ implies it, so displaying it would double diff churn and re-introduce function c
 It is tracked in the full summary. ADR-0078 resolves the old `@nosuspend` conflict:
 non-suspension is inferred and checked at a consuming context, never asserted in source.
 
-Wizzy's rule — the strongest honest setting:
+Wizzy's rule, the strongest honest setting:
 
 1. **Every authority-exercising function's signature shows its true authority
    projection** in a `uses` clause. A bare signature proves authority freedom, not
@@ -64,7 +64,7 @@ fn main() uses io, fs.write, net { ... }          // complete authority projecti
 Why this beats the alternatives: fully-inferred/invisible effects mean a dependency
 update can silently start exfiltrating data (the type system knew; no human saw);
 declare-only-at-public-boundaries hides effect creep inside modules. Dial 3 costs a
-little signature length and buys total honesty — and the *machine* pays the bookkeeping,
+little signature length and buys total honesty, and the *machine* pays the bookkeeping,
 which is Wizzy's core thesis operating as designed.
 
 ## Effect namespacing and extensibility
@@ -73,7 +73,7 @@ which is Wizzy's core thesis operating as designed.
   `fs`; `uses fs` grants the sealed member set of the compiled module interface.
 - **The compiler has no built-in effect list.** Effects are *declared* where their
   primitives live: `std.fs` declares `fs.*`, `std.net` declares `net`. A third-party AI
-  library declares `effect ai` and its `ask` primitives carry `uses ai` — the language
+  library declares `effect ai` and its `ask` primitives carry `uses ai`, and the language
   never hard-codes `ai` (or anything else). New domains extend the system without
   compiler changes.
 - **An effect belongs nominally to the module that declared it.** Equal text in unrelated
@@ -85,11 +85,11 @@ which is Wizzy's core thesis operating as designed.
   is a standard namespace, so its `fs.read` + `fs.write` renders as `fs`; an unrelated
   local `io.extra` never rolls up with standard `io`.
 - **One effect set has one spelling.** A clause is checked against the canonical
-  rendering as written, so `uses fs.read, fs.write` is corrected to `uses fs` — which is
+  rendering as written, so `uses fs.read, fs.write` is corrected to `uses fs`, which is
   what lets `wzi fmt` (which sorts) and `wzi fix` (which rolls up) agree without the
   formatter knowing the effect forest.
 - Higher-order functions are effect-polymorphic implicitly: `map(f)` has whatever effects
-  `f` has. The programmer writes nothing; the machinery (set-based effect inference —
+  `f` has. The programmer writes nothing; the machinery (set-based effect inference,
   sound and decidable at rank 1, per Koka/Flix) lives in the compiler. Explicit
   effect-polymorphism syntax is deliberately absent.
 
@@ -99,14 +99,14 @@ The research pass confirmed what every effect-typed language discovered: the "ne
 write effect syntax" promise must draw its honest boundary at **functions stored in
 data**. The rule (Flix's, proven livable):
 
-- A bare `fn(A) -> B` type in **parameter position** is implicitly capture-polymorphic —
+- A bare `fn(A) -> B` type in **parameter position** is implicitly capture-polymorphic:
   callbacks and HOFs never need annotation, and a bare-looking `map` signature is
   *polymorphic*, not authority-free. Documented loudly.
 - A bare `fn(A) -> B` in a **struct field or return position** means **authority-free**.
   Storing or returning an authority-using function writes the authority row into the type:
   `on_click: fn() -> Unit uses net` (parenthesised when there is more than one:
   `uses (net, fs.write)`, so its comma cannot be read as a parameter separator).
-  This is the only place effect syntax is ever hand-adjacent — and `wzi fix` writes
+  This is the only place effect syntax is ever hand-adjacent, and `wzi fix` writes
   these too. **Not yet implemented**: the row parses and is refused with a note; until
   it lands, an effectful function value may be called, bound, or passed as an argument,
   but not stored or returned. Behavior facets remain exact for a concrete value and become
@@ -120,7 +120,7 @@ The failure modes of generated annotations (F# signature files' drift, diff nois
 review blindness) are designed against, not hoped away:
 
 - Canonical formatting: sorted effects, deterministic layout, `uses fs` rollup when all
-  sub-effects are present — the formatter and fixer can never disagree.
+  sub-effects are present, so the formatter and fixer can never disagree.
 - A **semantic merge driver for `uses` lines** ships with the toolchain from day one. It
   performs a base-aware set merge, so removals survive and divergent public headroom is
   never invented ([ADR-0103](../decisions/0103-uses-merge-is-base-aware.md)).
@@ -132,17 +132,17 @@ review blindness) are designed against, not hoped away:
 
 ## Panics are not effects
 
-Panics (bugs, overflow, bad indexing) are untracked aborts — a `panics` effect would end
+Panics (bugs, overflow, bad indexing) are untracked aborts; a `panics` effect would end
 up on nearly every function and prove nothing. Recoverable failure is already visible as
 `Result`. See [spec/07-errors.md](../spec/07-errors.md).
 
-## Effects power determinism and testing — via capability values, not handlers
+## Effects power determinism and testing, via capability values rather than handlers
 
 Because `time`, `random`, and `net` are effects backed by opaque capability values, `wzi test`
-swaps implementations: fake clock, seeded randomness, recorded network —
+swaps implementations: fake clock, seeded randomness, recorded network,
 `with time = FakeClock(start: 0) { body }`. These are **tail-resumptive capability
 values** (a fake clock is just a record of functions), *not* delimited-continuation
-effect handlers: multi-shot continuations are permanently out of the language — they
+effect handlers: multi-shot continuations are permanently out of the language, and they
 duplicate stack references, which is poison for the non-atomic refcounting memory model
 ([research/effects.md](../research/effects.md)), and mocking never needs them.
 Generators, if ever wanted, arrive as green-thread coroutines instead. (**Not yet
@@ -157,10 +157,10 @@ the capture-set direction the 2025-26 literature converged on (Scala Capless, OO
 projection; nothing about the Dial-3 editing experience changes. What this buys:
 
 - Effects and capabilities ([authority.md](authority.md)) are **one theory at the
-  core**, not two coordinated layers — `uses fs.read` means "may use an `fs.read`-class
+  core**, not two coordinated layers, so `uses fs.read` means "may use an `fs.read`-class
   capability," and the future authority-soundness theorem ([formal.md](formal.md)) is stated once.
 - Derived manifests gain a path from best-effort scopes to **soundness-backed** scopes
-  via capture tracking — the exact pressure the research predicted.
+  via capture tracking, the exact pressure the research predicted.
 - If modal effect types mature (OCaml's line), retargeting is a core swap behind an
   unchanged surface.
 

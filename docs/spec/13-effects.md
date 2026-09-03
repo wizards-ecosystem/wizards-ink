@@ -1,4 +1,4 @@
-# Wizzy Spec — 13. Effects (v0.2)
+# Wizzy Spec, 13. Effects (v0.2)
 
 Decision: [ADR-0008](../decisions/0008-effects-dial-3.md), with
 [ADR-0034](../decisions/0034-effect-versioning.md) on versioning and
@@ -10,7 +10,7 @@ Design and rationale: [design/effects.md](../design/effects.md).
 
 An **effect** in source is a nominal authority kind a function may exercise: `io`,
 `fs.read`, `fs.write`, `net`, `env`, `time`, `random`. A function's `uses` clause names
-the authority projection of its full capture summary, and the clause is a **promise** —
+the authority projection of its full capture summary, and the clause is a **promise**,
 which is the whole of why it is written down at all.
 
 ```wzi
@@ -72,7 +72,7 @@ clause is one keystroke from correct.
 That is what makes a promise cheap enough to be everywhere. It is not what makes it a
 promise: `uses` is written into source because a caller depends on it, not because the
 compiler happens to know it ([ADR-0038](../decisions/0038-signature-disclosure.md)).
-Facts the compiler infers and nobody promises — an allocation badge, a dataflow label —
+Facts the compiler infers and nobody promises, such as an allocation badge or a dataflow label,
 are shown on hover and in `wzi effects`, and are *not* written into the file. Writing one
 by hand is how a fact becomes a promise, and then the compiler holds you to it.
 
@@ -102,7 +102,7 @@ Only a *namespace* rolls up. Membership is sealed by the compiled module interfa
 a public child is an authority/interface change rather than a silent widening of old
 source. Equal text declared by unrelated modules is not equal authority. `fs` is a
 namespace, so `fs.read` and `fs.write` render as `fs`; `io` is an effect a primitive
-carries, so a hypothetical `io.ask` would never render as `io` — otherwise a body doing
+carries, so a hypothetical `io.ask` would never render as `io`; otherwise a body doing
 real `io` could hide behind a name it invented.
 
 ## Function parameters are effect-polymorphic
@@ -120,11 +120,11 @@ fn main() uses io {
 }
 ```
 
-`wzi effects` says so directly: `run — authority-free + whatever f does`. Adding `uses io` to `run`
-is `dead-effect`, because `run` does no `io` — its argument does, at each call site that
+`wzi effects` says so directly: `run: authority-free + whatever f does`. Adding `uses io` to `run`
+is `dead-effect`, because `run` does no `io`; its argument does, at each call site that
 passes one.
 
-A bare `fn(A) -> B` in **data** — a struct field, a return type — means authority-free. Storing
+A bare `fn(A) -> B` in **data**, meaning a struct field or a return type, means authority-free. Storing
 or returning an effectful function is `escaping-effectful-fn`. This is the one place the
 promise "you never write effect syntax" draws a boundary, and it is drawn where every
 effect-typed language has drawn it.
@@ -146,13 +146,13 @@ pub fn later(n: Int) -> Int uses io {
 ```
 
 This is not `dead-effect`, and it is not silent either: `wzi effects` renders it
-`later — authority-free (reserves io)`. Reservation is only for `pub`; inside a module, a dead
+`later: authority-free (reserves io)`. Reservation is only for `pub`; inside a module, a dead
 clause is a dead clause.
 
 ## What is not an authority effect
 
-**Panics are not effects.** A panic is a bug — overflow, an index out of bounds, a failed
-`assert` — and a `panics` clause would end up on nearly every function and prove nothing.
+**Panics are not effects.** A panic is a bug, an overflow or an index out of bounds or a failed
+`assert`, and a `panics` clause would end up on nearly every function and prove nothing.
 Recoverable failure is already visible in the type, as `Result`
 ([chapter 7](07-errors.md)).
 
@@ -186,12 +186,12 @@ without impersonating another module's authority or requiring a compiler change.
   `pub` signature may reserve it, but effects reach a function through *primitives*, and
   every primitive today is a compiler builtin (`print` carries `io`, `fs.read_text`
   carries `fs.read`). Nothing in Wizzy source can introduce `ai`, so a private function
-  claiming it is `unperformable-effect` — distinct from `dead-effect`, because no body
+  claiming it is `unperformable-effect`, distinct from `dead-effect`, because no body
   can reach it and dropping the clause would undo what the author meant.
 
   **It needs no new rule, only the primitives.** A `pub` signature may reserve the effect
   today under [ADR-0034](../decisions/0034-effect-versioning.md)'s headroom, and a
-  capability value *is* a thing that performs an effect — so when v0.3 lands, or a
+  capability value *is* a thing that performs an effect, so when v0.3 lands, or a
   component boundary ([ADR-0026](../decisions/0026-interop-components.md)) provides one,
   this resolves itself. The same wait blocks two other things:
   [ADR-0039](../decisions/0039-ambient-boundary.md)'s obligation to promote a
@@ -199,7 +199,7 @@ without impersonating another module's authority or requiring a compiler change.
   which declares `effect ai` and hands a capability to a client.
 - **Effect rows in function types.** `on_click: fn() uses net` parses and is refused with
   a note. Until it lands, an effectful function value may be called, bound, or passed to
-  a parameter the callee only calls — not stored, returned, or placed in a container
+  a parameter the callee only calls, not stored or returned, or placed in a container
   (`List<fn() -> Int>` is a data position).
 - **Capability-value mocking.** `with time = FakeClock(start: 0) { ... }` is specified in
   [design/effects.md](../design/effects.md) and needs the v0.3 capability runtime.

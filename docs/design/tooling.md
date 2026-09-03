@@ -1,4 +1,4 @@
-# Design: Tooling — The `wzi` CLI
+# Design: Tooling, the `wzi` CLI
 
 One binary, batteries included. Tooling is a language feature: the formatter, test
 runner, and doc generator ship with v0.1, not "eventually".
@@ -51,8 +51,8 @@ inline only when the complete chain fits; otherwise every branch is multiline
 | `wzi serve` | The query service over stdio: one JSON object per line. **Shipped.** |
 | `wzi lsp` | The Language Server Protocol, over the same queries. **Shipped.** |
 | `wzi mcp` | The Model Context Protocol, over the same queries. **Shipped.** |
-| `wzi doc` | Render the `///` docs of a program's `pub` items to one self-contained HTML page — `--private` for the rest too, `--json` for the same items as data. **Shipped.** |
-| `wzi repl` | Interactive session on the VM. **Shipped.** A name written again takes the name over, and what held it keeps its value under a fresh one — the session's one rule of its own, and the reason `:source` stays a file that does what the session did. |
+| `wzi doc` | Render the `///` docs of a program's `pub` items to one self-contained HTML page; `--private` for the rest too, `--json` for the same items as data. **Shipped.** |
+| `wzi repl` | Interactive session on the VM. **Shipped.** A name written again takes the name over, and what held it keeps its value under a fresh one, which is the session's one rule of its own, and the reason `:source` stays a file that does what the session did. |
 | `wzi merge` | The semantic merge driver for `uses` clauses (rule 4 below). **Shipped.** |
 
 The REPL persists `main`'s logical local values, not bytecode temporaries or the reference
@@ -91,7 +91,7 @@ and cleanup. An existing file, link, or directory and a concurrent newcomer are 
 
 ## Testing beyond v0.1
 
-In order of arrival: effect-handler mocking (fake `time`/`random`/`net` — falls out of
+In order of arrival: effect-handler mocking (fake `time`/`random`/`net`, which falls out of
 Dial-3 enforcement), snapshot testing, property testing, deterministic-schedule
 concurrency tests (the scheduler is ours, so schedules can be recorded and replayed),
 fuzzing.
@@ -101,13 +101,13 @@ fuzzing.
 1. Every command whose output is an *answer* has a `--json` twin (the human text is a
    rendering of it), and diagnostics additionally emit `--format sarif` for
    CI/code-scanning interop. The twin is the *query's* answer rather than a second
-   rendering of it — a parallel implementation drifts, and this one did before it was
+   rendering of it, because a parallel implementation drifts, and this one did before it was
    deleted. Three commands are outside the rule because their output is not the
    compiler's: `wzi run` prints what the *program* prints, `wzi repl` is a session rather
    than a command, and `wzi merge` writes a file and answers with its exit status.
 
-   **A failure is an answer too.** A command that cannot do the job at all — an unreadable
-   file, a directory with no sources — answers in the format it was asked for: an
+   **A failure is an answer too.** A command that cannot do the job at all, such as an unreadable
+   file or a directory with no sources, answers in the format it was asked for: an
    `{"error": {"code", "message"}}` object under `--json`, and under `--format sarif` a
    log whose invocation is `executionSuccessful: false` with a tool-execution notification.
    Prose on stderr is what `--json` exists to avoid, and a caller that has to parse English
@@ -115,12 +115,12 @@ fuzzing.
 
    **So are the diagnostics of a program that does not check.** A command that refuses to
    run because the program is broken still answers under `--json`, with the diagnostics as
-   data — not the rendered text, and not the rendered text *followed by* the JSON, which
+   data, not the rendered text, and not the rendered text *followed by* the JSON, which
    parses as neither.
 
    **Which stream: the product goes to stdout.** For `wzi check` the product *is* the
-   diagnostics, so they go there. Every other command produces something else — a page, an
-   effect tree, a memory report — and writes its diagnostics to stderr, so that
+   diagnostics, so they go there. Every other command produces something else, a page or an
+   effect tree or a memory report, and writes its diagnostics to stderr, so that
    `wzi doc > page.html` yields a page rather than a page with errors in it.
 
    **Positions count from zero in JSON and from one everywhere else.** `--json` reports
@@ -132,8 +132,8 @@ fuzzing.
    **`--format` has no default.** `--json` names the data twin and `--format` names an
    emitter, so a caller may write either; when both are written, `--format` is what was
    asked for. It had a default of `human`, which made a written `--format human`
-   indistinguishable from an absent one — so `--json --format human` gave JSON.
-2. Anything exposed to a tool comes from the compiler query database — no frontend owns
+   indistinguishable from an absent one, so `--json --format human` gave JSON.
+2. Anything exposed to a tool comes from the compiler query database; no frontend owns
    separate language knowledge. The CLI, JSON-RPC service, LSP server, and MCP server are
    thin clients of that engine ([compiler-architecture.md](compiler-architecture.md)).
    The service catalogue and MCP tools literally share one dispatch table, and the MCP
@@ -163,7 +163,7 @@ fuzzing.
    the fix is to stop erasing it, not to re-derive it heuristically.
 4. `wzi fix` applies only `MachineApplicable` suggestions automatically; a **semantic
    merge driver for `uses` clauses** ships with the toolchain so machine-maintained
-   effect lines never cause manual merge conflicts (`wzi merge`, **shipped** — install it
+   effect lines never cause manual merge conflicts (`wzi merge`, **shipped**; install it
    with `git config merge.wzi.driver "wzi merge %O %A %B %A"` and
    `*.wzi merge=wzi` in `.gitattributes`; it resolves a conflict **only** when the base and
    sides name the same functions and the sides differ nowhere but their clauses. Its

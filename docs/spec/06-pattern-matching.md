@@ -1,4 +1,4 @@
-# Wizzy v0.1 Spec — 6. Pattern Matching
+# Wizzy v0.1 Spec, 6. Pattern Matching
 
 ## `match`
 
@@ -88,10 +88,10 @@ help: add `Empty => ...` or a `_ =>` arm
 
 Guarded arms don't count toward exhaustiveness (the compiler can't evaluate guards).
 
-Unreachable arms (already fully covered above) are compile errors, not warnings — dead
+Unreachable arms (already fully covered above) are compile errors rather than warnings, because dead
 patterns are bugs.
 
-## `if let` and `while let` — deliberately absent
+## `if let` and `while let`: deliberately absent
 
 v0.1 has neither form. `while` takes exactly one `Bool` condition
 ([spec/04](04-expressions-and-control-flow.md)); it does not add a pattern-driven mismatch

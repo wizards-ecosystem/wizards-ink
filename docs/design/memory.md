@@ -5,7 +5,7 @@ Decision: [ADR-0010](../decisions/0010-memory-optimized-rc.md), amended by
 [ADR-0086](../decisions/0086-native-execution-holds-the-performance-gate.md), and
 [ADR-0107](../decisions/0107-native-optimization-follows-pointwise-proofs-and-ownership.md)
 after the round-2 deep dive
-([research/memory.md](../research/memory.md)). Status: **decided** — compiler-optimized
+([research/memory.md](../research/memory.md)). Status: **decided**, compiler-optimized
 reference counting with reuse analysis. This document records the research, the refined
 engine specification, and the native benchmark gate that holds the implemented engine.
 
@@ -13,16 +13,16 @@ engine specification, and the native benchmark gate that holds the implemented e
 
 Wizzy uses **precise, compiler-inserted reference counting** (the Lean 4 / Koka "Perceus"
 engine) under its Swift-like value-semantics surface. Counts are **non-atomic by
-default** because values are **green-thread-confined** — sound under work-stealing
+default** because values are **green-thread-confined**, sound under work-stealing
 migration because the scheduler's park/steal/resume handoff establishes the required
 happens-before edge (a documented, stress-tested contract; see below). Crossing a channel
 **moves** a uniquely-held value (zero copy, zero atomics) and deep-copies an aliased one;
 only `Shared<T>`/actor construction atomically promotes an object graph. The compiler
 elides the large majority of count operations via borrow/last-use inference and applies
-**drop-guided, frame-limited reuse analysis** (the OOPSLA 2022 algorithm — the original
+**drop-guided, frame-limited reuse analysis** (the OOPSLA 2022 algorithm, the original
 2021 Perceus reuse is explicitly superseded; it could inflate peak memory unboundedly):
 when a value is provably uniquely referenced, "functional" updates compile to in-place
-mutation. The same refcount answers copy-on-write's "am I unique?" question — one
+mutation. The same refcount answers copy-on-write's "am I unique?" question, so one
 mechanism serves reclamation, COW, in-place optimization, and deterministic destruction.
 Programmers never write a lifetime, ownership, or memory annotation.
 
@@ -31,17 +31,17 @@ Programmers never write a lifetime, ownership, or memory annotation.
 - **One mechanism, four jobs.** Freeing memory, COW uniqueness checks, reuse/in-place
   mutation, and deterministic cleanup all read the same counter. A tracing GC would need
   refcounts rebuilt anyway just for COW.
-- **Deterministic last-use frees** — what the C/systems crowd actually values
+- **Deterministic last-use frees**: what the C/systems crowd actually values
   (predictability), without manual management.
-- **Zero annotations** — what the Rust-fatigued crowd asks for (the 2025 State of Rust
+- **Zero annotations**: what the Rust-fatigued crowd asks for (the 2025 State of Rust
   survey has 41.6% of *current users* worried about complexity). Lobster demonstrates the
   posture: Rust-grade lifetime analysis used as an invisible optimizer (~95% of RC ops
   elided), never as a gatekeeper.
 - **No pauses, no safepoints, no write barriers** to complicate the green-thread
   scheduler; Lean 4's two-mode (non-atomic/atomic) split is production evidence.
-- **WebAssembly-friendly**: RC is plain loads/stores in linear memory — no shadow stack,
+- **WebAssembly-friendly**: RC is plain loads/stores in linear memory, with no shadow stack,
   and **never WasmGC** (a tracing object model with no interior pointers, no refcounts,
-  and no drop-on-unique reuse — it cannot express this engine). The VM-compiled-to-Wasm
+  and no drop-on-unique reuse, so it cannot express this engine). The VM-compiled-to-Wasm
   backend needs nothing else from Wasm at all: green threads are heap data the
   interpreter switches itself. Only the far-future AOT-to-Wasm backend waits on the
   stack-switching proposal (Phase 3; Wasmtime has it natively), with Asyncify as the
@@ -53,7 +53,7 @@ Programmers never write a lifetime, ownership, or memory annotation.
 | --- | --- |
 | **Optimized RC + reuse** (Lean 4, Koka, Swift surface, Nim ARC, Lobster) | **Chosen.** |
 | RC + day-one cycle collector (Nim ORC) | Rejected by ADR-0032: cycles must be unrepresentable, not collected. |
-| Per-green-thread tracing heaps (Erlang/BEAM, Pony ORCA, MPL) | Superb latency isolation, but loses deterministic frees, complicates Wasm, and still needs uniqueness bits for COW. Its best idea — thread confinement — is adopted *inside* the RC design. |
+| Per-green-thread tracing heaps (Erlang/BEAM, Pony ORCA, MPL) | Superb latency isolation, but loses deterministic frees, complicates Wasm, and still needs uniqueness bits for COW. Its best idea, thread confinement, is adopted *inside* the RC design. |
 | Rust-style ownership (even inferred, à la Mojo) | Rejected: Mojo shows users still confront ownership concepts at API boundaries, which Wizzy rules out. |
 | Vale generational references, ASAP static deallocation, interaction nets | Watched; no production evidence yet. |
 
@@ -69,8 +69,8 @@ identity-owned route with one structural `Data` law. Channel messages and task r
 cannot contain functions, tasks, channels, resources, or values that contain them.
 Immutable aggregates and escaping closures may capture older identities, and spawning
 does the same; all such construction edges point backward in creation order. Values
-installed later behind a published identity — channel messages, task results, and future
-`Shared<T>` or actor state — require `Data`, so they cannot carry an identity back. A
+installed later behind a published identity, so channel messages, task results, and future
+`Shared<T>` or actor state all require `Data`, so they cannot carry an identity back. A
 non-escaping closure may share a cell only for its synchronous call and cannot be stored
 or returned. Creation order therefore remains a topological order for the language heap.
 Regions remain the researched growth path only if a real shared-graph program justifies a
@@ -79,40 +79,40 @@ superseding ADR.
 ## Engine specification (refined by the round-2 research)
 
 - **Confinement contract.** Non-atomic counts are justified by *green-thread*
-  confinement, not OS-thread confinement — a green thread's objects travel with it when
+  confinement, not OS-thread confinement: a green thread's objects travel with it when
   the scheduler migrates it, and the scheduler's release/acquire fence at every
   park/steal/resume is a load-bearing memory-model obligation, verified by a TSan stress
   suite that forces migration. **Biased RC is rejected** (bias keys on OS-thread
-  identity — every post-migration op would hit the slow path).
+  identity, so every post-migration op would hit the slow path).
 - **The allocator is part of the model.** Migration makes alloc-thread ≠ free-thread
   routine; the engine requires mimalloc-style cross-thread delayed free (mimalloc is
   also Koka's allocator).
 - **Immortal counts** (Python 3.13's trick): interned strings, type metadata, and
-  compile-time constants carry a sentinel count — RC ops are no-ops, and they are freely
+  compile-time constants carry a sentinel count, so RC ops are no-ops, and they are freely
   shareable across green threads with no promotion or copying.
 - **Channel-send ladder**: unique root → **move** (transfer confinement; the uniqueness
   test is the same COW oracle); aliased → deep copy. Lean-style eager `mark_mt`
-  promotion happens *only* at `Shared<T>`/actor-state construction — promotion is
+  promotion happens *only* at `Shared<T>`/actor-state construction, so promotion is
   irreversible (it permanently de-optimizes a structure to atomic counts), so it is
   reserved for genuinely shared data.
-- **`inout` compiles as ownership threading** (`f(&x)` ⇒ `x = f(x_owned)` in the IR —
+- **`inout` compiles as ownership threading** (`f(&x)` ⇒ `x = f(x_owned)` in the IR,
   moves are free, and reuse turns deconstruct+reconstruct into in-place mutation).
   Nested paths (`&a.b[i].c`) use **uniquify-chain** opcodes: walk the path, COW-clone
   any non-unique hop exactly once, then mutate through a raw interior pointer under
-  exclusivity protection — Swift's `_modify` semantics without coroutine machinery, and
+  exclusivity protection: Swift's `_modify` semantics without coroutine machinery, and
   the fix for Swift's biggest COW footgun (per-level copy-out/copy-in on nested
   updates).
-- **The committed memory engine makes Drop iterative from its first checkpoint** — recursive drop overflows the stack at real-world
+- **The committed memory engine makes Drop iterative from its first checkpoint**, because recursive drop overflows the stack at real-world
   depths (Rust's ~300k-node lesson). The worklist is the freed objects themselves
   (pointer-reversal links in dead memory): O(1) auxiliary space. Large drops above a
   threshold go to a per-green-thread deferred-free queue drained by budget per scheduler
   tick; small drops stay eager so garbage-free promptness and reuse tokens survive.
-- **The uniqueness check must see the true count** — no hidden temporary +1 may exist at
+- **The uniqueness check must see the true count**: no hidden temporary +1 may exist at
   a COW check site (Swift's `isKnownUniquelyReferenced`-takes-inout lesson, held here as
   a compiler invariant via owned/borrowed conventions).
 - **Observability is a design requirement**, not tooling garnish: implicit-copy
   warnings, a "COW clone happened here" profiler event, and a `unique`-assertion
-  annotation (FIP-style) — Swift's decade of COW folklore is mostly an observability
+  annotation (FIP-style); Swift's decade of COW folklore is mostly an observability
   failure.
 - **The analysis is specified as inferred modes** ([ADR-0023](../decisions/0023-theory-first.md)):
   uniqueness/borrow/locality facts are stated in mode-system vocabulary (OxCaml ICFP
@@ -176,11 +176,11 @@ Compare against Go, Nim (ARC and ORC), and Swift:
 
 1. **Alloc churn** (binary-trees + list/map workloads): is naive RC + reuse within ~1.5x
    of Go's bump allocator?
-2. **COW mutation loop**: repeated `xs[i] = v` on unique vs shared lists — validates
+2. **COW mutation loop**: repeated `xs[i] = v` on unique vs shared lists, which validates
    refcount-uniqueness makes value semantics cheap.
 3. **Green-thread fan-out**: 100k–1M green threads passing messages, deep-copy vs
-   atomic-promotion — finds the crossover point.
-4. **Shared atomic stress**: N threads hammering one `Shared<T>` — quantifies worst-case
+   atomic-promotion, to find the crossover point.
+4. **Shared atomic stress**: N threads hammering one `Shared<T>`, to quantify worst-case
    contention accepted.
 5. **Acyclicity audit**: every reference-bearing route, including closure and opaque
    payloads, either proves no back-edge or is rejected.

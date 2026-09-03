@@ -2,7 +2,7 @@
 
 **Considerations, not decisions.** Nothing here is normative and nothing here is
 committed. It is the list of what would have to be true, built, or decided for
-**the Wizard's OS to write its userland in Wizzy** — the shell, the coreutils,
+**the Wizard's OS to write its userland in Wizzy**: the shell, the coreutils,
 the terminal, and the applications above them. The kernel is not in scope and is
 not a candidate: *not a C replacement for kernels* stays an explicit non-goal
 ([ROADMAP.md](../ROADMAP.md)), the kernel stays Rust, and the one crate allowed
@@ -41,7 +41,7 @@ written with the other in view, and three of the load-bearing ones match:
 
 **The effect system answers a question the OS has open.** Its ABI charter
 reserves an ELF `PT_NOTE` namespace for what a program *requires* and leaves the
-placement undecided — image or package — noting that Fuchsia, Android and macOS
+placement undecided, image or package, noting that Fuchsia, Android and macOS
 all chose the package and all three had one. `wzi capabilities` derives
 requirements from proved effects rather than accepting them as a promise. A
 *derived* requirement set is a property of the binary, which is an argument for
@@ -56,7 +56,7 @@ there, and every one binds anything that runs on it.
 
 | Constraint | Where |
 | --- | --- |
-| No ambient authority. A program receives exactly **one** handle at birth — its bootstrap channel — and everything else arrives through a channel | D-111 |
+| No ambient authority. A program receives exactly **one** handle at birth, its bootstrap channel, and everything else arrives through a channel | D-111 |
 | **No filesystem root.** Every name resolves from a directory handle the program was given: `openat` with no `AT_FDCWD` | charter C-3 |
 | **No wall clock.** Uptime is monotonic and is all there is | `userland/README.md` |
 | No environment variables, and no argv mechanism | implied by D-111 |
@@ -66,16 +66,16 @@ there, and every one binds anything that runs on it.
 | **Sixteen concurrent programs**, because a program's stack is still the boot-time arena | D-117 |
 | 64 handles per process | D-78, D-111 |
 | Every operation that can wait has a **ring form**; a synchronous blocking door is refused by rule | charter C-1 |
-| Therefore **every blocking entry point is a submission plus a wait** — a thread inside a synchronous call cannot be interrupted at all | `userland/README.md` |
+| Therefore **every blocking entry point is a submission plus a wait**, so a thread inside a synchronous call cannot be interrupted at all | `userland/README.md` |
 | Signals are completion entries, dispatched in userspace by the program's own ring loop. No second event plane, no in-kernel signal frame | D-80 |
 | **No general cancel.** A *retiring* program's in-flight work is handled; a *running* program withdrawing an operation is unbuilt and named as Phase 7's problem | the charter |
-| No uid/gid, umask, controlling tty, hard links, or signal masks — each names an ambient authority | `userland/README.md` |
+| No uid/gid, umask, controlling tty, hard links, or signal masks, each of which names an ambient authority | `userland/README.md` |
 | `dup` maps; `dup2` to a chosen number does not, because the handle table gives no lowest-free promise | D-70 rule 7 |
 | Nothing is inherited across spawn, so there is no `CLOEXEC` and nothing to undo | D-111 |
 | Randomness is an open ambient-authority question, unanswered until that project's Phase 8 | the charter |
 
 Two of these are worth reading twice. **A libc cannot be the porting story
-here** — the cluster above is the same one Plan 9's APE and Fuchsia's POSIX Lite
+here**: the cluster above is the same one Plan 9's APE and Fuchsia's POSIX Lite
 could not implement, and for the same reason. And **the blocking rule constrains
 the whole runtime**, not just I/O: a green-thread scheduler that parks on a host
 primitive has nothing to park on.
@@ -84,11 +84,11 @@ primitive has nothing to park on.
 
 ## 3. Language surface
 
-### 3.1 Sized and unsigned integers — the one concrete blocker
+### 3.1 Sized and unsigned integers: the one concrete blocker
 
 `Int` is 64-bit and traps on overflow; there is no unsigned type and no byte
 type ([spec/03](spec/03-types.md)). Sized and unsigned integers sit in v0.4+ on
-the roadmap, scheduled behind an **FFI milestone** — which was the only
+the roadmap, scheduled behind an **FFI milestone**, which was the only
 motivation in view when that placement was chosen.
 
 A userland program manipulates rights words, handle values, ring indices, ELF
@@ -101,7 +101,7 @@ trapping is right for `Int` and wrong for a `u32` that is meant to wrap.
 keeps one mechanism; a distinct `Bytes` is what the memory engine would want for
 a page-sized read that must not be element-boxed.
 
-### 3.2 No raw pointers, ever — and what that forces
+### 3.2 No raw pointers, ever, and what that forces
 
 Wizzy has no way to name an address and should not acquire one for this. The
 consequence is a rule rather than a feature: **the ABI is reached through
@@ -109,8 +109,8 @@ builtins and capability values, never through FFI.** All `unsafe` lives in the
 Rust runtime; a Wizzy program on the OS sees handles, channels and effects.
 
 That is the same split the OS draws between its `wost` and `kernel` crates, and
-it is why `unsafe`, `ffi` and `proc` — the three full-authority effects in
-`crates/wizc/src/authority.rs` — should have **no implementation on this
+it is why `unsafe`, `ffi` and `proc`, the three full-authority effects in
+`crates/wizc/src/authority.rs`, should have **no implementation on this
 target**. An effect nothing can supply is the strongest sandbox available.
 
 ### 3.3 Effect namespaces cost nothing
@@ -129,7 +129,7 @@ The builtins reach the host directly today.
 `std::io::stdin().read_line` and `std::io::Write`. Every one of those is
 unavailable, differently shaped, or deliberately absent on the target.
 
-**One trait, two implementations — host and `wizos` — is the whole seam.** It
+**One trait, two implementations, host and `wizos`, is the whole seam.** It
 should be cut before it acquires more callers, and it must not be `#[cfg]`
 sprinkled through the builtin table; that is the shortcut AGENTS.md forbids.
 
@@ -137,7 +137,7 @@ sprinkled through the builtin table; that is the shortcut AGENTS.md forbids.
 | --- | --- |
 | `fs.read_text(path)` | resolve `path` **within a directory capability**; no absolute form exists |
 | `fs.write_text(path, s)` | same, and the write right is a separate rights bit (D-78) |
-| `env.var(name)` | nothing to implement — values arrive over the bootstrap channel |
+| `env.var(name)` | nothing to implement; values arrive over the bootstrap channel |
 | `time.now()` | **monotonic only.** There is no epoch on this machine |
 | `time.sleep(ms)` | a ring submission and a wait, not a thread sleep |
 | `io.read_line()` | a read on a console **handle** the program was given |
@@ -148,7 +148,7 @@ sprinkled through the builtin table; that is the shortcut AGENTS.md forbids.
 
 The VM executes inside `crates/wizc` (`src/vm/exec.rs`, `src/interp/`). The
 compiler is a **host tool**; the runtime is a **shipped artifact on the
-target**. Those have opposite dependency budgets — one wants Salsa, serde and
+target**. Those have opposite dependency budgets: one wants Salsa, serde and
 `std`; the other wants `no_std` plus `alloc` and nothing else.
 
 Splitting the runtime out of `wizc` is therefore a precondition rather than a
@@ -160,7 +160,7 @@ declined.
 ## 5. The runtime, off the host
 
 - **`no_std` plus `alloc`.** The allocator sits over the OS's `sys_vm_map`,
-  which that project lists as OWED — the kernel has the mechanism and no ring-3
+  which that project lists as OWED: the kernel has the mechanism and no ring-3
   door yet.
 - **The scheduler's park hook is the ring.** Fuel-based preemption already
   counts at call entries and loop back-edges, which is the mechanism a
@@ -186,7 +186,7 @@ Three routes, not mutually exclusive.
 
 | Route | Cost | What it needs |
 | --- | --- | --- |
-| **Bytecode, interpreted on target** | lowest — the VM already exists | §4 and §5 only |
+| **Bytecode, interpreted on target** | lowest, the VM already exists | §4 and §5 only |
 | **Wasm, on the OS's own `wasip1` runtime** | medium | the v0.3 Wasm backend, and §6.1 resolved |
 | **Cranelift, to native ELF** | highest, best result | v0.4 work, plus an ELF emitter |
 
@@ -206,7 +206,7 @@ accident unless it is decided first.
 
 Write-plus-execute is refused (D-12, D-100), so any tiering JIT must map the
 same frames twice. Not a blocker for an interpreter or for AOT, and a real
-constraint on any future one — named here so a port that trips on it trips for a
+constraint on any future one, named here so a port that trips on it trips for a
 stated reason.
 
 ---
@@ -216,8 +216,8 @@ stated reason.
 ### 7.1 The bootstrap protocol does not exist in either repository
 
 D-111 gives a child exactly one handle. Everything a program conventionally
-starts with — arguments, environment, console, working directory, and the
-capabilities its effects prove it needs — has to arrive as a negotiated message
+starts with, meaning arguments, environment, console, working directory, and the
+capabilities its effects prove it needs, has to arrive as a negotiated message
 over that channel, and **no such protocol is written anywhere**.
 
 This is the largest single missing piece, and it is a *userland* ABI: frozen by
@@ -228,7 +228,7 @@ where `main(caps: Caps)` would get its `Caps` (§8).
 ### 7.2 Exit status has nowhere to live
 
 The OS's `exit` retires a thread. Nothing carries a status to a parent, and
-nothing notifies a parent at all — peer-close on the bootstrap channel is the
+nothing notifies a parent at all; peer-close on the bootstrap channel is the
 cheap answer and may be the right one, but it is undecided. A shell needs both.
 
 ### 7.3 Spawn takes a file, not a name
@@ -240,8 +240,8 @@ duplicate transcription in `xtask` is a debt it has carried since D-105.
 
 ### 7.4 There is no installer
 
-[ADR-0034](decisions/0034-effect-versioning.md)'s install-time approval diff —
-the best part of the authority design — has no install step to attach to on a
+[ADR-0034](decisions/0034-effect-versioning.md)'s install-time approval diff,
+the best part of the authority design, has no install step to attach to on a
 machine with no package system and no network until that project's Phase 8. It
 is not lost; it is simply later than everything else here.
 
@@ -254,10 +254,10 @@ almost line for line:
 
 | Layer | Wizzy | The OS |
 | --- | --- | --- |
-| 1 — effects | proved by the compiler | — |
-| 2 — capability values | root `Caps` injected into `main`, attenuated by ordinary methods | the bootstrap channel and what it hands over; rights attenuate on transfer (D-110) |
-| 3 — launch flags | `--allow io --allow fs.read` shrinks the root before `main` | what the **spawner** chose to grant |
-| 4 — manifests | derived from effects, never written | the reserved `PT_NOTE` namespace |
+| 1, effects | proved by the compiler | none |
+| 2, capability values | root `Caps` injected into `main`, attenuated by ordinary methods | the bootstrap channel and what it hands over; rights attenuate on transfer (D-110) |
+| 3, launch flags | `--allow io --allow fs.read` shrinks the root before `main` | what the **spawner** chose to grant |
+| 4, manifests | derived from effects, never written | the reserved `PT_NOTE` namespace |
 
 **Layer 3 stops being a development convenience.** On a host, `--deny-all` is a
 flag someone remembered to pass. Here, a capability the spawner did not send
@@ -268,13 +268,13 @@ interesting part.** [ADR-0009](decisions/0009-layered-authority.md) models the
 friendly free functions (`fs.read_text(path)`) as sugar over an implicit
 capability carried by a deniable `ambient` effect. There is no ambient authority
 here to carry it. So this OS is the **first target where cap-strict is not a
-mode but the only thing that compiles** — a strong test of the design, and a
+mode but the only thing that compiles**: a strong test of the design, and a
 hard constraint on the standard library (§9).
 
 **And layer 4 closes the OS's open fork.** That project could not choose between
 declaring requirements in the image and declaring them in a package, and the
 reason was that a package manifest is *promised*. A manifest derived from proved
-effects is not promised — it is a fact about the binary, and it cannot be
+effects is not promised; it is a fact about the binary, and it cannot be
 separated from it. That is the argument for the image, and it is available to
 this pairing and to no other.
 
@@ -282,15 +282,15 @@ this pairing and to no other.
 
 ## 9. Standard library
 
-[ADR-0028](decisions/0028-stdlib-scope.md)'s outer ring — each minting
-capability shipping with its simulated twin — is already the right shape, and
+[ADR-0028](decisions/0028-stdlib-scope.md)'s outer ring, with each minting
+capability shipping alongside its simulated twin, is already the right shape, and
 the simulated twin is what would let a Wizzy program be *tested on the host* and
 *run on the target*. That matters more here than usual: the OS verifies hardware
 behaviour by booting, and a boot per test is expensive.
 
 What has to change in the surface:
 
-- **`fs` becomes capability-first.** Not "also supports directory handles" —
+- **`fs` becomes capability-first.** Not "also supports directory handles",
   there is no other form. The free functions have no implementation there.
 - **`time` splits.** Monotonic and wall are different capabilities on a machine
   that has one and not the other, which is what WASI settled on.
@@ -304,9 +304,9 @@ What has to change in the surface:
 
 The alignment is the best thing in this document (§1), and it has two edges.
 
-**Cancellation.** Trio semantics — the first child failure cancels its siblings,
+**Cancellation.** Trio semantics, where the first child failure cancels its siblings,
 level-triggered so it reaches a thread that never blocks
-([ADR-0031](decisions/0031-liveness.md)) — requires withdrawing operations
+([ADR-0031](decisions/0031-liveness.md)), requires withdrawing operations
 already submitted. The OS has no general cancel and says so, calling it Phase
 7's problem and declining to add "an opcode with no caller." **Wizzy is that
 caller**, and this is the clearest case of one project's decision scheduling the
@@ -316,7 +316,7 @@ other's work.
 in-process between green threads, typed, with rendezvous and buffered sends. The
 OS's is between *programs*, carries bytes and handles, and attenuates rights at
 both ends (D-110). Giving them one name would be the "two constructs secretly
-one" rule applied backwards — this is one name secretly covering two things.
+one" rule applied backwards: this is one name secretly covering two things.
 Endpoint linearity ([ADR-0031](decisions/0031-liveness.md)) is what unifies them
 at the *type* level: an OS channel endpoint is a `resource`, closed on every
 exit path, which is exactly a handle.
@@ -353,10 +353,10 @@ In cost order. Each step is useful on its own even if the next never happens.
 1. **Cut the platform seam** (§4) and split the runtime out of `wizc` (§4.1).
    Useful for Wasm, for embedding and for testing, independent of any OS.
 2. **Decide the integer question** (§3.1) and move it off the FFI milestone.
-3. **Write the bootstrap protocol** (§7.1) — in the OS repository, not this one.
+3. **Write the bootstrap protocol** (§7.1), in the OS repository, not this one.
    It is that project's ABI and it blocks its own shell first.
 4. **Resolve the component / core-Wasm fork** (§6.1) before either side acts.
-5. **Make `time` and `fs` capability-first** (§9) — correct on every target, not
+5. **Make `time` and `fs` capability-first** (§9), correct on every target, not
    only this one.
 6. Only then: a Wizzy program that runs on the OS, over whichever of §6's three
    routes is cheapest at the time.
@@ -364,7 +364,7 @@ In cost order. Each step is useful on its own even if the next never happens.
 **What must not be started early:** the native backend, the package system, and
 anything that competes with closing the memory engine. Self-hosting is gated on
 the memory model being stable through one full version, and this work does not
-change that gate — it adds a second consumer to a language whose memory
+change that gate: it adds a second consumer to a language whose memory
 behaviour is still being decided.
 
 ---
@@ -383,8 +383,8 @@ Written down so the answer is falsifiable rather than enthusiastic.
   are settled; its bootstrap protocol, cancellation, exit status and filesystem
   are not. Writing a runtime against an ABI in motion is how a runtime gets
   rewritten.
-- **Attention.** Wizzy's own exit gates — the memory benchmark comparison,
-  effect-aware semver, the generated corpus harness — are unfinished. A second
+- **Attention.** Wizzy's own exit gates, the memory benchmark comparison,
+  effect-aware semver, and the generated corpus harness, are unfinished. A second
   consumer is a good forcing function only when the first one is done.
 - **The one-mechanism rule.** If the OS seam ends up as a second standard
   library rather than a second implementation of the first, the design has been
@@ -396,10 +396,10 @@ Written down so the answer is falsifiable rather than enthusiastic.
 
 - **The kernel is not in scope.** It stays Rust, and the non-goal in
   [ROADMAP.md](../ROADMAP.md) stands unamended. What is considered here is
-  userland, which is a different claim — stated explicitly so the existing
+  userland, which is a different claim, stated explicitly so the existing
   non-goal is not read as having already settled this question.
 - **No FFI is required, and none should be added for this.** §3.2.
-- **This document decides nothing.** Every fork it names — the integer schedule,
+- **This document decides nothing.** Every fork it names, the integer schedule,
   the component bet, the channel naming, the seam's owner, the manifest
-  placement — needs an ADR before any code, and several of them belong in the
+  placement, needs an ADR before any code, and several of them belong in the
   OS's decision log rather than in [docs/decisions/](decisions/).

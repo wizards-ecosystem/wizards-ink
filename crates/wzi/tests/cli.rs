@@ -1147,3 +1147,36 @@ fn a_filter_selects_tests_by_name() {
     assert_eq!(payload["error"]["code"], "no-test-matches");
     let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
 }
+
+/// The site's CLI page is prose about this binary, so it drifts silently the day
+/// a command is added or renamed. It is the reader-facing surface; `--help` is
+/// the fact.
+#[test]
+fn the_published_cli_reference_lists_exactly_the_commands_that_exist() {
+    let help = Command::new(env!("CARGO_BIN_EXE_wzi"))
+        .arg("--help")
+        .output()
+        .expect("wzi --help runs");
+    let help = String::from_utf8_lossy(&help.stdout);
+    let commands: Vec<&str> = help
+        .lines()
+        .skip_while(|line| !line.starts_with("Commands:"))
+        .skip(1)
+        .take_while(|line| line.starts_with("  ") && !line.trim().is_empty())
+        .filter_map(|line| line.split_whitespace().next())
+        .filter(|name| *name != "help")
+        .collect();
+    assert!(commands.len() > 10, "{commands:?}");
+
+    let page = include_str!("../../../site/src/content/docs/reference/cli.md");
+    let documented: Vec<&str> = page
+        .lines()
+        .filter_map(|line| line.strip_prefix("| `"))
+        .filter_map(|line| line.split('`').next())
+        .collect();
+
+    assert_eq!(
+        commands, documented,
+        "`wzi --help` and the published CLI reference disagree"
+    );
+}

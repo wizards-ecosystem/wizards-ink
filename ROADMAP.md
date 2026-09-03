@@ -97,20 +97,26 @@ insertion/elision, and reuse remain v0.2 VM-engine work.
   specialised by static type at compile time (`AddInt` vs `AddFloat`), the same
   `Value`/`Heap` underneath, and one shared builtin implementation. It is the default
   backend for `wzi run` and `wzi test`; `--tree-walk` selects the reference one.
-  ~2.1x faster than the tree-walker on call- and arithmetic-heavy code, before any
-  memory-engine work. Gate held by a **differential test**: every corpus program and
+  It was measured at roughly 2.1x the tree-walker on call- and arithmetic-heavy code
+  before any memory-engine work; that reading has no retained record, so it is a
+  historical note rather than a claim anyone can reproduce. The retained performance
+  evidence is the native tier's, in
+  [benchmarks/memory/RESULTS.md](benchmarks/memory/RESULTS.md).
+  Gate held by a **differential test**: every corpus program and
   test block in the shared non-concurrent subset, plus eighteen semantics probes, must
   produce byte-identical output on both backends, including the text and stack trace of
   every panic. VM-only structured concurrency is outside that overlap; the tree walker
   refuses it explicitly.
-- **Memory engine and native performance tier (performance gate held; v0.4 conformance
-  gate open)**: WIR-M owns
+- **Memory engine and native performance tier (performance and conformance gates held)**:
+  WIR-M owns
   explicit duplicate, borrow, transfer, and CFG-edge release operations; raw non-atomic
   headers, immortal literal strings, COW uniqueness, exact-type same-frame reuse, and
   budgeted per-green-thread deferred destruction on scheduler ticks are implemented and
-  counter-tested. Task finalization still drains its remaining queue synchronously and
-  without the accepted per-turn bound; this is the remaining memory-model conformance
-  blocker for v0.4, even though it leaves no live objects
+  counter-tested. Task finalization used to drain its remaining queue in one synchronous
+  step, outside the accepted per-turn bound; it now hands that queue to the scheduler,
+  which retires it at the same budget on each park and each retirement. VM teardown is
+  the one place that still drains whole, because no turn remains to charge, and
+  `unbudgeted_drained` counts exactly what it pays
   ([readiness audit](docs/research/self-hosting-readiness-2026-09-01.md)). Targeted nightly
   Miri tests hold the raw allocator, reuse, and deferred paths. Representation-specialized
   slots, borrowed
@@ -257,10 +263,11 @@ the already-designed Cranelift backend before packaging in ADR-0086. The resulti
 tier was reported at 0.288×–1.450× Go across seven rows, with matching checksums, balanced
 counters, and a general control-flow/call-graph verifier rejecting generic VM operations
 inside reachable loops or recursive cycles. That historical record was not reproducible.
-The source-bound 2026-08-31 rerun retains every sample, executable and source identity,
-and toolchain version in schema 3; all seven rows hold at 0.205×–1.346× Go, closing the
-v0.2 churn half before packaging
-([results](benchmarks/memory/RESULTS.md)).
+The source-bound reruns retain every sample, executable and source identity, and
+toolchain version in schema 3. The current record is
+[gate-2026-09-02.json](benchmarks/memory/gate-2026-09-02.json): five samples, all seven
+rows at 0.226×–1.284× Go, taken from a clean tree at commit `12e1564`. That closed the
+v0.2 churn half before packaging ([results](benchmarks/memory/RESULTS.md)).
 
 `wzi explain-memory` is **shipped**, and reports what the engine decides today rather
 than what it will decide: every place that is ownership-threaded instead of copied, what
@@ -287,8 +294,14 @@ drain; dynamic totals are exposed by `wizc::memory::runtime_counters`.
   where it comes from), with full-authority-equivalent effects called out rather than
   listed as peers. Its compiler inputs are now nominal and complete. Install-time
   approval diffs and self-packaging start at the package-system phase.
-- **WebAssembly backend** (Wasm smoke-tested since v0.2 per the memory benchmark gate)
-- **AI compiler API (mostly done, early)** ([spec/04](docs/spec/04-expressions-and-control-flow.md),
+- **WebAssembly backend** (not started). CI compiles `wizc` for
+  `wasm32-unknown-unknown` with warnings denied, so target-specific dead code is caught
+  as it appears and the backend has a clean place to start. That is a compile target,
+  not a backend: nothing emits or executes Wasm today, and the executable Wasm smoke row
+  of the memory gate is still outstanding
+  ([benchmarks/memory/README.md](benchmarks/memory/README.md))
+- **AI compiler API (early; the queries below ship, partial-program compilation does not)**
+  ([spec/04](docs/spec/04-expressions-and-control-flow.md),
   [design/compiler-architecture.md](docs/design/compiler-architecture.md)): typed holes
   (`???`) check as the type that belongs there, warn rather than error, never cascade,
   exempt their function's `uses` clause from checking, and trap identically on both
@@ -402,8 +415,8 @@ answers with the expected type, the scope, and the semantically related definiti
 **Pre-package performance implementation and measured gate (held)**
 
 - General Cranelift lowering over the same WIR-M, VM/native differential coverage, and
-  the reproducible 1.5× Go churn gate. The retained five-sample schema-3 record holds all
-  seven rows
+  the 1.5× Go churn gate. The retained five-sample schema-3 record
+  [gate-2026-09-02.json](benchmarks/memory/gate-2026-09-02.json) holds all seven rows
   ([ADR-0086](docs/decisions/0086-native-execution-holds-the-performance-gate.md),
   [results](benchmarks/memory/RESULTS.md)).
 

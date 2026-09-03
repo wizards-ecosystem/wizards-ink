@@ -12,7 +12,7 @@ where one ends and the other begins; that boundary is the entire content of this
 > **`resource` is a semantic contract. Uniqueness inference is an invisible
 > optimization. The first may produce compile errors; the second never may.**
 
-## `resource` types — the contract
+## `resource` types: the contract
 
 Some values *are* inherently unique in the world: a file handle, a socket, a database
 transaction, a lock, a GPU buffer, a non-duplicable capability. Declaring a type
@@ -47,14 +47,14 @@ Guarantees:
 - **Shielded, complete unwind**: cleanup may suspend or fail. Cancellation remains
   shielded until cleanup finishes; later failures and termination requests are suppressed
   under the first cause without skipping remaining cleanup.
-- `inout` borrowing of a resource is allowed (`fn read_line(f: inout FileHandle)`) — use
+- `inout` borrowing of a resource is allowed (`fn read_line(f: inout FileHandle)`); use
   without consuming, exclusivity enforced like any `inout`.
 
 The keyword is deliberately *rare*: ordinary data (structs, lists, strings) never needs
 ownership reasoning. If a type doesn't represent something the outside world holds
 uniquely, it isn't a `resource`.
 
-Every nominal resource type needs exactly one `fn close(r: T)` in its own module — that is
+Every nominal resource type needs exactly one `fn close(r: T)` in its own module, and that is
 the linear leaf operation. Aggregates derive cleanup from their components and need no
 hand-written close. `Copy` names the generic ability to duplicate a value; resources and
 their containing aggregates do not have it, while `Data` remains the stronger identity-
@@ -67,7 +67,7 @@ source owner. The compiler emits those structural cleanup plans statically. The 
 use the same re-entrant unwind for normal scope end, named exits, panic, cancellation,
 and process termination; cleanup failure is suppressed without skipping later leaves.
 
-## Uniqueness inference — the optimization
+## Uniqueness inference: the optimization
 
 Separately, the compiler's borrow/uniqueness analysis
 ([memory.md](memory.md)) proves ordinary values uniquely referenced to reuse their
@@ -75,9 +75,9 @@ storage and skip copies. Rules of engagement:
 
 - It never changes observable behavior.
 - It never produces an error or warning.
-- It never leaks into signatures, docs, or diagnostics — except through *opt-in*
+- It never leaks into signatures, docs, or diagnostics, except through *opt-in*
   transparency: `wzi explain-memory` shows its decisions
   ("`buffer` reused in place; `user` stack-allocated; no counting on this path").
 
 A programmer can write Wizzy for years without knowing this layer exists. That asymmetry
-— contract visible, optimization invisible — is the design.
+(contract visible, optimization invisible) is the design.

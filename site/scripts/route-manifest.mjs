@@ -9,6 +9,7 @@ export const siteRoot = path.resolve(
 export const repoRoot = path.resolve(siteRoot, "..");
 
 const exactRoutes = [
+  ["STATUS.md", "project/status", "Project status"],
   ["ROADMAP.md", "project/roadmap", "Roadmap"],
   ["CONTRIBUTING.md", "project/contributing", "Contributing"],
   ["docs/vision.md", "design/vision", "Vision"],

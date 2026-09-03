@@ -1,4 +1,4 @@
-# Wizzy v0.1 Spec — 2. Bindings, Mutation, and Value Semantics
+# Wizzy v0.1 Spec, 2. Bindings, Mutation, and Value Semantics
 
 Decisions: [ADR-0002 (let/var)](../decisions/0002-let-var-bindings.md),
 [ADR-0003 (value semantics + inout)](../decisions/0003-value-semantics-inout.md).
@@ -17,7 +17,7 @@ var count = 0          // mutable: may be reassigned and mutated
 - `var` bindings may be reassigned (`count = 1`) and mutated (`count += 1`,
   `user.name = "Ada"`, `list.push(x)`).
 - Bare `=` **never creates** a variable. Assigning to a name that doesn't exist is a
-  compile error — typos cannot silently create bindings.
+  compile error; typos cannot silently create bindings.
 
 ```wzi
 var counter = 0
@@ -39,7 +39,7 @@ the outer for its scope). Redeclaring a name in the **same** scope is a compile 
 
 ## Value semantics
 
-Structs, enums, `String`, `List`, `Map`, `Set`, `Deque` — every ordinary data type — has
+Structs, enums, `String`, `List`, `Map`, `Set`, `Deque`, every ordinary data type, has
 **value semantics**:
 assignment, argument passing, and returning are semantically **copies**. Mutation is never
 observable through another variable.
@@ -48,7 +48,7 @@ observable through another variable.
 var a = Point(x: 1.0, y: 2.0)
 let b = a              // b is its own independent value
 a.x = 99.0
-print(b.x)             // 1 — always
+print(b.x)             // 1, always
 ```
 
 The copy is semantic, not physical: the implementation shares storage until a mutation
@@ -58,7 +58,7 @@ implementation concern ([design/memory.md](../design/memory.md)); the *meaning* 
 unconditional and identical on every backend.
 
 There is no way in v0.1 to create shared mutable aliasing. Future explicit constructs
-(`Shared<T>`, actors) are the only planned ways to opt into sharing —
+(`Shared<T>`, actors) are the only planned ways to opt into sharing,
 [design/concurrency.md](../design/concurrency.md).
 
 ## `inout`: in-place mutation across a call
@@ -81,7 +81,7 @@ sort(&scores)          // scores is now [1, 2, 3]
 
 ## Inout paths
 
-`&` accepts not just whole variables but **lvalue paths** — fields, indexes, and slices:
+`&` accepts not just whole variables but **lvalue paths**: fields, indexes, and slices:
 
 ```wzi
 heal(&party.members[i])        // mutate one element in place, through a call
@@ -91,7 +91,7 @@ sort(&xs[2..8])                // a slice of a list
 
 The compiler generates the projection (and, under the hood, copies-on-write any shared
 link in the chain exactly once). No annotation, no lifetime, no user-facing "reference"
-concept — paths cannot escape the call.
+concept, and paths cannot escape the call.
 
 ## Exclusivity
 
@@ -101,11 +101,11 @@ storage may occur in the same call:
 - the same variable may not be passed `inout` twice, nor `inout` and by-value together;
 - two `inout` paths may share a base only if they are **statically disjoint fields**
   (`&p.x, &p.y` is fine); two indexed paths into the same collection
-  (`&xs[i], &xs[j]`) are rejected — use `xs.swap(i, j)`.
+  (`&xs[i], &xs[j]`) are rejected; use `xs.swap(i, j)`.
 
 Violations are compile errors. Because Wizzy has no reference types and closures capture
 by value ([chapter 5](05-functions.md)), exclusivity is enforced **entirely at compile
-time** — there are no runtime exclusivity checks anywhere.
+time**, and there are no runtime exclusivity checks anywhere.
 
 ## Compound assignment
 

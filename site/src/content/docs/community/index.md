@@ -5,8 +5,9 @@ sidebar:
   order: 1
 ---
 
-Wizzy is currently a single-repository, early-stage open-source project. Useful ways to
-participate are:
+Wizzy is a single-repository, early-stage project under the MIT and Apache-2.0 licenses.
+The repository is not public yet, so the links below work for people who have been given
+access. Useful ways to participate are:
 
 - read and challenge the [specification](../reference/spec/);
 - review the [accepted decisions](../design/decisions/);

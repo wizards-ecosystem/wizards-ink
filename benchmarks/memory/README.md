@@ -38,13 +38,16 @@ its identity and toolchain are explicit:
     -PrebuiltGoVersion "go version go1.26.4 windows/amd64" -Out result.json
 ```
 
-The script verifies the supplied SHA-256 before execution. Schema-2 output retains every
-raw runner response, the computed medians, toolchain versions, executable hashes, and the
-hashes of `reference.go`, this script, and every workload. `-RequireGate` requires `-Out`
-and exits nonzero unless every measured case is at most 1.5× its Go reference. Preserve
-that JSON with any gate claim; a failed gate is a result rather than something to normalize
-away. [RESULTS.md](RESULTS.md) records the historical five-sample summary and states the
-evidence that was not retained for that run.
+The script verifies the supplied SHA-256 before execution. Schema-3 output, which is what
+the runner emits, retains every raw runner response, the computed medians, toolchain
+versions, executable hashes, and the hashes of `reference.go`, this script, and every
+workload. It adds what schema 2 lacked: the commit and tree the measurement was taken
+from, and whether that source was clean. That binding is the whole point of the schema
+bump, because a number nobody can trace to reachable source is not evidence.
+`-RequireGate` requires `-Out` and exits nonzero unless every measured case is at most
+1.5× its Go reference. Preserve that JSON with any gate claim; a failed gate is a result
+rather than something to normalize away. [RESULTS.md](RESULTS.md) records each retained
+run, newest first, and states for each what it does and does not establish.
 
 Nim ARC/ORC, Swift ARC, shared-atomic stress, and the executable Wasm smoke remain separate
 rows because this Windows host has none of those toolchains and `Shared` is not in the

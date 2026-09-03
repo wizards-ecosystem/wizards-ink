@@ -1,4 +1,4 @@
-# Wizzy v0.1 Spec — 8. Strings and Interpolation
+# Wizzy v0.1 Spec, 8. Strings and Interpolation
 
 Decisions: [ADR-0006 (always-on `{}` + tags)](../decisions/0006-string-interpolation.md),
 [ADR-0044 (triple-quoted strings)](../decisions/0044-multi-line-strings.md),
@@ -19,11 +19,11 @@ let msg = "Hello {user.name}, you have {count + 1} items"
 let lit = "a literal {{brace}}"          // → a literal {brace}
 ```
 
-- `{expr}` embeds any expression whose type has `Show` ([chapter 10](10-traits.md)) —
+- `{expr}` embeds any expression whose type has `Show` ([chapter 10](10-traits.md)),
   which is every type built without a function in it. A generic writes `<T: Show>` to
   interpolate its parameter.
 - `{{` and `}}` are the escapes for literal braces.
-- A hole contains a full expression — including **nested string literals, unescaped**
+- A hole contains a full expression, including **nested string literals, unescaped**
   (the lexer tracks string/hole modes, so quotes need no escaping inside a hole;
   Python 3.12 normalized the same rule for f-strings):
 
@@ -31,13 +31,13 @@ let lit = "a literal {{brace}}"          // → a literal {brace}
   let n = "words: {text.split(", ").len()}"
   ```
 
-  Escaping the quote anyway — `"{f(\"a\")}"` — is a compile error naming the `\`, with
+  Escaping the quote anyway, as `"{f(\"a\")}"`, is a compile error naming the `\`, with
   a fix-it that removes it. It is the habit every interpolation before this one taught,
   so it needs an answer rather than a cascade: a string opened by `\"` is closed by the
   matching `\"`, and the rest of the file lexes as written. Inside a nested string,
   where the author is writing string text again, `\"` stays the ordinary escape it is
-  everywhere else — `"{f("a\"b")}"` is `a"b`.
-- Interpolation is compiled to direct concatenation/formatting calls at compile time —
+  everywhere else, so `"{f("a\"b")}"` is `a"b`.
+- Interpolation is compiled to direct concatenation/formatting calls at compile time,
   there is no runtime template parser.
 
 An unescaped `{` that opens a hole whose contents are not an expression is
@@ -56,7 +56,7 @@ independent: the `raw` prefix below composes with both forms.
 ```wzi
 fn usage(version: String) -> String {
     """
-    wzi {version} — the Wizzy compiler
+    wzi {version}, the Wizzy compiler
 
     USAGE:
         wzi <command> [args]
@@ -120,7 +120,7 @@ look for them.
 
 ## Format specifications
 
-A hole may carry a format spec after `:` — `{expr:spec}`, with the grammar
+A hole may carry a format spec after `:`, written `{expr:spec}`, with the grammar
 `[align][sign][0][width][,][.prec][type]`:
 
 ```wzi
@@ -130,7 +130,7 @@ let line = "{name:<10} {price:.2} {qty:5} {id:08} {ratio:.1%} {mask:x} {n:,}"
 | Component | Meaning |
 | --- | --- |
 | `align` | `<` left, `>` right (default for numbers), `^` center; strings default left |
-| `sign` | `+` — always show the sign on numbers |
+| `sign` | `+`, always show the sign on numbers |
 | `0` + `width` | zero-pad to width; bare `width` pads with spaces |
 | `,` | thousands separator |
 | `.N` | **fixed** N digits after the decimal point (Rust semantics, not Python's significant-digits) |
@@ -140,7 +140,7 @@ let line = "{name:<10} {price:.2} {qty:5} {id:08} {ratio:.1%} {mask:x} {n:,}"
 `Float`. Formatting a finite value therefore cannot overflow into non-finite text.
 
 Anything else is a compile error. Type letters are terminal, so the grammar is
-prefix-extensible. All formatting compiles to direct append calls — no intermediate
+prefix-extensible. All formatting compiles to direct append calls, with no intermediate
 template object, no runtime spec parsing.
 
 `width` and `precision` are each at most 65,535. A larger decimal count is
@@ -163,7 +163,7 @@ than about the number, and the width it implies is not one the author wrote down
 ## Tagged strings (v0.2+ design, specified here for direction)
 
 A bare identifier immediately before a string literal makes it a **tagged string**. The
-tag receives the literal's *structure* — the text parts and the hole values, separately —
+tag receives the literal's *structure*, the text parts and the hole values separately,
 never a flattened string:
 
 ```wzi no-parse
@@ -227,7 +227,7 @@ Two functions cross between a character and its number
 ```wzi
 "A".code_point()      // 65
 65.character()        // Some("A")
-55296.character()     // None — a surrogate is not a character
+55296.character()     // None: a surrogate is not a character
 ```
 
 - `code_point(c)` is the Unicode code point of a one-character string. It **panics** when
@@ -253,7 +253,7 @@ fn hex_value(digit: String) -> Int? {
 }
 ```
 
-**There is no string `+`** ([ADR-0020](../decisions/0020-simplicity-triple.md)) — `+` is
+**There is no string `+`** ([ADR-0020](../decisions/0020-simplicity-triple.md)): `+` is
 purely numeric. Strings are built exactly two ways, and both are the right way:
 
 ```wzi
@@ -267,8 +267,8 @@ let s = a + b                    // error: `+` is numeric
                                  //   help: write "{a}{b}"
 ```
 
-This closes the classic accidental-O(n²) loop-concatenation trap — repeated
+This closes the classic accidental-O(n²) loop-concatenation trap, because repeated
 `s = s + piece` is unwritable.
 
-Strings are not bracket-indexable (`s[0]` and `s[0..2]` are compile errors) — no bracket
+Strings are not bracket-indexable (`s[0]` and `s[0..2]` are compile errors); no bracket
 has units a reader must remember. Iterate `chars()` or use the named slicing functions.

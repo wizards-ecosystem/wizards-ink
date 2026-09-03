@@ -5,6 +5,12 @@ v0.4 Wizzy-in-Wizzy compiler. This audit starts at `0b8b7ed`, the committed Batc
 ADRs and the normative spec remain authoritative; this report records implementation
 evidence and recommends when the ROADMAP gate should be considered held.
 
+> **Superseded in part, 2026-09-02.** The deferred-drop finding below was acted on:
+> task retirement no longer drains its remaining queue in one step, and the repair is
+> described in `ROADMAP.md` under the memory engine. Everything else here stands as the
+> record of its checkpoint, including a recommendation that still holds for the other
+> reasons it gives.
+
 ## Recommendation
 
 **Do not start the real v0.4 self-hosted compiler yet.** The bootstrap slice is ready: its

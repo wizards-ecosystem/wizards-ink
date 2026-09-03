@@ -1,4 +1,4 @@
-# Wizzy Spec — 11. Concurrency (v0.2)
+# Wizzy Spec, 11. Concurrency (v0.2)
 
 Decision: [ADR-0005](../decisions/0005-colorless-concurrency.md), amended by
 [ADR-0018](../decisions/0018-research-pass-refinements.md) and
@@ -22,8 +22,8 @@ scope { ... }
 
 `scope` is an expression whose value is the value of its block. It is the structure that
 makes concurrency safe: **no task outlives the scope that started it**. Leaving the scope
-— by running off the end, by `return`, by `break` or `continue` out of it, or by a panic
-— first waits for every task the scope started to have finished, failed, or been
+(by running off the end, by `return`, by `break` or `continue` out of it, or by a panic)
+first waits for every task the scope started to have finished, failed, or been
 cancelled. There is no way to leak a running task, because there is no way to leave the
 scope while one is still running.
 
@@ -35,7 +35,7 @@ spawn expression
 
 `spawn e` starts `e` on a new green thread and immediately returns a `Task<T>`, where `T`
 is the type of `e` and must satisfy `Data`. The expression is not evaluated at the point
-of the `spawn` — it is evaluated on the new thread.
+of the `spawn`; it is evaluated on the new thread.
 
 `spawn` must appear **lexically inside a `scope` in the same function or closure body**.
 A `spawn` with no enclosing `scope` is a compile error, and a closure body does not
@@ -47,7 +47,7 @@ error[spawn-outside-scope]: `spawn` needs an enclosing `scope`
 
 `spawn e` captures like an escaping closure ([chapter 5](05-functions.md)): everything it
 uses from the enclosing frame must have **`Copy`** and is copied when the task starts. A spawned task
-therefore cannot share mutable state with its parent by accident — the only channel for
+therefore cannot share mutable state with its parent by accident, so the only channel for
 sharing is a `Channel`, and it is spelled out.
 
 ## `Task<T>`
@@ -59,7 +59,7 @@ let value = t.join()
 
 `join` suspends the calling thread until the task has produced its value, then returns it.
 Joining a task that has already finished returns its value without suspending, and
-joining twice returns it twice — `Task<T>` is a handle to a result, not a one-shot.
+joining twice returns it twice: `Task<T>` is a handle to a result, not a one-shot.
 
 `Task<T>` requires `T: Data`. It has `Copy` but none of `Data`, `Show`, `Eq`, `Ord`, or
 `Hash` ([chapter 10](10-traits.md)): it is a copyable handle, not identity-free data.
@@ -99,8 +99,8 @@ and cancels nobody.
 
 ## Preemption
 
-Scheduling is **fuel-based**. Every green thread runs a budget of reductions — counted at
-call entries and loop back-edges — and then yields to the scheduler. Straight-line code
+Scheduling is **fuel-based**. Every green thread runs a budget of reductions, counted at
+call entries and loop back-edges, and then yields to the scheduler. Straight-line code
 between back-edges is finite, so every Wizzy loop is preemptible and no program can starve
 another by refusing to cooperate.
 
@@ -188,7 +188,7 @@ panic: every task is blocked: the program cannot make progress
 
 ## Runtime boundary
 
-- **Suspending inside a builtin's callback — closed.** `map` and `filter` are prelude
+- **Suspending inside a builtin's callback, closed.** `map` and `filter` are prelude
   functions written in Wizzy, on `List` and on `Option` alike, so a callback that blocks
   parks like anything else. No builtin calls back into Wizzy any more, and the host-stack
   edge is gone rather than narrowed.
