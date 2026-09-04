@@ -157,24 +157,24 @@ impl<'a> Source<'a> {
             Severity::Error => "error",
             Severity::Warning => "warning",
         };
-        let path = self.path;
+        let path = visible(self.path);
         let (source_line, gutter) = self.excerpt(diagnostic.span);
         let mut out = format!(
             "{severity}[{code}]: {message}\n{gutter}--> {path}:{line_col}\n{source_line}",
             code = diagnostic.code,
-            message = diagnostic.message,
+            message = visible(&diagnostic.message),
             line_col = self.line_col(diagnostic.span),
         );
         for label in &diagnostic.labels {
             let (note, note_gutter) = self.excerpt(label.span);
             out.push_str(&format!(
                 "\n{note_gutter} note: {}\n{note_gutter}--> {path}:{line_col}\n{note}",
-                label.message,
+                visible(&label.message),
                 line_col = self.line_col(label.span),
             ));
         }
         for fixit in &diagnostic.fixits {
-            out.push_str(&format!("\n{gutter} = help: {}", fixit.message));
+            out.push_str(&format!("\n{gutter} = help: {}", visible(&fixit.message)));
         }
         out
     }
@@ -282,15 +282,38 @@ impl Source<'_> {
         // columns left of what it pointed at in a line of four ideographs.
         let before: String = shown.chars().take(col).collect();
         let under: String = shown.chars().skip(col).take(width).collect();
+        let after: String = shown.chars().skip(col + width).collect();
+        let (before, under, after) = (visible(&before), visible(&under), visible(&after));
         (
             format!(
-                "{line_no} | {shown}\n{gutter} | {caret_pad}{carets}",
+                "{line_no} | {before}{under}{after}\n{gutter} | {caret_pad}{carets}",
                 caret_pad = " ".repeat(display_width(&before)),
                 carets = "^".repeat(display_width(&under).max(1)),
             ),
             gutter,
         )
     }
+}
+
+/// `text` with every control character spelled out as `<U+001B>`.
+///
+/// A diagnostic quotes the line it is about, and the line is whatever the
+/// file holds. A raw escape in it reaches the terminal as an instruction: one
+/// short line could erase the diagnostic above it and print `ok` in its
+/// place. Tabs stay, because a file indented with them is not an attack.
+fn visible(text: &str) -> std::borrow::Cow<'_, str> {
+    if !text.chars().any(|c| c.is_control() && c != '\t') {
+        return std::borrow::Cow::Borrowed(text);
+    }
+    let mut out = String::with_capacity(text.len() + 8);
+    for c in text.chars() {
+        if c.is_control() && c != '\t' {
+            out.push_str(&format!("<U+{:04X}>", c as u32));
+        } else {
+            out.push(c);
+        }
+    }
+    std::borrow::Cow::Owned(out)
 }
 
 /// How many terminal columns `text` occupies (UAX #11).
@@ -367,6 +390,51 @@ mod tests {
         let word = chars_in(source_line, source_line.find("wrong").expect("the word"));
         assert_eq!(carets, word, "\n{rendered}");
         assert_eq!(caret_line.matches('^').count(), "wrong".len());
+    }
+
+    /// Byte-checked rather than eyeballed: a terminal renders an escape
+    /// sequence as nothing, which is exactly why one in the output is a
+    /// problem.
+    #[test]
+    fn a_control_character_in_the_source_is_spelled_out_not_emitted() {
+        let line = "let s = \"\u{1b}[2K\u{1b}[Gspoof.wzi: ok\" + wrong";
+        let start = line.find("wrong").expect("in the line") as u32;
+        let span = Span::new(start, start + "wrong".len() as u32);
+        let rendered = render(
+            &Diagnostic::error("test", span, "here"),
+            "ma\u{1b}in.wzi",
+            line,
+        );
+        assert!(
+            !rendered.chars().any(|c| c.is_control() && c != '\n'),
+            "{rendered:?}"
+        );
+        assert!(rendered.contains("<U+001B>[2K"), "{rendered}");
+        assert!(rendered.contains("ma<U+001B>in.wzi"), "{rendered}");
+        // And the caret still lands under the span, counting the spelled-out
+        // form's columns rather than the invisible original's.
+        let caret_line = rendered.lines().last().expect("a caret line");
+        let source_line = rendered
+            .lines()
+            .find(|l| l.contains("spoof.wzi"))
+            .expect("the source line");
+        assert_eq!(
+            caret_line.find('^').expect("carets"),
+            source_line.find("wrong").expect("the word"),
+            "\n{rendered}"
+        );
+    }
+
+    #[test]
+    fn a_control_character_in_a_message_is_spelled_out_too() {
+        let rendered = render(
+            &Diagnostic::error("test", at_wrong(), "`\u{1b}` is not part of the syntax")
+                .with_fixit("drop the \u{7f}", vec![], Applicability::MachineApplicable),
+            "main.wzi",
+            LINE,
+        );
+        assert!(rendered.contains("`<U+001B>` is not"), "{rendered}");
+        assert!(rendered.contains("drop the <U+007F>"), "{rendered}");
     }
 
     #[test]
