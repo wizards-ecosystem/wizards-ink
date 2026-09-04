@@ -41,6 +41,13 @@ or a false core claim.
 - [ ] The public security model distinguishes effect reporting, declared authority,
   runtime enforcement, package approval, artifact integrity, and operating-system
   sandboxing. It states which of these are and are not provided.
+- [ ] The public security model states that a trap is not catchable
+  ([errors](../spec/07-errors.md)): overflow, division by zero, an out-of-range index or
+  call-depth exhaustion ends the process, so a program that does arithmetic on untrusted
+  input can be terminated by that input. Acceptable for a CLI, and a denial-of-service
+  property for any service the `net` effect will later make possible. The containment
+  boundary is a supervised task that survives a child's trap, which fits structured
+  concurrency and is scheduled with `net`, not before it.
 - [ ] The claims matrix is re-audited against the candidate SHA, including every known
   limitation and future feature.
 
