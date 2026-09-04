@@ -514,8 +514,11 @@ fn merge(base: &Path, ours: &Path, theirs: &Path, out: Option<&Path>) -> ExitCod
         // unmerged and then leaves whatever the driver wrote — so a driver
         // that writes nothing hands back a clean-looking file with the other
         // branch's work missing from it.
+        //
+        // The ordinary three-way merge often resolves what this driver
+        // declined, and a resolved file is a success whatever the route: the
+        // reason for declining is said only when someone has to act on it.
         wizc::merge::Outcome::Conflict(why) => {
-            eprintln!("wzi merge: {why}");
             let (text, clean) = fallback_merge(base, ours, theirs, &ours_text, &theirs_text);
             if !publish_merge(target, &text, expected) {
                 return ExitCode::FAILURE;
@@ -523,6 +526,7 @@ fn merge(base: &Path, ours: &Path, theirs: &Path, out: Option<&Path>) -> ExitCod
             if clean {
                 ExitCode::SUCCESS
             } else {
+                eprintln!("wzi merge: {why} — left for you to resolve");
                 ExitCode::FAILURE
             }
         }
