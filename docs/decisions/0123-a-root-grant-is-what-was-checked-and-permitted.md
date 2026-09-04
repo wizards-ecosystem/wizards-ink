@@ -100,6 +100,11 @@ the root can subtract from it.
 
 ## Revisit if
 
+> **Correction — 2026-09-03:** the third bullet below first read that `wzi test` and
+> `wzi repl` "neither take `--allow`, and both reach the full host surface." That was true
+> when this record was drafted and false when it was committed: narrowing had landed on
+> both in the meantime. The trigger stands; its example did not.
+
 - A program needs authority its entry's inferred effects do not name. The candidate case is
   dynamic loading, where the code that will use a capability is not in the call graph when
   the root is built. The answer there is a declared requirement the compiler can check, not
@@ -107,7 +112,11 @@ the root can subtract from it.
 - Attenuation's representation makes the canonical effect-path list the wrong contents for
   the value. The rule above is about *what authority the root stands for*; how it is stored
   is an implementation choice this record does not fix.
-- A launch surface appears that has no checked entry to read effects from. `wzi test` and
-  `wzi repl` are exactly that today: neither takes `--allow`, and both reach the full host
-  surface. Extending narrowing to them needs its own answer to "which effect set is the
-  requirement", and that answer may not be `main`'s.
+- A launch surface appears that has no checked entry to read effects from, and needs a root
+  anyway. This trigger has already fired once, and the answer was to mint nothing. `wzi
+  test` and `wzi repl` take the same two flags, but their requirement is not `main`'s: a
+  test run reads the union of the selected test blocks' ground effects, and a session reads
+  what the clause its generated `main` would earn. Neither receives a root, because a test
+  block takes no arguments and nothing in the language constructs a `Caps`, so narrowing
+  there stays a preflight over ambient authority. A surface that needs the value rather than
+  only the check is what would reopen this.
