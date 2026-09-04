@@ -8,6 +8,7 @@
 //! release.
 
 use std::io::{BufRead, Write};
+use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
@@ -51,6 +52,8 @@ struct Workspace {
 #[derive(Default)]
 struct Workspaces {
     open: Vec<Workspace>,
+    /// Where every service made here is confined to, canonical.
+    root: Option<PathBuf>,
 }
 
 enum ModernMetadataError {
@@ -58,17 +61,19 @@ enum ModernMetadataError {
     Unsupported(String),
 }
 
-pub fn run(input: &mut dyn BufRead, out: &mut dyn Write) -> std::io::Result<()> {
-    run_with_limit(input, out, MAX_MESSAGE_BYTES)
+/// Serves an agent, answering only about files under `root`.
+pub fn run(root: &Path, input: &mut dyn BufRead, out: &mut dyn Write) -> std::io::Result<()> {
+    let workspaces = Workspaces::confined(root).map_err(std::io::Error::other)?;
+    run_with_limit(workspaces, input, out, MAX_MESSAGE_BYTES)
 }
 
 fn run_with_limit(
+    mut workspaces: Workspaces,
     input: &mut dyn BufRead,
     out: &mut dyn Write,
     message_limit: usize,
 ) -> std::io::Result<()> {
-    let mut legacy_service = Service::new();
-    let mut workspaces = Workspaces::default();
+    let mut legacy_service = workspaces.service()?;
     let mut phase = Phase::AwaitingInitialize;
     let mut era = WireEra::Undecided;
     loop {
@@ -600,6 +605,25 @@ fn valid_meta_name(name: &str) -> bool {
 }
 
 impl Workspaces {
+    fn confined(root: &Path) -> Result<Workspaces, String> {
+        // Canonicalized once here so that a root which stops existing later
+        // is a refusal at open time rather than a silent widening.
+        let root = std::fs::canonicalize(root)
+            .map_err(|error| format!("cannot confine to `{}`: {error}", root.display()))?;
+        Ok(Workspaces {
+            open: Vec::new(),
+            root: Some(root),
+        })
+    }
+
+    /// One compiler service, confined the way this server is.
+    fn service(&self) -> std::io::Result<Service> {
+        match &self.root {
+            Some(root) => Service::confined(root).map_err(std::io::Error::other),
+            None => Ok(Service::new()),
+        }
+    }
+
     fn call(&mut self, name: &str, arguments: &Value) -> Result<Value, String> {
         match name {
             "open" => self.open(arguments),
@@ -615,7 +639,7 @@ impl Workspaces {
                 "at most {MAX_WORKSPACES} workspaces may be open; call `{CLOSE_WORKSPACE}`"
             ));
         }
-        let mut service = Service::new();
+        let mut service = self.service().map_err(|error| error.to_string())?;
         let mut result = service.call("open", arguments)?;
         let handle = self.fresh_handle()?;
         let object = result
@@ -977,7 +1001,12 @@ mod tests {
             input.push('\n');
         }
         let mut out = Vec::new();
-        super::run(&mut Cursor::new(input.into_bytes()), &mut out).expect("the server runs");
+        super::run(
+            &std::env::temp_dir(),
+            &mut Cursor::new(input.into_bytes()),
+            &mut out,
+        )
+        .expect("the server runs");
         String::from_utf8(out)
             .expect("utf-8")
             .lines()
@@ -1511,7 +1540,12 @@ mod tests {
         input.push_str(&json!({ "jsonrpc": "2.0", "id": 2, "method": "ping" }).to_string());
         input.push('\n');
         let mut out = Vec::new();
-        super::run(&mut Cursor::new(input.into_bytes()), &mut out).expect("the server runs");
+        super::run(
+            &std::env::temp_dir(),
+            &mut Cursor::new(input.into_bytes()),
+            &mut out,
+        )
+        .expect("the server runs");
         let lines: Vec<Value> = String::from_utf8(out)
             .expect("utf-8")
             .lines()
@@ -1529,8 +1563,13 @@ mod tests {
         input.push_str(&json!({ "jsonrpc": "2.0", "id": 2, "method": "ping" }).to_string());
         input.push('\n');
         let mut out = Vec::new();
-        super::run_with_limit(&mut Cursor::new(input.into_bytes()), &mut out, 128)
-            .expect("the server runs");
+        super::run_with_limit(
+            super::Workspaces::default(),
+            &mut Cursor::new(input.into_bytes()),
+            &mut out,
+            128,
+        )
+        .expect("the server runs");
         let lines: Vec<Value> = String::from_utf8(out)
             .expect("utf-8")
             .lines()

@@ -17,6 +17,7 @@
 
 use std::io::Write;
 
+use crate::authority::{Allowance, AllowanceError};
 use crate::check::world::ValueDef;
 use crate::diagnostics::Severity;
 use crate::interp::{ModuleUnit, render_panic};
@@ -38,6 +39,9 @@ pub struct Repl {
     /// One seed for the whole session, so a session that draws from
     /// `std.random` replays the same way twice.
     seed: u64,
+    /// What the session was started with: the same launch attenuation `run`
+    /// applies to `main`, applied to every entry before it runs.
+    allowance: Allowance,
 }
 
 /// Why an entry was refused: the code the session decides on, and the prose a
@@ -104,7 +108,20 @@ impl Repl {
             values: 0,
             clause: String::new(),
             seed: crate::interp::eval::fresh_seed(),
+            allowance: Allowance::default(),
         }
+    }
+
+    /// A session that may do only what `--allow` granted, read the way `run`
+    /// reads it. Grant names are checked against the effects the empty
+    /// session already knows, which is every effect the prelude declares.
+    pub fn with_grants(allow: &[String], deny_all: bool) -> Result<Repl, AllowanceError> {
+        let mut repl = Repl::new();
+        let built = repl
+            .compile()
+            .unwrap_or_else(|why| panic!("the empty session compiles: {why}"));
+        repl.allowance = Allowance::parse(&built.checked.world, allow, deny_all)?;
+        Ok(repl)
     }
 
     /// Feeds one entry — one line, or a block that took several — to the
@@ -403,12 +420,24 @@ impl Repl {
                 .then(|| lead.span.text(&modules[0].source).to_string());
             return Err(Rejection::new(lead.code, text.join("\n\n"), taken));
         }
-        let clause = inferred.world.effects.clause(
-            &inferred
-                .world
-                .effects
-                .canonical(&inferred.effects.fns[inferred_main.0 as usize].ground),
-        );
+        let ground = &inferred.effects.fns[inferred_main.0 as usize].ground;
+        let withheld = self.allowance.missing(&inferred.world, ground);
+        if !withheld.is_empty() {
+            return Err(Rejection::bare(format!(
+                "error: this entry uses {}, which the session was not allowed\n  = help: start \
+                 the session with {} to grant it",
+                withheld.join(", "),
+                withheld
+                    .iter()
+                    .map(|effect| format!("--allow {effect}"))
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            )));
+        }
+        let clause = inferred
+            .world
+            .effects
+            .clause(&inferred.world.effects.canonical(ground));
 
         // Execution accepts only the exact, error-free checked program. When
         // `main` earned authority, rebuild the same session with that clause
@@ -610,8 +639,11 @@ fn is_item(entry: &str) -> bool {
 }
 
 /// Runs a session over a reader and a writer.
-pub fn run(input: &mut dyn std::io::BufRead, out: &mut dyn Write) -> std::io::Result<()> {
-    let mut repl = Repl::new();
+pub fn run(
+    mut repl: Repl,
+    input: &mut dyn std::io::BufRead,
+    out: &mut dyn Write,
+) -> std::io::Result<()> {
     writeln!(
         out,
         "Wizzy {} — :help for commands",
@@ -759,6 +791,28 @@ mod tests {
             String::from_utf8(walked).expect("tree-walker output is UTF-8"),
             String::from_utf8(compiled).expect("VM output is UTF-8"),
         )
+    }
+
+    /// The flags `run` takes, applied to every entry: what `main` would
+    /// then need is checked before the entry runs, and a refused entry
+    /// leaves the session as it was.
+    #[test]
+    fn a_session_is_attenuated_like_a_launch() {
+        let mut repl = Repl::with_grants(&[], true).expect("nothing to grant is a grant");
+        printed(&mut repl, "let x = 1 + 1");
+        let why = rejected(&mut repl, "print(\"{x}\")");
+        assert!(why.contains("uses io"), "{why}");
+        assert!(why.contains("--allow io"), "{why}");
+        assert!(!repl.source().contains("print"), "{}", repl.source());
+
+        let mut repl = Repl::with_grants(&["io".to_string()], false).expect("io is an effect");
+        printed(&mut repl, "let x = 1 + 1");
+        assert_eq!(printed(&mut repl, "print(\"{x}\")"), "2\n");
+
+        assert!(matches!(
+            Repl::with_grants(&["nonsense".to_string()], false),
+            Err(AllowanceError::Unknown(name)) if name == "nonsense"
+        ));
     }
 
     #[test]

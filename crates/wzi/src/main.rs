@@ -154,6 +154,13 @@ enum Command {
         #[arg(long)]
         seed: Option<u64>,
         file: Option<PathBuf>,
+        /// Shrink what the tests may do, exactly as for `run`: a test that
+        /// needs more than the grant stops the run before any test starts
+        #[arg(long)]
+        allow: Vec<String>,
+        /// Grant nothing at all
+        #[arg(long)]
+        deny_all: bool,
         #[arg(long)]
         tree_walk: bool,
         /// Run only the tests whose name contains this
@@ -233,13 +240,26 @@ enum Command {
         json: bool,
     },
     /// An interactive session on the bytecode VM
-    Repl,
+    Repl {
+        /// Shrink what the session may do, exactly as for `run`: an entry
+        /// that would need more than the grant is refused before it runs
+        #[arg(long)]
+        allow: Vec<String>,
+        /// Grant nothing at all
+        #[arg(long)]
+        deny_all: bool,
+    },
     /// Answer compiler queries over stdio: one JSON object per line
     Serve,
     /// Speak the Language Server Protocol over stdio
     Lsp,
     /// Speak the Model Context Protocol over stdio, for agents
-    Mcp,
+    Mcp {
+        /// Answer only about files under this directory; a path outside it
+        /// is refused rather than read [default: the current directory]
+        #[arg(long)]
+        root: Option<PathBuf>,
+    },
     /// Format source files in the one canonical style
     Fmt {
         /// Files or directories; defaults to `src/` and `tests/` of this project
@@ -286,17 +306,23 @@ fn main() -> ExitCode {
         Command::Test {
             file,
             seed,
+            allow,
+            deny_all,
             tree_walk,
             filter,
             nocapture,
             json,
         } => test(
             file.as_deref(),
-            tree_walk,
-            filter.as_deref(),
-            nocapture,
-            json,
-            seed,
+            &TestRun {
+                tree_walk,
+                filter,
+                nocapture,
+                json,
+                seed,
+                allow,
+                deny_all,
+            },
         ),
         Command::New { name } => new_project(&name),
         Command::Fmt { paths, check, json } => fmt(&paths, check, json),
@@ -316,16 +342,27 @@ fn main() -> ExitCode {
             out,
         } => merge(&base, &ours, &theirs, out.as_deref()),
         Command::Explain { code, list, json } => explain(code.as_deref(), list, json),
-        Command::Repl => stdio(wizc::repl::run),
+        Command::Repl { allow, deny_all } => {
+            match wizc::repl::Repl::with_grants(&allow, deny_all) {
+                Ok(repl) => stdio(|input, out| wizc::repl::run(repl, input, out)),
+                Err(error) => {
+                    eprintln!("{}", allowance_error(&error));
+                    ExitCode::FAILURE
+                }
+            }
+        }
         Command::Serve => stdio(serve::run),
         Command::Lsp => stdio(lsp::run),
-        Command::Mcp => stdio(mcp::run),
+        Command::Mcp { root } => {
+            let root = root.unwrap_or_else(|| PathBuf::from("."));
+            stdio(|input, out| mcp::run(&root, input, out))
+        }
     })
 }
 
 /// Runs one of the stdio frontends until its client hangs up.
 fn stdio(
-    run: fn(&mut dyn std::io::BufRead, &mut dyn std::io::Write) -> std::io::Result<()>,
+    run: impl FnOnce(&mut dyn std::io::BufRead, &mut dyn std::io::Write) -> std::io::Result<()>,
 ) -> ExitCode {
     let stdin = std::io::stdin();
     let mut input = stdin.lock();
@@ -990,15 +1027,91 @@ fn uses_random(analyzed: &Analyzed) -> bool {
     })
 }
 
-fn test(
-    file: Option<&Path>,
+/// Why a `--allow` flag could not be read, in the words `run` uses.
+fn allowance_error(error: &wizc::authority::AllowanceError) -> String {
+    use wizc::authority::AllowanceError;
+    match error {
+        AllowanceError::Scoped(grant) => {
+            // A scoped grant is `effect:target`, so the effect is what precedes
+            // the colon. Splitting on `.` would have offered `--allow net:api`
+            // for `net:api.example.com`.
+            let whole = grant.split(':').next().unwrap_or(grant.as_str());
+            format!(
+                "error: `--allow {grant}` narrows an effect to one target, and narrowing is a \
+                 capability value rather than a flag — the capability runtime that carries one \
+                 arrives in v0.3. Grant the whole effect: `--allow {whole}`"
+            )
+        }
+        AllowanceError::Unknown(grant) => format!(
+            "error: no effect named `{grant}` — `wzi effects` lists what this program declares"
+        ),
+    }
+}
+
+/// What the selected test blocks need that the flags did not grant.
+///
+/// The same attenuation `run` applies to `main`, applied to the tests that
+/// are about to run: a test block carries no clause of its own, but it is
+/// code that runs on this machine, and the person running it is often not
+/// the person who wrote it ([docs/design/authority.md]).
+fn tests_permitted(
+    analyzed: &Analyzed,
+    selected: &[usize],
+    allow: &[String],
+    deny_all: bool,
+) -> Result<(), Failure> {
+    use wizc::authority::Allowance;
+    let world = analyzed.checked.world();
+    let allowance = Allowance::parse(world, allow, deny_all).map_err(|error| Failure {
+        code: "bad-allowance",
+        message: allowance_error(&error)
+            .trim_start_matches("error: ")
+            .to_string(),
+    })?;
+    let mut needed = wizc::check::effects::EffectSet::new();
+    for index in selected {
+        needed.extend(&analyzed.checked.effects().tests[*index].ground);
+    }
+    let missing = allowance.missing(world, &needed);
+    if missing.is_empty() {
+        return Ok(());
+    }
+    Err(Failure {
+        code: "authority-withheld",
+        message: format!(
+            "these tests use {}, which you did not allow\n  = help: add {}, or drop the flags to grant everything the program declares",
+            missing.join(", "),
+            missing
+                .iter()
+                .map(|effect| format!("--allow {effect}"))
+                .collect::<Vec<_>>()
+                .join(" ")
+        ),
+    })
+}
+
+/// How `wzi test` was asked to run: every flag it takes.
+struct TestRun {
     tree_walk: bool,
-    filter: Option<&str>,
+    filter: Option<String>,
     nocapture: bool,
     json: bool,
     seed: Option<u64>,
-) -> ExitCode {
-    let seed = seed.unwrap_or_else(wizc::interp::eval::fresh_seed);
+    allow: Vec<String>,
+    deny_all: bool,
+}
+
+fn test(file: Option<&Path>, run: &TestRun) -> ExitCode {
+    let TestRun {
+        tree_walk,
+        nocapture,
+        json,
+        deny_all,
+        ..
+    } = *run;
+    let filter = run.filter.as_deref();
+    let allow = run.allow.as_slice();
+    let seed = run.seed.unwrap_or_else(wizc::interp::eval::fresh_seed);
     let analyzed = match analyze_at(file) {
         Ok(analyzed) => analyzed,
         Err(error) => return fail(Format::of(json), error),
@@ -1026,7 +1139,8 @@ fn test(
 
     let units = units(&analyzed.modules);
     let total = analyzed.checked.world().tests.len();
-    let running = wizc::interp::selected(&analyzed.checked, filter).len();
+    let selected = wizc::interp::selected(&analyzed.checked, filter);
+    let running = selected.len();
     // A filter nothing matches would otherwise report a clean run of no tests
     // — a green result that proved nothing, which is the one answer a test
     // command must never give.
@@ -1043,6 +1157,9 @@ fn test(
                 ),
             },
         );
+    }
+    if let Err(failure) = tests_permitted(&analyzed, &selected, allow, deny_all) {
+        return fail(Format::of(json), failure);
     }
     if !json {
         println!(

@@ -918,6 +918,98 @@ fn a_program_cannot_do_what_it_was_not_allowed() {
     let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
 }
 
+/// `wzi capabilities` already said what a program's tests could do; nothing
+/// refused. `git clone` then `wzi test` is the ordinary way to run code one
+/// did not write, so the test runner takes the flags `run` takes, and checks
+/// them against the tests about to run before any of them starts.
+#[test]
+fn a_test_block_cannot_do_what_it_was_not_allowed() {
+    let root = project("test-authority");
+    std::fs::write(
+        root.join("src/main.wzi"),
+        "fn main() {\n}\n\ntest \"touches the terminal\" {\n    print(\"touched\")\n}\n\ntest \"pure\" {\n    assert 1 + 1 == 2\n}\n",
+    )
+    .expect("write");
+
+    for grant in [vec!["--allow", "io"], vec![]] {
+        let mut args = vec!["test"];
+        args.extend(grant.iter().copied());
+        let output = wzi(&root, &args);
+        assert!(output.status.success(), "{:?}: {}", args, out(&output));
+        assert!(
+            out(&output).contains("test touches the terminal ... ok"),
+            "{}",
+            out(&output)
+        );
+    }
+
+    for deny in [vec!["--deny-all"], vec!["--allow", "fs"]] {
+        let mut args = vec!["test"];
+        args.extend(deny.iter().copied());
+        let output = wzi(&root, &args);
+        assert_eq!(output.status.code(), Some(1), "{:?} was allowed", args);
+        assert!(!out(&output).contains("touched"), "{}", out(&output));
+        assert!(!out(&output).contains("passed"), "{}", out(&output));
+        assert!(out(&output).contains("io"), "{}", out(&output));
+    }
+
+    // Only the tests about to run count: the pure one runs under nothing.
+    let output = wzi(&root, &["test", "--deny-all", "--filter", "pure"]);
+    assert!(output.status.success(), "{}", out(&output));
+    assert!(out(&output).contains("1 passed"), "{}", out(&output));
+
+    // And the refusal answers in the format it was asked for.
+    let output = wzi(&root, &["test", "--deny-all", "--json"]);
+    assert_eq!(output.status.code(), Some(1), "{}", out(&output));
+    let answer: serde_json::Value =
+        serde_json::from_slice(&output.stdout).unwrap_or_else(|e| panic!("{e}: {}", out(&output)));
+    assert_eq!(answer["error"]["code"], "authority-withheld", "{answer}");
+
+    let output = wzi(&root, &["test", "--allow", "nonsense"]);
+    assert_eq!(output.status.code(), Some(1), "{}", out(&output));
+    assert!(out(&output).contains("nonsense"), "{}", out(&output));
+    let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
+}
+
+/// The session compiles one growing program, so the same flags gate every
+/// entry: what `main` would then need is checked before the entry runs.
+#[test]
+fn a_session_cannot_do_what_it_was_not_allowed() {
+    use std::io::Write;
+    use std::process::Stdio;
+    let session = |args: &[&str]| {
+        let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_wzi"))
+            .arg("repl")
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("the repl starts");
+        child
+            .stdin
+            .take()
+            .expect("stdin")
+            .write_all(b"let x = 1 + 1\nprint(\"{x}\")\n")
+            .expect("write");
+        let output = child.wait_with_output().expect("the repl ends");
+        (output.status, out(&output))
+    };
+    let (status, text) = session(&["--deny-all"]);
+    assert!(status.success(), "{text}");
+    assert!(text.contains("uses io"), "{text}");
+    assert!(text.contains("--allow io"), "{text}");
+    assert!(!text.contains("\n2\n"), "{text}");
+
+    let (status, text) = session(&["--allow", "io"]);
+    assert!(status.success(), "{text}");
+    assert!(text.contains("2\n"), "{text}");
+
+    let (status, text) = session(&["--allow", "nonsense"]);
+    assert!(!status.success(), "{text}");
+    assert!(text.contains("nonsense"), "{text}");
+}
+
 #[test]
 fn an_empty_capability_report_claims_no_authority_not_purity() {
     let root = project("authority-free-wording");

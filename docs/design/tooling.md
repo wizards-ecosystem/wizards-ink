@@ -10,7 +10,7 @@ runner, and doc generator ship with v0.1, not "eventually".
 | `wzi new <name>` | Scaffold `wzi.toml` + `src/main.wzi` + `tests/` |
 | `wzi run [file]` | Type-check and execute. The v0.1 checkpoint used the tree walker; the VM is now the default and `--tree-walk` selects the reference backend. |
 | `wzi check` | Type-check only; structured diagnostics |
-| `wzi test` | Run every `test "..."` block; structured results. `--filter <text>` runs the ones whose name contains it, and a filter nothing matches is a failure rather than a clean run of no tests |
+| `wzi test` | Run every `test "..."` block; structured results. `--filter <text>` runs the ones whose name contains it, and a filter nothing matches is a failure rather than a clean run of no tests. `--allow` and `--deny-all` gate it exactly as they gate `run`, checked against the tests about to run before any of them starts, because `git clone` then `wzi test` is the ordinary way to run code one did not write |
 | `wzi fmt` | Canonical formatting, idempotent, zero config |
 
 `wzi new` claims and tracks the project tree by physical identity, creates every file without
@@ -50,9 +50,9 @@ inline only when the complete chain fits; otherwise every branch is multiline
 | `wzi explain <code>` | Long-form explanation + examples for a diagnostic. **Shipped.** |
 | `wzi serve` | The query service over stdio: one JSON object per line. **Shipped.** |
 | `wzi lsp` | The Language Server Protocol, over the same queries. **Shipped.** |
-| `wzi mcp` | The Model Context Protocol, over the same queries. **Shipped.** |
+| `wzi mcp` | The Model Context Protocol, over the same queries. **Shipped.** Confined to `--root` (the current directory by default): its client is a model, and a model reading a repository can be steered by what it reads, so a path outside the root is refused rather than opened. |
 | `wzi doc` | Render the `///` docs of a program's `pub` items to one self-contained HTML page; `--private` for the rest too, `--json` for the same items as data. **Shipped.** |
-| `wzi repl` | Interactive session on the VM. **Shipped.** A name written again takes the name over, and what held it keeps its value under a fresh one, which is the session's one rule of its own, and the reason `:source` stays a file that does what the session did. |
+| `wzi repl` | Interactive session on the VM. **Shipped.** Takes `--allow` and `--deny-all`, applied to every entry before it runs. A name written again takes the name over, and what held it keeps its value under a fresh one, which is the session's one rule of its own, and the reason `:source` stays a file that does what the session did. |
 | `wzi merge` | The semantic merge driver for `uses` clauses (rule 4 below). **Shipped.** |
 
 The REPL persists `main`'s logical local values, not bytecode temporaries or the reference

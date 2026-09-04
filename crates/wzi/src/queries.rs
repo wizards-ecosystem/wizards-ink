@@ -23,6 +23,10 @@ pub struct Service {
     buffers: Vec<(String, String)>,
     /// The one most recently opened or edited, for queries with no file.
     current: Option<usize>,
+    /// The directory every opened file must be under, when the client is not
+    /// the one who chose the files: as it was named, and canonical for the
+    /// comparison. `None` answers about any path it is given.
+    root: Option<(PathBuf, PathBuf)>,
 }
 
 struct OpenProgram {
@@ -295,7 +299,43 @@ impl Service {
             programs: Vec::new(),
             buffers: Vec::new(),
             current: None,
+            root: None,
         }
+    }
+
+    /// A service that opens nothing outside `root`.
+    ///
+    /// An editor names the files it opens, so the LSP is confined by its
+    /// user. An agent is steered by what it reads, and a repository it is
+    /// reading can tell it to open a path outside itself; `format` then
+    /// returns the whole text of any file that parses. So the agent-facing
+    /// frontend is confined to a directory and refuses the rest.
+    pub fn confined(root: &Path) -> Result<Service, String> {
+        let canonical = std::fs::canonicalize(root)
+            .map_err(|error| format!("cannot confine to `{}`: {error}", root.display()))?;
+        Ok(Service {
+            root: Some((root.to_path_buf(), canonical)),
+            ..Service::new()
+        })
+    }
+
+    /// Refuses a path outside the root. A path that does not exist is left
+    /// to the loader, which reads nothing from it and says so.
+    fn admit(&self, path: &Path) -> Result<(), String> {
+        let Some((named, root)) = &self.root else {
+            return Ok(());
+        };
+        let Ok(canonical) = std::fs::canonicalize(path) else {
+            return Ok(());
+        };
+        if canonical.starts_with(root) {
+            return Ok(());
+        }
+        Err(format!(
+            "`{}` is outside `{}`, which is all this service answers about",
+            path.display(),
+            named.display()
+        ))
     }
 
     /// The session that knows a file, if any.
@@ -624,6 +664,10 @@ impl Service {
                 } else {
                     return Err("open needs exactly one of `file` or `root`".to_string());
                 };
+                match &target {
+                    ProgramTarget::File(path) | ProgramTarget::Project(path) => self.admit(path)?,
+                    ProgramTarget::Virtual(_) => {}
+                }
                 if let Some(index) = self
                     .programs
                     .iter()
@@ -633,6 +677,11 @@ impl Service {
                     return Ok(json!({ "files": self.programs[index].session.files() }));
                 }
                 let session = target.load(&self.buffers).map_err(|error| error.message)?;
+                // An entry under `tests/` also searches the sibling `src/`,
+                // so what was loaded is checked, not only what was named.
+                for file in session.files() {
+                    self.admit(Path::new(&file))?;
+                }
                 if matches!(&target, ProgramTarget::Project(_)) {
                     self.programs.retain(|program| match &program.target {
                         ProgramTarget::File(entry) => {

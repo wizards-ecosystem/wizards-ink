@@ -22,8 +22,12 @@ fn speak(lines: &[serde_json::Value]) -> Vec<serde_json::Value> {
     }
     std::fs::write(&path, &script).expect("a script for the server");
     let stdin = std::fs::File::open(&path).expect("reopen");
+    // Every program these sessions open lives under the temp directory, and
+    // the server answers only about what is under its root.
     let output: Output = Command::new(env!("CARGO_BIN_EXE_wzi"))
         .arg("mcp")
+        .arg("--root")
+        .arg(std::env::temp_dir())
         .stdin(Stdio::from(stdin))
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -133,6 +137,8 @@ fn modern_stdio_uses_explicit_workspace_state_end_to_end() {
     let file = program("modern-roundtrip");
     let mut child = Command::new(env!("CARGO_BIN_EXE_wzi"))
         .arg("mcp")
+        .arg("--root")
+        .arg(std::env::temp_dir())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -362,6 +368,92 @@ fn a_tool_called_wrongly_answers_rather_than_dying() {
     let _ = std::fs::remove_dir_all(std::path::Path::new(&file).parent().expect("parent"));
 }
 
+/// The client of this server is a model, and a model reading a repository can
+/// be steered by what it reads. So the server answers about the directory it
+/// was started for and nothing else: an absolute path elsewhere is refused
+/// rather than opened, and `format`, which returns a whole file's text, never
+/// sees it.
+#[test]
+fn a_path_outside_the_root_is_refused_not_read() {
+    let file = program("outside");
+    let inside = std::path::Path::new(&file)
+        .parent()
+        .expect("parent")
+        .to_path_buf();
+    // A sibling directory, so the refused path is a real, parseable file.
+    let elsewhere =
+        std::env::temp_dir().join(format!("wizzy-mcp-{}-elsewhere", std::process::id()));
+    let _ = std::fs::remove_dir_all(&elsewhere);
+    std::fs::create_dir_all(&elsewhere).expect("temp");
+    let secret = elsewhere.join("notes.wzi");
+    std::fs::write(
+        &secret,
+        "let token = \"sk-live-DEADBEEF\"\n\nfn main() {}\n",
+    )
+    .expect("write");
+
+    let script =
+        std::env::temp_dir().join(format!("wizzy-mcp-{}-outside.jsonl", std::process::id()));
+    let mut lines = String::new();
+    for line in [
+        initialize(1),
+        initialized(),
+        call(2, "open", serde_json::json!({ "file": file })),
+        call(
+            3,
+            "open",
+            serde_json::json!({ "file": secret.display().to_string() }),
+        ),
+        call(
+            4,
+            "open",
+            serde_json::json!({ "root": elsewhere.display().to_string() }),
+        ),
+    ] {
+        lines.push_str(&serde_json::to_string(&line).expect("serializes"));
+        lines.push('\n');
+    }
+    std::fs::write(&script, &lines).expect("a script for the server");
+    let stdin = std::fs::File::open(&script).expect("reopen");
+    let output = Command::new(env!("CARGO_BIN_EXE_wzi"))
+        .arg("mcp")
+        .arg("--root")
+        .arg(&inside)
+        .stdin(Stdio::from(stdin))
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+        .expect("the server runs");
+    let _ = std::fs::remove_file(&script);
+    let _ = std::fs::remove_dir_all(&elsewhere);
+    let _ = std::fs::remove_dir_all(&inside);
+    assert!(output.status.success(), "{output:?}");
+    let text = String::from_utf8_lossy(&output.stdout);
+    let replies: Vec<serde_json::Value> = text
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .map(|line| serde_json::from_str(line).expect("json"))
+        .collect();
+    let reply = |id: u32| {
+        replies
+            .iter()
+            .find(|reply| reply["id"] == id)
+            .unwrap_or_else(|| panic!("no reply {id} in {text}"))
+    };
+    assert_eq!(reply(2)["result"]["isError"], false, "{text}");
+    for id in [3, 4] {
+        let refused = reply(id);
+        assert_eq!(refused["result"]["isError"], true, "{refused}");
+        let said = refused.to_string();
+        assert!(said.contains("outside"), "{said}");
+        assert!(
+            !said.contains("DEADBEEF"),
+            "the refusal quoted the file: {said}"
+        );
+    }
+    assert!(!text.contains("DEADBEEF"), "{text}");
+}
+
 /// A line that is not JSON is one client's mistake, not the end of the session.
 #[test]
 fn a_malformed_line_is_a_parse_error_and_not_the_end() {
@@ -379,6 +471,8 @@ fn a_malformed_line_is_a_parse_error_and_not_the_end() {
     let stdin = std::fs::File::open(&path).expect("reopen");
     let output = Command::new(env!("CARGO_BIN_EXE_wzi"))
         .arg("mcp")
+        .arg("--root")
+        .arg(std::env::temp_dir())
         .stdin(Stdio::from(stdin))
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
