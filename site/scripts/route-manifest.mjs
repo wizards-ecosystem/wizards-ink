@@ -114,10 +114,6 @@ const excludedExact = new Map([
     "examples/future/README.md",
     "sketch-directory rules for contributors, not reader documentation",
   ],
-  [
-    "Security_audit.md",
-    "security audit working file, not reader documentation",
-  ],
 ]);
 
 const excludedPrefixes = [
