@@ -1,0 +1,1 @@
+fn main(_first: Caps, _second: Caps) {}

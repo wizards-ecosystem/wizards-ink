@@ -290,6 +290,7 @@ fn type_signature(name: &str) -> &'static str {
         "Desc" => "type Desc<T>",
         "Task" => "type Task<T: Data>",
         "Channel" => "type Channel<T: Data>",
+        "Caps" => "pub opaque type Caps",
         _ => unreachable!("the prelude type inventory is closed"),
     }
 }

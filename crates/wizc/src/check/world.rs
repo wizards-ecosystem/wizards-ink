@@ -31,6 +31,7 @@ pub struct World {
     /// nobody's program: tools report on what was written, not on this.
     pub prelude_module: Option<ModuleId>,
     pub range: StructId,
+    pub caps: StructId,
     pub option: EnumId,
     pub result: EnumId,
     pub parse_error: EnumId,
@@ -1007,6 +1008,7 @@ pub const RESERVED_TYPE_NAMES: &[&str] = &[
     "Task",
     "Channel",
     "Range",
+    "Caps",
     "Never",
 ];
 
@@ -1027,6 +1029,7 @@ pub const PRELUDE_TYPE_NAMES: &[&str] = &[
     "Desc",
     "Task",
     "Channel",
+    "Caps",
 ];
 
 impl TypeNames for World {
@@ -1662,30 +1665,48 @@ impl World {
         let fs_error = EnumId(3);
         let desc = EnumId(4);
         let range = StructId(0);
+        let caps = StructId(1);
         let opt = |t: Ty| Ty::Enum(option, vec![t]);
         let task = |t: Ty| Ty::Task(Box::new(t));
         let chan = |t: Ty| Ty::Chan(Box::new(t));
         let res = |t: Ty, e: Ty| Ty::Enum(result, vec![t, e]);
 
-        let structs = vec![StructInfo {
-            module: ModuleId(0),
-            name: "Range".into(),
-            name_span: Span::new(0, 0),
-            docs: "An Int range produced by `a..b` or `a..=b`.".into(),
-            generics: 0,
-            generic_names: Vec::new(),
-            bounds: Vec::new(),
-            fields: vec![
-                ("start".into(), Int),
-                ("end".into(), Int),
-                ("inclusive".into(), Bool),
-            ],
-            is_pub: true,
-            is_opaque: false,
-            is_resource: false,
-            close: None,
-            span: Span::new(0, 0),
-        }];
+        let structs = vec![
+            StructInfo {
+                module: ModuleId(0),
+                name: "Range".into(),
+                name_span: Span::new(0, 0),
+                docs: "An Int range produced by `a..b` or `a..=b`.".into(),
+                generics: 0,
+                generic_names: Vec::new(),
+                bounds: Vec::new(),
+                fields: vec![
+                    ("start".into(), Int),
+                    ("end".into(), Int),
+                    ("inclusive".into(), Bool),
+                ],
+                is_pub: true,
+                is_opaque: false,
+                is_resource: false,
+                close: None,
+                span: Span::new(0, 0),
+            },
+            StructInfo {
+                module: ModuleId(0),
+                name: "Caps".into(),
+                name_span: Span::new(0, 0),
+                docs: "The root capability a launch hands to `fn main(caps: Caps)`.".into(),
+                generics: 0,
+                generic_names: Vec::new(),
+                bounds: Vec::new(),
+                fields: vec![("granted".into(), list(Str))],
+                is_pub: true,
+                is_opaque: true,
+                is_resource: false,
+                close: None,
+                span: Span::new(0, 0),
+            },
+        ];
 
         let enums = vec![
             EnumInfo {
@@ -2366,6 +2387,7 @@ impl World {
             prelude_fns: HashMap::new(),
             prelude_module: None,
             range,
+            caps,
             option,
             result,
             parse_error,
@@ -3583,6 +3605,12 @@ impl World {
                             return Ty::Error;
                         }
                         return Ty::Struct(self.range, Vec::new());
+                    }
+                    "Caps" => {
+                        if !arity(0, "Caps", diagnostics) {
+                            return Ty::Error;
+                        }
+                        return Ty::Struct(self.caps, Vec::new());
                     }
                     "List" => {
                         if !arity(1, "List", diagnostics) {

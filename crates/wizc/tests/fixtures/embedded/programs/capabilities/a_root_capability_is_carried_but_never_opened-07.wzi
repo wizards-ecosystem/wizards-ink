@@ -1,0 +1,5 @@
+fn main(caps: Caps) {
+    match caps {
+        Caps(granted: _paths) => {}
+    }
+}

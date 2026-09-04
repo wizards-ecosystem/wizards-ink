@@ -1,14 +1,18 @@
 use std::collections::VecDeque;
 
-use crate::check::Checked;
 use crate::check::types::Ty;
 use crate::check::world::Builtin as CompilerBuiltin;
+use crate::check::{Checked, MainAbi};
 use crate::interp::{ExecutionError, ModuleUnit};
 use crate::vm::code::{BodyId, Callee as CompilerCallee, Op, Root, ScalarType};
 use wizrt::{Body, Builtin, Callee, EncodeError, Image, Instruction, ValidationError, ValueType};
 
 pub fn build(checked: &Checked, units: &[ModuleUnit<'_>]) -> Result<Vec<u8>, BuildError> {
-    let main = checked.main_fn().ok_or(BuildError::MissingMain)?;
+    let entry_fn = checked.main_entry().ok_or(BuildError::MissingMain)?;
+    if entry_fn.abi == MainAbi::RootCaps {
+        return Err(BuildError::UnsupportedEntryCapability);
+    }
+    let main = entry_fn.function;
     let program = crate::vm::compile(checked, units).map_err(BuildError::Preparation)?;
     let entry = program
         .fn_body(main)
@@ -539,6 +543,7 @@ pub enum BuildError {
     Preparation(ExecutionError),
     AllocationFailed,
     MissingMain,
+    UnsupportedEntryCapability,
     UnsupportedEntryResult,
     UnsupportedBodyState {
         body: String,
@@ -564,6 +569,11 @@ impl std::fmt::Display for BuildError {
                 formatter.write_str("cannot allocate portable bytecode storage")
             }
             Self::MissingMain => formatter.write_str("program has no `fn main()`"),
+            Self::UnsupportedEntryCapability => formatter.write_str(
+                "portable bytecode v1 cannot encode the host-provided `Caps` this entry takes — \
+                 `wzi run` executes this program, a zero-parameter `fn main()` remains portable, \
+                 and the portable capability ABI is later versioned v0.3 work",
+            ),
             Self::UnsupportedEntryResult => {
                 formatter.write_str("portable bytecode v1 requires `main` to return `()`")
             }

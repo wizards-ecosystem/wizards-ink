@@ -8,6 +8,7 @@ change until this file is regenerated and reviewed.
 | Scope | Name | Signature | Implementation | Authority | Behavior | `scope deterministic` |
 | --- | --- | --- | --- | --- | --- | --- |
 | `prelude` | `Bool` | `type Bool` | type | — | — | allowed |
+| `prelude` | `Caps` | `pub opaque type Caps` | type | — | — | allowed |
 | `prelude` | `Channel` | `type Channel<T: Data>` | type | — | — | allowed |
 | `prelude` | `Deque` | `fn Deque<T>() -> Deque<T>` | primitive | — | — | allowed |
 | `prelude` | `Deque` | `type Deque<T>` | type | — | — | allowed |

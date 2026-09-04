@@ -142,10 +142,14 @@ impl<'a> Interp<'a> {
     // ---- entry points ----
 
     pub fn call_named_fn(&mut self, id: FnId) -> Flow<Value> {
+        self.call_named_fn_with(id, Vec::new())
+    }
+
+    pub(crate) fn call_named_fn_with(&mut self, id: FnId, args: Vec<Value>) -> Flow<Value> {
         let info = self.world().fn_info(id);
         let span = info.span;
         let module = info.module;
-        self.call_fn(id, Vec::new(), module, span)
+        self.call_fn(id, args, module, span)
     }
 
     pub fn call_test(&mut self, index: usize) -> Flow<()> {

@@ -1,0 +1,17 @@
+struct App {
+    caps: Caps
+}
+
+fn forward(caps: Caps) -> Caps {
+    caps
+}
+
+fn consume(_caps: Caps) {}
+
+fn main(caps: Caps) {
+    let copied = caps
+    let app = App(caps: forward(caps))
+    let held = [app.caps]
+    consume(held[0])
+    consume(copied)
+}

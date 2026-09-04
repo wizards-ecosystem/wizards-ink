@@ -1,0 +1,3 @@
+fn main(caps: inout Caps) {
+    let _held = caps
+}

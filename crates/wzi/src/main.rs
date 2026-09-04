@@ -13,6 +13,7 @@ use std::process::ExitCode;
 use clap::{Parser, Subcommand};
 use edit::{CommitChange, commit_changes};
 use wizc::api::Session;
+use wizc::authority::Launch;
 use wizc::check::Checked;
 use wizc::interp::{self, ModuleUnit};
 use wizc::project::{self, ModuleData};
@@ -696,11 +697,12 @@ fn analyze_at(entry: Option<&Path>) -> Result<Analyzed, project::LoadError> {
 }
 
 /// Launch-time attenuation: `--allow` shrinks what the program may do before it
-/// starts. The check is exhaustive because effects are *proved* — `main` takes
-/// no parameters, so nothing it can reach is outside its ground set
-/// ([docs/design/authority.md]).
-fn permitted(analyzed: &Analyzed, allow: &[String], deny_all: bool) -> Result<(), String> {
-    use wizc::authority::{Allowance, AllowanceError};
+/// starts, and what it permits becomes the root capability `main` receives
+/// ([docs/design/authority.md]). The check is exhaustive because effects are
+/// *proved*: receiving a `Caps` adds none, so nothing the entry can reach is
+/// outside its ground set.
+fn permitted(analyzed: &Analyzed, allow: &[String], deny_all: bool) -> Result<Launch, String> {
+    use wizc::authority::{Allowance, AllowanceError, LaunchRefusal};
     let world = analyzed.checked.world();
     let allowance = match Allowance::parse(world, allow, deny_all) {
         Ok(allowance) => allowance,
@@ -710,9 +712,9 @@ fn permitted(analyzed: &Analyzed, allow: &[String], deny_all: bool) -> Result<()
             // for `net:api.example.com`.
             let whole = grant.split(':').next().unwrap_or(grant.as_str());
             return Err(format!(
-                "error: `--allow {grant}` narrows an effect to one target, and narrowing is a \
-                 capability value rather than a flag — the capability runtime that carries one \
-                 arrives in v0.3. Grant the whole effect: `--allow {whole}`"
+                "error: `--allow {grant}` narrows an effect to one target, and narrowing is an \
+                 attenuation of the root capability rather than a flag — the root exists, but \
+                 nothing narrows it yet. Grant the whole effect: `--allow {whole}`"
             ));
         }
         Err(AllowanceError::Unknown(grant)) => {
@@ -721,29 +723,18 @@ fn permitted(analyzed: &Analyzed, allow: &[String], deny_all: bool) -> Result<()
             ));
         }
     };
-    let entry = analyzed.checked.entry();
-    let Some(main) = world
-        .module(entry)
-        .values
-        .get("main")
-        .and_then(wizc::check::world::ValueDef::sole_fn)
-    else {
-        return Ok(());
-    };
-    let needed = &analyzed.checked.effects().fns[main.0 as usize].ground;
-    let missing = allowance.missing(world, needed);
-    if missing.is_empty() {
-        return Ok(());
+    match Launch::authorize(&analyzed.checked, &allowance) {
+        Ok(launch) => Ok(launch),
+        Err(LaunchRefusal::Withheld(missing)) => Err(format!(
+            "error: this program uses {}, which you did not allow\n  = help: add {}, or drop the flags to grant everything it declares",
+            missing.join(", "),
+            missing
+                .iter()
+                .map(|effect| format!("--allow {effect}"))
+                .collect::<Vec<_>>()
+                .join(" ")
+        )),
     }
-    Err(format!(
-        "error: this program uses {}, which you did not allow\n  = help: add {}, or drop the flags to grant everything it declares",
-        missing.join(", "),
-        missing
-            .iter()
-            .map(|effect| format!("--allow {effect}"))
-            .collect::<Vec<_>>()
-            .join(" ")
-    ))
 }
 
 /// Every diagnostic, rendered.
@@ -934,10 +925,13 @@ fn run(
     if !report(&analyzed, false) {
         return ExitCode::FAILURE;
     }
-    if let Err(message) = permitted(&analyzed, allow, deny_all) {
-        eprintln!("{message}");
-        return ExitCode::FAILURE;
-    }
+    let launch = match permitted(&analyzed, allow, deny_all) {
+        Ok(launch) => launch,
+        Err(message) => {
+            eprintln!("{message}");
+            return ExitCode::FAILURE;
+        }
+    };
     // Nothing to run is a usage error, not a program that failed.
     let what = match file {
         Some(file) => file.display().to_string(),
@@ -956,9 +950,9 @@ fn run(
         let mut driver =
             wizc::runtime::ProductionDriver::new(program_args, seed, &mut stdout, &mut stderr);
         if tree_walk {
-            interp::run_main_with_driver(&analyzed.checked, &units, &mut driver)
+            interp::run_main_with_driver(&analyzed.checked, &units, &launch, &mut driver)
         } else {
-            wizc::vm::run_main_with_driver(&analyzed.checked, &units, &mut driver)
+            wizc::vm::run_main_with_driver(&analyzed.checked, &units, &launch, &mut driver)
         }
     };
     if let Some(error) = &outcome.entry_error {

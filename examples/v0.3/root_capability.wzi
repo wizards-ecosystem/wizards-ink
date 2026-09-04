@@ -1,0 +1,42 @@
+// The root capability: authority a program HOLDS rather than one it is
+// surrounded by. `Caps` is compiler-owned and `pub opaque`, so nothing in this
+// file can build one — the only `Caps` in the world is the one the launch that
+// authorized this run handed to `main`.
+
+// A capability is an ordinary value: it binds, copies, passes, returns, and
+// lives in a struct, because unforgeability rather than linearity is the
+// security property.
+struct Plugin {
+    name: String
+    caps: Caps
+}
+
+fn forward(caps: Caps) -> Caps {
+    caps
+}
+
+fn load(name: String, caps: Caps) -> Plugin {
+    Plugin(name: name, caps: forward(caps))
+}
+
+// What a plugin cannot do is as much of the point as what it can. `caps` has no
+// constructor, no readable fields, no `Show`, no `Eq`, and no structural
+// pattern, so code you handed nothing holds nothing.
+fn describe(name: String) -> String {
+    "{name} holds the root"
+}
+
+fn main(caps: Caps) uses io {
+    let copied = caps
+    let first = load("reporter", caps)
+    let second = load("auditor", copied)
+    print(describe(first.name))
+    print(describe(second.name))
+}
+
+test "a plugin is named by what loaded it" {
+    // Test blocks take no arguments and there is no way to make a `Caps`, so a
+    // test reaches the parts that do not need one. Handing authority to `wzi
+    // test` is the next slice, not this one.
+    assert describe("reporter") == "reporter holds the root"
+}

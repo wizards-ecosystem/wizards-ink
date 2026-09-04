@@ -93,11 +93,11 @@ jobs:
       - run: cargo build --release --locked
       - name: every example checks, with warnings fatal
         run: |
-          for file in examples/v0.1/*.wzi examples/v0.2/*.wzi; do
+          for file in examples/v0.1/*.wzi examples/v0.2/*.wzi examples/v0.3/*.wzi; do
             ./target/release/wzi check --deny-warnings "$file"
           done
       - name: every example is already in canonical form
-        run: ./target/release/wzi fmt --check examples/v0.1 examples/v0.2
+        run: ./target/release/wzi fmt --check examples/v0.1 examples/v0.2 examples/v0.3
       - name: portable artifact is reproducible across clean directories
         run: |
           first=$(mktemp -d)

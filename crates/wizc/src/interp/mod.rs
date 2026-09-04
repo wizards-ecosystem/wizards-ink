@@ -8,10 +8,12 @@ mod key;
 use std::io::Write;
 
 use crate::ast;
-use crate::check::Checked;
+use crate::authority::Launch;
 use crate::check::types::ModuleId;
+use crate::check::{Checked, MainAbi, MainEntry};
 use crate::span::Span;
 use eval::{Interp, Signal};
+use value::{Value, WzList};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ExecutionError {
@@ -222,8 +224,9 @@ pub fn run_main(
     out: &mut dyn Write,
 ) -> Result<(), String> {
     let mut stderr = Vec::new();
+    let launch = Launch::unflagged(checked);
     let mut driver = crate::runtime::ProductionDriver::new(args, seed, out, &mut stderr);
-    let outcome = run_main_with_driver(checked, units, &mut driver);
+    let outcome = run_main_with_driver(checked, units, &launch, &mut driver);
     drop(driver);
     production_result(outcome, &stderr)
 }
@@ -238,9 +241,27 @@ pub(crate) fn production_result(outcome: RunOutcome, stderr: &[u8]) -> Result<()
     }
 }
 
+/// What the checked entry ABI takes, built once for every backend.
+///
+/// The language has no constructor for `Caps`, and this is the only place one
+/// is made: an authorized launch is the whole supply of root authority.
+pub(crate) fn entry_args(checked: &Checked, entry: MainEntry, launch: &Launch) -> Vec<Value> {
+    match entry.abi {
+        MainAbi::Ambient => Vec::new(),
+        MainAbi::RootCaps => {
+            let granted = launch.root().effects().iter().cloned().map(Value::str);
+            vec![Value::Struct {
+                id: checked.world().caps,
+                fields: heap::Heap::new(vec![Value::List(WzList::from_values(granted))]),
+            }]
+        }
+    }
+}
+
 pub fn run_main_with_driver(
     checked: &Checked,
     units: &[ModuleUnit],
+    launch: &Launch,
     driver: &mut dyn crate::runtime::RuntimeDriver,
 ) -> RunOutcome {
     if let Err(error) = validate_execution(checked, units) {
@@ -252,7 +273,7 @@ pub fn run_main_with_driver(
         };
     }
     let entry = checked.entry;
-    let Some(main) = checked.main_fn() else {
+    let Some(main) = checked.main_entry() else {
         driver.finish();
         return RunOutcome {
             code: 1,
@@ -263,9 +284,10 @@ pub fn run_main_with_driver(
             )),
         };
     };
+    let args = entry_args(checked, main, launch);
     let result = {
         let mut interp = Interp::new(checked, units, driver);
-        interp.call_named_fn(main)
+        interp.call_named_fn_with(main.function, args)
     }
     .map_err(|signal| match *signal {
         Signal::Panic(panic) => Box::new(panic),

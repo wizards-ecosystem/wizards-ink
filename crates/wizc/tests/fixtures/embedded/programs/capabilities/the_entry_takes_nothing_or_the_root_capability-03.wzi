@@ -1,0 +1,5 @@
+fn consume(_caps: Caps) {}
+
+fn main(caps: Caps) {
+    consume(caps)
+}

@@ -522,11 +522,15 @@ impl<'a> Vm<'a> {
     }
 
     pub fn call_named_fn(&mut self, id: FnId) -> Trap<Value> {
+        self.call_named_fn_with(id, Vec::new())
+    }
+
+    pub(crate) fn call_named_fn_with(&mut self, id: FnId, args: Vec<Value>) -> Trap<Value> {
         let info = self.checked.world.fn_info(id);
         let (module, span, name) = (info.module, info.span, info.name.clone());
         let body = self.program.fns[id.0 as usize];
         Rc::make_mut(&mut self.stack).push(StackEntry { name, module, span });
-        let result = self.run_root(body);
+        let result = self.run_root(body, args);
         Rc::make_mut(&mut self.stack).pop();
         result
     }
@@ -550,6 +554,10 @@ impl<'a> Vm<'a> {
         let body = self.program.fns[id.0 as usize];
         let registers = self.program.body(body).registers as usize;
         let slots = self.checked.tables(module).bodies[&info.body].slots as usize;
+        assert!(
+            info.params.is_empty(),
+            "a session renders its own ambient `main`, so nothing is passed to resume"
+        );
         assert!(
             state.slots.len() <= slots,
             "a resumed main cannot lose locals while its source only grows"
@@ -635,7 +643,7 @@ impl<'a> Vm<'a> {
         let name = format!("test \"{}\"", info.name);
         let body = self.program.tests[index];
         Rc::make_mut(&mut self.stack).push(StackEntry { name, module, span });
-        self.run_root(body)?;
+        self.run_root(body, Vec::new())?;
         Rc::make_mut(&mut self.stack).pop();
         Ok(())
     }
@@ -1057,12 +1065,17 @@ impl<'a> Vm<'a> {
 
     /// Runs one body as the program's first green thread, and keeps the
     /// scheduler turning until that thread is done.
-    fn run_root(&mut self, body: BodyId) -> Trap<Value> {
+    fn run_root(&mut self, body: BodyId, args: Vec<Value>) -> Trap<Value> {
         let info = self.program.body(body);
         let (module, span) = (info.module, info.span);
+        assert_eq!(
+            args.len(),
+            info.params as usize,
+            "the root frame takes exactly the parameters its body declares"
+        );
         self.push_frame(
             body,
-            Vec::new(),
+            args,
             Vec::new(),
             Ret {
                 dst: 0,
@@ -4661,6 +4674,62 @@ mod tests {
         let mut vm = Vm::new(&program, &checked, &mut driver).expect("program matches its check");
         assert!(vm.call_named_fn(main).is_ok(), "the program panicked");
         (vm.tasks.len(), vm.scopes.len())
+    }
+
+    /// The native path is entered per region, and an aggregate register is
+    /// opaque to it, so a root that is copied, forwarded, stored in a struct
+    /// and read back out is the case that would break if the fallback lost it.
+    #[cfg(not(target_family = "wasm"))]
+    #[test]
+    fn native_execution_carries_the_root_capability() {
+        let source = include_str!(
+            "../../tests/fixtures/embedded/programs/capabilities/native_execution_carries_the_root_capability-01.wzi"
+        );
+        let modules = project::with_prelude(vec![project::analyze_source(
+            "main",
+            "main.wzi",
+            source.to_string(),
+        )]);
+        let checked = project::check_modules(&modules, 0);
+        assert!(
+            checked
+                .module_tables()
+                .iter()
+                .all(|tables| tables.diagnostics.is_empty()),
+            "fixture must check"
+        );
+        let units: Vec<ModuleUnit> = modules.iter().map(|m| m.unit()).collect();
+        let program = crate::vm::compile(&checked, &units).expect("program is executable");
+        let native = crate::native::NativeProgram::compile(&program).expect("native program");
+        let entry = checked.main_entry().expect("a capability entry");
+        let launch = crate::authority::Launch::unflagged(&checked);
+
+        let mut outputs = Vec::new();
+        for use_native in [false, true] {
+            let mut out = Vec::new();
+            let mut stderr = Vec::new();
+            let mut driver = crate::runtime::ProductionDriver::new(
+                Vec::new(),
+                crate::interp::eval::TEST_SEED,
+                &mut out,
+                &mut stderr,
+            );
+            let args = crate::interp::entry_args(&checked, entry, &launch);
+            let result = {
+                let mut vm = if use_native {
+                    Vm::new_native(&program, &checked, &mut driver, &native)
+                        .expect("native program matches its bytecode")
+                } else {
+                    Vm::new(&program, &checked, &mut driver).expect("program matches its check")
+                };
+                vm.call_named_fn_with(entry.function, args)
+            };
+            assert!(result.is_ok(), "native = {use_native}");
+            drop(driver);
+            outputs.push(String::from_utf8(out).expect("guest stdout is UTF-8"));
+        }
+        assert_eq!(outputs[0], outputs[1]);
+        assert_eq!(outputs[0], "3\n");
     }
 
     #[test]

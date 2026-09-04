@@ -132,6 +132,61 @@ fn v02_examples_check_clean() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
+// ---- the v0.3 corpus ----
+
+#[test]
+fn v03_examples_lex_and_parse_clean() {
+    let mut failures = Vec::new();
+    for path in corpus("v0.3") {
+        let source = std::fs::read_to_string(&path).expect("readable example");
+        let lexed = lexer::lex(&source);
+        let parsed = parser::parse(&source, &lexed);
+        for d in lexed.diagnostics.iter().chain(&parsed.diagnostics) {
+            failures.push(format!("{}: [{}] {}", path.display(), d.code, d.message));
+        }
+        if parsed.tree.reconstruct(&lexed, &source) != source {
+            failures.push(format!("{}: syntax tree is not lossless", path.display()));
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "{}",
+        failures.join(
+            "
+"
+        )
+    );
+}
+
+#[test]
+fn v03_examples_check_clean() {
+    let mut failures = Vec::new();
+    for path in corpus("v0.3") {
+        let source = std::fs::read_to_string(&path).expect("readable example");
+        let lexed = lexer::lex(&source);
+        let parsed = parser::parse(&source, &lexed);
+        let lowered = lower::lower(&source, &lexed, &parsed.tree);
+        for d in &lowered.diagnostics {
+            failures.push(format!("{}: [{}] {}", path.display(), d.code, d.message));
+        }
+        let name = path.file_stem().unwrap().to_string_lossy().to_string();
+        let checked = wizc::check::check_program(&[(name, &lowered.module)], 0);
+        for tables in checked.module_tables() {
+            for d in &tables.diagnostics {
+                failures.push(format!("{}: [{}] {}", path.display(), d.code, d.message));
+            }
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "{}",
+        failures.join(
+            "
+"
+        )
+    );
+}
+
 #[test]
 fn the_prelude_holds_itself_to_the_corpus_standard() {
     // The prelude is Wizzy source like any other, so it checks clean, is

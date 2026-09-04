@@ -39,8 +39,9 @@ pub fn run_main(
     out: &mut dyn Write,
 ) -> Result<(), String> {
     let mut stderr = Vec::new();
+    let launch = crate::authority::Launch::unflagged(checked);
     let mut driver = crate::runtime::ProductionDriver::new(args, seed, out, &mut stderr);
-    let outcome = run_main_with_driver(checked, units, &mut driver);
+    let outcome = run_main_with_driver(checked, units, &launch, &mut driver);
     drop(driver);
     crate::interp::production_result(outcome, &stderr)
 }
@@ -48,6 +49,7 @@ pub fn run_main(
 pub fn run_main_with_driver(
     checked: &Checked,
     units: &[ModuleUnit],
+    launch: &crate::authority::Launch,
     driver: &mut dyn crate::runtime::RuntimeDriver,
 ) -> crate::interp::RunOutcome {
     if let Err(error) = crate::interp::validate_execution(checked, units) {
@@ -59,7 +61,7 @@ pub fn run_main_with_driver(
         };
     }
     let entry = checked.entry;
-    let Some(main) = checked.main_fn() else {
+    let Some(main) = checked.main_entry() else {
         driver.finish();
         return crate::interp::RunOutcome {
             code: 1,
@@ -70,6 +72,7 @@ pub fn run_main_with_driver(
             )),
         };
     };
+    let args = crate::interp::entry_args(checked, main, launch);
     let program = match compile(checked, units) {
         Ok(program) => program,
         Err(error) => {
@@ -83,7 +86,7 @@ pub fn run_main_with_driver(
     };
     let result = {
         let mut vm = Vm::new_validated(&program, checked, driver);
-        vm.call_named_fn(main)
+        vm.call_named_fn_with(main.function, args)
     };
     crate::interp::main_outcome(result, checked, units, driver)
 }

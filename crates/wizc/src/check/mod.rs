@@ -19,6 +19,19 @@ use crate::diagnostics::{Diagnostic, Severity};
 use types::{ConstId, EnumId, FnId, ModuleId, StructId, Ty};
 use world::World;
 
+/// What a launch hands `main`. The checker decides it; everyone else reads it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum MainAbi {
+    Ambient,
+    RootCaps,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct MainEntry {
+    pub function: FnId,
+    pub abi: MainAbi,
+}
+
 /// A whole checked program: the entry module plus everything it imports.
 #[derive(Debug)]
 pub struct Checked {
@@ -27,6 +40,7 @@ pub struct Checked {
     pub(crate) const_tys: Vec<Ty>,
     pub(crate) effects: effect_check::EffectAnalysis,
     pub(crate) entry: ModuleId,
+    main: Option<MainEntry>,
     const_graph: ConstGraph,
     execution_modules: Option<Vec<ExecutionModule>>,
     execution_identity: Arc<()>,
@@ -73,12 +87,14 @@ impl Checked {
         &self.module_tables[module.0 as usize - crate::check::world::STD_MODULES]
     }
 
+    /// The entry point, if one checked. A rejected signature has no ABI to guess.
+    pub fn main_entry(&self) -> Option<MainEntry> {
+        self.main
+    }
+
     /// The entry module's `fn main`, if it has one.
     pub fn main_fn(&self) -> Option<crate::check::types::FnId> {
-        match self.world.module(self.entry).values.get("main") {
-            Some(def) => def.sole_fn(),
-            None => None,
-        }
+        self.main.map(|entry| entry.function)
     }
 
     pub fn has_errors(&self) -> bool {
@@ -455,6 +471,7 @@ fn check_all(modules: &[(String, &ast::Module)], entry: usize, prelude_index: us
 
     let entry_index = if entry < ids.len() { entry } else { 0 };
     let entry_id = ids[entry_index];
+    let mut main = None;
     if entry >= ids.len() {
         tables[entry_index].diagnostics.push(Diagnostic::error(
             "invalid-entry-module",
@@ -466,7 +483,7 @@ fn check_all(modules: &[(String, &ast::Module)], entry: usize, prelude_index: us
             ),
         ));
     } else {
-        validate_main(&world, entry_id, &mut tables[entry_index]);
+        main = validate_main(&world, entry_id, &mut tables[entry_index]);
     }
 
     // Effects read the resolution tables, so they are only meaningful once
@@ -503,13 +520,14 @@ fn check_all(modules: &[(String, &ast::Module)], entry: usize, prelude_index: us
         const_tys,
         effects,
         entry: entry_id,
+        main,
         const_graph,
         execution_modules: None,
         execution_identity: Arc::new(()),
     }
 }
 
-fn validate_main(world: &World, entry: ModuleId, tables: &mut ModuleTables) {
+fn validate_main(world: &World, entry: ModuleId, tables: &mut ModuleTables) -> Option<MainEntry> {
     let set = world
         .module(entry)
         .values
@@ -518,8 +536,7 @@ fn validate_main(world: &World, entry: ModuleId, tables: &mut ModuleTables) {
         .unwrap_or_default();
     // A name carries several functions, told apart by their first argument
     // ([ADR-0037](../../../../docs/decisions/0037-surface-forks.md) §2). `main`
-    // takes no arguments, so there is nothing to tell two of them apart by —
-    // and it is the entry point, of which there is one.
+    // is the entry point, of which there is one, whichever ABI it takes.
     if set.len() > 1 {
         let info = world.fn_info(set[1]);
         tables.diagnostics.push(Diagnostic::error(
@@ -527,11 +544,9 @@ fn validate_main(world: &World, entry: ModuleId, tables: &mut ModuleTables) {
             info.span,
             "`main` is the entry point, so a program has exactly one",
         ));
-        return;
+        return None;
     }
-    let Some(id) = set.first().copied() else {
-        return;
-    };
+    let id = set.first().copied()?;
     let info = world.fn_info(id);
     let result_main = matches!(
         &info.ret,
@@ -547,12 +562,37 @@ fn validate_main(world: &World, entry: ModuleId, tables: &mut ModuleTables) {
                     &[],
                 )
     );
-    if !info.params.is_empty() || info.generics > 0 || !(info.ret.is_unit() || result_main) {
+    let abi = main_abi(world, info);
+    if abi.is_none() || info.generics > 0 || !(info.ret.is_unit() || result_main) {
         tables.diagnostics.push(Diagnostic::error(
             "main-signature",
             info.span,
-            "`main` takes no parameters and returns `()` or `Result<(), E>` where `E: Show`",
+            "`main` takes no parameters or one by-value `Caps`, and returns `()` or \
+             `Result<(), E>` where `E: Show`",
         ));
+        return None;
+    }
+    Some(MainEntry {
+        function: id,
+        abi: abi?,
+    })
+}
+
+/// Which entry ABI a signature's parameters name, if either.
+///
+/// Nominal identity, not the spelling: a `Caps` that is not the compiler's own
+/// is an ordinary type and does not open the entry.
+fn main_abi(world: &World, info: &world::FnInfo) -> Option<MainAbi> {
+    match info.params.as_slice() {
+        [] => Some(MainAbi::Ambient),
+        [root]
+            if !root.inout
+                && root.default.is_none()
+                && matches!(&root.ty, Ty::Struct(id, args) if *id == world.caps && args.is_empty()) =>
+        {
+            Some(MainAbi::RootCaps)
+        }
+        _ => None,
     }
 }
 

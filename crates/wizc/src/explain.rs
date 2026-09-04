@@ -1324,7 +1324,16 @@ See docs/spec/03-types.md.",
     (
         "main-signature",
         "\
-`fn main()` takes no parameters and returns nothing.
+A program has exactly one entry, written one of four ways:
+
+    fn main()
+    fn main() -> Result<(), E>          where E: Show
+    fn main(caps: Caps)
+    fn main(caps: Caps) -> Result<(), E> where E: Show
+
+`Caps` is the root capability, minted by the launch that authorized the run and
+passed by value. It takes no label, no default, and no `inout`, and `main` is
+never generic.
 
 Program arguments come from `std.env`, and a failure exits through a panic or an
 explicit exit rather than a returned code.

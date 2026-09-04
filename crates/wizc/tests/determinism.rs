@@ -9,6 +9,7 @@
 //! Production, simulation, replay, and static owner checking cross one driver
 //! boundary; capability-valued sources remain the next phase.
 
+use wizc::authority::Launch;
 use wizc::interp::{self, ModuleUnit};
 use wizc::project::{self, ModuleData};
 use wizc::runtime::{RuntimeDriver, ScheduleStrategy, ScriptedFault, SimulationDriver};
@@ -319,9 +320,11 @@ fn both_backends_observe_the_same_simulated_host_world() {
     };
 
     let mut tree = configured();
-    let tree_outcome = interp::run_main_with_driver(&checked, &units, &mut tree);
+    let tree_outcome =
+        interp::run_main_with_driver(&checked, &units, &Launch::unflagged(&checked), &mut tree);
     let mut vm = configured();
-    let vm_outcome = wizc::vm::run_main_with_driver(&checked, &units, &mut vm);
+    let vm_outcome =
+        wizc::vm::run_main_with_driver(&checked, &units, &Launch::unflagged(&checked), &mut vm);
     assert_eq!(tree_outcome.code, 0);
     assert_eq!(vm_outcome.code, 0);
     assert_eq!(tree.stdout, vm.stdout);
@@ -377,9 +380,11 @@ fn scripted_host_faults_map_to_guest_results_on_both_backends() {
     };
 
     let mut tree = configured();
-    let tree_outcome = interp::run_main_with_driver(&checked, &units, &mut tree);
+    let tree_outcome =
+        interp::run_main_with_driver(&checked, &units, &Launch::unflagged(&checked), &mut tree);
     let mut vm = configured();
-    let vm_outcome = wizc::vm::run_main_with_driver(&checked, &units, &mut vm);
+    let vm_outcome =
+        wizc::vm::run_main_with_driver(&checked, &units, &Launch::unflagged(&checked), &mut vm);
     assert_eq!(tree_outcome, vm_outcome);
     assert_eq!(tree_outcome.code, 0);
     assert_eq!(tree.stdout, "denied:/input\nloaded\n");
@@ -418,20 +423,23 @@ fn a_recorded_concurrent_run_replays_decisions_and_effects() {
     let units = units(&modules);
 
     let mut seeded = SimulationDriver::new(1234);
-    let outcome = wizc::vm::run_main_with_driver(&checked, &units, &mut seeded);
+    let outcome =
+        wizc::vm::run_main_with_driver(&checked, &units, &Launch::unflagged(&checked), &mut seeded);
     assert_eq!(outcome.code, 0);
     let recording = seeded.recording();
     assert!(!recording.decisions.is_empty());
 
     let mut replay = SimulationDriver::replay(recording);
-    let replayed = wizc::vm::run_main_with_driver(&checked, &units, &mut replay);
+    let replayed =
+        wizc::vm::run_main_with_driver(&checked, &units, &Launch::unflagged(&checked), &mut replay);
     assert_eq!(replayed.code, 0);
     assert_eq!(seeded.stdout, replay.stdout);
     assert_eq!(replay.divergence(), None);
 
     let mut fifo = SimulationDriver::new(0);
     fifo.strategy = ScheduleStrategy::Fifo;
-    let fifo_outcome = wizc::vm::run_main_with_driver(&checked, &units, &mut fifo);
+    let fifo_outcome =
+        wizc::vm::run_main_with_driver(&checked, &units, &Launch::unflagged(&checked), &mut fifo);
     assert_eq!(fifo_outcome.code, 0);
     assert_eq!(fifo.stdout, seeded.stdout);
 }

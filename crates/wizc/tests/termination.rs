@@ -1,5 +1,6 @@
 //! Process termination is structured unwind, returned as data by both runtimes.
 
+use wizc::authority::Launch;
 use wizc::interp::{self, ModuleUnit, RunOutcome};
 use wizc::project::{self, ModuleData};
 use wizc::runtime::{RuntimeDriver, SimulationDriver};
@@ -50,9 +51,19 @@ fn both(source: &str) -> (Observation, Observation) {
     let (modules, checked) = checked(source);
     let units = units(&modules);
     let mut tree_driver = SimulationDriver::new(7);
-    let tree_outcome = interp::run_main_with_driver(&checked, &units, &mut tree_driver);
+    let tree_outcome = interp::run_main_with_driver(
+        &checked,
+        &units,
+        &Launch::unflagged(&checked),
+        &mut tree_driver,
+    );
     let mut vm_driver = SimulationDriver::new(7);
-    let vm_outcome = wizc::vm::run_main_with_driver(&checked, &units, &mut vm_driver);
+    let vm_outcome = wizc::vm::run_main_with_driver(
+        &checked,
+        &units,
+        &Launch::unflagged(&checked),
+        &mut vm_driver,
+    );
     (
         observed(tree_driver, tree_outcome),
         observed(vm_driver, vm_outcome),
@@ -251,7 +262,8 @@ fn an_exit_from_a_spawned_task_unwinds_the_whole_machine() {
     let (modules, checked) = checked(source);
     let units = units(&modules);
     let mut driver = SimulationDriver::new(11);
-    let outcome = wizc::vm::run_main_with_driver(&checked, &units, &mut driver);
+    let outcome =
+        wizc::vm::run_main_with_driver(&checked, &units, &Launch::unflagged(&checked), &mut driver);
     assert_eq!(outcome.code, 6);
     assert!(outcome.failure.is_none(), "{:?}", outcome.failure);
     assert_eq!(driver.requested_exits(), [6]);

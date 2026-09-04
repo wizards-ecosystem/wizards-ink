@@ -4,18 +4,18 @@
 //! effect system**, so it cannot lie. Layer 3 is the launch flags below, which
 //! shrink what a program is permitted before it starts.
 //!
-//! What is here is the part that needs only proved effects. Capability
-//! *values* — the root `Caps` handed to `main`, attenuated by ordinary
-//! methods — are Layer 2 and arrive with the v0.3 runtime. Until they do, a
-//! flag is enforced entirely before `main`: a program that would exceed it
+//! A flag is enforced entirely before `main`: a program that would exceed it
 //! does not start. Nothing traps at runtime, and nothing needs to — the
-//! effects a run can have are the ones the clause proves it has.
+//! effects a run can have are the ones the clause proves it has. What that
+//! check admits it now also materializes, as the [`Launch`] carrying the root
+//! capability. Attenuating that root is still Layer 2 work and unbuilt.
 
 use std::collections::BTreeSet;
 
 use serde::Serialize;
 
 use crate::api::Session;
+use crate::check::Checked;
 use crate::check::effects::EffectSet;
 use crate::check::types::FnId;
 use crate::check::world::World;
@@ -259,4 +259,86 @@ impl Allowance {
         out.dedup();
         out
     }
+}
+
+/// The authority a launch materialized: the exact ground effects the checked
+/// entry needs and the allowance covered, canonical.
+///
+/// Least authority, not the command line's spelling: `--allow fs` on a program
+/// that reads grants `fs.read` and nothing else, so a later `fs.write` is a
+/// grant nobody made.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RootGrant {
+    effects: Vec<String>,
+}
+
+impl RootGrant {
+    pub fn effects(&self) -> &[String] {
+        &self.effects
+    }
+}
+
+/// A launch that was authorized, and therefore may mint a root capability.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Launch {
+    root: RootGrant,
+}
+
+/// Why a launch was refused, before anything ran.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LaunchRefusal {
+    /// Effects the entry needs that the allowance withheld, sorted.
+    Withheld(Vec<String>),
+}
+
+impl Launch {
+    /// Checks an allowance against the entry's inferred ground effects, and on
+    /// success materializes what it granted.
+    ///
+    /// A program with no entry to check gets an empty root; whether that is a
+    /// usage error belongs to whoever asked to run it.
+    pub fn authorize(checked: &Checked, allowance: &Allowance) -> Result<Launch, LaunchRefusal> {
+        let missing = allowance.missing(checked.world(), &required(checked));
+        if !missing.is_empty() {
+            return Err(LaunchRefusal::Withheld(missing));
+        }
+        Ok(Launch {
+            root: RootGrant {
+                effects: granted(checked),
+            },
+        })
+    }
+
+    /// The launch a run with no narrowing flags performs.
+    pub fn unflagged(checked: &Checked) -> Launch {
+        Launch {
+            root: RootGrant {
+                effects: granted(checked),
+            },
+        }
+    }
+
+    pub fn root(&self) -> &RootGrant {
+        &self.root
+    }
+}
+
+fn required(checked: &Checked) -> EffectSet {
+    match checked.main_entry() {
+        Some(entry) => checked.effects().fns[entry.function.0 as usize]
+            .ground
+            .clone(),
+        None => EffectSet::new(),
+    }
+}
+
+fn granted(checked: &Checked) -> Vec<String> {
+    let world = checked.world();
+    let mut effects: Vec<String> = required(checked)
+        .iter()
+        .map(|id| world.effects.path(id).to_string())
+        .collect();
+    effects.sort();
+    effects.dedup();
+    effects
 }
