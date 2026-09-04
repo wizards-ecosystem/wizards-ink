@@ -19,7 +19,7 @@ completed roadmap gate it corresponds to rather than a maturity claim
 | Tree walker | The reference interpreter | Shared non-concurrent subset only; it refuses concurrency explicitly |
 | Bytecode VM | The default runner for `run` and `test` | Where structured concurrency lives |
 | Effects | Rank-1 inference across the call graph; `uses` checked both ways | Effect rows in stored function types are v0.3 |
-| Authority | Compiler-computed report; whole-program `--allow` narrowing at launch | Capability values, scoped grants, and package approval are v0.3 |
+| Authority | Compiler-computed report; whole-program `--allow` and `--deny-all` narrowing at launch, for `run`, `test` and `repl`; the root `Caps` it authorizes handed to `fn main(caps: Caps)` | Attenuation, scoped grants, capability-taking primitives, and package approval are v0.3 |
 | Resources | Structural linearity, one unwind, derived reverse-order cleanup | No standard-library resource handles; some data positions stay forbidden |
 | Concurrency | Green tasks, scopes, channels, cancellation, deterministic simulation | One host thread; no shared mutable state; VM only |
 | Collections | Insertion-ordered maps and sets over one tombstoned representation | Maps never reach the native tier by design |

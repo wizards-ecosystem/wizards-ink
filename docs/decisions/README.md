@@ -130,6 +130,7 @@ date nor untracked prose silently wins.
 | [0120](0120-shadowing-yields-a-call-it-cannot-take.md) | Shadowing is decided per call: a tier that cannot take the call yields to the tiers it hid |
 | [0121](0121-an-inferred-type-has-a-ceiling.md) | An inferred type has a node ceiling, so growth that outruns its source is a mark rather than a hang |
 | [0122](0122-the-freeze-covers-what-compiles.md) | The syntax freeze fixes what an accepted program means; a form nothing compiles with is reserved, not frozen |
+| [0123](0123-a-root-grant-is-what-was-checked-and-permitted.md) | A launch materializes the root capability as exactly the effects the checked entry needs and the flags covered |
 | [0124](0124-source-is-what-it-renders.md) | A character that renders as nothing or reorders text is refused wherever it sits |
 
 ## Researched and not taken

@@ -1,5 +1,14 @@
 # What the v0.3 capability runtime may assume, 2026-09-02
 
+> **Completed 2026-09-03, first step only.** "The first thing v0.3 should build" below is
+> built: `fn main(caps: Caps)` receives a compiler-owned opaque root, materialized from the
+> launch that authorized it
+> ([ADR-0123](../decisions/0123-a-root-grant-is-what-was-checked-and-permitted.md),
+> [spec/09](../spec/09-modules.md), `crates/wizc/tests/capabilities.rs`). Everything under
+> "What v0.3 must not assume" still holds except the first bullet: there *is* an unforgeable
+> capability value now, and nothing attenuates it. This note records what changed; the
+> assessment below is left as it was written.
+
 The v0.3 tranche adds a root capability handed to `main` and an attenuation API
 ([ROADMAP](../../ROADMAP.md) under "v0.3: Authority + reach",
 [design/authority.md](../design/authority.md)). This record says what that work can rely

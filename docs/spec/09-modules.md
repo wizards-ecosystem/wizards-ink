@@ -162,11 +162,45 @@ hand-maintained subset.
 
 `map`, `filter`, `slice`, and `sort_by_key` are ordinary Wizzy functions in the prelude;
 callbacks therefore run on the guest stack and may suspend. Bootstrap operations include
-sorted `fs.list_dir`, exact non-newline `io.eprint`, and structured `exit`. An entry point
-is either `fn main()` or `fn main() -> Result<(), E>` where `E: Show`; `Err` writes the
-shown error to host stderr and returns process code 1. This is host outcome mapping, not
-an implicit guest `io` or `proc` operation
+sorted `fs.list_dir`, exact non-newline `io.eprint`, and structured `exit`.
+
+An entry point is one of four signatures:
+
+```wzi no-parse
+fn main()
+fn main() -> Result<(), E>            // where E: Show
+fn main(caps: Caps)
+fn main(caps: Caps) -> Result<(), E>  // where E: Show
+```
+
+`Err` writes the shown error to host stderr and returns process code 1. This is host
+outcome mapping, not an implicit guest `io` or `proc` operation
 ([ADR-0105](../decisions/0105-entry-errors-are-host-outcomes.md)).
+
+`Caps` is the **root capability**: a compiler-owned `pub opaque` prelude type whose only
+value is minted by the launch that authorized the run and passed to `main`
+([ADR-0123](../decisions/0123-a-root-grant-is-what-was-checked-and-permitted.md)). It
+stands for exactly the ground effects `main` was checked to need and the launch flags
+covered, canonicalized, so broader or reordered flags produce the same root and a
+namespace grant leaves no namespace behind. Handing it over is launch input rather than a
+guest operation: it emits no effect-trace event, draws no entropy, and makes no scheduling
+decision, so production, simulation, and replay all see the same value.
+
+The parameter is taken by value, carries no default, and `main` is never generic. What
+identifies it is the compiler's own nominal type, not the spelling: `Caps` is a reserved
+type name, so no module declares one, and no other type opens the entry ABI.
+
+Because [ADR-0081](../decisions/0081-opaque-types-seal-construction.md) seals it, guest
+code may bind, copy, pass, return, and store a `Caps`, which is `Copy`, but has no
+constructor, no field access, no structural pattern, and no `Show`, `Eq`, `Ord`, `Hash`, or
+`Data`. Attenuating it (`caps.fs.read_only(path)`) and capability-taking standard-library
+operations are later v0.3 work and do not exist. Portable bytecode v1 has a closed scalar
+entry contract and refuses this signature with a dedicated build error
+([portable bytecode](../design/portable-bytecode.md)); `wzi run` executes such a program,
+and a zero-parameter `main` remains portable.
+
+Test blocks take no arguments, and no expression makes a `Caps`, so a test body reaches
+only the ambient surface however its run was narrowed.
 
 `std.fs.Error` is the public transparent enum `NotFound(String)`,
 `PermissionDenied(String)`, or `Other(String)`. The first two payloads are the requested

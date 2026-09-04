@@ -288,12 +288,25 @@ drain; dynamic totals are exposed by `wizc::memory::runtime_counters`.
   relation and executable rule index. The generated prelude inventory is the exact
   compiler-owned standard surface. This is the completed boundary before packaging and
   the outer library ring begin.
-- **Capability runtime (next)**: root capability handed to `main`, attenuation API. The
-  **launch flags are already built**: `wzi run --allow io --allow fs.read` and
-  `--deny-all` shrink what a program may do, checked before `main` runs and exhaustive
-  because effects are checked; a *scoped* grant is refused rather than widened, because
-  narrowing to one target is a capability value (see
-  [docs/design/authority.md](docs/design/authority.md))
+- **Capability runtime (root bootstrap held; attenuation next)**: `fn main(caps: Caps)`
+  receives a compiler-owned `pub opaque` root capability that no program can construct,
+  minted by the launch that authorized the run and carried through ordinary parameter
+  machinery on the tree walker, the bytecode VM, and native execution. What it stands for
+  is the exact ground effects the checked entry needs and the flags covered
+  ([ADR-0123](docs/decisions/0123-a-root-grant-is-what-was-checked-and-permitted.md)), so
+  `--allow fs` on a program that reads leaves no `fs.write` behind it, and handing it over
+  is launch input rather than a driver operation: no trace event, no entropy, identical
+  under replay. The **launch flags were already built**: `wzi run --allow io --allow
+  fs.read` and `--deny-all` shrink what a program may do, checked before `main` runs and
+  exhaustive because effects are checked. Still unbuilt above the root: attenuation
+  (`caps.fs.read_only(path)`), capability-taking standard-library operations, and the
+  *scoped* grant, which is still refused rather than widened because narrowing to one
+  target is an attenuation operation that does not exist (see
+  [docs/design/authority.md](docs/design/authority.md)). Portable bytecode v1 refuses the
+  capability entry outright rather than erasing its parameter; `fn main()` is unchanged and
+  the v0.1/v0.2 corpus stays ambient. A test body cannot obtain a root, because test blocks
+  take no arguments and nothing constructs a `Caps`, so `wzi test` narrowing stays a
+  preflight over ambient authority
 - **Package manifests auto-derived from capture summaries**: `wzi capabilities` is built in
   both halves (what running it can do, what its public API can cause, each effect naming
   where it comes from), with full-authority-equivalent effects called out rather than

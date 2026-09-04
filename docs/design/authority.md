@@ -4,13 +4,15 @@ Decision: [ADR-0009](../decisions/0009-layered-authority.md), amended by
 [ADR-0018](../decisions/0018-research-pass-refinements.md) after the research pass
 ([research/authority.md](../research/authority.md)), and reconciled by
 [ADR-0080](../decisions/0080-uses-projects-nominal-captures.md),
-[ADR-0081](../decisions/0081-opaque-types-seal-construction.md), and
-[ADR-0083](../decisions/0083-one-runtime-driver.md).
+[ADR-0081](../decisions/0081-opaque-types-seal-construction.md),
+[ADR-0083](../decisions/0083-one-runtime-driver.md), and
+[ADR-0123](../decisions/0123-a-root-grant-is-what-was-checked-and-permitted.md).
 
 The compiler builds nominal capture summaries, launch attenuation, capability reporting,
-opaque representation boundaries, and the unified production/simulation/replay driver.
-Opaque capability values and scoped attenuation begin the next phase; the v0.3 capability
-runtime is not yet complete.
+opaque representation boundaries, the unified production/simulation/replay driver, and the
+**root capability handed to `main`**. Attenuating that root, scoped grants, and
+capability-taking standard-library operations are unbuilt; the v0.3 capability runtime is
+not yet complete.
 
 The original draft brief had four overlapping security mechanisms (effect labels,
 capability values, in-language `allow`/`deny` blocks, hand-written package manifests)
@@ -33,8 +35,22 @@ auditable; it does not, by itself, stop anything.
 
 ## Layer 2: capabilities are plain values (run time)
 
-Authority is **possession of an unforgeable value**. Effectful stdlib primitives require
-one:
+Authority is **possession of an unforgeable value**. The root of that possession is built:
+`fn main(caps: Caps)` receives a compiler-owned `pub opaque` value that no expression in
+the language can construct, minted by the launch that authorized the run and passed through
+ordinary parameter machinery on the tree walker, the bytecode VM, and native execution.
+What it stands for is fixed by
+[ADR-0123](../decisions/0123-a-root-grant-is-what-was-checked-and-permitted.md): exactly
+the ground effects the checked entry needs and the flags covered, canonicalized, so the
+command line decides *whether* a program starts and the check decides *with what*. Handing
+it over is launch input rather than a driver operation, so it leaves no trace event, draws
+no entropy, and replays identically.
+
+Everything below in this section, from attenuation to narrowing to a target to
+capability-taking primitives, is the design the root exists for and is **not built**.
+`fn main()` remains valid and unchanged, and the v0.1/v0.2 corpus is entirely ambient.
+
+Effectful stdlib primitives require one:
 
 ```wzi
 fn main(caps: Caps) uses io, fs.read, net {
@@ -82,23 +98,40 @@ wzi run untrusted.wzi --deny-all            # main's caps grant nothing
 ```
 
 **Built today, whole effects only.** A grant is a namespace, so `--allow fs` covers both
-halves of it, and the check happens *before* `main` runs: `main` takes no parameters, so
-nothing it can reach is outside its ground effect set, which makes refusing to start an
-exhaustive attenuation rather than a sampling one. A scoped grant
+halves of it, and the check happens *before* `main` runs. Nothing the entry can reach is
+outside its inferred ground effect set: receiving a `Caps` adds no effect, and no operation
+turns one into authority the check did not see, which makes refusing to start an exhaustive
+attenuation rather than a sampling one. A scoped grant
 (`--allow net:api.example.com`) is **refused with a message** rather than silently widened,
-because narrowing an effect to one target is a capability value and there are none yet.
+because narrowing an effect to one target is an attenuation operation, and those do not
+exist yet.
+
+The same two flags gate `wzi test` and `wzi repl`. A test run starts only when the ground
+effects of the selected test blocks are inside the grant, checked before any test runs; a
+session entry is refused before it runs when the clause `main` would then earn exceeds what
+the session was started with. `wzi capabilities` already reported what a program's tests
+could do; this is the enforcement half of that report.
+
+What a permitted launch then hands `main` is the root grant of
+[ADR-0123](../decisions/0123-a-root-grant-is-what-was-checked-and-permitted.md): exactly
+the checked entry's ground effects, canonicalized. `--allow fs` on a program that reads
+grants `fs.read` and leaves no `fs` for a later `fs.write` to be derived from, and running
+with no flags is a launch like any other rather than an absent one.
 
 Normatively: `--allow`/`--deny` **are** pre-`main` attenuation,
 `wzi run --allow net:H` ≡ wrapping `main` with `caps.with(net: caps.net.host(H))`. One
 attenuation semantics, one scope syntax, one error shape ("the capability you hold does
-not include X"), two entry points. Nothing in the language.
+not include X"), two entry points. Nothing in the language. The right-hand side of that
+equivalence is still unwritten: `caps.with` and `caps.net.host` do not exist, which is why
+the scoped grant is refused rather than honored.
 
 ## Layer 4: manifests (computed, never promised)
 
 `wzi capabilities` computes a package's requirement set from inferred capture summaries.
 The command consumes nominal origins/provenance, forwarded higher-order positions,
 cleanup type positions, behavior facets, and explicit unknown marks. Scoped capability
-attenuation remains future because capability values do not exist yet. The derivation rule
+attenuation remains future: the root value exists, but nothing narrows it yet, so there is
+no observed attenuation for a manifest to record. The derivation rule
 ([research/authority.md](../research/authority.md)):
 
 - **Categories are conservative by construction**: the union of the package's *ground effects* (effects of its

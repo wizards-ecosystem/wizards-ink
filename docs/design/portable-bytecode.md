@@ -118,6 +118,16 @@ formatting, iteration, indirect calls, `inout`, and structured concurrency with 
 error. Unsupported instructions confined to uncalled bodies do not contaminate an
 otherwise portable artifact.
 
+A capability-taking entry, `fn main(caps: Caps)`
+([spec/09](../spec/09-modules.md)), is refused here with its own build error rather than
+squeezed through the scalar contract. The root capability is a host-provided value, and
+version 1 has no way to encode one: erasing the parameter would run the entry without the
+root it was checked to receive, and passing a string standing for the grant would make an
+authority claim the runtime cannot enforce. `wzi run` executes such a program, a
+zero-parameter `main` stays portable, and the portable capability ABI belongs to a later
+versioned image. `wizrt` is unchanged by this: its verifier already requires an entry with
+no parameters, and that rule is part of what makes an artifact's entry shape unforgeable.
+
 This is a closed migration boundary, not a source subset interpreted by a second compiler.
 `wizc` first produces its checked VM program and then translates supported operations one
 for one. Adding an operation requires its portable representation, decoder validation,
