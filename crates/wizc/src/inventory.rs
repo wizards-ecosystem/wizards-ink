@@ -225,6 +225,16 @@ pub fn standard_inventory_markdown() -> String {
             entry.deterministic_scope,
         ));
     }
+    out.push_str(
+        "\n\
+         `std.random` is **reproducible and not cryptographically secure**. Every draw comes from\n\
+         one seeded generator, so a run replays exactly under `--seed` (ADR-0030), and that\n\
+         property is the opposite of what a secret needs: the seed is the wall clock unless one\n\
+         is given, and one observed output recovers every other. Never use it for a token, a\n\
+         nonce, a key, or a password. A separately named secure source, carrying its own effect\n\
+         so a manifest tells the two apart, arrives with the standard library's outer ring (see\n\
+         ROADMAP.md); until it does, Wizzy has no way to make a secret.\n",
+    );
     out
 }
 

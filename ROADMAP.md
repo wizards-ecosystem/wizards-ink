@@ -483,7 +483,11 @@ five were decided the same day; what follows is the work they schedule, not the 
   is also the Wasm backend: a Wizzy program *is* a component
 - `Json` as an additional derived trait ([ADR-0027](docs/decisions/0027-serialization.md))
 - The standard library's outer ring ([ADR-0028](docs/decisions/0028-stdlib-scope.md)),
-  each minting capability shipping with its simulated twin
+  each minting capability shipping with its simulated twin. It brings the secure random
+  source `std.random` is not, as a named neighbour under its own effect, so a manifest
+  tells a replayable draw from a secret; it lands before `net` does, because the first
+  network service will need a session token and must not reach for the replayable name
+  ([prelude inventory](docs/spec/prelude-inventory.md))
 - Flow-label inference, and `declassify` as a capability, inferred and displayed, written
   into source only when asserted ([ADR-0038](docs/decisions/0038-signature-disclosure.md))
 - `Shared<T>`, acyclic by type; `fip` inferred and displayed, checked identically on every

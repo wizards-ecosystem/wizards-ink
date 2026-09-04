@@ -11,7 +11,9 @@ Design and rationale: [design/effects.md](../design/effects.md).
 An **effect** in source is a nominal authority kind a function may exercise: `io`,
 `fs.read`, `fs.write`, `net`, `env`, `time`, `random`. A function's `uses` clause names
 the authority projection of its full capture summary, and the clause is a **promise**,
-which is the whole of why it is written down at all.
+which is the whole of why it is written down at all. `random` is the authority to draw
+from a seeded, replayable generator, never a secure one: what `std.random` promises is
+stated with its inventory ([prelude inventory](prelude-inventory.md)).
 
 ```wzi
 fn score(user: User) -> Int {

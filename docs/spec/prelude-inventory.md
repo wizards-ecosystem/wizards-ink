@@ -160,3 +160,11 @@ change until this file is regenerated and reviewed.
 | `std.random` | `int` | `fn int(Int, Int) -> Int` | primitive | random | state, nondeterministic | forbidden |
 | `std.time` | `now_ms` | `fn now_ms() -> Int` | primitive | time | state | forbidden |
 | `std.time` | `sleep_ms` | `fn sleep_ms(Int) -> ()` | primitive | time | state, suspend | forbidden |
+
+`std.random` is **reproducible and not cryptographically secure**. Every draw comes from
+one seeded generator, so a run replays exactly under `--seed` (ADR-0030), and that
+property is the opposite of what a secret needs: the seed is the wall clock unless one
+is given, and one observed output recovers every other. Never use it for a token, a
+nonce, a key, or a password. A separately named secure source, carrying its own effect
+so a manifest tells the two apart, arrives with the standard library's outer ring (see
+ROADMAP.md); until it does, Wizzy has no way to make a secret.
