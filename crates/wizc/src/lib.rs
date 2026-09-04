@@ -1,3 +1,7 @@
+// Three frontends frame JSON on stdout, so one stray `println!` anywhere in
+// the library corrupts every protocol frame. Every writer takes its stream.
+#![deny(clippy::print_stdout, clippy::print_stderr)]
+
 pub mod api;
 pub mod artifact;
 pub mod ast;
