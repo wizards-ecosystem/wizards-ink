@@ -108,7 +108,9 @@ impl FramePool {
             .iter_mut()
             .find(|(candidate, _)| *candidate == tag)?;
         let block = blocks.pop()?;
-        debug_assert_eq!(block.layout, layout);
+        // The tag keys the pool, so this holds by construction; it is checked
+        // in release too because every reuse below writes through it.
+        assert_eq!(block.layout, layout);
         self.count -= 1;
         Some(block)
     }
@@ -666,6 +668,14 @@ impl<T: 'static> Heap<T> {
                     .cast::<Node<T>>()
             }
         };
+        // SAFETY: a pooled block was allocated for this `T` with this layout
+        // (`take` checks both), and `initialized` means a live `Node<T>` sits
+        // in it. Its value is taken exactly once here; `retire` never pools a
+        // block whose value was already taken with `initialized` set. If
+        // `build` panics between the take and the write, the block leaks and
+        // is never handed out again, which is a leak rather than a double
+        // drop. A fresh block is uninitialized memory of the right layout,
+        // which `write` fills without reading.
         let previous = reused
             .filter(|block| block.initialized)
             .map(|_| unsafe { ManuallyDrop::take(&mut (*ptr.as_ptr()).value) });
@@ -704,10 +714,15 @@ impl<T: 'static> Heap<T> {
                     .cast::<Node<T>>()
             }
         };
+        // SAFETY: as in `new_built`. An initialized pooled block holds a live
+        // `Node<T>` nothing else references (its count reached zero, and the
+        // pool is per frame and per thread), so it is reset in place instead
+        // of dropped and rewritten; anything else is memory of the right
+        // layout that `write` initializes.
         unsafe {
             if reused.is_some_and(|block| block.initialized) {
                 let node = &mut *ptr.as_ptr();
-                debug_assert_eq!(node.header.tag, tag);
+                assert_eq!(node.header.tag, tag);
                 node.header.word.set(1);
                 node.drain = drain;
                 node.reset = reset;

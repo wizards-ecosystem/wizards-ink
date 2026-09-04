@@ -209,6 +209,31 @@ jobs:
           tool: cargo-audit@0.22.2
       - run: cargo audit --deny warnings
 
+  # Miri checks the aliasing and initialisation rules the hand-rolled heap and
+  # the detached runtime rely on, which passing tests say nothing about. It
+  # runs only what it can execute: Cranelift cannot, and the two exhaustive
+  # tests skipped by name are shaped for native speed, not an interpreter two
+  # orders of magnitude slower. Nightly, like the soak, for the same reason.
+  miri:
+    if: github.event_name == 'schedule' || inputs.run_soak
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c # nightly
+        with:
+          toolchain: nightly
+          components: miri
+      - uses: Swatinem/rust-cache@49a0bdc70d2e1b713ca9e2869b211fcce03d3c1c # v2
+        with:
+          key: miri
+      - run: cargo miri setup
+      - run: >-
+          cargo miri test -p wizrt --locked --
+          --skip every_single_byte_mutation_is_refused_or_canonical
+      - run: >-
+          cargo miri test -p wizc --lib --locked interp:: --
+          --skip every_recursive_heap_payload_drops_iteratively_on_a_small_stack
+
   # The gates too slow for every push: the generated-program differential, the
   # long soak, and the self-hosting rehearsal on both backends. Time spent here
   # finds more than a fixed budget on every push would.

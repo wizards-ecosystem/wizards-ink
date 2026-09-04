@@ -289,6 +289,11 @@ impl NativeIntMapData {
             (start..=self.entries.capacity()).contains(&len),
             "native map length stays within its initialized append window"
         );
+        // SAFETY: the emitted append sequence writes a whole entry into the
+        // spare slot and only then advances the view's length, so every slot
+        // in `start..len` was initialized by the JIT before it reported
+        // `len`; the assert above keeps `len` inside the capacity the view was
+        // handed. Nothing on the host touches `entries` while the region runs.
         if len > start {
             unsafe { self.entries.set_len(len) };
         }
@@ -546,6 +551,10 @@ impl PackedAggregate {
             (nodes.len()..=nodes.capacity()).contains(&len),
             "packed aggregate length stays within its initialized append window"
         );
+        // SAFETY: as for `sync_len` on a native map. The JIT writes each
+        // packed node into spare capacity before advancing the view's length,
+        // so `nodes.len()..len` is initialized, and the assert above bounds
+        // `len` by the capacity the view described.
         if len > nodes.len() {
             unsafe { nodes.set_len(len) };
         }
@@ -1433,8 +1442,11 @@ impl NativeObject {
                     (values.len()..=values.capacity()).contains(&len),
                     "native list length stays within its initialized append window"
                 );
+                // SAFETY: the JIT writes each spare slot before advancing
+                // `view.len`, so `values.len()..len` is initialized `i64`s,
+                // and the assert above bounds `len` by the capacity the view
+                // described. `values_mut` proved the storage unique.
                 if len > values.len() {
-                    // The JIT initializes each spare slot before advancing `view.len`.
                     unsafe { values.set_len(len) };
                 }
             }
@@ -2366,6 +2378,11 @@ impl NativeState {
         );
         let len =
             usize::try_from(self.tree_view.field_len).expect("native tree length fits the host");
+        // SAFETY: the two asserts above establish that the view still
+        // describes this allocation and that `field_len` lies inside the
+        // window `refresh_tree_view` published; the JIT writes each field
+        // slot before advancing `field_len`, so every slot below it is
+        // initialized.
         unsafe {
             tree.fields.set_len(len);
         }
