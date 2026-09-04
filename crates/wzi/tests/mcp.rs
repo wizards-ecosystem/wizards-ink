@@ -22,8 +22,6 @@ fn speak(lines: &[serde_json::Value]) -> Vec<serde_json::Value> {
     }
     std::fs::write(&path, &script).expect("a script for the server");
     let stdin = std::fs::File::open(&path).expect("reopen");
-    // Every program these sessions open lives under the temp directory, and
-    // the server answers only about what is under its root.
     let output: Output = Command::new(env!("CARGO_BIN_EXE_wzi"))
         .arg("mcp")
         .arg("--root")
@@ -368,11 +366,8 @@ fn a_tool_called_wrongly_answers_rather_than_dying() {
     let _ = std::fs::remove_dir_all(std::path::Path::new(&file).parent().expect("parent"));
 }
 
-/// The client of this server is a model, and a model reading a repository can
-/// be steered by what it reads. So the server answers about the directory it
-/// was started for and nothing else: an absolute path elsewhere is refused
-/// rather than opened, and `format`, which returns a whole file's text, never
-/// sees it.
+/// A model can be steered by what it reads, so a path outside the root is
+/// refused, and `format` never sees it.
 #[test]
 fn a_path_outside_the_root_is_refused_not_read() {
     let file = program("outside");

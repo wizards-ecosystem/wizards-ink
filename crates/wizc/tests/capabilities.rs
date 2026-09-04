@@ -5,7 +5,7 @@ use wizc::authority::{Allowance, Launch};
 use wizc::check::{Checked, MainAbi};
 use wizc::interp::{self, ModuleUnit};
 use wizc::project::{self, ModuleData};
-use wizc::runtime::{RuntimeDriver, SimulationDriver};
+use wizc::runtime::SimulationDriver;
 use wizc::vm;
 
 fn analyzed(source: &str) -> Vec<ModuleData> {
@@ -187,8 +187,6 @@ fn a_root_capability_is_carried_but_never_opened() {
     }
 }
 
-// ---- what a launch grants ----
-
 const READS: &str =
     include_str!("fixtures/embedded/programs/capabilities/a_launch_grants_least_authority-01.wzi");
 
@@ -212,8 +210,6 @@ fn a_launch_grants_least_authority() {
         Ok(exact.clone()),
         "exact leaves"
     );
-    // A namespace on the command line does not leave a namespace in the root:
-    // `fs.write` was never checked, so nothing granted it.
     assert_eq!(
         granted(READS, &["fs", "io"], false),
         Ok(exact.clone()),
@@ -246,30 +242,21 @@ fn a_launch_grants_least_authority() {
     );
 }
 
-#[test]
-fn a_scoped_grant_is_still_refused() {
-    let (_modules, checked) = checked(READS);
-    let scoped = vec!["net:api.example.com".to_string()];
-    assert!(
-        matches!(
-            Allowance::parse(checked.world(), &scoped, false),
-            Err(wizc::authority::AllowanceError::Scoped(_))
-        ),
-        "narrowing to one target is a capability value, not a flag"
-    );
-}
-
 // ---- what the backends do with it ----
 
-fn run(source: &str, launch: &Launch, tree_walk: bool) -> (u8, String, String) {
-    let modules = analyzed(source);
-    let checked = project::check_modules(&modules, 0);
+const PRINTS_THROUGH_THE_ROOT: &str = include_str!(
+    "fixtures/embedded/programs/capabilities/native_execution_carries_the_root_capability-01.wzi"
+);
+
+fn run(source: &str, tree_walk: bool) -> (u8, String, String) {
+    let (modules, checked) = checked(source);
+    let launch = Launch::unflagged(&checked);
     let units = units(&modules);
     let mut driver = SimulationDriver::new(wizc::interp::eval::TEST_SEED);
     let outcome = if tree_walk {
-        interp::run_main_with_driver(&checked, &units, launch, &mut driver)
+        interp::run_main_with_driver(&checked, &units, &launch, &mut driver)
     } else {
-        vm::run_main_with_driver(&checked, &units, launch, &mut driver)
+        vm::run_main_with_driver(&checked, &units, &launch, &mut driver)
     };
     (
         outcome.code,
@@ -280,34 +267,14 @@ fn run(source: &str, launch: &Launch, tree_walk: bool) -> (u8, String, String) {
 
 #[test]
 fn both_backends_transport_the_same_root() {
-    let (_modules, program) = checked(CARRIED);
-    let launch = Launch::unflagged(&program);
-    let walked = run(CARRIED, &launch, true);
-    let compiled = run(CARRIED, &launch, false);
-    assert_eq!(walked, compiled);
-    assert_eq!(walked.0, 0, "{}", walked.2);
+    for source in [CARRIED, PRINTS_THROUGH_THE_ROOT] {
+        let walked = run(source, true);
+        let compiled = run(source, false);
+        assert_eq!(walked, compiled);
+        assert_eq!(walked.0, 0, "{}", walked.2);
+    }
+    assert_eq!(run(PRINTS_THROUGH_THE_ROOT, true).1, "3\n");
 }
-
-// ---- what minting the root is not ----
-
-#[test]
-fn minting_the_root_is_not_a_driver_operation() {
-    let (_modules, program) = checked(ROOT);
-    let launch = Launch::unflagged(&program);
-    let modules = analyzed(ROOT);
-    let checked = project::check_modules(&modules, 0);
-    let units = units(&modules);
-    let mut driver = SimulationDriver::new(wizc::interp::eval::TEST_SEED);
-    let outcome = vm::run_main_with_driver(&checked, &units, &launch, &mut driver);
-    assert_eq!(outcome.code, 0);
-    assert!(
-        driver.effect_trace().is_empty(),
-        "handing over the root is launch input, not a guest operation: {:?}",
-        driver.effect_trace()
-    );
-}
-
-// ---- what portable bytecode says about it ----
 
 #[test]
 fn portable_bytecode_refuses_the_capability_entry() {

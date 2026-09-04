@@ -178,8 +178,7 @@ fn ordinary_nonconflicting_changes_fall_back_without_touching_the_target_in_plac
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    // A resolved file is a success whatever route resolved it. This used to
-    // say it had declined, on a file with nothing left to resolve.
+    // A resolved file is a success whatever route resolved it.
     assert!(
         output.stderr.is_empty(),
         "a clean merge said something was wrong: {}",

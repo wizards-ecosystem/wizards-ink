@@ -40,11 +40,8 @@ Authority is **possession of an unforgeable value**. The root of that possession
 the language can construct, minted by the launch that authorized the run and passed through
 ordinary parameter machinery on the tree walker, the bytecode VM, and native execution.
 What it stands for is fixed by
-[ADR-0123](../decisions/0123-a-root-grant-is-what-was-checked-and-permitted.md): exactly
-the ground effects the checked entry needs and the flags covered, canonicalized, so the
-command line decides *whether* a program starts and the check decides *with what*. Handing
-it over is launch input rather than a driver operation, so it leaves no trace event, draws
-no entropy, and replays identically.
+[ADR-0123](../decisions/0123-a-root-grant-is-what-was-checked-and-permitted.md) and
+stated in [spec/09](../spec/09-modules.md).
 
 Everything below in this section, from attenuation to narrowing to a target to
 capability-taking primitives, is the design the root exists for and is **not built**.
@@ -89,8 +86,10 @@ fn main(caps: Caps) uses io, fs.read, net {
 
 ## Layer 3: launch flags (the outer sandbox)
 
-The deleted `allow { } / deny { }` language blocks return as *how you run a program*,
-they simply shrink the root capability before `main` sees it:
+The deleted `allow { } / deny { }` language blocks return as *how you run a program*: a
+launch is refused unless the grant covers what the checked entry needs, and the root
+`main` receives is that need, not the grant
+([ADR-0123](../decisions/0123-a-root-grant-is-what-was-checked-and-permitted.md)):
 
 ```bash
 wzi run app.wzi --allow io --allow fs.read
@@ -112,18 +111,15 @@ session entry is refused before it runs when the clause `main` would then earn e
 the session was started with. `wzi capabilities` already reported what a program's tests
 could do; this is the enforcement half of that report.
 
-What a permitted launch then hands `main` is the root grant of
-[ADR-0123](../decisions/0123-a-root-grant-is-what-was-checked-and-permitted.md): exactly
-the checked entry's ground effects, canonicalized. `--allow fs` on a program that reads
-grants `fs.read` and leaves no `fs` for a later `fs.write` to be derived from, and running
-with no flags is a launch like any other rather than an absent one.
+A flag is a filter, never a shape: `--allow fs` on a program that reads grants `fs.read`
+and leaves no `fs` for a later `fs.write` to be derived from, and running with no flags is
+a launch like any other rather than an absent one.
 
-Normatively: `--allow`/`--deny` **are** pre-`main` attenuation,
-`wzi run --allow net:H` ≡ wrapping `main` with `caps.with(net: caps.net.host(H))`. One
-attenuation semantics, one scope syntax, one error shape ("the capability you hold does
-not include X"), two entry points. Nothing in the language. The right-hand side of that
-equivalence is still unwritten: `caps.with` and `caps.net.host` do not exist, which is why
-the scoped grant is refused rather than honored.
+The design for the scoped grant, once attenuation exists: `wzi run --allow net:H` ≡
+wrapping `main` with `caps.with(net: caps.net.host(H))`. One attenuation semantics, one
+scope syntax, one error shape ("the capability you hold does not include X"), two entry
+points. Nothing in the language. `caps.with` and `caps.net.host` do not exist, which is
+why the scoped grant is refused rather than honored.
 
 ## Layer 4: manifests (computed, never promised)
 

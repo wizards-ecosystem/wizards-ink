@@ -99,10 +99,7 @@ requires of anything not yet done: fail clearly and say which phase delivers it.
 - ROADMAP's tagged-string sentence is corrected. The lexical form is not reserved, and the
   freeze does not need it to be.
 - The pre-freeze review of the surface is bounded by this rule. A concern about a spelling
-  that no program compiles with is not a freeze blocker, which is what the 2026-09-03
-  review found for three of the four items it examined
-  ([alignment-2026-09-03.md](../research/alignment-2026-09-03.md) is the positioning half;
-  [the freeze slate](../research/phase-3.5-syntax-freeze.md) holds the rest).
+  that no program compiles with is not a freeze blocker.
 - Adding a form to (2) after the freeze is itself a breaking change, since it takes a shape
   that was previously available. New reservations belong before the freeze or in a major
   version.

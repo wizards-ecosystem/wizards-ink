@@ -257,9 +257,9 @@ enum Command {
     /// Speak the Model Context Protocol over stdio, for agents
     Mcp {
         /// Answer only about files under this directory; a path outside it
-        /// is refused rather than read [default: the current directory]
-        #[arg(long)]
-        root: Option<PathBuf>,
+        /// is refused rather than read
+        #[arg(long, default_value = ".")]
+        root: PathBuf,
     },
     /// Format source files in the one canonical style
     Fmt {
@@ -354,10 +354,7 @@ fn main() -> ExitCode {
         }
         Command::Serve => stdio(serve::run),
         Command::Lsp => stdio(lsp::run),
-        Command::Mcp { root } => {
-            let root = root.unwrap_or_else(|| PathBuf::from("."));
-            stdio(|input, out| mcp::run(&root, input, out))
-        }
+        Command::Mcp { root } => stdio(|input, out| mcp::run(&root, input, out)),
     })
 }
 
@@ -514,11 +511,8 @@ fn merge(base: &Path, ours: &Path, theirs: &Path, out: Option<&Path>) -> ExitCod
         // Declining is not the same as doing nothing. Git marks the path
         // unmerged and then leaves whatever the driver wrote — so a driver
         // that writes nothing hands back a clean-looking file with the other
-        // branch's work missing from it.
-        //
-        // The ordinary three-way merge often resolves what this driver
-        // declined, and a resolved file is a success whatever the route: the
-        // reason for declining is said only when someone has to act on it.
+        // branch's work missing from it. A file the fallback resolves is a
+        // success, so the reason for declining is said only when it is left.
         wizc::merge::Outcome::Conflict(why) => {
             let (text, clean) = fallback_merge(base, ours, theirs, &ours_text, &theirs_text);
             if !publish_merge(target, &text, expected) {
@@ -698,31 +692,11 @@ fn analyze_at(entry: Option<&Path>) -> Result<Analyzed, project::LoadError> {
 
 /// Launch-time attenuation: `--allow` shrinks what the program may do before it
 /// starts, and what it permits becomes the root capability `main` receives
-/// ([docs/design/authority.md]). The check is exhaustive because effects are
-/// *proved*: receiving a `Caps` adds none, so nothing the entry can reach is
-/// outside its ground set.
+/// ([docs/design/authority.md]).
 fn permitted(analyzed: &Analyzed, allow: &[String], deny_all: bool) -> Result<Launch, String> {
-    use wizc::authority::{Allowance, AllowanceError, LaunchRefusal};
-    let world = analyzed.checked.world();
-    let allowance = match Allowance::parse(world, allow, deny_all) {
-        Ok(allowance) => allowance,
-        Err(AllowanceError::Scoped(grant)) => {
-            // A scoped grant is `effect:target`, so the effect is what precedes
-            // the colon. Splitting on `.` would have offered `--allow net:api`
-            // for `net:api.example.com`.
-            let whole = grant.split(':').next().unwrap_or(grant.as_str());
-            return Err(format!(
-                "error: `--allow {grant}` narrows an effect to one target, and narrowing is an \
-                 attenuation of the root capability rather than a flag — the root exists, but \
-                 nothing narrows it yet. Grant the whole effect: `--allow {whole}`"
-            ));
-        }
-        Err(AllowanceError::Unknown(grant)) => {
-            return Err(format!(
-                "error: no effect named `{grant}` — `wzi effects` lists what this program declares"
-            ));
-        }
-    };
+    use wizc::authority::{Allowance, LaunchRefusal};
+    let allowance = Allowance::parse(analyzed.checked.world(), allow, deny_all)
+        .map_err(|error| allowance_error(&error))?;
     match Launch::authorize(&analyzed.checked, &allowance) {
         Ok(launch) => Ok(launch),
         Err(LaunchRefusal::Withheld(missing)) => Err(format!(
@@ -1025,19 +999,17 @@ fn uses_random(analyzed: &Analyzed) -> bool {
     })
 }
 
-/// Why a `--allow` flag could not be read, in the words `run` uses.
+/// Why a `--allow` flag could not be read, in the words every frontend uses.
 fn allowance_error(error: &wizc::authority::AllowanceError) -> String {
     use wizc::authority::AllowanceError;
     match error {
         AllowanceError::Scoped(grant) => {
-            // A scoped grant is `effect:target`, so the effect is what precedes
-            // the colon. Splitting on `.` would have offered `--allow net:api`
-            // for `net:api.example.com`.
+            // `effect:target`: splitting on `.` would offer `net:api` for `net:api.example.com`.
             let whole = grant.split(':').next().unwrap_or(grant.as_str());
             format!(
-                "error: `--allow {grant}` narrows an effect to one target, and narrowing is a \
-                 capability value rather than a flag — the capability runtime that carries one \
-                 arrives in v0.3. Grant the whole effect: `--allow {whole}`"
+                "error: `--allow {grant}` narrows an effect to one target, and narrowing is an \
+                 attenuation of the root capability rather than a flag — the root exists, but \
+                 nothing narrows it yet. Grant the whole effect: `--allow {whole}`"
             )
         }
         AllowanceError::Unknown(grant) => format!(
@@ -1046,12 +1018,8 @@ fn allowance_error(error: &wizc::authority::AllowanceError) -> String {
     }
 }
 
-/// What the selected test blocks need that the flags did not grant.
-///
-/// The same attenuation `run` applies to `main`, applied to the tests that
-/// are about to run: a test block carries no clause of its own, but it is
-/// code that runs on this machine, and the person running it is often not
-/// the person who wrote it ([docs/design/authority.md]).
+/// The attenuation `run` applies to `main`, applied to the union of the
+/// selected test blocks' ground effects.
 fn tests_permitted(
     analyzed: &Analyzed,
     selected: &[usize],

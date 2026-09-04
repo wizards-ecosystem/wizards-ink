@@ -148,17 +148,12 @@ pub struct Import {
 }
 
 impl Import {
-    /// The visible name, and only one the author wrote. An import missing its
-    /// `as` clause is already rejected, so lending it the last path segment
-    /// would give a rejected program the semantics of a language Wizzy no
-    /// longer has ([ADR-0118]).
+    /// The name the author wrote; a rejected import binds nothing ([ADR-0118]).
     pub fn bound_name(&self) -> Option<&Name> {
         self.binding.as_ref()
     }
 
-    /// The compiler's own machine-applicable insertion, read back. It resolves
-    /// to a mark, never to a binding, so [`Import::bound_name`] still answers
-    /// `None` ([ADR-0119]).
+    /// The name the fix-it would insert, which resolves to a mark ([ADR-0119]).
     pub fn recovered_name(&self) -> Option<&Name> {
         self.binding.is_none().then(|| self.path.last()).flatten()
     }

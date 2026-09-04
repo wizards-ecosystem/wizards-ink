@@ -422,28 +422,23 @@ fn test_blocks_need_no_clause() {
 
 #[test]
 fn the_v01_corpus_is_effect_honest() {
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/v0.1");
-    let mut paths: Vec<_> = std::fs::read_dir(&dir)
-        .expect("corpus directory")
-        .map(|e| e.expect("entry").path())
-        .filter(|p| p.extension().is_some_and(|e| e == "wzi"))
-        .collect();
-    paths.sort();
-    assert!(!paths.is_empty());
-    for path in paths {
-        let source = std::fs::read_to_string(&path).expect("readable example");
-        assert_eq!(
-            fixed(&source),
-            source,
-            "{} has a clause `wzi fix` would rewrite",
-            path.display()
-        );
-    }
+    corpus_is_effect_honest("v0.1");
 }
 
 #[test]
 fn the_v02_corpus_is_effect_honest() {
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/v0.2");
+    corpus_is_effect_honest("v0.2");
+}
+
+#[test]
+fn the_v03_corpus_is_effect_honest() {
+    corpus_is_effect_honest("v0.3");
+}
+
+fn corpus_is_effect_honest(version: &str) {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../examples")
+        .join(version);
     let mut paths: Vec<_> = std::fs::read_dir(&dir)
         .expect("corpus directory")
         .map(|e| e.expect("entry").path())
@@ -736,7 +731,7 @@ fn the_fixpoint_is_not_quadratic_in_call_depth() {
 
 // ---- authority across the resolution paths that moved ----
 
-fn project(modules: &[(&str, &str)]) -> Checked {
+fn check_project(modules: &[(&str, &str)]) -> Checked {
     let loaded: Vec<_> = modules
         .iter()
         .map(|(name, source)| {
@@ -747,7 +742,7 @@ fn project(modules: &[(&str, &str)]) -> Checked {
 }
 
 fn project_codes(modules: &[(&str, &str)]) -> Vec<&'static str> {
-    project(modules)
+    check_project(modules)
         .module_tables()
         .iter()
         .flat_map(|table| table.diagnostics.iter().map(|d| d.code))
@@ -775,6 +770,8 @@ fn authority_follows_a_home_module_dot_call_and_an_imported_variant() {
     assert_eq!(project_codes(&modules), Vec::<&str>::new());
 }
 
+/// The fixture writes no clause: authority arrives through a home-module
+/// dot-call and an imported bare variant, and neither may launder it.
 #[test]
 fn authority_cannot_hide_behind_a_home_module_dot_call() {
     let modules = [
@@ -798,10 +795,8 @@ fn authority_cannot_hide_behind_a_home_module_dot_call() {
     );
 }
 
-/// [ADR-0120] lets one name resolve to different callees in one module, so
-/// effect inference has to follow the fall-through rather than the name. If it
-/// did not, `s.save()` would inherit the local function's empty summary and
-/// `wzi capabilities` would understate what the program can do.
+/// [ADR-0120]: one name, two callees in one module, so inference follows the
+/// fall-through rather than the name.
 #[test]
 fn authority_follows_a_shadowed_fall_through() {
     let modules = [

@@ -49,11 +49,10 @@ struct Workspace {
     service: Service,
 }
 
-#[derive(Default)]
 struct Workspaces {
     open: Vec<Workspace>,
-    /// Where every service made here is confined to, canonical.
-    root: Option<PathBuf>,
+    /// Where every service made here is confined to.
+    root: PathBuf,
 }
 
 enum ModernMetadataError {
@@ -63,8 +62,7 @@ enum ModernMetadataError {
 
 /// Serves an agent, answering only about files under `root`.
 pub fn run(root: &Path, input: &mut dyn BufRead, out: &mut dyn Write) -> std::io::Result<()> {
-    let workspaces = Workspaces::confined(root).map_err(std::io::Error::other)?;
-    run_with_limit(workspaces, input, out, MAX_MESSAGE_BYTES)
+    run_with_limit(Workspaces::confined(root), input, out, MAX_MESSAGE_BYTES)
 }
 
 fn run_with_limit(
@@ -605,23 +603,17 @@ fn valid_meta_name(name: &str) -> bool {
 }
 
 impl Workspaces {
-    fn confined(root: &Path) -> Result<Workspaces, String> {
-        // Canonicalized once here so that a root which stops existing later
-        // is a refusal at open time rather than a silent widening.
-        let root = std::fs::canonicalize(root)
-            .map_err(|error| format!("cannot confine to `{}`: {error}", root.display()))?;
-        Ok(Workspaces {
+    fn confined(root: &Path) -> Workspaces {
+        Workspaces {
             open: Vec::new(),
-            root: Some(root),
-        })
+            root: root.to_path_buf(),
+        }
     }
 
-    /// One compiler service, confined the way this server is.
+    /// One compiler service, confined the way this server is. A root that has
+    /// stopped existing is a refusal here, not a silent widening.
     fn service(&self) -> std::io::Result<Service> {
-        match &self.root {
-            Some(root) => Service::confined(root).map_err(std::io::Error::other),
-            None => Ok(Service::new()),
-        }
+        Service::confined(&self.root).map_err(std::io::Error::other)
     }
 
     fn call(&mut self, name: &str, arguments: &Value) -> Result<Value, String> {
@@ -1270,7 +1262,7 @@ mod tests {
     fn modern_workspaces_are_explicit_isolated_and_releasable() {
         let first = scratch("modern_first.wzi", PROGRAM);
         let second = scratch("modern_second.wzi", "fn main() {\n    missing\n}\n");
-        let mut workspaces = super::Workspaces::default();
+        let mut workspaces = super::Workspaces::confined(&std::env::temp_dir());
         let first_open = workspaces
             .call("open", &json!({ "file": first }))
             .expect("first opens");
@@ -1325,7 +1317,7 @@ mod tests {
 
     #[test]
     fn the_modern_workspace_registry_has_a_hard_capacity() {
-        let mut workspaces = super::Workspaces::default();
+        let mut workspaces = super::Workspaces::confined(&std::env::temp_dir());
         for index in 0..super::MAX_WORKSPACES {
             workspaces.open.push(super::Workspace {
                 handle: format!("occupied-{index}"),
@@ -1564,7 +1556,7 @@ mod tests {
         input.push('\n');
         let mut out = Vec::new();
         super::run_with_limit(
-            super::Workspaces::default(),
+            super::Workspaces::confined(&std::env::temp_dir()),
             &mut Cursor::new(input.into_bytes()),
             &mut out,
             128,

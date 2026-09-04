@@ -241,10 +241,8 @@ pub(crate) fn production_result(outcome: RunOutcome, stderr: &[u8]) -> Result<()
     }
 }
 
-/// What the checked entry ABI takes, built once for every backend.
-///
-/// The language has no constructor for `Caps`, and this is the only place one
-/// is made: an authorized launch is the whole supply of root authority.
+/// What the checked entry ABI takes. The language has no constructor for
+/// `Caps`; this is the only place one is made.
 pub(crate) fn entry_args(checked: &Checked, entry: MainEntry, launch: &Launch) -> Vec<Value> {
     match entry.abi {
         MainAbi::Ambient => Vec::new(),

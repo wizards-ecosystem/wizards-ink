@@ -918,10 +918,7 @@ fn a_program_cannot_do_what_it_was_not_allowed() {
     let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
 }
 
-/// `wzi capabilities` already said what a program's tests could do; nothing
-/// refused. `git clone` then `wzi test` is the ordinary way to run code one
-/// did not write, so the test runner takes the flags `run` takes, and checks
-/// them against the tests about to run before any of them starts.
+/// `wzi test` takes the flags `run` takes and checks them before any test starts.
 #[test]
 fn a_test_block_cannot_do_what_it_was_not_allowed() {
     let root = project("test-authority");
@@ -950,7 +947,11 @@ fn a_test_block_cannot_do_what_it_was_not_allowed() {
         assert_eq!(output.status.code(), Some(1), "{:?} was allowed", args);
         assert!(!out(&output).contains("touched"), "{}", out(&output));
         assert!(!out(&output).contains("passed"), "{}", out(&output));
-        assert!(out(&output).contains("io"), "{}", out(&output));
+        assert!(
+            out(&output).contains("these tests use io, which you did not allow"),
+            "{}",
+            out(&output)
+        );
     }
 
     // Only the tests about to run count: the pure one runs under nothing.
@@ -958,7 +959,6 @@ fn a_test_block_cannot_do_what_it_was_not_allowed() {
     assert!(output.status.success(), "{}", out(&output));
     assert!(out(&output).contains("1 passed"), "{}", out(&output));
 
-    // And the refusal answers in the format it was asked for.
     let output = wzi(&root, &["test", "--deny-all", "--json"]);
     assert_eq!(output.status.code(), Some(1), "{}", out(&output));
     let answer: serde_json::Value =
@@ -971,8 +971,7 @@ fn a_test_block_cannot_do_what_it_was_not_allowed() {
     let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
 }
 
-/// The session compiles one growing program, so the same flags gate every
-/// entry: what `main` would then need is checked before the entry runs.
+/// One growing program, so the flags gate every entry before it runs.
 #[test]
 fn a_session_cannot_do_what_it_was_not_allowed() {
     use std::io::Write;
@@ -999,20 +998,17 @@ fn a_session_cannot_do_what_it_was_not_allowed() {
     assert!(status.success(), "{text}");
     assert!(text.contains("uses io"), "{text}");
     assert!(text.contains("--allow io"), "{text}");
-    assert!(!text.contains("\n2\n"), "{text}");
+    assert!(!text.contains("> 2\n"), "{text}");
 
     let (status, text) = session(&["--allow", "io"]);
     assert!(status.success(), "{text}");
-    assert!(text.contains("2\n"), "{text}");
+    assert!(text.contains("> 2\n"), "{text}");
 
     let (status, text) = session(&["--allow", "nonsense"]);
     assert!(!status.success(), "{text}");
     assert!(text.contains("nonsense"), "{text}");
 }
 
-/// `wzi check main.wzi` and `wzi check ./main.wzi` name the same file, and
-/// used to give different answers: a bare filename has the parent `""`, which
-/// was searched as a directory named nothing, so every local import failed.
 #[test]
 fn a_bare_entry_filename_still_finds_its_imports() {
     let root = std::env::temp_dir().join(format!("wizzy-cli-{}-bare-entry", std::process::id()));
@@ -1268,9 +1264,7 @@ fn a_filter_selects_tests_by_name() {
     let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
 }
 
-/// The site's CLI page is prose about this binary, so it drifts silently the day
-/// a command is added or renamed. It is the reader-facing surface; `--help` is
-/// the fact.
+/// `--help` is the fact; the site page is prose that drifts.
 #[test]
 fn the_published_cli_reference_lists_exactly_the_commands_that_exist() {
     let help = Command::new(env!("CARGO_BIN_EXE_wzi"))

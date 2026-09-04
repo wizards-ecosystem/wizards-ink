@@ -4,8 +4,7 @@ import { sitePath } from "../lib/urls";
 
 export const prerender = true;
 
-// Curated, not a dump: the record directories arrive as their own index pages
-// rather than 118 decisions and every dated audit.
+// Curated: the record directories arrive as index pages, not every decision and audit.
 const sections: { title: string; prefix: string }[] = [
   { title: "Learn", prefix: "learn" },
   { title: "Guides", prefix: "guides" },

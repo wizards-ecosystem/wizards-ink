@@ -209,11 +209,8 @@ jobs:
           tool: cargo-audit@0.22.2
       - run: cargo audit --deny warnings
 
-  # Miri checks the aliasing and initialisation rules the hand-rolled heap and
-  # the detached runtime rely on, which passing tests say nothing about. It
-  # runs only what it can execute: Cranelift cannot, and the two exhaustive
-  # tests skipped by name are shaped for native speed, not an interpreter two
-  # orders of magnitude slower. Nightly, like the soak, for the same reason.
+  # Miri covers the aliasing rules the heap and detached runtime rely on. Cranelift
+  # cannot run under it, and the two tests skipped by name are sized for native speed.
   miri:
     if: github.event_name == 'schedule' || inputs.run_soak
     runs-on: ubuntu-latest

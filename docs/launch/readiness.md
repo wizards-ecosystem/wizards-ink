@@ -45,9 +45,8 @@ or a false core claim.
   ([errors](../spec/07-errors.md)): overflow, division by zero, an out-of-range index or
   call-depth exhaustion ends the process, so a program that does arithmetic on untrusted
   input can be terminated by that input. Acceptable for a CLI, and a denial-of-service
-  property for any service the `net` effect will later make possible. The containment
-  boundary is a supervised task that survives a child's trap, which fits structured
-  concurrency and is scheduled with `net`, not before it.
+  property for any service the `net` effect will later make possible. Trap containment is
+  a [ROADMAP](../../ROADMAP.md) item for the `net` tranche, not a launch blocker.
 - [ ] The claims matrix is re-audited against the candidate SHA, including every known
   limitation and future feature.
 
@@ -77,6 +76,9 @@ moves alone. Flipping visibility is therefore one change, not a setting:
   the contributors-with-access framing.
 - [ ] `docs/launch/README.md` drops "do not make the repository public yet".
 - [ ] `site/src/content/docs/learn/index.md` drops the repository-access qualifier.
+- [ ] `site/src/content/docs/community/index.md` drops "not public yet".
+- [ ] `site/src/pages/index.astro` drops "not public yet".
+- [ ] `STATUS.md` drops "the repository is private".
 - [ ] The repository description, topics, and homepage are set in the same session
   ([outlets.md](outlets.md)).
 

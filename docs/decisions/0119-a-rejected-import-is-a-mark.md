@@ -23,8 +23,8 @@ That contradicts two things this project already decided.
 rather than walls, and `crates/wizc/tests/resilience.rs` exists to enforce that "a broken
 file is still a file the compiler has answers about". The same file already applies the
 principle twice, for reserved words and for patterns whose value is marked, and its own
-comment states the rule: *a body full of `cannot find x` is a cascade rather than a
-diagnosis*. Imports were the case that was missed.
+comment states the rule: reporting the refusal and then `cannot find x` about `x` is a
+cascade about a mistake nobody made. Imports were the case that was missed.
 
 ## Decision
 

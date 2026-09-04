@@ -24,8 +24,8 @@ let v2 = (v1, v1)
 
 Twenty-two of them is a 518-byte file. Measured on a release build it took 92 seconds to
 check; twenty-four did not finish in 100. On a debug build the same 518 bytes reached
-8.3 GB resident in 33 seconds and then died with no diagnostic, no panic message, and exit
-code 127. A silent process death under memory pressure is not a refusal, and every consumer
+8.3 GB resident in 33 seconds and then died with no diagnostic and no panic message. A
+silent process death under memory pressure is not a refusal, and every consumer
 inherited it: `wzi check`, `run`, `test`, `build`, an editor's LSP session, an agent-supplied
 buffer through `wzi mcp`, and CI.
 
@@ -67,8 +67,8 @@ turns one mistake into a column of them. This follows the parser, which reports
 512 is far above anything real. Nothing in the acceptance corpus or the self-hosting
 rehearsal, the largest Wizzy program that exists, comes near it; a struct or an enum counts
 as one node however many fields it has, so only tuples, containers, function types and
-generic arguments contribute. It is also comfortably above the 256 levels the parser will
-accept, so no type that can be *written* is refused for its size.
+generic arguments contribute. A type written wide enough to exceed it is refused like an
+inferred one, and the repair is the same: name the shape.
 
 The diagnostic names the shape rather than the number, and the explanation points at the
 repair that always works: give the shape a `struct` or an `enum` name, which collapses it

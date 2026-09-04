@@ -1,18 +1,8 @@
 // DESIGN SKETCH: tagged strings at the use site.
-// Delivered by: ADR-0006, ADR-0064, ROADMAP post-0.1. Only has to lex.
+// Delivered by: ADR-0006, ADR-0064, then ADR-0024 (user-written trait impls); ROADMAP v0.3.
 //
-// A tag turns a string literal into structure rather than text, which is how
-// `sql"... id = {id}"` emits a parameterized query and makes injection unwritable,
-// and how `html"<li>{comment}</li>"` escapes without anyone remembering to.
-//
-// This sketch shows the use site and nothing else, on purpose. ADR-0064 struck the
-// protocol a tag function receives and recorded no replacement: a protocol that
-// cannot carry a typed value is not the protocol, and the shape that can is designed
-// in the phase that gives Wizzy user-written trait implementations. Those are
-// deferred until the corpus needs them (ADR-0024), so this sketch cannot honestly
-// draw the library side, and does not guess at it.
-//
-// `sql"..."` is a parse error today, exactly as it was when ADR-0064 was accepted.
+// The use site only: ADR-0064 struck the protocol a tag function receives and recorded
+// no replacement, so the library side is not drawn here.
 
 import std.sql as sql
 import std.html as html

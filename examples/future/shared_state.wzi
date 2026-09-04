@@ -1,7 +1,7 @@
 // DESIGN SKETCH: `Shared<T>`, acyclic by type.
-// Delivered by: ADR-0032, ROADMAP v0.3. `shared` is reserved for it. Only has to lex.
+// Delivered by: ADR-0032, ADR-0037, ROADMAP v0.3. `shared` is reserved for it.
 //
-// Shared<T> is the ONLY way (besides actors) to get reference semantics — and using
+// Shared<T> is the ONLY way (besides actors) to get reference semantics, and using
 // it is visible in every signature that touches it, via the `state` effect.
 
 struct Settings {
@@ -16,7 +16,7 @@ fn watch_volume(settings: Shared<Settings>) uses state {
 }
 
 fn mute(settings: Shared<Settings>) uses state {
-    // update: exclusive synchronized mutation — the ONE sanctioned mutation-at-a-distance
+    // update: exclusive synchronized mutation, the ONE sanctioned mutation-at-a-distance
     settings.update(fn(s: inout Settings) {
         s.volume = 0
     })
@@ -30,12 +30,5 @@ fn main() uses io, state {
         spawn mute(settings)
     }
 
-    // Cycle note: a closure stored INSIDE a Shared that captures that same Shared is
-    // the one way to leak in Wizzy's memory model. Weak<T> breaks the cycle; debug
-    // builds detect and report leaked cycles with construction traces.
-    let weak: Weak<Settings> = settings.downgrade()
-    match weak.upgrade() {
-        Some(s) => print("theme: {s.read(fn(x) { x.theme })}")
-        None => print("settings already gone")
-    }
+    print("volume: {settings.read(fn(s) { s.volume })}")
 }

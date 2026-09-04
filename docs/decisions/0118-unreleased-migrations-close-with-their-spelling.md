@@ -82,9 +82,10 @@ one-sided across corpora:
 | self-hosting rehearsal | 23 | 3 | 20 |
 | valid embedded fixtures | 80 | 72 | 8 |
 
-Application code writes the name twice every time; compiler-shaped code renames almost
-every import. Optional aliases would keep the renames and drop the repetition, which is why
-the fork is live. It is not taken here because the evidence points at cost, not at harm: no
+Module imports only: an [ADR-0093](0093-an-import-may-name-a-type.md) type import always
+repeats its last segment and is excluded. Application code writes the name twice every
+time; compiler-shaped code renames most module imports. Optional aliases would keep the
+renames and drop the repetition. That is not taken here because the evidence points at cost, not at harm: no
 program was unwritable and no diagnostic was wrong. Changing import grammar touches
 parsing, lowering, the AST, checking, semantic rename, collision behavior, and
 [ADR-0093](0093-an-import-may-name-a-type.md)'s type-import case rule at once, in the
@@ -114,7 +115,7 @@ analyzable, compatibility keeps an old file meaningful. Only the first is owed h
 
 Separating the surface forks from the cleanup is the other half. Both were reachable from
 this work, and both would have been decided by deletion order rather than by evidence if
-the cleanup had been allowed to reach them. Recording them as decided-for-now, with the
+the cleanup had been allowed to reach them. Recording them as decided, with the
 measurement and the revisit condition attached, keeps
 [CONTRIBUTING](../../CONTRIBUTING.md)'s "no open questions in the docs" rule honest without
 pretending the questions are closed forever.

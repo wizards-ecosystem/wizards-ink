@@ -80,9 +80,8 @@ impl Ty {
     }
 }
 
-/// How many nodes an inferred type may have. Reached only by types that grow
-/// faster than the source that builds them, so the ceiling is far above anything
-/// a program writes and well below what makes the checker crawl.
+/// How many nodes an inferred type may have ([ADR-0121]): far above anything a
+/// program writes, well below what makes the checker crawl.
 pub const MAX_TYPE_NODES: usize = 512;
 
 /// Unification over inference variables. `Never` and `Error` unify with anything
@@ -250,12 +249,6 @@ impl Unifier {
 
     /// Whether the type has more than `limit` nodes, counted through bindings and
     /// stopped as soon as the answer is known.
-    ///
-    /// A type's written size bounds nothing: `let v = (u, u)` doubles what `u`
-    /// names, so a type grows `2^n` over `n` lines of ordinary source. The parser
-    /// bounds how deeply a program may be *written*
-    /// ([`MAX_NESTING`](../syntax/parser.rs)); this bounds how deeply one may be
-    /// inferred.
     pub fn size_exceeds(&self, ty: &Ty, limit: usize) -> bool {
         fn walk(u: &Unifier, ty: &Ty, budget: &mut usize) -> bool {
             if *budget == 0 {

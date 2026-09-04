@@ -295,12 +295,8 @@ impl Source<'_> {
     }
 }
 
-/// `text` with every control character spelled out as `<U+001B>`.
-///
-/// A diagnostic quotes the line it is about, and the line is whatever the
-/// file holds. A raw escape in it reaches the terminal as an instruction: one
-/// short line could erase the diagnostic above it and print `ok` in its
-/// place. Tabs stay, because a file indented with them is not an attack.
+/// `text` with every control character spelled out as `<U+001B>`, so a quoted
+/// line cannot reach the terminal as an instruction. Tabs are indentation.
 fn visible(text: &str) -> std::borrow::Cow<'_, str> {
     if !text.chars().any(|c| c.is_control() && c != '\t') {
         return std::borrow::Cow::Borrowed(text);

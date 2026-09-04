@@ -331,8 +331,8 @@ fine).
 
 Higher-order functions are effect-polymorphic with nothing written: a bare `fn` type in
 **parameter** position forwards whatever its argument does, so `map`'s bare-looking
-signature is *polymorphic*, not a claim of authority freedom. Anywhere else, in a struct
-field or a return type or a list element, a bare `fn` type means **authority-free**, and the
+signature is *polymorphic*, not a claim of authority freedom. Anywhere else (a struct
+field, a return type, a list element) a bare `fn` type means **authority-free**, and the
 compiler enforces it: a function value exercising authority may be called, bound to a local, or passed to a
 parameter the callee only *calls*, but not stored or returned. That rule follows the
 value: a parameter the callee stores or returns escapes too, and a bare `fn` nested

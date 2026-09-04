@@ -64,8 +64,8 @@ exemption is stated rather than assumed. These are the forks that have to be res
 *before* syntax locks, and collecting them somewhere is the only way to resolve them as a
 set rather than one at a time as each is tripped over. The terms are the same ones
 [the 2026-08-24 corpus review](review-2026-08-24.md) ran under: every entry
-terminates in a decision record, and this file is *deleted* by those records rather than
-living beside them. An entry still open when the exit gate is tested is a failed phase, not
+terminates in a decision record. This file was to be deleted by those records; it is
+retained as evidence instead. An entry still open when the exit gate is tested is a failed phase, not
 a deferred one.
 
 Phase numbering follows the roadmap's informal usage — "Phase 4" is v0.4 — so this sits

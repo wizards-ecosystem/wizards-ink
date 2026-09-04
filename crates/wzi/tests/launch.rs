@@ -1,8 +1,4 @@
 //! Launching a capability-taking program, driven the way a person drives it.
-//!
-//! The root capability arrives because a launch authorized it, so the refusals
-//! matter as much as the run: a program that was not granted what it needs must
-//! never reach its first guest instruction.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -61,6 +57,7 @@ fn a_capability_entry_runs_on_both_backends() {
         assert!(ran.status.success(), "{}", out(&ran));
         assert_eq!(String::from_utf8_lossy(&ran.stdout), "ran\n");
     }
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -77,6 +74,7 @@ fn a_narrowing_flag_covers_the_effects_the_entry_was_checked_to_need() {
         assert!(ran.status.success(), "{flags:?}: {}", out(&ran));
         assert_eq!(String::from_utf8_lossy(&ran.stdout), "false\n");
     }
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -100,6 +98,7 @@ fn a_refused_launch_never_reaches_the_guest() {
             out(&refused)
         );
     }
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -110,6 +109,7 @@ fn an_authority_free_capability_entry_survives_deny_all() {
     );
     let ran = wzi(&dir, &["run", "main.wzi", "--deny-all"]);
     assert!(ran.status.success(), "{}", out(&ran));
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -122,6 +122,7 @@ fn a_scoped_grant_is_still_refused() {
         "{}",
         out(&refused)
     );
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -136,6 +137,7 @@ fn building_a_capability_entry_writes_no_artifact() {
         out(&refused)
     );
     assert!(!destination.exists(), "a refused build left an artifact");
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -157,4 +159,5 @@ fn an_existing_artifact_survives_a_refused_build() {
         before,
         "a refused build modified an existing destination"
     );
+    let _ = std::fs::remove_dir_all(&dir);
 }

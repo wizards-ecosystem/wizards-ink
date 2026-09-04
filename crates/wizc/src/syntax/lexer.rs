@@ -41,22 +41,23 @@ enum Hides {
     Code,
 }
 
-/// What a character that renders as nothing, or reorders what follows, is.
+/// What a hidden character is and what it does to the text around it.
 ///
-/// The bidirectional set is the nine embedding, override and isolate controls
-/// of CVE-2021-42574. The invisible set is the format characters with no
-/// visible effect at all. The zero-width joiner and non-joiner are deliberately
-/// **not** here: a Persian word or an emoji sequence needs them, and they are
-/// part of how such text is written rather than a way to hide something in it.
-fn hidden(c: char) -> Option<&'static str> {
+/// The bidirectional set is the nine controls of CVE-2021-42574. The zero-width
+/// joiner and non-joiner are deliberately absent: an emoji sequence and a
+/// Persian word are written with them.
+fn hidden(c: char) -> Option<(&'static str, &'static str)> {
+    const NOTHING: &str = "renders as nothing";
     match c {
-        '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' => {
-            Some("a bidirectional control character")
-        }
-        '\u{200B}' => Some("a zero-width space"),
-        '\u{2060}' => Some("a word joiner"),
-        '\u{FEFF}' => Some("a byte-order mark away from the start of the file"),
-        '\u{2061}'..='\u{2064}' => Some("an invisible operator"),
+        '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' => Some((
+            "a bidirectional control character",
+            "reorders the text around it",
+        )),
+        '\u{00AD}' => Some(("a soft hyphen", NOTHING)),
+        '\u{200B}' => Some(("a zero-width space", NOTHING)),
+        '\u{2060}' => Some(("a word joiner", NOTHING)),
+        '\u{FEFF}' => Some(("a byte-order mark away from the start of the file", NOTHING)),
+        '\u{2061}'..='\u{2064}' => Some(("an invisible operator", NOTHING)),
         _ => None,
     }
 }
@@ -492,24 +493,17 @@ impl<'s> Lexer<'s> {
         }
     }
 
-    /// A character that renders as nothing, or reorders what follows it, so
-    /// the source reads differently from how it lexes. Refused wherever it
-    /// sits ([ADR-0124]); the fix depends on where.
+    /// Refused wherever it sits ([ADR-0124]); the fix depends on where.
     fn hidden_character(&mut self, start: u32, c: char, hides: Hides) {
-        let what = hidden(c).expect("only called on a hidden character");
+        let (what, does) = hidden(c).expect("only called on a hidden character");
         let span = Span::new(start, self.pos);
         let escape = format!("\\u{{{:X}}}", c as u32);
         let diagnostic = Diagnostic::error(
             "hidden-character",
             span,
             format!(
-                "U+{:04X} is {what}, which {} — the source reads differently from how it lexes",
-                c as u32,
-                if what.starts_with("a bidirectional") {
-                    "reorders the text around it"
-                } else {
-                    "renders as nothing"
-                }
+                "U+{:04X} is {what}, which {does} — the source reads differently from how it lexes",
+                c as u32
             ),
         );
         self.diagnostics.push(match hides {
@@ -1363,6 +1357,10 @@ mod tests {
         assert!(lexed.diagnostics[0].fixits[0].edits.is_empty());
         // Between tokens, and a BOM anywhere but the start.
         assert_eq!(codes("let\u{200B} a = 1\n"), vec!["hidden-character"]);
+        assert_eq!(
+            codes("let a = \"ad\u{00AD}min\"\n"),
+            vec!["hidden-character"]
+        );
         assert_eq!(codes("let a = 1\n\u{FEFF}"), vec!["hidden-character"]);
         // What is legitimately part of text stays: a joiner in an emoji
         // sequence, a non-joiner in Persian, and a right-to-left mark.

@@ -26,8 +26,7 @@ desktop.ini
 *.pem
 *.key
 
-# Personal working notes. Tracked here rather than in `.git/info/exclude`,
-# which is per-clone and protects nobody else.
+# Personal working notes
 /inbox_notes/
 
 # Static documentation site

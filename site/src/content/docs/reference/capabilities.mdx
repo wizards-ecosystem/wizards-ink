@@ -31,17 +31,10 @@ wzi run examples/site/authority.wzi --allow io --allow fs.read
 ## What the root holds
 
 `Caps` is a compiler-owned `pub opaque` prelude type whose only value is minted by the
-launch that authorized the run. It stands for exactly the ground effects the checked entry
-needs and the flags covered, canonicalized, so `--allow fs` on a program that only reads
-grants `fs.read` and leaves no `fs` behind, and broader or reordered flags produce the same
-root. The command line decides whether a program starts; the check decides with what.
-
-Handing it over is launch input rather than a runtime operation, so it emits no effect-trace
-event, draws no entropy, and replays identically across the tree walker, the bytecode VM,
-and native execution. The value is `Copy`, so it binds, passes, returns, and lives in
-ordinary structs, but it has no constructor, no field access, no structural pattern, and no
-`Show`, `Eq`, `Ord`, `Hash`, or `Data`. Test blocks take no arguments and nothing else makes
-one, so a test body reaches only the ambient surface however its run was narrowed.
+launch that authorized the run: exactly the ground effects the checked entry needs and the
+flags covered, so the command line decides whether a program starts and the check decides
+with what. The record is
+[ADR-0123](../../design/decisions/0123-a-root-grant-is-what-was-checked-and-permitted/).
 
 ## What does not exist
 

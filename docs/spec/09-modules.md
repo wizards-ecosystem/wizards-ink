@@ -79,8 +79,10 @@ import geometry.Shape as Shape      // a pub type inside that module
   `import lexer.TokenKind as tok` is a naming error.
 - A bare import is `missing-import-alias`, with a machine-applicable insertion of the last
   path segment. The insertion is a suggestion, not a rule: an import without `as` binds
-  nothing, so its module is unreachable until the clause is written
-  ([ADR-0118](../decisions/0118-unreleased-migrations-close-with-their-spelling.md)).
+  nothing and the program is rejected, while every query still answers as if the
+  insertion had been made
+  ([ADR-0118](../decisions/0118-unreleased-migrations-close-with-their-spelling.md),
+  [ADR-0119](../decisions/0119-a-rejected-import-is-a-mark.md)).
   There are no glob or selective imports.
 - Project module path components and their real `.wzi` filename stems are canonical
   `snake_case`. Renaming a module changes the path, filename, and every resolved import

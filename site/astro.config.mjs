@@ -13,6 +13,7 @@ import {
   socialImageHeight,
   socialImageWidth,
   sitePublic,
+  themeColor,
 } from "./scripts/site-metadata.mjs";
 import { stageDocs } from "./scripts/stage-docs.mjs";
 
@@ -87,7 +88,7 @@ export default defineConfig({
           tag: "meta",
           attrs: {
             name: "theme-color",
-            content: "#fffaf0",
+            content: themeColor.light,
             media: "(prefers-color-scheme: light)",
           },
         },
@@ -95,7 +96,7 @@ export default defineConfig({
           tag: "meta",
           attrs: {
             name: "theme-color",
-            content: "#100d15",
+            content: themeColor.dark,
             media: "(prefers-color-scheme: dark)",
           },
         },

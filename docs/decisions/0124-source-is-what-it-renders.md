@@ -30,8 +30,9 @@ between tokens, it is `error[hidden-character]`. The set is closed:
 
 - the nine bidirectional embedding, override and isolate controls, `U+202A` to
   `U+202E` and `U+2066` to `U+2069`;
-- the zero-width space `U+200B`, the word joiner `U+2060`, the invisible operators
-  `U+2061` to `U+2064`, and a byte-order mark `U+FEFF` anywhere but the first position
+- the soft hyphen `U+00AD`, the zero-width space `U+200B`, the word joiner `U+2060`, the
+  invisible operators `U+2061` to `U+2064`, and a byte-order mark `U+FEFF` anywhere but
+  the first position
   of the file, where it is trivia.
 
 The fix follows the place. In a plain string the fix-it is machine-applicable and spells

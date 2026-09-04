@@ -303,13 +303,8 @@ impl Service {
         }
     }
 
-    /// A service that opens nothing outside `root`.
-    ///
-    /// An editor names the files it opens, so the LSP is confined by its
-    /// user. An agent is steered by what it reads, and a repository it is
-    /// reading can tell it to open a path outside itself; `format` then
-    /// returns the whole text of any file that parses. So the agent-facing
-    /// frontend is confined to a directory and refuses the rest.
+    /// A service that opens nothing outside `root`: an agent is steered by
+    /// what it reads, and `format` returns the whole text of any file.
     pub fn confined(root: &Path) -> Result<Service, String> {
         let canonical = std::fs::canonicalize(root)
             .map_err(|error| format!("cannot confine to `{}`: {error}", root.display()))?;

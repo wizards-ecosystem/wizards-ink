@@ -114,7 +114,10 @@ fn an_effect_nobody_declared_cannot_be_granted() {
     let world = session.checked.world();
     assert!(Allowance::parse(world, &["nonsense".to_string()], false).is_err());
     // A scoped grant is refused rather than silently widened.
-    assert!(Allowance::parse(world, &["fs.read:./data".to_string()], false).is_err());
+    assert!(matches!(
+        Allowance::parse(world, &["fs.read:./data".to_string()], false),
+        Err(wizc::authority::AllowanceError::Scoped(_))
+    ));
 }
 
 #[test]

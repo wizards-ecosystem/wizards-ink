@@ -68,8 +68,6 @@ test("every displayed example has canonical source and verified artifacts", asyn
   );
 });
 
-// A mangled base stays self-consistent across canonical URLs, internal links, and the
-// sitemap, so nothing downstream can notice it. It has to be refused at the source.
 test("BASE_PATH must be a URL path", () => {
   assert.equal(normalizedBase(undefined), "/");
   assert.equal(normalizedBase("/"), "/");
@@ -84,7 +82,7 @@ test("publication switches indexing and the preview-card format", () => {
   assert.equal(sitePublic({}), false);
   assert.equal(sitePublic({ SITE_PUBLIC: "0" }), false);
   assert.equal(sitePublic({ SITE_PUBLIC: "1" }), true);
-  assert.equal(sitePublic({ SITE_PUBLIC: "true" }), true);
+  assert.throws(() => sitePublic({ SITE_PUBLIC: "true" }), /SITE_PUBLIC/);
   assert.equal(socialCard(false).type, "image/svg+xml");
   assert.equal(socialCard(true).file, "social-card.png");
   assert.equal(socialCard(true).type, "image/png");
@@ -106,11 +104,7 @@ test("canonical watch inputs include every mapped source family", () => {
   }
 });
 
-// The rule and its boundary are stated in docs/launch/positioning.md under Voice:
-// everything written to be read now, stopping at the record. Accepted decisions and
-// dated audits are evidence of what was decided and when, and the prelude inventory is
-// generated, so none of the three is restyled after the fact. Nor is anything quoted:
-// see the fence handling below.
+// Records and quoted fences are exempt: docs/launch/positioning.md, Voice.
 test("published copy does not use em dashes", async () => {
   const extensions = new Set([
     ".astro",
@@ -154,9 +148,6 @@ test("published copy does not use em dashes", async () => {
   );
   assert.ok(checked.length > 50, `too few files checked: ${checked.length}`);
   for (const file of checked) {
-    // Fenced blocks are quoted, not written: a transcript of a compiler
-    // diagnostic has to match the compiler, and a code sample has to be the
-    // code. The rule is about prose.
     const prose = (await readFile(file, "utf8")).replace(
       /^```[\s\S]*?^```/gm,
       "",

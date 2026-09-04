@@ -220,9 +220,9 @@ The practice that follows, binding for Beat 1 and after:
 6. **Expect elevated scrutiny and treat the first hostile bug report as the launch
    continuing, not failing.** The security route, disclosure policy, and fast candid
    fixes are prepared in [readiness](readiness.md) before the announcement.
-7. **Every word humans read is human-written**, per the HN rule and the same standard
-   everywhere else, and the launch surfaces should not pattern-match to generated
-   defaults in prose or design.
+7. **Every launch-surface sentence is written or rewritten by the maintainer before it
+   is posted**, per the HN rule; nothing is published as generated, and the launch
+   surfaces should not pattern-match to generated defaults in prose or design.
 
 This section owns the disclosure practice;
 [positioning](positioning.md#ai-is-an-amplifier) owns the story boundary, and ATTN-7

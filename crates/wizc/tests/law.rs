@@ -55,9 +55,7 @@ fn every_matrix_row_is_complete_and_uniquely_indexed() {
     );
 }
 
-/// The research directory is the evidence trail, and a report nobody can find
-/// from the index is not a trail. This is the same rule the site applies to
-/// every Markdown file it stages: routed or excluded, never neither.
+/// A report the index cannot reach is not an evidence trail.
 #[test]
 fn every_research_report_is_listed_by_its_index() {
     let root = root();

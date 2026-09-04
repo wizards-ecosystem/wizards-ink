@@ -252,14 +252,11 @@ pub(crate) fn load_program_with_analyzer(
     let name = module_name(entry)?;
     let entry_module = analyze(&name, &entry.display().to_string(), source, false);
 
-    // A bare `main.wzi` has the parent `""`, which `read_dir` reports as
-    // missing rather than as the current directory, so every local import of
-    // the entry failed to resolve unless it was spelled `./main.wzi`.
-    let dir = match entry.parent() {
-        Some(dir) if dir.as_os_str().is_empty() => Path::new("."),
-        Some(dir) => dir,
-        None => Path::new("."),
-    };
+    // A bare `main.wzi` has the parent `""`, which `read_dir` cannot open.
+    let dir = entry
+        .parent()
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
     let mut search_dirs: Vec<PathBuf> = vec![dir.to_path_buf()];
     if dir.file_name().is_some_and(|n| n == "tests")
         && let Some(root) = dir.parent()

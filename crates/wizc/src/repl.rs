@@ -39,8 +39,7 @@ pub struct Repl {
     /// One seed for the whole session, so a session that draws from
     /// `std.random` replays the same way twice.
     seed: u64,
-    /// What the session was started with: the same launch attenuation `run`
-    /// applies to `main`, applied to every entry before it runs.
+    /// The launch attenuation `run` applies to `main`, applied to every entry.
     allowance: Allowance,
 }
 
@@ -112,9 +111,8 @@ impl Repl {
         }
     }
 
-    /// A session that may do only what `--allow` granted, read the way `run`
-    /// reads it. Grant names are checked against the effects the empty
-    /// session already knows, which is every effect the prelude declares.
+    /// A session that may do only what `--allow` granted. Grant names are
+    /// checked against the effects the empty session knows, which is all of them.
     pub fn with_grants(allow: &[String], deny_all: bool) -> Result<Repl, AllowanceError> {
         let mut repl = Repl::new();
         let built = repl

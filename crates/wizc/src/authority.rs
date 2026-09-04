@@ -261,12 +261,8 @@ impl Allowance {
     }
 }
 
-/// The authority a launch materialized: the exact ground effects the checked
-/// entry needs and the allowance covered, canonical.
-///
-/// Least authority, not the command line's spelling: `--allow fs` on a program
-/// that reads grants `fs.read` and nothing else, so a later `fs.write` is a
-/// grant nobody made.
+/// The ground effects the checked entry needs and the allowance covered,
+/// canonical: least authority, not the command line's spelling ([ADR-0123]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RootGrant {
     effects: Vec<String>,
@@ -292,9 +288,6 @@ pub enum LaunchRefusal {
 }
 
 impl Launch {
-    /// Checks an allowance against the entry's inferred ground effects, and on
-    /// success materializes what it granted.
-    ///
     /// A program with no entry to check gets an empty root; whether that is a
     /// usage error belongs to whoever asked to run it.
     pub fn authorize(checked: &Checked, allowance: &Allowance) -> Result<Launch, LaunchRefusal> {

@@ -406,7 +406,12 @@ fn every_corpus_program_holds_the_same_invariants() {
     // the properties are the same ones.
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut seen = 0;
-    for dir in ["examples/v0.1", "examples/v0.2", "examples/future"] {
+    for dir in [
+        "examples/v0.1",
+        "examples/v0.2",
+        "examples/v0.3",
+        "examples/future",
+    ] {
         let Ok(entries) = std::fs::read_dir(root.join(dir)) else {
             continue;
         };

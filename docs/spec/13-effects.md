@@ -153,8 +153,8 @@ clause is a dead clause.
 
 ## What is not an authority effect
 
-**Panics are not effects.** A panic is a bug, an overflow or an index out of bounds or a failed
-`assert`, and a `panics` clause would end up on nearly every function and prove nothing.
+**Panics are not effects.** A panic is a bug (an overflow, an index out of bounds, a failed
+`assert`), and a `panics` clause would end up on nearly every function and prove nothing.
 Recoverable failure is already visible in the type, as `Result`
 ([chapter 7](07-errors.md)).
 

@@ -9,7 +9,7 @@
 
 [ADR-0009](0009-layered-authority.md) gives launch flags one job: shrink the root
 capability before `main` sees it. [design/authority.md](../design/authority.md) states the
-equivalence normatively — `wzi run --allow net:H` ≡ wrapping `main` with
+equivalence normatively: `wzi run --allow net:H` ≡ wrapping `main` with
 `caps.with(net: caps.net.host(H))`.
 
 Neither says what the root then *contains*, because until now nothing held it. Layer 3 was
@@ -25,13 +25,13 @@ B. root = fs           the command line said this
 ```
 
 Reading B also has no answer for the ordinary case. `wzi run app.wzi` with no flags grants
-"everything the program declares", which is not a set — it is the absence of a bound. A
+"everything the program declares", which is not a set but the absence of a bound. A
 root built from it would either be empty, and wrong, or carry every effect the compiler
 knows, and be an authority nobody asked for.
 
 The question is not cosmetic. Attenuation is the next slice, and every narrowing operation
 starts from what the root holds. A root that carries `fs` because a flag was spelled
-loosely is a root from which `caps.fs.write` can later be derived — authority no check ever
+loosely is a root from which `caps.fs.write` can later be derived: authority no check ever
 proved the program needed, arriving through a command line that meant to *restrict* it.
 
 ## Decision
@@ -43,7 +43,7 @@ The rule, in order:
 
 1. Read the selected `main`'s inferred ground effect set.
 2. Refuse the launch, before execution, if the allowance does not cover every one of them.
-3. Materialize exactly those effects — not the allowance's spelling.
+3. Materialize exactly those effects, not the allowance's spelling.
 4. Canonicalize: sorted, deduplicated, one representation per grant.
 
 Consequences, each of which is a test:
@@ -78,7 +78,7 @@ The manifest is already computed from *inferred* effects rather than declared on
 is what makes `wzi capabilities` impossible to overstate authority into. A root built from
 the command line would be the first place in the system where authority came from
 something a person typed rather than something the compiler proved, and it would diverge
-from the manifest the moment a flag was written loosely — the same program reporting
+from the manifest the moment a flag was written loosely: the same program reporting
 `fs.read` and holding `fs`.
 
 It also makes the root a function of the program rather than of the invocation, which is
@@ -94,13 +94,13 @@ that no check requires is authority nobody can account for. A program that grows
 fact in this language comes from.
 
 Materializing least authority now rather than at the attenuation slice is deliberate. The
-alternative — ship a root that carries the allowance, narrow it later — bakes the widest
+alternative, shipping a root that carries the allowance and narrowing it later, bakes the widest
 possible value into the one place that cannot be narrowed afterwards, since nothing above
 the root can subtract from it.
 
 ## Revisit if
 
-> **Correction — 2026-09-03:** the third bullet below first read that `wzi test` and
+> **Correction, 2026-09-03:** the third bullet below first read that `wzi test` and
 > `wzi repl` "neither take `--allow`, and both reach the full host surface." That was true
 > when this record was drafted and false when it was committed: narrowing had landed on
 > both in the meantime. The trigger stands; its example did not.
@@ -108,7 +108,7 @@ the root can subtract from it.
 - A program needs authority its entry's inferred effects do not name. The candidate case is
   dynamic loading, where the code that will use a capability is not in the call graph when
   the root is built. The answer there is a declared requirement the compiler can check, not
-  a looser root — but it is a real gap and this is where it would surface.
+  a looser root, but it is a real gap and this is where it would surface.
 - Attenuation's representation makes the canonical effect-path list the wrong contents for
   the value. The rule above is about *what authority the root stands for*; how it is stored
   is an implementation choice this record does not fix.

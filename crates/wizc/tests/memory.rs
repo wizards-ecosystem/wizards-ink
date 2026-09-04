@@ -192,9 +192,7 @@ fn an_abandoned_owner_moves_into_its_cleanup() {
     assert_eq!(counters.allocations, counters.logical_frees, "{counters:?}");
 }
 
-/// The gate cannot see this: no workload of its retires a thread still holding
-/// deferred work while others run, so its counters were byte-identical before
-/// and after the repair. This is the shape the law is about.
+/// The one shape the benchmark gate does not exercise.
 #[test]
 fn a_retiring_task_hands_its_drops_to_the_scheduler() {
     let counters = run_vm(include_str!(
@@ -202,8 +200,7 @@ fn a_retiring_task_hands_its_drops_to_the_scheduler() {
     ));
     assert!(counters.deferred_enqueued > 0, "{counters:?}");
     assert!(counters.deferred_turns > 0, "{counters:?}");
-    // The builder's queue outlives it and drains a budget at a time while its
-    // sibling runs; what is left when the program ends is paid at teardown.
+    // Drained a budget per turn while the sibling runs; the remainder is paid at teardown.
     assert!(counters.max_deferred_batch <= 256, "{counters:?}");
     assert!(counters.unbudgeted_drained > 0, "{counters:?}");
     assert_eq!(counters.deferred, 0, "{counters:?}");

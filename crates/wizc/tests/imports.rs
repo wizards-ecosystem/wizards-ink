@@ -152,17 +152,17 @@ fn program_loading_follows_the_path_not_the_alias() {
 }
 
 /// [ADR-0119]: the file answers as if the fix-it had been applied, and is still
-/// rejected. Every use of the unbound name used to raise its own `unknown-name`.
+/// rejected.
 #[test]
 fn a_rejected_import_answers_and_binds_nothing() {
     let written = module(
-        "main.wzi",
+        "main",
         include_str!(
             "fixtures/embedded/programs/imports/a_rejected_import_answers_and_binds_nothing-01.wzi"
         ),
     );
     let rejected = project::analyze_source(
-        "main.wzi",
+        "main",
         "main.wzi",
         include_str!(
             "fixtures/embedded/programs/imports/a_rejected_import_answers_and_binds_nothing-02.wzi"
@@ -179,4 +179,15 @@ fn a_rejected_import_answers_and_binds_nothing() {
         vec!["missing-import-alias"]
     );
     assert_eq!(codes(&[rejected]), Vec::<&str>::new());
+
+    // Binding nothing: the recovered name collides with nothing.
+    let collides = project::analyze_source(
+        "main",
+        "main.wzi",
+        include_str!(
+            "fixtures/embedded/programs/imports/a_rejected_import_answers_and_binds_nothing-03.wzi"
+        )
+        .to_string(),
+    );
+    assert_eq!(codes(&[collides]), Vec::<&str>::new());
 }

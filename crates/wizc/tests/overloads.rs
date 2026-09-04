@@ -244,10 +244,7 @@ fn a_dot_call_reaches_the_types_home_module() {
     assert_eq!(run(&session), "9\n999 6\nsquare 2 kind\n");
 }
 
-/// [ADR-0092] gives the name to a *fitting* local function. A wrapper that shares a
-/// name and a receiver type with the prelude but takes different arguments used to
-/// make the prelude's function unreachable, including from inside the wrapper's own
-/// body, which turned one natural definition into a four-error cascade.
+/// [ADR-0092] gives the name to a *fitting* local function ([ADR-0120]).
 #[test]
 fn a_shadowed_tier_answers_a_call_the_winner_cannot_take() {
     let session = program(&[(
@@ -286,9 +283,7 @@ fn a_shadowed_home_module_function_answers_the_arity_it_declared() {
     assert_eq!(run(&session), "6 3\n");
 }
 
-/// Falling through is for a call the winner cannot take, never for one it takes
-/// badly: a local function rejected for a missing bound still owns the name, so the
-/// answer stays `missing-bound` rather than a silent prelude call that satisfies it.
+/// A local rejected for a missing bound still owns the name; nothing falls through.
 #[test]
 fn a_bound_rejected_local_still_shadows() {
     let session = program(&[(

@@ -9,8 +9,6 @@ function text(body: string) {
 }
 
 export function GET({ site }: { site: URL | undefined }) {
-  // An unpublished build refuses crawlers outright, so a preview deploy cannot be
-  // indexed before the launch gate permits it.
   if (!sitePublic()) return text("User-agent: *\nDisallow: /\n");
 
   const root = site ?? new URL("http://localhost:4321");

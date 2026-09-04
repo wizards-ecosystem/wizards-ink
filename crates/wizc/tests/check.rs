@@ -1736,9 +1736,7 @@ fn a_public_signature_cannot_name_a_private_type() {
     ));
 }
 
-/// These three programs are generated rather than checked in as fixtures
-/// because their *size* is the property under test: a fixture would pin one
-/// length and stop measuring the growth that [ADR-0121] bounds.
+/// Generated because the size is the property ([ADR-0121]); a fixture would pin it.
 fn generated(body: impl Fn(&mut Vec<String>)) -> String {
     let mut lines = vec!["fn main() {".to_string(), "    let v0 = 1".to_string()];
     body(&mut lines);
@@ -1747,10 +1745,6 @@ fn generated(body: impl Fn(&mut Vec<String>)) -> String {
     lines.join("\n")
 }
 
-/// A type can grow faster than the source that builds it, so a bound on how
-/// deeply a program may be *written* bounds nothing about what it infers.
-/// Twenty-two of these lines is 518 bytes that took 92 seconds to check and
-/// 8.3 GB to die on, with no diagnostic and no panic message.
 #[test]
 fn an_inferred_type_that_doubles_per_line_is_refused_not_expanded() {
     let source = generated(|lines| {
@@ -1761,8 +1755,7 @@ fn an_inferred_type_that_doubles_per_line_is_refused_not_expanded() {
     });
     let codes = check_codes(&source);
     assert!(codes.contains(&"type-size-limit".to_string()), "{codes:?}");
-    // Every line past the ceiling builds on a mark, so the refusal is reported
-    // where the growth crossed it rather than once per remaining line.
+    // Reported where growth crossed the ceiling, not once per later line.
     assert!(
         codes
             .iter()
@@ -1773,9 +1766,6 @@ fn an_inferred_type_that_doubles_per_line_is_refused_not_expanded() {
     );
 }
 
-/// The same ceiling reached by a shape whose types stay linear and whose total
-/// work is quadratic. The cap bounds this one's constant rather than removing
-/// it, which is the residual ADR-0121 records.
 #[test]
 fn an_inferred_type_that_grows_one_layer_per_line_is_refused_too() {
     let source = generated(|lines| {
@@ -1788,8 +1778,6 @@ fn an_inferred_type_that_grows_one_layer_per_line_is_refused_too() {
     assert!(codes.contains(&"type-size-limit".to_string()), "{codes:?}");
 }
 
-/// The ceiling is far above anything ordinary code infers, so a type that
-/// nests well past what a reader would write still checks clean.
 #[test]
 fn an_ordinary_nested_type_is_nowhere_near_the_ceiling() {
     let source = generated(|lines| {
@@ -1801,7 +1789,6 @@ fn an_ordinary_nested_type_is_nowhere_near_the_ceiling() {
     assert_clean(&source);
 }
 
-/// `fn pair<T>(x: T) -> (T, T)`, generated so the nesting depth is a parameter.
 fn doubling_program(inner: &str) -> String {
     let lines = vec![
         "fn pair<T>(x: T) -> (T, T) {".to_string(),
@@ -1824,11 +1811,6 @@ fn nested_pairs(depth: usize) -> String {
     format!("{}1{}", "pair(".repeat(depth), ")".repeat(depth))
 }
 
-/// The ceiling has to be charged where the growth happens, not where it is
-/// stored. `pair` doubles whatever it is handed, and nesting the call doubles
-/// per level from source that grows five characters a level, so a bound on what
-/// a *name* may hold never sees it: 24 of these is 222 bytes that took 16.5
-/// seconds before the call result was bounded too.
 #[test]
 fn a_call_that_doubles_its_argument_is_bounded_at_the_call() {
     for depth in [24, 40] {
@@ -1837,8 +1819,6 @@ fn a_call_that_doubles_its_argument_is_bounded_at_the_call() {
     }
 }
 
-/// Argument position is bounded by the same charge, because it reaches the
-/// ceiling through a call rather than through a binding.
 #[test]
 fn a_doubling_call_is_bounded_in_argument_position_too() {
     let inner = format!("sink({})", nested_pairs(30));

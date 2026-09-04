@@ -4,11 +4,7 @@ The evidence trail. Nothing here is normative — the spec, the ADRs and the des
 are. These are the passes that produced them, kept so a conclusion can be traced to what
 justified it.
 
-One file is not a report: [foundation-law-matrix.md](foundation-law-matrix.md) is the
-indexed status view [ADR-0085](../decisions/0085-the-core-gate-is-an-executable-relation.md)
-requires, and it is gated. `crates/wizc/tests/law.rs` fails when an ADR is missing from it
-or a row is incomplete, so it is a map of the law rather than another report about it.
-A second test keeps this index complete, so every file below is listed.
+`crates/wizc/tests/law.rs` keeps this index complete, so every file below is listed.
 
 Three kinds of report, in the order they were run: the **audit** of the original draft
 brief; the **deep-research pass** over every decided pillar (2026-08-23), run *before*
@@ -51,6 +47,7 @@ found was resolved in [ADR-0017](../decisions/0017-call-syntax-constructors.md) 
 | [batch-6-integration-gate-2026-09-01.md](batch-6-integration-gate-2026-09-01.md) | The final adversarial integration pass over language, runtime, queries, catalogue, rehearsal, performance gate and public docs | Identifies retained measurements by their actual source, since the fixes formed a later tree than the audited commit |
 | [module-ergonomics-at-scale-2026-09-02.md](module-ergonomics-at-scale-2026-09-02.md) | ADR-0092/0093 measured against the only compiler-shaped Wizzy program there is, `generated/selfhost/` | The evidence those ADRs were accepted expecting: nine modules, lexer through evaluator, 47 tests |
 | [capability-runtime-handoff-2026-09-02.md](capability-runtime-handoff-2026-09-02.md) | What the v0.3 capability runtime may assume from the layers below it | Separates what holds and what pins it from what must not be mistaken for already built |
+| [audit-handoff-2026-09-03.md](audit-handoff-2026-09-03.md) | Adversarial read of the 2026-09-02 to 2026-09-03 commits, after the repairs landed | ADR-0120's unrecorded change to ADR-0092's tiers; ADR-0119's untested query law; seven new records without one-paragraph Decisions; the benchmark record restated in seven places with no drift test |
 | [self-hosting-readiness-2026-09-01.md](self-hosting-readiness-2026-09-01.md) | Bootstrap primitives, rehearsal modernization, hostile input, and the v0.4 entry judgment | Finds the implementation ready but the one-version stability gate unheld after four post-freeze surface changes; recommends using v0.3 as the proving version and gives the exact proposed ROADMAP status line |
 
 Method note: reports were produced by independent web-research agents with full context

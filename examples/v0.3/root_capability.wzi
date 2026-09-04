@@ -1,11 +1,6 @@
-// The root capability: authority a program HOLDS rather than one it is
-// surrounded by. `Caps` is compiler-owned and `pub opaque`, so nothing in this
-// file can build one — the only `Caps` in the world is the one the launch that
-// authorized this run handed to `main`.
+// The root capability: the one `Caps` in the world is the one the launch that
+// authorized this run handed to `main`. It is an ordinary value with no constructor.
 
-// A capability is an ordinary value: it binds, copies, passes, returns, and
-// lives in a struct, because unforgeability rather than linearity is the
-// security property.
 struct Plugin {
     name: String
     caps: Caps
@@ -19,9 +14,6 @@ fn load(name: String, caps: Caps) -> Plugin {
     Plugin(name: name, caps: forward(caps))
 }
 
-// What a plugin cannot do is as much of the point as what it can. `caps` has no
-// constructor, no readable fields, no `Show`, no `Eq`, and no structural
-// pattern, so code you handed nothing holds nothing.
 fn describe(name: String) -> String {
     "{name} holds the root"
 }
@@ -35,8 +27,5 @@ fn main(caps: Caps) uses io {
 }
 
 test "a plugin is named by what loaded it" {
-    // Test blocks take no arguments and there is no way to make a `Caps`, so a
-    // test reaches the parts that do not need one. Handing authority to `wzi
-    // test` is the next slice, not this one.
     assert describe("reporter") == "reporter holds the root"
 }

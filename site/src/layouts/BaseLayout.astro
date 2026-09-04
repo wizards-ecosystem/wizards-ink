@@ -8,6 +8,7 @@ import {
   socialImageAlt,
   socialImageHeight,
   socialImageWidth,
+  themeColor,
 } from "../../scripts/site-metadata.mjs";
 import "../styles/tokens.css";
 import "../styles/homepage.css";
@@ -28,13 +29,10 @@ const socialImage = Astro.site
   ? new URL(sitePath(card.file), Astro.site).href
   : sitePath(card.file);
 
-// JSON.stringify leaves `<` alone, so `</script>` inside a value would close the
-// block and make the rest markup. Nothing dynamic reaches this today, and the build
-// stops rather than emit the page where that stopped being true.
-const jsonLd = structuredData ? JSON.stringify(structuredData) : undefined;
-if (jsonLd?.includes("<")) {
-  throw new Error("structured data must not contain '<'");
-}
+// `</script>` inside a value would close the block.
+const jsonLd = structuredData
+  ? JSON.stringify(structuredData).replace(/</g, "\\u003c")
+  : undefined;
 ---
 
 <!doctype html>
@@ -47,17 +45,17 @@ if (jsonLd?.includes("<")) {
     {!indexable && <meta name="robots" content="noindex, nofollow" />}
     <meta
       name="theme-color"
-      content="#fffaf0"
+      content={themeColor.light}
       media="(prefers-color-scheme: light)"
     />
     <meta
       name="theme-color"
-      content="#100d15"
+      content={themeColor.dark}
       media="(prefers-color-scheme: dark)"
     />
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content={siteName} />
-    <meta property="og:locale" content="en" />
+    <meta property="og:locale" content="en_US" />
     <meta property="og:title" content={title} />
     <meta property="og:description" content={description} />
     {canonical && <meta property="og:url" content={canonical.href} />}

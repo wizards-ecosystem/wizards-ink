@@ -208,6 +208,11 @@ pub struct ModuleInfo {
     pub marked_imports: HashMap<String, Option<ModuleId>>,
 }
 
+enum ImportTarget {
+    Module(ModuleId),
+    Type(TypeDef),
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum TypeDef {
     Struct(StructId),
@@ -1287,10 +1292,7 @@ impl World {
     }
 
     /// Every tier a receiver sees, nearest first: this module, then the receiver
-    /// type's home module together with the prelude's functions, then the
-    /// prelude's builtins. Shadowing takes the nearest tier that matches the
-    /// receiver, and [`Self::shadowed_receiver_candidates`] hands the rest to a
-    /// call the winner turns out not to fit.
+    /// type's home module with the prelude's functions, then the prelude's builtins.
     fn receiver_candidate_tiers(
         &self,
         module: ModuleId,
@@ -1355,9 +1357,8 @@ impl World {
         vec![local, outer, builtins]
     }
 
-    /// The tiers a nearer one shadowed. [ADR-0092] gives the name to a *fitting*
-    /// local function, so a call the winning tier cannot accept falls through to
-    /// these rather than failing against a signature nobody meant.
+    /// The tiers a nearer one shadowed, for a call the winner cannot accept
+    /// ([ADR-0120]).
     pub fn shadowed_dot_candidates(
         &self,
         module: ModuleId,
@@ -1418,9 +1419,8 @@ impl World {
                 (None, false) => {}
             }
         }
-        // A tier that won on a bound-rejected candidate keeps the name: the author
-        // wrote that function for this receiver, so `missing-bound` is the answer
-        // rather than a silent fall-through to something that satisfies the bound.
+        // A tier that won on a bound-rejected candidate keeps the name, so the
+        // answer stays `missing-bound` rather than a silent fall-through.
         winner
             .filter(|tier| !tier.is_empty())
             .map(|_| self.restrict_to_use(shadowed, receiver_use))
@@ -2614,8 +2614,7 @@ impl World {
                 continue;
             };
             let alias = binding.text.clone();
-            if marked {
-            } else if !declared.insert(alias.clone()) {
+            if !marked && !declared.insert(alias.clone()) {
                 diagnostics.push(Diagnostic::error(
                     "duplicate-name",
                     binding.span,
@@ -2624,92 +2623,100 @@ impl World {
                 continue;
             }
             let module_info = &self.modules[module_id.0 as usize];
-            let taken =
-                module_info.values.contains_key(&alias) || module_info.types.contains_key(&alias);
-            if taken && !marked {
-                diagnostics.push(Diagnostic::error(
-                    "duplicate-name",
-                    binding.span,
-                    format!("`{alias}` is already defined in this module"),
-                ));
-                continue;
-            }
-            if taken {
-                continue;
-            }
-            let segments: Vec<&str> = import.path.iter().map(|n| n.text.as_str()).collect();
-            // A path may name a module or a `pub` type inside one ([ADR-0093]).
-            let (module_path, type_name) = match segments.split_last() {
-                Some((last, prefix))
-                    if !prefix.is_empty()
-                        && crate::naming::is_canonical(
-                            last,
-                            crate::naming::NameClass::UpperCamel,
-                        ) =>
-                {
-                    (prefix.to_vec(), Some(*last))
-                }
-                _ => (segments.clone(), None),
-            };
-            let resolved = match module_path.as_slice() {
-                ["std", name] => match self.std_module_id(name) {
-                    Some(id) => Some(id),
-                    None => {
-                        diagnostics.push(Diagnostic::error(
-                            "unknown-module",
-                            import.span,
-                            format!(
-                                "`std.{name}` does not exist yet — std has fs, env, io, time, random"
-                            ),
-                        ));
-                        None
-                    }
-                },
-                [name] => match user_modules.get(*name) {
-                    Some(id) => Some(*id),
-                    None => {
-                        diagnostics.push(Diagnostic::error(
-                            "unknown-module",
-                            import.span,
-                            format!("cannot find module `{name}` — expected `{name}.wzi` in this project"),
-                        ));
-                        None
-                    }
-                },
-                _ => {
+            if module_info.values.contains_key(&alias) || module_info.types.contains_key(&alias) {
+                if !marked {
                     diagnostics.push(Diagnostic::error(
-                        "unknown-module",
-                        import.span,
-                        "imports are `import std.<module> as <name>`, `import <project_module> as <name>`, or either followed by `.<Type>`",
+                        "duplicate-name",
+                        binding.span,
+                        format!("`{alias}` is already defined in this module"),
                     ));
-                    None
                 }
-            };
-            let Some(id) = resolved else {
-                self.modules[module_id.0 as usize]
-                    .marked_imports
-                    .insert(alias, None);
                 continue;
-            };
-            let Some(type_name) = type_name else {
-                if marked {
-                    self.modules[module_id.0 as usize]
-                        .marked_imports
-                        .insert(alias, Some(id));
-                } else {
+            }
+            let target = self.import_target(import, user_modules, diagnostics);
+            let module_info = &mut self.modules[module_id.0 as usize];
+            match (marked, target) {
+                (true, Some(ImportTarget::Module(id))) => {
+                    module_info.marked_imports.insert(alias, Some(id));
+                }
+                (true, _) => {
+                    module_info.marked_imports.insert(alias, None);
+                }
+                (false, Some(ImportTarget::Module(id))) => {
                     assert!(
-                        self.modules[module_id.0 as usize]
-                            .imports
-                            .insert(alias, id)
-                            .is_none(),
+                        module_info.imports.insert(alias, id).is_none(),
                         "an import binding was overwritten"
                     );
                 }
-                continue;
-            };
-            let found = self.declared_type(id, type_name);
-            let Some(def) = found.filter(|def| self.type_is_pub(*def)) else {
-                let module_name = self.modules[id.0 as usize].name.clone();
+                (false, Some(ImportTarget::Type(def))) => {
+                    module_info.types.insert(alias, def);
+                }
+                (false, None) => {}
+            }
+        }
+    }
+
+    /// What an import path names: a module, or a `pub` type inside one ([ADR-0093]).
+    fn import_target(
+        &self,
+        import: &ast::Import,
+        user_modules: &HashMap<String, ModuleId>,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) -> Option<ImportTarget> {
+        let segments: Vec<&str> = import.path.iter().map(|n| n.text.as_str()).collect();
+        let (module_path, type_name) = match segments.split_last() {
+            Some((last, prefix))
+                if !prefix.is_empty()
+                    && crate::naming::is_canonical(last, crate::naming::NameClass::UpperCamel) =>
+            {
+                (prefix.to_vec(), Some(*last))
+            }
+            _ => (segments.clone(), None),
+        };
+        let id = match module_path.as_slice() {
+            ["std", name] => match self.std_module_id(name) {
+                Some(id) => id,
+                None => {
+                    diagnostics.push(Diagnostic::error(
+                        "unknown-module",
+                        import.span,
+                        format!(
+                            "`std.{name}` does not exist yet — std has fs, env, io, time, random"
+                        ),
+                    ));
+                    return None;
+                }
+            },
+            [name] => {
+                match user_modules.get(*name) {
+                    Some(id) => *id,
+                    None => {
+                        diagnostics.push(Diagnostic::error(
+                        "unknown-module",
+                        import.span,
+                        format!("cannot find module `{name}` — expected `{name}.wzi` in this project"),
+                    ));
+                        return None;
+                    }
+                }
+            }
+            _ => {
+                diagnostics.push(Diagnostic::error(
+                    "unknown-module",
+                    import.span,
+                    "imports are `import std.<module> as <name>`, `import <project_module> as <name>`, or either followed by `.<Type>`",
+                ));
+                return None;
+            }
+        };
+        let Some(type_name) = type_name else {
+            return Some(ImportTarget::Module(id));
+        };
+        let found = self.declared_type(id, type_name);
+        match found.filter(|def| self.type_is_pub(*def)) {
+            Some(def) => Some(ImportTarget::Type(def)),
+            None => {
+                let module_name = &self.modules[id.0 as usize].name;
                 diagnostics.push(Diagnostic::error(
                     "unknown-type",
                     import.span,
@@ -2718,18 +2725,8 @@ impl World {
                         None => format!("`{module_name}` has no type `{type_name}`"),
                     },
                 ));
-                self.modules[module_id.0 as usize]
-                    .marked_imports
-                    .insert(alias, None);
-                continue;
-            };
-            if marked {
-                self.modules[module_id.0 as usize]
-                    .marked_imports
-                    .insert(alias, None);
-                continue;
+                None
             }
-            self.modules[module_id.0 as usize].types.insert(alias, def);
         }
     }
 

@@ -1,16 +1,9 @@
 // DESIGN SKETCH: effect rows in stored function types.
-// Delivered by: ADR-0037 §4, ROADMAP v0.3. Only has to lex.
+// Delivered by: ADR-0037 §4, ROADMAP v0.3.
 //
-// Ordinary effects shipped with v0.2 and are demonstrated by a program that runs:
-// examples/v0.2/effects.wzi. What is left is the boundary v0.2 deliberately drew.
-// A function value carries its authority only while it is being called or passed to
-// a parameter the callee calls. Store it, return it, or put it in a list, and the
-// authority is lost, because a bare `fn(A) -> B` in a data position means
-// authority-free. That is why `on_click: fn() uses net` parses today and is refused
-// with a note naming the version that will accept it.
-//
-// A bare signature proves authority freedom, not referential purity: it says nothing
-// about termination, determinism, allocation, or suspension (spec/13).
+// Ordinary effects run today (examples/v0.2/effects.wzi). A bare `fn(A) -> B` in a
+// data position means authority-free, so `on_click: fn() uses net` is refused with a
+// note naming the version that will accept it.
 
 import std.net as net
 

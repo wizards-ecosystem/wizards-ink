@@ -578,10 +578,8 @@ fn validate_main(world: &World, entry: ModuleId, tables: &mut ModuleTables) -> O
     })
 }
 
-/// Which entry ABI a signature's parameters name, if either.
-///
-/// Nominal identity, not the spelling: a `Caps` that is not the compiler's own
-/// is an ordinary type and does not open the entry.
+/// Which entry ABI a signature's parameters name, if either. Nominal identity:
+/// a `Caps` that is not the compiler's own is an ordinary type.
 fn main_abi(world: &World, info: &world::FnInfo) -> Option<MainAbi> {
     match info.params.as_slice() {
         [] => Some(MainAbi::Ambient),

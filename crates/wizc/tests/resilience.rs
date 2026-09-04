@@ -718,10 +718,7 @@ fn a_name_nothing_mentions_is_still_reported() {
     assert_eq!(found, vec!["unused-binding"], "{found:?}");
 }
 
-/// Recovery counts depth and stops at a brace it did not open. Before it did
-/// either, a keyless map entry consumed forward to the first `]` anywhere in
-/// the file, so an unclosed one swallowed every following item and a nested
-/// list ended the literal early and stranded its own bracket.
+/// Recovery counts depth and stops at a brace it did not open.
 #[test]
 fn a_keyless_map_entry_does_not_eat_the_rest_of_the_file() {
     let unclosed = include_str!(
@@ -729,9 +726,7 @@ fn a_keyless_map_entry_does_not_eat_the_rest_of_the_file() {
     );
     let found = codes(unclosed);
     assert!(found.contains(&"map-entry-needs-a-key"), "{found:?}");
-    // The literal is unclosed, so the bracket is still reported, and `later`
-    // is still a function whose body resolved: nothing after the mistake was
-    // consumed into it.
+    // `expected` is the unclosed bracket; no `unknown-name` means `later` still resolved.
     assert!(found.contains(&"expected"), "{found:?}");
     assert!(!found.contains(&"unknown-name"), "{found:?}");
 

@@ -5,6 +5,9 @@ A finished work session's evidence, kept for the trail rather than as an agenda.
 implementation queue, and continuation prompt were dropped: every item in them was closed
 or had moved into a durable record, which is the condition that document set for its own
 retirement. What survives here is what the session found, not what it planned to do next.
+The per-item "answered by" markers below were last maintained on 2026-08-29; the
+[foundation matrix](foundation-law-matrix.md) is the current index of what each question
+became.
 
 Nothing here is normative. Accepted records in [../decisions/](../decisions/) and the
 [specification](../spec/) govern; where this disagrees with them, they win. The

@@ -156,9 +156,6 @@ for (const name of [
 
 const basePathSegment = /^[A-Za-z0-9._~-]+$/;
 
-// Git Bash rewrites a leading-slash value into a Windows path, so BASE_PATH=/wizards-ink
-// arrives as C:/Program Files/Git/wizards-ink. That mangled base stays self-consistent
-// across canonical URLs, internal links, and the sitemap, so it has to be refused here.
 export function normalizedBase(value) {
   if (!value || value === "/") return "/";
   const segments = value.split("/").filter(Boolean);

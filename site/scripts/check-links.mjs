@@ -395,7 +395,6 @@ async function checkInternal(pages) {
   if (!roadmap.includes("/edit/main/ROADMAP.md")) {
     failures.push("staged edit link does not point at ROADMAP.md");
   }
-  // A mangled base agrees with itself everywhere else, so check the origin directly.
   const publicPrefix = `${origin.origin}${basePrefix}/`;
   for (const file of outputFiles.filter((candidate) =>
     /^sitemap.*\.xml$/.test(candidate),

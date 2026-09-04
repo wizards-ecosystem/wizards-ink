@@ -108,8 +108,7 @@ impl FramePool {
             .iter_mut()
             .find(|(candidate, _)| *candidate == tag)?;
         let block = blocks.pop()?;
-        // The tag keys the pool, so this holds by construction; it is checked
-        // in release too because every reuse below writes through it.
+        // Checked in release too: every reuse below writes through it.
         assert_eq!(block.layout, layout);
         self.count -= 1;
         Some(block)

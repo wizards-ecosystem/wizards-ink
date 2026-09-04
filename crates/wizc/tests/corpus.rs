@@ -91,12 +91,11 @@ fn v01_examples_lower_clean() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-// ---- the v0.2 corpus ----
+// ---- the v0.2 and v0.3 corpora ----
 
-#[test]
-fn v02_examples_lex_and_parse_clean() {
+fn parse_failures(version: &str) -> Vec<String> {
     let mut failures = Vec::new();
-    for path in corpus("v0.2") {
+    for path in corpus(version) {
         let source = std::fs::read_to_string(&path).expect("readable example");
         let lexed = lexer::lex(&source);
         let parsed = parser::parse(&source, &lexed);
@@ -107,84 +106,52 @@ fn v02_examples_lex_and_parse_clean() {
             failures.push(format!("{}: syntax tree is not lossless", path.display()));
         }
     }
+    failures
+}
+
+fn check_failures(version: &str) -> Vec<String> {
+    let mut failures = Vec::new();
+    for path in corpus(version) {
+        let source = std::fs::read_to_string(&path).expect("readable example");
+        let lexed = lexer::lex(&source);
+        let parsed = parser::parse(&source, &lexed);
+        let lowered = lower::lower(&source, &lexed, &parsed.tree);
+        for d in &lowered.diagnostics {
+            failures.push(format!("{}: [{}] {}", path.display(), d.code, d.message));
+        }
+        let name = path.file_stem().unwrap().to_string_lossy().to_string();
+        let checked = wizc::check::check_program(&[(name, &lowered.module)], 0);
+        for tables in checked.module_tables() {
+            for d in &tables.diagnostics {
+                failures.push(format!("{}: [{}] {}", path.display(), d.code, d.message));
+            }
+        }
+    }
+    failures
+}
+
+#[test]
+fn v02_examples_lex_and_parse_clean() {
+    let failures = parse_failures("v0.2");
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
 #[test]
 fn v02_examples_check_clean() {
-    let mut failures = Vec::new();
-    for path in corpus("v0.2") {
-        let source = std::fs::read_to_string(&path).expect("readable example");
-        let lexed = lexer::lex(&source);
-        let parsed = parser::parse(&source, &lexed);
-        let lowered = lower::lower(&source, &lexed, &parsed.tree);
-        for d in &lowered.diagnostics {
-            failures.push(format!("{}: [{}] {}", path.display(), d.code, d.message));
-        }
-        let name = path.file_stem().unwrap().to_string_lossy().to_string();
-        let checked = wizc::check::check_program(&[(name, &lowered.module)], 0);
-        for tables in checked.module_tables() {
-            for d in &tables.diagnostics {
-                failures.push(format!("{}: [{}] {}", path.display(), d.code, d.message));
-            }
-        }
-    }
+    let failures = check_failures("v0.2");
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-// ---- the v0.3 corpus ----
-
 #[test]
 fn v03_examples_lex_and_parse_clean() {
-    let mut failures = Vec::new();
-    for path in corpus("v0.3") {
-        let source = std::fs::read_to_string(&path).expect("readable example");
-        let lexed = lexer::lex(&source);
-        let parsed = parser::parse(&source, &lexed);
-        for d in lexed.diagnostics.iter().chain(&parsed.diagnostics) {
-            failures.push(format!("{}: [{}] {}", path.display(), d.code, d.message));
-        }
-        if parsed.tree.reconstruct(&lexed, &source) != source {
-            failures.push(format!("{}: syntax tree is not lossless", path.display()));
-        }
-    }
-    assert!(
-        failures.is_empty(),
-        "{}",
-        failures.join(
-            "
-"
-        )
-    );
+    let failures = parse_failures("v0.3");
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
 #[test]
 fn v03_examples_check_clean() {
-    let mut failures = Vec::new();
-    for path in corpus("v0.3") {
-        let source = std::fs::read_to_string(&path).expect("readable example");
-        let lexed = lexer::lex(&source);
-        let parsed = parser::parse(&source, &lexed);
-        let lowered = lower::lower(&source, &lexed, &parsed.tree);
-        for d in &lowered.diagnostics {
-            failures.push(format!("{}: [{}] {}", path.display(), d.code, d.message));
-        }
-        let name = path.file_stem().unwrap().to_string_lossy().to_string();
-        let checked = wizc::check::check_program(&[(name, &lowered.module)], 0);
-        for tables in checked.module_tables() {
-            for d in &tables.diagnostics {
-                failures.push(format!("{}: [{}] {}", path.display(), d.code, d.message));
-            }
-        }
-    }
-    assert!(
-        failures.is_empty(),
-        "{}",
-        failures.join(
-            "
-"
-        )
-    );
+    let failures = check_failures("v0.3");
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
 #[test]
@@ -209,8 +176,6 @@ fn the_prelude_holds_itself_to_the_corpus_standard() {
     );
 }
 
-/// A sketch naming no accepted record is a proposal, and proposals go through the
-/// decision process rather than into the corpus.
 #[test]
 fn every_future_sketch_names_what_delivers_it() {
     let mut failures = Vec::new();
@@ -230,8 +195,7 @@ fn every_future_sketch_names_what_delivers_it() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-/// Exempt from the grammar, not from [ADR-0075]. `01-effects.wzi` was a module
-/// filename the compiler itself rejects.
+/// Exempt from the grammar, not from [ADR-0075].
 #[test]
 fn every_future_sketch_has_a_canonical_module_filename() {
     let mut failures = Vec::new();

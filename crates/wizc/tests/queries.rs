@@ -602,9 +602,7 @@ fn map_entry_method_identities_use_full_call_viability() {
         "{touches:?}"
     );
 
-    // The second occurrence is the one checking resolved to the inout place
-    // identity. Completion at the dot still offers both, because the arguments
-    // that decide between them are not written yet.
+    // Completion at the dot offers both: the deciding arguments are not written yet.
     let placed = members_after(&checked, "main.wzi", source, "groups[\"k\"].", 1);
     let placed_touches: Vec<_> = placed
         .iter()
@@ -1098,8 +1096,7 @@ fn unresolved_receivers_use_the_same_full_call_inputs_as_prefix_form() {
             .iter()
             .any(|entry| entry.diagnostic.code == "ambiguous-variant")
     );
-    // `Unique.` is the control: without it an empty answer for `Same.` would also
-    // be what a member resolver that had stopped working entirely returns.
+    // The control: an empty `Same.` alone is also what a dead resolver returns.
     let unique: Vec<_> = members_after(&ambiguous, "main.wzi", ambiguous_source, "Unique.", 0)
         .into_iter()
         .map(|member| member.name)

@@ -16,7 +16,7 @@ fn documented() {}
 ```
 
 There are no block comments. `/* ... */` is a compile error naming itself, the way
-`do while` and `++` are, because every language a newcomer arrives from has one, and read as the
+`do while` and `++` are. Every language a newcomer arrives from has one, and read as the
 two arithmetic operators it otherwise is, it produces errors about anything but itself:
 
 ```text
@@ -40,9 +40,9 @@ literal, a raw string, or between tokens
 
 - the nine bidirectional embedding, override and isolate controls, `U+202A` to
   `U+202E` and `U+2066` to `U+2069`, the shape of CVE-2021-42574;
-- the zero-width space `U+200B`, the word joiner `U+2060`, the invisible operators
-  `U+2061` to `U+2064`, and a byte-order mark `U+FEFF` anywhere but the first position
-  of the file, where it is trivia.
+- the soft hyphen `U+00AD`, the zero-width space `U+200B`, the word joiner `U+2060`, the
+  invisible operators `U+2061` to `U+2064`, and a byte-order mark `U+FEFF` anywhere but
+  the first position of the file, where it is trivia.
 
 The zero-width joiner and non-joiner are **not** hidden: an emoji sequence and a Persian
 word are written with them, and refusing them would refuse the text. Nor are the
@@ -51,8 +51,9 @@ anything. In a plain string the fix-it spells the character as its `\u{...}` esc
 which says the same thing visibly; a raw string has no escapes, so the diagnostic points
 at a plain one; in a comment the offer is to remove it.
 
-Every other control character is `error[invalid-character]` outside a string, named by
-code point rather than emitted, and is content inside one. Diagnostics spell any control
+Every other control character except tab and the line terminators is
+`error[invalid-character]` outside a string, named by code point rather than emitted, and
+is content inside one. Diagnostics spell any control
 character in the line they quote as `<U+001B>`, so a file cannot rewrite the terminal
 that is reporting on it.
 

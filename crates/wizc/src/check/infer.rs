@@ -438,9 +438,7 @@ struct Checker<'a> {
     scope_spans: Vec<Span>,
     /// Every `???` and the type it has to have.
     holes_found: Vec<(ExprId, Ty)>,
-    /// One refusal per body. Past the ceiling every later type is built on a
-    /// mark and grows again, so reporting each crossing turns one mistake into
-    /// a column of them.
+    /// One refusal per body: past the ceiling every later type grows from a mark.
     reported_type_size: bool,
     /// Where the binding being declared becomes nameable, when that is later
     /// than its own name.
@@ -2759,12 +2757,8 @@ impl<'a> Checker<'a> {
             },
         );
         self.call_type_args.push((expr, generic_args));
-        // A call is the only expression whose result can be larger than its
-        // parts by more than a constant: `fn pair<T>(x: T) -> (T, T)` doubles
-        // whatever it is handed, so nesting it doubles per level from source
-        // that grows by five characters ([ADR-0121]). Charging the ceiling here
-        // stops the growth at the call that crossed it, before the next one
-        // copies it.
+        // A call result can be larger than its parts by more than a constant
+        // ([ADR-0121]), so the ceiling is charged where the growth happens.
         self.bounded_type(ret, span, "this call's result")
     }
 
@@ -3854,10 +3848,8 @@ impl<'a> Checker<'a> {
             .collect()
     }
 
-    /// [ADR-0092] gives the name to a *fitting* local function. When the tier that
-    /// won shadowing cannot accept this call, the tiers it hid get their turn, so a
-    /// wrapper like `fn get(xs: List<Int>, i: Int, fallback: Int)` does not make the
-    /// prelude's `get` unreachable from inside its own body.
+    /// The tiers shadowing hid get their turn at a call the winner cannot
+    /// accept ([ADR-0120]).
     #[allow(clippy::too_many_arguments)]
     fn shadowed_fallback(
         &mut self,
@@ -3871,21 +3863,6 @@ impl<'a> Checker<'a> {
         candidates: &[CallTarget],
     ) -> Option<CallTarget> {
         if candidates.is_empty() || !self.u.is_resolved(recv_ty) {
-            return None;
-        }
-        // A tier that won on a bound-rejected candidate keeps the name: the author
-        // wrote that function for this receiver, so `missing-bound` is the answer,
-        // not a silent fall-through to something that satisfies the bound.
-        if self
-            .world
-            .ufcs_candidates(
-                self.module_id,
-                &name.text,
-                &self.u.known(recv_ty),
-                &self.param_bounds,
-            )
-            .is_empty()
-        {
             return None;
         }
         let receiver = MethodReceiver {
@@ -3931,9 +3908,8 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// The direct form of [`Self::shadowed_fallback`]. Both spellings resolve to
-    /// the same function, so a call the winning tier cannot accept has to fall
-    /// through here too or `get(xs, i)` and `xs.get(i)` stop agreeing.
+    /// [`Self::shadowed_fallback`] for the direct spelling, so `get(xs, i)` and
+    /// `xs.get(i)` keep agreeing.
     #[allow(clippy::too_many_arguments)]
     fn shadowed_direct_fallback(
         &mut self,
@@ -4759,8 +4735,6 @@ impl<'a> Checker<'a> {
                     let shown = self.show(&recv_ty);
                     let mut message =
                         format!("no in-scope function `{}` takes {shown} first", name.text);
-                    // Naming only the failed identity leaves the reader looking at
-                    // a signature that matches.
                     match &map_place {
                         Some((place_ty, true)) => {
                             let place = self.show(place_ty);
@@ -6023,11 +5997,8 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// A name is where an inferred type can double. `let v = (u, u)` makes a type
-    /// twice the size of what `u` names, so `n` such lines infer a type of size
-    /// `2^n` from a file that stays small. Refusing at the name keeps the growth
-    /// from ever compounding, and the refusal is a mark, so the rest of the
-    /// function still checks ([ADR-0029]).
+    /// A name is where an inferred type can double ([ADR-0121]); the refusal is
+    /// a mark, so the rest of the function still checks.
     fn bounded_binding_type(&mut self, ty: Ty, span: Span) -> Ty {
         self.bounded_type(ty, span, "this name's type")
     }
