@@ -1010,6 +1010,34 @@ fn a_session_cannot_do_what_it_was_not_allowed() {
     assert!(text.contains("nonsense"), "{text}");
 }
 
+/// `wzi check main.wzi` and `wzi check ./main.wzi` name the same file, and
+/// used to give different answers: a bare filename has the parent `""`, which
+/// was searched as a directory named nothing, so every local import failed.
+#[test]
+fn a_bare_entry_filename_still_finds_its_imports() {
+    let root = std::env::temp_dir().join(format!("wizzy-cli-{}-bare-entry", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).expect("temp");
+    std::fs::write(
+        root.join("reader.wzi"),
+        "pub fn answer() -> Int {\n    42\n}\n",
+    )
+    .expect("write");
+    std::fs::write(
+        root.join("main.wzi"),
+        "import reader as reader\n\nfn main() uses io {\n    print(\"{reader.answer()}\")\n}\n",
+    )
+    .expect("write");
+    for spelling in ["main.wzi", "./main.wzi"] {
+        let output = wzi(&root, &["check", spelling]);
+        assert!(output.status.success(), "{spelling}: {}", out(&output));
+    }
+    let output = wzi(&root, &["run", "main.wzi"]);
+    assert!(output.status.success(), "{}", out(&output));
+    assert!(out(&output).contains("42"), "{}", out(&output));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 #[test]
 fn an_empty_capability_report_claims_no_authority_not_purity() {
     let root = project("authority-free-wording");
