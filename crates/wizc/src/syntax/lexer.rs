@@ -30,6 +30,37 @@ enum Frame {
     },
 }
 
+/// Where a hidden character sat, which decides what the fix-it can offer.
+#[derive(Clone, Copy)]
+enum Hides {
+    /// A plain string, where an escape spells the same character visibly.
+    Text,
+    /// A raw string, which has no escapes to offer.
+    RawText,
+    Comment,
+    Code,
+}
+
+/// What a character that renders as nothing, or reorders what follows, is.
+///
+/// The bidirectional set is the nine embedding, override and isolate controls
+/// of CVE-2021-42574. The invisible set is the format characters with no
+/// visible effect at all. The zero-width joiner and non-joiner are deliberately
+/// **not** here: a Persian word or an emoji sequence needs them, and they are
+/// part of how such text is written rather than a way to hide something in it.
+fn hidden(c: char) -> Option<&'static str> {
+    match c {
+        '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' => {
+            Some("a bidirectional control character")
+        }
+        '\u{200B}' => Some("a zero-width space"),
+        '\u{2060}' => Some("a word joiner"),
+        '\u{FEFF}' => Some("a byte-order mark away from the start of the file"),
+        '\u{2061}'..='\u{2064}' => Some("an invisible operator"),
+        _ => None,
+    }
+}
+
 pub fn lex(source: &str) -> Lexed {
     Lexer {
         source,
@@ -439,15 +470,72 @@ impl<'s> Lexer<'s> {
                 );
                 self.emit(TokenKind::Error, start);
             }
+            _ if hidden(c).is_some() => {
+                self.hidden_character(start, c, Hides::Code);
+                self.emit(TokenKind::Error, start);
+            }
             _ => {
                 self.error_span(
                     "invalid-character",
                     Span::new(start, self.pos),
-                    format!("`{c}` is not part of Wizzy's syntax"),
+                    if c.is_control() {
+                        format!(
+                            "the control character U+{:04X} is not part of Wizzy's syntax",
+                            c as u32
+                        )
+                    } else {
+                        format!("`{c}` is not part of Wizzy's syntax")
+                    },
                 );
                 self.emit(TokenKind::Error, start);
             }
         }
+    }
+
+    /// A character that renders as nothing, or reorders what follows it, so
+    /// the source reads differently from how it lexes. Refused wherever it
+    /// sits ([ADR-0124]); the fix depends on where.
+    fn hidden_character(&mut self, start: u32, c: char, hides: Hides) {
+        let what = hidden(c).expect("only called on a hidden character");
+        let span = Span::new(start, self.pos);
+        let escape = format!("\\u{{{:X}}}", c as u32);
+        let diagnostic = Diagnostic::error(
+            "hidden-character",
+            span,
+            format!(
+                "U+{:04X} is {what}, which {} — the source reads differently from how it lexes",
+                c as u32,
+                if what.starts_with("a bidirectional") {
+                    "reorders the text around it"
+                } else {
+                    "renders as nothing"
+                }
+            ),
+        );
+        self.diagnostics.push(match hides {
+            Hides::Text => diagnostic.with_fixit(
+                format!("write it as `{escape}`"),
+                vec![TextEdit {
+                    span,
+                    replacement: escape,
+                }],
+                Applicability::MachineApplicable,
+            ),
+            Hides::RawText => diagnostic.with_fixit(
+                format!("a raw string has no escapes — write `{escape}` in a plain string"),
+                vec![],
+                Applicability::MaybeIncorrect,
+            ),
+            Hides::Comment => diagnostic.with_fixit(
+                "remove it, or name it in words",
+                vec![TextEdit {
+                    span,
+                    replacement: String::new(),
+                }],
+                Applicability::MaybeIncorrect,
+            ),
+            Hides::Code => diagnostic,
+        });
     }
 
     /// `/* ... */`, which Wizzy does not have.
@@ -549,8 +637,14 @@ impl<'s> Lexer<'s> {
     fn comment(&mut self, start: u32) {
         self.bump();
         let doc = self.peek() == Some('/') && self.peek2() != Some('/');
-        while !matches!(self.peek(), None | Some('\n' | '\r')) {
+        while let Some(c) = self.peek()
+            && !matches!(c, '\n' | '\r')
+        {
+            let at = self.pos;
             self.bump();
+            if hidden(c).is_some() {
+                self.hidden_character(at, c, Hides::Comment);
+            }
         }
         self.emit(
             if doc {
@@ -779,8 +873,16 @@ impl<'s> Lexer<'s> {
                     return;
                 }
                 Some('\\') if !raw => self.escape(),
-                Some(_) => {
+                Some(c) => {
+                    let at = self.pos;
                     self.bump();
+                    if hidden(c).is_some() {
+                        self.hidden_character(
+                            at,
+                            c,
+                            if raw { Hides::RawText } else { Hides::Text },
+                        );
+                    }
                 }
             }
         }
@@ -1234,6 +1336,48 @@ mod tests {
         let kinds: Vec<_> = lexed.tokens.iter().map(|t| t.kind).collect();
         assert!(kinds.contains(&Comment));
         assert!(kinds.contains(&DocComment));
+    }
+
+    /// Two literals that render identically on every terminal and in every
+    /// diff viewer used to compare unequal with no diagnostic anywhere.
+    #[test]
+    fn a_hidden_character_is_refused_wherever_it_sits() {
+        // A bidirectional override in a comment, the CVE-2021-42574 shape.
+        assert_eq!(
+            codes("// \u{202E}cba\u{2066}\n"),
+            vec!["hidden-character", "hidden-character"]
+        );
+        assert_eq!(codes("/// doc \u{2069}\n"), vec!["hidden-character"]);
+        // A zero-width space in a string: `"ad\u{200B}min"` is not `"admin"`.
+        let lexed = lex("let a = \"ad\u{200B}min\"\n");
+        assert_eq!(
+            lexed.diagnostics.iter().map(|d| d.code).collect::<Vec<_>>(),
+            vec!["hidden-character"]
+        );
+        let fix = &lexed.diagnostics[0].fixits[0];
+        assert_eq!(fix.edits[0].replacement, "\\u{200B}");
+        assert_eq!(fix.applicability, Applicability::MachineApplicable);
+        // A raw string has no escape to offer, so the fix is advice only.
+        let lexed = lex("let a = raw\"ad\u{2060}min\"\n");
+        assert_eq!(lexed.diagnostics[0].code, "hidden-character");
+        assert!(lexed.diagnostics[0].fixits[0].edits.is_empty());
+        // Between tokens, and a BOM anywhere but the start.
+        assert_eq!(codes("let\u{200B} a = 1\n"), vec!["hidden-character"]);
+        assert_eq!(codes("let a = 1\n\u{FEFF}"), vec!["hidden-character"]);
+        // What is legitimately part of text stays: a joiner in an emoji
+        // sequence, a non-joiner in Persian, and a right-to-left mark.
+        assert_eq!(
+            codes("let a = \"\u{1F468}\u{200D}\u{1F469} \u{0645}\u{200C}\u{06CC} \u{200F}\"\n"),
+            Vec::<&str>::new()
+        );
+    }
+
+    #[test]
+    fn a_raw_control_character_is_named_by_its_code_point() {
+        let lexed = lex("let a = 1 \u{1b}\n");
+        assert_eq!(lexed.diagnostics[0].code, "invalid-character");
+        assert!(lexed.diagnostics[0].message.contains("U+001B"));
+        assert!(!lexed.diagnostics[0].message.contains('\u{1b}'));
     }
 
     #[test]

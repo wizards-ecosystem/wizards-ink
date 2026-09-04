@@ -1722,4 +1722,29 @@ operations from its defining module.
 See docs/decisions/0081-opaque-types-seal-construction.md and
 docs/decisions/0082-linearity-is-structural.md.",
     ),
+    (
+        "hidden-character",
+        "\
+A character that renders as nothing, or reorders the text around it, is in the source.
+
+Source is what it renders. A bidirectional override in a comment can make a line read
+as a different line, and a zero-width space inside a string makes two literals that
+look identical compare unequal:
+
+    let a = \"admin\"
+    let b = \"ad\u{200B}min\"     // renders as \"admin\", is not
+
+Wizzy's authority is read off the source by people, so a file that reads differently
+from how it lexes is refused wherever the character sits: in a comment, a doc comment,
+a string, a raw string, or between tokens. The fix depends on where it was. In a plain
+string, spell it as its escape, which says the same thing visibly:
+
+    let b = \"ad\\u{200B}min\"
+
+A raw string has no escapes, so use a plain one. In a comment, remove it or name it in
+words. The zero-width joiner and non-joiner are not hidden characters: an emoji
+sequence and a Persian word are written with them.
+
+See docs/spec/01-lexical.md and docs/decisions/0124-source-is-what-it-renders.md.",
+    ),
 ];

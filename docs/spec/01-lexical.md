@@ -29,6 +29,33 @@ error: Wizzy has no block comments — a comment is `//` to the end of the line
 The text is taken as a comment regardless, so one mistake stays one diagnostic. A `/*`
 with no `*/` says so instead, because everything after it is inside it.
 
+## Hidden characters
+
+Source is what it renders. A character that renders as nothing, or reorders the text
+around it, makes the file read differently from how it lexes, and in a language whose
+authority is read off the source by people that is an attack on the premise. So it is
+`error[hidden-character]` **wherever it sits**, in a comment, a doc comment, a string
+literal, a raw string, or between tokens
+([ADR-0124](../decisions/0124-source-is-what-it-renders.md)):
+
+- the nine bidirectional embedding, override and isolate controls, `U+202A` to
+  `U+202E` and `U+2066` to `U+2069`, the shape of CVE-2021-42574;
+- the zero-width space `U+200B`, the word joiner `U+2060`, the invisible operators
+  `U+2061` to `U+2064`, and a byte-order mark `U+FEFF` anywhere but the first position
+  of the file, where it is trivia.
+
+The zero-width joiner and non-joiner are **not** hidden: an emoji sequence and a Persian
+word are written with them, and refusing them would refuse the text. Nor are the
+right-to-left and left-to-right marks, which shape neutral characters without moving
+anything. In a plain string the fix-it spells the character as its `\u{...}` escape,
+which says the same thing visibly; a raw string has no escapes, so the diagnostic points
+at a plain one; in a comment the offer is to remove it.
+
+Every other control character is `error[invalid-character]` outside a string, named by
+code point rather than emitted, and is content inside one. Diagnostics spell any control
+character in the line they quote as `<U+001B>`, so a file cannot rewrite the terminal
+that is reporting on it.
+
 ## Identifiers and canonical names
 
 Identifiers use ASCII letters, digits, and `_`, and start with a letter or `_`. The
@@ -191,7 +218,8 @@ other value ([ADR-0074](../decisions/0074-top-level-let-uses-value-case.md)).
 - String: double-quoted, always interpolating; see
   [chapter 8](08-strings.md). Escapes: `\n \t \\ \" \r \0 \u{XXXX}`; `{{` and `}}` for
   literal braces. `"""` spans lines; a `raw` prefix (`raw"..."`, `raw"""..."""`) turns off
-  escapes and holes, so every character between the delimiters is content.
+  escapes and holes, so every character between the delimiters is content, except a
+  [hidden character](#hidden-characters), which is refused in either form.
 
 ## Operators and punctuation
 
