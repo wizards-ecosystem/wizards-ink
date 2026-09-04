@@ -1,6 +1,6 @@
 ---
 title: Capabilities and current enforcement
-description: Separate compiler-reported authority and launch preflight from the future package capability boundary.
+description: Separate compiler-reported authority, launch preflight, and the root capability from the package boundary that does not exist yet.
 sidebar:
   order: 6
 ---
@@ -8,8 +8,8 @@ sidebar:
 import WizzyExample from "../../../components/WizzyExample.astro";
 
 Authority is what code is permitted to access or cause. Today, Wizzy derives a conservative
-whole-program report from compiler capture summaries and can reject a launch whose allow-list
-does not cover that report.
+whole-program report from compiler capture summaries, rejects a launch whose allow-list does
+not cover that report, and hands a permitted launch its root capability.
 
 <WizzyExample name="authority" />
 
@@ -23,18 +23,44 @@ wzi run examples/site/authority.wzi --allow io --allow fs.read
 - effect and authority inference across the current call graph;
 - checked public `uses` ceilings and exact private clauses;
 - `wzi capabilities` reports for running, public API, and tests;
-- `wzi run --allow` and `--deny-all` whole-program preflight before `main`;
+- `--allow` and `--deny-all` whole-program preflight before `main`, on `run`, `test`, and
+  `repl`;
+- a root capability, so `fn main(caps: Caps)` is an accepted entry beside `fn main()`;
 - one runtime driver for host effects and deterministic simulation.
+
+## What the root holds
+
+`Caps` is a compiler-owned `pub opaque` prelude type whose only value is minted by the
+launch that authorized the run. It stands for exactly the ground effects the checked entry
+needs and the flags covered, canonicalized, so `--allow fs` on a program that only reads
+grants `fs.read` and leaves no `fs` behind, and broader or reordered flags produce the same
+root. The command line decides whether a program starts; the check decides with what.
+
+Handing it over is launch input rather than a runtime operation, so it emits no effect-trace
+event, draws no entropy, and replays identically across the tree walker, the bytecode VM,
+and native execution. The value is `Copy`, so it binds, passes, returns, and lives in
+ordinary structs, but it has no constructor, no field access, no structural pattern, and no
+`Show`, `Eq`, `Ord`, `Hash`, or `Data`. Test blocks take no arguments and nothing else makes
+one, so a test body reaches only the ambient surface however its run was narrowed.
 
 ## What does not exist
 
-- general capability values or an `ambient` adapter;
-- path, host, or resource-instance grant narrowing;
+- attenuation of any kind: `caps.fs.read_only(path)` and `caps.net.host(name)` are unwritten;
+- capability-taking standard-library operations, so no primitive asks for the value;
+- path, host, or resource-instance narrowing, which is why a scoped `--allow` is refused
+  rather than honored;
 - package manifests, dependency approval state, or authority diffs;
 - artifact-integrity integration with package approval;
-- complete runtime attenuation tied to a resolved package graph;
+- a portable capability ABI, so portable bytecode v1 refuses this entry rather than
+  encoding it;
 - an operating-system sandbox.
 
-Those missing pieces are the v0.3 package/authority exit gate. Read the canonical
-[authority design](../../concepts/authority/) and [launch readiness](../../project/launch/readiness/)
-before making a security claim.
+Holding a root is not yet an enforcement mechanism. Nothing in the standard library asks
+for one, so a program that ignores its `caps` parameter reaches the same host surface as a
+program that takes it, and authority remains ambient below the entry. What the root buys
+today is that the value attenuation will start from exists and cannot be forged.
+
+Those missing pieces are the v0.3 package and authority exit gate. Read the canonical
+[authority design](../../concepts/authority/),
+[ADR-0123](../../design/decisions/0123-a-root-grant-is-what-was-checked-and-permitted/),
+and [launch readiness](../../project/launch/readiness/) before making a security claim.

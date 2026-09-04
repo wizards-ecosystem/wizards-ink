@@ -38,9 +38,11 @@ not imply termination or determinism.
 
 <WizzyExample name="authority" title="authority.wzi" />
 
-Today, `wzi capabilities` reports compiler-derived authority and `wzi run --allow` can
-refuse a program before `main`. Package approval, scoped capability values, and complete
-runtime attenuation remain v0.3 work. Read the [authority boundary](../../concepts/authority/)
+Today, `wzi capabilities` reports compiler-derived authority, `--allow` and `--deny-all`
+can refuse a program before `main`, and a permitted launch hands `fn main(caps: Caps)` a
+root capability no program can construct. Nothing narrows that root yet and no primitive
+asks for it, so attenuation, capability-taking operations, scoped grants, and package
+approval remain v0.3 work. Read the [authority boundary](../../concepts/authority/)
 before treating this as a security control.
 
 ## Tasks stay inside their scope
