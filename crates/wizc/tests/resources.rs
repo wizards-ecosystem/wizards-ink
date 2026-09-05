@@ -6,6 +6,18 @@ use wizc::vm;
 
 const LEDGER: &str = include_str!("fixtures/embedded/programs/resources/module-01.wzi");
 
+#[test]
+fn generic_builtin_masks_preserve_unconstrained_and_fixed_resource_leaves() {
+    let (output, panic) = run_both(include_str!(
+        "fixtures/embedded/programs/resources/generic_builtin_owner_bounds-01.wzi"
+    ));
+    assert!(panic.is_empty(), "{panic}");
+    assert_eq!(
+        output,
+        "closed b\nclosed a\nsize 2\nclosed d\nclosed c\nmixed 2\n"
+    );
+}
+
 fn units(modules: &[ModuleData]) -> Vec<ModuleUnit<'_>> {
     modules.iter().map(|m| m.unit()).collect()
 }

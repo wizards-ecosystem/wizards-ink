@@ -1,6 +1,32 @@
 use super::*;
 
 #[test]
+fn resource_shapes_use_copy_bounds_without_erasing_fixed_resources() {
+    let mut world = World::new();
+    world.structs[world.range.0 as usize].is_resource = true;
+    world.refresh_resource_shapes();
+    let resource = Ty::Struct(world.range, Vec::new());
+    let copy = [traits::close([Trait::Copy])];
+    let data = [traits::close([Trait::Data])];
+    for ty in [
+        Ty::Param(0),
+        Ty::List(Box::new(Ty::Param(0))),
+        Ty::Enum(world.option, vec![Ty::Param(0)]),
+        Ty::Tuple(vec![Ty::Param(0), Ty::Int]),
+    ] {
+        assert!(world.holds_resource(&ty));
+        assert!(!world.holds_resource_with_bounds(&ty, &copy));
+        assert!(!world.holds_resource_with_bounds(&ty, &data));
+        let mixed = Ty::Tuple(vec![ty, resource.clone()]);
+        assert!(world.holds_resource_with_bounds(&mixed, &copy));
+        assert!(world.holds_resource_with_bounds(&mixed, &data));
+    }
+    assert!(world.holds_resource_with_bounds(&Ty::Param(1), &copy));
+    assert!(world.holds_resource_with_bounds(&resource, &copy));
+    assert!(!world.holds_resource_with_bounds(&Ty::Int, &[]));
+}
+
+#[test]
 fn overlap_matches_ground_instantiation_for_small_signatures() {
     let t = || Ty::Param(0);
     let list = |ty| Ty::List(Box::new(ty));

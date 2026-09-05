@@ -3,6 +3,9 @@
 use wizc::api::Session;
 use wizc::project;
 
+#[path = "memory/ownership.rs"]
+mod ownership;
+
 fn session(source: &str) -> Session {
     let modules = vec![project::analyze_source(
         "main",

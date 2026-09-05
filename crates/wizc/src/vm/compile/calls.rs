@@ -247,7 +247,6 @@ impl<'a> Compiler<'a> {
     fn finish_call(&mut self, state: CallState) {
         let CallState {
             expr,
-            module,
             res,
             mark,
             window,
@@ -275,16 +274,22 @@ impl<'a> Compiler<'a> {
                     self.emit(Op::Dup(slot, given[*index as usize]), span);
                 }
                 ArgSource::Default(default) => {
-                    let callee_module = match res.target {
-                        CallTarget::Fn(id) => self.checked.world.fn_info(id).module,
-                        _ => module,
+                    let (callee_module, bounds_key) = match res.target {
+                        CallTarget::Fn(id) => {
+                            let info = self.checked.world.fn_info(id);
+                            (info.module, info.body)
+                        }
+                        _ => unreachable!("only named functions have default arguments"),
                     };
-                    let body = self.default_body(callee_module, *default);
+                    let body = self.default_body(callee_module, *default, bounds_key);
+                    let bounds = &self.tables(callee_module).bodies[&bounds_key].param_bounds;
                     let resource = self
                         .tables(callee_module)
                         .expr_tys
                         .get(default)
-                        .is_some_and(|ty| self.checked.world.holds_resource(ty));
+                        .is_some_and(|ty| {
+                            self.checked.world.holds_resource_with_bounds(ty, bounds)
+                        });
                     self.note_resource(slot, resource);
                     self.emit(Op::CallDefault(slot, body), span);
                 }

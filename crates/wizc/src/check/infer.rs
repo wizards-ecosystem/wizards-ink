@@ -858,6 +858,7 @@ impl<'a> Checker<'a> {
             BodyInfo {
                 slots: body.locals.len() as u32,
                 slot_tys,
+                param_bounds: self.param_bounds.clone(),
                 cells: body.cells,
             },
         );

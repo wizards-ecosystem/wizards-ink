@@ -19,9 +19,10 @@ mod statements;
 mod values;
 mod walk;
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use crate::ast::{self, BinOp, ExprId, ExprKind, PatId, StrPart, UnOp};
+use crate::check::traits::Trait;
 use crate::check::types::{ConstId, FnId, ModuleId, Ty};
 use crate::check::{ArgSource, CallTarget, Checked, IndexKind, ModuleTables, NameRes, PatRes};
 use crate::interp::ModuleUnit;
@@ -100,6 +101,7 @@ fn compile_validated(checked: &Checked, units: &[ModuleUnit]) -> Program {
             id,
             module: info.module,
             body: info.body,
+            bounds_key: info.body,
             params: 0,
         });
     }
@@ -111,6 +113,7 @@ fn compile_validated(checked: &Checked, units: &[ModuleUnit]) -> Program {
             id,
             module: info.module,
             body: info.value,
+            bounds_key: info.value,
             params: 0,
         });
         let _ = ConstId(index as u32);
@@ -150,6 +153,7 @@ struct BodyPlan {
     module: ModuleId,
     body: ExprId,
     info_key: ExprId,
+    bounds_key: ExprId,
     params: u32,
     result_scalar: Option<ScalarType>,
     span: Span,
@@ -167,6 +171,7 @@ enum Pending {
         id: BodyId,
         module: ModuleId,
         body: ExprId,
+        bounds_key: ExprId,
         params: u32,
     },
     Closure {
@@ -205,6 +210,7 @@ enum LoopLimit {
 /// The code being built for one body.
 struct FrameBuilder {
     module: ModuleId,
+    param_bounds: Vec<BTreeSet<Trait>>,
     code: Vec<Op>,
     spans: Vec<Span>,
     /// Registers `0..slots` are the checker's local slots.
@@ -279,6 +285,12 @@ impl<'a> Compiler<'a> {
 
     fn module(&self) -> ModuleId {
         self.frames.last().expect("a body").module
+    }
+
+    fn holds_resource(&self, ty: &Ty) -> bool {
+        self.checked
+            .world
+            .holds_resource_with_bounds(ty, &self.frames.last().expect("a body").param_bounds)
     }
 
     fn emit(&mut self, op: Op, span: Span) -> usize {
@@ -607,6 +619,7 @@ impl<'a> Compiler<'a> {
                         module,
                         body,
                         info_key: body,
+                        bounds_key: body,
                         params,
                         result_scalar,
                         span,
@@ -619,6 +632,7 @@ impl<'a> Compiler<'a> {
                 id,
                 module,
                 body,
+                bounds_key,
                 params,
             } => {
                 let span = self.ast(module).expr(body).span;
@@ -633,6 +647,7 @@ impl<'a> Compiler<'a> {
                         module,
                         body,
                         info_key: body,
+                        bounds_key,
                         params,
                         result_scalar,
                         span,
@@ -660,6 +675,7 @@ impl<'a> Compiler<'a> {
                         module,
                         body,
                         info_key: expr,
+                        bounds_key: expr,
                         params,
                         result_scalar,
                         span,
@@ -681,6 +697,7 @@ impl<'a> Compiler<'a> {
             module,
             body,
             info_key,
+            bounds_key,
             params,
             result_scalar,
             span,
@@ -688,6 +705,7 @@ impl<'a> Compiler<'a> {
             patterns,
         } = plan;
         let info = self.tables(module).bodies.get(&info_key);
+        let param_bounds = self.tables(module).bodies[&bounds_key].param_bounds.clone();
         let slots = info.map(|b| b.slots).unwrap_or(0);
         let mut cells: Vec<u32> = info
             .map(|b| b.cells.iter().copied().collect())
@@ -723,7 +741,11 @@ impl<'a> Compiler<'a> {
                 .map(|body| {
                     body.slot_tys
                         .iter()
-                        .map(|ty| self.checked.world.holds_resource(ty))
+                        .map(|ty| {
+                            self.checked
+                                .world
+                                .holds_resource_with_bounds(ty, &param_bounds)
+                        })
                         .collect()
                 })
                 .unwrap_or_default(),
@@ -731,6 +753,7 @@ impl<'a> Compiler<'a> {
             resource_states: Vec::new(),
             loops: Vec::new(),
             scopes: 0,
+            param_bounds,
         });
 
         for (index, pattern) in patterns.into_iter().enumerate() {
@@ -805,7 +828,7 @@ impl<'a> Compiler<'a> {
     }
 
     /// A default argument runs in its callee's module, in its own frame.
-    fn default_body(&mut self, module: ModuleId, expr: ExprId) -> BodyId {
+    fn default_body(&mut self, module: ModuleId, expr: ExprId, bounds_key: ExprId) -> BodyId {
         let key = (module.0, expr.0);
         if let Some(id) = self.defaults.get(&key) {
             return *id;
@@ -817,6 +840,7 @@ impl<'a> Compiler<'a> {
             id,
             module,
             body: expr,
+            bounds_key,
             params: 0,
         });
         id

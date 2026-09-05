@@ -12,7 +12,7 @@ mod transaction;
 pub mod types;
 pub mod world;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 use crate::ast;
@@ -313,6 +313,8 @@ pub enum PatRes {
 pub struct BodyInfo {
     pub slots: u32,
     pub slot_tys: Vec<types::Ty>,
+    /// Lexical bounds, inherited by closures in this body.
+    pub param_bounds: Vec<BTreeSet<traits::Trait>>,
     /// Slots shared with non-escaping closures live in reference cells.
     pub cells: HashSet<u32>,
 }

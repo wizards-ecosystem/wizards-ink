@@ -738,21 +738,21 @@ impl Machine<'_, '_> {
                     Action::EvalPlace(target)
                 }
             }
-            Cont::ReceiverPlace(mut state) => match self.read_place(&place) {
-                Ok(_) => {
-                    state.receiver_place = Some(place);
-                    self.next_arg(state)
+            Cont::ReceiverPlace(mut state) => {
+                if let Err(signal) = self.read_place(&place) {
+                    return Action::Signal(*signal);
                 }
-                Err(signal) => Action::Signal(*signal),
-            },
-            Cont::ArgPlace(mut state) => match self.read_place(&place) {
-                Ok(_) => {
-                    let index = state.next_arg - 1;
-                    state.given_places[index] = Some(place);
-                    self.next_arg(state)
+                state.receiver_place = Some(place);
+                self.next_arg(state)
+            }
+            Cont::ArgPlace(mut state) => {
+                if let Err(signal) = self.read_place(&place) {
+                    return Action::Signal(*signal);
                 }
-                Err(signal) => Action::Signal(*signal),
-            },
+                let index = state.next_arg - 1;
+                state.given_places[index] = Some(place);
+                self.next_arg(state)
+            }
             Cont::InoutIterStart { pat, body } => self.start_inout_iter(place, pat, body),
             _ => unreachable!("value continuation received a place"),
         }
@@ -1821,6 +1821,11 @@ impl Machine<'_, '_> {
 impl Machine<'_, '_> {
     fn builtin_retain(&self, id: BuiltinId, expr: ExprId) -> crate::interp::builtins::RetainMask {
         let sig = self.interp.world().builtin(id);
+        let bounds = self.frame().bounds_key.map_or(&[][..], |key| {
+            self.interp.tables(self.module()).bodies[&key]
+                .param_bounds
+                .as_slice()
+        });
         let actual = self
             .interp
             .tables(self.module())
@@ -1831,7 +1836,10 @@ impl Machine<'_, '_> {
         let mut retain = crate::interp::builtins::RetainMask::default();
         for (index, ty) in sig.params.iter().enumerate() {
             let kept = (index == 0 && sig.first_inout)
-                || self.interp.world().holds_resource(&ty.instantiate(&actual));
+                || self
+                    .interp
+                    .world()
+                    .holds_resource_with_bounds(&ty.instantiate(&actual), bounds);
             retain.push(kept);
         }
         retain
@@ -1929,11 +1937,15 @@ impl Machine<'_, '_> {
                     }
                 }
                 ArgSource::Default(default) => {
-                    let module = match state.res.target {
-                        CallTarget::Fn(id) => self.interp.world().fn_info(id).module,
-                        _ => self.module(),
+                    let (module, bounds_key) = match state.res.target {
+                        CallTarget::Fn(id) => {
+                            let info = self.interp.world().fn_info(id);
+                            (info.module, Some(info.body))
+                        }
+                        _ => (self.module(), None),
                     };
-                    let frame = self.interp.const_frame(module);
+                    let mut frame = self.interp.const_frame(module);
+                    frame.bounds_key = bounds_key;
                     self.frames.push(frame);
                     self.conts.push(Cont::DefaultFrame(state));
                     return Action::Eval(default);

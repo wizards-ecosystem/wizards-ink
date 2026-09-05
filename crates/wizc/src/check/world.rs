@@ -1081,7 +1081,18 @@ impl World {
 
     /// Whether a nominal resource may occur anywhere in this type.
     pub fn holds_resource(&self, ty: &Ty) -> bool {
-        self.resource_shapes.of(self, ty) != ResourceFormula::default()
+        self.holds_resource_with_bounds(ty, &[])
+    }
+
+    /// Uses the closed bounds of the type's lexical owner.
+    pub fn holds_resource_with_bounds(&self, ty: &Ty, bounds: &[BTreeSet<Trait>]) -> bool {
+        let formula = self.resource_shapes.of(self, ty);
+        formula.always
+            || formula.params.iter().any(|index| {
+                !bounds
+                    .get(*index as usize)
+                    .is_some_and(|bounds| bounds.contains(&Trait::Copy))
+            })
     }
 
     pub fn is_linear(&self, from: ModuleId, ty: &Ty, bounds: &[BTreeSet<Trait>]) -> bool {

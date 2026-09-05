@@ -49,6 +49,7 @@ struct ConstFailure {
 
 struct Frame {
     module: ModuleId,
+    bounds_key: Option<ExprId>,
     slots: Vec<Slot>,
     temps: Vec<u32>,
     cells: HashSet<u32>,
@@ -193,6 +194,7 @@ impl<'a> Interp<'a> {
             .expect("the checker records every body it walks");
         Frame {
             module,
+            bounds_key: Some(body),
             slots: (0..info.slots as usize).map(|_| Slot::Uninit).collect(),
             temps: Vec::new(),
             cells: info.cells.clone(),
@@ -210,6 +212,7 @@ impl<'a> Interp<'a> {
     fn const_frame(&self, module: ModuleId) -> Frame {
         Frame {
             module,
+            bounds_key: None,
             slots: Vec::new(),
             temps: Vec::new(),
             cells: HashSet::new(),
