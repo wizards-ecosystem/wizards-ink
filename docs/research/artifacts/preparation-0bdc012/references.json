@@ -1,0 +1,112 @@
+{
+  "schemaVersion": 1,
+  "scope": "Exact retained repository artifact references; source and harness identities are additionally read from the run. No new execution or review credit.",
+  "run": "evals/leetcode/results/preparation-0bdc012-reviewed82-2026-09-05.json",
+  "files": [
+    {
+      "path": "evals/leetcode/results/preparation-0bdc012-reviewed82-2026-09-05.json",
+      "bytes": 1003773,
+      "sha256": "5224fd856d1cca19309567870b95812cf14ffd00ebaeb82c6f40ebc6e239275f"
+    },
+    {
+      "path": "evals/leetcode/results/preparation-0bdc012-reviewed82-2026-09-05.md",
+      "bytes": 5578,
+      "sha256": "a2f4d134ca459f34dd24ec8fb4ffe540a19e43606437238951022bd613440e4d"
+    },
+    {
+      "path": "evals/leetcode/results/preparation-0bdc012-manifest.json",
+      "bytes": 1739007,
+      "sha256": "f9807086ccf196426edfacb0ac6b6072ef79a56ef5ffad557c79a0ff9487d7b1"
+    },
+    {
+      "path": "evals/leetcode/results/preparation-0bdc012-reconciliation.md",
+      "bytes": 22371,
+      "sha256": "12fe73ed70bd13ec35a70d9e76b451ecbcef6027145b8eb748f513006d0d547a"
+    },
+    {
+      "path": "evals/leetcode/results/review-batch11-2026-09-05.json",
+      "bytes": 19543,
+      "sha256": "64a68acd2c39b2f632b52031c8323801e378bebda73a0ebbe7865872ba9a40f1"
+    },
+    {
+      "path": "evals/leetcode/results/author-batch10-2026-09-05.json",
+      "bytes": 70621,
+      "sha256": "fdf5a8f42cbb96625f3424d6373d1ae87e57c55aeb386db595134a0a5df62e6c"
+    },
+    {
+      "path": "evals/leetcode/results/batch10-independent-counts-2026-09-05.py",
+      "bytes": 2751,
+      "sha256": "8b0ccb1c1be837cc907eb8f22b0d60fe5e0507d93c7323349c15732c9215ba21"
+    },
+    {
+      "path": "docs/research/artifacts/preparation-tooling-4304c3d/archive.json",
+      "bytes": 36688,
+      "sha256": "23d379563119b064b743d59f03fd5720c46287b6002af11425ef07aa8a3de5e3"
+    },
+    {
+      "path": "docs/research/artifacts/preparation-tooling-4304c3d/verify_archive.py",
+      "bytes": 1045,
+      "sha256": "c6bd8c5d5e5f87736a23096618df5b8d45b689734b7f11433228f545f25fca0f"
+    },
+    {
+      "path": "evals/leetcode/results/batch10-format-2026-09-05/format.patch",
+      "bytes": 11199,
+      "sha256": "243faf8e5c1bccb29827d52b63faf5da5968a8abe43fdf891633297c291d8155"
+    },
+    {
+      "path": "evals/leetcode/results/batch10-format-2026-09-05/lc0005_longest_palindromic_substring.wzi",
+      "bytes": 3312,
+      "sha256": "44c959f9a31b086f3f70caece30b49c36e364c605bc9bdd645a699d8e78d780c"
+    },
+    {
+      "path": "evals/leetcode/results/batch10-format-2026-09-05/lc0017_letter_combinations_of_a_phone_number.wzi",
+      "bytes": 3451,
+      "sha256": "ce22f62a0f0ff0a5468c582c34c2e1a0d0cc92ac9a0dabd0642be0bd2e82d2b8"
+    },
+    {
+      "path": "evals/leetcode/results/batch10-format-2026-09-05/lc0039_combination_sum.wzi",
+      "bytes": 3763,
+      "sha256": "3527682766dc1acd8bb00188545a95bd192abcd3122d00b43eb019d693ba36b5"
+    },
+    {
+      "path": "evals/leetcode/results/batch10-format-2026-09-05/lc0040_combination_sum_ii.wzi",
+      "bytes": 3877,
+      "sha256": "1ed583f3ad0450fe2ea9d04212cf95b467bbfbd8b06c13b410ededeb5b949a1d"
+    },
+    {
+      "path": "evals/leetcode/results/batch10-format-2026-09-05/lc0043_multiply_strings.wzi",
+      "bytes": 3045,
+      "sha256": "2451d6334d09cea23c56e2e5661c60d0899f8250bb97f1f0c465a604f712683d"
+    },
+    {
+      "path": "evals/leetcode/results/batch10-format-2026-09-05/lc0046_permutations.wzi",
+      "bytes": 3171,
+      "sha256": "47a2b7ecd37b8bec480881078ca537460f0ce777e2bbede68602c4a260791802"
+    },
+    {
+      "path": "evals/leetcode/results/batch10-format-2026-09-05/lc0091_decode_ways.wzi",
+      "bytes": 3862,
+      "sha256": "06917d020fff172811d5b9ee7b5267e4173e6277071587496d46ee48c8d2d0a1"
+    },
+    {
+      "path": "evals/leetcode/results/batch10-format-2026-09-05/lc0097_interleaving_string.wzi",
+      "bytes": 4122,
+      "sha256": "91afcf981d7740c373c457d38d115531d421f3530e7e533a9ba883092562551c"
+    },
+    {
+      "path": "evals/leetcode/results/batch10-format-2026-09-05/lc0139_word_break.wzi",
+      "bytes": 3925,
+      "sha256": "326b6d4ed06d259baefe3fe4ab911b3972ecbf8a52066398596b6dbfb9ea3eff"
+    },
+    {
+      "path": "evals/leetcode/results/batch10-format-2026-09-05/lc0152_maximum_product_subarray.wzi",
+      "bytes": 2960,
+      "sha256": "d20900033cee8d40f5ba6602308410d30daf784d036d5e28092b975b2de0136e"
+    },
+    {
+      "path": "evals/leetcode/results/batch10-format-2026-09-05/record.json",
+      "bytes": 7061,
+      "sha256": "c8b6bc11da184938c9d1bd53087fcbb803e2bc84a741795790418e05cf0de0a9"
+    }
+  ]
+}

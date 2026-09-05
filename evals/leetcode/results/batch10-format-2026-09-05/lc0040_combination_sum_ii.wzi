@@ -1,0 +1,102 @@
+// WZAUDIT: LeetCode 40 "Combination Sum II" (Medium, Backtracking)
+// Source: https://leetcode.com/problems/combination-sum-ii/description/
+// Contract: 1..100 candidates in 1..50; target 1..30; each occurrence used at most once.
+// Candidate: sorted backtracking skips equal siblings; copied result paths include COW.
+// Cost: sorting plus explored search edges and output; depth at most min(n, target).
+// Oracle: enumerate position masks and deduplicate sorted selected values.
+// Verification: source-bound records are retained in ../results/.
+
+fn collect_single_use(values: List<Int>, start: Int, remaining: Int, path: inout List<Int>, answer: inout List<List<Int>>) {
+    if remaining == 0 {
+        answer.push(path)
+        return
+    }
+    for index in start..values.len() {
+        if index > start && values[index] == values[index - 1] { continue }
+        let value = values[index]
+        if value > remaining { break }
+        path.push(value)
+        collect_single_use(values, index + 1, remaining - value, &path, &answer)
+        let _ = path.pop()
+    }
+}
+
+fn combination_sum_once(candidates: List<Int>, target: Int) -> List<List<Int>> {
+    var path = List<Int>()
+    var answer = List<List<Int>>()
+    collect_single_use(candidates.sorted(), 0, target, &path, &answer)
+    answer
+}
+
+fn canonical_combinations(combinations: List<List<Int>>) -> List<List<Int>> {
+    combinations.map(fn(values) { values.sorted() }).sorted()
+}
+
+fn sums_by_positions(candidates: List<Int>, target: Int) -> List<List<Int>> {
+    var distinct = Set<List<Int>>()
+    for mask in 0..1.shl(candidates.len()) {
+        var total = 0
+        var selected = List<Int>()
+        for index in 0..candidates.len() {
+            if mask.bit_and(1.shl(index)) != 0 {
+                total += candidates[index]
+                selected.push(candidates[index])
+            }
+        }
+        if total == target { distinct.add(selected.sorted()) }
+    }
+    var answer = List<List<Int>>()
+    for selected in distinct { answer.push(selected) }
+    answer.sorted()
+}
+
+test "primary examples" {
+    assert canonical_combinations(combination_sum_once([10, 1, 2, 7, 6, 1, 5], 8))
+        == [[1, 1, 6], [1, 2, 5], [1, 7], [2, 6]]
+    assert canonical_combinations(combination_sum_once([2, 5, 2, 1, 2], 5))
+        == [[1, 2, 2], [5]]
+}
+
+test "single use, duplicate values and range endpoints" {
+    assert combination_sum_once([1], 2) == []
+    assert combination_sum_once([1, 1], 2) == [[1, 1]]
+    assert combination_sum_once([1, 50], 1) == [[1]]
+    assert combination_sum_once([50], 30) == []
+}
+
+test "all small ternary arrays agree with independent occurrence masks" {
+    var cases = 1
+    var checked = 0
+    for length in 1..=5 {
+        cases *= 3
+        for code in 0..cases {
+            var digits = code
+            var candidates = List<Int>()
+            for _ in 0..length {
+                candidates.push(digits % 3 + 1)
+                digits /= 3
+            }
+            for target in 1..=8 {
+                assert canonical_combinations(combination_sum_once(candidates, target))
+                    == sums_by_positions(candidates, target)
+                checked += 1
+            }
+        }
+    }
+    assert checked == 2904
+}
+
+test "full original length and target with large duplicate groups" {
+    assert combination_sum_once(filled(100, 1), 30) == [filled(30, 1)]
+    assert combination_sum_once(filled(100, 50), 30) == []
+    let candidates = filled(50, 1).concat(filled(50, 2))
+    var expected = List<List<Int>>()
+    for twos in 0..=15 {
+        expected.push(filled(30 - 2 * twos, 1).concat(filled(twos, 2)))
+    }
+    let answer = canonical_combinations(combination_sum_once(candidates, 30))
+    assert candidates.len() == 100
+    assert answer.len() == 16
+    assert answer == expected.sorted()
+    assert candidates == filled(50, 1).concat(filled(50, 2))
+}

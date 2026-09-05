@@ -1,0 +1,85 @@
+// WZAUDIT: LeetCode 152 "Maximum Product Subarray" (Medium, 1-D DP)
+// Source: https://leetcode.com/problems/maximum-product-subarray/description/
+// Contract: 1..20000 values in -10..10; every subarray product fits signed 32 bits.
+// Candidate: minimum/maximum suffix products, O(n) time and O(1) additional storage.
+// Oracle: enumerate every nonempty interval and multiply its actual elements.
+// Verification: source-bound records are retained in ../results/.
+
+fn maximum_product(numbers: List<Int>) -> Int {
+    var smallest = numbers[0]
+    var largest = numbers[0]
+    var best = numbers[0]
+    for index in 1..numbers.len() {
+        let value = numbers[index]
+        let extend_smallest = smallest * value
+        let extend_largest = largest * value
+        smallest = min(value, min(extend_smallest, extend_largest))
+        largest = max(value, max(extend_smallest, extend_largest))
+        best = max(best, largest)
+    }
+    best
+}
+
+fn product_by_intervals(numbers: List<Int>) -> Int {
+    var best = numbers[0]
+    for start in 0..numbers.len() {
+        var product = 1
+        for end in start..numbers.len() {
+            product *= numbers[end]
+            best = max(best, product)
+        }
+    }
+    best
+}
+
+test "primary examples" {
+    assert maximum_product([2, 3, -2, 4]) == 6
+    assert maximum_product([-2, 0, -1]) == 0
+}
+
+test "single elements, negative parity, zeros and signed endpoints" {
+    assert maximum_product([-10]) == -10
+    assert maximum_product([10]) == 10
+    assert maximum_product([0]) == 0
+    assert maximum_product([-2, 3, -4]) == 24
+    assert maximum_product([-1, -2, -3]) == 6
+    assert maximum_product([0, -2, -3, 0, -4]) == 6
+    assert maximum_product([10, 10, 10, 10, 10, 10, 10, 10, 10]) == 1000000000
+    assert maximum_product([-2].concat(filled(30, 2))) == 1073741824
+}
+
+test "all small arrays over five signed values agree with interval products" {
+    var cases = 1
+    var checked = 0
+    for length in 1..=5 {
+        cases *= 5
+        for code in 0..cases {
+            var remaining = code
+            var numbers = List<Int>()
+            for _ in 0..length {
+                numbers.push(remaining % 5 - 2)
+                remaining /= 5
+            }
+            assert maximum_product(numbers) == product_by_intervals(numbers)
+            checked += 1
+        }
+    }
+    assert checked == 3905
+}
+
+test "full original length retains the guarantee for every interval product" {
+    assert maximum_product(filled(20000, 1)) == 1
+    assert maximum_product(filled(20000, -1)) == 1
+    var separated = List<Int>()
+    for _ in 0..5000 {
+        separated.push(-10)
+        separated.push(0)
+        separated.push(10)
+        separated.push(0)
+    }
+    assert separated.len() == 20000
+    assert maximum_product(separated) == 10
+    let boundary = [-2].concat(filled(30, 2)).concat(filled(19969, 0))
+    assert boundary.len() == 20000
+    assert maximum_product(boundary) == 1073741824
+}

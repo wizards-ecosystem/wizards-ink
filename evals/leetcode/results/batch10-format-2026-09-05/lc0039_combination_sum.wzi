@@ -1,0 +1,102 @@
+// WZAUDIT: LeetCode 39 "Combination Sum" (Medium, Backtracking)
+// Source: https://leetcode.com/problems/combination-sum/description/
+// Contract: 1..30 distinct candidates in 2..40; target 1..40; fewer than 150 answers.
+// Candidate: sorted backtracking with reuse; depth at most target / min(candidate).
+// Cost: sorting plus explored search edges and copied output paths; no latency claim.
+// Oracle: enumerate bounded frequency vectors, rather than recursive prefix choices.
+// Verification: source-bound records are retained in ../results/.
+
+fn collect_sums(values: List<Int>, start: Int, remaining: Int, path: inout List<Int>, answer: inout List<List<Int>>) {
+    if remaining == 0 {
+        answer.push(path)
+        return
+    }
+    for index in start..values.len() {
+        let value = values[index]
+        if value > remaining { break }
+        path.push(value)
+        collect_sums(values, index, remaining - value, &path, &answer)
+        let _ = path.pop()
+    }
+}
+
+fn combination_sum(candidates: List<Int>, target: Int) -> List<List<Int>> {
+    var answer = List<List<Int>>()
+    var path = List<Int>()
+    collect_sums(candidates.sorted(), 0, target, &path, &answer)
+    answer
+}
+
+fn canonical_sums(combinations: List<List<Int>>) -> List<List<Int>> {
+    combinations.map(fn(values) { values.sorted() }).sorted()
+}
+
+fn sums_by_frequencies(candidates: List<Int>, target: Int) -> List<List<Int>> {
+    var count = 1
+    for value in candidates {
+        count *= target / value + 1
+    }
+    var answer = List<List<Int>>()
+    for code in 0..count {
+        var digits = code
+        var total = 0
+        var values = List<Int>()
+        for value in candidates {
+            let radix = target / value + 1
+            let frequency = digits % radix
+            digits /= radix
+            total += frequency * value
+            for _ in 0..frequency { values.push(value) }
+        }
+        if total == target { answer.push(values.sorted()) }
+    }
+    answer.sorted()
+}
+
+test "primary examples" {
+    assert canonical_sums(combination_sum([2, 3, 6, 7], 7)) == [[2, 2, 3], [7]]
+    assert canonical_sums(combination_sum([2, 3, 5], 8))
+        == [[2, 2, 2, 2], [2, 3, 3], [3, 5]]
+    assert combination_sum([2], 1) == []
+}
+
+test "reuse, order independence and smallest target" {
+    assert combination_sum([2], 40) == [filled(20, 2)]
+    assert combination_sum([40], 40) == [[40]]
+    assert combination_sum([40, 2], 1) == []
+    assert canonical_sums(combination_sum([7, 6, 3, 2], 7)) == [[2, 2, 3], [7]]
+}
+
+test "all small candidate sets and targets agree with frequency vectors" {
+    var checked = 0
+    for mask in 1..16 {
+        var candidates = List<Int>()
+        for index in 0..4 {
+            if mask.bit_and(1.shl(index)) != 0 { candidates.push(5 - index) }
+        }
+        for target in 1..=12 {
+            let expected = sums_by_frequencies(candidates, target)
+            assert expected.len() < 150
+            assert canonical_sums(combination_sum(candidates, target)) == expected
+            checked += 1
+        }
+    }
+    assert checked == 180
+}
+
+test "full candidate count and target with a lawful nineteen-answer family" {
+    var candidates = List<Int>()
+    for value in 11..=40 { candidates.push(value) }
+    let expected = [
+        [40],
+        [11, 29], [12, 28], [13, 27], [14, 26], [15, 25],
+        [16, 24], [17, 23], [18, 22], [19, 21], [20, 20],
+        [11, 11, 18], [11, 12, 17], [11, 13, 16], [11, 14, 15],
+        [12, 12, 16], [12, 13, 15], [12, 14, 14], [13, 13, 14],
+    ]
+    let answer = canonical_sums(combination_sum(candidates, 40))
+    assert candidates.len() == 30
+    assert answer.len() == 19
+    assert answer == expected.sorted()
+    assert candidates[0] == 11 && candidates[29] == 40
+}

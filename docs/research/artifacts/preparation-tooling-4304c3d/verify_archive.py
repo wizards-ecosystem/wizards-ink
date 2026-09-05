@@ -9,7 +9,7 @@ expected = manifest["files"]
 actual = {
     path.relative_to(root).as_posix()
     for path in root.rglob("*")
-    if path.is_file() and path.name != "archive.json"
+    if path.is_file() and path != root / "archive.json"
 }
 assert actual == set(expected), (actual - set(expected), set(expected) - actual)
 for name, record in expected.items():

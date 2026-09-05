@@ -1,0 +1,8 @@
+{
+  "baselineExit": 0,
+  "unlistedNestedManifestExit": 1,
+  "unlistedPath": "extra/archive.json",
+  "verifierSha256": "c6bd8c5d5e5f87736a23096618df5b8d45b689734b7f11433228f545f25fca0f",
+  "archiveSha256": "23d379563119b064b743d59f03fd5720c46287b6002af11425ef07aa8a3de5e3",
+  "priorRunnerAttempt": "Baseline passed; adding the extra file failed because the assumed temporary inputs directory did not exist. No rejection test ran in that attempt."
+}

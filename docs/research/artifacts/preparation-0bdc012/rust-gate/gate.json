@@ -1,0 +1,48 @@
+{
+  "head": "0bdc0120bb1484202d9e76a7c979a6a64cfabc42",
+  "checks": [
+    {
+      "name": "fmt",
+      "command": [
+        "cargo",
+        "fmt",
+        "--all"
+      ],
+      "exitCode": 0,
+      "seconds": 1.5182714462280273,
+      "logSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "name": "clippy",
+      "command": [
+        "cargo",
+        "clippy",
+        "--all-targets",
+        "--locked",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "exitCode": 0,
+      "seconds": 9.898837089538574,
+      "logSha256": "cd00501c326fb2080fe60ec9ef40ac606a998be92fe90be01af4479b75fdb79e"
+    },
+    {
+      "name": "test",
+      "command": [
+        "cargo",
+        "test",
+        "--locked"
+      ],
+      "exitCode": 0,
+      "seconds": 124.35408401489258,
+      "logSha256": "1074f208703646a3bf9de54e21b4c530bdb9dbd44c42a93f9c938223d83150bb"
+    }
+  ],
+  "compilerInputsStable": true,
+  "tests": {
+    "passed": 1485,
+    "failed": 0,
+    "ignored": 3
+  }
+}

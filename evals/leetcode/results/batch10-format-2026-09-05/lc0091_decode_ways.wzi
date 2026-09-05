@@ -1,0 +1,109 @@
+// WZAUDIT: LeetCode 91 "Decode Ways" (Medium, 1-D DP)
+// Source: https://leetcode.com/problems/decode-ways/description/
+// Contract: 1..100 decimal digits, including leading zeros; final count fits signed 32 bits.
+// Candidate: reachable-prefix filtering and suffix counts, O(n) time and storage.
+// Only prefix-reachable suffixes are counted: each injects into a complete decoding.
+// Oracle: enumerate all cut masks and recognize blocks in the literal 1..26 codebook.
+// Verification: source-bound records are retained in ../results/.
+
+fn decode_ways(text: String) -> Int {
+    let digits = text.chars().map(fn(digit) { digit.code_point() - "0".code_point() })
+    let length = digits.len()
+    var reachable = filled(length + 1, false)
+    reachable[0] = true
+    for index in 0..length {
+        if !reachable[index] || digits[index] == 0 { continue }
+        reachable[index + 1] = true
+        if index + 1 < length && digits[index] * 10 + digits[index + 1] <= 26 {
+            reachable[index + 2] = true
+        }
+    }
+    if !reachable[length] { return 0 }
+    var ways = filled(length + 1, 0)
+    ways[length] = 1
+    for offset in 0..length {
+        let index = length - 1 - offset
+        if !reachable[index] || digits[index] == 0 { continue }
+        var count = ways[index + 1]
+        if index + 1 < length && digits[index] * 10 + digits[index + 1] <= 26 {
+            count += ways[index + 2]
+        }
+        ways[index] = count
+    }
+    ways[0]
+}
+
+fn decodings_by_cuts(text: String) -> Int {
+    var codebook = Set<String>()
+    for number in 1..=26 { codebook.add("{number}") }
+    let length = text.byte_count()
+    var count = 0
+    for cuts in 0..1.shl(length - 1) {
+        var start = 0
+        var valid = true
+        for end in 1..=length {
+            if end == length || cuts.bit_and(1.shl(end - 1)) != 0 {
+                if !codebook.contains(text.byte_slice(start..end)) {
+                    valid = false
+                    break
+                }
+                start = end
+            }
+        }
+        if valid { count += 1 }
+    }
+    count
+}
+
+test "primary examples and the statement's ambiguous zero grouping" {
+    assert decode_ways("12") == 2
+    assert decode_ways("226") == 3
+    assert decode_ways("06") == 0
+    assert decode_ways("11106") == 2
+}
+
+test "single digits, leading zeros and pair limits" {
+    assert decode_ways("0") == 0
+    assert decode_ways("1") == 1
+    assert decode_ways("9") == 1
+    assert decode_ways("10") == 1
+    assert decode_ways("20") == 1
+    assert decode_ways("26") == 2
+    assert decode_ways("27") == 1
+    assert decode_ways("30") == 0
+    assert decode_ways("100") == 0
+    assert decode_ways("101") == 1
+}
+
+test "all small strings over zero and pair-boundary digits agree with cut masks" {
+    let alphabet = ["0", "1", "2", "6", "7"]
+    var cases = 1
+    var checked = 0
+    for length in 1..=5 {
+        cases *= 5
+        for code in 0..cases {
+            var remaining = code
+            var pieces = List<String>()
+            for _ in 0..length {
+                pieces.push(alphabet[remaining % 5])
+                remaining /= 5
+            }
+            let text = pieces.join("")
+            assert decode_ways(text) == decodings_by_cuts(text)
+            checked += 1
+        }
+    }
+    assert checked == 3905
+}
+
+test "full original length retains dead prefixes and suffixes without counting them" {
+    assert decode_ways("9".repeat(100)) == 1
+    assert decode_ways("10".repeat(50)) == 1
+    assert decode_ways("0".repeat(100)) == 0
+    assert decode_ways(["1".repeat(98), "00"].join("")) == 0
+    assert decode_ways(["0", "1".repeat(99)].join("")) == 0
+    assert decode_ways("1".repeat(45)) == 1836311903
+    let bounded = ["1".repeat(45), "0", "3".repeat(54)].join("")
+    assert bounded.len() == 100
+    assert decode_ways(bounded) == 1134903170
+}

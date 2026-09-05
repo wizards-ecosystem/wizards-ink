@@ -744,8 +744,8 @@
       "origin": "target/toolchains/node-24.20.0-identity.json; no tool binaries copied"
     },
     "verify_archive.py": {
-      "sha256": "c47df795524b8632483efe6a362df203503a5e2872c8cce8c6fa23ca1fd98214",
-      "bytes": 1043,
+      "sha256": "c6bd8c5d5e5f87736a23096618df5b8d45b689734b7f11433228f545f25fca0f",
+      "bytes": 1045,
       "origin": "new archival documentation/verification, written after gates"
     }
   }

@@ -152,6 +152,18 @@ compiler inputs and executable; it preserves the `1c23e98` run and every earlier
 Hole-fit ownership has separate [query-parity evidence](artifacts/inference-holefits-4304c3d/README.md)
 and does not close the remaining G-022 owners or the algorithm acceptance gate.
 
+The integrated preparation checkpoint `0bdc012` passes the expanded
+[82-file portfolio](../../evals/leetcode/results/preparation-0bdc012-reviewed82-2026-09-05.json):
+390 blocks on each backend at 120 seconds per subprocess. All 1,533 recorded compiler
+inputs match that commit's exact bytes; the CLI scaffold is now committed. The
+[ten new files](../../evals/leetcode/results/review-batch11-2026-09-05.json) have independent
+source and original-contract review, with 39 test blocks, 169 assertion statements and
+separate cardinality checks for 27,477 principal finite-domain cases. Their original
+maximum-size workloads pass without reduced bounds. The
+[dated reconciliation](../../evals/leetcode/results/preparation-0bdc012-reconciliation.md)
+records 82 matching reviews and passes, with 68 absent implementations. This preserves
+all earlier checkpoints and leaves original task-fidelity gaps and comparison grades open.
+
 ## Ownership in the existing program
 
 | Evidence or unfinished work | Owning roadmap work | Completion evidence |

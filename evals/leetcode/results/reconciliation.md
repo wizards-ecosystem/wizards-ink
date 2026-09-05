@@ -2,14 +2,14 @@
 
 # Audit inventory and evidence
 
-Catalog: 150 problems. Files present: 72. Recovered stage returns: 51.
+Catalog: 150 problems. Files present: 82. Recovered stage returns: 51.
 Historical author claims, independent implementation reviews, task-scope reviews and executable verification are separate evidence.
-Implementation review: current-source-reviewed: 72, not-reviewed: 78.
+Implementation review: current-source-reviewed: 82, not-reviewed: 68.
 Scope review: review-inputs-changed: 150. Catalog identity joins matching: 150/150.
 Review freshness compares recorded hashes with current files. Scope freshness also includes the catalog and cited law/context; its implementation snapshot never credits a solution or a run.
 Changed recorded scope context: `ROADMAP.md`, `STATUS.md`.
-Current verification: not-run: 78, pass: 72.
-Recorded process budgets: pass at 120s: 72.
+Current verification: not-run: 68, pass: 82.
+Recorded process budgets: pass at 120s: 82.
 Each budget applies to one subprocess, not the whole file. A pass at a longer budget does not establish a pass at a shorter one; earlier observations remain retained.
 
 | Problem | File present | Historical author status | Implementation review | Recorded scope assessment | Scope freshness | Current verification | Process budget (s) |
@@ -18,12 +18,12 @@ Each budget applies to one subprocess, not the whole file. A pass at a longer bu
 | lc0002_add_two_numbers.wzi | False | unreported | not-reviewed | value-ADT-candidate | review-inputs-changed | not-run | — |
 | lc0003_longest_substring_without_repeating_characters.wzi | True | pass | current-source-reviewed | value-string-candidate | review-inputs-changed | pass | 120 |
 | lc0004_median_of_two_sorted_arrays.wzi | True | unreported | current-source-reviewed | value-array-candidate | review-inputs-changed | pass | 120 |
-| lc0005_longest_palindromic_substring.wzi | False | unreported | not-reviewed | value-string-candidate | review-inputs-changed | not-run | — |
+| lc0005_longest_palindromic_substring.wzi | True | unreported | current-source-reviewed | value-string-candidate | review-inputs-changed | pass | 120 |
 | lc0007_reverse_integer.wzi | False | unreported | not-reviewed | numeric-storage-restriction-unmet | review-inputs-changed | not-run | — |
 | lc0010_regular_expression_matching.wzi | False | unreported | not-reviewed | value-string-candidate | review-inputs-changed | not-run | — |
 | lc0011_container_with_most_water.wzi | True | pass | current-source-reviewed | value-array-candidate | review-inputs-changed | pass | 120 |
 | lc0015_three_sum.wzi | True | pass | current-source-reviewed | value-array-candidate | review-inputs-changed | pass | 120 |
-| lc0017_letter_combinations_of_a_phone_number.wzi | False | unreported | not-reviewed | value-string-candidate | review-inputs-changed | not-run | — |
+| lc0017_letter_combinations_of_a_phone_number.wzi | True | unreported | current-source-reviewed | value-string-candidate | review-inputs-changed | pass | 120 |
 | lc0019_remove_nth_node_from_end_of_list.wzi | False | unreported | not-reviewed | node-model-required | review-inputs-changed | not-run | — |
 | lc0020_valid_parentheses.wzi | True | unreported | current-source-reviewed | value-string-candidate | review-inputs-changed | pass | 120 |
 | lc0021_merge_two_sorted_lists.wzi | True | unreported | current-source-reviewed | node-model-required | review-inputs-changed | pass | 120 |
@@ -32,12 +32,12 @@ Each budget applies to one subprocess, not the whole file. A pass at a longer bu
 | lc0025_reverse_nodes_in_k_group.wzi | False | unreported | not-reviewed | node-model-required | review-inputs-changed | not-run | — |
 | lc0033_search_in_rotated_sorted_array.wzi | True | pass | current-source-reviewed | value-array-candidate | review-inputs-changed | pass | 120 |
 | lc0036_valid_sudoku.wzi | True | unreported | current-source-reviewed | value-grid-candidate | review-inputs-changed | pass | 120 |
-| lc0039_combination_sum.wzi | False | unreported | not-reviewed | value-array-candidate | review-inputs-changed | not-run | — |
-| lc0040_combination_sum_ii.wzi | False | unreported | not-reviewed | value-array-candidate | review-inputs-changed | not-run | — |
+| lc0039_combination_sum.wzi | True | unreported | current-source-reviewed | value-array-candidate | review-inputs-changed | pass | 120 |
+| lc0040_combination_sum_ii.wzi | True | unreported | current-source-reviewed | value-array-candidate | review-inputs-changed | pass | 120 |
 | lc0042_trapping_rain_water.wzi | True | pass | current-source-reviewed | value-array-candidate | review-inputs-changed | pass | 120 |
-| lc0043_multiply_strings.wzi | False | unreported | not-reviewed | value-string-candidate | review-inputs-changed | not-run | — |
+| lc0043_multiply_strings.wzi | True | unreported | current-source-reviewed | value-string-candidate | review-inputs-changed | pass | 120 |
 | lc0045_jump_game_ii.wzi | True | unreported | current-source-reviewed | value-array-candidate | review-inputs-changed | pass | 120 |
-| lc0046_permutations.wzi | False | unreported | not-reviewed | value-array-candidate | review-inputs-changed | not-run | — |
+| lc0046_permutations.wzi | True | unreported | current-source-reviewed | value-array-candidate | review-inputs-changed | pass | 120 |
 | lc0048_rotate_image.wzi | True | pass | current-source-reviewed | value-grid-candidate | review-inputs-changed | pass | 120 |
 | lc0049_group_anagrams.wzi | True | pass | current-source-reviewed | value-string-candidate | review-inputs-changed | pass | 120 |
 | lc0050_powx_n.wzi | False | unreported | not-reviewed | value-numeric-candidate | review-inputs-changed | not-run | — |
@@ -58,8 +58,8 @@ Each budget applies to one subprocess, not the whole file. A pass at a longer bu
 | lc0079_word_search.wzi | False | unreported | not-reviewed | value-grid-candidate | review-inputs-changed | not-run | — |
 | lc0084_largest_rectangle_in_histogram.wzi | True | unreported | current-source-reviewed | value-array-candidate | review-inputs-changed | pass | 120 |
 | lc0090_subsets_ii.wzi | True | unreported | current-source-reviewed | value-array-candidate | review-inputs-changed | pass | 120 |
-| lc0091_decode_ways.wzi | False | unreported | not-reviewed | value-string-candidate | review-inputs-changed | not-run | — |
-| lc0097_interleaving_string.wzi | False | unreported | not-reviewed | value-string-candidate | review-inputs-changed | not-run | — |
+| lc0091_decode_ways.wzi | True | unreported | current-source-reviewed | value-string-candidate | review-inputs-changed | pass | 120 |
+| lc0097_interleaving_string.wzi | True | unreported | current-source-reviewed | value-string-candidate | review-inputs-changed | pass | 120 |
 | lc0098_validate_binary_search_tree.wzi | True | unreported | current-source-reviewed | value-tree-candidate | review-inputs-changed | pass | 120 |
 | lc0100_same_tree.wzi | False | unreported | not-reviewed | value-tree-candidate | review-inputs-changed | not-run | — |
 | lc0102_binary_tree_level_order_traversal.wzi | True | pass | current-source-reviewed | value-tree-candidate | review-inputs-changed | pass | 120 |
@@ -78,12 +78,12 @@ Each budget applies to one subprocess, not the whole file. A pass at a longer bu
 | lc0134_gas_station.wzi | True | unreported | current-source-reviewed | value-array-candidate | review-inputs-changed | pass | 120 |
 | lc0136_single_number.wzi | True | unreported | current-source-reviewed | value-array-candidate | review-inputs-changed | pass | 120 |
 | lc0138_copy_list_with_random_pointer.wzi | False | unreported | not-reviewed | node-model-required | review-inputs-changed | not-run | — |
-| lc0139_word_break.wzi | False | unreported | not-reviewed | value-string-candidate | review-inputs-changed | not-run | — |
+| lc0139_word_break.wzi | True | unreported | current-source-reviewed | value-string-candidate | review-inputs-changed | pass | 120 |
 | lc0141_linked_list_cycle.wzi | False | unreported | not-reviewed | node-model-required | review-inputs-changed | not-run | — |
 | lc0143_reorder_list.wzi | False | unreported | not-reviewed | node-model-required | review-inputs-changed | not-run | — |
 | lc0146_lru_cache.wzi | True | pass | current-source-reviewed | value-state-machine-candidate | review-inputs-changed | pass | 120 |
 | lc0150_evaluate_reverse_polish_notation.wzi | True | unreported | current-source-reviewed | value-string-candidate | review-inputs-changed | pass | 120 |
-| lc0152_maximum_product_subarray.wzi | False | unreported | not-reviewed | value-array-candidate | review-inputs-changed | not-run | — |
+| lc0152_maximum_product_subarray.wzi | True | unreported | current-source-reviewed | value-array-candidate | review-inputs-changed | pass | 120 |
 | lc0153_find_minimum_in_rotated_sorted_array.wzi | True | pass | current-source-reviewed | value-array-candidate | review-inputs-changed | pass | 120 |
 | lc0155_min_stack.wzi | True | unreported | current-source-reviewed | value-state-machine-candidate | review-inputs-changed | pass | 120 |
 | lc0167_two_sum_ii_input_array_is_sorted.wzi | True | pass | current-source-reviewed | value-array-candidate | review-inputs-changed | pass | 120 |

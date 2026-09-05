@@ -10,13 +10,23 @@ needed for the final assessment.
 
 ## Latest complete preparation run
 
-The [72-file run](results/holefits-4304-portfolio-2026-09-05.json) passes all 351 test
+The [82-file run](results/preparation-0bdc012-reviewed82-2026-09-05.json) passes all 390 test
 blocks on each backend with a 120-second limit for each process. No failure, panic or
 timeout was recorded; source files, compiler inputs and the executable stayed stable.
-The source is checker checkpoint `4304c3d` plus the separately retained CLI scaffold
-overlay, not a clean-commit release build. The
-[dated manifest](results/preparation-4304c3d-manifest.json) records 72 source-matching
-reviews and passes, with 78 absent implementations in the unchanged 150-task catalog.
+All 1,533 compiler input files match committed `0bdc012` bytes, including the CLI
+scaffold. The [dated manifest](results/preparation-0bdc012-manifest.json) records 82
+source-matching reviews and passes, with 68 absent implementations in the unchanged
+150-task catalog. The working tree also contained the ten newly authored audit files
+and preparation records; the source identity claim covers the recorded compiler inputs.
+
+The [ten-file independent review](results/review-batch11-2026-09-05.json) covers
+27 functions, 39 test blocks, 169 assertion statements and 27,477 principal small-case
+comparisons. It checks original bounds, candidate invariants, independent oracle
+mechanisms, intermediate numeric bounds and materialization costs. Separate Python
+counting verifies the finite-domain cardinalities and selected large-case expectations;
+the complete compiler run supplies execution evidence. All ten original maximum-size
+workloads pass. The [format record](results/batch10-format-2026-09-05/record.json)
+preserves every author source and the layout-only patch before the final source review.
 
 [Batch nine](results/review-batch9-2026-09-05.json) independently reviews six new
 implementations, 15 functions, 25 test blocks and 84 assertion statements. Its separate

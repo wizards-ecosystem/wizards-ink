@@ -198,6 +198,29 @@ and Windows jobs before any step ran, citing the account billing/spending gate. 
 repository remains private, the existing PR remains a draft, and no publication was
 performed. Hosted platform evidence and the owner-controlled launch gates remain open.
 
+The preparation work is committed in `0bdc0120bb1484202d9e76a7c979a6a64cfabc42` on
+the same draft PR. A fresh local Rust gate passes formatting, all-target Clippy and
+1,485 tests, with three existing ignored tests. All 1,533 compiler input files now match
+the commit's exact bytes, including the CLI scaffold; the retained normalization record
+accounts for three previous CRLF working copies without a semantic change. The
+[canonical checkpoint archive](artifacts/preparation-0bdc012/README.md) binds the source
+proof, build and gate evidence.
+
+The expanded [82-file algorithm run](../../evals/leetcode/results/preparation-0bdc012-reviewed82-2026-09-05.json)
+passes 390 test blocks on each backend at 120 seconds per subprocess, with stable source
+and executable identities. Ten newly authored files have separate
+[independent review](../../evals/leetcode/results/review-batch11-2026-09-05.json), including
+their original maximum-size workloads. The
+[dated reconciliation](../../evals/leetcode/results/preparation-0bdc012-reconciliation.md)
+records 82 matching reviews and passes and 68 absent implementations. Original task
+fidelity, comparative grades, the remaining compiler owners and Foundation acceptance
+remain open. No release or visibility change accompanies this preparation checkpoint.
+
+The `0bdc012` hosted CI run `33968089505` and site run `33968089507` are recorded
+separately: the inspected packaging, security, Windows and site-build jobs again ran
+zero steps because of the account billing/spending gate. Local passes do not supply
+the missing hosted platform evidence.
+
 Repository-wide compiler validation belongs to the implementation change and its retained
 gate evidence. These documentation results neither declare M0 held nor close G-020 or
 G-021.

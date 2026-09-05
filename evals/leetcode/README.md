@@ -21,13 +21,22 @@ Recovered author claims are historical evidence; the run harness and independent
 review establish current results. The suite retains its reporting role while the
 implementation program repairs accepted defects through ordinary compiler changes.
 
-The latest complete [portfolio run](results/holefits-4304-portfolio-2026-09-05.json)
-passes all **72 files**, with 351 test blocks per backend at a 120-second subprocess
-budget. Its [dated reconciliation](results/preparation-4304c3d-reconciliation.md)
-retains 72 source-matching reviews and 72 passes across the unchanged 150-task catalog;
-78 tasks had no implementation at that checkpoint. The release executable was built
-from `4304c3d` plus the recorded CLI scaffold overlay, with stable source and binary
-hashes. This is preparation evidence, not an immutable release-candidate declaration.
+The latest complete [portfolio run](results/preparation-0bdc012-reviewed82-2026-09-05.json)
+passes all **82 files**, with 390 test blocks per backend at a 120-second subprocess
+budget. Its [dated reconciliation](results/preparation-0bdc012-reconciliation.md)
+retains 82 source-matching reviews and 82 passes across the unchanged 150-task catalog;
+68 tasks had no implementation at that checkpoint. All 1,533 recorded compiler inputs
+match committed `0bdc012` bytes, including the now-committed CLI scaffold. Problem,
+compiler and executable hashes stayed stable. This is preparation evidence; the
+remaining Foundation gates still apply.
+
+The [ten new implementations](results/author-batch10-2026-09-05.json) have a separate
+[independent review](results/review-batch11-2026-09-05.json) covering their original
+constraints, 27 functions, 39 test blocks and 169 assertion statements. Independent
+finite-domain counting checks cover 27,477 principal small cases. Their original
+maximum-size workloads pass in the complete run. The retained
+[format record](results/batch10-format-2026-09-05/record.json) preserves the author's
+pre-format bytes and the reviewed layout-only transformation.
 
 The [scope review](results/scope-review-2026-09-05.json) covers all 150 catalog entries:
 143 official statements were readable and seven remain unverified behind subscription
@@ -36,7 +45,7 @@ snapshot stays intact and the manifest exposes that staleness. A passing local t
 file does not establish omitted original-depth coverage, node-splicing or identity
 requirements, or LC0271's unavailable original contract.
 
-The [six new implementations](results/author-batch9-2026-09-05.json) have a separate
+The earlier [six-file batch](results/author-batch9-2026-09-05.json) has a separate
 [independent review](results/review-batch9-2026-09-05.json), including original bounds,
 oracle mechanisms, finite-domain counts and materialization costs. The
 [header cleanup](results/source-header-cleanup-2026-09-05/transform.json) archives every

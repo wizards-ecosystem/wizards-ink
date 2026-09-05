@@ -1,0 +1,71 @@
+// WZAUDIT: LeetCode 43 "Multiply Strings" (Medium, Math & Geometry)
+// Source: https://leetcode.com/problems/multiply-strings/description/
+// Contract: 1..200 decimal digits each; no leading zero except zero itself.
+// Candidate: digit-array schoolbook multiplication; no whole-input Int or BigInteger.
+// Cost: O(m*n) time and O(m+n) characters, digit buffer and output pieces.
+// Oracle: small numeric fixture products and independent decimal algebra at 200 digits.
+// Verification: source-bound records are retained in ../results/.
+
+fn multiply_strings(left: String, right: String) -> String {
+    let a = left.chars().map(fn(digit) { digit.code_point() - "0".code_point() })
+    let b = right.chars().map(fn(digit) { digit.code_point() - "0".code_point() })
+    var digits = filled(a.len() + b.len(), 0)
+    for left_offset in 0..a.len() {
+        let i = a.len() - 1 - left_offset
+        for right_offset in 0..b.len() {
+            let j = b.len() - 1 - right_offset
+            let product = a[i] * b[j] + digits[i + j + 1]
+            digits[i + j + 1] = product % 10
+            digits[i + j] += product / 10
+        }
+    }
+    var start = 0
+    while start + 1 < digits.len() && digits[start] == 0 { start += 1 }
+    var pieces = List<String>()
+    for index in start..digits.len() { pieces.push("{digits[index]}") }
+    pieces.join("")
+}
+
+test "primary examples" {
+    assert multiply_strings("2", "3") == "6"
+    assert multiply_strings("123", "456") == "56088"
+}
+
+test "canonical zero, identities and carries" {
+    assert multiply_strings("0", "0") == "0"
+    assert multiply_strings("0", "987654321") == "0"
+    assert multiply_strings("987654321", "0") == "0"
+    assert multiply_strings("1", "987654321") == "987654321"
+    assert multiply_strings("99", "99") == "9801"
+    assert multiply_strings("101", "101") == "10201"
+    assert multiply_strings("500", "20") == "10000"
+}
+
+test "all generated integer fixtures below one hundred have independent products" {
+    var checked = 0
+    for a in 0..100 {
+        for b in 0..100 {
+            assert multiply_strings("{a}", "{b}") == "{a * b}"
+            checked += 1
+        }
+    }
+    assert checked == 10000
+}
+
+test "full original digit lengths with algebraic expected strings" {
+    let nines = "9".repeat(200)
+    let square = ["9".repeat(199), "8", "0".repeat(199), "1"].join("")
+    assert multiply_strings(nines, nines) == square
+    assert square.len() == 400
+    let times_nine = ["8", "9".repeat(199), "1"].join("")
+    assert multiply_strings(nines, "9") == times_nine
+    assert multiply_strings("9", nines) == times_nine
+    let power = ["1", "0".repeat(199)].join("")
+    assert multiply_strings(power, power) == ["1", "0".repeat(398)].join("")
+    let varied = "1234567890".repeat(20)
+    assert multiply_strings(varied, "1") == varied
+    assert multiply_strings("1", varied) == varied
+    assert multiply_strings(varied, "0") == "0"
+    let half = ["5", "0".repeat(199)].join("")
+    assert multiply_strings(half, "2") == ["1", "0".repeat(200)].join("")
+}

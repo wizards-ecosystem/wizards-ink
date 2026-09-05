@@ -1,0 +1,343 @@
+--- before/lc0039_combination_sum.wzi
++++ after/lc0039_combination_sum.wzi
+@@ -6,14 +6,22 @@
+ // Oracle: enumerate bounded frequency vectors, rather than recursive prefix choices.
+ // Verification: source-bound records are retained in ../results/.
+ 
+-fn collect_sums(values: List<Int>, start: Int, remaining: Int, path: inout List<Int>, answer: inout List<List<Int>>) {
++fn collect_sums(
++    values: List<Int>,
++    start: Int,
++    remaining: Int,
++    path: inout List<Int>,
++    answer: inout List<List<Int>>,
++) {
+     if remaining == 0 {
+         answer.push(path)
+         return
+     }
+     for index in start..values.len() {
+         let value = values[index]
+-        if value > remaining { break }
++        if value > remaining {
++            break
++        }
+         path.push(value)
+         collect_sums(values, index, remaining - value, &path, &answer)
+         let _ = path.pop()
+@@ -46,9 +54,13 @@
+             let frequency = digits % radix
+             digits /= radix
+             total += frequency * value
+-            for _ in 0..frequency { values.push(value) }
++            for _ in 0..frequency {
++                values.push(value)
++            }
+         }
+-        if total == target { answer.push(values.sorted()) }
++        if total == target {
++            answer.push(values.sorted())
++        }
+     }
+     answer.sorted()
+ }
+@@ -72,7 +84,9 @@
+     for mask in 1..16 {
+         var candidates = List<Int>()
+         for index in 0..4 {
+-            if mask.bit_and(1.shl(index)) != 0 { candidates.push(5 - index) }
++            if mask.bit_and(1.shl(index)) != 0 {
++                candidates.push(5 - index)
++            }
+         }
+         for target in 1..=12 {
+             let expected = sums_by_frequencies(candidates, target)
+@@ -86,13 +100,29 @@
+ 
+ test "full candidate count and target with a lawful nineteen-answer family" {
+     var candidates = List<Int>()
+-    for value in 11..=40 { candidates.push(value) }
++    for value in 11..=40 {
++        candidates.push(value)
++    }
+     let expected = [
+         [40],
+-        [11, 29], [12, 28], [13, 27], [14, 26], [15, 25],
+-        [16, 24], [17, 23], [18, 22], [19, 21], [20, 20],
+-        [11, 11, 18], [11, 12, 17], [11, 13, 16], [11, 14, 15],
+-        [12, 12, 16], [12, 13, 15], [12, 14, 14], [13, 13, 14],
++        [11, 29],
++        [12, 28],
++        [13, 27],
++        [14, 26],
++        [15, 25],
++        [16, 24],
++        [17, 23],
++        [18, 22],
++        [19, 21],
++        [20, 20],
++        [11, 11, 18],
++        [11, 12, 17],
++        [11, 13, 16],
++        [11, 14, 15],
++        [12, 12, 16],
++        [12, 13, 15],
++        [12, 14, 14],
++        [13, 13, 14],
+     ]
+     let answer = canonical_sums(combination_sum(candidates, 40))
+     assert candidates.len() == 30
+--- before/lc0040_combination_sum_ii.wzi
++++ after/lc0040_combination_sum_ii.wzi
+@@ -6,15 +6,25 @@
+ // Oracle: enumerate position masks and deduplicate sorted selected values.
+ // Verification: source-bound records are retained in ../results/.
+ 
+-fn collect_single_use(values: List<Int>, start: Int, remaining: Int, path: inout List<Int>, answer: inout List<List<Int>>) {
++fn collect_single_use(
++    values: List<Int>,
++    start: Int,
++    remaining: Int,
++    path: inout List<Int>,
++    answer: inout List<List<Int>>,
++) {
+     if remaining == 0 {
+         answer.push(path)
+         return
+     }
+     for index in start..values.len() {
+-        if index > start && values[index] == values[index - 1] { continue }
++        if index > start && values[index] == values[index - 1] {
++            continue
++        }
+         let value = values[index]
+-        if value > remaining { break }
++        if value > remaining {
++            break
++        }
+         path.push(value)
+         collect_single_use(values, index + 1, remaining - value, &path, &answer)
+         let _ = path.pop()
+@@ -43,10 +53,14 @@
+                 selected.push(candidates[index])
+             }
+         }
+-        if total == target { distinct.add(selected.sorted()) }
++        if total == target {
++            distinct.add(selected.sorted())
++        }
+     }
+     var answer = List<List<Int>>()
+-    for selected in distinct { answer.push(selected) }
++    for selected in distinct {
++        answer.push(selected)
++    }
+     answer.sorted()
+ }
+ 
+--- before/lc0043_multiply_strings.wzi
++++ after/lc0043_multiply_strings.wzi
+@@ -20,9 +20,13 @@
+         }
+     }
+     var start = 0
+-    while start + 1 < digits.len() && digits[start] == 0 { start += 1 }
++    while start + 1 < digits.len() && digits[start] == 0 {
++        start += 1
++    }
+     var pieces = List<String>()
+-    for index in start..digits.len() { pieces.push("{digits[index]}") }
++    for index in start..digits.len() {
++        pieces.push("{digits[index]}")
++    }
+     pieces.join("")
+ }
+ 
+--- before/lc0046_permutations.wzi
++++ after/lc0046_permutations.wzi
+@@ -5,7 +5,11 @@
+ // Oracle: factoradic ranks select from a shrinking available-value list.
+ // Verification: source-bound records are retained in ../results/.
+ 
+-fn collect_permutations(values: inout List<Int>, start: Int, answer: inout List<List<Int>>) {
++fn collect_permutations(
++    values: inout List<Int>,
++    start: Int,
++    answer: inout List<List<Int>>,
++) {
+     if start == values.len() {
+         answer.push(values)
+         return
+@@ -26,7 +30,9 @@
+ 
+ fn factorial(number: Int) -> Int {
+     var product = 1
+-    for value in 1..=number { product *= value }
++    for value in 1..=number {
++        product *= value
++    }
+     product
+ }
+ 
+@@ -41,7 +47,9 @@
+             let selected = remaining / block
+             remaining %= block
+             permutation.push(available[selected])
+-            available = available[0..selected].concat(available[selected + 1..available.len()])
++            available = available[0..selected].concat(
++                available[selected + 1..available.len()],
++            )
+         }
+         answer.push(permutation)
+     }
+@@ -71,7 +79,9 @@
+                 distinct.add(number)
+                 remaining /= 4
+             }
+-            if distinct.len() != length { continue }
++            if distinct.len() != length {
++                continue
++            }
+             let answer = permutations(numbers)
+             assert answer.len() == factorial(length)
+             assert answer.sorted() == permutations_by_rank(numbers)
+--- before/lc0091_decode_ways.wzi
++++ after/lc0091_decode_ways.wzi
+@@ -12,18 +12,24 @@
+     var reachable = filled(length + 1, false)
+     reachable[0] = true
+     for index in 0..length {
+-        if !reachable[index] || digits[index] == 0 { continue }
++        if !reachable[index] || digits[index] == 0 {
++            continue
++        }
+         reachable[index + 1] = true
+         if index + 1 < length && digits[index] * 10 + digits[index + 1] <= 26 {
+             reachable[index + 2] = true
+         }
+     }
+-    if !reachable[length] { return 0 }
++    if !reachable[length] {
++        return 0
++    }
+     var ways = filled(length + 1, 0)
+     ways[length] = 1
+     for offset in 0..length {
+         let index = length - 1 - offset
+-        if !reachable[index] || digits[index] == 0 { continue }
++        if !reachable[index] || digits[index] == 0 {
++            continue
++        }
+         var count = ways[index + 1]
+         if index + 1 < length && digits[index] * 10 + digits[index + 1] <= 26 {
+             count += ways[index + 2]
+@@ -35,7 +41,9 @@
+ 
+ fn decodings_by_cuts(text: String) -> Int {
+     var codebook = Set<String>()
+-    for number in 1..=26 { codebook.add("{number}") }
++    for number in 1..=26 {
++        codebook.add("{number}")
++    }
+     let length = text.byte_count()
+     var count = 0
+     for cuts in 0..1.shl(length - 1) {
+@@ -50,7 +58,9 @@
+                 start = end
+             }
+         }
+-        if valid { count += 1 }
++        if valid {
++            count += 1
++        }
+     }
+     count
+ }
+--- before/lc0097_interleaving_string.wzi
++++ after/lc0097_interleaving_string.wzi
+@@ -9,7 +9,9 @@
+ fn is_interleaving(first: String, second: String, target: String) -> Bool {
+     let rows = first.byte_count()
+     let columns = second.byte_count()
+-    if rows + columns != target.byte_count() { return false }
++    if rows + columns != target.byte_count() {
++        return false
++    }
+     var reachable = filled(columns + 1, false)
+     for row in 0..=rows {
+         for column in 0..=columns {
+@@ -18,10 +20,11 @@
+                 continue
+             }
+             let letter = target.byte_slice(row + column - 1..row + column)
+-            let from_first = row > 0 && reachable[column]
+-                && first.byte_slice(row - 1..row) == letter
+-            let from_second = column > 0 && reachable[column - 1]
+-                && second.byte_slice(column - 1..column) == letter
++            let from_first =
++                row > 0 && reachable[column] && first.byte_slice(row - 1..row) == letter
++            let from_second =
++                column > 0 && reachable[column - 1]
++                    && second.byte_slice(column - 1..column) == letter
+             reachable[column] = from_first || from_second
+         }
+     }
+@@ -30,7 +33,9 @@
+ 
+ fn interleaving_by_positions(first: String, second: String, target: String) -> Bool {
+     let letters = target.chars()
+-    if first.len() + second.len() != letters.len() { return false }
++    if first.len() + second.len() != letters.len() {
++        return false
++    }
+     for mask in 0..1.shl(letters.len()) {
+         var from_first = List<String>()
+         var from_second = List<String>()
+@@ -41,7 +46,9 @@
+                 from_second.push(letters[index])
+             }
+         }
+-        if from_first.join("") == first && from_second.join("") == second { return true }
++        if from_first.join("") == first && from_second.join("") == second {
++            return true
++        }
+     }
+     false
+ }
+@@ -99,7 +106,11 @@
+     assert is_interleaving(first, second, [second, first].join(""))
+     assert !is_interleaving(first, second, ["a".repeat(99), second, "b"].join(""))
+     assert is_interleaving(first, first, "a".repeat(200))
+-    assert !is_interleaving("ab".repeat(50), "cd".repeat(50), ["ba".repeat(50), "cd".repeat(50)].join(""))
++    assert !is_interleaving(
++        "ab".repeat(50),
++        "cd".repeat(50),
++        ["ba".repeat(50), "cd".repeat(50)].join(""),
++    )
+     assert is_interleaving("", second, second)
+     assert !is_interleaving(first, second, "")
+ }
+--- before/lc0139_word_break.wzi
++++ after/lc0139_word_break.wzi
+@@ -41,7 +41,9 @@
+                 start = end
+             }
+         }
+-        if valid { return true }
++        if valid {
++            return true
++        }
+     }
+     false
+ }
+@@ -66,7 +68,9 @@
+     for dictionary_mask in 1..64 {
+         var words = List<String>()
+         for index in 0..universe.len() {
+-            if dictionary_mask.bit_and(1.shl(index)) != 0 { words.push(universe[index]) }
++            if dictionary_mask.bit_and(1.shl(index)) != 0 {
++                words.push(universe[index])
++            }
+         }
+         for length in 1..=5 {
+             for code in 0..1.shl(length) {
