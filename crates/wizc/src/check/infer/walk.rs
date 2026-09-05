@@ -9,13 +9,11 @@ mod method_choice;
 mod method_probes;
 mod methods;
 mod overloads;
-mod patterns;
 mod places;
 mod probes;
 #[cfg(test)]
 mod tests;
 use super::transactions::Transaction;
-pub(super) use patterns::StructPattern;
 
 type Action<'a> = Box<dyn FnOnce(&mut Checker<'a>, &mut Walk<'a>) + 'a>;
 
@@ -46,6 +44,7 @@ impl<'a> Walk<'a> {
         })
     }
 
+    #[cfg(test)]
     pub(super) fn run_empty(checker: &mut Checker<'a>, enter: impl FnOnce(&mut Self)) {
         Self::run_with(checker, enter, |walk| assert!(walk.values.is_empty()));
     }

@@ -542,7 +542,6 @@ inference_checker! {
         recovered_inputs: Journal<HashMap<ExprId, bool>> => Journaled,
         recovered_binding_uses: Journal<HashSet<Span>> => Journaled,
         observed_uses: Append<(usize, usize)> => Appended,
-        binder: Option<(bool, bool)> => Cloned,
     }
 }
 
@@ -585,7 +584,6 @@ impl<'a> Checker<'a> {
             recovered_inputs: Journal::default(),
             recovered_binding_uses: Journal::default(),
             observed_uses: Append::default(),
-            binder: None,
         }
     }
 
