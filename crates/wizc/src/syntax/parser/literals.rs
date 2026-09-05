@@ -1,0 +1,291 @@
+use super::driver::{Rule, Step, Work};
+use super::*;
+
+pub(super) enum Frame {
+    Parenthesized,
+    ParenthesizedNext {
+        mark: MarkOpened,
+        saved: bool,
+        tuple: bool,
+    },
+    Collection,
+    CollectionFirst {
+        mark: MarkOpened,
+        saved: bool,
+    },
+    ListNext {
+        mark: MarkOpened,
+        saved: bool,
+    },
+    MapNext {
+        mark: MarkOpened,
+        saved: bool,
+    },
+    MapValue(MarkOpened),
+    Arguments,
+    ArgumentNext {
+        mark: MarkOpened,
+        saved: bool,
+    },
+    ArgumentAfter {
+        mark: MarkOpened,
+        saved: bool,
+    },
+    String,
+    StringNext(MarkOpened),
+    Hole {
+        mark: MarkOpened,
+        brace: Span,
+        saved: bool,
+        before: usize,
+    },
+}
+
+impl Parser<'_> {
+    pub(super) fn literal_step(&mut self, frame: Frame, work: &mut Work) {
+        match frame {
+            Frame::Parenthesized => {
+                let mark = self.open();
+                self.advance();
+                let saved = self.set_nl(false);
+                self.skip_newlines();
+                if self.at(T::RParen) {
+                    self.end_delimited(mark, saved, T::RParen, TupleExpr, work);
+                } else {
+                    work.schedule([
+                        Step::Parse(Rule::Expression(0)),
+                        Step::Literal(Frame::ParenthesizedNext {
+                            mark,
+                            saved,
+                            tuple: false,
+                        }),
+                    ]);
+                }
+            }
+            Frame::ParenthesizedNext {
+                mark,
+                saved,
+                mut tuple,
+            } => {
+                self.skip_newlines();
+                if self.eat(T::Comma) {
+                    tuple = true;
+                    self.skip_newlines();
+                    if !self.at(T::RParen) {
+                        work.schedule([
+                            Step::Parse(Rule::Expression(0)),
+                            Step::Literal(Frame::ParenthesizedNext { mark, saved, tuple }),
+                        ]);
+                        return;
+                    }
+                }
+                self.end_delimited(
+                    mark,
+                    saved,
+                    T::RParen,
+                    if tuple { TupleExpr } else { ParenExpr },
+                    work,
+                );
+            }
+            Frame::Collection => {
+                let mark = self.open();
+                self.advance();
+                let saved = self.set_nl(false);
+                self.skip_newlines();
+                if self.at(T::Colon) {
+                    self.err_here(
+                        "map-entry-needs-a-key",
+                        "a map entry needs a key before `:`; an empty map is `Map<K, V>()`",
+                    );
+                    let mut depth = 1usize;
+                    while !self.at_eof() {
+                        match self.nth(0) {
+                            T::LBracket | T::LParen | T::LBrace => depth += 1,
+                            T::RBracket | T::RParen if depth == 1 => break,
+                            T::RBrace => break,
+                            T::RBracket | T::RParen => depth -= 1,
+                            _ => {}
+                        }
+                        self.advance();
+                    }
+                    self.end_delimited(mark, saved, T::RBracket, MapExpr, work);
+                } else if self.at(T::RBracket) {
+                    self.end_delimited(mark, saved, T::RBracket, ListExpr, work);
+                } else {
+                    work.schedule([
+                        Step::Parse(Rule::Expression(0)),
+                        Step::Literal(Frame::CollectionFirst { mark, saved }),
+                    ]);
+                }
+            }
+            Frame::CollectionFirst { mark, saved } => {
+                self.skip_newlines();
+                if self.at(T::Colon) {
+                    let entry = self.open_before(work.closed());
+                    self.advance();
+                    self.skip_newlines();
+                    work.schedule([
+                        Step::Parse(Rule::Expression(0)),
+                        Step::Close(entry, MapEntry),
+                        Step::Literal(Frame::MapNext { mark, saved }),
+                    ]);
+                } else {
+                    work.push(Step::Literal(Frame::ListNext { mark, saved }));
+                }
+            }
+            Frame::ListNext { mark, saved } => {
+                self.skip_newlines();
+                if self.eat(T::Comma) {
+                    self.skip_newlines();
+                    if !self.at(T::RBracket) {
+                        work.schedule([
+                            Step::Parse(Rule::Expression(0)),
+                            Step::Literal(Frame::ListNext { mark, saved }),
+                        ]);
+                        return;
+                    }
+                }
+                self.end_delimited(mark, saved, T::RBracket, ListExpr, work);
+            }
+            Frame::MapNext { mark, saved } => {
+                self.skip_newlines();
+                if self.eat(T::Comma) {
+                    self.skip_newlines();
+                    if !self.at(T::RBracket) {
+                        let entry = self.open();
+                        work.schedule([
+                            Step::Parse(Rule::Expression(0)),
+                            Step::Literal(Frame::MapValue(entry)),
+                            Step::Literal(Frame::MapNext { mark, saved }),
+                        ]);
+                        return;
+                    }
+                }
+                self.end_delimited(mark, saved, T::RBracket, MapExpr, work);
+            }
+            Frame::MapValue(mark) => {
+                self.expect(T::Colon);
+                self.skip_newlines();
+                work.schedule([
+                    Step::Parse(Rule::Expression(0)),
+                    Step::Close(mark, MapEntry),
+                ]);
+            }
+            Frame::Arguments => {
+                let mark = self.open();
+                self.expect(T::LParen);
+                let saved = self.set_nl(false);
+                work.push(Step::Literal(Frame::ArgumentNext { mark, saved }));
+            }
+            Frame::ArgumentNext { mark, saved } => {
+                self.skip_newlines();
+                if self.at(T::RParen) || self.at_eof() {
+                    self.end_delimited(mark, saved, T::RParen, ArgList, work);
+                    return;
+                }
+                let argument = self.open();
+                if matches!(self.nth(0), T::Ident | T::Reserved | T::Opaque)
+                    && self.nth(1) == T::Colon
+                {
+                    if matches!(self.nth(0), T::Reserved | T::Opaque) {
+                        let diagnostic = self.reserved_diagnostic();
+                        self.diagnostics.push(diagnostic);
+                    }
+                    self.advance();
+                    self.advance();
+                    self.skip_newlines();
+                }
+                work.schedule([
+                    Step::Close(argument, Arg),
+                    Step::Literal(Frame::ArgumentAfter { mark, saved }),
+                ]);
+                if self.at(T::Amp) {
+                    let reference = self.open();
+                    if !self.flush_right() {
+                        self.err_here(
+                            "amp-spacing",
+                            "`&` must be flush against the argument it mutates",
+                        );
+                    }
+                    self.advance();
+                    work.schedule([
+                        Step::Parse(Rule::Expression(POSTFIX_BP)),
+                        Step::Close(reference, RefExpr),
+                    ]);
+                } else {
+                    work.push(Step::Parse(Rule::Expression(0)));
+                }
+            }
+            Frame::ArgumentAfter { mark, saved } => {
+                self.skip_newlines();
+                if self.eat(T::Comma) {
+                    work.push(Step::Literal(Frame::ArgumentNext { mark, saved }));
+                } else {
+                    self.end_delimited(mark, saved, T::RParen, ArgList, work);
+                }
+            }
+            Frame::String => {
+                let mark = self.open();
+                self.expect(T::StringOpen);
+                work.push(Step::Literal(Frame::StringNext(mark)));
+            }
+            Frame::StringNext(mark) => match self.nth(0) {
+                T::StringText => {
+                    self.advance();
+                    work.push(Step::Literal(Frame::StringNext(mark)));
+                }
+                T::HoleOpen => {
+                    let hole = self.open();
+                    let brace = self.cur_span();
+                    self.advance();
+                    let saved = self.set_nl(false);
+                    let before = self.diagnostics.len();
+                    work.schedule([
+                        Step::Parse(Rule::Expression(0)),
+                        Step::Literal(Frame::Hole {
+                            mark: hole,
+                            brace,
+                            saved,
+                            before,
+                        }),
+                        Step::Literal(Frame::StringNext(mark)),
+                    ]);
+                }
+                T::StringClose => {
+                    self.advance();
+                    work.emit(self.close(mark, StringExpr));
+                }
+                _ => work.emit(self.close(mark, StringExpr)),
+            },
+            Frame::Hole {
+                mark,
+                brace,
+                saved,
+                before,
+            } => {
+                if self.at(T::FormatSpec) {
+                    self.advance();
+                }
+                if !self.at(T::HoleClose) {
+                    self.unparsed_hole(brace, before);
+                }
+                self.expect(T::HoleClose);
+                self.restore_nl(saved);
+                work.emit(self.close(mark, StringHole));
+            }
+        }
+    }
+
+    fn end_delimited(
+        &mut self,
+        mark: MarkOpened,
+        saved: bool,
+        closer: T,
+        kind: NodeKind,
+        work: &mut Work,
+    ) {
+        self.expect(closer);
+        self.restore_nl(saved);
+        work.emit(self.close(mark, kind));
+    }
+}

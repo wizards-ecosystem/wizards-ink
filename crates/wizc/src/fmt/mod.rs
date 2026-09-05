@@ -17,7 +17,12 @@
 //! and lone-CR line endings become LF. Both show up in `--check` like any other
 //! change, so neither happens without being reported first.
 
+mod control;
 mod doc;
+mod expr;
+mod sequence;
+mod types;
+mod walk;
 
 use doc::{Arena, DocId};
 
@@ -61,6 +66,8 @@ pub fn format(source: &str) -> Result<String, Vec<Diagnostic>> {
         cursor: 0,
         emitted_any: false,
         in_hole: false,
+        pending: Vec::new(),
+        completed: Vec::new(),
     };
     let root = builder.module();
     let output = builder.arena.render(root, MAX_WIDTH);
@@ -114,42 +121,12 @@ fn shape_of(
     node: NodeId,
     out: &mut Vec<(K, String)>,
 ) {
-    let kind = tree.kind(node);
-    if let Some(inner) = semantic_optional_inner(tree, lexed, source, node) {
-        out.push((K::OptionalType, String::new()));
-        shape_of(tree, lexed, source, inner, out);
-        return;
-    }
-    out.push((kind, String::new()));
-    if kind == K::UsesClause {
-        // An effect row is a set: the formatter sorts and de-duplicates it, so
-        // order and repetition are not part of the program.
-        let mut paths: Vec<String> = tree
-            .nodes_of(node, K::EffectPath)
-            .map(|path| {
-                let mut text = String::new();
-                for child in &tree.node(path).children {
-                    if let Child::Token(index) = child {
-                        let token = lexed.tokens[*index as usize];
-                        if !is_trivia(token.kind) {
-                            text.push_str(token.span.text(source));
-                        }
-                    }
-                }
-                text
-            })
-            .collect();
-        paths.sort();
-        paths.dedup();
-        for path in paths {
-            out.push((K::EffectPath, path));
-        }
-        return;
-    }
-    for child in &tree.node(node).children {
-        match child {
+    let mut pending = vec![(K::Module, Child::Node(node))];
+    while let Some((kind, child)) = pending.pop() {
+        let node = match child {
+            Child::Node(node) => node,
             Child::Token(index) => {
-                let token = lexed.tokens[*index as usize];
+                let token = lexed.tokens[index as usize];
                 if is_trivia(token.kind) || matches!(token.kind, T::Newline | T::Eof | T::Comma) {
                     continue;
                 }
@@ -162,9 +139,48 @@ fn shape_of(
                         text.to_string()
                     },
                 ));
+                continue;
             }
-            Child::Node(inner) => shape_of(tree, lexed, source, *inner, out),
+        };
+        let kind = tree.kind(node);
+        if let Some(inner) = semantic_optional_inner(tree, lexed, source, node) {
+            out.push((K::OptionalType, String::new()));
+            pending.push((K::OptionalType, Child::Node(inner)));
+            continue;
         }
+        out.push((kind, String::new()));
+        if kind == K::UsesClause {
+            // An effect row is a set: the formatter sorts and de-duplicates it, so
+            // order and repetition are not part of the program.
+            let mut paths: Vec<String> = tree
+                .nodes_of(node, K::EffectPath)
+                .map(|path| {
+                    let mut text = String::new();
+                    for child in &tree.node(path).children {
+                        if let Child::Token(index) = child {
+                            let token = lexed.tokens[*index as usize];
+                            if !is_trivia(token.kind) {
+                                text.push_str(token.span.text(source));
+                            }
+                        }
+                    }
+                    text
+                })
+                .collect();
+            paths.sort();
+            paths.dedup();
+            for path in paths {
+                out.push((K::EffectPath, path));
+            }
+            continue;
+        }
+        pending.extend(
+            tree.node(node)
+                .children
+                .iter()
+                .rev()
+                .map(|child| (kind, *child)),
+        );
     }
 }
 
@@ -259,6 +275,8 @@ struct Builder<'a> {
     /// Most hole expressions are rendered flat. Match arms use commas there;
     /// multi-statement blocks keep the newlines required by their grammar.
     in_hole: bool,
+    pending: Vec<walk::Continuation<'a>>,
+    completed: Vec<walk::Built>,
 }
 
 impl<'a> Builder<'a> {
@@ -291,19 +309,16 @@ impl<'a> Builder<'a> {
     }
 
     fn first_tok(&self, node: NodeId) -> Option<usize> {
-        for child in &self.tree.node(node).children {
+        let mut pending = vec![Child::Node(node)];
+        while let Some(child) = pending.pop() {
             match child {
                 Child::Token(t) => {
-                    let kind = self.kind(*t as usize);
+                    let kind = self.kind(t as usize);
                     if !is_trivia(kind) && kind != T::Newline && kind != T::Eof {
-                        return Some(*t as usize);
+                        return Some(t as usize);
                     }
                 }
-                Child::Node(n) => {
-                    if let Some(found) = self.first_tok(*n) {
-                        return Some(found);
-                    }
-                }
+                Child::Node(n) => pending.extend(self.tree.node(n).children.iter().rev().copied()),
             }
         }
         None
@@ -506,43 +521,11 @@ impl<'a> Builder<'a> {
     fn sequence(
         &mut self,
         elements: &[NodeId],
-        emit: fn(&mut Self, NodeId, bool) -> DocId,
+        emit: walk::Emit,
         blank_between: bool,
         tail_flag: bool,
     ) -> Vec<Piece> {
-        let mut pieces: Vec<Piece> = Vec::new();
-        let mut prev_element: Option<K> = None;
-        let last = elements.len().saturating_sub(1);
-        for (index, &element) in elements.iter().enumerate() {
-            let Some(first) = self.first_tok(element) else {
-                continue;
-            };
-            // Consecutive imports read as one block, so they are not separated.
-            let separate = blank_between
-                && !(prev_element == Some(K::ImportItem)
-                    && self.tree.kind(element) == K::ImportItem);
-            let before = pieces.len();
-            let newlines = self.leading_pieces(first, &mut pieces);
-            let commented = pieces.len() > before;
-            if separate && prev_element.is_some() && commented {
-                pieces[before].blank_before = true;
-            }
-            let doc = emit(self, element, tail_flag && index == last);
-            // The sequence puts a line between pieces, so the comment's own is
-            // the one that would be doubled.
-            let doc = match self.trailing_comment() {
-                Some(trailing) => self.arena.concat(vec![doc, trailing]),
-                None => doc,
-            };
-            let blank = !pieces.is_empty()
-                && (newlines >= 2 || (separate && prev_element.is_some() && !commented));
-            pieces.push(Piece {
-                doc,
-                blank_before: blank,
-            });
-            prev_element = Some(self.tree.kind(element));
-        }
-        pieces
+        self.walk_sequence(elements, emit, blank_between, tail_flag)
     }
 
     // ---- module and items ----
@@ -550,7 +533,7 @@ impl<'a> Builder<'a> {
     fn module(&mut self) -> DocId {
         let root = self.tree.root;
         let items: Vec<NodeId> = self.tree.child_nodes(root).collect();
-        let mut pieces = self.sequence(&items, Self::item, true, false);
+        let mut pieces = self.sequence(&items, walk::Emit::Item, true, false);
         let end = self.lexed.tokens.len();
         self.leading_pieces(end, &mut pieces);
         self.join_pieces(pieces)
@@ -579,7 +562,8 @@ impl<'a> Builder<'a> {
     }
 
     fn dotted_path_into(&mut self, node: NodeId, parts: &mut Vec<DocId>, previous: &mut Option<T>) {
-        for kid in self.kids(node) {
+        let mut pending: Vec<_> = self.kids(node).into_iter().rev().collect();
+        while let Some(kid) = pending.pop() {
             match kid {
                 Kid::Tok(index) => {
                     let kind = self.kind(index);
@@ -591,24 +575,19 @@ impl<'a> Builder<'a> {
                     parts.push(doc);
                     *previous = Some(kind);
                 }
-                Kid::Node(inner) => self.dotted_path_into(inner, parts, previous),
+                Kid::Node(inner) => pending.extend(self.kids(inner).into_iter().rev()),
             }
         }
     }
 
     fn struct_item(&mut self, node: NodeId) -> DocId {
-        self.declaration_with_members(node, K::FieldDef, Self::field_def)
+        self.declaration_with_members(node, K::FieldDef, walk::Emit::Field)
     }
 
     /// `struct`/`enum`: a header, then newline-separated members in braces.
     /// Tokens are emitted strictly in source order — deferring the `{` past the
     /// members would let their comments be collected twice, once into the header.
-    fn declaration_with_members(
-        &mut self,
-        node: NodeId,
-        member: K,
-        emit: fn(&mut Self, NodeId, bool) -> DocId,
-    ) -> DocId {
+    fn declaration_with_members(&mut self, node: NodeId, member: K, emit: walk::Emit) -> DocId {
         let mut head = Vec::new();
         let mut members = Vec::new();
         let mut close = None;
@@ -670,7 +649,7 @@ impl<'a> Builder<'a> {
     }
 
     fn enum_item(&mut self, node: NodeId) -> DocId {
-        self.declaration_with_members(node, K::VariantDef, Self::variant_def)
+        self.declaration_with_members(node, K::VariantDef, walk::Emit::Variant)
     }
 
     fn variant_def(&mut self, node: NodeId, _tail: bool) -> DocId {
@@ -698,7 +677,7 @@ impl<'a> Builder<'a> {
         if open.is_none() {
             return name;
         }
-        let list = self.comma_list(Delims::parens(open, close), &payload, Self::type_ref);
+        let list = self.comma_list(Delims::parens(open, close), &payload, walk::Emit::Type);
         self.arena.concat(vec![name, list])
     }
 
@@ -1012,7 +991,11 @@ impl<'a> Builder<'a> {
 
     fn generic_params(&mut self, node: NodeId) -> DocId {
         let (open, close, params) = self.split_delimited(node);
-        self.comma_list(Delims::angles(open, close), &params, Self::generic_param)
+        self.comma_list(
+            Delims::angles(open, close),
+            &params,
+            walk::Emit::GenericParam,
+        )
     }
 
     /// `T`, or `T: Ord + Hash`.
@@ -1053,25 +1036,9 @@ impl<'a> Builder<'a> {
         head: DocId,
         close: Option<usize>,
         elements: &[NodeId],
-        emit: fn(&mut Self, NodeId, bool) -> DocId,
+        emit: walk::Emit,
     ) -> DocId {
-        let mut pieces = self.sequence(elements, emit, false, false);
-        if let Some(close) = close {
-            self.leading_pieces(close, &mut pieces);
-        }
-        let close_doc = match close {
-            Some(close) => self.tok(close),
-            None => self.arena.nil(),
-        };
-        if pieces.is_empty() {
-            return self.arena.concat(vec![head, close_doc]);
-        }
-        let body = self.join_pieces(pieces);
-        let nl = self.arena.hardline();
-        let body = self.arena.concat(vec![nl, body]);
-        let body = self.arena.indent(body);
-        let nl = self.arena.hardline();
-        self.arena.concat(vec![head, body, nl, close_doc])
+        self.walk_braced(head, close, elements, emit)
     }
 
     /// A block. `inline_allowed` permits `{ expr }` on one line when the block
@@ -1079,71 +1046,7 @@ impl<'a> Builder<'a> {
     /// blocks whose final expression is their value, so an `if` there is an
     /// expression rather than a statement.
     fn block(&mut self, node: NodeId, inline_allowed: bool, value_tail: bool) -> DocId {
-        self.block_grouped(node, inline_allowed, value_tail, true)
-    }
-
-    fn block_grouped(
-        &mut self,
-        node: NodeId,
-        inline_allowed: bool,
-        value_tail: bool,
-        group_inline: bool,
-    ) -> DocId {
-        let kids = self.kids(node);
-        let mut open = None;
-        let mut close = None;
-        let mut stmts = Vec::new();
-        for kid in kids {
-            match kid {
-                Kid::Tok(index) => match self.kind(index) {
-                    T::LBrace => open = Some(index),
-                    T::RBrace => close = Some(index),
-                    _ => {}
-                },
-                Kid::Node(n) => stmts.push(n),
-            }
-        }
-        let open_doc = match open {
-            Some(open) => self.tok(open),
-            None => self.arena.nil(),
-        };
-        let inline = inline_allowed
-            && stmts.len() == 1
-            && self.tree.kind(stmts[0]) == K::ExprStmt
-            && !self.stmt_is_control(stmts[0]);
-        let mut pieces = self.sequence(&stmts, Self::stmt, false, value_tail);
-        if let Some(close) = close {
-            self.leading_pieces(close, &mut pieces);
-        }
-        let close_doc = match close {
-            Some(close) => self.tok(close),
-            None => self.arena.nil(),
-        };
-        if pieces.is_empty() {
-            return self.arena.concat(vec![open_doc, close_doc]);
-        }
-        let body = self.join_pieces(pieces);
-        if inline {
-            let open_line = self.arena.line();
-            let inner = self.arena.concat(vec![open_line, body]);
-            let inner = self.arena.indent(inner);
-            let close_line = self.arena.line();
-            let all = self
-                .arena
-                .concat(vec![open_doc, inner, close_line, close_doc]);
-            return if group_inline {
-                self.arena.group(all)
-            } else {
-                all
-            };
-        }
-        let nl = self.arena.hardline();
-        let inner = self.arena.concat(vec![nl, body]);
-        let inner = self.arena.indent(inner);
-        // Soft, so a last statement that already ended its own line — one
-        // carrying a trailing comment — is not followed by a blank one.
-        let nl = self.arena.hardline();
-        self.arena.concat(vec![open_doc, inner, nl, close_doc])
+        self.walk(node, walk::Emit::Block(inline_allowed, value_tail, true))
     }
 
     /// Whether a statement is a control-flow form that always takes its own lines.
@@ -1157,259 +1060,43 @@ impl<'a> Builder<'a> {
         )
     }
 
-    fn stmt(&mut self, node: NodeId, tail: bool) -> DocId {
-        match self.tree.kind(node) {
-            K::LetStmt => self.let_stmt(node),
-            K::AssignStmt => self.assign_stmt(node),
-            K::ForStmt | K::WhileStmt | K::LoopStmt => self.loop_stmt(node),
-            K::ReturnStmt => self.keyword_stmt(node),
-            K::AssertStmt => self.assert_stmt(node),
-            K::BreakStmt | K::ContinueStmt => self.keyword_stmt(node),
-            K::ExprStmt => {
-                let kids = self.kids(node);
-                match kids.into_iter().next() {
-                    Some(Kid::Node(inner)) => self.expr(inner, !tail),
-                    _ => self.verbatim(node),
-                }
-            }
-            _ => self.verbatim(node),
-        }
-    }
-
-    fn let_stmt(&mut self, node: NodeId) -> DocId {
-        let mut parts = Vec::new();
-        let mut seen_eq = false;
-        for kid in self.kids(node) {
-            match kid {
-                Kid::Tok(index) => match self.kind(index) {
-                    T::Let | T::Var => {
-                        let doc = self.tok(index);
-                        parts.push(doc);
-                        let space = self.arena.text(" ");
-                        parts.push(space);
-                    }
-                    T::Colon => {
-                        let doc = self.tok(index);
-                        parts.push(doc);
-                        let space = self.arena.text(" ");
-                        parts.push(space);
-                    }
-                    T::Eq => {
-                        let space = self.arena.text(" ");
-                        parts.push(space);
-                        let doc = self.tok(index);
-                        parts.push(doc);
-                        seen_eq = true;
-                    }
-                    _ => {
-                        let doc = self.tok(index);
-                        parts.push(doc);
-                    }
-                },
-                Kid::Node(n) => {
-                    let doc = if seen_eq {
-                        self.assigned_value(n)
-                    } else if is_type(self.tree.kind(n)) {
-                        self.type_ref(n)
-                    } else {
-                        self.pattern(n)
-                    };
-                    parts.push(doc);
-                }
-            }
-        }
-        self.arena.concat(parts)
-    }
-
-    /// The right-hand side of `=`: stays on the line if it fits, otherwise
-    /// starts an indented continuation.
-    fn assigned_value(&mut self, node: NodeId) -> DocId {
-        let value = self.expr(node, false);
-        if self.breaks_itself(node) {
-            let space = self.arena.text(" ");
-            return self.arena.concat(vec![space, value]);
-        }
-        let line = self.arena.line();
-        let inner = self.arena.concat(vec![line, value]);
-        let inner = self.arena.indent(inner);
-        self.arena.group(inner)
-    }
-
     /// Whether a value already carries its own break points, so putting it
     /// after `=` needs no second one. A prefix keeps whatever its operand had:
     /// `spawn f(x)` breaks exactly where `f(x)` would.
-    fn breaks_itself(&self, node: NodeId) -> bool {
-        match self.tree.kind(node) {
-            K::MatchExpr
-            | K::IfExpr
-            | K::ListExpr
-            | K::MapExpr
-            | K::TupleExpr
-            | K::ParenExpr
-            | K::CallExpr
-            | K::Block => true,
-            K::UnaryExpr | K::RefExpr | K::TryExpr | K::SpawnExpr | K::ScopeExpr => self
-                .kids(node)
-                .into_iter()
-                .filter_map(|kid| match kid {
-                    Kid::Node(inner) => Some(inner),
-                    Kid::Tok(_) => None,
-                })
-                .next_back()
-                .is_some_and(|inner| self.breaks_itself(inner)),
-            _ => false,
-        }
-    }
-
-    fn assign_stmt(&mut self, node: NodeId) -> DocId {
-        let mut parts = Vec::new();
-        let mut seen_op = false;
-        for kid in self.kids(node) {
-            match kid {
-                Kid::Tok(index) => {
-                    let space = self.arena.text(" ");
-                    parts.push(space);
-                    let doc = self.tok(index);
-                    parts.push(doc);
-                    seen_op = true;
-                }
-                Kid::Node(n) => {
-                    let doc = if seen_op {
-                        self.assigned_value(n)
-                    } else {
-                        self.expr(n, false)
+    fn breaks_itself(&self, mut node: NodeId) -> bool {
+        loop {
+            match self.tree.kind(node) {
+                K::MatchExpr
+                | K::IfExpr
+                | K::ListExpr
+                | K::MapExpr
+                | K::TupleExpr
+                | K::ParenExpr
+                | K::CallExpr
+                | K::Block => return true,
+                K::UnaryExpr | K::RefExpr | K::TryExpr | K::SpawnExpr | K::ScopeExpr => {
+                    let Some(inner) = self
+                        .kids(node)
+                        .into_iter()
+                        .filter_map(|kid| match kid {
+                            Kid::Node(inner) => Some(inner),
+                            Kid::Tok(_) => None,
+                        })
+                        .next_back()
+                    else {
+                        return false;
                     };
-                    parts.push(doc);
+                    node = inner;
                 }
+                _ => return false,
             }
         }
-        self.arena.concat(parts)
-    }
-
-    fn loop_stmt(&mut self, node: NodeId) -> DocId {
-        let mut parts = Vec::new();
-        let mut body: Option<NodeId> = None;
-        let mut flush_next = false;
-        let kids = self.kids(node);
-        let last_block = kids
-            .iter()
-            .rposition(|kid| matches!(kid, Kid::Node(n) if self.tree.kind(*n) == K::Block));
-        for (i, kid) in kids.into_iter().enumerate() {
-            match kid {
-                Kid::Tok(index) => match self.kind(index) {
-                    T::For | T::While | T::Loop => {
-                        let doc = self.tok(index);
-                        parts.push(doc);
-                    }
-                    T::In | T::Inout | T::Amp => {
-                        let space = self.arena.text(" ");
-                        parts.push(space);
-                        let doc = self.tok(index);
-                        parts.push(doc);
-                        flush_next = self.kind(index) == T::Amp;
-                    }
-                    _ => {
-                        let doc = self.tok(index);
-                        parts.push(doc);
-                    }
-                },
-                Kid::Node(n) => {
-                    if Some(i) == last_block {
-                        body = Some(n);
-                        continue;
-                    }
-                    if !flush_next {
-                        let space = self.arena.text(" ");
-                        parts.push(space);
-                    }
-                    flush_next = false;
-                    let doc = if is_pattern(self.tree.kind(n)) {
-                        self.pattern(n)
-                    } else {
-                        self.expr(n, false)
-                    };
-                    parts.push(doc);
-                }
-            }
-        }
-        if let Some(body) = body {
-            let space = self.arena.text(" ");
-            parts.push(space);
-            let doc = self.block(body, false, false);
-            parts.push(doc);
-        }
-        self.arena.concat(parts)
-    }
-
-    fn keyword_stmt(&mut self, node: NodeId) -> DocId {
-        let mut parts = Vec::new();
-        for kid in self.kids(node) {
-            match kid {
-                Kid::Tok(index) => {
-                    let doc = self.tok(index);
-                    parts.push(doc);
-                }
-                Kid::Node(n) => {
-                    let space = self.arena.text(" ");
-                    parts.push(space);
-                    let doc = self.expr(n, false);
-                    parts.push(doc);
-                }
-            }
-        }
-        self.arena.concat(parts)
-    }
-
-    fn assert_stmt(&mut self, node: NodeId) -> DocId {
-        let mut parts = Vec::new();
-        for kid in self.kids(node) {
-            match kid {
-                Kid::Tok(index) => match self.kind(index) {
-                    T::Comma => {
-                        let doc = self.skip(index);
-                        parts.push(doc);
-                        let comma = self.arena.text(",");
-                        parts.push(comma);
-                    }
-                    _ => {
-                        let doc = self.tok(index);
-                        parts.push(doc);
-                    }
-                },
-                Kid::Node(n) => {
-                    let space = self.arena.text(" ");
-                    parts.push(space);
-                    let doc = self.expr(n, false);
-                    parts.push(doc);
-                }
-            }
-        }
-        self.arena.concat(parts)
     }
 
     // ---- expressions ----
 
     fn expr(&mut self, node: NodeId, stmt_pos: bool) -> DocId {
-        match self.tree.kind(node) {
-            K::NameExpr | K::LiteralExpr => self.tokens_flush(node),
-            K::StringExpr => self.string_expr(node),
-            K::ParenExpr => self.paren_expr(node),
-            K::TupleExpr => self.tuple_expr(node),
-            K::ListExpr => self.list_expr(node),
-            K::MapExpr => self.map_expr(node),
-            K::UnaryExpr => self.unary_expr(node),
-            K::RefExpr => self.unary_expr(node),
-            K::BinaryExpr => self.binary_expr(node),
-            K::RangeExpr => self.range_expr(node),
-            K::TryExpr | K::SpawnExpr | K::ScopeExpr => self.keyword_expr(node),
-            K::ReturnStmt | K::BreakStmt | K::ContinueStmt => self.keyword_stmt(node),
-            K::FieldExpr | K::CallExpr | K::IndexExpr => self.postfix_chain(node),
-            K::IfExpr => self.if_expr(node, stmt_pos),
-            K::MatchExpr => self.match_expr(node),
-            K::ClosureExpr => self.closure_expr(node),
-            K::Block => self.block(node, false, true),
-            _ => self.verbatim(node),
-        }
+        self.walk(node, walk::Emit::Expr(stmt_pos))
     }
 
     /// Tokens with no spacing between them — names, literals, dotted paths.
@@ -1430,556 +1117,6 @@ impl<'a> Builder<'a> {
         self.arena.concat(parts)
     }
 
-    fn paren_expr(&mut self, node: NodeId) -> DocId {
-        let mut open = self.arena.nil();
-        let mut close = None;
-        let mut inner = Vec::new();
-        for kid in self.kids(node) {
-            match kid {
-                Kid::Tok(index) => match self.kind(index) {
-                    T::RParen => close = Some(index),
-                    T::LParen if inner.is_empty() => open = self.tok(index),
-                    _ => {
-                        let doc = self.tok(index);
-                        inner.push(doc);
-                    }
-                },
-                Kid::Node(n) => {
-                    let doc = self.expr(n, false);
-                    inner.push(doc);
-                }
-            }
-        }
-        // Comments just before the closer sit inside it, one level in, the way
-        // they do in every other bracketed construct. Without the indent a
-        // comment alone in a pair of parentheses came out level with them.
-        let trailing_inside = close
-            .and_then(|index| self.closing_comments(index))
-            .unwrap_or_else(|| self.arena.nil());
-        let close_doc = match close {
-            Some(index) => self.tok(index),
-            None => self.arena.nil(),
-        };
-        let lead = self.arena.softline();
-        let mut body = vec![lead];
-        body.append(&mut inner);
-        body.push(trailing_inside);
-        let body = self.arena.concat(body);
-        let body = self.arena.indent(body);
-        let sl = self.arena.softline();
-        let all = self.arena.concat(vec![open, body, sl, close_doc]);
-        self.arena.group(all)
-    }
-
-    fn tuple_expr(&mut self, node: NodeId) -> DocId {
-        let (open, close, elements) = self.split_delimited(node);
-        let single = elements.len() == 1;
-        self.comma_list(
-            Delims::parens(open, close).keeping_comma(single),
-            &elements,
-            Self::expr_value,
-        )
-    }
-
-    fn list_expr(&mut self, node: NodeId) -> DocId {
-        let (open, close, elements) = self.split_delimited(node);
-        self.comma_list(Delims::brackets(open, close), &elements, Self::expr_value)
-    }
-
-    fn type_arg_list_expr(&mut self, node: NodeId) -> DocId {
-        let (open, close, types) = self.split_delimited(node);
-        self.comma_list(Delims::angles(open, close), &types, Self::type_ref)
-    }
-
-    fn map_expr(&mut self, node: NodeId) -> DocId {
-        let (open, close, elements) = self.split_delimited(node);
-        self.comma_list(Delims::brackets(open, close), &elements, Self::map_entry)
-    }
-
-    fn map_entry(&mut self, node: NodeId) -> DocId {
-        let mut parts = Vec::new();
-        for kid in self.kids(node) {
-            match kid {
-                Kid::Tok(index) => {
-                    let doc = self.tok(index);
-                    parts.push(doc);
-                    let space = self.arena.text(" ");
-                    parts.push(space);
-                }
-                Kid::Node(n) => {
-                    let doc = self.expr(n, false);
-                    parts.push(doc);
-                }
-            }
-        }
-        self.arena.concat(parts)
-    }
-
-    fn expr_value(&mut self, node: NodeId) -> DocId {
-        self.expr(node, false)
-    }
-
-    fn unary_expr(&mut self, node: NodeId) -> DocId {
-        let mut parts = Vec::new();
-        for kid in self.kids(node) {
-            match kid {
-                Kid::Tok(index) => {
-                    let doc = self.tok(index);
-                    parts.push(doc);
-                }
-                Kid::Node(n) => {
-                    let doc = self.expr(n, false);
-                    parts.push(doc);
-                }
-            }
-        }
-        self.arena.concat(parts)
-    }
-
-    /// `a && b` breaks with the operator **leading** its line ([ADR-0096]),
-    /// which is the form the parser accepts and the one a reader can add a
-    /// conjunct to without touching the line above.
-    fn binary_expr(&mut self, node: NodeId) -> DocId {
-        let kids = self.kids(node);
-        let mut lhs = None;
-        let mut op = Vec::new();
-        let mut rhs = None;
-        for kid in kids {
-            match kid {
-                Kid::Node(n) if lhs.is_none() => lhs = Some(n),
-                Kid::Node(n) => rhs = Some(n),
-                Kid::Tok(index) => op.push(index),
-            }
-        }
-        let mut head = Vec::new();
-        if let Some(lhs) = lhs {
-            let doc = self.expr(lhs, false);
-            head.push(doc);
-        }
-        let mut operator = Vec::new();
-        for index in op {
-            let doc = self.tok(index);
-            operator.push(doc);
-        }
-        let Some(rhs) = rhs else {
-            let mut parts = head;
-            for doc in operator {
-                let space = self.arena.text(" ");
-                parts.push(space);
-                parts.push(doc);
-            }
-            return self.arena.concat(parts);
-        };
-        let value = self.expr(rhs, false);
-        let line = self.arena.line();
-        let space = self.arena.text(" ");
-        let mut tail = vec![line];
-        tail.extend(operator);
-        tail.push(space);
-        tail.push(value);
-        let tail = self.arena.concat(tail);
-        let tail = self.arena.indent(tail);
-        let head = self.arena.concat(head);
-        let all = self.arena.concat(vec![head, tail]);
-        self.arena.group(all)
-    }
-
-    fn range_expr(&mut self, node: NodeId) -> DocId {
-        self.unary_expr(node)
-    }
-
-    /// A keyword and the expression it takes: `try e`, `spawn e`, `scope { }`.
-    fn keyword_expr(&mut self, node: NodeId) -> DocId {
-        let mut parts = Vec::new();
-        for kid in self.kids(node) {
-            match kid {
-                Kid::Tok(index) => {
-                    let doc = self.tok(index);
-                    parts.push(doc);
-                    let space = self.arena.text(" ");
-                    parts.push(space);
-                }
-                Kid::Node(n) => {
-                    let doc = self.expr(n, false);
-                    parts.push(doc);
-                }
-            }
-        }
-        self.arena.concat(parts)
-    }
-
-    /// `a.b(c)?.d[0]` — a chain of two or more links breaks leading-dot style.
-    fn postfix_chain(&mut self, node: NodeId) -> DocId {
-        let mut spine = Vec::new();
-        let mut base = node;
-        while matches!(
-            self.tree.kind(base),
-            K::FieldExpr | K::CallExpr | K::IndexExpr
-        ) {
-            let Some(Kid::Node(inner)) = self.kids(base).into_iter().next() else {
-                break;
-            };
-            spine.push(base);
-            base = inner;
-        }
-        if spine.is_empty() {
-            // A postfix node whose first child is not the receiver: nothing to
-            // chain, so fall back to plain token order.
-            return self.tokens_flush(node);
-        }
-        spine.reverse();
-        let base_doc = self.expr(base, false);
-
-        let mut links: Vec<(bool, DocId)> = Vec::new();
-        let last_link = spine.len() - 1;
-        for (link_index, link) in spine.into_iter().enumerate() {
-            let mut parts = Vec::new();
-            let mut pending_dot = None;
-            // Whether a line may be broken before this link.
-            let mut is_dot = false;
-            for (i, kid) in self.kids(link).into_iter().enumerate() {
-                if i == 0 {
-                    continue; // the base, already emitted
-                }
-                match kid {
-                    Kid::Tok(index) => {
-                        if matches!(self.kind(index), T::Dot | T::QuestionDot) {
-                            is_dot = true;
-                            let leading = self.gap_doc(index);
-                            let token = self.tok(index);
-                            pending_dot = Some((leading, token));
-                            continue;
-                        }
-                        if let Some((leading, dot)) = pending_dot.take() {
-                            let between = self.gap_doc(index);
-                            parts.extend([leading, between, dot]);
-                        }
-                        let doc = self.tok(index);
-                        parts.push(doc);
-                    }
-                    Kid::Node(n) => {
-                        if let Some((leading, dot)) = pending_dot.take() {
-                            let between = self
-                                .first_tok(n)
-                                .map(|index| self.gap_doc(index))
-                                .unwrap_or_else(|| self.arena.nil());
-                            parts.extend([leading, between, dot]);
-                        }
-                        let doc = match self.tree.kind(n) {
-                            K::ArgList => self.arg_list(n),
-                            K::TypeArgList => self.type_arg_list_expr(n),
-                            _ => self.expr(n, false),
-                        };
-                        parts.push(doc);
-                    }
-                }
-            }
-            if let Some((leading, dot)) = pending_dot {
-                parts.extend([leading, dot]);
-            }
-            // A comment between two links belongs to the earlier one, not to
-            // the next `.`. A comment after the *last* link is not the chain's
-            // to place: the construct around it still has a comma or a closing
-            // bracket to emit, and both belong before the comment rather than
-            // inside it.
-            if link_index < last_link
-                && let Some(trailing) = self.trailing_comment()
-            {
-                parts.push(trailing);
-            }
-            let doc = self.arena.concat(parts);
-            links.push((is_dot, doc));
-        }
-
-        let dots = links.iter().filter(|(is_dot, _)| *is_dot).count();
-        if dots < 2 {
-            // One link is not laid out as a chain, because one link never
-            // breaks for width. A comment in front of a *dot* breaks the line
-            // anyway, and `.map(..)` flush under its own receiver is not what a
-            // continuation looks like anywhere else. A comment inside a call's
-            // arguments is the argument list's business, not the chain's.
-            let indent_tail = links
-                .iter()
-                .any(|&(is_dot, doc)| is_dot && self.arena.must_break(doc));
-            let mut parts = Vec::new();
-            for (_, doc) in links {
-                parts.push(doc);
-            }
-            let tail = self.arena.concat(parts);
-            let tail = if indent_tail {
-                self.arena.indent(tail)
-            } else {
-                tail
-            };
-            return self.arena.concat(vec![base_doc, tail]);
-        }
-        let mut parts = Vec::new();
-        for (is_dot, doc) in links {
-            if is_dot {
-                let sl = self.arena.softline();
-                parts.push(sl);
-            }
-            parts.push(doc);
-        }
-        let tail = self.arena.concat(parts);
-        let tail = self.arena.indent(tail);
-        let all = self.arena.concat(vec![base_doc, tail]);
-        self.arena.group(all)
-    }
-
-    fn arg_list(&mut self, node: NodeId) -> DocId {
-        let (open, close, args) = self.split_delimited(node);
-        self.comma_list(Delims::parens(open, close), &args, Self::arg)
-    }
-
-    fn arg(&mut self, node: NodeId) -> DocId {
-        let mut parts = Vec::new();
-        for kid in self.kids(node) {
-            match kid {
-                Kid::Tok(index) => {
-                    let is_colon = self.kind(index) == T::Colon;
-                    let doc = self.tok(index);
-                    parts.push(doc);
-                    if is_colon {
-                        let space = self.arena.text(" ");
-                        parts.push(space);
-                    }
-                }
-                Kid::Node(n) => {
-                    let doc = self.expr(n, false);
-                    parts.push(doc);
-                }
-            }
-        }
-        self.arena.concat(parts)
-    }
-
-    /// An `if` with no `else` has no value, so it is always laid out as a
-    /// statement — that is the syntactic form of "this result is unused".
-    fn if_expr(&mut self, node: NodeId, stmt_pos: bool) -> DocId {
-        self.if_expr_grouped(node, stmt_pos, true)
-    }
-
-    // An `else if` contributes its branch breaks to the outer chain's group.
-    fn if_expr_grouped(&mut self, node: NodeId, stmt_pos: bool, group: bool) -> DocId {
-        let stmt_pos = stmt_pos
-            || !self
-                .kids(node)
-                .iter()
-                .any(|kid| matches!(kid, Kid::Tok(index) if self.kind(*index) == T::Else));
-        let mut parts = Vec::new();
-        for kid in self.kids(node) {
-            match kid {
-                Kid::Tok(index) => match self.kind(index) {
-                    T::If => {
-                        let doc = self.tok(index);
-                        parts.push(doc);
-                        let space = self.arena.text(" ");
-                        parts.push(space);
-                    }
-                    T::Else => {
-                        let space = self.arena.text(" ");
-                        parts.push(space);
-                        let doc = self.tok(index);
-                        parts.push(doc);
-                        let space = self.arena.text(" ");
-                        parts.push(space);
-                    }
-                    _ => {
-                        let doc = self.tok(index);
-                        parts.push(doc);
-                    }
-                },
-                Kid::Node(n) => match self.tree.kind(n) {
-                    K::Block => {
-                        let doc = self.block_grouped(n, !stmt_pos, !stmt_pos, false);
-                        parts.push(doc);
-                    }
-                    K::IfExpr => {
-                        let doc = self.if_expr_grouped(n, stmt_pos, false);
-                        parts.push(doc);
-                    }
-                    _ => {
-                        let doc = self.expr(n, false);
-                        parts.push(doc);
-                        let space = self.arena.text(" ");
-                        parts.push(space);
-                    }
-                },
-            }
-        }
-        let doc = self.arena.concat(parts);
-        if group { self.arena.group(doc) } else { doc }
-    }
-
-    fn match_expr(&mut self, node: NodeId) -> DocId {
-        let mut head = Vec::new();
-        let mut arms = Vec::new();
-        let mut close = None;
-        for kid in self.kids(node) {
-            match kid {
-                Kid::Tok(index) => match self.kind(index) {
-                    T::LBrace => {
-                        let space = self.arena.text(" ");
-                        head.push(space);
-                        let doc = self.tok(index);
-                        head.push(doc);
-                    }
-                    T::RBrace => close = Some(index),
-                    // Separator commas belong to the arms.
-                    T::Comma => {}
-                    _ => {
-                        let doc = self.tok(index);
-                        head.push(doc);
-                    }
-                },
-                Kid::Node(n) if self.tree.kind(n) == K::MatchArm => arms.push(n),
-                Kid::Node(n) => {
-                    let space = self.arena.text(" ");
-                    head.push(space);
-                    let doc = self.expr(n, false);
-                    head.push(doc);
-                }
-            }
-        }
-        let head = self.arena.concat(head);
-        if self.in_hole {
-            let mut parts = vec![head];
-            for (index, &arm) in arms.iter().enumerate() {
-                if index > 0 {
-                    let comma = self.arena.text(",");
-                    parts.push(comma);
-                }
-                let space = self.arena.text(" ");
-                parts.push(space);
-                let doc = self.match_arm(arm, false);
-                parts.push(doc);
-            }
-            let space = self.arena.text(" ");
-            parts.push(space);
-            let close_doc = match close {
-                Some(index) => self.tok(index),
-                None => self.arena.text("}"),
-            };
-            parts.push(close_doc);
-            return self.arena.concat(parts);
-        }
-        self.braced_block(head, close, &arms, Self::match_arm)
-    }
-
-    fn match_arm(&mut self, node: NodeId, _tail: bool) -> DocId {
-        let kids = self.kids(node);
-        let mut head = Vec::new();
-        let mut body = None;
-        let mut seen_arrow = false;
-        for kid in kids {
-            match kid {
-                Kid::Tok(index) => {
-                    let space = self.arena.text(" ");
-                    head.push(space);
-                    let doc = self.tok(index);
-                    head.push(doc);
-                    seen_arrow = true;
-                }
-                Kid::Node(n) if seen_arrow => body = Some(n),
-                Kid::Node(n) => match self.tree.kind(n) {
-                    K::MatchGuard => {
-                        let doc = self.match_guard(n);
-                        head.push(doc);
-                    }
-                    _ => {
-                        let doc = self.pattern(n);
-                        head.push(doc);
-                    }
-                },
-            }
-        }
-        let head = self.arena.concat(head);
-        let Some(body) = body else { return head };
-        // A body that opens with a brace of its own stays on the `=>` line and
-        // takes its own lines from there. A nested `match` used to go through
-        // the group below instead, where its hard break always fired — so it
-        // dropped to the next line and gained an indent, while an `if` or a
-        // block beside it did not. Three shapes, one meaning, and nothing a
-        // reader could recover from the code.
-        if matches!(self.tree.kind(body), K::Block | K::MatchExpr) {
-            let space = self.arena.text(" ");
-            let doc = self.expr(body, false);
-            return self.arena.concat(vec![head, space, doc]);
-        }
-        let value = self.expr(body, false);
-        let line = self.arena.line();
-        let tail = self.arena.concat(vec![line, value]);
-        let tail = self.arena.indent(tail);
-        let all = self.arena.concat(vec![head, tail]);
-        self.arena.group(all)
-    }
-
-    fn match_guard(&mut self, node: NodeId) -> DocId {
-        let mut parts = Vec::new();
-        for kid in self.kids(node) {
-            match kid {
-                Kid::Tok(index) => {
-                    let space = self.arena.text(" ");
-                    parts.push(space);
-                    let doc = self.tok(index);
-                    parts.push(doc);
-                }
-                Kid::Node(n) => {
-                    let space = self.arena.text(" ");
-                    parts.push(space);
-                    let doc = self.expr(n, false);
-                    parts.push(doc);
-                }
-            }
-        }
-        self.arena.concat(parts)
-    }
-
-    fn closure_expr(&mut self, node: NodeId) -> DocId {
-        let mut parts = Vec::new();
-        for kid in self.kids(node) {
-            match kid {
-                Kid::Tok(index) => match self.kind(index) {
-                    T::Arrow => {
-                        let space = self.arena.text(" ");
-                        parts.push(space);
-                        let doc = self.tok(index);
-                        parts.push(doc);
-                        let space = self.arena.text(" ");
-                        parts.push(space);
-                    }
-                    _ => {
-                        let doc = self.tok(index);
-                        parts.push(doc);
-                    }
-                },
-                Kid::Node(n) => match self.tree.kind(n) {
-                    K::ParamList => {
-                        let doc = self.param_list(n);
-                        parts.push(doc);
-                    }
-                    K::Block => {
-                        let space = self.arena.text(" ");
-                        parts.push(space);
-                        let doc = self.block(n, true, true);
-                        parts.push(doc);
-                    }
-                    _ => {
-                        let doc = self.type_ref(n);
-                        parts.push(doc);
-                    }
-                },
-            }
-        }
-        self.arena.concat(parts)
-    }
-
-    fn param_list(&mut self, node: NodeId) -> DocId {
-        let (open, close, params) = self.split_delimited(node);
-        self.comma_list(Delims::parens(open, close), &params, Self::param)
-    }
-
     /// A signature's parameter list, without a group of its own.
     ///
     /// A signature too long for one line breaks at its parameters, and in its
@@ -1990,151 +1127,23 @@ impl<'a> Builder<'a> {
     /// back when something else in the signature has to break anyway.
     fn param_list_in_signature(&mut self, node: NodeId) -> DocId {
         let (open, close, params) = self.split_delimited(node);
-        self.comma_list_inner(Delims::parens(open, close), &params, Self::param)
-    }
-
-    fn param(&mut self, node: NodeId) -> DocId {
-        let mut parts = Vec::new();
-        let mut seen_eq = false;
-        let mut seen_colon = false;
-        for kid in self.kids(node) {
-            match kid {
-                Kid::Tok(index) => match self.kind(index) {
-                    T::Colon => {
-                        let doc = self.tok(index);
-                        parts.push(doc);
-                        let space = self.arena.text(" ");
-                        parts.push(space);
-                        seen_colon = true;
-                    }
-                    T::Inout => {
-                        let doc = self.tok(index);
-                        parts.push(doc);
-                        let space = self.arena.text(" ");
-                        parts.push(space);
-                    }
-                    T::Eq => {
-                        let space = self.arena.text(" ");
-                        parts.push(space);
-                        let doc = self.tok(index);
-                        parts.push(doc);
-                        let space = self.arena.text(" ");
-                        parts.push(space);
-                        seen_eq = true;
-                    }
-                    _ => {
-                        let doc = self.tok(index);
-                        parts.push(doc);
-                    }
-                },
-                Kid::Node(n) => {
-                    let doc = if seen_eq {
-                        self.expr(n, false)
-                    } else if !seen_colon {
-                        self.pattern(n)
-                    } else {
-                        self.type_ref(n)
-                    };
-                    parts.push(doc);
-                }
-            }
-        }
-        self.arena.concat(parts)
-    }
-
-    fn string_expr(&mut self, node: NodeId) -> DocId {
-        if let (Some(first), Some(last)) = (self.first_tok(node), self.last_tok(node))
-            && self.kind(first) == T::StringOpen
-            && self.token_text(first).ends_with("\"\"\"")
-        {
-            let leading = self.gap_doc(first);
-            let span = crate::span::Span::new(
-                self.lexed.tokens[first].span.start,
-                self.lexed.tokens[last].span.end,
-            );
-            self.cursor = self.cursor.max(last + 1);
-            self.emitted_any = true;
-            let text = normalize_line_endings(span.text(self.source));
-            let block = self.arena.verbatim_block(text);
-            return self.arena.concat(vec![leading, block]);
-        }
-        // A comment inside a hole cannot be re-laid-out without putting a line
-        // break inside the literal, so such a literal is copied verbatim.
-        if let (Some(first), Some(last)) = (self.first_tok(node), self.last_tok(node))
-            && (first..=last).any(|index| matches!(self.kind(index), T::Comment | T::DocComment))
-        {
-            let leading = self.gap_doc(first);
-            let span = crate::span::Span::new(
-                self.lexed.tokens[first].span.start,
-                self.lexed.tokens[last].span.end,
-            );
-            self.cursor = self.cursor.max(last + 1);
-            self.emitted_any = true;
-            let text = self.arena.text(span.text(self.source).to_string());
-            return self.arena.concat(vec![leading, text]);
-        }
-        let mut parts = Vec::new();
-        for kid in self.kids(node) {
-            match kid {
-                Kid::Tok(index) => {
-                    let doc = self.tok(index);
-                    parts.push(doc);
-                }
-                Kid::Node(n) => {
-                    let doc = self.string_hole(n);
-                    parts.push(doc);
-                }
-            }
-        }
-        self.arena.concat(parts)
+        self.comma_list_inner(Delims::parens(open, close), &params, walk::Emit::Param)
     }
 
     fn last_tok(&self, node: NodeId) -> Option<usize> {
-        let mut found = None;
-        for child in &self.tree.node(node).children {
+        let mut pending = vec![Child::Node(node)];
+        while let Some(child) = pending.pop() {
             match child {
                 Child::Token(t) => {
-                    let kind = self.kind(*t as usize);
+                    let kind = self.kind(t as usize);
                     if !is_trivia(kind) && kind != T::Newline && kind != T::Eof {
-                        found = Some(*t as usize);
+                        return Some(t as usize);
                     }
                 }
-                Child::Node(n) => {
-                    if let Some(inner) = self.last_tok(*n) {
-                        found = Some(inner);
-                    }
-                }
+                Child::Node(n) => pending.extend(self.tree.node(n).children.iter().copied()),
             }
         }
-        found
-    }
-
-    /// A `{expr:spec}` hole. Soft layout is flat; a multi-statement block keeps
-    /// the newlines that separate its statements.
-    fn string_hole(&mut self, node: NodeId) -> DocId {
-        let mut parts = Vec::new();
-        for kid in self.kids(node) {
-            match kid {
-                Kid::Tok(index) => {
-                    let doc = self.tok(index);
-                    parts.push(doc);
-                }
-                Kid::Node(n) => {
-                    let needs_lines = self.hole_needs_lines(n);
-                    let outer = std::mem::replace(&mut self.in_hole, true);
-                    let inner = self.expr(n, false);
-                    self.in_hole = outer;
-                    let doc = if needs_lines {
-                        inner
-                    } else {
-                        let rendered = self.arena.render(inner, FLAT_WIDTH);
-                        self.arena.text(flatten(rendered.trim_end()))
-                    };
-                    parts.push(doc);
-                }
-            }
-        }
-        self.arena.concat(parts)
+        None
     }
 
     fn hole_needs_lines(&self, root: NodeId) -> bool {
@@ -2158,195 +1167,10 @@ impl<'a> Builder<'a> {
         false
     }
 
-    // ---- patterns ----
-
-    fn pattern(&mut self, node: NodeId) -> DocId {
-        match self.tree.kind(node) {
-            K::PathPat => self.path_pat(node),
-            K::TuplePat => {
-                let (open, close, elements) = self.split_delimited(node);
-                let single = elements.len() == 1;
-                self.comma_list(
-                    Delims::parens(open, close).keeping_comma(single),
-                    &elements,
-                    Self::pattern,
-                )
-            }
-            K::LiteralPat => self.tokens_flush_pat(node),
-            K::RangePat => self.tokens_flush_pat(node),
-            K::OrPat => self.or_pat(node),
-            K::RestPat => self.tokens_flush_pat(node),
-            K::PatArg => self.pat_arg(node),
-            _ => self.verbatim(node),
-        }
-    }
-
-    fn tokens_flush_pat(&mut self, node: NodeId) -> DocId {
-        let mut parts = Vec::new();
-        for kid in self.kids(node) {
-            match kid {
-                Kid::Tok(index) => {
-                    let doc = self.tok(index);
-                    parts.push(doc);
-                }
-                Kid::Node(n) => {
-                    let doc = self.expr(n, false);
-                    parts.push(doc);
-                }
-            }
-        }
-        self.arena.concat(parts)
-    }
-
-    fn path_pat(&mut self, node: NodeId) -> DocId {
-        let mut parts = Vec::new();
-        let mut args: Option<NodeId> = None;
-        for kid in self.kids(node) {
-            match kid {
-                Kid::Tok(index) => {
-                    let doc = self.tok(index);
-                    parts.push(doc);
-                }
-                Kid::Node(n) => args = Some(n),
-            }
-        }
-        let head = self.arena.concat(parts);
-        let Some(args) = args else { return head };
-        let (open, close, items) = self.split_delimited(args);
-        let list = self.comma_list(Delims::parens(open, close), &items, Self::pattern);
-        self.arena.concat(vec![head, list])
-    }
-
-    fn pat_arg(&mut self, node: NodeId) -> DocId {
-        let mut parts = Vec::new();
-        for kid in self.kids(node) {
-            match kid {
-                Kid::Tok(index) => {
-                    let is_colon = self.kind(index) == T::Colon;
-                    let doc = self.tok(index);
-                    parts.push(doc);
-                    if is_colon {
-                        let space = self.arena.text(" ");
-                        parts.push(space);
-                    }
-                }
-                Kid::Node(n) => {
-                    let doc = self.pattern(n);
-                    parts.push(doc);
-                }
-            }
-        }
-        self.arena.concat(parts)
-    }
-
-    fn or_pat(&mut self, node: NodeId) -> DocId {
-        let mut parts = Vec::new();
-        for kid in self.kids(node) {
-            match kid {
-                Kid::Tok(index) => {
-                    let space = self.arena.text(" ");
-                    parts.push(space);
-                    let doc = self.tok(index);
-                    parts.push(doc);
-                    let space = self.arena.text(" ");
-                    parts.push(space);
-                }
-                Kid::Node(n) => {
-                    let doc = self.pattern(n);
-                    parts.push(doc);
-                }
-            }
-        }
-        self.arena.concat(parts)
-    }
-
     // ---- types ----
 
     fn type_ref(&mut self, node: NodeId) -> DocId {
-        match self.tree.kind(node) {
-            K::PathType => self.path_type(node),
-            K::TupleType => {
-                let (open, close, elements) = self.split_delimited(node);
-                self.comma_list(Delims::parens(open, close), &elements, Self::type_ref)
-            }
-            K::FnType => self.fn_type(node),
-            K::OptionalType => self.optional_type(node),
-            _ => self.verbatim(node),
-        }
-    }
-
-    fn optional_type(&mut self, node: NodeId) -> DocId {
-        let kids = self.kids(node);
-        let inner = kids.iter().find_map(|kid| match kid {
-            Kid::Node(inner) if is_type(self.tree.kind(*inner)) => Some(*inner),
-            _ => None,
-        });
-        let question = kids.iter().find_map(|kid| match kid {
-            Kid::Tok(index) if self.kind(*index) == T::Question => Some(*index),
-            _ => None,
-        });
-        let (Some(inner), Some(question)) = (inner, question) else {
-            return self.verbatim(node);
-        };
-        if self.optional_needs_explicit_form(inner) {
-            let open = self.arena.text("Option<");
-            let inner = self.type_ref(inner);
-            let before_close = self.skip(question);
-            let close = self.arena.text(">");
-            return self.arena.concat(vec![open, inner, before_close, close]);
-        }
-        let inner = self.type_ref(inner);
-        let question = self.tok(question);
-        self.arena.concat(vec![inner, question])
-    }
-
-    fn path_type(&mut self, node: NodeId) -> DocId {
-        if let Some(inner) = option_path_inner(self.tree, self.lexed, self.source, node)
-            && !self.optional_needs_explicit_form(inner)
-            && !self.type_path_has_comments(node)
-        {
-            let head = self
-                .kids(node)
-                .into_iter()
-                .find_map(|kid| match kid {
-                    Kid::Tok(index) => Some(index),
-                    Kid::Node(_) => None,
-                })
-                .expect("Option path has a name");
-            let args = self
-                .tree
-                .node_of(node, K::TypeArgList)
-                .expect("Option path has type arguments");
-            let (open, close, _) = self.split_delimited(args);
-            let leading = self.skip(head);
-            let before_inner = self.skip(open.expect("type arguments have `<`"));
-            let inner = self.type_ref(inner);
-            let before_question = self.skip(close.expect("type arguments have `>`"));
-            let question = self.arena.text("?");
-            return self.arena.concat(vec![
-                leading,
-                before_inner,
-                inner,
-                before_question,
-                question,
-            ]);
-        }
-        let mut parts = Vec::new();
-        let mut args = None;
-        for kid in self.kids(node) {
-            match kid {
-                Kid::Tok(index) => {
-                    let doc = self.tok(index);
-                    parts.push(doc);
-                }
-                Kid::Node(n) => args = Some(n),
-            }
-        }
-        let head = self.arena.concat(parts);
-        let Some(args) = args else { return head };
-        let (open, close, items) = self.split_delimited(args);
-        let list = self.comma_list(Delims::angles(open, close), &items, Self::type_ref);
-        self.arena.concat(vec![head, list])
+        self.walk(node, walk::Emit::Type)
     }
 
     fn optional_needs_explicit_form(&self, inner: NodeId) -> bool {
@@ -2362,66 +1186,6 @@ impl<'a> Builder<'a> {
             return false;
         };
         (first..=last).any(|index| matches!(self.kind(index), T::Comment | T::DocComment))
-    }
-
-    fn fn_type(&mut self, node: NodeId) -> DocId {
-        let kids = self.kids(node);
-        let mut open = None;
-        let mut close = None;
-        let mut arrow = None;
-        let mut fn_tok = None;
-        let mut params = Vec::new();
-        let mut ret = None;
-        let mut row = None;
-        let mut after_arrow = false;
-        for kid in kids {
-            match kid {
-                Kid::Tok(index) => match self.kind(index) {
-                    T::Fn => fn_tok = Some(index),
-                    T::LParen => open = Some(index),
-                    T::RParen => close = Some(index),
-                    T::Arrow => {
-                        arrow = Some(index);
-                        after_arrow = true;
-                    }
-                    _ => {}
-                },
-                Kid::Node(n) if self.tree.kind(n) == K::UsesClause => row = Some(n),
-                Kid::Node(n) => {
-                    if after_arrow {
-                        ret = Some(n);
-                    } else {
-                        params.push(n);
-                    }
-                }
-            }
-        }
-        let mut parts = Vec::new();
-        if let Some(index) = fn_tok {
-            let doc = self.tok(index);
-            parts.push(doc);
-        }
-        let list = self.comma_list(Delims::parens(open, close), &params, Self::type_ref);
-        parts.push(list);
-        if let Some(index) = arrow {
-            let space = self.arena.text(" ");
-            parts.push(space);
-            let doc = self.tok(index);
-            parts.push(doc);
-            let space = self.arena.text(" ");
-            parts.push(space);
-        }
-        if let Some(ret) = ret {
-            let doc = self.type_ref(ret);
-            parts.push(doc);
-        }
-        if let Some(row) = row {
-            let space = self.arena.text(" ");
-            parts.push(space);
-            let doc = self.uses_clause(row);
-            parts.push(doc);
-        }
-        self.arena.concat(parts)
     }
 
     // ---- shared delimiter machinery ----
@@ -2447,111 +1211,14 @@ impl<'a> Builder<'a> {
 
     /// `open a, b, c close` — flat when it fits, one element per line with a
     /// trailing comma when it does not.
-    fn comma_list(
-        &mut self,
-        delims: Delims,
-        elements: &[NodeId],
-        emit: fn(&mut Self, NodeId) -> DocId,
-    ) -> DocId {
-        let inner = self.comma_list_inner(delims, elements, emit);
-        self.arena.group(inner)
+    fn comma_list(&mut self, delims: Delims, elements: &[NodeId], emit: walk::Emit) -> DocId {
+        self.walk_list(delims, elements, emit, true)
     }
 
     /// The list without a group of its own, for a caller that owns the
     /// decision to break it.
-    fn comma_list_inner(
-        &mut self,
-        delims: Delims,
-        elements: &[NodeId],
-        emit: fn(&mut Self, NodeId) -> DocId,
-    ) -> DocId {
-        let Delims {
-            open,
-            close,
-            open_text,
-            close_text,
-            keep_trailing_comma,
-        } = delims;
-        let open_doc = match open {
-            Some(index) => self.tok(index),
-            None => self.arena.text(open_text),
-        };
-        if elements.is_empty() {
-            // Empty of elements is not empty of comments, and one written
-            // between the brackets belongs between them, one level in.
-            let inside = close.and_then(|index| self.closing_comments(index));
-            let close_doc = match close {
-                Some(index) => self.tok(index),
-                None => self.arena.text(close_text),
-            };
-            return match inside {
-                Some(inside) => {
-                    let inside = self.arena.indent(inside);
-                    let sl = self.arena.softline();
-                    self.arena.concat(vec![open_doc, inside, sl, close_doc])
-                }
-                None => self.arena.concat(vec![open_doc, close_doc]),
-            };
-        }
-
-        let last = elements.len() - 1;
-        let mut parts = Vec::new();
-        // A trailing comment ends its own line, so the separator that would
-        // normally start the next element's would leave a blank one.
-        let mut ended_line = false;
-        for (i, &element) in elements.iter().enumerate() {
-            if i > 0 && !std::mem::take(&mut ended_line) {
-                let line = self.arena.line();
-                parts.push(line);
-            }
-            let mut piece = Vec::new();
-            if let Some(first) = self.first_tok(element) {
-                let leading = self.gap_doc(first);
-                piece.push(leading);
-            }
-            let doc = emit(self, element);
-            piece.push(doc);
-            let comma = self.next_comma();
-            if let Some(index) = comma {
-                let dropped = self.skip(index);
-                piece.push(dropped);
-            }
-            let sep = if i < last || keep_trailing_comma {
-                self.arena.text(",")
-            } else {
-                self.arena.if_break(",", "")
-            };
-            piece.push(sep);
-            // After the separator, never before it: the comma belongs to the
-            // element and a `//` comment swallows whatever follows it on the
-            // line. The last element's line is ended by the closer's own
-            // softline, so ending it here as well would leave a blank one.
-            let trailing = if i == last {
-                self.trailing_comment_before_break()
-            } else {
-                self.trailing_comment()
-            };
-            if let Some(trailing) = trailing {
-                piece.push(trailing);
-                ended_line = i < last;
-            }
-            let piece = self.arena.concat(piece);
-            parts.push(piece);
-        }
-        let body = self.arena.concat(parts);
-        // Comments just before the closer stay inside it, at member indent.
-        let trailing_inside = close
-            .and_then(|index| self.closing_comments(index))
-            .unwrap_or_else(|| self.arena.nil());
-        let sl = self.arena.softline();
-        let body = self.arena.concat(vec![sl, body, trailing_inside]);
-        let body = self.arena.indent(body);
-        let sl = self.arena.softline();
-        let close_doc = match close {
-            Some(index) => self.tok(index),
-            None => self.arena.text(close_text),
-        };
-        self.arena.concat(vec![open_doc, body, sl, close_doc])
+    fn comma_list_inner(&mut self, delims: Delims, elements: &[NodeId], emit: walk::Emit) -> DocId {
+        self.walk_list(delims, elements, emit, false)
     }
 
     /// The comma that separates the element just emitted from the next one, if
@@ -2571,21 +1238,34 @@ impl<'a> Builder<'a> {
     /// node kinds the formatter has no rule for, which the parser never
     /// produces for a clean program.
     fn verbatim(&mut self, node: NodeId) -> DocId {
-        let mut parts = Vec::new();
-        let mut first = true;
-        for kid in self.kids(node) {
-            let doc = match kid {
-                Kid::Tok(index) => self.tok(index),
-                Kid::Node(n) => self.verbatim(n),
+        let mut pending = vec![(self.kids(node).into_iter(), Vec::new())];
+        loop {
+            let (kids, parts) = pending.last_mut().expect("a verbatim frame");
+            let doc = match kids.next() {
+                Some(Kid::Tok(index)) => self.tok(index),
+                Some(Kid::Node(inner)) => {
+                    pending.push((self.kids(inner).into_iter(), Vec::new()));
+                    continue;
+                }
+                None => {
+                    let (_, parts) = pending.pop().expect("a completed verbatim frame");
+                    let doc = self.arena.concat(parts);
+                    let Some((_, parts)) = pending.last_mut() else {
+                        return doc;
+                    };
+                    if !parts.is_empty() {
+                        parts.push(self.arena.text(" "));
+                    }
+                    parts.push(doc);
+                    continue;
+                }
             };
-            if !first {
+            if !parts.is_empty() {
                 let space = self.arena.text(" ");
                 parts.push(space);
             }
             parts.push(doc);
-            first = false;
         }
-        self.arena.concat(parts)
     }
 }
 

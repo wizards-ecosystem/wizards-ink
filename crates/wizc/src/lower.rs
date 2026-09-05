@@ -6,6 +6,9 @@ use crate::syntax::lexer::Lexed;
 use crate::syntax::token::TokenKind;
 use crate::syntax::tree::{Child, NodeId, SyntaxTree};
 
+mod finish;
+mod walk;
+
 #[derive(Debug)]
 pub struct Lowered {
     pub module: Module,
@@ -21,6 +24,8 @@ pub fn lower(source: &str, lexed: &Lexed, tree: &SyntaxTree) -> Lowered {
         diagnostics: Vec::new(),
         closure_owner: ItemId::Item(0),
         next_closure: 0,
+        pending: Vec::new(),
+        completed: Vec::new(),
     };
     lowerer.module(tree.root);
     Lowered {
@@ -37,6 +42,8 @@ struct Lowerer<'s> {
     diagnostics: Vec<Diagnostic>,
     closure_owner: ItemId,
     next_closure: u32,
+    pending: Vec<walk::Step>,
+    completed: Vec<walk::Built>,
 }
 
 use NodeKind as N;
@@ -651,440 +658,39 @@ impl<'s> Lowerer<'s> {
 
     // ---- statements ----
 
-    fn lower_block(&mut self, node: NodeId) -> Block {
-        let mut stmts = Vec::new();
-        let children = self.tree.child_nodes(node).collect::<Vec<_>>();
-        for (position, &child) in children.iter().enumerate() {
-            let span = self.span(child);
-            let kind = match self.tree.kind(child) {
-                N::LetStmt => self.let_stmt(child),
-                N::AssignStmt => self.assign_stmt(child),
-                N::ExprStmt => {
-                    let expr =
-                        self.lower_expr_opt(self.expr_children(child).first().copied(), span);
-                    // Junk right after it is where the parser gave up reading
-                    // this statement, so its value was never deliberately
-                    // discarded — which is what `unused-result` would say.
-                    if children
-                        .get(position + 1)
-                        .is_some_and(|&next| self.tree.kind(next) == N::ErrorTree)
-                    {
-                        self.module.mark_cut_short(expr);
-                    }
-                    Some(StmtKind::Expr(expr))
-                }
-                N::ForStmt => self.for_stmt(child),
-                N::WhileStmt => self.while_stmt(child),
-                N::LoopStmt => self.loop_stmt(child),
-                // A jump in statement position is an expression statement,
-                // because a jump is an expression
-                // ([ADR-0045](../../../docs/decisions/0045-never-expressions.md)).
-                N::BreakStmt | N::ContinueStmt | N::ReturnStmt => {
-                    Some(StmtKind::Expr(self.lower_expr(child)))
-                }
-                N::AssertStmt => {
-                    let exprs = self.expr_children(child);
-                    let cond = self.lower_expr_opt(exprs.first().copied(), span);
-                    let message = exprs.get(1).map(|&e| self.lower_expr(e));
-                    Some(StmtKind::Assert { cond, message })
-                }
-                _ => None,
-            };
-            if let Some(kind) = kind {
-                stmts.push(Stmt { kind, span });
-            }
-        }
-        let tail = match stmts.last() {
-            Some(Stmt {
-                kind: StmtKind::Expr(id),
-                ..
-            }) => {
-                let id = *id;
-                stmts.pop();
-                Some(id)
-            }
-            _ => None,
-        };
-        Block { stmts, tail }
-    }
-
-    fn let_stmt(&mut self, node: NodeId) -> Option<StmtKind> {
-        let mutable = self.has(node, T::Var);
-        let span = self.span(node);
-        let target = match self.pat_child(node) {
-            Some(p) => self.lower_pat(p),
-            None => self.alloc_pat(PatKind::Missing, span),
-        };
-        let ty = self.type_child(node).map(|t| self.lower_type(t));
-        let value = self.lower_expr_opt(self.expr_after(node, T::Eq), span);
-        Some(StmtKind::Let {
-            mutable,
-            target,
-            ty,
-            value,
-        })
-    }
-
-    fn assign_stmt(&mut self, node: NodeId) -> Option<StmtKind> {
-        let span = self.span(node);
-        let exprs = self.expr_children(node);
-        let target = self.lower_expr_opt(exprs.first().copied(), span);
-        let value = self.lower_expr_opt(exprs.get(1).copied(), span);
-        let op = self
-            .tree
-            .tokens(self.lexed, node)
-            .find_map(|t| match t.kind {
-                T::PlusEq => Some(BinOp::Add),
-                T::MinusEq => Some(BinOp::Sub),
-                T::StarEq => Some(BinOp::Mul),
-                T::SlashEq => Some(BinOp::Div),
-                T::PercentEq => Some(BinOp::Rem),
-                _ => None,
-            });
-        self.require_assign_target(target, op.is_some());
-        Some(StmtKind::Assign { target, op, value })
-    }
-
     fn require_assign_target(&mut self, target: ExprId, compound: bool) {
-        let (kind, span) = {
-            let e = self.module.expr(target);
-            (e.kind.clone(), e.span)
-        };
-        match kind {
-            ExprKind::Name(_) | ExprKind::Missing => {}
-            ExprKind::Field {
-                base,
-                optional: false,
-                ..
-            } => self.require_assign_target(base, false),
-            ExprKind::Index { base, .. } => self.require_assign_target(base, false),
-            ExprKind::Tuple(elems) if !compound && !elems.is_empty() => {
-                for elem in elems {
-                    self.require_assign_target(elem, false);
+        let mut pending = vec![(target, compound)];
+        while let Some((target, compound)) = pending.pop() {
+            let expr = self.module.expr(target);
+            match &expr.kind {
+                ExprKind::Name(_) | ExprKind::Missing => {}
+                ExprKind::Field {
+                    base,
+                    optional: false,
+                    ..
                 }
+                | ExprKind::Index { base, .. } => pending.push((*base, false)),
+                ExprKind::Tuple(elems) if !compound && !elems.is_empty() => {
+                    pending.extend(elems.iter().rev().map(|&elem| (elem, false)));
+                }
+                _ => self.error(
+                    "invalid-assign-target",
+                    expr.span,
+                    "only a variable, a field path, an index, or a tuple of those can be assigned",
+                ),
             }
-            _ => self.error(
-                "invalid-assign-target",
-                span,
-                "only a variable, a field path, an index, or a tuple of those can be assigned",
-            ),
         }
-    }
-
-    fn for_stmt(&mut self, node: NodeId) -> Option<StmtKind> {
-        let span = self.span(node);
-        let body = match self.tree.node_of(node, N::Block) {
-            Some(block) => self.lower_expr(block),
-            None => self.missing_expr(span),
-        };
-        let inout = self.has(node, T::Inout);
-        let pat = match self.pat_child(node) {
-            Some(p) => self.lower_pat(p),
-            None => self.alloc_pat(PatKind::Missing, span),
-        };
-        let iterable = self.lower_expr_opt(self.expr_after(node, T::In), span);
-        Some(StmtKind::Loop(LoopKind::Iter {
-            inout,
-            pat,
-            iterable,
-            body,
-        }))
-    }
-
-    fn while_stmt(&mut self, node: NodeId) -> Option<StmtKind> {
-        let span = self.span(node);
-        let body = match self.tree.node_of(node, N::Block) {
-            Some(block) => self.lower_expr(block),
-            None => self.missing_expr(span),
-        };
-        let condition_node = self.tree.child_nodes(node).find(|child| {
-            is_expr_kind(self.tree.kind(*child)) && self.tree.kind(*child) != N::Block
-        });
-        let condition = match condition_node {
-            Some(expr) => self.lower_expr(expr),
-            None => self.missing_expr(span),
-        };
-        Some(StmtKind::Loop(LoopKind::While { condition, body }))
-    }
-
-    fn loop_stmt(&mut self, node: NodeId) -> Option<StmtKind> {
-        let span = self.span(node);
-        let body = match self.tree.node_of(node, N::Block) {
-            Some(block) => self.lower_expr(block),
-            None => self.missing_expr(span),
-        };
-        Some(StmtKind::Loop(LoopKind::Infinite { body }))
     }
 
     // ---- expressions ----
 
     fn lower_expr(&mut self, node: NodeId) -> ExprId {
-        let span = self.span(node);
-        let kind = match self.tree.kind(node) {
-            N::NameExpr => match self.first_ident(node) {
-                Some(name) => ExprKind::Name(name.text),
-                None => ExprKind::Missing,
-            },
-            N::LiteralExpr => self.literal(node),
-            N::HoleExpr => ExprKind::Hole,
-            N::StringExpr => ExprKind::Str(self.string_parts(node)),
-            N::ParenExpr => {
-                return self.lower_expr_opt(self.expr_children(node).first().copied(), span);
-            }
-            N::TupleExpr => {
-                let elems: Vec<_> = self
-                    .expr_children(node)
-                    .into_iter()
-                    .map(|e| self.lower_expr(e))
-                    .collect();
-                if elems.len() == 1 {
-                    self.error(
-                        "one-tuple",
-                        span,
-                        "a one-element tuple does not exist — remove the comma",
-                    );
-                    return elems[0];
-                }
-                ExprKind::Tuple(elems)
-            }
-            N::ListExpr => ExprKind::List(
-                self.expr_children(node)
-                    .into_iter()
-                    .map(|e| self.lower_expr(e))
-                    .collect(),
-            ),
-            N::MapExpr => {
-                let mut entries = Vec::new();
-                for entry in self.tree.nodes_of(node, N::MapEntry).collect::<Vec<_>>() {
-                    let exprs = self.expr_children(entry);
-                    let key = self.lower_expr_opt(exprs.first().copied(), self.span(entry));
-                    let value = self.lower_expr_opt(exprs.get(1).copied(), self.span(entry));
-                    entries.push((key, value));
-                }
-                ExprKind::MapLit(entries)
-            }
-            N::UnaryExpr => {
-                let op = if self.has(node, T::Bang) {
-                    UnOp::Not
-                } else {
-                    UnOp::Neg
-                };
-                let child = self.expr_children(node).first().copied();
-                // A negated integer literal is one literal, sign and all. It
-                // was a negation applied to a magnitude, and the one value that
-                // needs this spelling — `Int.MIN`, whose magnitude is one past
-                // `Int.MAX` — was refused as out of range. `pattern_ints`
-                // already carried the sign in for exactly this reason.
-                if op == UnOp::Neg
-                    && let Some(child) = child
-                    && self.tree.kind(child) == N::LiteralExpr
-                    && let Some(negated) = self.negated_int(child)
-                {
-                    return self.alloc_expr(negated, span);
-                }
-                let operand = self.lower_expr_opt(child, span);
-                ExprKind::Unary { op, operand }
-            }
-            N::BinaryExpr => {
-                let exprs = self.expr_children(node);
-                let lhs = self.lower_expr_opt(exprs.first().copied(), span);
-                let rhs = self.lower_expr_opt(exprs.get(1).copied(), span);
-                let op = self
-                    .tree
-                    .tokens(self.lexed, node)
-                    .find_map(|t| binop(t.kind));
-                match op {
-                    Some(op) => ExprKind::Binary { op, lhs, rhs },
-                    None => ExprKind::Missing,
-                }
-            }
-            N::FieldExpr => {
-                let base = self.lower_expr_opt(self.expr_children(node).first().copied(), span);
-                let optional = self.has(node, T::QuestionDot);
-                match self.member_name(node) {
-                    Some(name) => ExprKind::Field {
-                        base,
-                        name,
-                        optional,
-                    },
-                    None => ExprKind::Missing,
-                }
-            }
-            N::CallExpr => {
-                let callee_node = self.expr_children(node).first().copied();
-                let type_args = self
-                    .tree
-                    .node_of(node, N::TypeArgList)
-                    .into_iter()
-                    .flat_map(|args| self.tree.child_nodes(args))
-                    .filter(|child| is_type_kind(self.tree.kind(*child)))
-                    .collect::<Vec<_>>()
-                    .into_iter()
-                    .map(|ty| self.lower_type(ty))
-                    .collect();
-                let arg_list = self.tree.node_of(node, N::ArgList);
-                let args = arg_list
-                    .map(|list| self.lower_args(list))
-                    .unwrap_or_default();
-                match callee_node {
-                    Some(callee) if self.tree.kind(callee) == N::FieldExpr => {
-                        let base =
-                            self.lower_expr_opt(self.expr_children(callee).first().copied(), span);
-                        let optional = self.has(callee, T::QuestionDot);
-                        let access_span = self
-                            .tree
-                            .token_of(
-                                self.lexed,
-                                callee,
-                                if optional { T::QuestionDot } else { T::Dot },
-                            )
-                            .map(|token| token.span);
-                        let open_paren_span = arg_list
-                            .and_then(|list| self.tree.token_of(self.lexed, list, T::LParen))
-                            .map(|token| token.span);
-                        match self.member_name(callee) {
-                            Some(name) => ExprKind::MethodCall {
-                                base,
-                                name,
-                                type_args,
-                                args,
-                                optional,
-                                access_span,
-                                open_paren_span,
-                            },
-                            None => ExprKind::Missing,
-                        }
-                    }
-                    _ => {
-                        let callee = self.lower_expr_opt(callee_node, span);
-                        ExprKind::Call {
-                            callee,
-                            type_args,
-                            args,
-                        }
-                    }
-                }
-            }
-            N::IndexExpr => {
-                let exprs = self.expr_children(node);
-                let base = self.lower_expr_opt(exprs.first().copied(), span);
-                let index_node = self
-                    .tree
-                    .child_nodes(node)
-                    .filter(|n| {
-                        is_expr_kind(self.tree.kind(*n)) || self.tree.kind(*n) == N::RangeExpr
-                    })
-                    .nth(1);
-                let index = self.lower_expr_opt(index_node, span);
-                ExprKind::Index { base, index }
-            }
-            N::RangeExpr => {
-                let exprs = self.expr_children(node);
-                let start = self.lower_expr_opt(exprs.first().copied(), span);
-                let end = self.lower_expr_opt(exprs.get(1).copied(), span);
-                let inclusive = self.has(node, T::DotDotEq);
-                ExprKind::Range {
-                    start,
-                    end,
-                    inclusive,
-                }
-            }
-            N::IfExpr => {
-                let children: Vec<_> = self
-                    .tree
-                    .child_nodes(node)
-                    .filter(|n| is_expr_kind(self.tree.kind(*n)))
-                    .collect();
-                let cond = self.lower_expr_opt(children.first().copied(), span);
-                let then_branch = self.lower_expr_opt(children.get(1).copied(), span);
-                let else_branch = children.get(2).map(|&e| self.lower_expr(e));
-                ExprKind::If {
-                    cond,
-                    then_branch,
-                    else_branch,
-                }
-            }
-            N::MatchExpr => {
-                let scrutinee =
-                    self.lower_expr_opt(self.expr_children(node).first().copied(), span);
-                let mut arms = Vec::new();
-                for arm in self.tree.nodes_of(node, N::MatchArm).collect::<Vec<_>>() {
-                    let pat = match self.pat_child(arm) {
-                        Some(p) => self.lower_pat(p),
-                        None => self.alloc_pat(PatKind::Missing, self.span(arm)),
-                    };
-                    let guard = self
-                        .tree
-                        .node_of(arm, N::MatchGuard)
-                        .and_then(|g| self.expr_children(g).first().copied())
-                        .map(|e| self.lower_expr(e));
-                    let body =
-                        self.lower_expr_opt(self.expr_after(arm, T::FatArrow), self.span(arm));
-                    arms.push(MatchArm { pat, guard, body });
-                }
-                ExprKind::Match { scrutinee, arms }
-            }
-            N::SpawnExpr => {
-                // `spawn e` is `fn() { e }` started on its own thread: the
-                // desugaring is what gives it escaping-capture semantics for
-                // free (spec/05).
-                let inner = self.lower_expr_opt(self.expr_children(node).first().copied(), span);
-                let block = self.alloc_expr(
-                    ExprKind::Block(Block {
-                        stmts: Vec::new(),
-                        tail: Some(inner),
-                    }),
-                    span,
-                );
-                let closure = self.alloc_expr(
-                    ExprKind::Closure {
-                        params: Vec::new(),
-                        ret: None,
-                        body: block,
-                    },
-                    span,
-                );
-                ExprKind::Spawn(closure)
-            }
-            N::ScopeExpr => {
-                let body = self.lower_expr_opt(self.expr_children(node).first().copied(), span);
-                let deterministic = self
-                    .tree
-                    .tokens(self.lexed, node)
-                    .any(|token| token.span.text(self.source) == "deterministic");
-                ExprKind::Scope {
-                    body,
-                    deterministic,
-                }
-            }
-            N::ClosureExpr => {
-                let params = self
-                    .tree
-                    .node_of(node, N::ParamList)
-                    .map(|list| self.closure_params(list))
-                    .unwrap_or_default();
-                let ret = self.type_child(node).map(|t| self.lower_type(t));
-                let body = match self.tree.node_of(node, N::Block) {
-                    Some(block) => self.lower_expr(block),
-                    None => self.missing_expr(span),
-                };
-                ExprKind::Closure { params, ret, body }
-            }
-            N::TryExpr => {
-                let inner = self.lower_expr_opt(self.expr_children(node).first().copied(), span);
-                ExprKind::Try(inner)
-            }
-            N::BreakStmt => ExprKind::Break,
-            N::ContinueStmt => ExprKind::Continue,
-            N::ReturnStmt => ExprKind::Return(
-                self.expr_children(node)
-                    .first()
-                    .map(|&value| self.lower_expr(value)),
-            ),
-            N::Block => ExprKind::Block(self.lower_block(node)),
-            _ => ExprKind::Missing,
-        };
-        self.alloc_expr(kind, span)
+        self.walk(walk::Input::new(
+            walk::Role::Expr,
+            Some(node),
+            self.span(node),
+        ))
+        .expr()
     }
 
     /// `-` applied to an integer literal, parsed with the sign attached.
@@ -1167,114 +773,13 @@ impl<'s> Lowerer<'s> {
         }
     }
 
-    fn lower_args(&mut self, list: NodeId) -> Vec<Arg> {
-        let mut args = Vec::new();
-        for arg in self.tree.nodes_of(list, N::Arg).collect::<Vec<_>>() {
-            let label = if self.has(arg, T::Colon) {
-                self.first_ident(arg)
-            } else {
-                None
-            };
-            let (value, is_ref) = match self.tree.node_of(arg, N::RefExpr) {
-                Some(r) => (
-                    self.lower_expr_opt(self.expr_children(r).first().copied(), self.span(r)),
-                    true,
-                ),
-                None => (
-                    self.lower_expr_opt(self.expr_children(arg).first().copied(), self.span(arg)),
-                    false,
-                ),
-            };
-            args.push(Arg {
-                label,
-                value,
-                is_ref,
-            });
-        }
-        args
-    }
-
-    fn closure_params(&mut self, list: NodeId) -> Vec<ClosureParam> {
-        let mut params = Vec::new();
-        for param in self.tree.nodes_of(list, N::Param).collect::<Vec<_>>() {
-            let pattern = self
-                .pat_child(param)
-                .map(|pat| self.lower_pat(pat))
-                .unwrap_or_else(|| self.alloc_pat(PatKind::Missing, self.span(param)));
-            let ty = self.type_child(param).map(|t| self.lower_type(t));
-            params.push(ClosureParam { pattern, ty });
-        }
-        params
-    }
-
     fn string_parts(&mut self, node: NodeId) -> Vec<StrPart> {
-        let mut parts = Vec::new();
-        let open = self
-            .tree
-            .token_of(self.lexed, node, T::StringOpen)
-            .map(|token| token.span.text(self.source));
-        let multiline = open.is_some_and(|text| text.ends_with("\"\"\""));
-        let raw = open.is_some_and(|text| text.starts_with("raw"));
-        let indent = multiline
-            .then(|| self.multiline_string_indent(node))
-            .flatten()
-            .unwrap_or_default();
-        let mut first_text = true;
-        let mut at_line_start = multiline;
-        for child in self.tree.node(node).children.clone() {
-            match child {
-                Child::Token(t) => {
-                    let token = self.lexed.tokens[t as usize];
-                    if token.kind == T::StringText {
-                        let content = token.span.text(self.source);
-                        let text = if multiline {
-                            let content = if first_text {
-                                strip_first_line_ending(content)
-                            } else {
-                                content
-                            };
-                            let stripped =
-                                strip_multiline_indent(content, &indent, &mut at_line_start);
-                            if raw { stripped } else { unescape(&stripped) }
-                        } else if raw {
-                            content.to_string()
-                        } else {
-                            unescape(content)
-                        };
-                        first_text = false;
-                        parts.push(StrPart::Text(text));
-                    }
-                }
-                Child::Node(hole) if self.tree.kind(hole) == N::StringHole => {
-                    at_line_start = false;
-                    let expr_node = self.expr_children(hole).first().copied();
-                    let source_text = expr_node
-                        .map(|n| self.span(n).text(self.source).to_string())
-                        .unwrap_or_default();
-                    let expr = self.lower_expr_opt(expr_node, self.span(hole));
-                    let format = self
-                        .tree
-                        .token_of(self.lexed, hole, T::FormatSpec)
-                        .and_then(|t| {
-                            let text = t.span.text(self.source);
-                            match parse_format_spec(&text[1..]) {
-                                Ok(spec) => Some(spec),
-                                Err(message) => {
-                                    self.error("bad-format-spec", t.span, message);
-                                    None
-                                }
-                            }
-                        });
-                    parts.push(StrPart::Hole {
-                        expr,
-                        source_text,
-                        format,
-                    });
-                }
-                Child::Node(_) => {}
-            }
-        }
-        parts
+        self.walk(walk::Input::new(
+            walk::Role::StringParts,
+            Some(node),
+            self.span(node),
+        ))
+        .parts()
     }
 
     fn multiline_string_indent(&self, node: NodeId) -> Option<String> {
@@ -1287,22 +792,27 @@ impl<'s> Lowerer<'s> {
     // ---- patterns ----
 
     fn lower_pat(&mut self, node: NodeId) -> PatId {
+        self.walk(walk::Input::new(
+            walk::Role::Pat,
+            Some(node),
+            self.span(node),
+        ))
+        .pat()
+    }
+
+    fn finish_pat(&mut self, node: NodeId, children: Vec<PatId>) -> PatKind {
         let span = self.span(node);
-        let kind = match self.tree.kind(node) {
+        match self.tree.kind(node) {
             N::PathPat => {
                 let segments = self.idents(node);
                 let args = self.tree.node_of(node, N::PatArgList).map(|list| {
                     let has_rest = self.tree.node_of(list, N::RestPat).is_some();
                     let mut args = Vec::new();
-                    for arg in self.tree.nodes_of(list, N::PatArg).collect::<Vec<_>>() {
+                    for (arg, pat) in self.tree.nodes_of(list, N::PatArg).zip(children) {
                         let label = if self.has(arg, T::Colon) {
                             self.first_ident(arg)
                         } else {
                             None
-                        };
-                        let pat = match self.pat_child(arg) {
-                            Some(p) => self.lower_pat(p),
-                            None => self.alloc_pat(PatKind::Missing, self.span(arg)),
                         };
                         args.push(PatArg { label, pat });
                     }
@@ -1321,17 +831,7 @@ impl<'s> Lowerer<'s> {
                     PatKind::Path { segments, args }
                 }
             }
-            N::TuplePat => {
-                let elems = self
-                    .tree
-                    .child_nodes(node)
-                    .filter(|n| is_pat_kind(self.tree.kind(*n)))
-                    .collect::<Vec<_>>()
-                    .into_iter()
-                    .map(|p| self.lower_pat(p))
-                    .collect();
-                PatKind::Tuple(elems)
-            }
+            N::TuplePat => PatKind::Tuple(children),
             N::LiteralPat => self.literal_pat(node),
             N::RangePat => match self.pattern_ints(node) {
                 None => PatKind::Missing,
@@ -1346,20 +846,9 @@ impl<'s> Lowerer<'s> {
                     PatKind::Range { lo, hi, inclusive }
                 }
             },
-            N::OrPat => {
-                let alts = self
-                    .tree
-                    .child_nodes(node)
-                    .filter(|n| is_pat_kind(self.tree.kind(*n)))
-                    .collect::<Vec<_>>()
-                    .into_iter()
-                    .map(|p| self.lower_pat(p))
-                    .collect();
-                PatKind::Or(alts)
-            }
+            N::OrPat => PatKind::Or(children),
             _ => PatKind::Missing,
-        };
-        self.alloc_pat(kind, span)
+        }
     }
 
     /// The signed integer literals a pattern writes, in order, or `None` if
@@ -1412,23 +901,6 @@ impl<'s> Lowerer<'s> {
     }
 
     fn literal_pat(&mut self, node: NodeId) -> PatKind {
-        if let Some(string) = self.tree.node_of(node, N::StringExpr) {
-            let parts = self.string_parts(string);
-            let mut text = String::new();
-            for part in parts {
-                match part {
-                    StrPart::Text(t) => text.push_str(&t),
-                    StrPart::Hole { .. } => {
-                        self.error(
-                            "pattern-string-hole",
-                            self.span(string),
-                            "string patterns are literal — no `{}` holes",
-                        );
-                    }
-                }
-            }
-            return PatKind::LitStr(text);
-        }
         let Some(token) = self.tree.tokens(self.lexed, node).next().copied() else {
             return PatKind::Missing;
         };
@@ -1453,70 +925,71 @@ impl<'s> Lowerer<'s> {
     }
 
     fn lower_type(&mut self, node: NodeId) -> TypeId {
-        let span = self.span(node);
-        let kind = match self.tree.kind(node) {
-            N::PathType => {
-                let segments = self.idents(node);
-                let args = self
-                    .tree
-                    .node_of(node, N::TypeArgList)
-                    .map(|list| {
-                        self.tree
-                            .child_nodes(list)
-                            .filter(|n| is_type_kind(self.tree.kind(*n)))
-                            .collect::<Vec<_>>()
-                            .into_iter()
-                            .map(|t| self.lower_type(t))
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                TypeRefKind::Path { segments, args }
-            }
-            N::TupleType => {
-                let elems = self
-                    .tree
-                    .child_nodes(node)
-                    .filter(|n| is_type_kind(self.tree.kind(*n)))
-                    .collect::<Vec<_>>()
-                    .into_iter()
-                    .map(|t| self.lower_type(t))
-                    .collect();
-                TypeRefKind::Tuple(elems)
-            }
-            N::OptionalType => {
-                let inner = self
-                    .tree
-                    .child_nodes(node)
-                    .find(|n| is_type_kind(self.tree.kind(*n)));
-                TypeRefKind::Optional(self.lower_type_opt(inner, span))
-            }
-            N::FnType => {
-                let mut types: Vec<TypeId> = self
-                    .tree
-                    .child_nodes(node)
-                    .filter(|n| is_type_kind(self.tree.kind(*n)))
-                    .collect::<Vec<_>>()
-                    .into_iter()
-                    .map(|t| self.lower_type(t))
-                    .collect();
-                let ret = if self.has(node, T::Arrow) {
-                    types.pop()
-                } else {
-                    None
-                };
-                let uses = self
-                    .tree
-                    .node_of(node, N::UsesClause)
-                    .map(|clause| self.uses_clause(clause));
-                TypeRefKind::Fn {
-                    params: types,
-                    ret,
-                    uses,
+        enum Step {
+            Enter(NodeId),
+            Finish(NodeId, usize),
+        }
+
+        let mut pending = vec![Step::Enter(node)];
+        let mut values = Vec::new();
+        while let Some(step) = pending.pop() {
+            match step {
+                Step::Enter(node) => {
+                    pending.push(Step::Finish(node, values.len()));
+                    let parent = match self.tree.kind(node) {
+                        N::PathType => self.tree.node_of(node, N::TypeArgList),
+                        N::TupleType | N::FnType | N::OptionalType => Some(node),
+                        _ => None,
+                    };
+                    if let Some(parent) = parent {
+                        let mut children: Vec<_> = self
+                            .tree
+                            .child_nodes(parent)
+                            .filter(|&child| is_type_kind(self.tree.kind(child)))
+                            .collect();
+                        if self.tree.kind(node) == N::OptionalType {
+                            children.truncate(1);
+                        }
+                        pending.extend(children.into_iter().rev().map(Step::Enter));
+                    }
+                }
+                Step::Finish(node, start) => {
+                    let span = self.span(node);
+                    let mut children = values.split_off(start);
+                    let kind = match self.tree.kind(node) {
+                        N::PathType => TypeRefKind::Path {
+                            segments: self.idents(node),
+                            args: children,
+                        },
+                        N::TupleType => TypeRefKind::Tuple(children),
+                        N::OptionalType => TypeRefKind::Optional(
+                            children
+                                .pop()
+                                .unwrap_or_else(|| self.alloc_type(TypeRefKind::Missing, span)),
+                        ),
+                        N::FnType => {
+                            let ret = if self.has(node, T::Arrow) {
+                                children.pop()
+                            } else {
+                                None
+                            };
+                            let uses = self
+                                .tree
+                                .node_of(node, N::UsesClause)
+                                .map(|clause| self.uses_clause(clause));
+                            TypeRefKind::Fn {
+                                params: children,
+                                ret,
+                                uses,
+                            }
+                        }
+                        _ => TypeRefKind::Missing,
+                    };
+                    values.push(self.alloc_type(kind, span));
                 }
             }
-            _ => TypeRefKind::Missing,
-        };
-        self.alloc_type(kind, span)
+        }
+        values.pop().expect("the root type was lowered")
     }
 }
 
@@ -1732,6 +1205,7 @@ fn parse_format_spec(spec: &str) -> Result<FormatSpec, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::syntax::tree::Node;
     use crate::syntax::{lexer, parser};
     use std::collections::HashSet;
 
@@ -1757,6 +1231,128 @@ mod tests {
             .into_iter()
             .map(|d| d.code)
             .collect()
+    }
+
+    #[test]
+    fn type_and_pattern_arenas_lower_on_an_ordinary_stack() {
+        std::thread::spawn(|| {
+            const DEPTH: usize = 20_000;
+            let source = "Item";
+            let lexed = lexer::lex(source);
+            let span = lexed.tokens[0].span;
+            for (leaf, branch) in [(N::PathType, N::OptionalType), (N::PathPat, N::TuplePat)] {
+                let mut nodes = vec![Node {
+                    kind: leaf,
+                    span,
+                    children: vec![Child::Token(0)],
+                }];
+                for index in 1..=DEPTH {
+                    nodes.push(Node {
+                        kind: branch,
+                        span,
+                        children: vec![Child::Node(NodeId(index as u32 - 1))],
+                    });
+                }
+                let tree = SyntaxTree {
+                    nodes,
+                    root: NodeId(DEPTH as u32),
+                };
+                let mut lowerer = Lowerer {
+                    source,
+                    lexed: &lexed,
+                    tree: &tree,
+                    module: Module::default(),
+                    diagnostics: Vec::new(),
+                    closure_owner: ItemId::Main,
+                    next_closure: 0,
+                    pending: Vec::new(),
+                    completed: Vec::new(),
+                };
+                if branch == N::OptionalType {
+                    let mut id = lowerer.lower_type(tree.root);
+                    for _ in 0..DEPTH {
+                        let TypeRefKind::Optional(inner) = lowerer.module.ty(id).kind else {
+                            panic!("an optional layer was lost");
+                        };
+                        id = inner;
+                    }
+                    assert!(matches!(
+                        &lowerer.module.ty(id).kind,
+                        TypeRefKind::Path { segments, args }
+                            if segments[0].text == "Item" && args.is_empty()
+                    ));
+                } else {
+                    let mut id = lowerer.lower_pat(tree.root);
+                    for _ in 0..DEPTH {
+                        let PatKind::Tuple(children) = &lowerer.module.pat(id).kind else {
+                            panic!("a tuple pattern layer was lost");
+                        };
+                        assert_eq!(children.len(), 1);
+                        id = children[0];
+                    }
+                    assert!(matches!(
+                        &lowerer.module.pat(id).kind,
+                        PatKind::Path { segments, args }
+                            if segments[0].text == "Item" && args.is_none()
+                    ));
+                }
+                assert!(lowerer.diagnostics.is_empty());
+            }
+        })
+        .join()
+        .expect("type and pattern lowering fits the ordinary thread stack");
+    }
+
+    #[test]
+    fn assignment_paths_keep_diagnostic_order_on_an_ordinary_stack() {
+        std::thread::spawn(|| {
+            let lexed = lexer::lex("");
+            let tree = parser::parse("", &lexed).tree;
+            let mut lowerer = Lowerer {
+                source: "",
+                lexed: &lexed,
+                tree: &tree,
+                module: Module::default(),
+                diagnostics: Vec::new(),
+                closure_owner: ItemId::Main,
+                next_closure: 0,
+                pending: Vec::new(),
+                completed: Vec::new(),
+            };
+            let first = Span { start: 1, end: 2 };
+            let second = Span { start: 3, end: 4 };
+            let bad = lowerer.alloc_expr(ExprKind::Int(1), first);
+            let mut path = bad;
+            for _ in 0..20_000 {
+                path = lowerer.alloc_expr(
+                    ExprKind::Field {
+                        base: path,
+                        name: Name {
+                            text: "field".into(),
+                            span: first,
+                        },
+                        optional: false,
+                    },
+                    first,
+                );
+            }
+            let other = lowerer.alloc_expr(ExprKind::Int(2), second);
+            let tuple = lowerer.alloc_expr(ExprKind::Tuple(vec![path, other]), first);
+            lowerer.require_assign_target(tuple, false);
+            assert_eq!(
+                lowerer
+                    .diagnostics
+                    .iter()
+                    .map(|d| (d.code, d.span))
+                    .collect::<Vec<_>>(),
+                vec![
+                    ("invalid-assign-target", first),
+                    ("invalid-assign-target", second)
+                ]
+            );
+        })
+        .join()
+        .expect("assignment validation fits the ordinary thread stack");
     }
 
     #[test]
@@ -2067,6 +1663,148 @@ mod tests {
             "fn main() {\n    let outer = fn() -> fn() -> Int { fn() -> Int { 2 } }\n}\n\nfn make() -> fn() -> Int { fn() -> Int { 1 } }\n\nfn later() {}\n",
         );
         assert_eq!(sites(&before), sites(&after));
+    }
+
+    #[test]
+    fn lowering_preserves_argument_loop_and_closure_allocation_order() {
+        let module = lower_ok(
+            "fn main() {\n    let indirect = maker(fn() { 11 })(fn() { 12 })\n    let method = maker(fn() { 21 }).take(fn() { 22 })\n    for entry in maker(fn() { 31 }) { let local = fn() { 32 } }\n    while maker(fn() { 41 }) { let local = fn() { 42 } }\n    let spawned = spawn fn() { 51 }\n}\n",
+        );
+        let ints: Vec<_> = module
+            .exprs
+            .iter()
+            .filter_map(|expr| match expr.kind {
+                ExprKind::Int(value) => Some(value),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(ints, [12, 11, 22, 21, 32, 31, 42, 41, 51]);
+        let closures: Vec<_> = module
+            .exprs
+            .iter()
+            .enumerate()
+            .filter(|(_, expr)| matches!(expr.kind, ExprKind::Closure { .. }))
+            .map(|(index, _)| module.closure_id(ExprId(index as u32)))
+            .collect();
+        assert_eq!(
+            closures,
+            (0..10)
+                .map(|ordinal| ClosureId::new(ItemId::Main, ordinal))
+                .collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn expression_continuations_lower_on_an_ordinary_stack() {
+        std::thread::spawn(|| {
+            const DEPTH: usize = 20_000;
+            let source = "0";
+            let lexed = lexer::lex(source);
+            let span = lexed.tokens[0].span;
+            let mut nodes = vec![Node {
+                kind: N::LiteralExpr,
+                span,
+                children: vec![Child::Token(0)],
+            }];
+            let mut root = NodeId(0);
+            for _ in 0..DEPTH {
+                let statement = NodeId(nodes.len() as u32);
+                nodes.push(Node {
+                    kind: N::ExprStmt,
+                    span,
+                    children: vec![Child::Node(root)],
+                });
+                let block = NodeId(nodes.len() as u32);
+                nodes.push(Node {
+                    kind: N::Block,
+                    span,
+                    children: vec![Child::Node(statement)],
+                });
+                root = NodeId(nodes.len() as u32);
+                nodes.push(Node {
+                    kind: N::ClosureExpr,
+                    span,
+                    children: vec![Child::Node(block)],
+                });
+            }
+            let tree = SyntaxTree { nodes, root };
+            let mut lowerer = Lowerer {
+                source,
+                lexed: &lexed,
+                tree: &tree,
+                module: Module::default(),
+                diagnostics: Vec::new(),
+                closure_owner: ItemId::Main,
+                next_closure: 0,
+                pending: Vec::new(),
+                completed: Vec::new(),
+            };
+            let mut expr = lowerer.lower_expr(root);
+            assert!(lowerer.diagnostics.is_empty());
+            assert_eq!(lowerer.module.exprs.len(), 2 * DEPTH + 1);
+            for ordinal in (0..DEPTH).rev() {
+                assert_eq!(
+                    lowerer.module.closure_id(expr),
+                    ClosureId::new(ItemId::Main, ordinal as u32)
+                );
+                let ExprKind::Closure { body, .. } = lowerer.module.expr(expr).kind else {
+                    panic!("a closure")
+                };
+                let ExprKind::Block(block) = &lowerer.module.expr(body).kind else {
+                    panic!("a closure body")
+                };
+                assert!(block.stmts.is_empty());
+                expr = block.tail.expect("the nested closure or literal");
+            }
+            assert!(matches!(lowerer.module.expr(expr).kind, ExprKind::Int(0)));
+        })
+        .join()
+        .expect("expression lowering fits the ordinary thread stack");
+    }
+
+    #[test]
+    fn pattern_string_holes_share_the_expression_continuations() {
+        std::thread::spawn(|| {
+            const DEPTH: usize = 60;
+            let mut inner = "0".to_string();
+            for _ in 0..DEPTH {
+                inner = format!("match 0 {{ \"{{{inner}}}\" => 0 }}");
+            }
+            let source = format!("fn main() {{\n    {inner}\n}}\n");
+            let lexed = lexer::lex(&source);
+            let parsed = parser::parse(&source, &lexed);
+            assert!(lexed.diagnostics.is_empty());
+            assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
+            let lowered = lower(&source, &lexed, &parsed.tree);
+            assert_eq!(lowered.diagnostics.len(), DEPTH);
+            assert!(
+                lowered
+                    .diagnostics
+                    .iter()
+                    .all(|diagnostic| diagnostic.code == "pattern-string-hole")
+            );
+            assert!(
+                lowered
+                    .diagnostics
+                    .windows(2)
+                    .all(|pair| pair[0].span.start > pair[1].span.start)
+            );
+        })
+        .join()
+        .expect("mixed pattern and expression lowering fits the ordinary thread stack");
+    }
+
+    #[test]
+    fn nested_lowering_diagnostics_keep_their_original_order() {
+        assert_eq!(
+            lower_codes("fn main() {\n    match 0 { \"{999999999999999999999:q}\" => (0,) }\n}\n"),
+            [
+                "int-literal-range",
+                "bad-format-spec",
+                "pattern-string-hole",
+                "one-tuple"
+            ]
+        );
     }
 
     #[test]

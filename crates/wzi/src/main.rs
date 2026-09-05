@@ -274,8 +274,7 @@ enum Command {
 }
 
 fn main() -> ExitCode {
-    // Every command walks user-shaped trees, so all of them run on the
-    // interpreter's generous stack rather than the default one.
+    // The remaining compiler stack contract applies to every frontend.
     wizc::on_big_stack(move || match Cli::parse().command {
         Command::Check {
             file,

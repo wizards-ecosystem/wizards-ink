@@ -1,0 +1,70 @@
+use super::*;
+
+pub(super) type Continuation<'a, T = ()> = Box<dyn FnOnce(&mut Compiler<'a>, T) + 'a>;
+
+pub(super) enum Step<'a> {
+    Expr(ExprId, Reg),
+    Then(Continuation<'a>),
+}
+
+impl<'a> Compiler<'a> {
+    pub(super) fn walk_expr(&mut self, expr: ExprId, dst: Reg) {
+        let boundary = self.work.len();
+        self.schedule_expr(expr, dst);
+        while self.work.len() > boundary {
+            match self.work.pop().expect("a compilation continuation") {
+                Step::Expr(expr, dst) => {
+                    let scalar = self
+                        .tables(self.module())
+                        .expr_tys
+                        .get(&expr)
+                        .and_then(scalar_type);
+                    self.set_scalar_hint(dst, scalar);
+                    self.defer(move |compiler| compiler.clear_scalar_hint(dst));
+                    self.expr_inner(expr, dst);
+                }
+                Step::Then(next) => next(self, ()),
+            }
+        }
+    }
+
+    pub(super) fn defer(&mut self, next: impl FnOnce(&mut Self) + 'a) {
+        self.work
+            .push(Step::Then(Box::new(move |compiler, ()| next(compiler))));
+    }
+
+    pub(super) fn schedule_expr(&mut self, expr: ExprId, dst: Reg) {
+        self.work.push(Step::Expr(expr, dst));
+    }
+
+    pub(super) fn after_expr(&mut self, expr: ExprId, dst: Reg, next: impl FnOnce(&mut Self) + 'a) {
+        self.defer(next);
+        self.schedule_expr(expr, dst);
+    }
+
+    pub(super) fn after_temp(&mut self, expr: ExprId, next: impl FnOnce(&mut Self, Reg) + 'a) {
+        let dst = self
+            .tables(self.module())
+            .linear_temps
+            .get(&expr)
+            .copied()
+            .unwrap_or_else(|| self.temp());
+        self.after_expr(expr, dst, move |compiler| next(compiler, dst));
+    }
+
+    pub(super) fn expr_values(
+        &mut self,
+        mut expressions: std::vec::IntoIter<ExprId>,
+        mut values: Vec<Reg>,
+        next: Continuation<'a, Vec<Reg>>,
+    ) {
+        if let Some(expr) = expressions.next() {
+            self.after_temp(expr, move |compiler, value| {
+                values.push(value);
+                compiler.expr_values(expressions, values, next);
+            });
+        } else {
+            self.defer(move |compiler| next(compiler, values));
+        }
+    }
+}

@@ -1,3 +1,11 @@
+mod controls;
+mod driver;
+mod expressions;
+mod literals;
+mod patterns;
+mod statements;
+mod types;
+
 use crate::diagnostics::{Applicability, Diagnostic, TextEdit};
 use crate::span::Span;
 use crate::syntax::kind::NodeKind;
@@ -78,14 +86,7 @@ struct Parser<'s> {
     reported_too_deep: bool,
 }
 
-/// How deep a program may nest.
-///
-/// Recursive descent mirrors the source into a tree that every later pass
-/// walks recursively as well, so a bound here is a bound on all of them: the
-/// checker, the lowering, the formatter and both backends. Without it, a file
-/// of fifty thousand open brackets is not a diagnostic but a hang, and
-/// eventually a stack the compiler runs off the end of. No program a person
-/// writes comes close.
+/// Shared budget for nested constructs and left-associated expression chains.
 const MAX_NESTING: u32 = 256;
 
 use NodeKind::*;
@@ -275,24 +276,6 @@ impl<'s> Parser<'s> {
         self.close(m, ErrorTree)
     }
 
-    /// `return`, `break` and `continue`, which are expressions of type `Never`
-    /// ([ADR-0045](../../../../docs/decisions/0045-never-expressions.md)) and
-    /// so parse the same way in statement and in expression position.
-    fn jump(&mut self) -> MarkClosed {
-        let m = self.open();
-        let kind = match self.nth(0) {
-            T::Break => BreakStmt,
-            T::Continue => ContinueStmt,
-            _ => ReturnStmt,
-        };
-        let is_return = kind == ReturnStmt;
-        self.advance();
-        if is_return && !self.at(T::Newline) && !self.at(T::RBrace) && !self.at_eof() {
-            self.expr(0);
-        }
-        self.close(m, kind)
-    }
-
     /// What a reserved word is reserved *for*, when that is decided.
     fn decided(text: &str) -> Option<&'static str> {
         Some(match text {
@@ -404,36 +387,6 @@ impl<'s> Parser<'s> {
                 Applicability::MaybeIncorrect,
             ),
         );
-    }
-
-    /// Runs `parse` one level deeper, or refuses.
-    ///
-    /// Refusing consumes the whole construct rather than resynchronising
-    /// inside it, so one over-deep expression is one diagnostic and the items
-    /// after it still parse.
-    fn nested(&mut self, parse: impl FnOnce(&mut Self) -> MarkClosed) -> MarkClosed {
-        self.nested_in(false, parse)
-    }
-
-    /// The same, for a construct whose brackets are `<` and `>`.
-    ///
-    /// Only a type knows that its angles are brackets rather than
-    /// comparisons, so only a type says so.
-    fn nested_in(
-        &mut self,
-        angles: bool,
-        parse: impl FnOnce(&mut Self) -> MarkClosed,
-    ) -> MarkClosed {
-        if self.depth >= MAX_NESTING {
-            self.too_deep();
-            let m = self.open();
-            self.skip_balanced(angles);
-            return self.close(m, ErrorTree);
-        }
-        self.depth += 1;
-        let closed = parse(self);
-        self.depth -= 1;
-        closed
     }
 
     /// Consumes one construct, brackets matched, leaving the closer that
@@ -824,37 +777,8 @@ impl<'s> Parser<'s> {
         self.close(m, TestItem);
     }
 
-    // ---- statements ----
-
     fn block(&mut self) -> MarkClosed {
-        self.nested(Self::block_inner)
-    }
-
-    fn block_inner(&mut self) -> MarkClosed {
-        let m = self.open();
-        self.expect(T::LBrace);
-        let saved = self.set_nl(true);
-        loop {
-            self.skip_newlines();
-            if self.at(T::RBrace) || self.at_eof() {
-                break;
-            }
-            let before = self.pos;
-            self.stmt();
-            if !self.at(T::Newline) && !self.at(T::RBrace) && !self.at_eof() {
-                self.err_here("expected", "expected a newline to end the statement");
-                self.sync_stmt();
-            }
-            if self.pos == before {
-                self.sync_stmt();
-                if self.pos == before {
-                    self.advance();
-                }
-            }
-        }
-        self.expect(T::RBrace);
-        self.restore_nl(saved);
-        self.close(m, Block)
+        self.parse_rule(driver::Rule::Block)
     }
 
     fn sync_stmt(&mut self) {
@@ -868,129 +792,6 @@ impl<'s> Parser<'s> {
         self.close(m, ErrorTree);
     }
 
-    fn stmt(&mut self) {
-        // Each statement is judged on its own: one that nests too deep says so
-        // once, and says nothing about the next.
-        self.reported_too_deep = false;
-        match self.nth(0) {
-            T::Let | T::Var => self.let_stmt(),
-            T::For => self.for_stmt(),
-            T::While => self.while_stmt(),
-            T::Loop => self.loop_stmt(),
-            T::Break | T::Continue | T::Return => {
-                self.jump();
-            }
-            T::Assert => {
-                let m = self.open();
-                self.advance();
-                self.expr(0);
-                if self.eat(T::Comma) {
-                    self.skip_newlines();
-                    self.expr(0);
-                }
-                self.close(m, AssertStmt);
-            }
-            // `do` is a shape Wizzy does not have, so there is nothing to read it as.
-            T::Reserved if self.cur_text() == "do" => {
-                self.reserved_error();
-            }
-            _ => self.expr_or_assign_stmt(),
-        }
-    }
-
-    fn let_stmt(&mut self) {
-        let m = self.open();
-        self.advance();
-        self.pattern();
-        if self.eat(T::Colon) {
-            self.type_ref();
-        }
-        self.expect(T::Eq);
-        self.skip_newlines();
-        self.expr(0);
-        self.close(m, LetStmt);
-    }
-
-    fn for_stmt(&mut self) {
-        let m = self.open();
-        self.expect(T::For);
-        let inout = self.eat(T::Inout);
-        self.pattern();
-        self.expect(T::In);
-        if inout {
-            if self.at(T::Amp) {
-                if !self.flush_right() {
-                    self.err_here(
-                        "amp-spacing",
-                        "`&` must be flush against the collection it mutates",
-                    );
-                }
-                self.advance();
-            } else {
-                self.err_here(
-                    "inout-needs-ref",
-                    "mutating iteration needs `&` before its collection place",
-                );
-            }
-        }
-        self.expr(0);
-        self.block();
-        self.close(m, ForStmt);
-    }
-
-    fn while_stmt(&mut self) {
-        let m = self.open();
-        self.expect(T::While);
-        if self.at(T::LBrace) {
-            self.err_here(
-                "while-needs-condition",
-                "`while` needs a `Bool` condition before its block",
-            );
-        } else {
-            self.expr(0);
-        }
-        self.block();
-        self.close(m, WhileStmt);
-    }
-
-    fn loop_stmt(&mut self) {
-        let m = self.open();
-        self.expect(T::Loop);
-        if !self.at(T::LBrace) {
-            self.err_here(
-                "loop-has-condition",
-                "`loop` takes no condition — use `while condition` for a pre-test loop",
-            );
-            if !self.at_eof() {
-                self.expr(0);
-            }
-        }
-        if self.at(T::LBrace) {
-            self.block();
-        } else {
-            self.expect(T::LBrace);
-        }
-        self.close(m, LoopStmt);
-    }
-
-    fn expr_or_assign_stmt(&mut self) {
-        let m = self.open();
-        self.expr(0);
-        if matches!(
-            self.nth(0),
-            T::Eq | T::PlusEq | T::MinusEq | T::StarEq | T::SlashEq | T::PercentEq
-        ) {
-            self.advance();
-            self.skip_newlines();
-            self.expr(0);
-            self.close(m, AssignStmt);
-        } else {
-            self.close(m, ExprStmt);
-        }
-    }
-
-    // ---- expressions ----
-
     fn set_nl(&mut self, significant: bool) -> bool {
         std::mem::replace(&mut self.nl_significant, significant)
     }
@@ -1000,286 +801,7 @@ impl<'s> Parser<'s> {
     }
 
     fn expr(&mut self, min_bp: u8) -> MarkClosed {
-        self.nested(|me| me.expr_inner(min_bp))
-    }
-
-    fn expr_inner(&mut self, min_bp: u8) -> MarkClosed {
-        // A chain leans left rather than recursing, so its links have to be
-        // counted rather than accumulated by the call stack — but into the same
-        // counter, because tree depth is what the bound is about and both add
-        // to it. Two counters bounded at 256 each let a legal 256 × 256 through:
-        // 250 chained links inside 200 nested parens is a tree 50,455 deep, and
-        // every pass after the parser walked it off the end of the stack with no
-        // diagnostic at all.
-        let entry = self.depth;
-        let closed = self.expr_chain(min_bp);
-        self.depth = entry;
-        closed
-    }
-
-    fn expr_chain(&mut self, min_bp: u8) -> MarkClosed {
-        let mut lhs = self.expr_atom();
-        let mut lhs_is_cmp = false;
-        let chain_depth = self.depth;
-        let mut refused = None;
-        loop {
-            if refused.is_none() && self.depth >= MAX_NESTING {
-                self.too_deep();
-                refused = Some(self.open_before(lhs));
-                self.depth = chain_depth;
-            }
-            if self.nl_significant {
-                if self.at(T::Newline) {
-                    if self.continues_past_newlines() {
-                        self.skip_newlines();
-                    } else {
-                        break;
-                    }
-                }
-            } else {
-                self.skip_newlines();
-            }
-
-            let k = self.nth(0);
-            match k {
-                T::Dot | T::QuestionDot if POSTFIX_BP >= min_bp => {
-                    if refused.is_some() {
-                        self.advance();
-                        self.skip_newlines();
-                        self.member_name();
-                    } else {
-                        self.depth += 1;
-                        let m = self.open_before(lhs);
-                        self.advance();
-                        self.skip_newlines();
-                        self.member_name();
-                        lhs = self.close(m, FieldExpr);
-                    }
-                    lhs_is_cmp = false;
-                }
-                T::LParen if POSTFIX_BP >= min_bp => {
-                    if refused.is_some() {
-                        self.arg_list();
-                    } else {
-                        self.depth += 1;
-                        let m = self.open_before(lhs);
-                        self.arg_list();
-                        lhs = self.close(m, CallExpr);
-                    }
-                    lhs_is_cmp = false;
-                }
-                T::Lt if POSTFIX_BP >= min_bp && self.type_application_ahead() => {
-                    if refused.is_some() {
-                        self.type_arg_list();
-                        self.arg_list();
-                    } else {
-                        self.depth += 1;
-                        let m = self.open_before(lhs);
-                        self.type_arg_list();
-                        self.arg_list();
-                        lhs = self.close(m, CallExpr);
-                    }
-                    lhs_is_cmp = false;
-                }
-                T::LBracket if POSTFIX_BP >= min_bp => {
-                    let m = if refused.is_none() {
-                        self.depth += 1;
-                        Some(self.open_before(lhs))
-                    } else {
-                        None
-                    };
-                    self.advance();
-                    let saved = self.set_nl(false);
-                    self.skip_newlines();
-                    self.expr(0);
-                    self.skip_newlines();
-                    self.expect(T::RBracket);
-                    self.restore_nl(saved);
-                    if let Some(m) = m {
-                        lhs = self.close(m, IndexExpr);
-                    }
-                    lhs_is_cmp = false;
-                }
-                T::Question => {
-                    self.err_here(
-                        "bare-question",
-                        "`?` marks an optional type; in an expression use `??`, `?.`, or prefix `try`",
-                    );
-                    let m = refused.is_none().then(|| self.open_before(lhs));
-                    self.advance();
-                    if !self.at_eof() && !is_closer(self.nth(0)) {
-                        self.expr(0);
-                    }
-                    if let Some(m) = m {
-                        lhs = self.close(m, ErrorTree);
-                    }
-                    lhs_is_cmp = false;
-                }
-                _ => {
-                    if k == T::Gt && self.nth(1) == T::Gt && self.flush_right() {
-                        let span = Span::new(self.cur_span().start, self.nth_span(1).end);
-                        self.diagnostics.push(Diagnostic::error(
-                            "no-bitwise-operators",
-                            span,
-                            "`>>` is permanently unavailable; use the named `Int.shr` function",
-                        ));
-                        let m = refused.is_none().then(|| self.open_before(lhs));
-                        self.advance();
-                        self.advance();
-                        self.skip_newlines();
-                        self.expr(8);
-                        if let Some(m) = m {
-                            lhs = self.close(m, ErrorTree);
-                        }
-                        lhs_is_cmp = false;
-                        continue;
-                    }
-                    let Some((l_bp, r_bp)) = infix_bp(k) else {
-                        break;
-                    };
-                    if l_bp < min_bp {
-                        break;
-                    }
-                    if is_cmp(k) && lhs_is_cmp {
-                        self.err_here(
-                            "comparison-chain",
-                            "comparison operators do not chain — write `a < b && b < c`",
-                        );
-                    }
-                    if k == T::Minus && !self.flush_left() && self.flush_right() {
-                        self.err_here(
-                            "ambiguous-minus",
-                            "`-` flush against its right operand only reads as negation — \
-                             write `a - b` for subtraction, or start a new line",
-                        );
-                    }
-                    let m = if refused.is_none() {
-                        self.depth += 1;
-                        Some(self.open_before(lhs))
-                    } else {
-                        None
-                    };
-                    self.advance();
-                    self.skip_newlines();
-                    self.expr(r_bp);
-                    if let Some(m) = m {
-                        lhs = self.close(
-                            m,
-                            if matches!(k, T::DotDot | T::DotDotEq) {
-                                RangeExpr
-                            } else {
-                                BinaryExpr
-                            },
-                        );
-                    }
-                    lhs_is_cmp = is_cmp(k);
-                }
-            }
-        }
-        match refused {
-            Some(m) => self.close(m, ErrorTree),
-            None => lhs,
-        }
-    }
-
-    fn expr_atom(&mut self) -> MarkClosed {
-        match self.nth(0) {
-            T::Int | T::Float | T::True | T::False => {
-                let m = self.open();
-                self.advance();
-                self.close(m, LiteralExpr)
-            }
-            T::Ident => {
-                let m = self.open();
-                self.advance();
-                self.close(m, NameExpr)
-            }
-            T::Hole => {
-                let m = self.open();
-                self.advance();
-                self.close(m, HoleExpr)
-            }
-            T::Question => self.advance_with_error(
-                "bare-question",
-                "`?` marks an optional type; in an expression use `??`, `?.`, or prefix `try`",
-            ),
-            T::StringOpen => self.string_expr(),
-            T::LParen => self.paren_or_tuple(),
-            T::LBracket => self.list_or_map(),
-            T::LBrace => self.block(),
-            T::If => self.if_expr(),
-            T::Match => self.match_expr(),
-            T::Fn => self.closure_expr(),
-            T::Try => self.try_expr(),
-            T::Spawn => self.spawn_expr(),
-            T::Scope => self.scope_expr(),
-            T::Minus | T::Bang => {
-                let m = self.open();
-                if !self.flush_right() {
-                    let op = self.cur_text().to_string();
-                    self.err_here(
-                        "prefix-spacing",
-                        format!("prefix `{op}` must be flush against its operand"),
-                    );
-                }
-                self.advance();
-                self.expr(PREFIX_BP);
-                self.close(m, UnaryExpr)
-            }
-            // A word held for a future feature is one somebody meant as a
-            // name, and the parser takes it as a name where one is declared.
-            // Reading it as one here too is what lets `where + 1` stay a
-            // single expression instead of splitting into two statements and
-            // three more diagnostics. `do` is nobody's variable, so it stays
-            // an error tree.
-            T::Reserved | T::Opaque => {
-                let text = self.cur_text().to_string();
-                let is_do = text == "do";
-                let diagnostic = self.reserved_diagnostic();
-                self.diagnostics.push(diagnostic);
-                let m = self.open();
-                self.advance();
-                if matches!(text.as_str(), "defer" | "unsafe")
-                    && !self.at(T::Newline)
-                    && !self.at(T::RBrace)
-                    && !self.at_eof()
-                {
-                    self.expr(PREFIX_BP);
-                    self.close(m, ErrorTree)
-                } else {
-                    self.close(m, if is_do { ErrorTree } else { NameExpr })
-                }
-            }
-            T::Return | T::Break | T::Continue => self.jump(),
-            _ => self.advance_with_error("expected-expression", "expected an expression"),
-        }
-    }
-
-    fn paren_or_tuple(&mut self) -> MarkClosed {
-        let m = self.open();
-        self.advance();
-        let saved = self.set_nl(false);
-        self.skip_newlines();
-        if self.at(T::RParen) {
-            self.advance();
-            self.restore_nl(saved);
-            return self.close(m, TupleExpr);
-        }
-        self.expr(0);
-        self.skip_newlines();
-        let mut is_tuple = false;
-        while self.eat(T::Comma) {
-            is_tuple = true;
-            self.skip_newlines();
-            if self.at(T::RParen) {
-                break;
-            }
-            self.expr(0);
-            self.skip_newlines();
-        }
-        self.expect(T::RParen);
-        self.restore_nl(saved);
-        self.close(m, if is_tuple { TupleExpr } else { ParenExpr })
+        self.parse_rule(driver::Rule::Expression(min_bp))
     }
 
     fn member_name(&mut self) {
@@ -1288,330 +810,6 @@ impl<'s> Parser<'s> {
         } else {
             self.expect(T::Ident);
         }
-    }
-
-    fn list_or_map(&mut self) -> MarkClosed {
-        let m = self.open();
-        self.advance();
-        let saved = self.set_nl(false);
-        self.skip_newlines();
-        // Recover to this literal's own bracket: one error instead of three,
-        // without ending early on a nested `]` or running past a brace.
-        if self.at(T::Colon) {
-            self.err_here(
-                "map-entry-needs-a-key",
-                "a map entry needs a key before `:`; an empty map is `Map<K, V>()`",
-            );
-            let mut depth = 1usize;
-            while !self.at_eof() {
-                match self.nth(0) {
-                    T::LBracket | T::LParen | T::LBrace => depth += 1,
-                    T::RBracket | T::RParen if depth == 1 => break,
-                    T::RBrace => break,
-                    T::RBracket | T::RParen => depth -= 1,
-                    _ => {}
-                }
-                self.advance();
-            }
-            self.expect(T::RBracket);
-            self.restore_nl(saved);
-            return self.close(m, MapExpr);
-        }
-        if self.at(T::RBracket) {
-            self.advance();
-            self.restore_nl(saved);
-            return self.close(m, ListExpr);
-        }
-        let first = self.expr(0);
-        self.skip_newlines();
-        if self.at(T::Colon) {
-            let e = self.open_before(first);
-            self.advance();
-            self.skip_newlines();
-            self.expr(0);
-            self.close(e, MapEntry);
-            self.skip_newlines();
-            while self.eat(T::Comma) {
-                self.skip_newlines();
-                if self.at(T::RBracket) {
-                    break;
-                }
-                let e = self.open();
-                self.expr(0);
-                self.expect(T::Colon);
-                self.skip_newlines();
-                self.expr(0);
-                self.close(e, MapEntry);
-                self.skip_newlines();
-            }
-            self.expect(T::RBracket);
-            self.restore_nl(saved);
-            return self.close(m, MapExpr);
-        }
-        while self.eat(T::Comma) {
-            self.skip_newlines();
-            if self.at(T::RBracket) {
-                break;
-            }
-            self.expr(0);
-            self.skip_newlines();
-        }
-        self.expect(T::RBracket);
-        self.restore_nl(saved);
-        self.close(m, ListExpr)
-    }
-
-    fn arg_list(&mut self) {
-        let m = self.open();
-        self.expect(T::LParen);
-        let saved = self.set_nl(false);
-        loop {
-            self.skip_newlines();
-            if self.at(T::RParen) || self.at_eof() {
-                break;
-            }
-            let a = self.open();
-            // A label is a name, so a reserved word in that position is the
-            // same mistake as one in a field declaration and gets the same
-            // answer rather than being parsed as an expression.
-            if matches!(self.nth(0), T::Ident | T::Reserved | T::Opaque) && self.nth(1) == T::Colon
-            {
-                if matches!(self.nth(0), T::Reserved | T::Opaque) {
-                    let diagnostic = self.reserved_diagnostic();
-                    self.diagnostics.push(diagnostic);
-                }
-                self.advance();
-                self.advance();
-                self.skip_newlines();
-            }
-            if self.at(T::Amp) {
-                let r = self.open();
-                if !self.flush_right() {
-                    self.err_here(
-                        "amp-spacing",
-                        "`&` must be flush against the argument it mutates",
-                    );
-                }
-                self.advance();
-                self.expr(POSTFIX_BP);
-                self.close(r, RefExpr);
-            } else {
-                self.expr(0);
-            }
-            self.close(a, Arg);
-            self.skip_newlines();
-            if !self.eat(T::Comma) {
-                break;
-            }
-        }
-        self.expect(T::RParen);
-        self.restore_nl(saved);
-        self.close(m, ArgList);
-    }
-
-    fn if_expr(&mut self) -> MarkClosed {
-        let refusals = self.depth_refusals;
-        let m = self.open();
-        self.expect(T::If);
-        self.expr(0);
-        self.block();
-        // `else` on its own line is an error — spec/01's continuation list is
-        // "if and only if", and none of its rules reaches across to an `else`.
-        // But refusing to *read* it is what turned one mistake into four: the
-        // `if` lost its else branch and was blamed for producing no value, the
-        // else body was swallowed by statement recovery, and the function's own
-        // closing brace ended up reparented to the module. Say it once, take
-        // it, and read the rest of the program.
-        if !self.at(T::Else) && self.at_past_newlines(T::Else) {
-            let after_block = self.cur_span().start;
-            self.skip_newlines();
-            let at_else = self.cur_span();
-            self.diagnostics.push(
-                Diagnostic::error(
-                    "else-on-its-own-line",
-                    at_else,
-                    "`else` continues the line its `}` is on — write `} else {`",
-                )
-                .with_fixit(
-                    "bring it up to the closing brace",
-                    vec![TextEdit {
-                        span: Span::new(after_block, at_else.start),
-                        replacement: " ".into(),
-                    }],
-                    Applicability::MachineApplicable,
-                ),
-            );
-        }
-        if self.at(T::Else) {
-            self.advance();
-            if self.at(T::If) {
-                // `else if` is one more level of tree, so it counts as one:
-                // recursing straight back in walked past the bound, and a
-                // long chain of them overflowed a stack the CLI happens to
-                // make large and a library caller does not.
-                if self.depth_refusals != refusals {
-                    self.refuse_if_chain();
-                } else if self.depth >= MAX_NESTING - 1 {
-                    self.too_deep();
-                    self.refuse_if_chain();
-                } else {
-                    self.nested(Self::if_expr);
-                }
-            } else {
-                self.block();
-            }
-        }
-        self.close(
-            m,
-            if self.depth_refusals == refusals {
-                IfExpr
-            } else {
-                ErrorTree
-            },
-        )
-    }
-
-    fn refuse_if_chain(&mut self) -> MarkClosed {
-        let m = self.open();
-        let outer_depth = std::mem::replace(&mut self.depth, 0);
-        loop {
-            self.expect(T::If);
-            self.expr(0);
-            self.block();
-            if !self.at(T::Else) && self.at_past_newlines(T::Else) {
-                self.skip_newlines();
-            }
-            if !self.eat(T::Else) {
-                break;
-            }
-            if !self.at(T::If) {
-                self.block();
-                break;
-            }
-        }
-        self.depth = outer_depth;
-        self.close(m, ErrorTree)
-    }
-
-    fn match_expr(&mut self) -> MarkClosed {
-        let m = self.open();
-        self.expect(T::Match);
-        self.expr(0);
-        self.expect(T::LBrace);
-        let saved = self.set_nl(true);
-        loop {
-            while self.at(T::Newline) || self.at(T::Comma) {
-                self.advance();
-            }
-            if self.at(T::RBrace) || self.at_eof() {
-                break;
-            }
-            let before = self.pos;
-            self.match_arm();
-            if !self.at(T::Newline) && !self.at(T::Comma) && !self.at(T::RBrace) && !self.at_eof() {
-                self.err_here("expected", "expected a newline or `,` between match arms");
-                self.sync_stmt();
-            }
-            if self.pos == before {
-                self.advance();
-            }
-        }
-        self.expect(T::RBrace);
-        self.restore_nl(saved);
-        self.close(m, MatchExpr)
-    }
-
-    fn match_arm(&mut self) {
-        let m = self.open();
-        self.pattern();
-        if self.at(T::If) {
-            let g = self.open();
-            self.advance();
-            self.expr(0);
-            self.close(g, MatchGuard);
-        }
-        self.expect(T::FatArrow);
-        self.skip_newlines();
-        if self.at(T::LBrace) {
-            self.block();
-        } else {
-            self.expr(0);
-        }
-        self.close(m, MatchArm);
-    }
-
-    fn closure_expr(&mut self) -> MarkClosed {
-        let m = self.open();
-        self.expect(T::Fn);
-        let p = self.open();
-        self.expect(T::LParen);
-        let saved = self.set_nl(false);
-        loop {
-            self.skip_newlines();
-            if self.at(T::RParen) || self.at_eof() {
-                break;
-            }
-            let param = self.open();
-            self.pattern();
-            if self.eat(T::Colon) {
-                self.type_ref();
-            }
-            self.close(param, Param);
-            self.skip_newlines();
-            if !self.eat(T::Comma) {
-                break;
-            }
-        }
-        self.expect(T::RParen);
-        self.restore_nl(saved);
-        self.close(p, ParamList);
-        if self.at(T::Arrow) {
-            self.advance();
-            self.type_ref();
-        }
-        self.block();
-        self.close(m, ClosureExpr)
-    }
-
-    /// `spawn expr` starts a green thread and hands back its `Task`.
-    fn spawn_expr(&mut self) -> MarkClosed {
-        let m = self.open();
-        self.expect(T::Spawn);
-        if self.at(T::Newline) || self.at_eof() {
-            self.err_here(
-                "spawn-newline",
-                "`spawn` needs its expression on the same line",
-            );
-        } else {
-            self.expr(0);
-        }
-        self.close(m, SpawnExpr)
-    }
-
-    /// A structured scope, optionally checked for schedule independence.
-    fn scope_expr(&mut self) -> MarkClosed {
-        let m = self.open();
-        self.expect(T::Scope);
-        if self.at(T::Reserved) && self.cur_text() == "deterministic" {
-            self.advance();
-        }
-        self.block();
-        self.close(m, ScopeExpr)
-    }
-
-    fn try_expr(&mut self) -> MarkClosed {
-        let m = self.open();
-        self.expect(T::Try);
-        if self.at(T::Newline) || self.at_eof() {
-            self.err_here("try-newline", "`try` needs its operand on the same line");
-        } else {
-            // Unary level ([ADR-0043](../../../../docs/decisions/0043-try-precedence.md)):
-            // tighter than every binary operator, looser than every postfix
-            // one, so a chain is still marked once and `a + try f()` reads as
-            // written.
-            self.expr(PREFIX_BP);
-        }
-        self.close(m, TryExpr)
     }
 
     /// A hole whose contents are not an expression.
@@ -1673,46 +871,11 @@ impl<'s> Parser<'s> {
     }
 
     fn string_expr(&mut self) -> MarkClosed {
-        let m = self.open();
-        self.expect(T::StringOpen);
-        loop {
-            match self.nth(0) {
-                T::StringText => self.advance(),
-                T::HoleOpen => {
-                    let h = self.open();
-                    let brace = self.cur_span();
-                    self.advance();
-                    let saved = self.set_nl(false);
-                    let before = self.diagnostics.len();
-                    self.expr(0);
-                    if self.at(T::FormatSpec) {
-                        self.advance();
-                    }
-                    // Reaching the close means the contents were an expression,
-                    // typos and all, and their own diagnostics are the better
-                    // ones. Not reaching it means the `{` was read as code and
-                    // everything under it is about a program nobody wrote.
-                    if !self.at(T::HoleClose) {
-                        self.unparsed_hole(brace, before);
-                    }
-                    self.expect(T::HoleClose);
-                    self.restore_nl(saved);
-                    self.close(h, StringHole);
-                }
-                T::StringClose => {
-                    self.advance();
-                    break;
-                }
-                _ => break,
-            }
-        }
-        self.close(m, StringExpr)
+        self.parse_rule(driver::Rule::String)
     }
 
-    // ---- patterns ----
-
     fn pattern(&mut self) -> MarkClosed {
-        self.nested(Self::pattern_inner)
+        self.parse_rule(driver::Rule::Pattern)
     }
 
     /// How many tokens the signed integer at `n` takes, or zero.
@@ -1733,208 +896,8 @@ impl<'s> Parser<'s> {
         self.expect(T::Int);
     }
 
-    fn pattern_inner(&mut self) -> MarkClosed {
-        let lhs = self.pat_atom();
-        if self.at(T::Pipe) {
-            let m = self.open_before(lhs);
-            while self.eat(T::Pipe) {
-                self.skip_newlines();
-                self.pat_atom();
-            }
-            return self.close(m, OrPat);
-        }
-        lhs
-    }
-
-    fn pat_atom(&mut self) -> MarkClosed {
-        match self.nth(0) {
-            _ if self.signed_int_width(0) > 0 => {
-                let m = self.open();
-                let after = self.signed_int_width(0);
-                let ranged = matches!(self.nth(after), T::DotDot | T::DotDotEq);
-                self.signed_int();
-                if ranged {
-                    self.advance();
-                    self.signed_int();
-                    return self.close(m, RangePat);
-                }
-                self.close(m, LiteralPat)
-            }
-            T::True | T::False => {
-                let m = self.open();
-                self.advance();
-                self.close(m, LiteralPat)
-            }
-            T::StringOpen => {
-                let m = self.open();
-                self.string_expr();
-                self.close(m, LiteralPat)
-            }
-            T::LParen => {
-                let m = self.open();
-                self.advance();
-                let saved = self.set_nl(false);
-                loop {
-                    self.skip_newlines();
-                    if self.at(T::RParen) || self.at_eof() {
-                        break;
-                    }
-                    self.pattern();
-                    self.skip_newlines();
-                    if !self.eat(T::Comma) {
-                        break;
-                    }
-                }
-                self.expect(T::RParen);
-                self.restore_nl(saved);
-                self.close(m, TuplePat)
-            }
-            T::Ident => {
-                let m = self.open();
-                self.advance();
-                while self.at(T::Dot) {
-                    self.advance();
-                    self.expect(T::Ident);
-                }
-                if self.at(T::LParen) {
-                    self.pat_arg_list();
-                }
-                self.close(m, PathPat)
-            }
-            // A keyword in a binder remains a recovered name, so its use does not vanish.
-            word if word.is_word() => {
-                let diagnostic = self.name_keyword_diagnostic();
-                self.diagnostics.push(diagnostic);
-                let m = self.open();
-                self.advance();
-                self.close(m, PathPat)
-            }
-            _ => self.advance_with_error("expected-pattern", "expected a pattern"),
-        }
-    }
-
-    fn pat_arg_list(&mut self) {
-        let m = self.open();
-        self.expect(T::LParen);
-        let saved = self.set_nl(false);
-        loop {
-            self.skip_newlines();
-            if self.at(T::RParen) || self.at_eof() {
-                break;
-            }
-            if self.at(T::DotDot) {
-                let r = self.open();
-                self.advance();
-                self.close(r, RestPat);
-            } else {
-                let a = self.open();
-                if matches!(self.nth(0), T::Ident | T::Reserved | T::Opaque)
-                    && self.nth(1) == T::Colon
-                {
-                    if matches!(self.nth(0), T::Reserved | T::Opaque) {
-                        let diagnostic = self.reserved_diagnostic();
-                        self.diagnostics.push(diagnostic);
-                    }
-                    self.advance();
-                    self.advance();
-                    self.skip_newlines();
-                    self.pattern();
-                } else {
-                    self.pattern();
-                }
-                self.close(a, PatArg);
-            }
-            self.skip_newlines();
-            if !self.eat(T::Comma) {
-                break;
-            }
-        }
-        self.expect(T::RParen);
-        self.restore_nl(saved);
-        self.close(m, PatArgList);
-    }
-
-    // ---- types ----
-
     fn type_ref(&mut self) -> MarkClosed {
-        self.nested_in(true, Self::type_ref_inner)
-    }
-
-    fn type_ref_inner(&mut self) -> MarkClosed {
-        let mut ty = match self.nth(0) {
-            T::Fn => {
-                let m = self.open();
-                self.advance();
-                self.expect(T::LParen);
-                let saved = self.set_nl(false);
-                loop {
-                    self.skip_newlines();
-                    if self.at(T::RParen) || self.at_eof() {
-                        break;
-                    }
-                    self.type_ref();
-                    self.skip_newlines();
-                    if !self.eat(T::Comma) {
-                        break;
-                    }
-                }
-                self.expect(T::RParen);
-                self.restore_nl(saved);
-                if self.at(T::Arrow) {
-                    self.advance();
-                    self.type_ref();
-                }
-                if self.at(T::Uses) {
-                    self.type_uses_row();
-                }
-                self.close(m, FnType)
-            }
-            T::LParen => {
-                let m = self.open();
-                self.advance();
-                let saved = self.set_nl(false);
-                loop {
-                    self.skip_newlines();
-                    if self.at(T::RParen) || self.at_eof() {
-                        break;
-                    }
-                    self.type_ref();
-                    self.skip_newlines();
-                    if !self.eat(T::Comma) {
-                        break;
-                    }
-                }
-                self.expect(T::RParen);
-                self.restore_nl(saved);
-                self.close(m, TupleType)
-            }
-            T::Ident => {
-                let m = self.open();
-                self.advance();
-                while self.at(T::Dot) {
-                    self.advance();
-                    self.expect(T::Ident);
-                }
-                if self.at(T::Lt) {
-                    self.type_arg_list();
-                }
-                self.close(m, PathType)
-            }
-            T::Reserved | T::Opaque => self.reserved_error(),
-            _ => self.advance_with_error("expected-type", "expected a type"),
-        };
-        while self.eat(T::Question) {
-            let optional = self.open_before(ty);
-            ty = self.close(optional, OptionalType);
-        }
-        if self.at(T::QuestionQuestion) {
-            self.err_here(
-                "optional-type-nesting",
-                "`??` is the or-else operator, not two optional-type suffixes — write the outer layer as `Option<T?>`",
-            );
-            self.advance();
-        }
-        ty
+        self.parse_rule(driver::Rule::Type)
     }
 
     /// Whether the current `<...>(` is the call suffix rather than comparison.
@@ -1970,39 +933,7 @@ impl<'s> Parser<'s> {
     }
 
     fn type_arg_list(&mut self) -> MarkClosed {
-        let m = self.open();
-        self.expect(T::Lt);
-        let saved = self.set_nl(false);
-        loop {
-            self.skip_newlines();
-            if self.at_eof() {
-                break;
-            }
-            // `Foo<>` is one refusal. Reading the `>` as a type consumed it,
-            // and then the list had no closer either — two sentences for one
-            // mistake. `>` is a closing bracket only here, so the guard is
-            // here rather than in `is_closer`, where a comparison would meet
-            // it.
-            if self.at(T::Gt) {
-                break;
-            }
-            self.type_ref();
-            self.skip_newlines();
-            if !self.eat(T::Comma) {
-                break;
-            }
-            // A trailing comma is allowed in every other comma-separated list
-            // Wizzy has, so it is allowed here too — after a comma, which is
-            // what makes it trailing. `Foo<>` is not a list with a trailing
-            // comma, and is not Wizzy.
-            self.skip_newlines();
-            if self.at(T::Gt) {
-                break;
-            }
-        }
-        self.expect(T::Gt);
-        self.restore_nl(saved);
-        self.close(m, TypeArgList)
+        self.parse_rule(driver::Rule::TypeArguments)
     }
 }
 
@@ -2313,6 +1244,77 @@ mod tests {
         );
         assert_eq!(parse_codes(&deep), vec!["nesting-limit"]);
         reconstructs(&deep);
+    }
+
+    #[test]
+    fn nested_grammar_uses_the_default_thread_stack() {
+        std::thread::spawn(|| {
+            for (prefix, suffix, count) in [("[", "]", 240), ("(", ")", 240), ("f(", ")", 120)] {
+                parse_ok(&format!(
+                    "fn main() {{\n    {}0{}\n}}\n",
+                    prefix.repeat(count),
+                    suffix.repeat(count)
+                ));
+            }
+            parse_ok(&format!(
+                "fn f(value: {}Int{}) {{}}\n",
+                "List<".repeat(240),
+                ">".repeat(240)
+            ));
+            parse_ok(&format!(
+                "fn f({}value{}: Int) {{}}\n",
+                "(".repeat(240),
+                ")".repeat(240)
+            ));
+            parse_ok(&format!(
+                "fn main() {{ f<{}Int{}>(0) }}\n",
+                "List<".repeat(240),
+                ">".repeat(240)
+            ));
+            parse_ok(&format!(
+                "fn main() {{ {}{{ 0 }} }}\n",
+                "if true { 0 } else ".repeat(200)
+            ));
+            parse_ok(&format!(
+                "fn main() {{ {}0{} }}\n",
+                "while true { ".repeat(200),
+                " }".repeat(200)
+            ));
+        })
+        .join()
+        .expect("nested grammar parses on the default stack");
+    }
+
+    #[test]
+    fn grammar_continuations_preserve_mixed_contexts_and_following_items() {
+        std::thread::spawn(|| {
+            let mut expression = "0".to_string();
+            for level in 0..80 {
+                expression = match level % 8 {
+                    0 => format!("({expression})"),
+                    1 => format!("[\"key\": {expression}]"),
+                    2 => format!("f(value: {expression})"),
+                    3 => format!("if true {{ {expression} }} else {{ 0 }}"),
+                    4 => format!("match 0 {{ _ if true => {expression} }}"),
+                    5 => format!("fn((value): (Int)) -> Int {{ {expression} }}"),
+                    6 => format!("\"value {{{expression}}}\""),
+                    _ => format!("match 0 {{ \"{{{expression}}}\" => 0 }}"),
+                };
+            }
+            let source = format!("fn main() {{\n    {expression}\n}}\nfn later() {{ 1 }}\n");
+            let parsed = parse_ok(&source);
+            assert_eq!(
+                parsed
+                    .tree
+                    .nodes
+                    .iter()
+                    .filter(|node| node.kind == FnItem)
+                    .count(),
+                2
+            );
+        })
+        .join()
+        .expect("mixed grammar contexts resume on the default stack");
     }
 
     fn parse_codes(source: &str) -> Vec<&'static str> {

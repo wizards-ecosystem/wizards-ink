@@ -1394,71 +1394,89 @@ impl Session {
         })
     }
 
-    fn place_projection_type(&self, index: usize, expr: ExprId) -> Option<(Ty, bool)> {
+    fn place_projection_type(&self, index: usize, mut expr: ExprId) -> Option<(Ty, bool)> {
         let module = &self.modules[index].lowered.module;
         let tables = &self.checked.module_tables[index];
-        match &module.expr(expr).kind {
-            ast::ExprKind::Name(name) => {
-                let at = module.expr(expr).span.start;
-                let found = tables.expr_tys.get(&expr).cloned().or_else(|| {
-                    self.binding_at(index, name, at)
-                        .map(|binding| binding.ty.clone())
-                });
-                found.map(|ty| (ty, false))
+        let mut projections = Vec::new();
+        let mut ty = loop {
+            match &module.expr(expr).kind {
+                ast::ExprKind::Name(name) => {
+                    let at = module.expr(expr).span.start;
+                    break tables.expr_tys.get(&expr).cloned().or_else(|| {
+                        self.binding_at(index, name, at)
+                            .map(|binding| binding.ty.clone())
+                    })?;
+                }
+                ast::ExprKind::Field {
+                    base,
+                    optional: false,
+                    ..
+                }
+                | ast::ExprKind::Index { base, .. } => {
+                    projections.push(expr);
+                    expr = *base;
+                }
+                _ => break tables.expr_tys.get(&expr)?.clone(),
             }
-            ast::ExprKind::Field {
-                base,
-                name,
-                optional: false,
-            } => {
-                let (base_ty, derived) = self.place_projection_type(index, *base)?;
-                let Ty::Struct(id, args) = base_ty else {
-                    return None;
-                };
-                let info = self.checked.world.struct_info(id);
-                info.fields
-                    .iter()
-                    .find(|(field, _)| field == &name.text)
-                    .map(|(_, ty)| (ty.instantiate(&args), derived))
-            }
-            ast::ExprKind::Index { base, .. } => {
-                let (base_ty, derived) = self.place_projection_type(index, *base)?;
-                let kind = tables.index_kind.get(&expr).copied();
-                let (ty, through_map) = index_projection(&base_ty, kind)?;
-                Some((ty, derived || through_map))
-            }
-            _ => tables.expr_tys.get(&expr).cloned().map(|ty| (ty, false)),
+        };
+        let mut derived = false;
+        for expr in projections.into_iter().rev() {
+            ty = match &module.expr(expr).kind {
+                ast::ExprKind::Field { name, .. } => {
+                    let Ty::Struct(id, args) = ty else {
+                        return None;
+                    };
+                    self.checked
+                        .world
+                        .struct_info(id)
+                        .fields
+                        .iter()
+                        .find(|(field, _)| field == &name.text)?
+                        .1
+                        .instantiate(&args)
+                }
+                ast::ExprKind::Index { .. } => {
+                    let kind = tables.index_kind.get(&expr).copied();
+                    let (next, through_map) = index_projection(&ty, kind)?;
+                    derived |= through_map;
+                    next
+                }
+                _ => unreachable!("only field and index projections are queued"),
+            };
         }
+        Some((ty, derived))
     }
 
-    fn mutable_place(&self, index: usize, expr: ExprId) -> bool {
+    fn mutable_place(&self, index: usize, mut expr: ExprId) -> bool {
         let module = &self.modules[index].lowered.module;
         let tables = &self.checked.module_tables[index];
-        match &module.expr(expr).kind {
-            ast::ExprKind::Name(name) => {
-                let at = module.expr(expr).span.start;
-                match tables.name_res.get(&expr) {
-                    Some(NameRes::Local(_)) => self.binding_assignable(index, name, at),
-                    Some(NameRes::Capture(capture)) => {
-                        self.mutable_capture(index, name, at, *capture)
-                    }
-                    None if !tables.closures.keys().any(|closure| {
-                        let span = module.expr(*closure).span;
-                        span.start <= at && at <= span.end
-                    }) =>
-                    {
-                        self.binding_assignable(index, name, at)
-                    }
-                    _ => false,
+        loop {
+            match &module.expr(expr).kind {
+                ast::ExprKind::Name(name) => {
+                    let at = module.expr(expr).span.start;
+                    return match tables.name_res.get(&expr) {
+                        Some(NameRes::Local(_)) => self.binding_assignable(index, name, at),
+                        Some(NameRes::Capture(capture)) => {
+                            self.mutable_capture(index, name, at, *capture)
+                        }
+                        None if !tables.closures.keys().any(|closure| {
+                            let span = module.expr(*closure).span;
+                            span.start <= at && at <= span.end
+                        }) =>
+                        {
+                            self.binding_assignable(index, name, at)
+                        }
+                        _ => false,
+                    };
                 }
+                ast::ExprKind::Field {
+                    base,
+                    optional: false,
+                    ..
+                }
+                | ast::ExprKind::Index { base, .. } => expr = *base,
+                _ => return false,
             }
-            ast::ExprKind::Field {
-                base,
-                optional: false,
-                ..
-            }
-            | ast::ExprKind::Index { base, .. } => self.mutable_place(index, *base),
-            _ => false,
         }
     }
 
@@ -2820,37 +2838,38 @@ fn sarif_results(found: &[FileDiagnostic], sources: &[(String, String)]) -> Vec<
 }
 
 fn hole_shape_matches(candidate: &Ty, expected: &Ty) -> bool {
-    match (candidate, expected) {
-        (Ty::Param(_), _) | (_, Ty::Param(_)) | (Ty::Error, _) | (_, Ty::Error) => true,
-        (Ty::List(a), Ty::List(b))
-        | (Ty::Set(a), Ty::Set(b))
-        | (Ty::Deque(a), Ty::Deque(b))
-        | (Ty::Heap(a), Ty::Heap(b))
-        | (Ty::Task(a), Ty::Task(b))
-        | (Ty::Chan(a), Ty::Chan(b)) => hole_shape_matches(a, b),
-        (Ty::Map(ak, av), Ty::Map(bk, bv)) => {
-            hole_shape_matches(ak, bk) && hole_shape_matches(av, bv)
+    let mut pending = vec![(candidate, expected)];
+    while let Some((candidate, expected)) = pending.pop() {
+        match (candidate, expected) {
+            (Ty::Param(_), _) | (_, Ty::Param(_)) | (Ty::Error, _) | (_, Ty::Error) => {}
+            (Ty::List(a), Ty::List(b))
+            | (Ty::Set(a), Ty::Set(b))
+            | (Ty::Deque(a), Ty::Deque(b))
+            | (Ty::Heap(a), Ty::Heap(b))
+            | (Ty::Task(a), Ty::Task(b))
+            | (Ty::Chan(a), Ty::Chan(b)) => pending.push((a, b)),
+            (Ty::Map(ak, av), Ty::Map(bk, bv)) => {
+                pending.push((av, bv));
+                pending.push((ak, bk));
+            }
+            (Ty::Tuple(a), Ty::Tuple(b)) if a.len() == b.len() => {
+                pending.extend(a.iter().zip(b).rev());
+            }
+            (Ty::Fn(ap, ar), Ty::Fn(bp, br)) if ap.len() == bp.len() => {
+                pending.push((ar, br));
+                pending.extend(ap.iter().zip(bp).rev());
+            }
+            (Ty::Struct(a, aa), Ty::Struct(b, ba)) if a == b && aa.len() == ba.len() => {
+                pending.extend(aa.iter().zip(ba).rev());
+            }
+            (Ty::Enum(a, aa), Ty::Enum(b, ba)) if a == b && aa.len() == ba.len() => {
+                pending.extend(aa.iter().zip(ba).rev());
+            }
+            _ if candidate == expected => {}
+            _ => return false,
         }
-        (Ty::Tuple(a), Ty::Tuple(b)) => {
-            a.len() == b.len() && a.iter().zip(b).all(|(a, b)| hole_shape_matches(a, b))
-        }
-        (Ty::Fn(ap, ar), Ty::Fn(bp, br)) => {
-            ap.len() == bp.len()
-                && ap.iter().zip(bp).all(|(a, b)| hole_shape_matches(a, b))
-                && hole_shape_matches(ar, br)
-        }
-        (Ty::Struct(a, aa), Ty::Struct(b, ba)) => {
-            a == b
-                && aa.len() == ba.len()
-                && aa.iter().zip(ba).all(|(a, b)| hole_shape_matches(a, b))
-        }
-        (Ty::Enum(a, aa), Ty::Enum(b, ba)) => {
-            a == b
-                && aa.len() == ba.len()
-                && aa.iter().zip(ba).all(|(a, b)| hole_shape_matches(a, b))
-        }
-        _ => candidate == expected,
     }
+    true
 }
 
 /// SARIF wants a URI, and a Windows path is not one.
@@ -2938,6 +2957,27 @@ fn at(lines: &LineIndex, offset: u32) -> At {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hole_shape_matching_retains_wildcards_at_depth() {
+        std::thread::spawn(|| {
+            let mut candidate = Ty::Param(0);
+            let mut expected = Ty::Int;
+            for _ in 0..20_000 {
+                candidate = Ty::List(Box::new(candidate));
+                expected = Ty::List(Box::new(expected));
+            }
+            assert!(hole_shape_matches(&candidate, &expected));
+            assert!(hole_shape_matches(&expected, &candidate));
+            assert!(!hole_shape_matches(&candidate, &Ty::Bool));
+            while let (Ty::List(a), Ty::List(b)) = (candidate, expected) {
+                candidate = *a;
+                expected = *b;
+            }
+        })
+        .join()
+        .expect("hole matching fits the ordinary thread stack");
+    }
 
     #[test]
     fn deeply_nested_referenced_types_fit_a_small_host_stack() {

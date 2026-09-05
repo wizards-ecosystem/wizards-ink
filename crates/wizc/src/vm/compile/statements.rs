@@ -1,0 +1,154 @@
+use super::*;
+
+impl<'a> Compiler<'a> {
+    pub(super) fn stmt(&mut self, stmt: ast::Stmt) {
+        let span = stmt.span;
+        let mark = self.mark();
+        self.defer(move |this| this.release(mark));
+        match stmt.kind {
+            ast::StmtKind::Let { target, value, .. } => self.after_temp(value, move |this, reg| {
+                this.bind(target, reg, span);
+                this.abandon(span);
+            }),
+            ast::StmtKind::Assign { target, op, value } => self.assign(target, op, value, span),
+            ast::StmtKind::Expr(expr) => self.after_temp(expr, move |this, _| this.abandon(span)),
+            ast::StmtKind::Loop(loop_kind) => self.loop_stmt(loop_kind, span),
+            ast::StmtKind::Assert { cond, message } => self.assertion(cond, message, span),
+        }
+    }
+
+    fn assertion(&mut self, cond: ExprId, message: Option<ExprId>, span: Span) {
+        let compared = match &self.ast(self.module()).expr(cond).kind {
+            ExprKind::Binary { op, lhs, rhs } if message.is_none() && op.is_comparison() => {
+                Some((*op, *lhs, *rhs))
+            }
+            _ => None,
+        };
+        if let Some((op, lhs, rhs)) = compared {
+            let start = self.temps(4);
+            let lead = self.program.intern_string("assertion failed: ");
+            self.emit(Op::Str(start, lead), span);
+            self.after_expr(lhs, start + 1, move |this| {
+                let middle = this.program.intern_string(&format!(" {} ", op.spelling()));
+                this.emit(Op::Str(start + 2, middle), span);
+                this.after_expr(rhs, start + 3, move |this| {
+                    let reg = this.temp();
+                    let compare = match op {
+                        BinOp::Eq => Op::Eq(reg, start + 1, start + 3),
+                        BinOp::Ne => Op::Ne(reg, start + 1, start + 3),
+                        BinOp::Lt => Op::Lt(reg, start + 1, start + 3),
+                        BinOp::Le => Op::Le(reg, start + 1, start + 3),
+                        BinOp::Gt => Op::Gt(reg, start + 1, start + 3),
+                        _ => Op::Ge(reg, start + 1, start + 3),
+                    };
+                    this.emit(compare, span);
+                    this.assert_test(reg, Some(start), message, span);
+                });
+            });
+        } else {
+            self.after_temp(cond, move |this, reg| {
+                this.assert_test(reg, None, message, span)
+            });
+        }
+    }
+
+    fn assert_test(&mut self, cond: Reg, sides: Option<Reg>, message: Option<ExprId>, span: Span) {
+        let pass = self.emit(Op::JumpIfTrue(cond, 0), span);
+        let finish = move |this: &mut Self, message| {
+            this.emit(Op::Panic(message), span);
+            let after = this.here();
+            this.patch(pass, after);
+        };
+        match (message, sides) {
+            (Some(message), _) => self.after_temp(message, finish),
+            (None, Some(start)) => {
+                let reg = self.temp();
+                self.emit(Op::Concat(reg, start, 4), span);
+                finish(self, reg);
+            }
+            (None, None) => {
+                let pool = self.program.intern_string("assertion failed");
+                let reg = self.temp();
+                self.emit(Op::Str(reg, pool), span);
+                finish(self, reg);
+            }
+        }
+    }
+
+    fn assign(&mut self, target: ExprId, op: Option<BinOp>, value: ExprId, span: Span) {
+        let module = self.module();
+        if let ExprKind::Tuple(targets) = self.ast(module).expr(target).kind.clone() {
+            self.after_temp(value, move |this, source| {
+                let clear_mark = this.mark();
+                let stale = this.temp();
+                let targets = this.flatten_tuple_targets(&targets);
+                let aliases: Vec<_> = targets.iter().map(|(target, _)| *target).collect();
+                this.defer(move |this| {
+                    this.release(clear_mark);
+                    this.tuple_assign(targets.into_iter(), source);
+                });
+                this.clear_tuple_target_aliases(aliases.into_iter(), stale, span);
+            });
+            return;
+        }
+        self.place_of(
+            target,
+            Box::new(move |this, (root, path)| {
+                let direct = this.program.paths[path as usize].is_empty();
+                let finish = move |this: &mut Self, new| {
+                    if direct {
+                        this.emit(Op::Store(root, new), span);
+                    } else {
+                        this.emit(Op::WritePath(root, path, new), span);
+                    }
+                };
+                if let Some(op) = op {
+                    let current = this.temp();
+                    if direct {
+                        this.emit(Op::Load(current, root), span);
+                    } else {
+                        let base = this.temp();
+                        this.emit(Op::Load(base, root), span);
+                        this.emit(Op::ReadPlace(current, base, path), span);
+                    }
+                    this.after_temp(value, move |this, rhs| {
+                        let dst = this.temp();
+                        let float = this.is_float(value);
+                        let compound = match (op, float) {
+                            (BinOp::Add, false) => Op::AddInt(dst, current, rhs),
+                            (BinOp::Sub, false) => Op::SubInt(dst, current, rhs),
+                            (BinOp::Mul, false) => Op::MulInt(dst, current, rhs),
+                            (BinOp::Div, false) => Op::DivInt(dst, current, rhs),
+                            (BinOp::Rem, false) => Op::RemInt(dst, current, rhs),
+                            (BinOp::Add, true) => Op::AddFloat(dst, current, rhs),
+                            (BinOp::Sub, true) => Op::SubFloat(dst, current, rhs),
+                            (BinOp::Mul, true) => Op::MulFloat(dst, current, rhs),
+                            (BinOp::Div, true) => Op::DivFloat(dst, current, rhs),
+                            (BinOp::Rem, true) => Op::RemFloat(dst, current, rhs),
+                            _ => unreachable!("compound assignment is arithmetic"),
+                        };
+                        this.emit(compound, span);
+
+                        finish(this, dst);
+                    });
+                } else {
+                    this.after_temp(value, finish);
+                }
+            }),
+        );
+    }
+
+    fn tuple_assign(&mut self, mut targets: std::vec::IntoIter<(ExprId, Vec<Proj>)>, source: Reg) {
+        if let Some((target, source_path)) = targets.next() {
+            self.place_of(
+                target,
+                Box::new(move |this, (root, path)| {
+                    let source_path = this.program.intern_path(source_path);
+                    let span = this.ast(this.module()).expr(target).span;
+                    this.emit(Op::TupleWrite(root, path, source, source_path), span);
+                    this.tuple_assign(targets, source);
+                }),
+            );
+        }
+    }
+}

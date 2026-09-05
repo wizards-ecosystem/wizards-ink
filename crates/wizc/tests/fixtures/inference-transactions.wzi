@@ -1,0 +1,36 @@
+struct Gate {
+    marker: Int
+}
+
+fn integer(_gate: Gate, action: fn(Int) -> Int) -> Int {
+    action(1)
+}
+
+fn text(_gate: Gate, action: fn(String) -> String) -> String {
+    action("word")
+}
+
+fn flag(_gate: Gate, action: fn(Bool) -> Bool) -> Bool {
+    action(true)
+}
+
+fn extra(_gate: Gate, action: fn(Int) -> Int, value: Int) -> Int {
+    action(value)
+}
+
+fn main() uses io {
+    let outer = 1
+    let gate = Gate(marker: 0)
+    let answer = gate.integer(fn(value) {
+        var values = [value, outer]
+        for inout item in &values {
+            item = item + outer
+        }
+        var total = 0
+        for item in values {
+            total = total + item
+        }
+        total
+    })
+    print("{answer}")
+}

@@ -12,6 +12,55 @@ fn idempotent(source: &str) -> String {
     once
 }
 
+#[test]
+fn legal_nesting_formats_on_an_ordinary_stack() {
+    std::thread::spawn(|| {
+        let sources = [
+            format!(
+                "fn inspect() {{\nlet value = {}0{}\n}}\n",
+                "[".repeat(240),
+                "]".repeat(240)
+            ),
+            format!(
+                "fn inspect(value: {}Int{}) {{}}\n",
+                "List<".repeat(120),
+                ">".repeat(120)
+            ),
+            format!(
+                "fn inspect({}_{}: Int) {{}}\n",
+                "Some(".repeat(120),
+                ")".repeat(120)
+            ),
+            format!(
+                "fn inspect() {{\n{}0{}\n}}\n",
+                "f(".repeat(80),
+                ")".repeat(80)
+            ),
+            format!(
+                "fn inspect() {{\n{}0\n{}}}\n",
+                "{\n".repeat(100),
+                "}\n".repeat(100)
+            ),
+            format!(
+                "fn inspect() {{\n{}0{}\n}}\n",
+                "if true { ".repeat(60),
+                " } else { 0 }".repeat(60)
+            ),
+            format!(
+                "fn inspect() {{\n{}0{}\n}}\n",
+                "fn() { ".repeat(80),
+                " }".repeat(80)
+            ),
+        ];
+        for source in sources {
+            let once = format(&source).expect("legal nesting formats");
+            assert_eq!(format(&once).expect("formatted source formats"), once);
+        }
+    })
+    .join()
+    .expect("formatter construction fits the ordinary thread stack");
+}
+
 const EXPLICIT_OPTION_FORMS: &str = include_str!(
     "../../tests/fixtures/embedded/layout-inputs/type-syntax/explicit_option_forms-01.wzi"
 );

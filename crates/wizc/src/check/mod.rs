@@ -8,6 +8,7 @@ pub mod inhabited;
 pub mod linear;
 mod naming;
 pub mod traits;
+mod transaction;
 pub mod types;
 pub mod world;
 
@@ -165,7 +166,7 @@ struct ConstGraph {
 
 /// Everything the interpreter needs to run one module's bodies without
 /// re-resolving names or types.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, PartialEq)]
 pub struct ModuleTables {
     pub diagnostics: Vec<Diagnostic>,
     pub name_res: HashMap<ast::ExprId, NameRes>,
@@ -214,7 +215,7 @@ pub(crate) struct StorageRoot {
 
 /// A `???`: a place the program does not fill in yet, and the type that
 /// belongs there ([docs/design/compiler-architecture.md]).
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Hole {
     pub expr: ast::ExprId,
     pub span: crate::span::Span,
@@ -223,7 +224,7 @@ pub struct Hole {
 
 /// One name a body introduces: a `let`, a `var`, a parameter, or a pattern
 /// binding, with the source range it can be named over.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Binding {
     pub name: String,
     pub ty: types::Ty,
@@ -251,7 +252,7 @@ pub enum NameRes {
     StructCtor(StructId),
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct CallRes {
     pub target: CallTarget,
     /// One entry per callee parameter, in parameter order.
@@ -294,7 +295,7 @@ pub fn index_projection(base: &Ty, kind: Option<IndexKind>) -> Option<(Ty, bool)
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum PatRes {
     Binding(u32),
     Variant {
@@ -308,7 +309,7 @@ pub enum PatRes {
 }
 
 /// Frame layout for one body (function, test, or closure).
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct BodyInfo {
     pub slots: u32,
     pub slot_tys: Vec<types::Ty>,
@@ -316,7 +317,7 @@ pub struct BodyInfo {
     pub cells: HashSet<u32>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ClosureInfo {
     pub escaping: bool,
     pub captures: Vec<CaptureSource>,

@@ -10,6 +10,15 @@
 //! source order, then defaults in parameter order. Two backends that disagree
 //! about order would disagree about output.
 
+mod calls;
+mod expr;
+mod loops;
+mod patterns;
+mod places;
+mod statements;
+mod values;
+mod walk;
+
 use std::collections::HashMap;
 
 use crate::ast::{self, BinOp, ExprId, ExprKind, PatId, StrPart, UnOp};
@@ -68,6 +77,7 @@ fn compile_validated(checked: &Checked, units: &[ModuleUnit]) -> Program {
             ..Program::default()
         },
         frames: Vec::new(),
+        work: Vec::new(),
         pending: Vec::new(),
         closures: HashMap::new(),
         defaults: HashMap::new(),
@@ -224,6 +234,7 @@ struct Compiler<'a> {
     units: &'a [ModuleUnit<'a>],
     program: Program,
     frames: Vec<FrameBuilder>,
+    work: Vec<walk::Step<'a>>,
     pending: Vec<Pending>,
     closures: HashMap<(u32, u32), BodyId>,
     defaults: HashMap<(u32, u32), BodyId>,
@@ -727,7 +738,7 @@ impl<'a> Compiler<'a> {
         }
 
         let result = self.temp();
-        self.expr(body, result);
+        self.walk_expr(body, result);
         if !matches!(self.ast(module).expr(body).kind, ExprKind::Block(_)) {
             self.abandon(self.ast(module).expr(body).span);
         }
@@ -813,358 +824,9 @@ impl<'a> Compiler<'a> {
 
     // ---- expressions ----
 
-    fn expr_temp(&mut self, expr: ExprId) -> Reg {
-        let dst = self
-            .tables(self.module())
-            .linear_temps
-            .get(&expr)
-            .copied()
-            .unwrap_or_else(|| self.temp());
-        self.expr(expr, dst);
-        dst
-    }
-
     fn move_into(&mut self, dst: Reg, src: Reg, span: Span) {
         if dst != src {
             self.emit(Op::Move(dst, src), span);
-        }
-    }
-
-    fn expr(&mut self, expr: ExprId, dst: Reg) {
-        let scalar = self
-            .tables(self.module())
-            .expr_tys
-            .get(&expr)
-            .and_then(scalar_type);
-        self.set_scalar_hint(dst, scalar);
-        self.expr_inner(expr, dst);
-        self.clear_scalar_hint(dst);
-    }
-
-    fn expr_inner(&mut self, expr: ExprId, dst: Reg) {
-        let module = self.module();
-        let ty = self.tables(module).expr_tys.get(&expr);
-        let resource = ty.is_some_and(|ty| self.checked.world.holds_resource(ty));
-        self.note_resource(dst, resource);
-        let span = self.ast(module).expr(expr).span;
-        let kind = self.ast(module).expr(expr).kind.clone();
-        match kind {
-            ExprKind::Missing => unreachable!("missing expressions never survive checking"),
-            ExprKind::Int(n) => {
-                self.emit(Op::Int(dst, n), span);
-            }
-            ExprKind::Float(f) => {
-                self.emit(Op::Float(dst, f), span);
-            }
-            ExprKind::Bool(b) => {
-                self.emit(Op::Bool(dst, b), span);
-            }
-            ExprKind::Str(parts) => self.string(&parts, dst, span),
-            ExprKind::Name(_) => self.resolved_name(expr, dst, span),
-            ExprKind::Field { base, optional, .. } => {
-                if self.tables(module).name_res.contains_key(&expr) {
-                    return self.resolved_name(expr, dst, span);
-                }
-                let mark = self.mark();
-                let base_reg = self.expr_temp(base);
-                let index = self.tables(module).field_res[&expr];
-                if !optional {
-                    self.emit(Op::Project(dst, base_reg, index), span);
-                    self.abandon(span);
-                    self.release(mark);
-                    return;
-                }
-                // `?.` short-circuits: the whole chain is `None`.
-                let option = self.checked.world.option;
-                let is_some = self.temp();
-                self.emit(Op::IsVariant(is_some, base_reg, option, 0), span);
-                let to_none = self.emit(Op::JumpIfFalse(is_some, 0), span);
-                self.emit(Op::Project(base_reg, base_reg, 0), span);
-                self.emit(Op::Project(dst, base_reg, index), span);
-                self.rewrap_optional(expr, dst, span);
-                let to_end = self.emit(Op::Jump(0), span);
-                let none_at = self.here();
-                self.patch(to_none, none_at);
-                self.emit(Op::None(dst), span);
-                let end = self.here();
-                self.patch(to_end, end);
-                self.abandon(span);
-                self.release(mark);
-            }
-            ExprKind::MethodCall {
-                base,
-                args,
-                optional,
-                ..
-            } => {
-                let target = self.tables(module).call_res.get(&expr).map(|r| r.target);
-                if matches!(target, Some(CallTarget::Value)) {
-                    self.call_field_value(expr, base, &args, optional, dst, span);
-                } else {
-                    self.call(expr, Some(base), &args, optional, dst, span);
-                }
-            }
-            ExprKind::Call { callee, args, .. } => {
-                let target = self.tables(module).call_res.get(&expr).map(|r| r.target);
-                if let Some(CallTarget::Value) = target {
-                    return self.call_value(callee, &args, dst, span);
-                }
-                // `a.f(b)` parses as a call of a field expression; the checker
-                // says which is the receiver.
-                let receiver = match &self.ast(module).expr(callee).kind {
-                    ExprKind::Field { base, .. }
-                        if !self.tables(module).name_res.contains_key(&callee) =>
-                    {
-                        Some(*base)
-                    }
-                    _ => None,
-                };
-                self.call(expr, receiver, &args, false, dst, span);
-            }
-            ExprKind::Index { .. } => {
-                let mark = self.mark();
-                let (base, projs) = self.path_of(expr);
-                let path = self.program.intern_path(projs);
-                self.emit(Op::ReadPath(dst, base, path), span);
-                self.release(mark);
-            }
-            ExprKind::Range {
-                start,
-                end,
-                inclusive,
-            } => {
-                let mark = self.mark();
-                let fields = self.temps(3);
-                self.expr(start, fields);
-                self.expr(end, fields + 1);
-                self.emit(Op::Bool(fields + 2, inclusive), span);
-                self.emit(
-                    Op::Call(dst, Callee::Struct(self.checked.world.range), fields, 3, 0),
-                    span,
-                );
-                self.release(mark);
-            }
-            ExprKind::Unary { op, operand } => {
-                let mark = self.mark();
-                let src = self.expr_temp(operand);
-                let op = match (op, self.is_float(operand)) {
-                    (UnOp::Neg, true) => Op::NegFloat(dst, src),
-                    (UnOp::Neg, false) => Op::NegInt(dst, src),
-                    (UnOp::Not, _) => Op::Not(dst, src),
-                };
-                self.emit(op, span);
-                self.release(mark);
-            }
-            ExprKind::Binary { op, lhs, rhs } => self.binary(op, lhs, rhs, dst, span),
-            ExprKind::If {
-                cond,
-                then_branch,
-                else_branch,
-            } => {
-                let mark = self.mark();
-                let cond_reg = self.expr_temp(cond);
-                self.release(mark);
-                let jump_else = self.emit(Op::JumpIfFalse(cond_reg, 0), span);
-                self.expr(then_branch, dst);
-                let jump_end = self.emit(Op::Jump(0), span);
-                let else_at = self.here();
-                self.patch(jump_else, else_at);
-                match else_branch {
-                    Some(other) => self.expr(other, dst),
-                    None => {
-                        self.emit(Op::Unit(dst), span);
-                    }
-                }
-                let end = self.here();
-                self.patch(jump_end, end);
-            }
-            ExprKind::Match { scrutinee, arms } => {
-                let mark = self.mark();
-                let value = self.expr_temp(scrutinee);
-                let mut ends = Vec::new();
-                for arm in &arms {
-                    let mut fails = Vec::new();
-                    self.initialize_wildcards(arm.pat, span);
-                    self.pattern(arm.pat, value, &mut fails, span);
-                    if let Some(guard) = arm.guard {
-                        let guard_mark = self.mark();
-                        let guard_reg = self.expr_temp(guard);
-                        self.release(guard_mark);
-                        fails.push(self.emit(Op::JumpIfFalse(guard_reg, 0), span));
-                    }
-                    self.expr(arm.body, dst);
-                    if !matches!(self.ast(module).expr(arm.body).kind, ExprKind::Block(_)) {
-                        self.abandon(self.ast(module).expr(arm.body).span);
-                    }
-                    ends.push(self.emit(Op::Jump(0), span));
-                    let next = self.here();
-                    for fail in fails {
-                        self.patch(fail, next);
-                    }
-                }
-                // Exhaustiveness is proved, so the fall-through is unreachable;
-                // a unit keeps the register defined for the verifier's sake.
-                self.emit(Op::Unit(dst), span);
-                let end = self.here();
-                for jump in ends {
-                    self.patch(jump, end);
-                }
-                self.release(mark);
-            }
-            ExprKind::Block(block) => {
-                for stmt in &block.stmts {
-                    self.stmt(stmt);
-                }
-                match block.tail {
-                    Some(tail) => self.expr(tail, dst),
-                    None => {
-                        self.emit(Op::Unit(dst), span);
-                    }
-                }
-                self.abandon(span);
-            }
-            ExprKind::Closure { .. } => {
-                let body = self.closure_body(module, expr);
-                let info = self.tables(module).closures.get(&expr);
-                let escaping = info.map(|c| c.escaping).unwrap_or(false);
-                let capture_cells = info.map(|c| c.capture_cells.clone()).unwrap_or_default();
-                let sources: Vec<CaptureSrc> = info
-                    .map(|c| c.captures.clone())
-                    .unwrap_or_default()
-                    .iter()
-                    .enumerate()
-                    .map(|(index, source)| {
-                        // Exactly the tree-walker's rule: a non-escaping closure
-                        // shares the frame's cell, an escaping one takes a copy —
-                        // boxed only when it mutates what it captured.
-                        let boxed = capture_cells.contains(&(index as u32));
-                        match (source, escaping, boxed) {
-                            (crate::check::CaptureSource::Local(slot), false, _) => {
-                                CaptureSrc::LocalShared(*slot)
-                            }
-                            (crate::check::CaptureSource::Local(slot), true, true) => {
-                                CaptureSrc::LocalBoxed(*slot)
-                            }
-                            (crate::check::CaptureSource::Local(slot), true, false) => {
-                                CaptureSrc::LocalCopy(*slot)
-                            }
-                            (crate::check::CaptureSource::Capture(outer), false, _) => {
-                                CaptureSrc::CaptureShared(*outer)
-                            }
-                            (crate::check::CaptureSource::Capture(outer), true, true) => {
-                                CaptureSrc::CaptureBoxed(*outer)
-                            }
-                            (crate::check::CaptureSource::Capture(outer), true, false) => {
-                                CaptureSrc::CaptureCopy(*outer)
-                            }
-                        }
-                    })
-                    .collect();
-                let captures = self.program.intern_captures(sources);
-                self.emit(Op::Closure(dst, body, captures), span);
-            }
-            ExprKind::Hole => {
-                let expected = self.checked.tables(module).expr_tys.get(&expr).cloned();
-                let text =
-                    crate::interp::eval::hole_message(&self.checked.world, expected.as_ref());
-                let pool = self.program.intern_string(&text);
-                let reg = self.temp();
-                self.emit(Op::Str(reg, pool), span);
-                self.emit(Op::Panic(reg), span);
-            }
-            ExprKind::Spawn(thunk) => {
-                let mark = self.mark();
-                let f = self.expr_temp(thunk);
-                self.emit(Op::Spawn(dst, f), span);
-                self.release(mark);
-            }
-            ExprKind::Scope { body, .. } => {
-                self.emit(Op::ScopeEnter, span);
-                self.frame().scopes += 1;
-                self.expr(body, dst);
-                self.frame().scopes -= 1;
-                self.emit(Op::ScopeExit, span);
-            }
-            ExprKind::Break | ExprKind::Continue => {
-                self.abandon(span);
-                let depth = self.frame().loops.last().expect("a loop").scopes;
-                self.exit_scopes(depth, span);
-                let at = self.emit(Op::Jump(0), span);
-                let loop_ = self.frame().loops.last_mut().expect("a loop");
-                if matches!(kind, ExprKind::Break) {
-                    loop_.breaks.push(at);
-                } else {
-                    loop_.continues.push(at);
-                }
-            }
-            ExprKind::Return(value) => {
-                let reg = match value {
-                    Some(value) => self.expr_temp(value),
-                    Option::None => {
-                        let reg = self.temp();
-                        self.emit(Op::Unit(reg), span);
-                        reg
-                    }
-                };
-                self.commit_active_inout(span);
-                self.abandon(span);
-                self.exit_scopes(0, span);
-                self.emit(Op::Return(reg), span);
-            }
-            ExprKind::Try(inner) => {
-                let mark = self.mark();
-                let value = self.expr_temp(inner);
-                let result = self.checked.world.result;
-                let is_err = self.temp();
-                self.emit(Op::IsVariant(is_err, value, result, 1), span);
-                let skip = self.emit(Op::JumpIfFalse(is_err, 0), span);
-                self.commit_active_inout(span);
-                self.abandon(span);
-                self.exit_scopes(0, span);
-                self.emit(Op::Return(value), span);
-                let ok_at = self.here();
-                self.patch(skip, ok_at);
-                self.emit(Op::Project(dst, value, 0), span);
-                self.release(mark);
-            }
-            ExprKind::List(elems) => {
-                let mark = self.mark();
-                let values: Vec<Reg> = elems.iter().map(|elem| self.expr_temp(*elem)).collect();
-                let start = self.temps(elems.len() as u32);
-                for (index, value) in values.into_iter().enumerate() {
-                    self.move_into(start + index as u32, value, span);
-                }
-                self.emit(Op::List(dst, start, elems.len() as u32), span);
-                self.release(mark);
-            }
-            ExprKind::Tuple(elems) => {
-                let mark = self.mark();
-                let values: Vec<Reg> = elems.iter().map(|elem| self.expr_temp(*elem)).collect();
-                let start = self.temps(elems.len() as u32);
-                for (index, value) in values.into_iter().enumerate() {
-                    self.move_into(start + index as u32, value, span);
-                }
-                self.emit(Op::Tuple(dst, start, elems.len() as u32), span);
-                self.release(mark);
-            }
-            ExprKind::MapLit(entries) => {
-                let mark = self.mark();
-                let values: Vec<(Reg, Reg)> = entries
-                    .iter()
-                    .map(|(key, value)| (self.expr_temp(*key), self.expr_temp(*value)))
-                    .collect();
-                let start = self.temps(entries.len() as u32 * 2);
-                for (index, (key, value)) in values.into_iter().enumerate() {
-                    self.move_into(start + index as u32 * 2, key, span);
-                    self.move_into(start + index as u32 * 2 + 1, value, span);
-                }
-                let cleanup_displaced = self.tables(self.module()).linear_exprs.contains_key(&expr);
-                self.emit(
-                    Op::MapLit(dst, start, entries.len() as u32, cleanup_displaced),
-                    span,
-                );
-                self.release(mark);
-            }
         }
     }
 
@@ -1198,473 +860,11 @@ impl<'a> Compiler<'a> {
         }
     }
 
-    fn string(&mut self, parts: &[StrPart], dst: Reg, span: Span) {
-        if parts.len() == 1
-            && let StrPart::Text(text) = &parts[0]
-        {
-            let index = self.program.intern_string(text);
-            self.emit(Op::Str(dst, index), span);
-            return;
-        }
-        if parts.is_empty() {
-            let index = self.program.intern_string("");
-            self.emit(Op::Str(dst, index), span);
-            return;
-        }
-        let mark = self.mark();
-        let start = self.temps(parts.len() as u32);
-        for (index, part) in parts.iter().enumerate() {
-            let reg = start + index as u32;
-            match part {
-                StrPart::Text(text) => {
-                    let pool = self.program.intern_string(text);
-                    self.emit(Op::Str(reg, pool), span);
-                }
-                StrPart::Hole { expr, format, .. } => {
-                    self.expr(*expr, reg);
-                    if let Some(spec) = format {
-                        let index = self.program.intern_spec(*spec);
-                        self.emit(Op::Format(reg, reg, index), span);
-                    }
-                }
-            }
-        }
-        self.emit(Op::Concat(dst, start, parts.len() as u32), span);
-        self.release(mark);
-    }
-
-    fn binary(&mut self, op: BinOp, lhs: ExprId, rhs: ExprId, dst: Reg, span: Span) {
-        match op {
-            BinOp::And | BinOp::Or => {
-                self.expr(lhs, dst);
-                let jump = match op {
-                    BinOp::And => self.emit(Op::JumpIfFalse(dst, 0), span),
-                    _ => self.emit(Op::JumpIfTrue(dst, 0), span),
-                };
-                self.expr(rhs, dst);
-                let end = self.here();
-                self.patch(jump, end);
-            }
-            BinOp::OrElse => {
-                let option = self.checked.world.option;
-                let mark = self.mark();
-                let left = self.expr_temp(lhs);
-                let is_some = self.temp();
-                self.emit(Op::IsVariant(is_some, left, option, 0), span);
-                let to_default = self.emit(Op::JumpIfFalse(is_some, 0), span);
-                self.emit(Op::Project(dst, left, 0), span);
-                let jump_end = self.emit(Op::Jump(0), span);
-                let default_at = self.here();
-                self.patch(to_default, default_at);
-                self.expr(rhs, dst);
-                let end = self.here();
-                self.patch(jump_end, end);
-                self.release(mark);
-            }
-            _ => {
-                let mark = self.mark();
-                let a = self.expr_temp(lhs);
-                if !self.is_float(lhs)
-                    && let ExprKind::Int(value) = self.ast(self.module()).expr(rhs).kind
-                {
-                    let immediate = match op {
-                        BinOp::Add => Some(Op::AddIntImm(dst, a, value)),
-                        BinOp::Sub => Some(Op::SubIntImm(dst, a, value)),
-                        BinOp::Mul => Some(Op::MulIntImm(dst, a, value)),
-                        BinOp::Div => Some(Op::DivIntImm(dst, a, value)),
-                        BinOp::Rem => Some(Op::RemIntImm(dst, a, value)),
-                        _ => None,
-                    };
-                    if let Some(immediate) = immediate {
-                        self.emit(immediate, span);
-                        self.release(mark);
-                        return;
-                    }
-                }
-                let b = self.expr_temp(rhs);
-                let float = self.is_float(lhs);
-                let op = match (op, float) {
-                    (BinOp::Add, false) => Op::AddInt(dst, a, b),
-                    (BinOp::Sub, false) => Op::SubInt(dst, a, b),
-                    (BinOp::Mul, false) => Op::MulInt(dst, a, b),
-                    (BinOp::Div, false) => Op::DivInt(dst, a, b),
-                    (BinOp::Rem, false) => Op::RemInt(dst, a, b),
-                    (BinOp::Add, true) => Op::AddFloat(dst, a, b),
-                    (BinOp::Sub, true) => Op::SubFloat(dst, a, b),
-                    (BinOp::Mul, true) => Op::MulFloat(dst, a, b),
-                    (BinOp::Div, true) => Op::DivFloat(dst, a, b),
-                    (BinOp::Rem, true) => Op::RemFloat(dst, a, b),
-                    (BinOp::Eq, _) => Op::Eq(dst, a, b),
-                    (BinOp::Ne, _) => Op::Ne(dst, a, b),
-                    (BinOp::Lt, _) => Op::Lt(dst, a, b),
-                    (BinOp::Le, _) => Op::Le(dst, a, b),
-                    (BinOp::Gt, _) => Op::Gt(dst, a, b),
-                    (BinOp::Ge, _) => Op::Ge(dst, a, b),
-                    (BinOp::And | BinOp::Or | BinOp::OrElse, _) => unreachable!("handled above"),
-                };
-                self.emit(op, span);
-                self.release(mark);
-            }
-        }
-    }
-
     /// Arithmetic opcodes are picked by static type: the checker recorded which
     /// expressions are `Float`, so nothing is re-derived here.
     fn is_float(&self, expr: ExprId) -> bool {
         let module = self.module();
         self.tables(module).float_exprs.contains(&expr)
-    }
-
-    // ---- places ----
-
-    /// Splits an lvalue into a base register and a projection chain, emitting
-    /// the code that evaluates each index in source order.
-    fn path_of(&mut self, expr: ExprId) -> (Reg, Vec<Proj>) {
-        let module = self.module();
-        let mut steps: Vec<ExprId> = Vec::new();
-        let mut cursor = expr;
-        loop {
-            match &self.ast(module).expr(cursor).kind {
-                ExprKind::Field { base, .. }
-                    if !self.tables(module).name_res.contains_key(&cursor) =>
-                {
-                    steps.push(cursor);
-                    cursor = *base;
-                }
-                ExprKind::Index { base, .. } => {
-                    steps.push(cursor);
-                    cursor = *base;
-                }
-                _ => break,
-            }
-        }
-        steps.reverse();
-        let base = self.expr_temp(cursor);
-        let mut projs = Vec::new();
-        for step in steps {
-            match self.ast(module).expr(step).kind.clone() {
-                ExprKind::Field { .. } => {
-                    projs.push(Proj::Field(self.tables(module).field_res[&step]));
-                }
-                ExprKind::Index { index, .. } => {
-                    let kind = self.tables(module).index_kind[&step];
-                    match kind {
-                        IndexKind::ListIndex => projs.push(Proj::Index(self.expr_temp(index))),
-                        IndexKind::MapKey => projs.push(Proj::Key(self.expr_temp(index))),
-                        IndexKind::ListSlice => {
-                            projs.push(Proj::Slice(self.expr_temp(index)));
-                        }
-                    }
-                }
-                _ => unreachable!("path step is a field or an index"),
-            }
-        }
-        (base, projs)
-    }
-
-    /// The root binding of an assignable place, plus its projections.
-    fn place_of(&mut self, expr: ExprId) -> (Root, u32) {
-        let module = self.module();
-        let mut steps: Vec<ExprId> = Vec::new();
-        let mut cursor = expr;
-        loop {
-            match &self.ast(module).expr(cursor).kind {
-                ExprKind::Field { base, .. }
-                    if !self.tables(module).name_res.contains_key(&cursor) =>
-                {
-                    steps.push(cursor);
-                    cursor = *base;
-                }
-                ExprKind::Index { base, .. } => {
-                    steps.push(cursor);
-                    cursor = *base;
-                }
-                _ => break,
-            }
-        }
-        steps.reverse();
-        let root = match self.tables(module).name_res.get(&cursor).copied() {
-            Some(NameRes::Local(slot)) => Root::Local(slot),
-            Some(NameRes::Capture(index)) => Root::Capture(index),
-            other => unreachable!("an assignable place roots at a binding, got {other:?}"),
-        };
-        let mut projs = Vec::new();
-        for step in steps {
-            match self.ast(module).expr(step).kind.clone() {
-                ExprKind::Field { .. } => {
-                    projs.push(Proj::Field(self.tables(module).field_res[&step]));
-                }
-                ExprKind::Index { index, .. } => match self.tables(module).index_kind[&step] {
-                    IndexKind::ListIndex => projs.push(Proj::Index(self.expr_temp(index))),
-                    IndexKind::MapKey => projs.push(Proj::Key(self.expr_temp(index))),
-                    IndexKind::ListSlice => {
-                        projs.push(Proj::Slice(self.expr_temp(index)));
-                    }
-                },
-                _ => unreachable!("path step is a field or an index"),
-            }
-        }
-        (root, self.program.intern_path(projs))
-    }
-
-    /// Literal Range loop bounds stay unnormalized so an inclusive `Int.MAX`
-    /// endpoint remains representable.
-    fn range(&mut self, expr: ExprId, _span: Span) -> (Reg, Reg, bool) {
-        let module = self.module();
-        match self.ast(module).expr(expr).kind.clone() {
-            ExprKind::Range {
-                start,
-                end,
-                inclusive,
-            } => {
-                let start_reg = self.expr_temp(start);
-                let end_reg = self.expr_temp(end);
-                (start_reg, end_reg, inclusive)
-            }
-            _ => unreachable!("a literal Range loop has a Range expression"),
-        }
-    }
-
-    // ---- calls ----
-
-    fn call_value(&mut self, callee: ExprId, args: &[ast::Arg], dst: Reg, span: Span) {
-        let mark = self.mark();
-        let callee_reg = self.expr_temp(callee);
-        let values: Vec<Reg> = args.iter().map(|arg| self.expr_temp(arg.value)).collect();
-        let start = self.temps(args.len() as u32);
-        for (index, value) in values.into_iter().enumerate() {
-            self.move_into(start + index as u32, value, span);
-        }
-        self.emit(
-            Op::Call(dst, Callee::Value(callee_reg), start, args.len() as u32, 0),
-            span,
-        );
-        self.release(mark);
-    }
-
-    fn call_field_value(
-        &mut self,
-        expr: ExprId,
-        base: ExprId,
-        args: &[ast::Arg],
-        optional: bool,
-        dst: Reg,
-        span: Span,
-    ) {
-        let module = self.module();
-        let mark = self.mark();
-        let callee = self.expr_temp(base);
-        let mut none_jump = None;
-        if optional {
-            let is_some = self.temp();
-            self.emit(
-                Op::IsVariant(is_some, callee, self.checked.world.option, 0),
-                span,
-            );
-            none_jump = Some(self.emit(Op::JumpIfFalse(is_some, 0), span));
-            self.emit(Op::Project(callee, callee, 0), span);
-        }
-        let field = self.tables(module).field_res[&expr];
-        self.emit(Op::Project(callee, callee, field), span);
-        let values: Vec<Reg> = args.iter().map(|arg| self.expr_temp(arg.value)).collect();
-        let start = self.temps(args.len() as u32);
-        for (index, value) in values.into_iter().enumerate() {
-            self.move_into(start + index as u32, value, span);
-        }
-        self.emit(
-            Op::Call(dst, Callee::Value(callee), start, args.len() as u32, 0),
-            span,
-        );
-        if optional {
-            self.rewrap_optional(expr, dst, span);
-            let to_end = self.emit(Op::Jump(0), span);
-            let none_at = self.here();
-            self.patch(none_jump.expect("optional call has a jump"), none_at);
-            self.emit(Op::None(dst), span);
-            let end = self.here();
-            self.patch(to_end, end);
-        }
-        self.abandon(span);
-        self.release(mark);
-    }
-
-    fn call(
-        &mut self,
-        expr: ExprId,
-        receiver: Option<ExprId>,
-        args: &[ast::Arg],
-        optional: bool,
-        dst: Reg,
-        span: Span,
-    ) {
-        let module = self.module();
-        let res = self.tables(module).call_res[&expr].clone();
-        let mark = self.mark();
-
-        let takes_receiver = res.args.iter().any(|s| matches!(s, ArgSource::Receiver));
-        let first_inout = match res.target {
-            CallTarget::Fn(id) => self
-                .checked
-                .world
-                .fn_info(id)
-                .params
-                .first()
-                .is_some_and(|p| p.inout),
-            CallTarget::Builtin(id) => self.checked.world.builtin(id).first_inout,
-            _ => false,
-        };
-        let direct_fn = match res.target {
-            CallTarget::Fn(id) => Some(id),
-            _ => None,
-        };
-
-        // The window comes first so a place can be moved straight into it:
-        // ownership passes to the callee, and the value it mutates is held
-        // nowhere else ([docs/design/memory.md]).
-        let window = self.temps(res.args.len() as u32);
-        let slot_of = |want: &dyn Fn(&ArgSource) -> bool| {
-            res.args
-                .iter()
-                .position(want)
-                .map(|param| (window + param as u32, param as u32))
-        };
-        let mut writebacks = Vec::new();
-        let mut filled: Vec<bool> = vec![false; res.args.len()];
-        // A place is *checked* where it is written and *taken* only once every
-        // argument has been evaluated. The hole a take leaves must not exist
-        // while anything else can run: a later argument could read the root,
-        // or leave the call expression entirely on a failing `try`.
-        let mut takes: Vec<(Reg, Root, u32, Span)> = Vec::new();
-
-        // Receiver first, leftmost in source; `?.` short-circuits here.
-        let mut receiver_reg = Option::None;
-        let mut none_jump = Option::None;
-        if let Some(base) = receiver.filter(|_| takes_receiver) {
-            let seat = slot_of(&|s| matches!(s, ArgSource::Receiver));
-            if first_inout {
-                // A place trap points at the place, not at the call that took it.
-                let at = self.ast(module).expr(base).span;
-                let (root, path) = self.place_of(base);
-                let (slot, param) = seat.expect("an inout receiver is a parameter");
-                self.emit(Op::CheckPlace(root, path), at);
-                takes.push((slot, root, path, at));
-                filled[param as usize] = true;
-                writebacks.push(Writeback {
-                    param,
-                    root,
-                    path,
-                    span: at,
-                });
-            } else {
-                let reg = self.expr_temp(base);
-                if optional {
-                    let option = self.checked.world.option;
-                    let is_some = self.temp();
-                    self.emit(Op::IsVariant(is_some, reg, option, 0), span);
-                    none_jump = Some(self.emit(Op::JumpIfFalse(is_some, 0), span));
-                    self.emit(Op::Project(reg, reg, 0), span);
-                }
-                receiver_reg = Some(reg);
-            }
-        }
-
-        // Given arguments, in source order; `&x` becomes a place.
-        let mut given: Vec<Reg> = Vec::with_capacity(args.len());
-        for (index, arg) in args.iter().enumerate() {
-            if arg.is_ref {
-                let at = self.ast(module).expr(arg.value).span;
-                let (root, path) = self.place_of(arg.value);
-                let index = index as u32;
-                let (slot, param) = slot_of(&|s| matches!(s, ArgSource::Given(i) if *i == index))
-                    .expect("a `&` argument is a parameter");
-                self.emit(Op::CheckPlace(root, path), at);
-                takes.push((slot, root, path, at));
-                filled[param as usize] = true;
-                writebacks.push(Writeback {
-                    param,
-                    root,
-                    path,
-                    span: at,
-                });
-                given.push(slot);
-            } else {
-                let source = ArgSource::Given(index as u32);
-                let param = res
-                    .args
-                    .iter()
-                    .position(|candidate| *candidate == source)
-                    .expect("a given argument fills one parameter");
-                let borrow = direct_fn
-                    .filter(|id| !self.checked.world.fn_info(*id).params[param].inout)
-                    .and_then(|_| self.borrowable_local(arg.value));
-                if let Some(root) = borrow {
-                    let reg = self.temp();
-                    self.emit(Op::Borrow(reg, root), self.ast(module).expr(arg.value).span);
-                    given.push(reg);
-                } else {
-                    given.push(self.expr_temp(arg.value));
-                }
-            }
-        }
-
-        for (param, source) in res.args.iter().enumerate() {
-            let slot = window + param as u32;
-            if filled[param] {
-                continue;
-            }
-            match source {
-                ArgSource::Receiver => {
-                    self.emit(Op::Dup(slot, receiver_reg.expect("receiver")), span);
-                }
-                ArgSource::Given(index) => {
-                    self.emit(Op::Dup(slot, given[*index as usize]), span);
-                }
-                ArgSource::Default(default) => {
-                    let callee_module = match res.target {
-                        CallTarget::Fn(id) => self.checked.world.fn_info(id).module,
-                        _ => module,
-                    };
-                    let body = self.default_body(callee_module, *default);
-                    let resource = self
-                        .tables(callee_module)
-                        .expr_tys
-                        .get(default)
-                        .is_some_and(|ty| self.checked.world.holds_resource(ty));
-                    self.note_resource(slot, resource);
-                    self.emit(Op::CallDefault(slot, body), span);
-                }
-            }
-        }
-
-        for (slot, root, path, at) in takes {
-            self.emit(Op::TakePlace(slot, root, path), at);
-        }
-
-        let callee = match res.target {
-            CallTarget::Fn(id) => Callee::Fn(id),
-            CallTarget::Builtin(id) => Callee::Builtin(id),
-            CallTarget::StructCtor(id) => Callee::Struct(id),
-            CallTarget::Variant(enm, index) => Callee::Variant(enm, index),
-            CallTarget::Value => unreachable!("value calls are compiled separately"),
-        };
-        let table = self.program.intern_writebacks(writebacks);
-        self.emit(
-            Op::Call(dst, callee, window, res.args.len() as u32, table),
-            span,
-        );
-
-        if optional {
-            self.rewrap_optional(expr, dst, span);
-            let jump_end = self.emit(Op::Jump(0), span);
-            if let Some(jump) = none_jump {
-                let none_at = self.here();
-                self.patch(jump, none_at);
-                self.emit(Op::None(dst), span);
-            }
-            let end = self.here();
-            self.patch(jump_end, end);
-        }
-        self.release(mark);
     }
 
     fn borrowable_local(&self, expr: ExprId) -> Option<Root> {
@@ -1675,380 +875,6 @@ impl<'a> Compiler<'a> {
         match self.tables(module).name_res.get(&expr).copied() {
             Some(NameRes::Local(slot)) => Some(Root::Local(slot)),
             _ => None,
-        }
-    }
-
-    // ---- patterns ----
-
-    fn initialize_wildcards(&mut self, pat: PatId, span: Span) {
-        let module = self.module();
-        match self.ast(module).pat(pat).kind.clone() {
-            ast::PatKind::Wildcard(_) => {
-                if let Some(PatRes::Binding(slot)) = self.tables(module).pat_res.get(&pat) {
-                    let mark = self.mark();
-                    let unit = self.temp();
-                    self.emit(Op::Unit(unit), span);
-                    self.emit(Op::Store(Root::Local(*slot), unit), span);
-                    self.release(mark);
-                }
-            }
-            ast::PatKind::Tuple(parts) | ast::PatKind::Or(parts) => {
-                for part in parts {
-                    self.initialize_wildcards(part, span);
-                }
-            }
-            ast::PatKind::Path {
-                args: Some(args), ..
-            } => {
-                for arg in args.args {
-                    self.initialize_wildcards(arg.pat, span);
-                }
-            }
-            _ => {}
-        }
-    }
-
-    /// Emits the tests for one pattern. Every jump pushed onto `fails` goes to
-    /// the next arm.
-    fn pattern(&mut self, pat: PatId, value: Reg, fails: &mut Vec<usize>, span: Span) {
-        let module = self.module();
-        match self.ast(module).pat(pat).kind.clone() {
-            ast::PatKind::Missing => {}
-            ast::PatKind::Wildcard(_) => {
-                if let Some(PatRes::Binding(slot)) = self.tables(module).pat_res.get(&pat) {
-                    self.emit(Op::Store(Root::Local(*slot), value), span);
-                }
-            }
-            ast::PatKind::LitInt(n) => {
-                let mark = self.mark();
-                let expected = self.temp();
-                let same = self.temp();
-                self.emit(Op::Int(expected, n), span);
-                self.emit(Op::Eq(same, value, expected), span);
-                fails.push(self.emit(Op::JumpIfFalse(same, 0), span));
-                self.release(mark);
-            }
-            ast::PatKind::LitBool(b) => {
-                let mark = self.mark();
-                let expected = self.temp();
-                let same = self.temp();
-                self.emit(Op::Bool(expected, b), span);
-                self.emit(Op::Eq(same, value, expected), span);
-                fails.push(self.emit(Op::JumpIfFalse(same, 0), span));
-                self.release(mark);
-            }
-            ast::PatKind::LitStr(text) => {
-                let mark = self.mark();
-                let pool = self.program.intern_string(&text);
-                let expected = self.temp();
-                let same = self.temp();
-                self.emit(Op::Str(expected, pool), span);
-                self.emit(Op::Eq(same, value, expected), span);
-                fails.push(self.emit(Op::JumpIfFalse(same, 0), span));
-                self.release(mark);
-            }
-            ast::PatKind::Range { lo, hi, inclusive } => {
-                let mark = self.mark();
-                let bound = self.temp();
-                let test = self.temp();
-                self.emit(Op::Int(bound, lo), span);
-                self.emit(Op::Ge(test, value, bound), span);
-                fails.push(self.emit(Op::JumpIfFalse(test, 0), span));
-                self.emit(Op::Int(bound, hi), span);
-                let op = if inclusive {
-                    Op::Le(test, value, bound)
-                } else {
-                    Op::Lt(test, value, bound)
-                };
-                self.emit(op, span);
-                fails.push(self.emit(Op::JumpIfFalse(test, 0), span));
-                self.release(mark);
-            }
-            ast::PatKind::Tuple(elems) => {
-                let mark = self.mark();
-                for (index, elem) in elems.iter().enumerate() {
-                    let part = self.temp();
-                    self.emit(Op::Project(part, value, index as u32), span);
-                    self.pattern(*elem, part, fails, span);
-                }
-                self.release(mark);
-            }
-            ast::PatKind::Or(alts) => {
-                // Each alternative that matches jumps to the shared body.
-                let mut hits = Vec::new();
-                let mut last_fails = Vec::new();
-                for (index, alt) in alts.iter().enumerate() {
-                    let mut alt_fails = Vec::new();
-                    self.pattern(*alt, value, &mut alt_fails, span);
-                    if index + 1 == alts.len() {
-                        last_fails = alt_fails;
-                    } else {
-                        hits.push(self.emit(Op::Jump(0), span));
-                        let next = self.here();
-                        for fail in alt_fails {
-                            self.patch(fail, next);
-                        }
-                    }
-                }
-                fails.extend(last_fails);
-                let body = self.here();
-                for hit in hits {
-                    self.patch(hit, body);
-                }
-            }
-            ast::PatKind::Path { args, .. } => {
-                match self.tables(module).pat_res.get(&pat).cloned() {
-                    Some(PatRes::Binding(slot)) => {
-                        self.emit(Op::Store(Root::Local(slot), value), span);
-                    }
-                    Some(PatRes::Variant { enm, variant }) => {
-                        let mark = self.mark();
-                        let test = self.temp();
-                        self.emit(Op::IsVariant(test, value, enm, variant), span);
-                        fails.push(self.emit(Op::JumpIfFalse(test, 0), span));
-                        if let Some(pat_args) = args {
-                            for (index, arg) in pat_args.args.iter().enumerate() {
-                                let part = self.temp();
-                                self.emit(Op::Project(part, value, index as u32), span);
-                                self.pattern(arg.pat, part, fails, span);
-                            }
-                        }
-                        self.release(mark);
-                    }
-                    Some(PatRes::Struct { fields, .. }) => {
-                        let mark = self.mark();
-                        for (index, sub) in fields {
-                            let part = self.temp();
-                            self.emit(Op::Project(part, value, index), span);
-                            self.pattern(sub, part, fails, span);
-                        }
-                        self.release(mark);
-                    }
-                    Option::None => {}
-                }
-            }
-        }
-    }
-
-    /// A `let` pattern, which the checker proved cannot fail.
-    fn bind(&mut self, pat: PatId, value: Reg, span: Span) {
-        let module = self.module();
-        match self.ast(module).pat(pat).kind.clone() {
-            ast::PatKind::Wildcard(_) => {
-                if let Some(PatRes::Binding(slot)) = self.tables(module).pat_res.get(&pat) {
-                    self.emit(Op::Store(Root::Local(*slot), value), span);
-                }
-            }
-            ast::PatKind::Missing => {}
-            ast::PatKind::Tuple(elems) => {
-                let mark = self.mark();
-                for (index, elem) in elems.iter().enumerate() {
-                    let part = self.temp();
-                    self.emit(Op::Project(part, value, index as u32), span);
-                    self.bind(*elem, part, span);
-                }
-                self.release(mark);
-            }
-            ast::PatKind::Path { .. } => match self.tables(module).pat_res.get(&pat).cloned() {
-                Some(PatRes::Binding(slot)) => {
-                    self.emit(Op::Store(Root::Local(slot), value), span);
-                }
-                Some(PatRes::Struct { fields, .. }) => {
-                    let mark = self.mark();
-                    for (index, sub) in fields {
-                        let part = self.temp();
-                        self.emit(Op::Project(part, value, index), span);
-                        self.bind(sub, part, span);
-                    }
-                    self.release(mark);
-                }
-                _ => {}
-            },
-            _ => {
-                if let Some(PatRes::Binding(slot)) = self.tables(module).pat_res.get(&pat) {
-                    let slot = *slot;
-                    self.emit(Op::Store(Root::Local(slot), value), span);
-                }
-            }
-        }
-    }
-
-    // ---- statements ----
-
-    fn stmt(&mut self, stmt: &ast::Stmt) {
-        let span = stmt.span;
-        let mark = self.mark();
-        match &stmt.kind {
-            ast::StmtKind::Let { target, value, .. } => {
-                let reg = self.expr_temp(*value);
-                self.bind(*target, reg, span);
-                self.abandon(span);
-            }
-            ast::StmtKind::Assign { target, op, value } => self.assign(*target, *op, *value, span),
-            ast::StmtKind::Expr(expr) => {
-                self.expr_temp(*expr);
-                self.abandon(span);
-            }
-            ast::StmtKind::Loop(loop_kind) => self.loop_stmt(loop_kind, span),
-            ast::StmtKind::Assert { cond, message } => {
-                // A comparison with no message of its own keeps its two sides,
-                // so a failure can say what they were — the reference
-                // interpreter does the same, and the two texts are gated
-                // against each other.
-                let compared = match &self.ast(self.module()).expr(*cond).kind {
-                    ExprKind::Binary { op, lhs, rhs }
-                        if message.is_none() && op.is_comparison() =>
-                    {
-                        Some((*op, *lhs, *rhs))
-                    }
-                    _ => Option::None,
-                };
-                let (cond_reg, sides) = match compared {
-                    Some((op, lhs, rhs)) => {
-                        // The four pieces of the message sit in consecutive
-                        // registers because `Concat` reads a window, so the
-                        // operands are compiled straight into their places
-                        // rather than compared and then copied.
-                        let start = self.temps(4);
-                        let lead = self.program.intern_string("assertion failed: ");
-                        self.emit(Op::Str(start, lead), span);
-                        self.expr(lhs, start + 1);
-                        let middle = self.program.intern_string(&format!(" {} ", op.spelling()));
-                        self.emit(Op::Str(start + 2, middle), span);
-                        self.expr(rhs, start + 3);
-                        let reg = self.temp();
-                        let compare = match op {
-                            BinOp::Eq => Op::Eq(reg, start + 1, start + 3),
-                            BinOp::Ne => Op::Ne(reg, start + 1, start + 3),
-                            BinOp::Lt => Op::Lt(reg, start + 1, start + 3),
-                            BinOp::Le => Op::Le(reg, start + 1, start + 3),
-                            BinOp::Gt => Op::Gt(reg, start + 1, start + 3),
-                            _ => Op::Ge(reg, start + 1, start + 3),
-                        };
-                        self.emit(compare, span);
-                        (reg, Some(start))
-                    }
-                    Option::None => (self.expr_temp(*cond), Option::None),
-                };
-                let pass = self.emit(Op::JumpIfTrue(cond_reg, 0), span);
-                // The message is only built when the assertion fails, so its
-                // effects and its traps belong to the failing path alone.
-                let message_reg = match (message, sides) {
-                    (Some(message), _) => self.expr_temp(*message),
-                    (Option::None, Some(start)) => {
-                        let reg = self.temp();
-                        self.emit(Op::Concat(reg, start, 4), span);
-                        reg
-                    }
-                    (Option::None, Option::None) => {
-                        let pool = self.program.intern_string("assertion failed");
-                        let reg = self.temp();
-                        self.emit(Op::Str(reg, pool), span);
-                        reg
-                    }
-                };
-                self.emit(Op::Panic(message_reg), span);
-                let after = self.here();
-                self.patch(pass, after);
-            }
-        }
-        self.release(mark);
-    }
-
-    fn assign(&mut self, target: ExprId, op: Option<BinOp>, value: ExprId, span: Span) {
-        let module = self.module();
-        // Tuple assignment evaluates the whole right side first, then writes
-        // left to right.
-        if let ExprKind::Tuple(targets) = self.ast(module).expr(target).kind.clone() {
-            let source = self.expr_temp(value);
-            let clear_mark = self.mark();
-            let stale = self.temp();
-            self.clear_tuple_target_aliases(&targets, stale, span);
-            self.release(clear_mark);
-            for (sub, source_path) in self.flatten_tuple_targets(&targets) {
-                let (root, path) = self.place_of(sub);
-                let source_path = self.program.intern_path(source_path);
-                let target_span = self.ast(module).expr(sub).span;
-                self.emit(Op::TupleWrite(root, path, source, source_path), target_span);
-            }
-            return;
-        }
-        let (root, path) = self.place_of(target);
-        let direct = self.program.paths[path as usize].is_empty();
-        let new = match op {
-            Some(op) => {
-                let current = self.temp();
-                if direct {
-                    self.emit(Op::Load(current, root), span);
-                } else {
-                    let base = self.temp();
-                    self.emit(Op::Load(base, root), span);
-                    self.emit(Op::ReadPlace(current, base, path), span);
-                }
-                let rhs = self.expr_temp(value);
-                let dst = self.temp();
-                let float = self.is_float(value);
-                let compound = match (op, float) {
-                    (BinOp::Add, false) => Op::AddInt(dst, current, rhs),
-                    (BinOp::Sub, false) => Op::SubInt(dst, current, rhs),
-                    (BinOp::Mul, false) => Op::MulInt(dst, current, rhs),
-                    (BinOp::Div, false) => Op::DivInt(dst, current, rhs),
-                    (BinOp::Rem, false) => Op::RemInt(dst, current, rhs),
-                    (BinOp::Add, true) => Op::AddFloat(dst, current, rhs),
-                    (BinOp::Sub, true) => Op::SubFloat(dst, current, rhs),
-                    (BinOp::Mul, true) => Op::MulFloat(dst, current, rhs),
-                    (BinOp::Div, true) => Op::DivFloat(dst, current, rhs),
-                    (BinOp::Rem, true) => Op::RemFloat(dst, current, rhs),
-                    _ => unreachable!("compound assignment is arithmetic"),
-                };
-                self.emit(compound, span);
-                dst
-            }
-            Option::None => self.expr_temp(value),
-        };
-        if direct {
-            self.emit(Op::Store(root, new), span);
-        } else {
-            self.emit(Op::WritePath(root, path, new), span);
-        }
-    }
-
-    fn flatten_tuple_targets(&self, targets: &[ExprId]) -> Vec<(ExprId, Vec<Proj>)> {
-        fn collect(
-            compiler: &Compiler<'_>,
-            targets: &[ExprId],
-            path: &mut Vec<Proj>,
-            out: &mut Vec<(ExprId, Vec<Proj>)>,
-        ) {
-            let module = compiler.module();
-            for (index, target) in targets.iter().enumerate() {
-                path.push(Proj::Field(index as u32));
-                match compiler.ast(module).expr(*target).kind.clone() {
-                    ExprKind::Tuple(nested) => collect(compiler, &nested, path, out),
-                    _ => out.push((*target, path.clone())),
-                }
-                path.pop();
-            }
-        }
-
-        let mut out = Vec::new();
-        collect(self, targets, &mut Vec::new(), &mut out);
-        out
-    }
-
-    fn clear_tuple_target_aliases(&mut self, targets: &[ExprId], stale: Reg, span: Span) {
-        let module = self.module();
-        for target in targets {
-            if let ExprKind::Tuple(nested) = self.ast(module).expr(*target).kind.clone() {
-                self.clear_tuple_target_aliases(&nested, stale, span);
-                continue;
-            }
-            if !self.tables(module).linear_exprs.contains_key(target) {
-                continue;
-            }
-            let (root, path) = self.place_of(*target);
-            self.emit(Op::TakePlace(stale, root, path), span);
-            self.emit(Op::Release(stale), span);
         }
     }
 
@@ -2105,293 +931,6 @@ impl<'a> Compiler<'a> {
             self.emit_inout_commit(commit, span);
         }
     }
-
-    fn inout_for(&mut self, pat: PatId, iterable: ExprId, body: ExprId, span: Span) {
-        let module = self.module();
-        let mark = self.mark();
-        let (root, collection_path) = self.place_of(iterable);
-        let index = self.temp();
-        let limit = self.temp();
-        let collection = self.temp();
-        self.emit(Op::Int(index, 0), span);
-        if self.program.paths[collection_path as usize].is_empty() {
-            self.emit(Op::Load(collection, root), span);
-        } else {
-            let base = self.temp();
-            self.emit(Op::Load(base, root), span);
-            self.emit(Op::ReadPlace(collection, base, collection_path), span);
-            self.emit(Op::Release(base), span);
-        }
-        self.emit(Op::IterLen(limit, collection), span);
-        self.emit(Op::Release(collection), span);
-
-        let mut element_path = self.program.paths[collection_path as usize].clone();
-        element_path.push(Proj::Index(index));
-        let element_path = self.program.intern_path(element_path);
-        let Some(PatRes::Binding(binder)) = self.tables(module).pat_res.get(&pat) else {
-            unreachable!("a mutating iteration binder survived checking without one slot")
-        };
-        let binder = *binder;
-        let commit = InoutCommit {
-            root,
-            path: element_path,
-            binder,
-        };
-
-        let top = self.here();
-        let exit = self.emit(Op::JumpIfIntGe(index, limit, 0), span);
-        let item = self.temp();
-        self.emit(Op::TakePlace(item, root, element_path), span);
-        self.emit(Op::TakeStore(Root::Local(binder), item), span);
-
-        let scopes = self.frame().scopes;
-        self.frame().loops.push(LoopCtx {
-            scopes,
-            breaks: Vec::new(),
-            continues: Vec::new(),
-            inout: Some(commit),
-        });
-        let scratch = self.temp();
-        self.expr(body, scratch);
-        if !matches!(self.ast(module).expr(body).kind, ExprKind::Block(_)) {
-            self.abandon(self.ast(module).expr(body).span);
-        }
-        let ctx = self.frame().loops.pop().expect("loop");
-
-        let step = self.here();
-        self.emit_inout_commit(commit, span);
-        self.emit(Op::IncrementInt(index, top), span);
-
-        let break_step = self.here();
-        self.emit_inout_commit(commit, span);
-        let break_exit = self.emit(Op::Jump(0), span);
-
-        let end = self.here();
-        self.patch(exit, end);
-        self.patch(break_exit, end);
-        for jump in ctx.breaks {
-            self.patch(jump, break_step);
-        }
-        for jump in ctx.continues {
-            self.patch(jump, step);
-        }
-        self.release(mark);
-    }
-
-    fn loop_stmt(&mut self, loop_kind: &ast::LoopKind, span: Span) {
-        match loop_kind {
-            ast::LoopKind::Iter {
-                inout,
-                pat,
-                iterable,
-                body,
-            } => {
-                if *inout {
-                    self.inout_for(*pat, *iterable, *body, span);
-                    return;
-                }
-                let module = self.module();
-                let literal_range = matches!(
-                    self.ast(module).expr(*iterable).kind,
-                    ExprKind::Range { .. }
-                );
-                let is_range = matches!(
-                    self.tables(module).expr_tys.get(iterable),
-                    Some(Ty::Struct(id, _)) if *id == self.checked.world.range
-                );
-                // Only the tombstoned containers have positions the cursor has
-                // to step past ([ADR-0095], [ADR-0097]).
-                let tombstoned = matches!(
-                    self.tables(module).expr_tys.get(iterable),
-                    Some(Ty::Map(_, _) | Ty::Set(_))
-                );
-                let index = self.temp();
-                let limit = self.temp();
-                let item = self.temp();
-                let collection = self.tables(module).iter_slots[iterable];
-                let linear = self.tables(module).linear_exprs.contains_key(iterable);
-                let limit_kind = if is_range {
-                    if literal_range {
-                        let (start, end, is_inclusive) = self.range(*iterable, span);
-                        self.emit(Op::Dup(index, start), span);
-                        self.emit(Op::Dup(limit, end), span);
-                        if is_inclusive {
-                            LoopLimit::Inclusive
-                        } else {
-                            LoopLimit::Exclusive
-                        }
-                    } else {
-                        let inclusive = self.temp();
-                        self.expr(*iterable, collection);
-                        self.emit(Op::Project(index, collection, 0), span);
-                        self.emit(Op::Project(limit, collection, 1), span);
-                        self.emit(Op::Project(inclusive, collection, 2), span);
-                        LoopLimit::Dynamic(inclusive)
-                    }
-                } else {
-                    self.expr(*iterable, collection);
-                    self.emit(Op::Int(index, 0), span);
-                    self.emit(Op::IterLen(limit, collection), span);
-                    LoopLimit::Exclusive
-                };
-
-                let top = self.here();
-                let test = self.temp();
-                let mut exits = Vec::new();
-                // The cursor moves before the limit is tested, because
-                // stepping past a trailing tombstone is what ends the loop.
-                if tombstoned {
-                    self.emit(Op::IterAdvance(index, collection), span);
-                }
-                match limit_kind {
-                    LoopLimit::Exclusive => {
-                        exits.push(self.emit(Op::JumpIfIntGe(index, limit, 0), span));
-                    }
-                    LoopLimit::Inclusive => {
-                        self.emit(Op::Lt(test, index, limit), span);
-                        let before_limit = self.emit(Op::JumpIfTrue(test, 0), span);
-                        self.emit(Op::Eq(test, index, limit), span);
-                        exits.push(self.emit(Op::JumpIfFalse(test, 0), span));
-                        let enter = self.here();
-                        self.patch(before_limit, enter);
-                    }
-                    LoopLimit::Dynamic(inclusive) => {
-                        self.emit(Op::Lt(test, index, limit), span);
-                        let before_limit = self.emit(Op::JumpIfTrue(test, 0), span);
-                        self.emit(Op::Eq(test, index, limit), span);
-                        exits.push(self.emit(Op::JumpIfFalse(test, 0), span));
-                        exits.push(self.emit(Op::JumpIfFalse(inclusive, 0), span));
-                        let enter = self.here();
-                        self.patch(before_limit, enter);
-                    }
-                }
-                if is_range {
-                    self.emit(Op::Dup(item, index), span);
-                } else if linear {
-                    self.emit(Op::IterTake(item, collection, index), span);
-                } else {
-                    self.emit(Op::IterElem(item, collection, index), span);
-                }
-                self.bind(*pat, item, span);
-
-                let scopes = self.frame().scopes;
-                self.frame().loops.push(LoopCtx {
-                    scopes,
-                    breaks: Vec::new(),
-                    continues: Vec::new(),
-                    inout: None,
-                });
-                let scratch = self.temp();
-                self.expr(*body, scratch);
-                if !matches!(self.ast(module).expr(*body).kind, ExprKind::Block(_)) {
-                    self.abandon(self.ast(module).expr(*body).span);
-                }
-                let ctx = self.frame().loops.pop().expect("loop");
-
-                let step = self.here();
-                // The step past the last element of an inclusive range ending
-                // at `Int.MAX` is the one that would overflow, and it is also
-                // the one after which there is nothing left to do.
-                let done = match limit_kind {
-                    LoopLimit::Exclusive => None,
-                    LoopLimit::Inclusive => {
-                        let reached = self.temp();
-                        self.emit(Op::Eq(reached, index, limit), span);
-                        Some(self.emit(Op::JumpIfTrue(reached, 0), span))
-                    }
-                    LoopLimit::Dynamic(inclusive) => {
-                        let exclusive = self.emit(Op::JumpIfFalse(inclusive, 0), span);
-                        let reached = self.temp();
-                        self.emit(Op::Eq(reached, index, limit), span);
-                        let done = self.emit(Op::JumpIfTrue(reached, 0), span);
-                        let increment = self.here();
-                        self.patch(exclusive, increment);
-                        Some(done)
-                    }
-                };
-                match limit_kind {
-                    LoopLimit::Exclusive => {
-                        self.emit(Op::IncrementInt(index, top), span);
-                    }
-                    LoopLimit::Inclusive | LoopLimit::Dynamic(_) => {
-                        let one = self.temp();
-                        self.emit(Op::Int(one, 1), span);
-                        self.emit(Op::AddInt(index, index, one), span);
-                        self.emit(Op::Jump(top), span);
-                    }
-                }
-                let end = self.here();
-                for exit in exits {
-                    self.patch(exit, end);
-                }
-                if let Some(jump) = done {
-                    self.patch(jump, end);
-                }
-                for jump in ctx.breaks {
-                    self.patch(jump, end);
-                }
-                for jump in ctx.continues {
-                    self.patch(jump, step);
-                }
-            }
-            ast::LoopKind::While {
-                condition: cond,
-                body,
-            } => {
-                let top = self.here();
-                let mark = self.mark();
-                let test = self.expr_temp(*cond);
-                self.release(mark);
-                let exit = self.emit(Op::JumpIfFalse(test, 0), span);
-                let scopes = self.frame().scopes;
-                self.frame().loops.push(LoopCtx {
-                    scopes,
-                    breaks: Vec::new(),
-                    continues: Vec::new(),
-                    inout: None,
-                });
-                let scratch = self.temp();
-                self.expr(*body, scratch);
-                if !matches!(self.ast(self.module()).expr(*body).kind, ExprKind::Block(_)) {
-                    self.abandon(self.ast(self.module()).expr(*body).span);
-                }
-                let ctx = self.frame().loops.pop().expect("loop");
-                self.emit(Op::Jump(top), span);
-                let end = self.here();
-                self.patch(exit, end);
-                for jump in ctx.breaks {
-                    self.patch(jump, end);
-                }
-                for jump in ctx.continues {
-                    self.patch(jump, top);
-                }
-            }
-            ast::LoopKind::Infinite { body } => {
-                let top = self.here();
-                let scopes = self.frame().scopes;
-                self.frame().loops.push(LoopCtx {
-                    scopes,
-                    breaks: Vec::new(),
-                    continues: Vec::new(),
-                    inout: None,
-                });
-                let scratch = self.temp();
-                self.expr(*body, scratch);
-                if !matches!(self.ast(self.module()).expr(*body).kind, ExprKind::Block(_)) {
-                    self.abandon(self.ast(self.module()).expr(*body).span);
-                }
-                let ctx = self.frame().loops.pop().expect("loop");
-                self.emit(Op::Jump(top), span);
-                let end = self.here();
-                for jump in ctx.breaks {
-                    self.patch(jump, end);
-                }
-                for jump in ctx.continues {
-                    self.patch(jump, top);
-                }
-            }
-        }
-    }
 }
 
 #[cfg(test)]
@@ -2415,6 +954,132 @@ mod tests {
             .map(|module| module.unit())
             .collect::<Vec<_>>();
         compile(&checked, &units).expect("valid program")
+    }
+
+    #[test]
+    fn deep_block_continuations_preserve_body_metadata_on_an_ordinary_stack() {
+        std::thread::spawn(|| {
+            let module = project::analyze_source(
+                "main",
+                "main.wzi",
+                "fn value() -> Int { 0 }\nfn main() {}\n".to_string(),
+            );
+            let mut modules = project::with_prelude(vec![module]);
+            let mut checked = project::check_modules(&modules, 0);
+            assert!(
+                !checked.has_errors(),
+                "{:?}",
+                checked
+                    .module_tables
+                    .iter()
+                    .map(|tables| &tables.diagnostics)
+                    .collect::<Vec<_>>()
+            );
+            let function = checked
+                .world
+                .fns
+                .iter()
+                .find(|info| info.name == "value")
+                .unwrap();
+            let module = function.module;
+            let body = function.body;
+            let index = module.0 as usize - crate::check::world::STD_MODULES;
+            let baseline = {
+                let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
+                let program = compile_validated(&checked, &units);
+                format!(
+                    "{:?}",
+                    program
+                        .bodies
+                        .iter()
+                        .find(|body| body.name == "value")
+                        .unwrap()
+                )
+            };
+            let ast = &mut std::sync::Arc::get_mut(&mut modules[index].lowered)
+                .unwrap()
+                .module;
+            let ExprKind::Block(block) = &ast.expr(body).kind else {
+                panic!("function block")
+            };
+            let mut tail = block.tail.unwrap();
+            let span = ast.expr(tail).span;
+            for _ in 0..20_000 {
+                let next = ExprId(ast.exprs.len() as u32);
+                ast.exprs.push(ast::Expr {
+                    kind: ExprKind::Block(ast::Block {
+                        stmts: Vec::new(),
+                        tail: Some(tail),
+                    }),
+                    span,
+                });
+                checked.module_tables[index].expr_tys.insert(next, Ty::Int);
+                tail = next;
+            }
+            let ExprKind::Block(block) = &mut ast.exprs[body.0 as usize].kind else {
+                unreachable!()
+            };
+            block.tail = Some(tail);
+            let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
+            let program = compile_validated(&checked, &units);
+            let compiled = program
+                .bodies
+                .iter()
+                .find(|body| body.name == "value")
+                .unwrap();
+            assert_eq!(format!("{compiled:?}"), baseline);
+        })
+        .join()
+        .unwrap();
+    }
+
+    #[test]
+    fn call_and_index_continuations_keep_evaluation_order_on_an_ordinary_stack() {
+        std::thread::spawn(|| {
+            const DEPTH: usize = 1_000;
+            let module = project::analyze_source(
+                "main", "main.wzi",
+                "fn id(value: Int) -> Int { value }\nfn value(values: List<Int>) -> Int { id(values[0]) }\nfn main() {}\n".to_string(),
+            );
+            let mut modules = project::with_prelude(vec![module]);
+            let mut checked = project::check_modules(&modules, 0);
+            assert!(!checked.has_errors(), "{:?}", checked.module_tables.iter().map(|tables| &tables.diagnostics).collect::<Vec<_>>());
+            let function = checked.world.fns.iter().find(|info| info.name == "value").unwrap();
+            let module = function.module;
+            let body = function.body;
+            let index = module.0 as usize - crate::check::world::STD_MODULES;
+            let ast = &mut std::sync::Arc::get_mut(&mut modules[index].lowered).unwrap().module;
+            let ExprKind::Block(block) = &ast.expr(body).kind else { panic!("function block") };
+            let outer = block.tail.unwrap();
+            let ExprKind::Call { callee, args, .. } = ast.expr(outer).kind.clone() else { panic!("identity call") };
+            let original_index = args[0].value;
+            let ExprKind::Index { base, index: mut inner } = ast.expr(original_index).kind else { panic!("index expression") };
+            let span = ast.expr(original_index).span;
+            let call_res = checked.module_tables[index].call_res[&outer].clone();
+            for _ in 0..DEPTH {
+                let access = ExprId(ast.exprs.len() as u32);
+                ast.exprs.push(ast::Expr { kind: ExprKind::Index { base, index: inner }, span });
+                checked.module_tables[index].expr_tys.insert(access, Ty::Int);
+                checked.module_tables[index].index_kind.insert(access, IndexKind::ListIndex);
+                let call = ExprId(ast.exprs.len() as u32);
+                ast.exprs.push(ast::Expr { kind: ExprKind::Call { callee, type_args: Vec::new(), args: vec![ast::Arg { label: None, value: access, is_ref: false }] }, span });
+                checked.module_tables[index].expr_tys.insert(call, Ty::Int);
+                checked.module_tables[index].call_res.insert(call, call_res.clone());
+                inner = call;
+            }
+            let ExprKind::Block(block) = &mut ast.exprs[body.0 as usize].kind else { unreachable!() };
+            block.tail = Some(inner);
+            let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
+            let program = compile_validated(&checked, &units);
+            let body = program.bodies.iter().find(|body| body.name == "value").unwrap();
+            let order: Vec<_> = body.code.iter().filter_map(|op| match op {
+                Op::ReadPath(..) | Op::TakeReadPath(..) => Some("index"),
+                Op::Call(..) => Some("call"),
+                _ => None,
+            }).collect();
+            assert_eq!(order.len(), DEPTH * 2);
+            assert!(order.chunks_exact(2).all(|pair| pair == ["index", "call"]));
+        }).join().unwrap();
     }
 
     #[test]

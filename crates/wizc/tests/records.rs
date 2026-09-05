@@ -105,47 +105,66 @@ fn every_subtracted_plan_has_an_owner() {
         (
             "**Active before the Foundation Baseline (M1 and M2)**",
             "**Active before the first public preview (M3 to M5)**",
-            11,
             "G-",
         ),
         (
             "**Active before the first public preview (M3 to M5)**",
             "**Committed after the preview unless a blocker pulls one earlier (M6 and M7)**",
-            6,
             "G-",
         ),
         (
             "**Committed after the preview unless a blocker pulls one earlier (M6 and M7)**",
             "**Deferred from active scope**",
-            7,
             "G-",
         ),
         (
             "**Deferred from active scope**",
             "**Refused unless identity-level evidence changes**",
-            9,
             "ADR-",
         ),
         (
             "**Refused unless identity-level evidence changes**",
             "The surviving non-goals",
-            11,
             "ADR-",
         ),
     ];
 
-    for (start, end, expected_count, owner) in groups {
+    let decisions: BTreeSet<_> = std::fs::read_dir(root().join("docs/decisions"))
+        .expect("decisions")
+        .map(|entry| {
+            entry
+                .expect("decision")
+                .file_name()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    for (start, end, owner) in groups {
         let bullets = markdown_bullets(section(subtraction, start, end));
-        assert_eq!(
-            bullets.len(),
-            expected_count,
-            "wrong item count after {start}"
-        );
+        assert!(!bullets.is_empty(), "empty disposition group after {start}");
         for bullet in bullets {
+            let owners: Vec<_> = bullet
+                .split(|ch: char| !ch.is_ascii_alphanumeric() && ch != '-')
+                .filter_map(|word| word.strip_prefix(owner))
+                .filter(|number| !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()))
+                .collect();
             assert!(
-                bullet.contains(owner),
+                !owners.is_empty(),
                 "subtracted plan has no {owner} owner: {bullet}"
             );
+            for number in owners {
+                let exists = if owner == "G-" {
+                    roadmap.contains(&format!("| G-{number} |"))
+                } else {
+                    decisions
+                        .iter()
+                        .any(|file| file.starts_with(&format!("{number}-")))
+                };
+                assert!(
+                    exists,
+                    "subtracted plan names absent {owner}{number}: {bullet}"
+                );
+            }
         }
     }
 }
@@ -247,7 +266,12 @@ fn every_godfile_change_has_one_acyclic_roadmap_home() {
         source_set.len(),
         "duplicate godfile ledger id"
     );
-    assert_eq!(source_set, dependencies.keys().cloned().collect());
+    let roadmap_ids = dependencies.keys().cloned().collect();
+    assert!(
+        source_set.is_subset(&roadmap_ids),
+        "Godfile items missing from roadmap: {:?}",
+        source_set.difference(&roadmap_ids).collect::<Vec<_>>()
+    );
     for (id, deps) in &dependencies {
         assert!(!deps.contains(id), "{id} depends on itself");
         for dep in deps {

@@ -1,3 +1,7 @@
+mod walk;
+
+use walk::{Rewrite, discard, rebuild};
+
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct StructId(pub u32);
 
@@ -16,7 +20,7 @@ pub struct BuiltinId(pub u32);
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct ModuleId(pub u32);
 
-#[derive(Clone, PartialEq, Debug)]
+#[derive(Debug)]
 pub enum Ty {
     Int,
     Float,
@@ -55,28 +59,12 @@ impl Ty {
 
     /// Substitutes `Param(i)` with `args[i]` — instantiating a generic signature.
     pub fn instantiate(&self, args: &[Ty]) -> Ty {
-        match self {
-            Ty::Param(i) => args.get(*i as usize).cloned().unwrap_or(Ty::Error),
-            Ty::Tuple(elems) => Ty::Tuple(elems.iter().map(|t| t.instantiate(args)).collect()),
-            Ty::List(t) => Ty::List(Box::new(t.instantiate(args))),
-            Ty::Map(k, v) => Ty::Map(Box::new(k.instantiate(args)), Box::new(v.instantiate(args))),
-            Ty::Set(t) => Ty::Set(Box::new(t.instantiate(args))),
-            Ty::Deque(t) => Ty::Deque(Box::new(t.instantiate(args))),
-            Ty::Heap(t) => Ty::Heap(Box::new(t.instantiate(args))),
-            Ty::Fn(params, ret) => Ty::Fn(
-                params.iter().map(|t| t.instantiate(args)).collect(),
-                Box::new(ret.instantiate(args)),
-            ),
-            Ty::Task(t) => Ty::Task(Box::new(t.instantiate(args))),
-            Ty::Chan(t) => Ty::Chan(Box::new(t.instantiate(args))),
-            Ty::Struct(id, targs) => {
-                Ty::Struct(*id, targs.iter().map(|t| t.instantiate(args)).collect())
+        rebuild(self, |ty| match ty {
+            Ty::Param(index) => {
+                Rewrite::Replace(args.get(*index as usize).cloned().unwrap_or(Ty::Error))
             }
-            Ty::Enum(id, targs) => {
-                Ty::Enum(*id, targs.iter().map(|t| t.instantiate(args)).collect())
-            }
-            _ => self.clone(),
-        }
+            _ => Rewrite::Descend(ty),
+        })
     }
 }
 
@@ -91,45 +79,60 @@ pub const MAX_TYPE_NODES: usize = 512;
 /// every later use of it unify silently, so a second, unrelated mistake about
 /// the same variable goes unreported. What a mistake owes the reader is one
 /// diagnostic, not fewer.
-#[derive(Default, Debug)]
+#[derive(Default, Debug, PartialEq)]
 pub struct Unifier {
     bindings: Vec<Option<Ty>>,
     trail: Vec<(u32, Option<Ty>)>,
     transactions: u32,
 }
 
-#[derive(Clone, Copy)]
 pub(super) struct UnifierCheckpoint {
     bindings: usize,
     trail: usize,
+    depth: u32,
 }
 
 impl Unifier {
     pub(super) fn checkpoint(&mut self) -> UnifierCheckpoint {
-        self.transactions += 1;
+        let Self {
+            bindings,
+            trail,
+            transactions,
+        } = self;
+        *transactions += 1;
         UnifierCheckpoint {
-            bindings: self.bindings.len(),
-            trail: self.trail.len(),
+            bindings: bindings.len(),
+            trail: trail.len(),
+            depth: *transactions,
         }
     }
 
     pub(super) fn rollback(&mut self, checkpoint: UnifierCheckpoint) {
+        assert_eq!(
+            self.transactions, checkpoint.depth,
+            "unifier transactions must nest"
+        );
         while self.trail.len() > checkpoint.trail {
             let (var, binding) = self.trail.pop().expect("a binding after the checkpoint");
-            self.bindings[var as usize] = binding;
+            let discarded = std::mem::replace(&mut self.bindings[var as usize], binding);
+            discard(discarded);
         }
-        self.bindings.truncate(checkpoint.bindings);
+        discard(self.bindings.drain(checkpoint.bindings..).flatten());
         self.transactions -= 1;
         debug_assert!(self.transactions > 0 || self.trail.is_empty());
     }
 
     pub(super) fn commit(&mut self, checkpoint: UnifierCheckpoint) {
+        assert_eq!(
+            self.transactions, checkpoint.depth,
+            "unifier transactions must nest"
+        );
         debug_assert!(self.bindings.len() >= checkpoint.bindings);
         debug_assert!(self.trail.len() >= checkpoint.trail);
         debug_assert!(self.transactions > 0);
         self.transactions -= 1;
         if self.transactions == 0 {
-            self.trail.clear();
+            discard(self.trail.drain(..).filter_map(|(_, binding)| binding));
         }
     }
 
@@ -148,14 +151,7 @@ impl Unifier {
 
     /// Follows variable bindings one level.
     pub fn shallow(&self, ty: &Ty) -> Ty {
-        let mut ty = ty.clone();
-        while let Ty::Var(v) = ty {
-            match &self.bindings[v as usize] {
-                Some(bound) => ty = bound.clone(),
-                None => return Ty::Var(v),
-            }
-        }
-        ty
+        self.shallow_ref(ty).clone()
     }
 
     /// [`Self::shallow`] without the clone, for walks that only read.
@@ -172,24 +168,10 @@ impl Unifier {
 
     /// Fully resolves; unresolved variables become `Error`.
     pub fn resolve(&self, ty: &Ty) -> Ty {
-        match self.shallow(ty) {
-            Ty::Var(_) => Ty::Error,
-            Ty::Tuple(elems) => Ty::Tuple(elems.iter().map(|t| self.resolve(t)).collect()),
-            Ty::List(t) => Ty::List(Box::new(self.resolve(&t))),
-            Ty::Map(k, v) => Ty::Map(Box::new(self.resolve(&k)), Box::new(self.resolve(&v))),
-            Ty::Set(t) => Ty::Set(Box::new(self.resolve(&t))),
-            Ty::Deque(t) => Ty::Deque(Box::new(self.resolve(&t))),
-            Ty::Heap(t) => Ty::Heap(Box::new(self.resolve(&t))),
-            Ty::Fn(params, ret) => Ty::Fn(
-                params.iter().map(|t| self.resolve(t)).collect(),
-                Box::new(self.resolve(&ret)),
-            ),
-            Ty::Task(t) => Ty::Task(Box::new(self.resolve(&t))),
-            Ty::Chan(t) => Ty::Chan(Box::new(self.resolve(&t))),
-            Ty::Struct(id, args) => Ty::Struct(id, args.iter().map(|t| self.resolve(t)).collect()),
-            Ty::Enum(id, args) => Ty::Enum(id, args.iter().map(|t| self.resolve(t)).collect()),
-            other => other,
-        }
+        rebuild(ty, |ty| match self.shallow_ref(ty) {
+            Ty::Var(_) => Rewrite::Replace(Ty::Error),
+            ty => Rewrite::Descend(ty),
+        })
     }
 
     /// Binds every variable still free in a type to `Error`.
@@ -199,27 +181,19 @@ impl Unifier {
     /// have written, and complains again. Errors are marks, not walls
     /// ([ADR-0029](../../../../docs/decisions/0029-marked-core.md)).
     pub fn mark(&mut self, ty: &Ty) {
-        match self.shallow(ty) {
-            Ty::Var(v) => self.set(v, Some(Ty::Error)),
-            Ty::List(t) | Ty::Set(t) | Ty::Deque(t) | Ty::Heap(t) | Ty::Task(t) | Ty::Chan(t) => {
-                self.mark(&t)
+        let mut pending = vec![ty];
+        let mut variables = Vec::new();
+        while let Some(ty) = pending.pop() {
+            let ty = self.shallow_ref(ty);
+            match ty {
+                Ty::Var(var) => variables.push(*var),
+                _ => pending.extend(ty.children().rev()),
             }
-            Ty::Map(k, v) => {
-                self.mark(&k);
-                self.mark(&v);
+        }
+        for var in variables {
+            if self.bindings[var as usize].is_none() {
+                self.set(var, Some(Ty::Error));
             }
-            Ty::Tuple(items) | Ty::Struct(_, items) | Ty::Enum(_, items) => {
-                for item in items {
-                    self.mark(&item);
-                }
-            }
-            Ty::Fn(params, ret) => {
-                for param in params {
-                    self.mark(&param);
-                }
-                self.mark(&ret);
-            }
-            _ => {}
         }
     }
 
@@ -228,108 +202,123 @@ impl Unifier {
     /// `resolve` answers "what is this type" and has to give an answer;
     /// this answers "what is known about this type", which a hole asks.
     pub fn known(&self, ty: &Ty) -> Ty {
-        match self.shallow(ty) {
-            Ty::Tuple(elems) => Ty::Tuple(elems.iter().map(|t| self.known(t)).collect()),
-            Ty::List(t) => Ty::List(Box::new(self.known(&t))),
-            Ty::Map(k, v) => Ty::Map(Box::new(self.known(&k)), Box::new(self.known(&v))),
-            Ty::Set(t) => Ty::Set(Box::new(self.known(&t))),
-            Ty::Deque(t) => Ty::Deque(Box::new(self.known(&t))),
-            Ty::Heap(t) => Ty::Heap(Box::new(self.known(&t))),
-            Ty::Fn(params, ret) => Ty::Fn(
-                params.iter().map(|t| self.known(t)).collect(),
-                Box::new(self.known(&ret)),
-            ),
-            Ty::Task(t) => Ty::Task(Box::new(self.known(&t))),
-            Ty::Chan(t) => Ty::Chan(Box::new(self.known(&t))),
-            Ty::Struct(id, args) => Ty::Struct(id, args.iter().map(|t| self.known(t)).collect()),
-            Ty::Enum(id, args) => Ty::Enum(id, args.iter().map(|t| self.known(t)).collect()),
-            other => other,
-        }
+        rebuild(ty, |ty| Rewrite::Descend(self.shallow_ref(ty)))
     }
 
     /// Whether the type has more than `limit` nodes, counted through bindings and
     /// stopped as soon as the answer is known.
     pub fn size_exceeds(&self, ty: &Ty, limit: usize) -> bool {
-        fn walk(u: &Unifier, ty: &Ty, budget: &mut usize) -> bool {
-            if *budget == 0 {
+        let mut pending = vec![ty];
+        let mut budget = limit;
+        while let Some(ty) = pending.pop() {
+            if budget == 0 {
                 return true;
             }
-            *budget -= 1;
-            let mut over = |parts: &[Ty]| parts.iter().any(|t| walk(u, t, budget));
-            match u.shallow_ref(ty) {
-                Ty::Tuple(parts) | Ty::Struct(_, parts) | Ty::Enum(_, parts) => over(parts),
-                Ty::List(t) | Ty::Set(t) | Ty::Deque(t) | Ty::Heap(t) => walk(u, t, budget),
-                Ty::Task(t) | Ty::Chan(t) => walk(u, t, budget),
-                Ty::Map(k, v) => walk(u, k, budget) || walk(u, v, budget),
-                Ty::Fn(params, ret) => over(params) || walk(u, ret, budget),
-                _ => false,
-            }
+            budget -= 1;
+            pending.extend(self.shallow_ref(ty).children().rev());
         }
-        let mut budget = limit;
-        walk(self, ty, &mut budget)
+        false
     }
 
     pub fn is_resolved(&self, ty: &Ty) -> bool {
-        match self.shallow(ty) {
-            Ty::Var(_) => false,
-            Ty::Tuple(elems) => elems.iter().all(|t| self.is_resolved(t)),
-            Ty::List(t) | Ty::Set(t) | Ty::Deque(t) | Ty::Heap(t) => self.is_resolved(&t),
-            Ty::Map(k, v) => self.is_resolved(&k) && self.is_resolved(&v),
-            Ty::Fn(params, ret) => {
-                params.iter().all(|t| self.is_resolved(t)) && self.is_resolved(&ret)
+        let mut pending = vec![ty];
+        while let Some(ty) = pending.pop() {
+            let ty = self.shallow_ref(ty);
+            if matches!(ty, Ty::Var(_)) {
+                return false;
             }
-            Ty::Task(t) | Ty::Chan(t) => self.is_resolved(&t),
-            Ty::Struct(_, args) | Ty::Enum(_, args) => args.iter().all(|t| self.is_resolved(t)),
-            _ => true,
+            pending.extend(ty.children().rev());
         }
+        true
     }
 
     pub fn unify(&mut self, a: &Ty, b: &Ty) -> Result<(), (Ty, Ty)> {
-        let a = self.shallow(a);
-        let b = self.shallow(b);
-        match (&a, &b) {
-            (Ty::Error, _) | (_, Ty::Error) => Ok(()),
-            (Ty::Never, _) | (_, Ty::Never) => Ok(()),
-            (Ty::Var(x), Ty::Var(y)) if x == y => Ok(()),
-            (Ty::Var(x), _) => self.bind(*x, b),
-            (_, Ty::Var(y)) => self.bind(*y, a),
+        let originals = match (self.shallow(a), self.shallow(b)) {
+            (Ty::Error | Ty::Never, other) | (other, Ty::Error | Ty::Never) => {
+                discard([other]);
+                return Ok(());
+            }
+            (Ty::Var(x), Ty::Var(y)) if x == y => return Ok(()),
+            (Ty::Var(var), ty) | (ty, Ty::Var(var)) => return self.bind(var, ty),
             (Ty::Int, Ty::Int)
             | (Ty::Float, Ty::Float)
             | (Ty::Bool, Ty::Bool)
-            | (Ty::Str, Ty::Str) => Ok(()),
-            (Ty::Param(x), Ty::Param(y)) if x == y => Ok(()),
-            (Ty::Tuple(xs), Ty::Tuple(ys)) if xs.len() == ys.len() => {
-                self.unify_all(xs, ys).map_err(|_| (a.clone(), b.clone()))
+            | (Ty::Str, Ty::Str) => return Ok(()),
+            (Ty::Param(x), Ty::Param(y)) if x == y => return Ok(()),
+            pair => pair,
+        };
+        let mut pending = vec![(originals.0.clone(), originals.1.clone())];
+        while let Some((a, b)) = pending.pop() {
+            let a = if matches!(a, Ty::Var(_)) {
+                self.shallow(&a)
+            } else {
+                a
+            };
+            let b = if matches!(b, Ty::Var(_)) {
+                self.shallow(&b)
+            } else {
+                b
+            };
+            let compatible = match (a, b) {
+                (Ty::Error | Ty::Never, other) | (other, Ty::Error | Ty::Never) => {
+                    discard([other]);
+                    true
+                }
+                (Ty::Var(x), Ty::Var(y)) if x == y => true,
+                (Ty::Var(var), ty) | (ty, Ty::Var(var)) => match self.bind(var, ty) {
+                    Ok(()) => true,
+                    Err((left, right)) => {
+                        discard([left, right]);
+                        false
+                    }
+                },
+                (Ty::Int, Ty::Int)
+                | (Ty::Float, Ty::Float)
+                | (Ty::Bool, Ty::Bool)
+                | (Ty::Str, Ty::Str) => true,
+                (Ty::Param(x), Ty::Param(y)) if x == y => true,
+                (Ty::Tuple(xs), Ty::Tuple(ys)) if xs.len() == ys.len() => {
+                    schedule_pairs(&mut pending, xs, ys);
+                    true
+                }
+                (Ty::List(x), Ty::List(y))
+                | (Ty::Set(x), Ty::Set(y))
+                | (Ty::Deque(x), Ty::Deque(y))
+                | (Ty::Heap(x), Ty::Heap(y))
+                | (Ty::Task(x), Ty::Task(y))
+                | (Ty::Chan(x), Ty::Chan(y)) => {
+                    pending.push((*x, *y));
+                    true
+                }
+                (Ty::Map(xk, xv), Ty::Map(yk, yv)) => {
+                    pending.push((*xv, *yv));
+                    pending.push((*xk, *yk));
+                    true
+                }
+                (Ty::Fn(xp, xr), Ty::Fn(yp, yr)) if xp.len() == yp.len() => {
+                    pending.push((*xr, *yr));
+                    schedule_pairs(&mut pending, xp, yp);
+                    true
+                }
+                (Ty::Struct(x, xa), Ty::Struct(y, ya)) if x == y => {
+                    schedule_pairs(&mut pending, xa, ya);
+                    true
+                }
+                (Ty::Enum(x, xa), Ty::Enum(y, ya)) if x == y => {
+                    schedule_pairs(&mut pending, xa, ya);
+                    true
+                }
+                (left, right) => {
+                    discard([left, right]);
+                    false
+                }
+            };
+            if !compatible {
+                discard(pending.into_iter().flat_map(|(left, right)| [left, right]));
+                return Err(originals);
             }
-            (Ty::List(x), Ty::List(y)) => self.unify(x, y).map_err(|_| (a.clone(), b.clone())),
-            (Ty::Set(x), Ty::Set(y))
-            | (Ty::Deque(x), Ty::Deque(y))
-            | (Ty::Heap(x), Ty::Heap(y)) => self.unify(x, y).map_err(|_| (a.clone(), b.clone())),
-            (Ty::Map(xk, xv), Ty::Map(yk, yv)) => self
-                .unify(xk, yk)
-                .and_then(|()| self.unify(xv, yv))
-                .map_err(|_| (a.clone(), b.clone())),
-            (Ty::Fn(xp, xr), Ty::Fn(yp, yr)) if xp.len() == yp.len() => self
-                .unify_all(xp, yp)
-                .and_then(|()| self.unify(xr, yr))
-                .map_err(|_| (a.clone(), b.clone())),
-            (Ty::Task(x), Ty::Task(y)) | (Ty::Chan(x), Ty::Chan(y)) => {
-                self.unify(x, y).map_err(|_| (a.clone(), b.clone()))
-            }
-            (Ty::Struct(x, xa), Ty::Struct(y, ya)) if x == y => {
-                self.unify_all(xa, ya).map_err(|_| (a.clone(), b.clone()))
-            }
-            (Ty::Enum(x, xa), Ty::Enum(y, ya)) if x == y => {
-                self.unify_all(xa, ya).map_err(|_| (a.clone(), b.clone()))
-            }
-            _ => Err((a, b)),
         }
-    }
-
-    fn unify_all(&mut self, xs: &[Ty], ys: &[Ty]) -> Result<(), (Ty, Ty)> {
-        for (x, y) in xs.iter().zip(ys) {
-            self.unify(x, y)?;
-        }
+        discard([originals.0, originals.1]);
         Ok(())
     }
 
@@ -342,26 +331,24 @@ impl Unifier {
     }
 
     fn set(&mut self, var: u32, binding: Option<Ty>) {
-        let slot = &mut self.bindings[var as usize];
+        let old = std::mem::replace(&mut self.bindings[var as usize], binding);
         if self.transactions > 0 {
-            self.trail.push((var, slot.clone()));
+            self.trail.push((var, old));
+        } else {
+            discard(old);
         }
-        *slot = binding;
     }
 
     fn occurs(&self, var: u32, ty: &Ty) -> bool {
-        match self.shallow(ty) {
-            Ty::Var(v) => v == var,
-            Ty::Tuple(elems) => elems.iter().any(|t| self.occurs(var, t)),
-            Ty::List(t) | Ty::Set(t) | Ty::Deque(t) | Ty::Heap(t) => self.occurs(var, &t),
-            Ty::Map(k, v) => self.occurs(var, &k) || self.occurs(var, &v),
-            Ty::Fn(params, ret) => {
-                params.iter().any(|t| self.occurs(var, t)) || self.occurs(var, &ret)
+        let mut pending = vec![ty];
+        while let Some(ty) = pending.pop() {
+            let ty = self.shallow_ref(ty);
+            if matches!(ty, Ty::Var(found) if *found == var) {
+                return true;
             }
-            Ty::Task(t) | Ty::Chan(t) => self.occurs(var, &t),
-            Ty::Struct(_, args) | Ty::Enum(_, args) => args.iter().any(|t| self.occurs(var, t)),
-            _ => false,
+            pending.extend(ty.children().rev());
         }
+        false
     }
 
     /// Whether `a` and `b` could unify, without committing any bindings.
@@ -371,12 +358,18 @@ impl Unifier {
             trail: Vec::new(),
             transactions: 0,
         };
-        scratch.unify(a, b).is_ok()
+        match scratch.unify(a, b) {
+            Ok(()) => true,
+            Err((left, right)) => {
+                discard([left, right]);
+                false
+            }
+        }
     }
 
     /// The joined type of two branches: divergence defers to the other side.
     pub fn join(&self, a: &Ty, b: &Ty) -> Ty {
-        if matches!(self.shallow(a), Ty::Never) {
+        if matches!(self.shallow_ref(a), Ty::Never) {
             b.clone()
         } else {
             a.clone()
@@ -386,7 +379,7 @@ impl Unifier {
 
 pub fn display(ty: &Ty, names: &dyn TypeNames) -> String {
     let mut out = String::new();
-    write_ty(&mut out, ty, names);
+    walk::write(&mut out, ty, names);
     out
 }
 
@@ -435,103 +428,203 @@ fn anonymous_param(index: u32) -> String {
     }
 }
 
-fn write_ty(out: &mut String, ty: &Ty, names: &dyn TypeNames) {
-    match ty {
-        Ty::Int => out.push_str("Int"),
-        Ty::Float => out.push_str("Float"),
-        Ty::Bool => out.push_str("Bool"),
-        Ty::Str => out.push_str("String"),
-        Ty::Never => out.push_str("Never"),
-        Ty::Error => out.push_str("{error}"),
-        Ty::Var(_) => out.push('_'),
-        Ty::Param(i) => match names.param_name(*i) {
-            Some(name) => out.push_str(name),
-            None => out.push_str(&anonymous_param(*i)),
-        },
-        Ty::Tuple(elems) if elems.is_empty() => out.push_str("()"),
-        Ty::Tuple(elems) => {
-            out.push('(');
-            for (i, t) in elems.iter().enumerate() {
-                if i > 0 {
-                    out.push_str(", ");
-                }
-                write_ty(out, t, names);
-            }
-            out.push(')');
-        }
-        Ty::List(t) => {
-            out.push_str("List<");
-            write_ty(out, t, names);
-            out.push('>');
-        }
-        Ty::Map(k, v) => {
-            out.push_str("Map<");
-            write_ty(out, k, names);
-            out.push_str(", ");
-            write_ty(out, v, names);
-            out.push('>');
-        }
-        Ty::Set(t) => {
-            out.push_str("Set<");
-            write_ty(out, t, names);
-            out.push('>');
-        }
-        Ty::Heap(t) => {
-            out.push_str("Heap<");
-            write_ty(out, t, names);
-            out.push('>');
-        }
-        Ty::Deque(t) => {
-            out.push_str("Deque<");
-            write_ty(out, t, names);
-            out.push('>');
-        }
-        Ty::Fn(params, ret) => {
-            out.push_str("fn(");
-            for (i, t) in params.iter().enumerate() {
-                if i > 0 {
-                    out.push_str(", ");
-                }
-                write_ty(out, t, names);
-            }
-            out.push(')');
-            if !ret.is_unit() {
-                out.push_str(" -> ");
-                write_ty(out, ret, names);
-            }
-        }
-        Ty::Task(t) => {
-            out.push_str("Task<");
-            write_ty(out, t, names);
-            out.push('>');
-        }
-        Ty::Chan(t) => {
-            out.push_str("Channel<");
-            write_ty(out, t, names);
-            out.push('>');
-        }
-        Ty::Struct(id, args) => write_named(out, names.struct_name(*id), args, names),
-        Ty::Enum(id, args) => write_named(out, names.enum_name(*id), args, names),
-    }
+fn schedule_pairs(pending: &mut Vec<(Ty, Ty)>, mut left: Vec<Ty>, mut right: Vec<Ty>) {
+    let count = left.len().min(right.len());
+    pending.extend(left.drain(..count).zip(right.drain(..count)).rev());
+    discard(left);
+    discard(right);
 }
 
-fn write_named(out: &mut String, name: &str, args: &[Ty], names: &dyn TypeNames) {
-    out.push_str(name);
-    if !args.is_empty() {
-        out.push('<');
-        for (i, t) in args.iter().enumerate() {
-            if i > 0 {
-                out.push_str(", ");
-            }
-            write_ty(out, t, names);
-        }
-        out.push('>');
+impl Drop for Unifier {
+    fn drop(&mut self) {
+        discard(self.bindings.drain(..).flatten());
+        discard(self.trail.drain(..).filter_map(|(_, binding)| binding));
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct Names;
+
+    impl TypeNames for Names {
+        fn struct_name(&self, _id: StructId) -> &str {
+            "Record"
+        }
+
+        fn enum_name(&self, _id: EnumId) -> &str {
+            "Choice"
+        }
+    }
+
+    fn nested(mut inner: Ty, depth: usize) -> Ty {
+        for _ in 0..depth {
+            inner = Ty::List(Box::new(inner));
+        }
+        inner
+    }
+
+    #[test]
+    fn rebuilding_and_display_preserve_every_type_constructor() {
+        let ty = Ty::Tuple(vec![
+            Ty::Int,
+            Ty::Float,
+            Ty::Bool,
+            Ty::Str,
+            Ty::Never,
+            Ty::Error,
+            Ty::Var(9),
+            Ty::Param(0),
+            Ty::List(Box::new(Ty::Param(0))),
+            Ty::Map(Box::new(Ty::Param(0)), Box::new(Ty::Param(1))),
+            Ty::Set(Box::new(Ty::Param(1))),
+            Ty::Deque(Box::new(Ty::Param(0))),
+            Ty::Heap(Box::new(Ty::Param(1))),
+            Ty::Fn(vec![Ty::Param(0), Ty::Param(1)], Box::new(Ty::unit())),
+            Ty::Fn(
+                vec![],
+                Box::new(Ty::Task(Box::new(Ty::Chan(Box::new(Ty::Enum(
+                    EnumId(0),
+                    vec![Ty::Struct(StructId(0), vec![Ty::Param(0)])],
+                )))))),
+            ),
+        ]);
+        assert_eq!(ty, ty.clone());
+        let instantiated = ty.instantiate(&[Ty::Int, Ty::Str]);
+        assert_eq!(
+            display(&instantiated, &Names),
+            "(Int, Float, Bool, String, Never, {error}, _, Int, List<Int>, Map<Int, String>, Set<String>, Deque<Int>, Heap<String>, fn(Int, String), fn() -> Task<Channel<Choice<Record<Int>>>>)"
+        );
+        assert_ne!(
+            Ty::Struct(StructId(0), vec![]),
+            Ty::Struct(StructId(1), vec![])
+        );
+        assert_ne!(
+            Ty::Enum(EnumId(0), vec![]),
+            Ty::Enum(EnumId(0), vec![Ty::Int])
+        );
+        assert_ne!(Ty::List(Box::new(Ty::Int)), Ty::List(Box::new(Ty::Str)));
+    }
+
+    #[test]
+    fn instantiation_does_not_rewrite_parameters_inside_its_arguments() {
+        let argument = Ty::List(Box::new(Ty::Param(1)));
+        assert_eq!(
+            Ty::Param(0).instantiate(&[argument.clone(), Ty::Int]),
+            argument
+        );
+        assert_eq!(Ty::Param(1).instantiate(&[]), Ty::Error);
+    }
+
+    #[test]
+    fn unification_keeps_left_to_right_bindings_and_the_original_parent_error() {
+        let mut u = Unifier::default();
+        let first = u.fresh();
+        let later = u.fresh();
+        let left = Ty::Fn(
+            vec![first.clone(), Ty::Int, later.clone()],
+            Box::new(Ty::Bool),
+        );
+        let right = Ty::Fn(vec![Ty::Str, Ty::Bool, Ty::Float], Box::new(Ty::Str));
+        assert_eq!(u.unify(&left, &right), Err((left.clone(), right.clone())));
+        assert_eq!(u.known(&first), Ty::Str);
+        assert!(!u.is_resolved(&later));
+    }
+
+    #[test]
+    fn size_counts_bound_occurrences_and_mark_visits_each_free_variable_once() {
+        let mut u = Unifier::default();
+        let variable = u.fresh();
+        let shared = u.fresh();
+        u.unify(&shared, &Ty::List(Box::new(variable.clone())))
+            .unwrap();
+        let ty = Ty::Tuple(vec![shared.clone(), shared]);
+        assert!(u.size_exceeds(&ty, 4));
+        assert!(!u.size_exceeds(&ty, 5));
+        assert!(!u.is_resolved(&ty));
+        let checkpoint = u.checkpoint();
+        u.mark(&ty);
+        assert_eq!(u.trail.len(), 1);
+        assert_eq!(u.known(&variable), Ty::Error);
+        assert!(u.is_resolved(&ty));
+        u.rollback(checkpoint);
+        assert_eq!(u.known(&variable), variable);
+    }
+
+    #[test]
+    fn type_operations_fit_a_small_host_stack_without_recursive_temporaries() {
+        std::thread::Builder::new()
+            .stack_size(128 * 1024)
+            .spawn(|| {
+                let depth = 8192;
+                let template = nested(Ty::Param(0), depth);
+                let concrete = template.instantiate(&[Ty::Int]);
+                let copied = concrete.clone();
+                assert!(concrete == copied);
+                assert_eq!(display(&concrete, &Names).len(), depth * 6 + 3);
+
+                let mut u = Unifier::default();
+                let variable = u.fresh();
+                let unknown = template.instantiate(std::slice::from_ref(&variable));
+                assert!(!u.is_resolved(&unknown));
+                assert!(u.size_exceeds(&unknown, MAX_TYPE_NODES));
+                let known = u.known(&unknown);
+                let unresolved = u.resolve(&unknown);
+                assert!(known == unknown);
+                assert!(u.unify(&unknown, &concrete).is_ok());
+                let resolved = u.resolve(&unknown);
+                assert!(resolved == concrete);
+
+                let occurs_var = u.fresh();
+                let occurs_ty = nested(occurs_var.clone(), depth);
+                let Err((left, right)) = u.unify(&occurs_var, &occurs_ty) else {
+                    panic!("a cyclic inference type was accepted");
+                };
+                discard([left, right]);
+                u.mark(&occurs_ty);
+                assert!(u.is_resolved(&occurs_ty));
+
+                let held = u.fresh();
+                assert!(u.unify(&held, &concrete).is_ok());
+                let held_result = u.known(&held);
+                assert!(held_result == concrete);
+                discard([
+                    template,
+                    concrete,
+                    copied,
+                    unknown,
+                    known,
+                    unresolved,
+                    resolved,
+                    occurs_ty,
+                    held_result,
+                ]);
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+
+    #[test]
+    fn unifier_transactions_dispose_replaced_deep_types_iteratively() {
+        std::thread::Builder::new()
+            .stack_size(128 * 1024)
+            .spawn(|| {
+                let mut u = Unifier::default();
+                u.fresh();
+                u.set(0, Some(nested(Ty::Int, 8192)));
+                let checkpoint = u.checkpoint();
+                u.set(0, Some(nested(Ty::Str, 8192)));
+                u.rollback(checkpoint);
+                let checkpoint = u.checkpoint();
+                u.set(0, Some(nested(Ty::Bool, 8192)));
+                u.commit(checkpoint);
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
 
     #[test]
     fn unify_basics() {
@@ -611,5 +704,14 @@ mod tests {
         u.commit(outer);
         assert_eq!(u.resolve(&outer_var), Ty::Int);
         assert!(!u.has_open_transaction());
+    }
+
+    #[test]
+    #[should_panic(expected = "unifier transactions must nest")]
+    fn a_checkpoint_cannot_close_its_parent_before_its_child() {
+        let mut u = Unifier::default();
+        let outer = u.checkpoint();
+        let _inner = u.checkpoint();
+        u.rollback(outer);
     }
 }

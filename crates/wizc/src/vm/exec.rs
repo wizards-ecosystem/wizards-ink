@@ -113,11 +113,13 @@ impl Slot {
     }
 }
 
-fn parameter_drops(count: u32) -> Vec<CleanupDrop> {
-    (0..count)
+fn parameter_drops(args: &[Slot]) -> Vec<CleanupDrop> {
+    args.iter()
+        .enumerate()
         .rev()
-        .map(|slot| CleanupDrop {
-            slot,
+        .filter(|(_, slot)| !matches!(slot, Slot::Borrowed(_)))
+        .map(|(slot, _)| CleanupDrop {
+            slot: slot as u32,
             moved: Vec::new(),
         })
         .collect()
@@ -674,7 +676,7 @@ impl<'a> Vm<'a> {
     ) -> Trap<()> {
         let over_depth = admission == CallAdmission::Guest
             && self.stack.len() > crate::interp::eval::MAX_CALL_DEPTH;
-        let param_count = args.len() as u32;
+        let param_count = args.len();
         let Ret {
             dst,
             caller_base,
@@ -733,7 +735,7 @@ impl<'a> Vm<'a> {
         }
         if over_depth {
             self.frames.last_mut().expect("rejected frame").entry_drops =
-                Some(parameter_drops(param_count));
+                Some(parameter_drops(&self.regs[base..base + param_count]));
             let mut panic = self.raise_boxed(
                 site.module,
                 site.span,
@@ -773,7 +775,7 @@ impl<'a> Vm<'a> {
     }
 
     fn clone_absolute_slot(&self, slot: usize) -> Slot {
-        match &self.regs[slot] {
+        match self.resolved_slot(slot) {
             Slot::Int(value) => Slot::Int(*value),
             Slot::Float(value) => Slot::Float(*value),
             Slot::Bool(value) => Slot::Bool(*value),
@@ -782,13 +784,13 @@ impl<'a> Vm<'a> {
             #[cfg(not(target_family = "wasm"))]
             Slot::Native(value) => Slot::Native(value.clone()),
             Slot::Cell(cell) => Slot::from_value(cell.borrow().clone()),
-            Slot::Borrowed(owner) => self.clone_absolute_slot(*owner),
+            Slot::Borrowed(_) => unreachable!("resolved slots are not borrowed"),
             Slot::Uninit => unreachable!("the checker guarantees definite assignment"),
         }
     }
 
     fn read_absolute(&self, slot: usize) -> Value {
-        match &self.regs[slot] {
+        match self.resolved_slot(slot) {
             Slot::Int(value) => Value::Int(*value),
             Slot::Float(value) => Value::Float(*value),
             Slot::Bool(value) => Value::Bool(*value),
@@ -797,7 +799,7 @@ impl<'a> Vm<'a> {
             #[cfg(not(target_family = "wasm"))]
             Slot::Native(value) => value.clone().into_value(),
             Slot::Cell(cell) => cell.borrow().clone(),
-            Slot::Borrowed(owner) => self.read_absolute(*owner),
+            Slot::Borrowed(_) => unreachable!("resolved slots are not borrowed"),
             Slot::Uninit => unreachable!("the checker guarantees definite assignment"),
         }
     }
@@ -807,14 +809,13 @@ impl<'a> Vm<'a> {
     }
 
     fn read_absolute_int(&self, slot: usize) -> i64 {
-        match &self.regs[slot] {
+        match self.resolved_slot(slot) {
             Slot::Int(value) => *value,
             Slot::Direct(Value::Int(value)) => *value,
             Slot::Cell(cell) => match &*cell.borrow() {
                 Value::Int(value) => *value,
                 _ => unreachable!("an Int register survived checking with another value"),
             },
-            Slot::Borrowed(owner) => self.read_absolute_int(*owner),
             _ => unreachable!("an Int register survived checking with another slot kind"),
         }
     }
@@ -824,14 +825,13 @@ impl<'a> Vm<'a> {
     }
 
     fn read_absolute_float(&self, slot: usize) -> f64 {
-        match &self.regs[slot] {
+        match self.resolved_slot(slot) {
             Slot::Float(value) => *value,
             Slot::Direct(Value::Float(value)) => *value,
             Slot::Cell(cell) => match &*cell.borrow() {
                 Value::Float(value) => *value,
                 _ => unreachable!("a Float register survived checking with another value"),
             },
-            Slot::Borrowed(owner) => self.read_absolute_float(*owner),
             _ => unreachable!("a Float register survived checking with another slot kind"),
         }
     }
@@ -841,14 +841,13 @@ impl<'a> Vm<'a> {
     }
 
     fn read_absolute_bool(&self, slot: usize) -> bool {
-        match &self.regs[slot] {
+        match self.resolved_slot(slot) {
             Slot::Bool(value) => *value,
             Slot::Direct(Value::Bool(value)) => *value,
             Slot::Cell(cell) => match &*cell.borrow() {
                 Value::Bool(value) => *value,
                 _ => unreachable!("a Bool register survived checking with another value"),
             },
-            Slot::Borrowed(owner) => self.read_absolute_bool(*owner),
             _ => unreachable!("a Bool register survived checking with another slot kind"),
         }
     }
@@ -4643,6 +4642,84 @@ mod tests {
     use super::*;
     use crate::interp::ModuleUnit;
     use crate::project;
+
+    #[test]
+    fn entry_cleanup_tracks_ownership_in_reverse_parameter_order() {
+        for owned in 0..256u32 {
+            let args: Vec<_> = (0..8)
+                .map(|slot| {
+                    if owned & (1 << slot) == 0 {
+                        Slot::Borrowed(slot)
+                    } else if slot % 2 == 0 {
+                        Slot::Direct(Value::List(WzList::from_values(
+                            [Value::Int(slot as i64)].into_iter(),
+                        )))
+                    } else {
+                        Slot::Cell(Heap::new(RefCell::new(Value::Int(slot as i64))))
+                    }
+                })
+                .collect();
+            let drops = parameter_drops(&args);
+            let expected: Vec<_> = (0..8)
+                .rev()
+                .filter(|slot| owned & (1 << slot) != 0)
+                .collect();
+            assert_eq!(
+                drops.iter().map(|drop| drop.slot).collect::<Vec<_>>(),
+                expected
+            );
+            assert!(drops.iter().all(|drop| drop.moved.is_empty()));
+        }
+    }
+
+    #[test]
+    fn slot_reads_and_entry_cleanup_preserve_the_owning_storage() {
+        std::thread::spawn(|| {
+            let modules = project::with_prelude(vec![project::analyze_source(
+                "main",
+                "main.wzi",
+                "fn main() {}\n".to_string(),
+            )]);
+            let checked = project::check_modules(&modules, 0);
+            let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
+            let program = crate::vm::compile(&checked, &units).expect("valid program");
+            let mut stdout = Vec::new();
+            let mut stderr = Vec::new();
+            let mut driver = crate::runtime::ProductionDriver::new(
+                Vec::new(),
+                crate::interp::eval::TEST_SEED,
+                &mut stdout,
+                &mut stderr,
+            );
+            let mut vm = Vm::new(&program, &checked, &mut driver).expect("matching program");
+            vm.regs.push(Slot::Int(42));
+            for previous in 0..20_000 {
+                vm.regs.push(Slot::Borrowed(previous));
+            }
+            let last = vm.regs.len() - 1;
+            assert_eq!(vm.read_absolute_int(last), 42);
+            assert!(matches!(vm.read_absolute(last), Value::Int(42)));
+            assert!(matches!(vm.clone_absolute_slot(last), Slot::Int(42)));
+            vm.regs[0] = Slot::Float(1.5);
+            assert_eq!(vm.read_absolute_float(last), 1.5);
+            vm.regs[0] = Slot::Bool(true);
+            assert!(vm.read_absolute_bool(last));
+
+            vm.regs.truncate(1);
+            let cell = Heap::new(RefCell::new(Value::Int(7)));
+            vm.regs.push(Slot::Borrowed(0));
+            vm.regs.push(Slot::Cell(cell.clone()));
+            let drops = parameter_drops(&vm.regs[1..]);
+            assert_eq!(drops.len(), 1);
+            let value = vm.take_cleanup_reg(1, drops[0].slot);
+            assert!(matches!(value, Value::Int(7)));
+            assert!(matches!(*cell.borrow(), Value::Unit));
+            assert!(vm.read_absolute_bool(0));
+            assert!(vm.read_absolute_bool(1));
+        })
+        .join()
+        .expect("slot traversal fits the ordinary thread stack");
+    }
 
     /// Runs a program and reports how many scheduler slots it ever needed.
     fn slots(source: &str) -> (usize, usize) {

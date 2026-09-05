@@ -1,0 +1,318 @@
+use super::driver::{Rule, Step, Work};
+use super::*;
+
+pub(super) struct Chain {
+    lhs: MarkClosed,
+    min_bp: u8,
+    lhs_is_cmp: bool,
+    depth: u32,
+    refused: Option<MarkOpened>,
+}
+
+pub(super) enum Frame {
+    Atom,
+    AfterAtom(u8),
+    Chain(Chain),
+    AfterSuffix {
+        chain: Chain,
+        mark: Option<MarkOpened>,
+        kind: NodeKind,
+        comparison: bool,
+    },
+}
+
+impl Parser<'_> {
+    pub(super) fn expression_step(&mut self, frame: Frame, work: &mut Work) {
+        match frame {
+            Frame::Atom => self.expression_atom(work),
+            Frame::AfterAtom(min_bp) => work.push(Step::Expression(Frame::Chain(Chain {
+                lhs: work.closed(),
+                min_bp,
+                lhs_is_cmp: false,
+                depth: self.depth,
+                refused: None,
+            }))),
+            Frame::AfterSuffix {
+                mut chain,
+                mark,
+                kind,
+                comparison,
+            } => {
+                if let Some(mark) = mark {
+                    chain.lhs = self.close(mark, kind);
+                }
+                chain.lhs_is_cmp = comparison;
+                work.push(Step::Expression(Frame::Chain(chain)));
+            }
+            Frame::Chain(chain) => self.expression_chain(chain, work),
+        }
+    }
+
+    fn finish_chain(&mut self, chain: Chain, work: &mut Work) {
+        work.emit(match chain.refused {
+            Some(mark) => self.close(mark, ErrorTree),
+            None => chain.lhs,
+        });
+    }
+
+    fn expression_chain(&mut self, mut chain: Chain, work: &mut Work) {
+        if chain.refused.is_none() && self.depth >= MAX_NESTING {
+            self.too_deep();
+            chain.refused = Some(self.open_before(chain.lhs));
+            self.depth = chain.depth;
+        }
+        if self.nl_significant {
+            if self.at(T::Newline) {
+                if self.continues_past_newlines() {
+                    self.skip_newlines();
+                } else {
+                    self.finish_chain(chain, work);
+                    return;
+                }
+            }
+        } else {
+            self.skip_newlines();
+        }
+        let token = self.nth(0);
+        match token {
+            T::Dot | T::QuestionDot if POSTFIX_BP >= chain.min_bp => {
+                let mark = self.chain_mark(&chain, true);
+                self.advance();
+                self.skip_newlines();
+                self.member_name();
+                work.push(Step::Expression(Frame::AfterSuffix {
+                    chain,
+                    mark,
+                    kind: FieldExpr,
+                    comparison: false,
+                }));
+            }
+            T::LParen if POSTFIX_BP >= chain.min_bp => {
+                let mark = self.chain_mark(&chain, true);
+                work.schedule([
+                    Step::Literal(literals::Frame::Arguments),
+                    Step::Expression(Frame::AfterSuffix {
+                        chain,
+                        mark,
+                        kind: CallExpr,
+                        comparison: false,
+                    }),
+                ]);
+            }
+            T::Lt if POSTFIX_BP >= chain.min_bp && self.type_application_ahead() => {
+                let mark = self.chain_mark(&chain, true);
+                work.schedule([
+                    Step::Parse(Rule::TypeArguments),
+                    Step::Literal(literals::Frame::Arguments),
+                    Step::Expression(Frame::AfterSuffix {
+                        chain,
+                        mark,
+                        kind: CallExpr,
+                        comparison: false,
+                    }),
+                ]);
+            }
+            T::LBracket if POSTFIX_BP >= chain.min_bp => {
+                let mark = self.chain_mark(&chain, true);
+                self.advance();
+                let saved = self.set_nl(false);
+                self.skip_newlines();
+                work.schedule([
+                    Step::Parse(Rule::Expression(0)),
+                    Step::SkipNewlines,
+                    Step::Expect(T::RBracket),
+                    Step::RestoreNewlines(saved),
+                    Step::Expression(Frame::AfterSuffix {
+                        chain,
+                        mark,
+                        kind: IndexExpr,
+                        comparison: false,
+                    }),
+                ]);
+            }
+            T::Question => {
+                self.err_here(
+                    "bare-question",
+                    "`?` marks an optional type; in an expression use `??`, `?.`, or prefix `try`",
+                );
+                let mark = self.chain_mark(&chain, false);
+                self.advance();
+                work.push(Step::Expression(Frame::AfterSuffix {
+                    chain,
+                    mark,
+                    kind: ErrorTree,
+                    comparison: false,
+                }));
+                if !self.at_eof() && !is_closer(self.nth(0)) {
+                    work.push(Step::Parse(Rule::Expression(0)));
+                }
+            }
+            _ => {
+                if token == T::Gt && self.nth(1) == T::Gt && self.flush_right() {
+                    let span = Span::new(self.cur_span().start, self.nth_span(1).end);
+                    self.diagnostics.push(Diagnostic::error(
+                        "no-bitwise-operators",
+                        span,
+                        "`>>` is permanently unavailable; use the named `Int.shr` function",
+                    ));
+                    let mark = self.chain_mark(&chain, false);
+                    self.advance();
+                    self.advance();
+                    self.skip_newlines();
+                    work.schedule([
+                        Step::Parse(Rule::Expression(8)),
+                        Step::Expression(Frame::AfterSuffix {
+                            chain,
+                            mark,
+                            kind: ErrorTree,
+                            comparison: false,
+                        }),
+                    ]);
+                    return;
+                }
+                let Some((left, right)) = infix_bp(token) else {
+                    self.finish_chain(chain, work);
+                    return;
+                };
+                if left < chain.min_bp {
+                    self.finish_chain(chain, work);
+                    return;
+                }
+                if is_cmp(token) && chain.lhs_is_cmp {
+                    self.err_here(
+                        "comparison-chain",
+                        "comparison operators do not chain — write `a < b && b < c`",
+                    );
+                }
+                if token == T::Minus && !self.flush_left() && self.flush_right() {
+                    self.err_here(
+                        "ambiguous-minus",
+                        "`-` flush against its right operand only reads as negation — \
+                             write `a - b` for subtraction, or start a new line",
+                    );
+                }
+                let mark = self.chain_mark(&chain, true);
+                self.advance();
+                self.skip_newlines();
+                let kind = if matches!(token, T::DotDot | T::DotDotEq) {
+                    RangeExpr
+                } else {
+                    BinaryExpr
+                };
+                work.schedule([
+                    Step::Parse(Rule::Expression(right)),
+                    Step::Expression(Frame::AfterSuffix {
+                        chain,
+                        mark,
+                        kind,
+                        comparison: is_cmp(token),
+                    }),
+                ]);
+            }
+        }
+    }
+
+    fn chain_mark(&mut self, chain: &Chain, count: bool) -> Option<MarkOpened> {
+        if chain.refused.is_some() {
+            return None;
+        }
+        self.depth += u32::from(count);
+        Some(self.open_before(chain.lhs))
+    }
+
+    fn expression_atom(&mut self, work: &mut Work) {
+        match self.nth(0) {
+            T::Int | T::Float | T::True | T::False | T::Ident | T::Hole => {
+                let kind = match self.nth(0) {
+                    T::Ident => NameExpr,
+                    T::Hole => HoleExpr,
+                    _ => LiteralExpr,
+                };
+                let mark = self.open();
+                self.advance();
+                work.emit(self.close(mark, kind));
+            }
+            T::Question => work.emit(self.advance_with_error(
+                "bare-question",
+                "`?` marks an optional type; in an expression use `??`, `?.`, or prefix `try`",
+            )),
+            T::StringOpen => work.push(Step::Parse(Rule::String)),
+            T::LParen => work.push(Step::Literal(literals::Frame::Parenthesized)),
+            T::LBracket => work.push(Step::Literal(literals::Frame::Collection)),
+            T::LBrace => work.push(Step::Parse(Rule::Block)),
+            T::If => work.push(Step::Control(controls::Frame::If)),
+            T::Match => work.push(Step::Control(controls::Frame::Match)),
+            T::Fn => work.push(Step::Control(controls::Frame::Closure)),
+            T::Try | T::Spawn => {
+                let kind = if self.at(T::Try) { TryExpr } else { SpawnExpr };
+                let mark = self.open();
+                self.advance();
+                work.push(Step::Close(mark, kind));
+                if self.at(T::Newline) || self.at_eof() {
+                    if kind == TryExpr {
+                        self.err_here("try-newline", "`try` needs its operand on the same line");
+                    } else {
+                        self.err_here(
+                            "spawn-newline",
+                            "`spawn` needs its expression on the same line",
+                        );
+                    }
+                } else {
+                    work.push(Step::Parse(Rule::Expression(if kind == TryExpr {
+                        PREFIX_BP
+                    } else {
+                        0
+                    })));
+                }
+            }
+            T::Scope => {
+                let mark = self.open();
+                self.advance();
+                if self.at(T::Reserved) && self.cur_text() == "deterministic" {
+                    self.advance();
+                }
+                work.schedule([Step::Parse(Rule::Block), Step::Close(mark, ScopeExpr)]);
+            }
+            T::Minus | T::Bang => {
+                let mark = self.open();
+                if !self.flush_right() {
+                    let op = self.cur_text().to_string();
+                    self.err_here(
+                        "prefix-spacing",
+                        format!("prefix `{op}` must be flush against its operand"),
+                    );
+                }
+                self.advance();
+                work.schedule([
+                    Step::Parse(Rule::Expression(PREFIX_BP)),
+                    Step::Close(mark, UnaryExpr),
+                ]);
+            }
+            T::Reserved | T::Opaque => {
+                let text = self.cur_text().to_string();
+                let diagnostic = self.reserved_diagnostic();
+                self.diagnostics.push(diagnostic);
+                let mark = self.open();
+                self.advance();
+                if matches!(text.as_str(), "defer" | "unsafe")
+                    && !self.at(T::Newline)
+                    && !self.at(T::RBrace)
+                    && !self.at_eof()
+                {
+                    work.schedule([
+                        Step::Parse(Rule::Expression(PREFIX_BP)),
+                        Step::Close(mark, ErrorTree),
+                    ]);
+                } else {
+                    work.emit(self.close(mark, if text == "do" { ErrorTree } else { NameExpr }));
+                }
+            }
+            T::Return | T::Break | T::Continue => {
+                work.push(Step::Statement(statements::Frame::Jump))
+            }
+            _ => {
+                work.emit(self.advance_with_error("expected-expression", "expected an expression"))
+            }
+        }
+    }
+}

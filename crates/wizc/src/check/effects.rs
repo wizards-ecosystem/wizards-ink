@@ -71,17 +71,18 @@ impl Effects {
     /// Whether `module` may name this effect: std effects and exported ones are
     /// visible everywhere, a private one only where it was written.
     pub fn visible_to(&self, id: EffectId, module: ModuleId) -> bool {
-        let info = &self.infos[id.0 as usize];
-        match info.owner {
-            None => true,
-            Some((owner, _)) if owner == module => true,
-            Some(_) if !info.declared => info
-                .children
-                .iter()
-                .all(|child| self.visible_to(*child, module)),
-            Some((_, true)) => true,
-            Some((_, false)) => false,
+        let mut pending = vec![id];
+        while let Some(id) = pending.pop() {
+            let info = &self.infos[id.0 as usize];
+            match info.owner {
+                None => {}
+                Some((owner, _)) if owner == module => {}
+                Some(_) if !info.declared => pending.extend(info.children.iter().rev().copied()),
+                Some((_, true)) => {}
+                Some((_, false)) => return false,
+            }
         }
+        true
     }
 
     pub fn owner(&self, id: EffectId) -> Option<ModuleId> {
@@ -89,24 +90,34 @@ impl Effects {
     }
 
     fn intern(&mut self, path: &str, owner: Option<ModuleId>) -> EffectId {
-        let key = (owner, path.to_string());
-        if let Some(id) = self.by_path.get(&key) {
-            return *id;
+        let mut missing = Vec::new();
+        let mut prefix = path;
+        let mut parent = loop {
+            if let Some(id) = self.by_path.get(&(owner, prefix.to_string())) {
+                break Some(*id);
+            }
+            missing.push(prefix);
+            match prefix.rfind('.') {
+                Some(dot) => prefix = &prefix[..dot],
+                None => break None,
+            }
+        };
+        for prefix in missing.into_iter().rev() {
+            let id = EffectId(self.infos.len() as u32);
+            self.infos.push(EffectInfo {
+                path: prefix.to_string(),
+                parent,
+                children: Vec::new(),
+                declared: false,
+                owner: owner.map(|module| (module, false)),
+            });
+            self.by_path.insert((owner, prefix.to_string()), id);
+            if let Some(parent) = parent {
+                self.infos[parent.0 as usize].children.push(id);
+            }
+            parent = Some(id);
         }
-        let parent = path.rfind('.').map(|dot| self.intern(&path[..dot], owner));
-        let id = EffectId(self.infos.len() as u32);
-        self.infos.push(EffectInfo {
-            path: path.to_string(),
-            parent,
-            children: Vec::new(),
-            declared: false,
-            owner: owner.map(|module| (module, false)),
-        });
-        self.by_path.insert(key, id);
-        if let Some(parent) = parent {
-            self.infos[parent.0 as usize].children.push(id);
-        }
-        id
+        parent.expect("an effect path has a root")
     }
 
     pub fn lookup(&self, path: &str) -> Option<EffectId> {
@@ -154,52 +165,29 @@ impl Effects {
     /// otherwise `uses io.extra` would canonicalise to `uses io` and let a body
     /// doing real `io` hide behind a name it invented.
     pub fn canonical(&self, set: &EffectSet) -> EffectSet {
-        let mut current: BTreeSet<EffectId> = set.0.clone();
-        loop {
-            let mut rolled = current.clone();
-            for id in self.all() {
-                let children = self.children(id);
-                if children.is_empty() || rolled.contains(&id) || self.is_declared(id) {
-                    continue;
-                }
-                if children.iter().all(|c| self.covered_by(&rolled, *c)) {
-                    rolled.insert(id);
-                }
-            }
-            let pruned: BTreeSet<EffectId> = rolled
-                .iter()
-                .copied()
-                .filter(|id| {
-                    !self
-                        .ancestors(*id)
-                        .any(|ancestor| ancestor != *id && rolled.contains(&ancestor))
-                })
-                .collect();
-            if pruned == current {
-                return EffectSet(pruned);
-            }
-            current = pruned;
+        let mut covered = vec![false; self.infos.len()];
+        for id in set.iter() {
+            covered[id.0 as usize] = true;
         }
-    }
-
-    fn ancestors(&self, id: EffectId) -> impl Iterator<Item = EffectId> + '_ {
-        let mut cursor = Some(id);
-        std::iter::from_fn(move || {
-            let current = cursor?;
-            cursor = self.parent(current);
-            Some(current)
-        })
+        // Interning assigns every parent before its children.
+        for (index, info) in self.infos.iter().enumerate().rev() {
+            covered[index] |= !info.declared
+                && !info.children.is_empty()
+                && info.children.iter().all(|child| covered[child.0 as usize]);
+        }
+        let mut canonical = BTreeSet::new();
+        for (index, info) in self.infos.iter().enumerate() {
+            if info.parent.is_some_and(|parent| covered[parent.0 as usize]) {
+                covered[index] = true;
+            } else if covered[index] {
+                canonical.insert(EffectId(index as u32));
+            }
+        }
+        EffectSet(canonical)
     }
 
     pub fn is_declared(&self, id: EffectId) -> bool {
         self.infos[id.0 as usize].declared
-    }
-
-    fn covered_by(&self, set: &BTreeSet<EffectId>, id: EffectId) -> bool {
-        self.ancestors(id).any(|a| set.contains(&a))
-            || (!self.is_declared(id)
-                && !self.children(id).is_empty()
-                && self.children(id).iter().all(|c| self.covered_by(set, *c)))
     }
 
     /// `uses` rendering: canonical, sorted by path.
@@ -364,5 +352,80 @@ mod tests {
     fn a_bare_signature_renders_as_no_clause() {
         let effects = std_effects();
         assert_eq!(effects.clause(&EffectSet::new()), "");
+    }
+
+    #[test]
+    fn canonicalization_preserves_exact_declared_authority_for_every_subset() {
+        let mut effects = Effects::default();
+        for path in [
+            "io",
+            "io.audit",
+            "fs.read.local",
+            "fs.read.remote",
+            "fs.write",
+        ] {
+            effects.declare(path);
+        }
+        effects.declare_in("fs.read", ModuleId(6), true).unwrap();
+        effects.declare_in("fs.read", ModuleId(7), false).unwrap();
+        let ids: Vec<_> = effects.all().collect();
+        let expand = |set: &EffectSet| {
+            ids.iter()
+                .copied()
+                .filter(|&id| {
+                    effects.is_declared(id) && set.iter().any(|outer| effects.covers(outer, id))
+                })
+                .collect::<Vec<_>>()
+        };
+        let mut spellings = std::collections::BTreeMap::new();
+        for mask in 0..(1usize << ids.len()) {
+            let set = EffectSet::of(
+                ids.iter()
+                    .copied()
+                    .enumerate()
+                    .filter(|(bit, _)| mask & (1 << bit) != 0)
+                    .map(|(_, id)| id),
+            );
+            let canonical = effects.canonical(&set);
+            let meaning = expand(&set);
+            assert_eq!(expand(&canonical), meaning);
+            assert_eq!(effects.canonical(&canonical), canonical);
+            if let Some(previous) = spellings.insert(meaning, canonical.clone()) {
+                assert_eq!(previous, canonical);
+            }
+        }
+    }
+
+    #[test]
+    fn deep_namespaces_use_an_ordinary_stack() {
+        std::thread::spawn(|| {
+            let mut effects = Effects::default();
+            let path = format!("{}leaf", "n.".repeat(2_048));
+            let module = ModuleId(6);
+            let reader = ModuleId(7);
+            let leaf = effects.declare_in(&path, module, true).unwrap();
+            let root = effects.lookup_in(module, "n").unwrap();
+            assert!(effects.covers(root, leaf));
+            assert!(effects.visible_to(root, reader));
+            assert_eq!(
+                effects.canonical(&EffectSet::of([leaf])),
+                EffectSet::of([root])
+            );
+            let private = effects
+                .declare_in(&format!("{path}.private"), module, false)
+                .unwrap();
+            assert!(!effects.visible_to(private, reader));
+            assert!(effects.visible_to(private, module));
+            assert!(effects.visible_to(root, reader));
+            assert_eq!(
+                effects.canonical(&EffectSet::of([private])),
+                EffectSet::of([private])
+            );
+            let hidden = effects.declare_in("n.hidden", module, false).unwrap();
+            assert!(!effects.visible_to(root, reader));
+            assert!(effects.visible_to(hidden, module));
+        })
+        .join()
+        .expect("effect namespaces fit the ordinary thread stack");
     }
 }

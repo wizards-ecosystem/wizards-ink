@@ -364,4 +364,38 @@ mod tests {
         let doc = a.concat(vec![x, b, y]);
         assert_eq!(a.render(doc, 80), "x\n\ny\n");
     }
+
+    #[test]
+    fn deeply_nested_layouts_fit_an_ordinary_stack() {
+        std::thread::spawn(|| {
+            let mut a = Arena::default();
+            let first = a.text("界");
+            let line = a.line();
+            let last = a.text("x");
+            let mut body = a.concat(vec![first, line, last]);
+            let empty = a.nil();
+            for _ in 0..20_000 {
+                body = a.concat(vec![empty, body]);
+            }
+            let doc = a.group(body);
+            assert_eq!(a.render(doc, 4), "界 x\n");
+            assert_eq!(a.render(doc, 3), "界\nx\n");
+        })
+        .join()
+        .expect("document fitting and rendering fit the ordinary thread stack");
+    }
+
+    #[test]
+    fn fitting_a_group_includes_the_following_document() {
+        let mut a = Arena::default();
+        let first = a.text("a");
+        let line = a.line();
+        let last = a.text("b");
+        let body = a.concat(vec![first, line, last]);
+        let group = a.group(body);
+        let suffix = a.text("!");
+        let doc = a.concat(vec![group, suffix]);
+        assert_eq!(a.render(doc, 4), "a b!\n");
+        assert_eq!(a.render(doc, 3), "a\nb!\n");
+    }
 }
