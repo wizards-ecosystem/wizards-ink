@@ -1,77 +1,59 @@
 import { getCollection } from "astro:content";
-import { siteDescription, siteName } from "../../scripts/site-metadata.mjs";
+import {
+  documentationIdentity,
+  siteDescription,
+  siteName,
+} from "../../scripts/site-metadata.mjs";
+import {
+  agentDocSections,
+  curatedAgentDocs,
+  firstSegment,
+  markdownPath,
+  oneLine,
+} from "../lib/agent-docs";
 import { sitePath } from "../lib/urls";
 
 export const prerender = true;
 
-// Curated: the record directories arrive as index pages, not every decision and audit.
-const sections: { title: string; prefix: string }[] = [
-  { title: "Learn", prefix: "learn" },
-  { title: "Guides", prefix: "guides" },
-  { title: "Reference", prefix: "reference" },
-  { title: "Concepts", prefix: "concepts" },
-  { title: "Project", prefix: "project" },
-  { title: "Community", prefix: "community" },
-  { title: "Optional", prefix: "design" },
-];
-
-const summarizedPrefixes = [
-  "design/decisions",
-  "design/research",
-  "design/formal",
-];
-
-// Launch operations are repository records, and the site keeps them out of search too.
-const withheldPrefixes = ["project/launch"];
-
-function underPrefix(id: string, prefix: string): boolean {
-  return id === prefix || id.startsWith(`${prefix}/`);
-}
-
-function firstSegment(id: string): string {
-  return id.split("/")[0] ?? id;
-}
-
-function oneLine(value: string): string {
-  return value.replace(/\s+/g, " ").trim();
-}
-
-export async function GET(context: { site: URL | undefined }) {
-  const origin = context.site;
+export async function buildLlmsIndex(
+  origin: URL | undefined,
+  version?: string,
+) {
   const absolute = (id: string) => {
-    const route = sitePath(`${id}/`);
+    const prefix = version ? `versions/${version}/` : "";
+    const route = sitePath(`${prefix}${markdownPath(id)}`);
     return origin ? new URL(route, origin).href : route;
   };
-
-  const pages = (await getCollection("docs"))
-    .map((entry) => ({
+  const pages = curatedAgentDocs(
+    (await getCollection("docs")).map((entry) => ({
       id: entry.id,
       title: entry.data.title,
       description: oneLine(entry.data.description ?? ""),
-    }))
-    .filter((page) => !withheldPrefixes.some((p) => underPrefix(page.id, p)))
-    .filter(
-      (page) =>
-        !summarizedPrefixes.some(
-          (p) => underPrefix(page.id, p) && page.id !== p,
-        ),
-    )
-    .sort((left, right) => left.id.localeCompare(right.id));
-
+    })),
+  );
+  const identity = documentationIdentity();
+  const releaseScope = identity.released
+    ? [
+        `This documentation was built from Wizzy toolchain ${identity.version}, language`,
+        `level ${identity.languageLevel}, at source commit ${identity.sourceCommit}.`,
+      ]
+    : [
+        "Wizzy is experimental, pre-0.1, and source-only in this build. Programs run,",
+        "but this build does not advertise released artifacts or a package ecosystem.",
+      ];
   const lines = [
     `# ${siteName}`,
     "",
     `> ${siteDescription}`,
     "",
-    "Wizzy is an experimental, pre-0.1, source-only language. Programs run, but there",
-    "are no released artifacts, no package ecosystem, and no self-hosted compiler.",
+    ...releaseScope,
     "Treat every page as scoped to what the repository can currently demonstrate:",
     "the status page states what is built, the roadmap states what is planned, and",
     "the accepted decisions and specification are language law over both.",
     "",
   ];
 
-  for (const section of sections) {
+  for (const section of agentDocSections) {
     const members = pages.filter(
       (page) => firstSegment(page.id) === section.prefix,
     );
@@ -83,8 +65,11 @@ export async function GET(context: { site: URL | undefined }) {
     }
     lines.push("");
   }
+  return `${lines.join("\n").trimEnd()}\n`;
+}
 
-  return new Response(`${lines.join("\n").trimEnd()}\n`, {
+export async function GET(context: { site: URL | undefined }) {
+  return new Response(await buildLlmsIndex(context.site), {
     headers: { "Content-Type": "text/plain; charset=utf-8" },
   });
 }

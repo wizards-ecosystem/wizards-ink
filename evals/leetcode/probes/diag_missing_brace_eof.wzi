@@ -1,0 +1,4 @@
+// WZAUDIT: diagnostics quality. A fn body never closed before end of file; expects one diagnostic naming the unclosed `{` on line 3.
+
+fn succ(n: Int) -> Int {
+    n + 1

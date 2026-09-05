@@ -1,0 +1,107 @@
+// WZAUDIT: LeetCode 424 "Longest Repeating Character Replacement" (Medium, Sliding Window)
+// Audit-suite program, not an accepted example. See evals/leetcode/README.md.
+// Contract: character_replacement(s, k) answers the length of the longest substring of s
+// that can be made of one repeated letter by changing at most k characters; s is 1 to
+// 100,000 uppercase ASCII letters and 0 <= k <= s.len(). The tracked frequency is historical:
+// the retained window need not stay valid, but its nondecreasing length has a feasible witness.
+// Time is O(n); materialized chars() require O(n) space beyond the constant counter table.
+// Iterative, so the call-depth limit does not apply.
+// Verification: source-bound records are retained in ../results/.
+// Findings: none
+
+fn character_replacement(s: String, k: Int) -> Int {
+    let letters = s.chars()
+    var counts = filled(26, 0)
+    var most_frequent = 0
+    var left = 0
+    var best = 0
+    for right in 0..letters.len() {
+        let entering = slot(letters[right])
+        counts[entering] += 1
+        most_frequent = max(most_frequent, counts[entering])
+        if right - left + 1 - most_frequent > k {
+            counts[slot(letters[left])] -= 1
+            left += 1
+        }
+        best = max(best, right - left + 1)
+    }
+    best
+}
+
+fn slot(letter: String) -> Int {
+    letter.code_point() - "A".code_point()
+}
+
+// Quadratic reference used to cross-check the window on pseudo-random inputs.
+fn brute_force(s: String, k: Int) -> Int {
+    let letters = s.chars()
+    var best = 0
+    for lo in 0..letters.len() {
+        var counts = filled(26, 0)
+        var most_frequent = 0
+        for hi in lo..letters.len() {
+            let entering = slot(letters[hi])
+            counts[entering] += 1
+            most_frequent = max(most_frequent, counts[entering])
+            let width = hi - lo + 1
+            if width - most_frequent <= k {
+                best = max(best, width)
+            }
+        }
+    }
+    best
+}
+
+fn pseudo_random_letters(count: Int, alphabet: Int, seed: Int) -> String {
+    var state = seed
+    var out = List<String>()
+    for _ in 0..count {
+        state = (state * 1103515245 + 12345) % 2147483648
+        out.push(("A".code_point() + (state / 65536) % alphabet).character().unwrap())
+    }
+    out.join("")
+}
+
+test "leetcode examples" {
+    assert character_replacement("ABAB", 2) == 4
+    assert character_replacement("AABABBA", 1) == 4
+}
+
+test "single letter and zero budget edges" {
+    assert character_replacement("A", 0) == 1
+    assert character_replacement("A", 1) == 1
+    assert character_replacement("AB", 0) == 1
+    assert character_replacement("AAAA", 0) == 4
+    assert character_replacement("ABCD", 0) == 1
+    assert character_replacement("ABCD", 3) == 4
+    assert character_replacement("ABC", 10) == 3
+    assert character_replacement("", 0) == 0
+}
+
+test "best letter changes and the window slides" {
+    assert character_replacement("AAABBBCCC", 2) == 5
+    assert character_replacement("AAAABBBBBB", 1) == 7
+    assert character_replacement("BAAAB", 2) == 5
+    assert character_replacement("ABBB", 2) == 4
+    assert character_replacement("ABAA", 0) == 2
+    assert character_replacement("ABCDE", 1) == 2
+    assert character_replacement("AABBBCCCCCCDDDD", 3) == 9
+    for k in 0..6 {
+        let s = pseudo_random_letters(200, 3, 7 + k)
+        assert character_replacement(s, k) == brute_force(s, k), "k = {k}"
+    }
+    let wide = pseudo_random_letters(150, 26, 99)
+    for k in 0..8 {
+        assert character_replacement(wide, k) == brute_force(wide, k), "k = {k}"
+    }
+}
+
+test "maximum-length original-alphabet windows" {
+    assert character_replacement("AB".repeat(50000), 1000) == 2001
+    assert character_replacement("A".repeat(100000), 0) == 100000
+    assert character_replacement("ABCDEFGHIJKLMNOPQRSTUVWXYZ".repeat(3846), 100) == 105
+    let noisy = pseudo_random_letters(100000, 2, 424)
+    assert character_replacement(noisy, 100000) == 100000
+    assert character_replacement(noisy, 0) < 64
+    assert character_replacement(noisy, 50) >= 101
+}

@@ -1,0 +1,180 @@
+// WZAUDIT: LeetCode 208 "Implement Trie (Prefix Tree)" (Medium, Tries (Design))
+// Audit-suite program, not an accepted example. See evals/leetcode/README.md.
+// Contract: insert(word), search(word) -> Bool, starts_with(prefix) -> Bool over words of
+// lowercase letters, 1 <= len <= 2000, at most 30000 calls.
+// Model: a mutable struct with private integer links. Only word/prefix membership is
+// observable; snapshots exercise additional Wizzy value-copy semantics.
+// Expected/amortized O(len) operations assume unique storage when mutating. A saved copy
+// can require whole-node-table detachment. chars() also materializes O(len) character data.
+// Persistent space is O(total distinct prefixes); the solver uses iterative traversals.
+// Verification: source-bound records are retained in ../results/.
+
+struct Node {
+    children: Map<String, Int>
+    terminal: Bool
+}
+
+struct Trie {
+    nodes: List<Node>
+}
+
+fn leaf() -> Node {
+    Node(children: Map<String, Int>(), terminal: false)
+}
+
+fn new_trie() -> Trie {
+    Trie(nodes: [leaf()])
+}
+
+fn add_child(trie: inout Trie, parent: Int, c: String) -> Int {
+    let fresh = trie.nodes.len()
+    trie.nodes.push(leaf())
+    trie.nodes[parent].children[c] = fresh
+    fresh
+}
+
+fn insert(trie: inout Trie, word: String) {
+    var node = 0
+    for c in word.chars() {
+        node = trie.nodes[node].children[c] ?? trie.add_child(node, c)
+    }
+    trie.nodes[node].terminal = true
+}
+
+fn node_of(trie: Trie, prefix: String) -> Int? {
+    var node = 0
+    for c in prefix.chars() {
+        node = trie.nodes[node].children[c] ?? return None
+    }
+    Some(node)
+}
+
+fn search(trie: Trie, word: String) -> Bool {
+    trie.node_of(word).map(fn(node) { trie.nodes[node].terminal }) ?? false
+}
+
+fn starts_with(trie: Trie, prefix: String) -> Bool {
+    trie.node_of(prefix).is_some()
+}
+
+fn pseudo_word(index: Int, length: Int) -> String {
+    let alphabet = "abcdefghijklmnopqrstuvwxyz".chars()
+    var seed = index
+    var letters = List<String>()
+    for _ in 0..length {
+        seed = (seed * 1103515245 + 12345) % 2147483648
+        letters.push(alphabet[(seed / 65536) % 26])
+    }
+    letters.join("")
+}
+
+test "leetcode example" {
+    var trie = new_trie()
+    trie.insert("apple")
+    assert trie.search("apple")
+    assert !trie.search("app")
+    assert trie.starts_with("app")
+    trie.insert("app")
+    assert trie.search("app")
+}
+
+test "empty trie, empty word, single letter" {
+    var trie = new_trie()
+    assert !trie.search("")
+    assert trie.starts_with("")
+    assert !trie.search("a")
+    assert !trie.starts_with("a")
+    trie.insert("a")
+    assert trie.search("a")
+    assert trie.starts_with("a")
+    assert !trie.search("b")
+    assert !trie.starts_with("ab")
+    assert !trie.search("")
+    trie.insert("")
+    assert trie.search("")
+    assert trie.nodes.len() == 2
+}
+
+test "nested prefixes, forks, duplicates, and value semantics" {
+    var trie = new_trie()
+    for word in ["a", "ab", "abc", "cat", "car", "cart", "dog", "cat"] {
+        trie.insert(word)
+    }
+    // a, ab, abc share one chain; cat, car, cart fork at "ca"; the duplicate adds nothing
+    assert trie.nodes.len() == 1 + 3 + 5 + 3
+    for word in ["a", "ab", "abc", "cat", "car", "cart", "dog"] {
+        assert trie.search(word), "search {word}"
+        assert trie.starts_with(word), "starts_with {word}"
+    }
+    for word in ["abcd", "ca", "cars", "do", "d", "b", "ta"] {
+        assert !trie.search(word), "search {word}"
+    }
+    assert trie.starts_with("ca")
+    assert trie.starts_with("do")
+    assert !trie.starts_with("abcd")
+    assert !trie.starts_with("ta")
+    let snapshot = trie
+    trie.insert("dot")
+    assert trie.search("dot")
+    assert !snapshot.search("dot")
+    assert snapshot.nodes.len() + 1 == trie.nodes.len()
+}
+
+test "matches a flat word dictionary after each insertion" {
+    var trie = new_trie()
+    var inserted = List<String>()
+    for word in ["a", "ab", "abc", "cat", "car", "cart", "dog", "cat"] {
+        trie.insert(word)
+        inserted.push(word)
+        for probe_word in [
+            "a",
+            "ab",
+            "abc",
+            "abcd",
+            "c",
+            "ca",
+            "cat",
+            "car",
+            "cart",
+            "cars",
+            "d",
+            "do",
+            "dog",
+            "dot",
+            "z",
+        ] {
+            var member = false
+            var prefix = false
+            for candidate in inserted {
+                if candidate == probe_word {
+                    member = true
+                }
+                if candidate.starts_with(probe_word) {
+                    prefix = true
+                }
+            }
+            assert trie.search(probe_word) == member
+            assert trie.starts_with(probe_word) == prefix
+        }
+    }
+}
+
+test "stress beyond original total operation bound" {
+    let n = 20000
+    var words = List<String>()
+    for i in 0..n {
+        words.push(pseudo_word(i, 8))
+    }
+    var trie = new_trie()
+    for word in words {
+        trie.insert(word)
+    }
+    for word in words {
+        assert trie.search(word)
+        assert trie.starts_with(word.slice(0..4))
+        assert !trie.search(word.slice(0..7))
+        assert !trie.search("{word}z")
+        assert !trie.starts_with("{word}z")
+    }
+    assert trie.nodes.len() > n
+}

@@ -1,0 +1,135 @@
+// WZAUDIT: LeetCode 22 "Generate Parentheses" (Medium, Stack)
+// Audit-suite program, not an accepted example. See evals/leetcode/README.md.
+// Contract: n pairs with 1 <= n <= 8; answer every well-formed string made of n "(" and
+// n ")", in any order. There are Catalan(n) answers, so work linear in the output is optimal.
+// Modeling: backtracking on (opened, closed) counts. The partial string is a List<String>
+// stack passed inout; a closer is placed only while closed < opened, so no candidate is
+// ever built and thrown away. The helper uses 2n + 1 frames: 17 at n = 8 and 23
+// in the additional n = 11 stress test. Time and output are O(n * Catalan(n)).
+// Verification: source-bound records are retained in ../results/.
+// Findings: none
+
+fn generate_parenthesis(n: Int) -> List<String> {
+    var out = List<String>()
+    var partial = List<String>()
+    place(n, 0, 0, &partial, &out)
+    out
+}
+
+fn place(
+    n: Int,
+    opened: Int,
+    closed: Int,
+    partial: inout List<String>,
+    out: inout List<String>,
+) {
+    if closed == n {
+        out.push(partial.join(""))
+        return
+    }
+    if opened < n {
+        partial.push("(")
+        place(n, opened + 1, closed, &partial, &out)
+        let _ = partial.pop()
+    }
+    if closed < opened {
+        partial.push(")")
+        place(n, opened, closed + 1, &partial, &out)
+        let _ = partial.pop()
+    }
+}
+
+// Independent oracle: every well-formed string is "(" a ")" b with a of i pairs and b of
+// n - 1 - i pairs, which is also where the Catalan recurrence comes from.
+fn by_recurrence(n: Int) -> List<String> {
+    var table = [[""]]
+    for k in 1..=n {
+        var level = List<String>()
+        for i in 0..k {
+            for a in table[i] {
+                for b in table[k - 1 - i] {
+                    level.push("({a}){b}")
+                }
+            }
+        }
+        table.push(level)
+    }
+    table[n]
+}
+
+fn catalan(n: Int) -> Int {
+    var counts = [1]
+    for k in 1..=n {
+        var total = 0
+        for i in 0..k {
+            total += counts[i] * counts[k - 1 - i]
+        }
+        counts.push(total)
+    }
+    counts[n]
+}
+
+fn is_balanced(s: String) -> Bool {
+    var depth = 0
+    for c in s.chars() {
+        depth += if c == "(" { 1 } else { -1 }
+        if depth < 0 {
+            return false
+        }
+    }
+    depth == 0
+}
+
+test "leetcode examples" {
+    assert generate_parenthesis(3) == ["((()))", "(()())", "(())()", "()(())", "()()()"]
+    assert generate_parenthesis(1) == ["()"]
+}
+
+test "zero, one, and two pairs" {
+    assert generate_parenthesis(0) == [""]
+    assert generate_parenthesis(1).len() == 1
+    assert generate_parenthesis(2) == ["(())", "()()"]
+    assert by_recurrence(0) == [""]
+    assert by_recurrence(2).sorted() == ["(())", "()()"]
+    assert catalan(0) == 1
+    assert catalan(3) == 5
+}
+
+test "the LeetCode bound agrees with the recurrence oracle" {
+    assert !is_balanced(")(")
+    assert !is_balanced("(()")
+    assert !is_balanced("())(")
+    assert is_balanced("(())()")
+    let answers = generate_parenthesis(8)
+    assert answers.len() == 1430
+    assert answers.len() == catalan(8)
+    // "(" sorts before ")", so the backtracking order is lexicographic
+    assert answers == answers.sorted()
+    assert answers == by_recurrence(8).sorted()
+    var seen = Set<String>()
+    for s in answers {
+        assert s.len() == 16
+        assert is_balanced(s)
+        assert !seen.contains(s)
+        seen.add(s)
+    }
+    assert answers[0] == "(((((((())))))))"
+    assert answers[1429] == "()()()()()()()()"
+}
+
+test "beyond the original bound: eleven pairs have 58,786 answers" {
+    let n = 11
+    let answers = generate_parenthesis(n)
+    assert answers.len() == 58786
+    assert answers.len() == catalan(n)
+    var seen = Set<String>()
+    for s in answers {
+        assert s.len() == 2 * n
+        assert is_balanced(s)
+        seen.add(s)
+    }
+    assert seen.len() == answers.len()
+    assert answers == answers.sorted()
+    assert answers[0] == "{"(".repeat(n)}{")".repeat(n)}"
+    assert answers[58785] == "()".repeat(n)
+}

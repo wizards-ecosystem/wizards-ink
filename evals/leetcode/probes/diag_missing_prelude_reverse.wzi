@@ -1,0 +1,11 @@
+// WZAUDIT: diagnostics quality. xs.reverse() does not exist in the prelude; expects one unknown-method at `reverse` that says so and points at a workaround.
+
+fn backwards(xs: List<Int>) -> List<Int> {
+    var ys = xs
+    ys.reverse()
+    ys
+}
+
+test "backwards" {
+    assert backwards([1, 2, 3]) == [3, 2, 1]
+}

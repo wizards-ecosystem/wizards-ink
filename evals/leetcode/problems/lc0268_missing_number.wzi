@@ -1,0 +1,102 @@
+// WZAUDIT: LeetCode 268 "Missing Number" (Easy, Bit Manipulation)
+// Source: https://leetcode.com/problems/missing-number/description/
+// Contract: n distinct entries from 0..n, 1 <= n <= 10000; return the omitted value.
+// Candidate: O(n) time and O(1) extra space, meeting the follow-up; XOR cancels pairs.
+// Oracle searches each possible value without XOR or arithmetic sums.
+// Verification: source-bound records are retained in ../results/.
+
+fn missing_number(numbers: List<Int>) -> Int {
+    var missing = numbers.len()
+    for index in 0..numbers.len() {
+        missing = missing.bit_xor(index).bit_xor(numbers[index])
+    }
+    missing
+}
+
+fn missing_by_search(numbers: List<Int>) -> Int {
+    for value in 0..numbers.len() {
+        if !numbers.contains(value) {
+            return value
+        }
+    }
+    numbers.len()
+}
+
+test "primary examples" {
+    assert missing_number([3, 0, 1]) == 2
+    assert missing_number([0, 1]) == 2
+    assert missing_number([9, 6, 4, 2, 3, 5, 7, 0, 1]) == 8
+}
+
+test "single entries and omissions at either end" {
+    assert missing_number([0]) == 1
+    assert missing_number([1]) == 0
+    assert missing_number([2, 1]) == 0
+    assert missing_number([2, 0]) == 1
+    assert missing_number([1, 0]) == 2
+}
+
+test "every small distinct array agrees with membership search" {
+    var enumerated = 0
+    var checked = 0
+    for length in 1..=5 {
+        let radix = length + 1
+        var cases = 1
+        for _ in 0..length {
+            cases *= radix
+        }
+        for code in 0..cases {
+            var digits = code
+            var numbers = List<Int>()
+            var seen = Set<Int>()
+            for _ in 0..length {
+                let value = digits % radix
+                numbers.push(value)
+                seen.add(value)
+                digits /= radix
+            }
+            enumerated += 1
+            if seen.len() == length {
+                checked += 1
+                assert missing_number(numbers) == missing_by_search(numbers)
+            }
+        }
+    }
+    assert enumerated == 8476
+    assert checked == 872
+}
+
+test "full original length and value bounds" {
+    let length = 10000
+    for omitted in [0, 1, 4999, 9999, 10000] {
+        var numbers = List<Int>()
+        for offset in 0..=length {
+            let value = length - offset
+            if value != omitted {
+                numbers.push(value)
+            }
+        }
+        assert numbers.len() == length
+        assert missing_number(numbers) == omitted
+    }
+}
+
+test "rotations of every omission agree with membership search" {
+    let length = 31
+    for omitted in 0..=length {
+        var numbers = List<Int>()
+        for value in 0..=length {
+            if value != omitted {
+                numbers.push(value)
+            }
+        }
+        for offset in 0..length {
+            var rotated = List<Int>()
+            for index in 0..length {
+                rotated.push(numbers[(offset + index) % length])
+            }
+            assert missing_number(rotated) == omitted
+            assert missing_number(rotated) == missing_by_search(rotated)
+        }
+    }
+}

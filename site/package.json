@@ -5,7 +5,7 @@
   "type": "module",
   "packageManager": "pnpm@11.25.0",
   "engines": {
-    "node": ">=22.12.0",
+    "node": ">=22.20.0",
     "pnpm": "11.25.0"
   },
   "scripts": {
@@ -14,7 +14,9 @@
     "preview": "astro preview",
     "check": "node scripts/check.mjs",
     "docs:stage": "node scripts/stage-docs.mjs",
-    "docs:test": "node --test scripts/stage-docs.test.mjs scripts/site.test.mjs",
+    "docs:test": "node --test scripts/agent-skill.test.mjs scripts/machine-docs.test.mjs scripts/probe-deployment.test.mjs scripts/stage-docs.test.mjs scripts/site.test.mjs",
+    "docs:machine:check": "node scripts/check-machine-docs.mjs",
+    "docs:snapshots:retain": "node scripts/retain-version-snapshots.mjs",
     "examples:verify": "node scripts/verify-examples.mjs",
     "links:internal": "node scripts/check-links.mjs",
     "links:external": "node scripts/check-links.mjs --external",
@@ -38,10 +40,11 @@
     "parse5": "8.0.1",
     "prettier": "3.9.6",
     "prettier-plugin-astro": "0.14.1",
-    "remark-parse": "11.0.0",
     "remark-gfm": "4.0.1",
+    "remark-parse": "11.0.0",
     "remark-stringify": "11.0.0",
     "shiki": "4.4.3",
+    "skills": "1.5.23",
     "typescript": "6.0.3",
     "unified": "11.0.5",
     "unist-util-visit": "5.1.0"

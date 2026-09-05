@@ -1,0 +1,17 @@
+{
+  "head": "4304c3d8e593e76b7ab1c9238d0c062f1ed5cba8",
+  "command": [
+    "C:\\Users\\isaac\\Documents\\wizards-ink\\target\\toolchains\\node-v24.20.0-win-x64\\node.exe",
+    "scripts/build.mjs"
+  ],
+  "node": "24.20.0",
+  "profile": {
+    "SITE_PUBLIC": "0",
+    "SITE_URL": "https://wizzylang.org",
+    "BASE_PATH": "/"
+  },
+  "exitCode": 0,
+  "seconds": 77.26556181907654,
+  "inputsStable": true,
+  "logSha256": "a6cdcc9fda42f7fbea2c3b34ff67862fdc7e611584cf125cf1e82a31734491a2"
+}

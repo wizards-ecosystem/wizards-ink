@@ -1,0 +1,40 @@
+{
+  "head": "4304c3d8e593e76b7ab1c9238d0c062f1ed5cba8",
+  "python": "3.14.3 (tags/v3.14.3:323c59a, Feb  3 2026, 16:04:56) [MSC v.1944 64 bit (AMD64)]",
+  "checks": [
+    {
+      "name": "scripts",
+      "command": [
+        "C:\\Users\\isaac\\AppData\\Local\\Python\\pythoncore-3.14-64\\python.exe",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        "scripts",
+        "-p",
+        "test_*.py",
+        "-v"
+      ],
+      "exitCode": 0,
+      "seconds": 34.90396499633789,
+      "logSha256": "e382db08c8cf6a91454bb90d56999f2f524a290bff3a04dd6ea32b4cbb4ddd73"
+    },
+    {
+      "name": "harness",
+      "command": [
+        "C:\\Users\\isaac\\AppData\\Local\\Python\\pythoncore-3.14-64\\python.exe",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        "evals/leetcode/harness",
+        "-p",
+        "test_*.py",
+        "-v"
+      ],
+      "exitCode": 0,
+      "seconds": 0.42822861671447754,
+      "logSha256": "7eda5de68cd3b99bc66f6a1d9a54531bc81e2c1ab6317d00e63f49e3b889769e"
+    }
+  ]
+}

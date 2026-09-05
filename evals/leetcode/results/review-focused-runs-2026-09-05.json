@@ -1,0 +1,662 @@
+{
+  "tag": "WZAUDIT",
+  "schema": 1,
+  "checkpoint": "results/review-checkpoint-2026-09-05.json",
+  "checkpoint_sha256": "fd900a21422c54b93fe7a80a7a77e1da11d5c7631c4d671248a5dc0bb173098d",
+  "binary_sha256": "70335ffeb496909023015b5f8310328c55ba3cefed321be4c0ef93dd370fee3e",
+  "selection": "Existing nonstress test blocks only; not full-file or original-maximum verification",
+  "records": [
+    {
+      "file": "problems/lc0020_valid_parentheses.wzi",
+      "source_sha256": "372c959d5ca7d3782e9fa703f6e17461bded2d0256092199982130d0e9c4cd06",
+      "filter": "leetcode examples",
+      "backend": "vm",
+      "result": {
+        "command": [
+          "C:\\Users\\isaac\\Documents\\wizards-ink\\target\\release\\wzi.exe",
+          "test",
+          "--json",
+          "--filter",
+          "leetcode examples",
+          "C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\problems\\lc0020_valid_parentheses.wzi"
+        ],
+        "cwd": "C:\\Users\\isaac\\Documents\\wizards-ink",
+        "exit": 0,
+        "stdout": "[\n  {\n    \"output\": \"\",\n    \"passed\": true,\n    \"report\": null,\n    \"test\": \"leetcode examples\"\n  }\n]\n",
+        "stderr": "",
+        "timeout": false,
+        "error": null,
+        "seconds": 0.010774,
+        "panic": false,
+        "parsed": [
+          {
+            "output": "",
+            "passed": true,
+            "report": null,
+            "test": "leetcode examples"
+          }
+        ]
+      }
+    },
+    {
+      "file": "problems/lc0020_valid_parentheses.wzi",
+      "source_sha256": "372c959d5ca7d3782e9fa703f6e17461bded2d0256092199982130d0e9c4cd06",
+      "filter": "leetcode examples",
+      "backend": "tree-walk",
+      "result": {
+        "command": [
+          "C:\\Users\\isaac\\Documents\\wizards-ink\\target\\release\\wzi.exe",
+          "test",
+          "--json",
+          "--filter",
+          "leetcode examples",
+          "--tree-walk",
+          "C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\problems\\lc0020_valid_parentheses.wzi"
+        ],
+        "cwd": "C:\\Users\\isaac\\Documents\\wizards-ink",
+        "exit": 0,
+        "stdout": "[\n  {\n    \"output\": \"\",\n    \"passed\": true,\n    \"report\": null,\n    \"test\": \"leetcode examples\"\n  }\n]\n",
+        "stderr": "",
+        "timeout": false,
+        "error": null,
+        "seconds": 0.009581,
+        "panic": false,
+        "parsed": [
+          {
+            "output": "",
+            "passed": true,
+            "report": null,
+            "test": "leetcode examples"
+          }
+        ]
+      }
+    },
+    {
+      "file": "problems/lc0020_valid_parentheses.wzi",
+      "source_sha256": "372c959d5ca7d3782e9fa703f6e17461bded2d0256092199982130d0e9c4cd06",
+      "filter": "empty and single character",
+      "backend": "vm",
+      "result": {
+        "command": [
+          "C:\\Users\\isaac\\Documents\\wizards-ink\\target\\release\\wzi.exe",
+          "test",
+          "--json",
+          "--filter",
+          "empty and single character",
+          "C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\problems\\lc0020_valid_parentheses.wzi"
+        ],
+        "cwd": "C:\\Users\\isaac\\Documents\\wizards-ink",
+        "exit": 0,
+        "stdout": "[\n  {\n    \"output\": \"\",\n    \"passed\": true,\n    \"report\": null,\n    \"test\": \"empty and single character\"\n  }\n]\n",
+        "stderr": "",
+        "timeout": false,
+        "error": null,
+        "seconds": 0.010039,
+        "panic": false,
+        "parsed": [
+          {
+            "output": "",
+            "passed": true,
+            "report": null,
+            "test": "empty and single character"
+          }
+        ]
+      }
+    },
+    {
+      "file": "problems/lc0020_valid_parentheses.wzi",
+      "source_sha256": "372c959d5ca7d3782e9fa703f6e17461bded2d0256092199982130d0e9c4cd06",
+      "filter": "empty and single character",
+      "backend": "tree-walk",
+      "result": {
+        "command": [
+          "C:\\Users\\isaac\\Documents\\wizards-ink\\target\\release\\wzi.exe",
+          "test",
+          "--json",
+          "--filter",
+          "empty and single character",
+          "--tree-walk",
+          "C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\problems\\lc0020_valid_parentheses.wzi"
+        ],
+        "cwd": "C:\\Users\\isaac\\Documents\\wizards-ink",
+        "exit": 0,
+        "stdout": "[\n  {\n    \"output\": \"\",\n    \"passed\": true,\n    \"report\": null,\n    \"test\": \"empty and single character\"\n  }\n]\n",
+        "stderr": "",
+        "timeout": false,
+        "error": null,
+        "seconds": 0.009605,
+        "panic": false,
+        "parsed": [
+          {
+            "output": "",
+            "passed": true,
+            "report": null,
+            "test": "empty and single character"
+          }
+        ]
+      }
+    },
+    {
+      "file": "problems/lc0020_valid_parentheses.wzi",
+      "source_sha256": "372c959d5ca7d3782e9fa703f6e17461bded2d0256092199982130d0e9c4cd06",
+      "filter": "adversarial shapes",
+      "backend": "vm",
+      "result": {
+        "command": [
+          "C:\\Users\\isaac\\Documents\\wizards-ink\\target\\release\\wzi.exe",
+          "test",
+          "--json",
+          "--filter",
+          "adversarial shapes",
+          "C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\problems\\lc0020_valid_parentheses.wzi"
+        ],
+        "cwd": "C:\\Users\\isaac\\Documents\\wizards-ink",
+        "exit": 0,
+        "stdout": "[\n  {\n    \"output\": \"\",\n    \"passed\": true,\n    \"report\": null,\n    \"test\": \"adversarial shapes\"\n  }\n]\n",
+        "stderr": "",
+        "timeout": false,
+        "error": null,
+        "seconds": 0.010492,
+        "panic": false,
+        "parsed": [
+          {
+            "output": "",
+            "passed": true,
+            "report": null,
+            "test": "adversarial shapes"
+          }
+        ]
+      }
+    },
+    {
+      "file": "problems/lc0020_valid_parentheses.wzi",
+      "source_sha256": "372c959d5ca7d3782e9fa703f6e17461bded2d0256092199982130d0e9c4cd06",
+      "filter": "adversarial shapes",
+      "backend": "tree-walk",
+      "result": {
+        "command": [
+          "C:\\Users\\isaac\\Documents\\wizards-ink\\target\\release\\wzi.exe",
+          "test",
+          "--json",
+          "--filter",
+          "adversarial shapes",
+          "--tree-walk",
+          "C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\problems\\lc0020_valid_parentheses.wzi"
+        ],
+        "cwd": "C:\\Users\\isaac\\Documents\\wizards-ink",
+        "exit": 0,
+        "stdout": "[\n  {\n    \"output\": \"\",\n    \"passed\": true,\n    \"report\": null,\n    \"test\": \"adversarial shapes\"\n  }\n]\n",
+        "stderr": "",
+        "timeout": false,
+        "error": null,
+        "seconds": 0.009487,
+        "panic": false,
+        "parsed": [
+          {
+            "output": "",
+            "passed": true,
+            "report": null,
+            "test": "adversarial shapes"
+          }
+        ]
+      }
+    },
+    {
+      "file": "problems/lc0155_min_stack.wzi",
+      "source_sha256": "8fd1a9a2edb3cdd5ad01e3d9feaf95b10a780046a90ed3c134069e8b7768176d",
+      "filter": "leetcode example",
+      "backend": "vm",
+      "result": {
+        "command": [
+          "C:\\Users\\isaac\\Documents\\wizards-ink\\target\\release\\wzi.exe",
+          "test",
+          "--json",
+          "--filter",
+          "leetcode example",
+          "C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\problems\\lc0155_min_stack.wzi"
+        ],
+        "cwd": "C:\\Users\\isaac\\Documents\\wizards-ink",
+        "exit": 0,
+        "stdout": "[\n  {\n    \"output\": \"\",\n    \"passed\": true,\n    \"report\": null,\n    \"test\": \"leetcode example\"\n  }\n]\n",
+        "stderr": "",
+        "timeout": false,
+        "error": null,
+        "seconds": 0.013912,
+        "panic": false,
+        "parsed": [
+          {
+            "output": "",
+            "passed": true,
+            "report": null,
+            "test": "leetcode example"
+          }
+        ]
+      }
+    },
+    {
+      "file": "problems/lc0155_min_stack.wzi",
+      "source_sha256": "8fd1a9a2edb3cdd5ad01e3d9feaf95b10a780046a90ed3c134069e8b7768176d",
+      "filter": "leetcode example",
+      "backend": "tree-walk",
+      "result": {
+        "command": [
+          "C:\\Users\\isaac\\Documents\\wizards-ink\\target\\release\\wzi.exe",
+          "test",
+          "--json",
+          "--filter",
+          "leetcode example",
+          "--tree-walk",
+          "C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\problems\\lc0155_min_stack.wzi"
+        ],
+        "cwd": "C:\\Users\\isaac\\Documents\\wizards-ink",
+        "exit": 0,
+        "stdout": "[\n  {\n    \"output\": \"\",\n    \"passed\": true,\n    \"report\": null,\n    \"test\": \"leetcode example\"\n  }\n]\n",
+        "stderr": "",
+        "timeout": false,
+        "error": null,
+        "seconds": 0.012716,
+        "panic": false,
+        "parsed": [
+          {
+            "output": "",
+            "passed": true,
+            "report": null,
+            "test": "leetcode example"
+          }
+        ]
+      }
+    },
+    {
+      "file": "problems/lc0155_min_stack.wzi",
+      "source_sha256": "8fd1a9a2edb3cdd5ad01e3d9feaf95b10a780046a90ed3c134069e8b7768176d",
+      "filter": "empty and single element",
+      "backend": "vm",
+      "result": {
+        "command": [
+          "C:\\Users\\isaac\\Documents\\wizards-ink\\target\\release\\wzi.exe",
+          "test",
+          "--json",
+          "--filter",
+          "empty and single element",
+          "C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\problems\\lc0155_min_stack.wzi"
+        ],
+        "cwd": "C:\\Users\\isaac\\Documents\\wizards-ink",
+        "exit": 0,
+        "stdout": "[\n  {\n    \"output\": \"\",\n    \"passed\": true,\n    \"report\": null,\n    \"test\": \"empty and single element\"\n  }\n]\n",
+        "stderr": "",
+        "timeout": false,
+        "error": null,
+        "seconds": 0.012829,
+        "panic": false,
+        "parsed": [
+          {
+            "output": "",
+            "passed": true,
+            "report": null,
+            "test": "empty and single element"
+          }
+        ]
+      }
+    },
+    {
+      "file": "problems/lc0155_min_stack.wzi",
+      "source_sha256": "8fd1a9a2edb3cdd5ad01e3d9feaf95b10a780046a90ed3c134069e8b7768176d",
+      "filter": "empty and single element",
+      "backend": "tree-walk",
+      "result": {
+        "command": [
+          "C:\\Users\\isaac\\Documents\\wizards-ink\\target\\release\\wzi.exe",
+          "test",
+          "--json",
+          "--filter",
+          "empty and single element",
+          "--tree-walk",
+          "C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\problems\\lc0155_min_stack.wzi"
+        ],
+        "cwd": "C:\\Users\\isaac\\Documents\\wizards-ink",
+        "exit": 0,
+        "stdout": "[\n  {\n    \"output\": \"\",\n    \"passed\": true,\n    \"report\": null,\n    \"test\": \"empty and single element\"\n  }\n]\n",
+        "stderr": "",
+        "timeout": false,
+        "error": null,
+        "seconds": 0.01095,
+        "panic": false,
+        "parsed": [
+          {
+            "output": "",
+            "passed": true,
+            "report": null,
+            "test": "empty and single element"
+          }
+        ]
+      }
+    },
+    {
+      "file": "problems/lc0155_min_stack.wzi",
+      "source_sha256": "8fd1a9a2edb3cdd5ad01e3d9feaf95b10a780046a90ed3c134069e8b7768176d",
+      "filter": "minimum tracks every pop",
+      "backend": "vm",
+      "result": {
+        "command": [
+          "C:\\Users\\isaac\\Documents\\wizards-ink\\target\\release\\wzi.exe",
+          "test",
+          "--json",
+          "--filter",
+          "minimum tracks every pop",
+          "C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\problems\\lc0155_min_stack.wzi"
+        ],
+        "cwd": "C:\\Users\\isaac\\Documents\\wizards-ink",
+        "exit": 0,
+        "stdout": "[\n  {\n    \"output\": \"\",\n    \"passed\": true,\n    \"report\": null,\n    \"test\": \"minimum tracks every pop\"\n  }\n]\n",
+        "stderr": "",
+        "timeout": false,
+        "error": null,
+        "seconds": 0.01299,
+        "panic": false,
+        "parsed": [
+          {
+            "output": "",
+            "passed": true,
+            "report": null,
+            "test": "minimum tracks every pop"
+          }
+        ]
+      }
+    },
+    {
+      "file": "problems/lc0155_min_stack.wzi",
+      "source_sha256": "8fd1a9a2edb3cdd5ad01e3d9feaf95b10a780046a90ed3c134069e8b7768176d",
+      "filter": "minimum tracks every pop",
+      "backend": "tree-walk",
+      "result": {
+        "command": [
+          "C:\\Users\\isaac\\Documents\\wizards-ink\\target\\release\\wzi.exe",
+          "test",
+          "--json",
+          "--filter",
+          "minimum tracks every pop",
+          "--tree-walk",
+          "C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\problems\\lc0155_min_stack.wzi"
+        ],
+        "cwd": "C:\\Users\\isaac\\Documents\\wizards-ink",
+        "exit": 0,
+        "stdout": "[\n  {\n    \"output\": \"\",\n    \"passed\": true,\n    \"report\": null,\n    \"test\": \"minimum tracks every pop\"\n  }\n]\n",
+        "stderr": "",
+        "timeout": false,
+        "error": null,
+        "seconds": 0.010754,
+        "panic": false,
+        "parsed": [
+          {
+            "output": "",
+            "passed": true,
+            "report": null,
+            "test": "minimum tracks every pop"
+          }
+        ]
+      }
+    },
+    {
+      "file": "problems/lc0155_min_stack.wzi",
+      "source_sha256": "8fd1a9a2edb3cdd5ad01e3d9feaf95b10a780046a90ed3c134069e8b7768176d",
+      "filter": "duplicate minimums, extremes, and value semantics",
+      "backend": "vm",
+      "result": {
+        "command": [
+          "C:\\Users\\isaac\\Documents\\wizards-ink\\target\\release\\wzi.exe",
+          "test",
+          "--json",
+          "--filter",
+          "duplicate minimums, extremes, and value semantics",
+          "C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\problems\\lc0155_min_stack.wzi"
+        ],
+        "cwd": "C:\\Users\\isaac\\Documents\\wizards-ink",
+        "exit": 0,
+        "stdout": "[\n  {\n    \"output\": \"\",\n    \"passed\": true,\n    \"report\": null,\n    \"test\": \"duplicate minimums, extremes, and value semantics\"\n  }\n]\n",
+        "stderr": "",
+        "timeout": false,
+        "error": null,
+        "seconds": 0.013353,
+        "panic": false,
+        "parsed": [
+          {
+            "output": "",
+            "passed": true,
+            "report": null,
+            "test": "duplicate minimums, extremes, and value semantics"
+          }
+        ]
+      }
+    },
+    {
+      "file": "problems/lc0155_min_stack.wzi",
+      "source_sha256": "8fd1a9a2edb3cdd5ad01e3d9feaf95b10a780046a90ed3c134069e8b7768176d",
+      "filter": "duplicate minimums, extremes, and value semantics",
+      "backend": "tree-walk",
+      "result": {
+        "command": [
+          "C:\\Users\\isaac\\Documents\\wizards-ink\\target\\release\\wzi.exe",
+          "test",
+          "--json",
+          "--filter",
+          "duplicate minimums, extremes, and value semantics",
+          "--tree-walk",
+          "C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\problems\\lc0155_min_stack.wzi"
+        ],
+        "cwd": "C:\\Users\\isaac\\Documents\\wizards-ink",
+        "exit": 0,
+        "stdout": "[\n  {\n    \"output\": \"\",\n    \"passed\": true,\n    \"report\": null,\n    \"test\": \"duplicate minimums, extremes, and value semantics\"\n  }\n]\n",
+        "stderr": "",
+        "timeout": false,
+        "error": null,
+        "seconds": 0.01147,
+        "panic": false,
+        "parsed": [
+          {
+            "output": "",
+            "passed": true,
+            "report": null,
+            "test": "duplicate minimums, extremes, and value semantics"
+          }
+        ]
+      }
+    },
+    {
+      "file": "problems/lc0295_find_median_from_data_stream.wzi",
+      "source_sha256": "b5c809a31f117edfd0f25c8e0cf1d76ffc55cba30b37d715e8868adbbaff5f71",
+      "filter": "leetcode examples",
+      "backend": "vm",
+      "result": {
+        "command": [
+          "C:\\Users\\isaac\\Documents\\wizards-ink\\target\\release\\wzi.exe",
+          "test",
+          "--json",
+          "--filter",
+          "leetcode examples",
+          "C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\problems\\lc0295_find_median_from_data_stream.wzi"
+        ],
+        "cwd": "C:\\Users\\isaac\\Documents\\wizards-ink",
+        "exit": 0,
+        "stdout": "[\n  {\n    \"output\": \"\",\n    \"passed\": true,\n    \"report\": null,\n    \"test\": \"leetcode examples\"\n  }\n]\n",
+        "stderr": "",
+        "timeout": false,
+        "error": null,
+        "seconds": 0.011676,
+        "panic": false,
+        "parsed": [
+          {
+            "output": "",
+            "passed": true,
+            "report": null,
+            "test": "leetcode examples"
+          }
+        ]
+      }
+    },
+    {
+      "file": "problems/lc0295_find_median_from_data_stream.wzi",
+      "source_sha256": "b5c809a31f117edfd0f25c8e0cf1d76ffc55cba30b37d715e8868adbbaff5f71",
+      "filter": "leetcode examples",
+      "backend": "tree-walk",
+      "result": {
+        "command": [
+          "C:\\Users\\isaac\\Documents\\wizards-ink\\target\\release\\wzi.exe",
+          "test",
+          "--json",
+          "--filter",
+          "leetcode examples",
+          "--tree-walk",
+          "C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\problems\\lc0295_find_median_from_data_stream.wzi"
+        ],
+        "cwd": "C:\\Users\\isaac\\Documents\\wizards-ink",
+        "exit": 0,
+        "stdout": "[\n  {\n    \"output\": \"\",\n    \"passed\": true,\n    \"report\": null,\n    \"test\": \"leetcode examples\"\n  }\n]\n",
+        "stderr": "",
+        "timeout": false,
+        "error": null,
+        "seconds": 0.010575,
+        "panic": false,
+        "parsed": [
+          {
+            "output": "",
+            "passed": true,
+            "report": null,
+            "test": "leetcode examples"
+          }
+        ]
+      }
+    },
+    {
+      "file": "problems/lc0295_find_median_from_data_stream.wzi",
+      "source_sha256": "b5c809a31f117edfd0f25c8e0cf1d76ffc55cba30b37d715e8868adbbaff5f71",
+      "filter": "empty stream and single element",
+      "backend": "vm",
+      "result": {
+        "command": [
+          "C:\\Users\\isaac\\Documents\\wizards-ink\\target\\release\\wzi.exe",
+          "test",
+          "--json",
+          "--filter",
+          "empty stream and single element",
+          "C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\problems\\lc0295_find_median_from_data_stream.wzi"
+        ],
+        "cwd": "C:\\Users\\isaac\\Documents\\wizards-ink",
+        "exit": 0,
+        "stdout": "[\n  {\n    \"output\": \"\",\n    \"passed\": true,\n    \"report\": null,\n    \"test\": \"empty stream and single element\"\n  }\n]\n",
+        "stderr": "",
+        "timeout": false,
+        "error": null,
+        "seconds": 0.01181,
+        "panic": false,
+        "parsed": [
+          {
+            "output": "",
+            "passed": true,
+            "report": null,
+            "test": "empty stream and single element"
+          }
+        ]
+      }
+    },
+    {
+      "file": "problems/lc0295_find_median_from_data_stream.wzi",
+      "source_sha256": "b5c809a31f117edfd0f25c8e0cf1d76ffc55cba30b37d715e8868adbbaff5f71",
+      "filter": "empty stream and single element",
+      "backend": "tree-walk",
+      "result": {
+        "command": [
+          "C:\\Users\\isaac\\Documents\\wizards-ink\\target\\release\\wzi.exe",
+          "test",
+          "--json",
+          "--filter",
+          "empty stream and single element",
+          "--tree-walk",
+          "C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\problems\\lc0295_find_median_from_data_stream.wzi"
+        ],
+        "cwd": "C:\\Users\\isaac\\Documents\\wizards-ink",
+        "exit": 0,
+        "stdout": "[\n  {\n    \"output\": \"\",\n    \"passed\": true,\n    \"report\": null,\n    \"test\": \"empty stream and single element\"\n  }\n]\n",
+        "stderr": "",
+        "timeout": false,
+        "error": null,
+        "seconds": 0.011418,
+        "panic": false,
+        "parsed": [
+          {
+            "output": "",
+            "passed": true,
+            "report": null,
+            "test": "empty stream and single element"
+          }
+        ]
+      }
+    },
+    {
+      "file": "problems/lc0295_find_median_from_data_stream.wzi",
+      "source_sha256": "b5c809a31f117edfd0f25c8e0cf1d76ffc55cba30b37d715e8868adbbaff5f71",
+      "filter": "adversarial streams match a sorted reference after every add",
+      "backend": "vm",
+      "result": {
+        "command": [
+          "C:\\Users\\isaac\\Documents\\wizards-ink\\target\\release\\wzi.exe",
+          "test",
+          "--json",
+          "--filter",
+          "adversarial streams match a sorted reference after every add",
+          "C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\problems\\lc0295_find_median_from_data_stream.wzi"
+        ],
+        "cwd": "C:\\Users\\isaac\\Documents\\wizards-ink",
+        "exit": 0,
+        "stdout": "[\n  {\n    \"output\": \"\",\n    \"passed\": true,\n    \"report\": null,\n    \"test\": \"adversarial streams match a sorted reference after every add\"\n  }\n]\n",
+        "stderr": "",
+        "timeout": false,
+        "error": null,
+        "seconds": 0.032815,
+        "panic": false,
+        "parsed": [
+          {
+            "output": "",
+            "passed": true,
+            "report": null,
+            "test": "adversarial streams match a sorted reference after every add"
+          }
+        ]
+      }
+    },
+    {
+      "file": "problems/lc0295_find_median_from_data_stream.wzi",
+      "source_sha256": "b5c809a31f117edfd0f25c8e0cf1d76ffc55cba30b37d715e8868adbbaff5f71",
+      "filter": "adversarial streams match a sorted reference after every add",
+      "backend": "tree-walk",
+      "result": {
+        "command": [
+          "C:\\Users\\isaac\\Documents\\wizards-ink\\target\\release\\wzi.exe",
+          "test",
+          "--json",
+          "--filter",
+          "adversarial streams match a sorted reference after every add",
+          "--tree-walk",
+          "C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\problems\\lc0295_find_median_from_data_stream.wzi"
+        ],
+        "cwd": "C:\\Users\\isaac\\Documents\\wizards-ink",
+        "exit": 0,
+        "stdout": "[\n  {\n    \"output\": \"\",\n    \"passed\": true,\n    \"report\": null,\n    \"test\": \"adversarial streams match a sorted reference after every add\"\n  }\n]\n",
+        "stderr": "",
+        "timeout": false,
+        "error": null,
+        "seconds": 0.051074,
+        "panic": false,
+        "parsed": [
+          {
+            "output": "",
+            "passed": true,
+            "report": null,
+            "test": "adversarial streams match a sorted reference after every add"
+          }
+        ]
+      }
+    }
+  ],
+  "complete": true,
+  "binary_stable": true
+}

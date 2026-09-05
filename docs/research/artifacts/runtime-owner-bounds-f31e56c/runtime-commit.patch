@@ -1,0 +1,756 @@
+diff --git a/crates/wizc/src/check/infer.rs b/crates/wizc/src/check/infer.rs
+index 165eae4..4896f49 100644
+--- a/crates/wizc/src/check/infer.rs
++++ b/crates/wizc/src/check/infer.rs
+@@ -858,6 +858,7 @@ impl<'a> Checker<'a> {
+             BodyInfo {
+                 slots: body.locals.len() as u32,
+                 slot_tys,
++                param_bounds: self.param_bounds.clone(),
+                 cells: body.cells,
+             },
+         );
+diff --git a/crates/wizc/src/check/mod.rs b/crates/wizc/src/check/mod.rs
+index def7098..5afa4c6 100644
+--- a/crates/wizc/src/check/mod.rs
++++ b/crates/wizc/src/check/mod.rs
+@@ -12,7 +12,7 @@ mod transaction;
+ pub mod types;
+ pub mod world;
+ 
+-use std::collections::{HashMap, HashSet};
++use std::collections::{BTreeSet, HashMap, HashSet};
+ use std::sync::Arc;
+ 
+ use crate::ast;
+@@ -313,6 +313,8 @@ pub enum PatRes {
+ pub struct BodyInfo {
+     pub slots: u32,
+     pub slot_tys: Vec<types::Ty>,
++    /// Lexical bounds, inherited by closures in this body.
++    pub param_bounds: Vec<BTreeSet<traits::Trait>>,
+     /// Slots shared with non-escaping closures live in reference cells.
+     pub cells: HashSet<u32>,
+ }
+diff --git a/crates/wizc/src/check/world.rs b/crates/wizc/src/check/world.rs
+index 10d07e8..05424af 100644
+--- a/crates/wizc/src/check/world.rs
++++ b/crates/wizc/src/check/world.rs
+@@ -1081,7 +1081,18 @@ impl World {
+ 
+     /// Whether a nominal resource may occur anywhere in this type.
+     pub fn holds_resource(&self, ty: &Ty) -> bool {
+-        self.resource_shapes.of(self, ty) != ResourceFormula::default()
++        self.holds_resource_with_bounds(ty, &[])
++    }
++
++    /// Uses the closed bounds of the type's lexical owner.
++    pub fn holds_resource_with_bounds(&self, ty: &Ty, bounds: &[BTreeSet<Trait>]) -> bool {
++        let formula = self.resource_shapes.of(self, ty);
++        formula.always
++            || formula.params.iter().any(|index| {
++                !bounds
++                    .get(*index as usize)
++                    .is_some_and(|bounds| bounds.contains(&Trait::Copy))
++            })
+     }
+ 
+     pub fn is_linear(&self, from: ModuleId, ty: &Ty, bounds: &[BTreeSet<Trait>]) -> bool {
+diff --git a/crates/wizc/src/check/world/tests.rs b/crates/wizc/src/check/world/tests.rs
+index ff8f487..6a6647d 100644
+--- a/crates/wizc/src/check/world/tests.rs
++++ b/crates/wizc/src/check/world/tests.rs
+@@ -1,5 +1,31 @@
+ use super::*;
+ 
++#[test]
++fn resource_shapes_use_copy_bounds_without_erasing_fixed_resources() {
++    let mut world = World::new();
++    world.structs[world.range.0 as usize].is_resource = true;
++    world.refresh_resource_shapes();
++    let resource = Ty::Struct(world.range, Vec::new());
++    let copy = [traits::close([Trait::Copy])];
++    let data = [traits::close([Trait::Data])];
++    for ty in [
++        Ty::Param(0),
++        Ty::List(Box::new(Ty::Param(0))),
++        Ty::Enum(world.option, vec![Ty::Param(0)]),
++        Ty::Tuple(vec![Ty::Param(0), Ty::Int]),
++    ] {
++        assert!(world.holds_resource(&ty));
++        assert!(!world.holds_resource_with_bounds(&ty, &copy));
++        assert!(!world.holds_resource_with_bounds(&ty, &data));
++        let mixed = Ty::Tuple(vec![ty, resource.clone()]);
++        assert!(world.holds_resource_with_bounds(&mixed, &copy));
++        assert!(world.holds_resource_with_bounds(&mixed, &data));
++    }
++    assert!(world.holds_resource_with_bounds(&Ty::Param(1), &copy));
++    assert!(world.holds_resource_with_bounds(&resource, &copy));
++    assert!(!world.holds_resource_with_bounds(&Ty::Int, &[]));
++}
++
+ #[test]
+ fn overlap_matches_ground_instantiation_for_small_signatures() {
+     let t = || Ty::Param(0);
+diff --git a/crates/wizc/src/interp/eval.rs b/crates/wizc/src/interp/eval.rs
+index a462c54..9d4e8dd 100644
+--- a/crates/wizc/src/interp/eval.rs
++++ b/crates/wizc/src/interp/eval.rs
+@@ -49,6 +49,7 @@ struct ConstFailure {
+ 
+ struct Frame {
+     module: ModuleId,
++    bounds_key: Option<ExprId>,
+     slots: Vec<Slot>,
+     temps: Vec<u32>,
+     cells: HashSet<u32>,
+@@ -193,6 +194,7 @@ impl<'a> Interp<'a> {
+             .expect("the checker records every body it walks");
+         Frame {
+             module,
++            bounds_key: Some(body),
+             slots: (0..info.slots as usize).map(|_| Slot::Uninit).collect(),
+             temps: Vec::new(),
+             cells: info.cells.clone(),
+@@ -210,6 +212,7 @@ impl<'a> Interp<'a> {
+     fn const_frame(&self, module: ModuleId) -> Frame {
+         Frame {
+             module,
++            bounds_key: None,
+             slots: Vec::new(),
+             temps: Vec::new(),
+             cells: HashSet::new(),
+diff --git a/crates/wizc/src/interp/eval/machine.rs b/crates/wizc/src/interp/eval/machine.rs
+index 97ff526..42908f8 100644
+--- a/crates/wizc/src/interp/eval/machine.rs
++++ b/crates/wizc/src/interp/eval/machine.rs
+@@ -738,21 +738,21 @@ impl Machine<'_, '_> {
+                     Action::EvalPlace(target)
+                 }
+             }
+-            Cont::ReceiverPlace(mut state) => match self.read_place(&place) {
+-                Ok(_) => {
+-                    state.receiver_place = Some(place);
+-                    self.next_arg(state)
++            Cont::ReceiverPlace(mut state) => {
++                if let Err(signal) = self.read_place(&place) {
++                    return Action::Signal(*signal);
+                 }
+-                Err(signal) => Action::Signal(*signal),
+-            },
+-            Cont::ArgPlace(mut state) => match self.read_place(&place) {
+-                Ok(_) => {
+-                    let index = state.next_arg - 1;
+-                    state.given_places[index] = Some(place);
+-                    self.next_arg(state)
++                state.receiver_place = Some(place);
++                self.next_arg(state)
++            }
++            Cont::ArgPlace(mut state) => {
++                if let Err(signal) = self.read_place(&place) {
++                    return Action::Signal(*signal);
+                 }
+-                Err(signal) => Action::Signal(*signal),
+-            },
++                let index = state.next_arg - 1;
++                state.given_places[index] = Some(place);
++                self.next_arg(state)
++            }
+             Cont::InoutIterStart { pat, body } => self.start_inout_iter(place, pat, body),
+             _ => unreachable!("value continuation received a place"),
+         }
+@@ -1821,6 +1821,11 @@ impl Machine<'_, '_> {
+ impl Machine<'_, '_> {
+     fn builtin_retain(&self, id: BuiltinId, expr: ExprId) -> crate::interp::builtins::RetainMask {
+         let sig = self.interp.world().builtin(id);
++        let bounds = self.frame().bounds_key.map_or(&[][..], |key| {
++            self.interp.tables(self.module()).bodies[&key]
++                .param_bounds
++                .as_slice()
++        });
+         let actual = self
+             .interp
+             .tables(self.module())
+@@ -1831,7 +1836,10 @@ impl Machine<'_, '_> {
+         let mut retain = crate::interp::builtins::RetainMask::default();
+         for (index, ty) in sig.params.iter().enumerate() {
+             let kept = (index == 0 && sig.first_inout)
+-                || self.interp.world().holds_resource(&ty.instantiate(&actual));
++                || self
++                    .interp
++                    .world()
++                    .holds_resource_with_bounds(&ty.instantiate(&actual), bounds);
+             retain.push(kept);
+         }
+         retain
+@@ -1929,11 +1937,15 @@ impl Machine<'_, '_> {
+                     }
+                 }
+                 ArgSource::Default(default) => {
+-                    let module = match state.res.target {
+-                        CallTarget::Fn(id) => self.interp.world().fn_info(id).module,
+-                        _ => self.module(),
++                    let (module, bounds_key) = match state.res.target {
++                        CallTarget::Fn(id) => {
++                            let info = self.interp.world().fn_info(id);
++                            (info.module, Some(info.body))
++                        }
++                        _ => (self.module(), None),
+                     };
+-                    let frame = self.interp.const_frame(module);
++                    let mut frame = self.interp.const_frame(module);
++                    frame.bounds_key = bounds_key;
+                     self.frames.push(frame);
+                     self.conts.push(Cont::DefaultFrame(state));
+                     return Action::Eval(default);
+diff --git a/crates/wizc/src/vm/compile.rs b/crates/wizc/src/vm/compile.rs
+index 6c6bf3c..96782ce 100644
+--- a/crates/wizc/src/vm/compile.rs
++++ b/crates/wizc/src/vm/compile.rs
+@@ -19,9 +19,10 @@ mod statements;
+ mod values;
+ mod walk;
+ 
+-use std::collections::HashMap;
++use std::collections::{BTreeSet, HashMap};
+ 
+ use crate::ast::{self, BinOp, ExprId, ExprKind, PatId, StrPart, UnOp};
++use crate::check::traits::Trait;
+ use crate::check::types::{ConstId, FnId, ModuleId, Ty};
+ use crate::check::{ArgSource, CallTarget, Checked, IndexKind, ModuleTables, NameRes, PatRes};
+ use crate::interp::ModuleUnit;
+@@ -100,6 +101,7 @@ fn compile_validated(checked: &Checked, units: &[ModuleUnit]) -> Program {
+             id,
+             module: info.module,
+             body: info.body,
++            bounds_key: info.body,
+             params: 0,
+         });
+     }
+@@ -111,6 +113,7 @@ fn compile_validated(checked: &Checked, units: &[ModuleUnit]) -> Program {
+             id,
+             module: info.module,
+             body: info.value,
++            bounds_key: info.value,
+             params: 0,
+         });
+         let _ = ConstId(index as u32);
+@@ -150,6 +153,7 @@ struct BodyPlan {
+     module: ModuleId,
+     body: ExprId,
+     info_key: ExprId,
++    bounds_key: ExprId,
+     params: u32,
+     result_scalar: Option<ScalarType>,
+     span: Span,
+@@ -167,6 +171,7 @@ enum Pending {
+         id: BodyId,
+         module: ModuleId,
+         body: ExprId,
++        bounds_key: ExprId,
+         params: u32,
+     },
+     Closure {
+@@ -205,6 +210,7 @@ enum LoopLimit {
+ /// The code being built for one body.
+ struct FrameBuilder {
+     module: ModuleId,
++    param_bounds: Vec<BTreeSet<Trait>>,
+     code: Vec<Op>,
+     spans: Vec<Span>,
+     /// Registers `0..slots` are the checker's local slots.
+@@ -281,6 +287,12 @@ impl<'a> Compiler<'a> {
+         self.frames.last().expect("a body").module
+     }
+ 
++    fn holds_resource(&self, ty: &Ty) -> bool {
++        self.checked
++            .world
++            .holds_resource_with_bounds(ty, &self.frames.last().expect("a body").param_bounds)
++    }
++
+     fn emit(&mut self, op: Op, span: Span) -> usize {
+         let assigned = op.assigned_reg();
+         let hinted_scalar = assigned
+@@ -607,6 +619,7 @@ impl<'a> Compiler<'a> {
+                         module,
+                         body,
+                         info_key: body,
++                        bounds_key: body,
+                         params,
+                         result_scalar,
+                         span,
+@@ -619,6 +632,7 @@ impl<'a> Compiler<'a> {
+                 id,
+                 module,
+                 body,
++                bounds_key,
+                 params,
+             } => {
+                 let span = self.ast(module).expr(body).span;
+@@ -633,6 +647,7 @@ impl<'a> Compiler<'a> {
+                         module,
+                         body,
+                         info_key: body,
++                        bounds_key,
+                         params,
+                         result_scalar,
+                         span,
+@@ -660,6 +675,7 @@ impl<'a> Compiler<'a> {
+                         module,
+                         body,
+                         info_key: expr,
++                        bounds_key: expr,
+                         params,
+                         result_scalar,
+                         span,
+@@ -681,6 +697,7 @@ impl<'a> Compiler<'a> {
+             module,
+             body,
+             info_key,
++            bounds_key,
+             params,
+             result_scalar,
+             span,
+@@ -688,6 +705,7 @@ impl<'a> Compiler<'a> {
+             patterns,
+         } = plan;
+         let info = self.tables(module).bodies.get(&info_key);
++        let param_bounds = self.tables(module).bodies[&bounds_key].param_bounds.clone();
+         let slots = info.map(|b| b.slots).unwrap_or(0);
+         let mut cells: Vec<u32> = info
+             .map(|b| b.cells.iter().copied().collect())
+@@ -723,7 +741,11 @@ impl<'a> Compiler<'a> {
+                 .map(|body| {
+                     body.slot_tys
+                         .iter()
+-                        .map(|ty| self.checked.world.holds_resource(ty))
++                        .map(|ty| {
++                            self.checked
++                                .world
++                                .holds_resource_with_bounds(ty, &param_bounds)
++                        })
+                         .collect()
+                 })
+                 .unwrap_or_default(),
+@@ -731,6 +753,7 @@ impl<'a> Compiler<'a> {
+             resource_states: Vec::new(),
+             loops: Vec::new(),
+             scopes: 0,
++            param_bounds,
+         });
+ 
+         for (index, pattern) in patterns.into_iter().enumerate() {
+@@ -805,7 +828,7 @@ impl<'a> Compiler<'a> {
+     }
+ 
+     /// A default argument runs in its callee's module, in its own frame.
+-    fn default_body(&mut self, module: ModuleId, expr: ExprId) -> BodyId {
++    fn default_body(&mut self, module: ModuleId, expr: ExprId, bounds_key: ExprId) -> BodyId {
+         let key = (module.0, expr.0);
+         if let Some(id) = self.defaults.get(&key) {
+             return *id;
+@@ -817,6 +840,7 @@ impl<'a> Compiler<'a> {
+             id,
+             module,
+             body: expr,
++            bounds_key,
+             params: 0,
+         });
+         id
+diff --git a/crates/wizc/src/vm/compile/calls.rs b/crates/wizc/src/vm/compile/calls.rs
+index ea227f6..e70d8c7 100644
+--- a/crates/wizc/src/vm/compile/calls.rs
++++ b/crates/wizc/src/vm/compile/calls.rs
+@@ -247,7 +247,6 @@ impl<'a> Compiler<'a> {
+     fn finish_call(&mut self, state: CallState) {
+         let CallState {
+             expr,
+-            module,
+             res,
+             mark,
+             window,
+@@ -275,16 +274,22 @@ impl<'a> Compiler<'a> {
+                     self.emit(Op::Dup(slot, given[*index as usize]), span);
+                 }
+                 ArgSource::Default(default) => {
+-                    let callee_module = match res.target {
+-                        CallTarget::Fn(id) => self.checked.world.fn_info(id).module,
+-                        _ => module,
++                    let (callee_module, bounds_key) = match res.target {
++                        CallTarget::Fn(id) => {
++                            let info = self.checked.world.fn_info(id);
++                            (info.module, info.body)
++                        }
++                        _ => unreachable!("only named functions have default arguments"),
+                     };
+-                    let body = self.default_body(callee_module, *default);
++                    let body = self.default_body(callee_module, *default, bounds_key);
++                    let bounds = &self.tables(callee_module).bodies[&bounds_key].param_bounds;
+                     let resource = self
+                         .tables(callee_module)
+                         .expr_tys
+                         .get(default)
+-                        .is_some_and(|ty| self.checked.world.holds_resource(ty));
++                        .is_some_and(|ty| {
++                            self.checked.world.holds_resource_with_bounds(ty, bounds)
++                        });
+                     self.note_resource(slot, resource);
+                     self.emit(Op::CallDefault(slot, body), span);
+                 }
+diff --git a/crates/wizc/src/vm/compile/expr.rs b/crates/wizc/src/vm/compile/expr.rs
+index 94c5279..df4fbf5 100644
+--- a/crates/wizc/src/vm/compile/expr.rs
++++ b/crates/wizc/src/vm/compile/expr.rs
+@@ -4,7 +4,7 @@ impl<'a> Compiler<'a> {
+     pub(super) fn expr_inner(&mut self, expr: ExprId, dst: Reg) {
+         let module = self.module();
+         let ty = self.tables(module).expr_tys.get(&expr);
+-        let resource = ty.is_some_and(|ty| self.checked.world.holds_resource(ty));
++        let resource = ty.is_some_and(|ty| self.holds_resource(ty));
+         self.note_resource(dst, resource);
+         let span = self.ast(module).expr(expr).span;
+         let kind = self.ast(module).expr(expr).kind.clone();
+diff --git a/crates/wizc/tests/fixtures/embedded/programs/memory/alias_then_unique_pop-01.wzi b/crates/wizc/tests/fixtures/embedded/programs/memory/alias_then_unique_pop-01.wzi
+new file mode 100644
+index 0000000..58b9600
+--- /dev/null
++++ b/crates/wizc/tests/fixtures/embedded/programs/memory/alias_then_unique_pop-01.wzi
+@@ -0,0 +1,15 @@
++struct Entry {
++    value: Int
++}
++
++fn main() uses io {
++    var values = [Entry(value: 1), Entry(value: 2), Entry(value: 3)]
++    let snapshot = values
++    assert values.pop()?.value == Some(3)
++    assert pop(&values)?.value == Some(2)
++    assert snapshot.len() == 3
++    assert snapshot[2].value == 3
++    assert values.len() == 1
++    assert values[0].value == 1
++    print("{snapshot.len()} {values.len()}")
++}
+diff --git a/crates/wizc/tests/fixtures/embedded/programs/memory/generic_default_bounds-01.wzi b/crates/wizc/tests/fixtures/embedded/programs/memory/generic_default_bounds-01.wzi
+new file mode 100644
+index 0000000..efcec98
+--- /dev/null
++++ b/crates/wizc/tests/fixtures/embedded/programs/memory/generic_default_bounds-01.wzi
+@@ -0,0 +1,23 @@
++resource Ledger {
++    name: String
++}
++
++fn close(value: Ledger) uses io {
++    match value {
++        Ledger(name) => print("closed {name}")
++    }
++}
++
++fn choose<T: Copy>(values: List<T> = []) -> Int {
++    values.len()
++}
++
++fn bridge<U, V: Copy>(_unused: U, value: V) -> Int {
++    let _ = value
++    let read = fn() -> Int { choose<V>() }
++    read()
++}
++
++fn main() uses io {
++    print("{bridge(Ledger(name: "unused"), 1)}")
++}
+diff --git a/crates/wizc/tests/fixtures/embedded/programs/resources/generic_builtin_owner_bounds-01.wzi b/crates/wizc/tests/fixtures/embedded/programs/resources/generic_builtin_owner_bounds-01.wzi
+new file mode 100644
+index 0000000..b0691e0
+--- /dev/null
++++ b/crates/wizc/tests/fixtures/embedded/programs/resources/generic_builtin_owner_bounds-01.wzi
+@@ -0,0 +1,19 @@
++struct Cargo<T> {
++    value: T
++    ledger: Ledger
++}
++
++fn size<T>(values: List<T>) -> Int {
++    values.len()
++}
++
++fn mixed<T: Copy>(values: List<Cargo<T>>) -> Int uses io {
++    values.len()
++}
++
++fn main() uses io {
++    print("size {size([Ledger(name: "a"), Ledger(name: "b")])}")
++    let first = Cargo(value: 1, ledger: Ledger(name: "c"))
++    let second = Cargo(value: 2, ledger: Ledger(name: "d"))
++    print("mixed {mixed([first, second])}")
++}
+diff --git a/crates/wizc/tests/fixtures/embedded/templates/memory/copy_closures-01.wzi b/crates/wizc/tests/fixtures/embedded/templates/memory/copy_closures-01.wzi
+new file mode 100644
+index 0000000..5cfdd8b
+--- /dev/null
++++ b/crates/wizc/tests/fixtures/embedded/templates/memory/copy_closures-01.wzi
+@@ -0,0 +1,34 @@
++struct Entry {
++    value: Int
++}
++
++fn copy_tail<T: Copy>(values: List<T>) -> T? {
++    let read = fn() -> T? { values.get(values.len() - 1) }
++    read()
++}
++
++fn data_tail<T: Data>(values: List<T>) -> T? {
++    let outer =
++        fn() -> T? {
++            let inner = fn() -> T? { values.get(values.len() - 1) }
++            inner()
++        }
++    outer()
++}
++
++fn main() uses io {
++    let count = __COUNT__
++    var values: List<Entry> = []
++    for value in 0..count {
++        values.push(Entry(value))
++    }
++    var checksum = 0
++    for _ in 0..count {
++        let first = copy_tail(values)?.value
++        let second = data_tail(values)?.value
++        assert first == Some(count - 1)
++        assert second == first
++        checksum += (first ?? 0) + (second ?? 0)
++    }
++    print("{checksum}")
++}
+diff --git a/crates/wizc/tests/fixtures/embedded/templates/memory/copy_stack-01.wzi b/crates/wizc/tests/fixtures/embedded/templates/memory/copy_stack-01.wzi
+new file mode 100644
+index 0000000..088357c
+--- /dev/null
++++ b/crates/wizc/tests/fixtures/embedded/templates/memory/copy_stack-01.wzi
+@@ -0,0 +1,60 @@
++struct Entry {
++    value: Int
++    floor: Int
++}
++
++struct MinStack {
++    entries: List<Entry>
++}
++
++fn min_stack() -> MinStack {
++    MinStack(entries: [])
++}
++
++fn last<T: Copy>(xs: List<T>) -> T? {
++    xs.get(xs.len() - 1)
++}
++
++fn push(s: inout MinStack, value: Int) {
++    let floor = min(value, s.get_min() ?? value)
++    s.entries.push(Entry(value, floor))
++}
++
++fn pop(s: inout MinStack) -> Int? {
++    s.entries.pop()?.value
++}
++
++fn top(s: MinStack) -> Int? {
++    s.entries.last()?.value
++}
++
++fn get_min(s: MinStack) -> Int? {
++    s.entries.last()?.floor
++}
++
++fn len(s: MinStack) -> Int {
++    s.entries.len()
++}
++
++fn main() uses io {
++    let count = __COUNT__
++    var stack = min_stack()
++    for offset in 0..count {
++        let value = count - offset
++        stack.push(value)
++        assert stack.top() == Some(value)
++        assert stack.get_min() == Some(value)
++    }
++    assert stack.len() == count
++    var checksum = 0
++    for value in 1..=count {
++        assert stack.get_min() == Some(value)
++        assert stack.top() == Some(value)
++        let popped = stack.pop()
++        assert popped == Some(value)
++        checksum += popped ?? 0
++    }
++    assert stack.len() == 0
++    assert checksum == count * (count + 1) / 2
++    print("{count} {checksum} {stack.len()}")
++}
+diff --git a/crates/wizc/tests/memory.rs b/crates/wizc/tests/memory.rs
+index b9f5e67..ffbea5d 100644
+--- a/crates/wizc/tests/memory.rs
++++ b/crates/wizc/tests/memory.rs
+@@ -3,6 +3,9 @@
+ use wizc::api::Session;
+ use wizc::project;
+ 
++#[path = "memory/ownership.rs"]
++mod ownership;
++
+ fn session(source: &str) -> Session {
+     let modules = vec![project::analyze_source(
+         "main",
+diff --git a/crates/wizc/tests/memory/ownership.rs b/crates/wizc/tests/memory/ownership.rs
+new file mode 100644
+index 0000000..add614e
+--- /dev/null
++++ b/crates/wizc/tests/memory/ownership.rs
+@@ -0,0 +1,119 @@
++use wizc::memory::RuntimeCounters;
++use wizc::{interp, vm};
++
++fn counted(source: String, tree: bool) -> (String, RuntimeCounters) {
++    std::thread::spawn(move || {
++        let session = super::session(&source);
++        let units: Vec<_> = session.modules.iter().map(|module| module.unit()).collect();
++        let program = vm::compile(&session.checked, &units).expect("counter fixture compiles");
++        let mut output = Vec::new();
++        wizc::memory::reset_runtime_counters();
++        let result = if tree {
++            interp::run_main(
++                &session.checked,
++                &units,
++                Vec::new(),
++                interp::eval::TEST_SEED,
++                &mut output,
++            )
++        } else {
++            let mut stderr = Vec::new();
++            let mut driver = wizc::runtime::ProductionDriver::new(
++                Vec::new(),
++                interp::eval::TEST_SEED,
++                &mut output,
++                &mut stderr,
++            );
++            let mut machine = vm::Vm::new(&program, &session.checked, &mut driver)
++                .expect("program matches its check");
++            machine
++                .call_named_fn(session.checked.main_fn().expect("fixture main"))
++                .map(|_| ())
++                .map_err(|panic| panic.message)
++        };
++        let counters = wizc::memory::runtime_counters();
++        wizc::memory::stop_runtime_counters();
++        result.expect("counter fixture runs");
++        assert_eq!(counters.live, 0);
++        assert_eq!(counters.allocations, counters.logical_frees);
++        (String::from_utf8(output).expect("utf-8"), counters)
++    })
++    .join()
++    .expect("counter worker finishes")
++}
++
++fn linear_traffic(template: &str, expected: impl Fn(u64) -> String) {
++    for tree in [true, false] {
++        let counters: Vec<_> = [64, 128, 256]
++            .into_iter()
++            .map(|count| {
++                let source = template.replace("__COUNT__", &count.to_string());
++                let (output, counters) = counted(source, tree);
++                assert_eq!(output, expected(count));
++                assert_eq!(counters.cow_clones, 0, "tree={tree}: {counters:?}");
++                counters
++            })
++            .collect();
++        assert_eq!(
++            counters[2].retains - counters[1].retains,
++            2 * (counters[1].retains - counters[0].retains),
++            "tree={tree}: {counters:?}"
++        );
++        assert_eq!(
++            counters[2].allocations - counters[1].allocations,
++            2 * (counters[1].allocations - counters[0].allocations),
++            "tree={tree}: {counters:?}"
++        );
++    }
++}
++
++#[test]
++fn unique_stack_operations_keep_linear_heap_traffic() {
++    linear_traffic(
++        include_str!("../fixtures/embedded/templates/memory/copy_stack-01.wzi"),
++        |count| format!("{count} {} 0\n", count * (count + 1) / 2),
++    );
++}
++
++#[test]
++fn closures_inherit_copy_and_data_bounds_for_resource_masks() {
++    linear_traffic(
++        include_str!("../fixtures/embedded/templates/memory/copy_closures-01.wzi"),
++        |count| format!("{}\n", 2 * count * (count - 1)),
++    );
++}
++
++#[test]
++fn an_intentional_alias_still_copies_without_changing_its_snapshot() {
++    let source = include_str!("../fixtures/embedded/programs/memory/alias_then_unique_pop-01.wzi");
++    for tree in [true, false] {
++        let (output, counters) = counted(source.to_string(), tree);
++        assert_eq!(output, "3 1\n");
++        assert_eq!(counters.cow_clones, 1, "tree={tree}: {counters:?}");
++    }
++}
++
++#[test]
++fn compiled_defaults_use_the_callee_generic_owner() {
++    let source = include_str!("../fixtures/embedded/programs/memory/generic_default_bounds-01.wzi");
++    let session = super::session(source);
++    let units: Vec<_> = session.modules.iter().map(|module| module.unit()).collect();
++    let program = vm::compile(&session.checked, &units).expect("default fixture compiles");
++    let defaults: Vec<_> = program
++        .bodies()
++        .iter()
++        .filter(|body| body.name == "default")
++        .collect();
++    assert_eq!(defaults.len(), 1);
++    assert!(
++        defaults[0]
++            .resource_masks
++            .iter()
++            .flatten()
++            .all(|held| !held)
++    );
++    for tree in [true, false] {
++        let (output, _) = counted(source.to_string(), tree);
++        assert_eq!(output, "closed unused\n0\n");
++    }
++}
+diff --git a/crates/wizc/tests/resources.rs b/crates/wizc/tests/resources.rs
+index 4211c96..3d90361 100644
+--- a/crates/wizc/tests/resources.rs
++++ b/crates/wizc/tests/resources.rs
+@@ -6,6 +6,18 @@ use wizc::vm;
+ 
+ const LEDGER: &str = include_str!("fixtures/embedded/programs/resources/module-01.wzi");
+ 
++#[test]
++fn generic_builtin_masks_preserve_unconstrained_and_fixed_resource_leaves() {
++    let (output, panic) = run_both(include_str!(
++        "fixtures/embedded/programs/resources/generic_builtin_owner_bounds-01.wzi"
++    ));
++    assert!(panic.is_empty(), "{panic}");
++    assert_eq!(
++        output,
++        "closed b\nclosed a\nsize 2\nclosed d\nclosed c\nmixed 2\n"
++    );
++}
++
+ fn units(modules: &[ModuleData]) -> Vec<ModuleUnit<'_>> {
+     modules.iter().map(|m| m.unit()).collect()
+ }

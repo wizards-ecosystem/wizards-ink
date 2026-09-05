@@ -1,0 +1,18 @@
+{
+  "schema": 1,
+  "commit": "0cd0e95f900394a92a9ee53980b1761e4f083caf",
+  "files": {
+    "g022-validation.json": "930bca5f4ea204e9bf52bee26cba1e8a390ec404f6aa409cb16d0f29bb3ef94c",
+    "obligation_parity.rs": "b37a8741469d947a1a184ae11913615c5b76324ac7483555ce95745616f75220",
+    "g022-clippy-final.log": "3edeb3f91ca310132162705321b4b3e9de27d8922cb633ee66236bb07b91bf5a",
+    "g022-tests-final.log": "bb8a847dd00c0e0c4915ec31ee96b72066c5ee0403f8b364fbb77214a0c30f19",
+    "module-tables.json.gz": "d9ee1cf36d13c552cbcb6444933b6c963d39881fc7698ddc637550d585254ff0"
+  },
+  "parity_payload": {
+    "file": "module-tables.json.gz",
+    "uncompressed_sha256": "cf890554eb2cb3e5d4d408f77196e610e16fff56e7e342d81fa6db198751665e",
+    "uncompressed_bytes": 2135668,
+    "note": "Both independent before/after files were byte-identical; their common payload is retained once."
+  },
+  "review": "Two independent static reviews found no blocking defect. Parent also reviewed the added real generic-lookup regression before integration."
+}

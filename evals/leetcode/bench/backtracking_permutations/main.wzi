@@ -1,0 +1,36 @@
+// WZAUDIT: bench backtracking_permutations. All 362_880 permutations of 1..=9 by backtracking
+// with inout state, each leaf pushing a value copy of the current list into results; expects
+// the count and folded element checksum to match the Python, Node, and Go twins exactly.
+
+fn permute(current: inout List<Int>, used: inout List<Bool>, results: inout List<List<Int>>, n: Int) {
+    if current.len() == n {
+        results.push(current)
+        return
+    }
+    for i in 0..n {
+        if used[i] {
+            continue
+        }
+        used[i] = true
+        current.push(i + 1)
+        permute(&current, &used, &results, n)
+        let _ = current.pop()
+        used[i] = false
+    }
+}
+
+fn main() uses io {
+    let n = 9
+    let modulus = 1_000_000_007
+    var current = List<Int>()
+    var used = filled(n, false)
+    var results = List<List<Int>>()
+    permute(&current, &used, &results, n)
+    var checksum = 0
+    for p in results {
+        for x in p {
+            checksum = (checksum * 31 + x) % modulus
+        }
+    }
+    print("backtracking_permutations count={results.len()} checksum={checksum}")
+}

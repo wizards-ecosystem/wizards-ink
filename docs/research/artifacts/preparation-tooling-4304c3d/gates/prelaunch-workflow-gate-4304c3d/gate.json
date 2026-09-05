@@ -1,0 +1,17 @@
+{
+  "command": [
+    "C:\\Users\\isaac\\AppData\\Local\\Temp\\claude\\c--Users-isaac-Documents-wizards-ink\\12cdfcce-15ee-463d-a30e-ae88d6535f9d\\scratchpad\\actionlint\\actionlint.exe",
+    ".github/workflows/ci.yml",
+    ".github/workflows/site.yml",
+    ".github/workflows/release.yml"
+  ],
+  "exitCode": 0,
+  "toolVersion": "1.7.12\ninstalled by downloading from release page\nbuilt with go1.26.1 compiler for windows/amd64\n",
+  "toolSha256": "54ca21be3de4c7cfa26914aa8b61bd76bf573ef3caac5f80d110558cdf241718",
+  "sources": {
+    ".github/workflows/ci.yml": "648f6b324c8495525afd137eac4c9f3e91fb8c9a74d42b9af3db64b390376172",
+    ".github/workflows/site.yml": "9c84e01eff5f70505adabd5665d505df84795ccd7c023739b838c03c215ed80e",
+    ".github/workflows/release.yml": "7454861f090e05d1833245e1cfd15eae1e77c743e4c3f67564010dafc6afec13"
+  },
+  "logSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+}

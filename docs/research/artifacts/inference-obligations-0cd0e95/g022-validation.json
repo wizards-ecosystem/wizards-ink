@@ -1,0 +1,56 @@
+{
+  "base_commit": "4c6a2140964c5502f8a63ffa424dbc64fd76a3cd",
+  "branch": "codex/g022-obligations",
+  "worktree": "C:\\Users\\isaac\\Documents\\wizards-ink-checker-ownership",
+  "status": "committed_pushed_and_remote_verified",
+  "source_sha256": {
+    "crates/wizc/src/check/infer.rs": "15a34c9a7a1f5e1dfa75fe255fcfbbdf60f4372724800919b50a1c92c94e9ee3",
+    "crates/wizc/src/check/infer/walk/calls.rs": "fe29ec813564a8b6793ded0ff7c3999fd1f6fa9feb67c5450eaebec73327cdd6",
+    "crates/wizc/src/check/infer/walk/control.rs": "2fe34a3977b382da76377d073c6c6a05a91cb1b7d5609504c2b7100000b0f187",
+    "crates/wizc/src/check/infer/walk/expr.rs": "fd3d553ca2dc512a6fa85c043327e3b31db76dfde64243ecd81bd0a259752934",
+    "crates/wizc/src/check/infer_tests.rs": "609f129c79a5cab052820a501afe1bd8c3462980a6231a2c82f96dcabd17eb01",
+    "crates/wizc/src/check/infer/obligations.rs": "a7ac0585aec547e27da784cbe0790b2b29860fdd0f28b5b5072258f8bbaff061",
+    "crates/wizc/src/check/infer/obligations/tests.rs": "4f92cdce0dfb0c33b1d0e5c65e06e70a7348b9525f8c1ca9c8f082d61a4fd16a"
+  },
+  "gates": [
+    {
+      "command": "cargo fmt --all",
+      "exit": 0
+    },
+    {
+      "command": "cargo clippy --all-targets --locked --target-dir C:/Users/isaac/Documents/wizards-ink-checker-ownership/target -- -D warnings",
+      "exit": 0,
+      "log": "target/g022-clippy-final.log",
+      "sha256": "3edeb3f91ca310132162705321b4b3e9de27d8922cb633ee66236bb07b91bf5a"
+    },
+    {
+      "command": "cargo test --locked --target-dir C:/Users/isaac/Documents/wizards-ink-checker-ownership/target",
+      "exit": 0,
+      "log": "target/g022-tests-final.log",
+      "totals": {
+        "suites": 65,
+        "passed": 1460,
+        "failed": 0,
+        "ignored": 3
+      },
+      "sha256": "bb8a847dd00c0e0c4915ec31ee96b72066c5ee0403f8b364fbb77214a0c30f19"
+    }
+  ],
+  "parity": {
+    "count": 947,
+    "source_population": "crates/wizc/tests/fixtures/embedded/programs/**/*.wzi",
+    "scope": "Each source independently checked as main with prelude; exhaustive canonical ModuleTables for module 0; diagnostic and vector order retained",
+    "before_sha256": "cf890554eb2cb3e5d4d408f77196e610e16fff56e7e342d81fa6db198751665e",
+    "after_sha256": "cf890554eb2cb3e5d4d408f77196e610e16fff56e7e342d81fa6db198751665e",
+    "harness": "target/obligation_parity.rs",
+    "distinct_population": "The 947 committed embedded program fixtures are distinct from the historical 1125-input comparison."
+  },
+  "limitations": [
+    "No full project graphs, templates, syntax-error fixtures, acceptance examples, or prelude tables in the parity population; existing integration suites remain separate evidence.",
+    "No G-020 cross-platform gate claim; this is Windows-only validation.",
+    "No interface feature added or publication; checkpoint commit and branch push authorized by parent after independent review."
+  ],
+  "review": "Parent reported both independent reviews found no blocker; requested real generic lookup prefix/suffix regression added and full gates repeated.",
+  "commit": "0cd0e95f900394a92a9ee53980b1761e4f083caf",
+  "pushed_ref": "origin/codex/g022-obligations"
+}

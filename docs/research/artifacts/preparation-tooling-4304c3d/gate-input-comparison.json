@@ -1,0 +1,23 @@
+{
+  "site": {
+    "recordedInputCount": 587,
+    "matchesAtArchiveTime": 585,
+    "changedSinceGate": [
+      {
+        "path": "docs/research/audit-suite-integration-2026-09-05.md",
+        "testTimeSha256": "6d024b8c662ab1d45af083be9f5c4ba22004c27e9c88e9106058afd12b0c289d",
+        "archiveTimeSha256": "de95985ff497f2e3ded11372aefa61d110f6d91418be9d81750a48314f8b6ad0"
+      },
+      {
+        "path": "docs/design/tooling.md",
+        "testTimeSha256": "c28c0497ecb566073639da68914a5fdb14b8193862f4ac69cb4296921c8ffcb3",
+        "archiveTimeSha256": "63839435d7765ff22ab5252f31fb32d1ff64c3bdcbb106f58425fbfebfa4a829"
+      }
+    ]
+  },
+  "rust": {
+    "recordedInputCount": 1533,
+    "matchesAtArchiveTime": 1533,
+    "changedSinceGate": []
+  }
+}

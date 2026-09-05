@@ -1,0 +1,62 @@
+// WZAUDIT: probe from lc0098. Two validators of the same 10,000-node chain both exceed the
+// 4,000-frame limit (WZA-002) while every frame holds a Node?. The closure shape hits the limit
+// on the callback call made by the prelude `map` and panics cleanly on both backends. The match
+// shape hits it on a plain guest call (`fits`) and aborts the VM with `internal error: entered
+// unreachable code: cleanup owners are not borrowed` (WZA-001); so does the closure shape when
+// its recursion runs before the bound checks, so the clean path is the prelude callback, not
+// the closure. Expected (spec/07): a clean `call depth limit reached` panic for both on every
+// backend. Run: wzi test --tree-walk probes/lc98_depth_limit_shape.wzi (two clean failures);
+// wzi test probes/lc98_depth_limit_shape.wzi aborts in the second test and prints no result
+// for the first, which had already failed cleanly (delete the second test to see it).
+
+struct Node {
+    val: Int
+    left: Node?
+    right: Node?
+}
+
+fn node(v: Int, left: Node?, right: Node?) -> Node? {
+    Some(Node(val: v, left, right))
+}
+
+fn chain(n: Int) -> Node? {
+    var tree: Node? = None
+    for k in 0..n {
+        tree = node(n - 1 - k, None, tree)
+    }
+    tree
+}
+
+fn within_closure(tree: Node?, low: Int?, high: Int?) -> Bool {
+    let n = tree ?? return true
+    let above_low = low.map(fn(b) { b < n.val }) ?? true
+    let below_high = high.map(fn(b) { n.val < b }) ?? true
+    above_low && below_high && within_closure(n.left, low, Some(n.val))
+        && within_closure(n.right, Some(n.val), high)
+}
+
+fn fits(v: Int, low: Int?, high: Int?) -> Bool {
+    let above = match low {
+        Some(b) => b < v
+        None => true
+    }
+    let below = match high {
+        Some(b) => v < b
+        None => true
+    }
+    above && below
+}
+
+fn within_match(tree: Node?, low: Int?, high: Int?) -> Bool {
+    let n = tree ?? return true
+    fits(n.val, low, high) && within_match(n.left, low, Some(n.val))
+        && within_match(n.right, Some(n.val), high)
+}
+
+test "closure shape: clean depth-limit panic on both backends" {
+    assert within_closure(chain(10000), None, None)
+}
+
+test "match shape: clean panic on tree-walk, VM abort" {
+    assert within_match(chain(10000), None, None)
+}

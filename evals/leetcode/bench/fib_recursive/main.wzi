@@ -1,0 +1,12 @@
+// WZAUDIT: bench fib_recursive. Naive fib(32), about seven million calls at depth 32, pure
+// call overhead; expects fib32=2178309 on every runtime.
+
+fn fib(n: Int) -> Int {
+    if n < 2 { n } else { fib(n - 1) + fib(n - 2) }
+}
+
+fn main() uses io {
+    let value = fib(32)
+    let modulus = 1_000_000_007
+    print("fib_recursive fib32={value} checksum={value % modulus}")
+}

@@ -1,0 +1,2003 @@
+{
+  "stamp": "2026-09-05-004306",
+  "wzi": "wzi 0.0.1",
+  "filter": "",
+  "dir": "problems",
+  "records": [
+    {
+      "file": "lc0001_two_sum.wzi",
+      "dir": "problems",
+      "steps": {
+        "fmt": {
+          "exit": 0,
+          "seconds": 0.02,
+          "timeout": false,
+          "panic": false,
+          "stderr": ""
+        },
+        "check": {
+          "exit": 0,
+          "seconds": 0.021,
+          "timeout": false,
+          "panic": false,
+          "stderr": "",
+          "diagnostics": []
+        },
+        "test_vm": {
+          "exit": 0,
+          "seconds": 0.349,
+          "timeout": false,
+          "panic": false,
+          "stderr": "",
+          "tests": {
+            "leetcode examples": true,
+            "empty and single element": true,
+            "adversarial: no self reuse, negatives, duplicates, no pair": true,
+            "large input: pair sits at the very end": true,
+            "large input: many duplicates and a negative target": true
+          }
+        },
+        "test_tw": {
+          "exit": 0,
+          "seconds": 0.78,
+          "timeout": false,
+          "panic": false,
+          "stderr": "",
+          "tests": {
+            "leetcode examples": true,
+            "empty and single element": true,
+            "adversarial: no self reuse, negatives, duplicates, no pair": true,
+            "large input: pair sits at the very end": true,
+            "large input: many duplicates and a negative target": true
+          }
+        }
+      },
+      "divergence": false,
+      "any_panic": false,
+      "any_timeout": false,
+      "test_count": 5,
+      "tests_failed": [],
+      "outcome": "pass"
+    },
+    {
+      "file": "lc0003_longest_substring_without_repeating_characters.wzi",
+      "dir": "problems",
+      "steps": {
+        "fmt": {
+          "exit": 0,
+          "seconds": 0.018,
+          "timeout": false,
+          "panic": false,
+          "stderr": ""
+        },
+        "check": {
+          "exit": 0,
+          "seconds": 0.022,
+          "timeout": false,
+          "panic": false,
+          "stderr": "",
+          "diagnostics": []
+        },
+        "test_vm": {
+          "exit": 0,
+          "seconds": 0.29,
+          "timeout": false,
+          "panic": false,
+          "stderr": "",
+          "tests": {
+            "leetcode examples": true,
+            "empty and single character": true,
+            "window start never moves backward": true,
+            "large input stays fast": true
+          }
+        },
+        "test_tw": {
+          "exit": 0,
+          "seconds": 0.813,
+          "timeout": false,
+          "panic": false,
+          "stderr": "",
+          "tests": {
+            "leetcode examples": true,
+            "empty and single character": true,
+            "window start never moves backward": true,
+            "large input stays fast": true
+          }
+        }
+      },
+      "divergence": false,
+      "any_panic": false,
+      "any_timeout": false,
+      "test_count": 4,
+      "tests_failed": [],
+      "outcome": "pass"
+    },
+    {
+      "file": "lc0011_container_with_most_water.wzi",
+      "dir": "problems",
+      "steps": {
+        "fmt": {
+          "exit": 0,
+          "seconds": 0.021,
+          "timeout": false,
+          "panic": false,
+          "stderr": ""
+        },
+        "check": {
+          "exit": 0,
+          "seconds": 0.019,
+          "timeout": false,
+          "panic": false,
+          "stderr": "",
+          "diagnostics": []
+        },
+        "test_vm": {
+          "exit": 0,
+          "seconds": 2.921,
+          "timeout": false,
+          "panic": false,
+          "stderr": "",
+          "tests": {
+            "leetcode examples": true,
+            "too few or too short lines hold nothing": true,
+            "adversarial shapes": true,
+            "agrees with the brute force reference on pseudo-random input": true,
+            "large input stays fast": true
+          }
+        },
+        "test_tw": {
+          "exit": 0,
+          "seconds": 11.477,
+          "timeout": false,
+          "panic": false,
+          "stderr": "",
+          "tests": {
+            "leetcode examples": true,
+            "too few or too short lines hold nothing": true,
+            "adversarial shapes": true,
+            "agrees with the brute force reference on pseudo-random input": true,
+            "large input stays fast": true
+          }
+        }
+      },
+      "divergence": false,
+      "any_panic": false,
+      "any_timeout": false,
+      "test_count": 5,
+      "tests_failed": [],
+      "outcome": "pass"
+    },
+    {
+      "file": "lc0015_three_sum.wzi",
+      "dir": "problems",
+      "steps": {
+        "fmt": {
+          "exit": 0,
+          "seconds": 0.019,
+          "timeout": false,
+          "panic": false,
+          "stderr": ""
+        },
+        "check": {
+          "exit": 0,
+          "seconds": 0.025,
+          "timeout": false,
+          "panic": false,
+          "stderr": "",
+          "diagnostics": []
+        },
+        "test_vm": {
+          "exit": 0,
+          "seconds": 4.896,
+          "timeout": false,
+          "panic": false,
+          "stderr": "",
+          "tests": {
+            "leetcode examples": true,
+            "empty and too short": true,
+            "duplicates and extremes": true,
+            "matches brute force on a pseudo-random input": true,
+            "large input: every value in -1500..=1500 once, scrambled": true
+          }
+        },
+        "test_tw": {
+          "exit": 0,
+          "seconds": 23.811,
+          "timeout": false,
+          "panic": false,
+          "stderr": "",
+          "tests": {
+            "leetcode examples": true,
+            "empty and too short": true,
+            "duplicates and extremes": true,
+            "matches brute force on a pseudo-random input": true,
+            "large input: every value in -1500..=1500 once, scrambled": true
+          }
+        }
+      },
+      "divergence": false,
+      "any_panic": false,
+      "any_timeout": false,
+      "test_count": 5,
+      "tests_failed": [],
+      "outcome": "pass"
+    },
+    {
+      "file": "lc0020_valid_parentheses.wzi",
+      "dir": "problems",
+      "steps": {
+        "fmt": {
+          "exit": 0,
+          "seconds": 0.102,
+          "timeout": false,
+          "panic": false,
+          "stderr": ""
+        },
+        "check": {
+          "exit": 0,
+          "seconds": 0.085,
+          "timeout": false,
+          "panic": false,
+          "stderr": "",
+          "diagnostics": []
+        },
+        "test_vm": {
+          "exit": 0,
+          "seconds": 5.531,
+          "timeout": false,
+          "panic": false,
+          "stderr": "",
+          "tests": {
+            "leetcode examples": true,
+            "empty and single character": true,
+            "adversarial shapes": true,
+            "large input stays linear": true
+          }
+        },
+        "test_tw": {
+          "exit": 1,
+          "seconds": 40.538,
+          "timeout": false,
+          "panic": false,
+          "stderr": "",
+          "tests": null
+        }
+      },
+      "divergence": true,
+      "any_panic": false,
+      "any_timeout": false,
+      "test_count": 4,
+      "tests_failed": [],
+      "outcome": "backend-divergence"
+    },
+    {
+      "file": "lc0022_generate_parentheses.wzi",
+      "dir": "problems",
+      "steps": {
+        "fmt": {
+          "exit": 0,
+          "seconds": 0.019,
+          "timeout": false,
+          "panic": false,
+          "stderr": ""
+        },
+        "check": {
+          "exit": 0,
+          "seconds": 0.023,
+          "timeout": false,
+          "panic": false,
+          "stderr": "",
+          "diagnostics": []
+        },
+        "test_vm": {
+          "exit": 0,
+          "seconds": 4.568,
+          "timeout": false,
+          "panic": false,
+          "stderr": "",
+          "tests": {
+            "leetcode examples": true,
+            "zero, one, and two pairs": true,
+            "the LeetCode bound agrees with the recurrence oracle": true,
+            "large input stays output-linear": true
+          }
+        },
+        "test_tw": {
+          "exit": 0,
+          "seconds": 4.631,
+          "timeout": false,
+          "panic": false,
+          "stderr": "",
+          "tests": {
+            "leetcode examples": true,
+            "zero, one, and two pairs": true,
+            "the LeetCode bound agrees with the recurrence oracle": true,
+            "large input stays output-linear": true
+          }
+        }
+      },
+      "divergence": false,
+      "any_panic": false,
+      "any_timeout": false,
+      "test_count": 4,
+      "tests_failed": [],
+      "outcome": "pass"
+    },
+    {
+      "file": "lc0023_merge_k_sorted_lists.wzi",
+      "dir": "problems",
+      "steps": {
+        "fmt": {
+          "exit": 0,
+          "seconds": 0.015,
+          "timeout": false,
+          "panic": false,
+          "stderr": ""
+        },
+        "check": {
+          "exit": 0,
+          "seconds": 0.016,
+          "timeout": false,
+          "panic": false,
+          "stderr": "",
+          "diagnostics": []
+        },
+        "test_vm": {
+          "exit": 0,
+          "seconds": 0.394,
+          "timeout": false,
+          "panic": false,
+          "stderr": "",
+          "tests": {
+            "leetcode examples": true,
+            "single list and empty lists": true,
+            "duplicates, negatives, and uneven lengths": true,
+            "thousands of tiny lists interleave with empty ones": true,
+            "large input stays fast": true
+          }
+        },
+        "test_tw": {
+          "exit": 0,
+          "seconds": 1.586,
+          "timeout": false,
+          "panic": false,
+          "stderr": "",
+          "tests": {
+            "leetcode examples": true,
+            "single list and empty lists": true,
+            "duplicates, negatives, and uneven lengths": true,
+            "thousands of tiny lists interleave with empty ones": true,
+            "large input stays fast": true
+          }
+        }
+      },
+      "divergence": false,
+      "any_panic": false,
+      "any_timeout": false,
+      "test_count": 5,
+      "tests_failed": [],
+      "outcome": "pass"
+    },
+    {
+      "file": "lc0033_search_in_rotated_sorted_array.wzi",
+      "dir": "problems",
+      "steps": {
+        "fmt": {
+          "exit": 0,
+          "seconds": 0.014,
+          "timeout": false,
+          "panic": false,
+          "stderr": ""
+        },
+        "check": {
+          "exit": 0,
+          "seconds": 0.015,
+          "timeout": false,
+          "panic": false,
+          "stderr": "",
+          "diagnostics": []
+        },
+        "test_vm": {
+          "exit": 0,
+          "seconds": 0.216,
+          "timeout": false,
+          "panic": false,
+          "stderr": "",
+          "tests": {
+            "leetcode examples": true,
+            "empty and single element": true,
+            "every pivot of small lists, every present and absent target": true,
+            "unrotated and negative values": true,
+            "large rotated list stays logarithmic": true
+          }
+        },
+        "test_tw": {
+          "exit": 0,
+          "seconds": 1.278,
+          "timeout": false,
+          "panic": false,
+          "stderr": "",
+          "tests": {
+            "leetcode examples": true,
+            "empty and single element": true,
+            "every pivot of small lists, every present and absent target": true,
+            "unrotated and negative values": true,
+            "large rotated list stays logarithmic": true
+          }
+        }
+      },
+      "divergence": false,
+      "any_panic": false,
+      "any_timeout": false,
+      "test_count": 5,
+      "tests_failed": [],
+      "outcome": "pass"
+    },
+    {
+      "file": "lc0042_trapping_rain_water.wzi",
+      "dir": "problems",
+      "steps": {
+        "fmt": {
+          "exit": 0,
+          "seconds": 0.014,
+          "timeout": false,
+          "panic": false,
+          "stderr": ""
+        },
+        "check": {
+          "exit": 0,
+          "seconds": 0.014,
+          "timeout": false,
+          "panic": false,
+          "stderr": "",
+          "diagnostics": []
+        },
+        "test_vm": {
+          "exit": 0,
+          "seconds": 0.196,
+          "timeout": false,
+          "panic": false,
+          "stderr": "",
+          "tests": {
+            "leetcode examples": true,
+            "too few bars hold nothing": true,
+            "adversarial shapes": true,
+            "agrees with the prefix and suffix reference on random input": true,
+            "large input stays fast": true
+          }
+        },
+        "test_tw": {
+          "exit": 0,
+          "seconds": 0.894,
+          "timeout": false,
+          "panic": false,
+          "stderr": "",
+          "tests": {
+            "leetcode examples": true,
+            "too few bars hold nothing": true,
+            "adversarial shapes": true,
+            "agrees with the prefix and suffix reference on random input": true,
+            "large input stays fast": true
+          }
+        }
+      },
+      "divergence": false,
+      "any_panic": false,
+      "any_timeout": false,
+      "test_count": 5,
+      "tests_failed": [],
+      "outcome": "pass"
+    },
+    {
+      "file": "lc0049_group_anagrams.wzi",
+      "dir": "problems",
+      "steps": {
+        "fmt": {
+          "exit": 0,
+          "seconds": 0.013,
+          "timeout": false,
+          "panic": false,
+          "stderr": ""
+        },
+        "check": {
+          "exit": 0,
+          "seconds": 0.015,
+          "timeout": false,
+          "panic": false,
+          "stderr": "",
+          "diagnostics": []
+        },
+        "test_vm": {
+          "exit": 0,
+          "seconds": 0.556,
+          "timeout": false,
+          "panic": false,
+          "stderr": "",
+          "tests": {
+            "leetcode examples": true,
+            "empty input and lone words": true,
+            "adversarial keys": true,
+            "large input stays fast": true
+          }
+        },
+        "test_tw": {
+          "exit": 0,
+          "seconds": 1.595,
+          "timeout": false,
+          "panic": false,
+          "stderr": "",
+          "tests": {
+            "leetcode examples": true,
+            "empty input and lone words": true,
+            "adversarial keys": true,
+            "large input stays fast": true
+          }
+        }
+      },
+      "divergence": false,
+      "any_panic": false,
+      "any_timeout": false,
+      "test_count": 4,
+      "tests_failed": [],
+      "outcome": "pass"
+    },
+    {
+      "file": "lc0051_n_queens.wzi",
+      "dir": "problems",
+      "steps": {
+        "fmt": {
+          "exit": 0,
+          "seconds": 0.018,
+          "timeout": false,
+          "panic": false,
+          "stderr": ""
+        },
+        "check": {
+          "exit": 0,
+          "seconds": 0.02,
+          "timeout": false,
+          "panic": false,
+          "stderr": "",
+          "diagnostics": []
+        },
+        "test_vm": {
+          "exit": 0,
+          "seconds": 2.043,
+          "timeout": false,
+          "panic": false,
+          "stderr": "",
+          "tests": {
+            "leetcode examples": true,
+            "single square and the boards with no answer": true,
+            "every board is valid and distinct, with the known counts": true,
+            "the checker rejects attacking and malformed boards": true,
+            "large input stays fast": true
+          }
+        },
+        "test_tw": {
+          "exit": 0,
+          "seconds": 11.861,
+          "timeout": false,
+          "panic": false,
+          "stderr": "",
+          "tests": {
+            "leetcode examples": true,
+            "single square and the boards with no answer": true,
+            "every board is valid and distinct, with the known counts": true,
+            "the checker rejects attacking and malformed boards": true,
+            "large input stays fast": true
+          }
+        }
+      },
+      "divergence": false,
+      "any_panic": false,
+      "any_timeout": false,
+      "test_count": 5,
+      "tests_failed": [],
+      "outcome": "pass"
+    },
+    {
+      "file": "lc0076_minimum_window_substring.wzi",
+      "dir": "problems",
+      "steps": {
+        "fmt": {
+          "exit": 0,
+          "seconds": 0.019,
+          "timeout": false,
+          "panic": false,
+          "stderr": ""
+        },
+        "check": {
+          "exit": 0,
+          "seconds": 0.024,
+          "timeout": false,
+          "panic": false,
+          "stderr": "",
+          "diagnostics": []
+        },
+        "test_vm": {
+          "exit": 0,
+          "seconds": 2.101,
+          "timeout": false,
+          "panic": false,
+          "stderr": "",
+          "tests": {
+            "leetcode examples": true,
+            "empty and single character edges": true,
+            "multiplicity, ties, and code points": true,
+            "large input stays linear": true
+          }
+        },
+        "test_tw": {
+          "exit": 0,
+          "seconds": 5.501,
+          "timeout": false,
+          "panic": false,
+          "stderr": "",
+          "tests": {
+            "leetcode examples": true,
+            "empty and single character edges": true,
+            "multiplicity, ties, and code points": true,
+            "large input stays linear": true
+          }
+        }
+      },
+      "divergence": false,
+      "any_panic": false,
+      "any_timeout": false,
+      "test_count": 4,
+      "tests_failed": [],
+      "outcome": "pass"
+    },
+    {
+      "file": "lc0078_subsets.wzi",
+      "dir": "problems",
+      "steps": {
+        "fmt": {
+          "exit": 0,
+          "seconds": 0.017,
+          "timeout": false,
+          "panic": false,
+          "stderr": ""
+        },
+        "check": {
+          "exit": 0,
+          "seconds": 0.02,
+          "timeout": false,
+          "panic": false,
+          "stderr": "",
+          "diagnostics": []
+        },
+        "test_vm": {
+          "exit": 0,
+          "seconds": 2.947,
+          "timeout": false,
+          "panic": false,
+          "stderr": "",
+          "tests": {
+            "leetcode examples": true,
+            "empty input has exactly the empty subset": true,
+            "input order is kept, never sorted": true,
+            "full-size leetcode input at the value bounds": true,
+            "checker rejects a wrong answer": true,
+            "large input: n = 17 gives 131,072 subsets holding 1,114,112 elements": true
+          }
+        },
+        "test_tw": {
+          "exit": 0,
+          "seconds": 10.261,
+          "timeout": false,
+          "panic": false,
+          "stderr": "",
+          "tests": {
+            "leetcode examples": true,
+            "empty input has exactly the empty subset": true,
+            "input order is kept, never sorted": true,
+            "full-size leetcode input at the value bounds": true,
+            "checker rejects a wrong answer": true,
+            "large input: n = 17 gives 131,072 subsets holding 1,114,112 elements": true
+          }
+        }
+      },
+      "divergence": false,
+      "any_panic": false,
+      "any_timeout": false,
+      "test_count": 6,
+      "tests_failed": [],
+      "outcome": "pass"
+    },
+    {
+      "file": "lc0098_validate_binary_search_tree.wzi",
+      "dir": "problems",
+      "steps": {
+        "fmt": {
+          "exit": 0,
+          "seconds": 0.019,
+          "timeout": false,
+          "panic": false,
+          "stderr": ""
+        },
+        "check": {
+          "exit": 0,
+          "seconds": 0.022,
+          "timeout": false,
+          "panic": false,
+          "stderr": "",
+          "diagnostics": []
+        },
+        "test_vm": {
+          "exit": 0,
+          "seconds": 1.355,
+          "timeout": false,
+          "panic": false,
+          "stderr": "",
+          "tests": {
+            "leetcode examples": true,
+            "empty and single node": true,
+            "adversarial shapes": true,
+            "large balanced tree": true,
+            "degenerate chain below the call-depth limit": true
+          }
+        },
+        "test_tw": {
+          "exit": 0,
+          "seconds": 4.201,
+          "timeout": false,
+          "panic": false,
+          "stderr": "",
+          "tests": {
+            "leetcode examples": true,
+            "empty and single node": true,
+            "adversarial shapes": true,
+            "large balanced tree": true,
+            "degenerate chain below the call-depth limit": true
+          }
+        }
+      },
+      "divergence": false,
+      "any_panic": false,
+      "any_timeout": false,
+      "test_count": 5,
+      "tests_failed": [],
+      "outcome": "pass"
+    },
+    {
+      "file": "lc0102_binary_tree_level_order_traversal.wzi",
+      "dir": "problems",
+      "steps": {
+        "fmt": {
+          "exit": 0,
+          "seconds": 0.022,
+          "timeout": false,
+          "panic": false,
+          "stderr": ""
+        },
+        "check": {
+          "exit": 0,
+          "seconds": 0.021,
+          "timeout": false,
+          "panic": false,
+          "stderr": "",
+          "diagnostics": []
+        },
+        "test_vm": {
+          "exit": 0,
+          "seconds": 0.663,
+          "timeout": false,
+          "panic": false,
+          "stderr": "",
+          "tests": {
+            "leetcode examples": true,
+            "empty and single node": true,
+            "gaps and negative values": true,
+            "right-leaning chain 2500 deep": true,
+            "complete tree with 16383 nodes": true,
+            "chain 100000 deep built without recursion": true
+          }
+        },
+        "test_tw": {
+          "exit": 0,
+          "seconds": 3.645,
+          "timeout": false,
+          "panic": false,
+          "stderr": "",
+          "tests": {
+            "leetcode examples": true,
+            "empty and single node": true,
+            "gaps and negative values": true,
+            "right-leaning chain 2500 deep": true,
+            "complete tree with 16383 nodes": true,
+            "chain 100000 deep built without recursion": true
+          }
+        }
+      },
+      "divergence": false,
+      "any_panic": false,
+      "any_timeout": false,
+      "test_count": 6,
+      "tests_failed": [],
+      "outcome": "pass"
+    },
+    {
+      "file": "lc0104_maximum_depth_of_binary_tree.wzi",
+      "dir": "problems",
+      "steps": {
+        "fmt": {
+          "exit": 0,
+          "seconds": 0.018,
+          "timeout": false,
+          "panic": false,
+          "stderr": ""
+        },
+        "check": {
+          "exit": 0,
+          "seconds": 0.023,
+          "timeout": false,
+          "panic": false,
+          "stderr": "",
+          "diagnostics": []
+        },
+        "test_vm": {
+          "exit": 0,
+          "seconds": 0.351,
+          "timeout": false,
+          "panic": false,
+          "stderr": "",
+          "tests": {
+            "leetcode examples": true,
+            "empty tree and single node": true,
+            "builder follows leetcode serialization": true,
+            "deepest leaf hides under the thinner side": true,
+            "degenerate chain": true,
+            "large inputs stay fast": true
+          }
+        },
+        "test_tw": {
+          "exit": 0,
+          "seconds": 1.048,
+          "timeout": false,
+          "panic": false,
+          "stderr": "",
+          "tests": {
+            "leetcode examples": true,
+            "empty tree and single node": true,
+            "builder follows leetcode serialization": true,
+            "deepest leaf hides under the thinner side": true,
+            "degenerate chain": true,
+            "large inputs stay fast": true
+          }
+        }
+      },
+      "divergence": false,
+      "any_panic": false,
+      "any_timeout": false,
+      "test_count": 6,
+      "tests_failed": [],
+      "outcome": "pass"
+    },
+    {
+      "file": "lc0121_best_time_to_buy_and_sell_stock.wzi",
+      "dir": "problems",
+      "steps": {
+        "fmt": {
+          "exit": 0,
+          "seconds": 0.017,
+          "timeout": false,
+          "panic": false,
+          "stderr": ""
+        },
+        "check": {
+          "exit": 0,
+          "seconds": 0.021,
+          "timeout": false,
+          "panic": false,
+          "stderr": "",
+          "diagnostics": []
+        },
+        "test_vm": {
+          "exit": 0,
+          "seconds": 0.649,
+          "timeout": false,
+          "panic": false,
+          "stderr": "",
+          "tests": {
+            "leetcode examples": true,
+            "too few days to trade": true,
+            "adversarial shapes": true,
+            "agrees with the pairwise reference on random input": true,
+            "large input stays fast": true
+          }
+        },
+        "test_tw": {
+          "exit": 0,
+          "seconds": 3.22,
+          "timeout": false,
+          "panic": false,
+          "stderr": "",
+          "tests": {
+            "leetcode examples": true,
+            "too few days to trade": true,
+            "adversarial shapes": true,
+            "agrees with the pairwise reference on random input": true,
+            "large input stays fast": true
+          }
+        }
+      },
+      "divergence": false,
+      "any_panic": false,
+      "any_timeout": false,
+      "test_count": 5,
+      "tests_failed": [],
+      "outcome": "pass"
+    },
+    {
+      "file": "lc0125_valid_palindrome.wzi",
+      "dir": "problems",
+      "steps": {
+        "fmt": {
+          "exit": 0,
+          "seconds": 0.021,
+          "timeout": false,
+          "panic": false,
+          "stderr": ""
+        },
+        "check": {
+          "exit": 0,
+          "seconds": 0.024,
+          "timeout": false,
+          "panic": false,
+          "stderr": "",
+          "diagnostics": []
+        },
+        "test_vm": {
+          "exit": 0,
+          "seconds": 1.362,
+          "timeout": false,
+          "panic": false,
+          "stderr": "",
+          "tests": {
+            "leetcode examples": true,
+            "empty and single character": true,
+            "adversarial shapes": true,
+            "large input stays linear": true
+          }
+        },
+        "test_tw": {
+          "exit": 0,
+          "seconds": 5.499,
+          "timeout": false,
+          "panic": false,
+          "stderr": "",
+          "tests": {
+            "leetcode examples": true,
+            "empty and single character": true,
+            "adversarial shapes": true,
+            "large input stays linear": true
+          }
+        }
+      },
+      "divergence": false,
+      "any_panic": false,
+      "any_timeout": false,
+      "test_count": 4,
+      "tests_failed": [],
+      "outcome": "pass"
+    },
+    {
+      "file": "lc0128_longest_consecutive_sequence.wzi",
+      "dir": "problems",
+      "steps": {
+        "fmt": {
+          "exit": 0,
+          "seconds": 0.022,
+          "timeout": false,
+          "panic": false,
+          "stderr": ""
+        },
+        "check": {
+          "exit": 0,
+          "seconds": 0.028,
+          "timeout": false,
+          "panic": false,
+          "stderr": "",
+          "diagnostics": []
+        },
+        "test_vm": {
+          "exit": 0,
+          "seconds": 1.531,
+          "timeout": false,
+          "panic": false,
+          "stderr": "",
+          "tests": {
+            "leetcode examples": true,
+            "empty and single element": true,
+            "adversarial: duplicates, runs across zero, contract extremes, ties": true,
+            "large input stays fast": true
+          }
+        },
+        "test_tw": {
+          "exit": 0,
+          "seconds": 3.466,
+          "timeout": false,
+          "panic": false,
+          "stderr": "",
+          "tests": {
+            "leetcode examples": true,
+            "empty and single element": true,
+            "adversarial: duplicates, runs across zero, contract extremes, ties": true,
+            "large input stays fast": true
+          }
+        }
+      },
+      "divergence": false,
+      "any_panic": false,
+      "any_timeout": false,
+      "test_count": 4,
+      "tests_failed": [],
+      "outcome": "pass"
+    },
+    {
+      "file": "lc0146_lru_cache.wzi",
+      "dir": "problems",
+      "steps": {
+        "fmt": {
+          "exit": 0,
+          "seconds": 0.023,
+          "timeout": false,
+          "panic": false,
+          "stderr": ""
+        },
+        "check": {
+          "exit": 0,
+          "seconds": 0.027,
+          "timeout": false,
+          "panic": false,
+          "stderr": "",
+          "diagnostics": []
+        },
+        "test_vm": {
+          "exit": 0,
+          "seconds": 2.026,
+          "timeout": false,
+          "panic": false,
+          "stderr": "",
+          "tests": {
+            "leetcode example": true,
+            "empty cache and capacity one": true,
+            "update refreshes recency and copies are independent": true,
+            "matches a linear reference model": true,
+            "large: pinned key survives a hundred thousand puts": true
+          }
+        },
+        "test_tw": {
+          "exit": 0,
+          "seconds": 7.192,
+          "timeout": false,
+          "panic": false,
+          "stderr": "",
+          "tests": {
+            "leetcode example": true,
+            "empty cache and capacity one": true,
+            "update refreshes recency and copies are independent": true,
+            "matches a linear reference model": true,
+            "large: pinned key survives a hundred thousand puts": true
+          }
+        }
+      },
+      "divergence": false,
+      "any_panic": false,
+      "any_timeout": false,
+      "test_count": 5,
+      "tests_failed": [],
+      "outcome": "pass"
+    },
+    {
+      "file": "lc0155_min_stack.wzi",
+      "dir": "problems",
+      "steps": {
+        "fmt": {
+          "exit": 0,
+          "seconds": 0.023,
+          "timeout": false,
+          "panic": false,
+          "stderr": ""
+        },
+        "check": {
+          "exit": 0,
+          "seconds": 0.029,
+          "timeout": false,
+          "panic": false,
+          "stderr": "",
+          "diagnostics": []
+        },
+        "test_vm": {
+          "exit": null,
+          "seconds": 60.019,
+          "timeout": true,
+          "panic": false,
+          "stderr": "",
+          "tests": null
+        },
+        "test_tw": {
+          "exit": null,
+          "seconds": 60.015,
+          "timeout": true,
+          "panic": false,
+          "stderr": "",
+          "tests": null
+        }
+      },
+      "divergence": false,
+      "any_panic": false,
+      "any_timeout": true,
+      "test_count": 0,
+      "tests_failed": [],
+      "outcome": "timeout"
+    },
+    {
+      "file": "lc0167_two_sum_ii_input_array_is_sorted.wzi",
+      "dir": "problems",
+      "steps": {
+        "fmt": {
+          "exit": 0,
+          "seconds": 0.013,
+          "timeout": false,
+          "panic": false,
+          "stderr": ""
+        },
+        "check": {
+          "exit": 0,
+          "seconds": 0.015,
+          "timeout": false,
+          "panic": false,
+          "stderr": "",
+          "diagnostics": []
+        },
+        "test_vm": {
+          "exit": 0,
+          "seconds": 0.22,
+          "timeout": false,
+          "panic": false,
+          "stderr": "",
+          "tests": {
+            "leetcode examples": true,
+            "empty, single element, and the smallest pair": true,
+            "adversarial shapes": true,
+            "agrees with brute force on pseudo-random sorted input": true,
+            "large input stays fast": true
+          }
+        },
+        "test_tw": {
+          "exit": 0,
+          "seconds": 0.979,
+          "timeout": false,
+          "panic": false,
+          "stderr": "",
+          "tests": {
+            "leetcode examples": true,
+            "empty, single element, and the smallest pair": true,
+            "adversarial shapes": true,
+            "agrees with brute force on pseudo-random sorted input": true,
+            "large input stays fast": true
+          }
+        }
+      },
+      "divergence": false,
+      "any_panic": false,
+      "any_timeout": false,
+      "test_count": 5,
+      "tests_failed": [],
+      "outcome": "pass"
+    },
+    {
+      "file": "lc0200_number_of_islands.wzi",
+      "dir": "problems",
+      "steps": {
+        "fmt": {
+          "exit": 0,
+          "seconds": 0.018,
+          "timeout": false,
+          "panic": false,
+          "stderr": ""
+        },
+        "check": {
+          "exit": 0,
+          "seconds": 0.021,
+          "timeout": false,
+          "panic": false,
+          "stderr": "",
+          "diagnostics": []
+        },
+        "test_vm": {
+          "exit": 0,
+          "seconds": 1.748,
+          "timeout": false,
+          "panic": false,
+          "stderr": "",
+          "tests": {
+            "leetcode examples": true,
+            "empty and single cell": true,
+            "diagonals do not connect, lakes nest, and the input is untouched": true,
+            "300 x 300 grids at the constraint maximum": true,
+            "serpentine of 299 x 299 keeps its odd-sized ends joined": true
+          }
+        },
+        "test_tw": {
+          "exit": 0,
+          "seconds": 52.29,
+          "timeout": false,
+          "panic": false,
+          "stderr": "",
+          "tests": {
+            "leetcode examples": true,
+            "empty and single cell": true,
+            "diagonals do not connect, lakes nest, and the input is untouched": true,
+            "300 x 300 grids at the constraint maximum": true,
+            "serpentine of 299 x 299 keeps its odd-sized ends joined": true
+          }
+        }
+      },
+      "divergence": false,
+      "any_panic": false,
+      "any_timeout": false,
+      "test_count": 5,
+      "tests_failed": [],
+      "outcome": "pass"
+    },
+    {
+      "file": "lc0206_reverse_linked_list.wzi",
+      "dir": "problems",
+      "steps": {
+        "fmt": {
+          "exit": 0,
+          "seconds": 0.015,
+          "timeout": false,
+          "panic": false,
+          "stderr": ""
+        },
+        "check": {
+          "exit": 0,
+          "seconds": 0.014,
+          "timeout": false,
+          "panic": false,
+          "stderr": "",
+          "diagnostics": []
+        },
+        "test_vm": {
+          "exit": 0,
+          "seconds": 0.753,
+          "timeout": false,
+          "panic": false,
+          "stderr": "",
+          "tests": {
+            "leetcode examples": true,
+            "empty and single node": true,
+            "extreme values, duplicates, involution, and value semantics": true,
+            "large input stays fast": true,
+            "recursive follow-up at 2,500 nodes": true
+          }
+        },
+        "test_tw": {
+          "exit": 0,
+          "seconds": 3.43,
+          "timeout": false,
+          "panic": false,
+          "stderr": "",
+          "tests": {
+            "leetcode examples": true,
+            "empty and single node": true,
+            "extreme values, duplicates, involution, and value semantics": true,
+            "large input stays fast": true,
+            "recursive follow-up at 2,500 nodes": true
+          }
+        }
+      },
+      "divergence": false,
+      "any_panic": false,
+      "any_timeout": false,
+      "test_count": 5,
+      "tests_failed": [],
+      "outcome": "pass"
+    },
+    {
+      "file": "lc0207_course_schedule.wzi",
+      "dir": "problems",
+      "steps": {
+        "fmt": {
+          "exit": 0,
+          "seconds": 0.013,
+          "timeout": false,
+          "panic": false,
+          "stderr": ""
+        },
+        "check": {
+          "exit": 0,
+          "seconds": 0.014,
+          "timeout": false,
+          "panic": false,
+          "stderr": "",
+          "diagnostics": []
+        },
+        "test_vm": {
+          "exit": 0,
+          "seconds": 0.645,
+          "timeout": false,
+          "panic": false,
+          "stderr": "",
+          "tests": {
+            "leetcode examples": true,
+            "single course and no prerequisites": true,
+            "cycles hidden in otherwise acyclic graphs": true,
+            "leetcode maximum: 2000 courses, about 5000 prerequisites": true,
+            "large input stays fast": true
+          }
+        },
+        "test_tw": {
+          "exit": 0,
+          "seconds": 1.77,
+          "timeout": false,
+          "panic": false,
+          "stderr": "",
+          "tests": {
+            "leetcode examples": true,
+            "single course and no prerequisites": true,
+            "cycles hidden in otherwise acyclic graphs": true,
+            "leetcode maximum: 2000 courses, about 5000 prerequisites": true,
+            "large input stays fast": true
+          }
+        }
+      },
+      "divergence": false,
+      "any_panic": false,
+      "any_timeout": false,
+      "test_count": 5,
+      "tests_failed": [],
+      "outcome": "pass"
+    },
+    {
+      "file": "lc0208_implement_trie_prefix_tree.wzi",
+      "dir": "problems",
+      "steps": {
+        "fmt": {
+          "exit": 0,
+          "seconds": 0.018,
+          "timeout": false,
+          "panic": false,
+          "stderr": ""
+        },
+        "check": {
+          "exit": 0,
+          "seconds": 0.015,
+          "timeout": false,
+          "panic": false,
+          "stderr": "",
+          "diagnostics": []
+        },
+        "test_vm": {
+          "exit": 0,
+          "seconds": 1.212,
+          "timeout": false,
+          "panic": false,
+          "stderr": "",
+          "tests": {
+            "leetcode example": true,
+            "empty trie, empty word, single letter": true,
+            "nested prefixes, forks, duplicates, and value semantics": true,
+            "large input stays fast": true
+          }
+        },
+        "test_tw": {
+          "exit": 0,
+          "seconds": 3.168,
+          "timeout": false,
+          "panic": false,
+          "stderr": "",
+          "tests": {
+            "leetcode example": true,
+            "empty trie, empty word, single letter": true,
+            "nested prefixes, forks, duplicates, and value semantics": true,
+            "large input stays fast": true
+          }
+        }
+      },
+      "divergence": false,
+      "any_panic": false,
+      "any_timeout": false,
+      "test_count": 4,
+      "tests_failed": [],
+      "outcome": "pass"
+    },
+    {
+      "file": "lc0217_contains_duplicate.wzi",
+      "dir": "problems",
+      "steps": {
+        "fmt": {
+          "exit": 0,
+          "seconds": 0.012,
+          "timeout": false,
+          "panic": false,
+          "stderr": ""
+        },
+        "check": {
+          "exit": 0,
+          "seconds": 0.013,
+          "timeout": false,
+          "panic": false,
+          "stderr": "",
+          "diagnostics": []
+        },
+        "test_vm": {
+          "exit": 0,
+          "seconds": 0.492,
+          "timeout": false,
+          "panic": false,
+          "stderr": "",
+          "tests": {
+            "leetcode examples": true,
+            "empty and single element": true,
+            "adversarial: sign, magnitude, and position of the repeat": true,
+            "large input: all distinct, then the only repeat sits at the very end": true,
+            "large input: many repeats spread across a small alphabet": true
+          }
+        },
+        "test_tw": {
+          "exit": 0,
+          "seconds": 1.33,
+          "timeout": false,
+          "panic": false,
+          "stderr": "",
+          "tests": {
+            "leetcode examples": true,
+            "empty and single element": true,
+            "adversarial: sign, magnitude, and position of the repeat": true,
+            "large input: all distinct, then the only repeat sits at the very end": true,
+            "large input: many repeats spread across a small alphabet": true
+          }
+        }
+      },
+      "divergence": false,
+      "any_panic": false,
+      "any_timeout": false,
+      "test_count": 5,
+      "tests_failed": [],
+      "outcome": "pass"
+    },
+    {
+      "file": "lc0238_product_of_array_except_self.wzi",
+      "dir": "problems",
+      "steps": {
+        "fmt": {
+          "exit": 0,
+          "seconds": 0.013,
+          "timeout": false,
+          "panic": false,
+          "stderr": ""
+        },
+        "check": {
+          "exit": 0,
+          "seconds": 0.015,
+          "timeout": false,
+          "panic": false,
+          "stderr": "",
+          "diagnostics": []
+        },
+        "test_vm": {
+          "exit": 0,
+          "seconds": 0.261,
+          "timeout": false,
+          "panic": false,
+          "stderr": "",
+          "tests": {
+            "leetcode examples": true,
+            "empty, single, and pair": true,
+            "zeros and negatives defeat the division shortcut": true,
+            "large input stays linear": true
+          }
+        },
+        "test_tw": {
+          "exit": 0,
+          "seconds": 0.977,
+          "timeout": false,
+          "panic": false,
+          "stderr": "",
+          "tests": {
+            "leetcode examples": true,
+            "empty, single, and pair": true,
+            "zeros and negatives defeat the division shortcut": true,
+            "large input stays linear": true
+          }
+        }
+      },
+      "divergence": false,
+      "any_panic": false,
+      "any_timeout": false,
+      "test_count": 4,
+      "tests_failed": [],
+      "outcome": "pass"
+    },
+    {
+      "file": "lc0239_sliding_window_maximum.wzi",
+      "dir": "problems",
+      "steps": {
+        "fmt": {
+          "exit": 0,
+          "seconds": 0.012,
+          "timeout": false,
+          "panic": false,
+          "stderr": ""
+        },
+        "check": {
+          "exit": 0,
+          "seconds": 0.014,
+          "timeout": false,
+          "panic": false,
+          "stderr": "",
+          "diagnostics": []
+        },
+        "test_vm": {
+          "exit": 0,
+          "seconds": 1.289,
+          "timeout": false,
+          "panic": false,
+          "stderr": "",
+          "tests": {
+            "leetcode examples": true,
+            "empty, single element, and whole-list windows": true,
+            "adversarial shapes": true,
+            "agrees with the scanning reference on random input": true,
+            "large input stays fast": true
+          }
+        },
+        "test_tw": {
+          "exit": 0,
+          "seconds": 8.7,
+          "timeout": false,
+          "panic": false,
+          "stderr": "",
+          "tests": {
+            "leetcode examples": true,
+            "empty, single element, and whole-list windows": true,
+            "adversarial shapes": true,
+            "agrees with the scanning reference on random input": true,
+            "large input stays fast": true
+          }
+        }
+      },
+      "divergence": false,
+      "any_panic": false,
+      "any_timeout": false,
+      "test_count": 5,
+      "tests_failed": [],
+      "outcome": "pass"
+    },
+    {
+      "file": "lc0242_valid_anagram.wzi",
+      "dir": "problems",
+      "steps": {
+        "fmt": {
+          "exit": 0,
+          "seconds": 0.012,
+          "timeout": false,
+          "panic": false,
+          "stderr": ""
+        },
+        "check": {
+          "exit": 0,
+          "seconds": 0.012,
+          "timeout": false,
+          "panic": false,
+          "stderr": "",
+          "diagnostics": []
+        },
+        "test_vm": {
+          "exit": 0,
+          "seconds": 0.335,
+          "timeout": false,
+          "panic": false,
+          "stderr": "",
+          "tests": {
+            "leetcode examples": true,
+            "empty and single character": true,
+            "equal length, equal sums, different multisets": true,
+            "large input stays fast": true
+          }
+        },
+        "test_tw": {
+          "exit": 0,
+          "seconds": 1.014,
+          "timeout": false,
+          "panic": false,
+          "stderr": "",
+          "tests": {
+            "leetcode examples": true,
+            "empty and single character": true,
+            "equal length, equal sums, different multisets": true,
+            "large input stays fast": true
+          }
+        }
+      },
+      "divergence": false,
+      "any_panic": false,
+      "any_timeout": false,
+      "test_count": 4,
+      "tests_failed": [],
+      "outcome": "pass"
+    },
+    {
+      "file": "lc0295_find_median_from_data_stream.wzi",
+      "dir": "problems",
+      "steps": {
+        "fmt": {
+          "exit": 0,
+          "seconds": 0.012,
+          "timeout": false,
+          "panic": false,
+          "stderr": ""
+        },
+        "check": {
+          "exit": 0,
+          "seconds": 0.014,
+          "timeout": false,
+          "panic": false,
+          "stderr": "",
+          "diagnostics": []
+        },
+        "test_vm": {
+          "exit": 0,
+          "seconds": 1.059,
+          "timeout": false,
+          "panic": false,
+          "stderr": "",
+          "tests": {
+            "leetcode examples": true,
+            "empty stream and single element": true,
+            "adversarial streams match a sorted reference after every add": true,
+            "large input stays fast": true
+          }
+        },
+        "test_tw": {
+          "exit": null,
+          "seconds": 60.008,
+          "timeout": true,
+          "panic": false,
+          "stderr": "",
+          "tests": null
+        }
+      },
+      "divergence": true,
+      "any_panic": false,
+      "any_timeout": true,
+      "test_count": 4,
+      "tests_failed": [],
+      "outcome": "timeout"
+    },
+    {
+      "file": "lc0347_top_k_frequent_elements.wzi",
+      "dir": "problems",
+      "steps": {
+        "fmt": {
+          "exit": 0,
+          "seconds": 0.014,
+          "timeout": false,
+          "panic": false,
+          "stderr": ""
+        },
+        "check": {
+          "exit": 0,
+          "seconds": 0.014,
+          "timeout": false,
+          "panic": false,
+          "stderr": "",
+          "diagnostics": []
+        },
+        "test_vm": {
+          "exit": 0,
+          "seconds": 0.597,
+          "timeout": false,
+          "panic": false,
+          "stderr": "",
+          "tests": {
+            "leetcode examples": true,
+            "single value, every value, and k out of range": true,
+            "descending count, then first appearance": true,
+            "negatives, extremes, all equal, all distinct": true,
+            "large input stays fast": true
+          }
+        },
+        "test_tw": {
+          "exit": 0,
+          "seconds": 1.588,
+          "timeout": false,
+          "panic": false,
+          "stderr": "",
+          "tests": {
+            "leetcode examples": true,
+            "single value, every value, and k out of range": true,
+            "descending count, then first appearance": true,
+            "negatives, extremes, all equal, all distinct": true,
+            "large input stays fast": true
+          }
+        }
+      },
+      "divergence": false,
+      "any_panic": false,
+      "any_timeout": false,
+      "test_count": 5,
+      "tests_failed": [],
+      "outcome": "pass"
+    },
+    {
+      "file": "lc0424_longest_repeating_character_replacement.wzi",
+      "dir": "problems",
+      "steps": {
+        "fmt": {
+          "exit": 0,
+          "seconds": 0.012,
+          "timeout": false,
+          "panic": false,
+          "stderr": ""
+        },
+        "check": {
+          "exit": 0,
+          "seconds": 0.013,
+          "timeout": false,
+          "panic": false,
+          "stderr": "",
+          "diagnostics": []
+        },
+        "test_vm": {
+          "exit": 0,
+          "seconds": 1.356,
+          "timeout": false,
+          "panic": false,
+          "stderr": "",
+          "tests": {
+            "leetcode examples": true,
+            "single letter and zero budget edges": true,
+            "best letter changes and the window slides": true,
+            "large input stays linear": true
+          }
+        },
+        "test_tw": {
+          "exit": 0,
+          "seconds": 5.473,
+          "timeout": false,
+          "panic": false,
+          "stderr": "",
+          "tests": {
+            "leetcode examples": true,
+            "single letter and zero budget edges": true,
+            "best letter changes and the window slides": true,
+            "large input stays linear": true
+          }
+        }
+      },
+      "divergence": false,
+      "any_panic": false,
+      "any_timeout": false,
+      "test_count": 4,
+      "tests_failed": [],
+      "outcome": "pass"
+    },
+    {
+      "file": "lc0567_permutation_in_string.wzi",
+      "dir": "problems",
+      "steps": {
+        "fmt": {
+          "exit": 0,
+          "seconds": 0.012,
+          "timeout": false,
+          "panic": false,
+          "stderr": ""
+        },
+        "check": {
+          "exit": 0,
+          "seconds": 0.013,
+          "timeout": false,
+          "panic": false,
+          "stderr": "",
+          "diagnostics": []
+        },
+        "test_vm": {
+          "exit": 0,
+          "seconds": 0.6,
+          "timeout": false,
+          "panic": false,
+          "stderr": "",
+          "tests": {
+            "leetcode examples": true,
+            "single characters and windows wider than the text": true,
+            "multiplicity, window edges, and near misses": true,
+            "large input stays linear": true
+          }
+        },
+        "test_tw": {
+          "exit": 0,
+          "seconds": 2.054,
+          "timeout": false,
+          "panic": false,
+          "stderr": "",
+          "tests": {
+            "leetcode examples": true,
+            "single characters and windows wider than the text": true,
+            "multiplicity, window edges, and near misses": true,
+            "large input stays linear": true
+          }
+        }
+      },
+      "divergence": false,
+      "any_panic": false,
+      "any_timeout": false,
+      "test_count": 4,
+      "tests_failed": [],
+      "outcome": "pass"
+    },
+    {
+      "file": "lc0743_network_delay_time.wzi",
+      "dir": "problems",
+      "steps": {
+        "fmt": {
+          "exit": 0,
+          "seconds": 0.011,
+          "timeout": false,
+          "panic": false,
+          "stderr": ""
+        },
+        "check": {
+          "exit": 0,
+          "seconds": 0.016,
+          "timeout": false,
+          "panic": false,
+          "stderr": "",
+          "diagnostics": []
+        },
+        "test_vm": {
+          "exit": 0,
+          "seconds": 0.654,
+          "timeout": false,
+          "panic": false,
+          "stderr": "",
+          "tests": {
+            "leetcode examples": true,
+            "single node and no edges": true,
+            "shortest path beats fewest hops, parallel edges, self loops, and cycles": true,
+            "stale heap entries are skipped": true,
+            "complete graph at the LeetCode node maximum": true,
+            "large input stays fast": true
+          }
+        },
+        "test_tw": {
+          "exit": 0,
+          "seconds": 2.527,
+          "timeout": false,
+          "panic": false,
+          "stderr": "",
+          "tests": {
+            "leetcode examples": true,
+            "single node and no edges": true,
+            "shortest path beats fewest hops, parallel edges, self loops, and cycles": true,
+            "stale heap entries are skipped": true,
+            "complete graph at the LeetCode node maximum": true,
+            "large input stays fast": true
+          }
+        }
+      },
+      "divergence": false,
+      "any_panic": false,
+      "any_timeout": false,
+      "test_count": 6,
+      "tests_failed": [],
+      "outcome": "pass"
+    },
+    {
+      "file": "lc0875_koko_eating_bananas.wzi",
+      "dir": "problems",
+      "steps": {
+        "fmt": {
+          "exit": 0,
+          "seconds": 0.011,
+          "timeout": false,
+          "panic": false,
+          "stderr": ""
+        },
+        "check": {
+          "exit": 0,
+          "seconds": 0.013,
+          "timeout": false,
+          "panic": false,
+          "stderr": "",
+          "diagnostics": []
+        },
+        "test_vm": {
+          "exit": 0,
+          "seconds": 0.295,
+          "timeout": false,
+          "panic": false,
+          "stderr": "",
+          "tests": {
+            "leetcode examples": true,
+            "single pile and empty piles": true,
+            "too few hours has no answer": true,
+            "adversarial: largest values and ceiling boundaries": true,
+            "large input stays fast": true
+          }
+        },
+        "test_tw": {
+          "exit": 0,
+          "seconds": 1.662,
+          "timeout": false,
+          "panic": false,
+          "stderr": "",
+          "tests": {
+            "leetcode examples": true,
+            "single pile and empty piles": true,
+            "too few hours has no answer": true,
+            "adversarial: largest values and ceiling boundaries": true,
+            "large input stays fast": true
+          }
+        }
+      },
+      "divergence": false,
+      "any_panic": false,
+      "any_timeout": false,
+      "test_count": 5,
+      "tests_failed": [],
+      "outcome": "pass"
+    },
+    {
+      "file": "lc0973_k_closest_points_to_origin.wzi",
+      "dir": "problems",
+      "steps": {
+        "fmt": {
+          "exit": 0,
+          "seconds": 0.012,
+          "timeout": false,
+          "panic": false,
+          "stderr": ""
+        },
+        "check": {
+          "exit": 0,
+          "seconds": 0.014,
+          "timeout": false,
+          "panic": false,
+          "stderr": "",
+          "diagnostics": []
+        },
+        "test_vm": {
+          "exit": 0,
+          "seconds": 0.382,
+          "timeout": false,
+          "panic": false,
+          "stderr": "",
+          "tests": {
+            "leetcode examples": true,
+            "single point, k covering everything, and k out of range": true,
+            "answer comes out nearest first": true,
+            "ties, duplicates, and extreme coordinates": true,
+            "large input stays fast": true
+          }
+        },
+        "test_tw": {
+          "exit": 0,
+          "seconds": 1.858,
+          "timeout": false,
+          "panic": false,
+          "stderr": "",
+          "tests": {
+            "leetcode examples": true,
+            "single point, k covering everything, and k out of range": true,
+            "answer comes out nearest first": true,
+            "ties, duplicates, and extreme coordinates": true,
+            "large input stays fast": true
+          }
+        }
+      },
+      "divergence": false,
+      "any_panic": false,
+      "any_timeout": false,
+      "test_count": 5,
+      "tests_failed": [],
+      "outcome": "pass"
+    }
+  ]
+}

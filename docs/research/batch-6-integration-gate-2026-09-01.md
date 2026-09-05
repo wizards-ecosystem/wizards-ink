@@ -354,9 +354,11 @@ compiler into a still-moving language.
   an irreversible public publication action. The intended crate names remain unreserved;
   no reservation, tag, release, or trust relationship was created by this gate.
 - Keep the site unpublished until the v0.3 capability/package exit gate and launch
-  readiness permit it. Choose one production host (Cloudflare Pages is recommended;
-  GitHub Pages is the supported fallback), then explicitly choose the public domain,
-  `SITE_URL`, and any `BASE_PATH`. Do not enable two production deployments.
+  readiness permit it. This gate originally recommended Cloudflare Pages, with GitHub
+  Pages as the fallback. Before provisioning on 2026-09-05, Cloudflare's current guidance
+  shifted new static sites to Workers Static Assets; the implementation therefore uses
+  one asset-only Worker with GitHub Actions as its sole builder. The public domain is
+  `https://wizzylang.org` with `BASE_PATH=/`. Do not enable two production deployments.
 - Treat the current Learn, Reference, Concepts, Design, Project, and Community sections
   as complete repository-backed foundations. Installation, packages, release downloads,
   and deployment remain gated surfaces and must not imply artifacts that do not exist.

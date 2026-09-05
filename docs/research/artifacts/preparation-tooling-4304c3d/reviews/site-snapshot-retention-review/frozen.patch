@@ -1,0 +1,542 @@
+--- a/site/scripts/snapshot-manifest.mjs
++++ b/site/scripts/snapshot-manifest.mjs
+@@ -1,6 +1,12 @@
+ import assert from "node:assert/strict";
+ 
+-export const versionPattern = /^[0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z.-]+)?$/;
++const numericIdentifier = "(?:0|[1-9][0-9]*)";
++const prereleaseIdentifier = `(?:${numericIdentifier}|[0-9]*[A-Za-z-][0-9A-Za-z-]*)`;
++export const versionPattern = new RegExp(
++  `^${numericIdentifier}\\.${numericIdentifier}\\.${numericIdentifier}` +
++    `(?:-${prereleaseIdentifier}(?:\\.${prereleaseIdentifier})*)?` +
++    "(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?$",
++);
+ export const languagePattern = /^[0-9A-Za-z.-]+$/;
+ export const commitPattern = /^[0-9a-f]{40}$/;
+ const digestPattern = /^[0-9a-f]{64}$/;
+@@ -77,9 +83,9 @@
+   for (const name of files) {
+     const parts = name.split("/");
+     assert.notEqual(
+-      name.toLowerCase(),
++      parts[0].toLowerCase(),
+       "manifest.json",
+-      "snapshot manifest cannot hash itself",
++      "snapshot manifest path is reserved",
+     );
+     for (let index = 0; index < parts.length; index++) {
+       const part = parts[index];
+--- a/site/scripts/retain-version-snapshots.mjs
++++ b/site/scripts/retain-version-snapshots.mjs
+@@ -1,7 +1,16 @@
+ #!/usr/bin/env node
+ 
+ import { createHash } from "node:crypto";
+-import { mkdir, readFile, writeFile } from "node:fs/promises";
++import {
++  lstat,
++  mkdir,
++  mkdtemp,
++  readdir,
++  readFile,
++  rename,
++  rm,
++  writeFile,
++} from "node:fs/promises";
+ import path from "node:path";
+ import { fileURLToPath } from "node:url";
+ import {
+@@ -27,6 +36,79 @@
+   if (optional && response.status === 404) return undefined;
+   if (!response.ok) throw new Error(`${route}: HTTP ${response.status}`);
+   return Buffer.from(await response.arrayBuffer());
++}
++
++async function verifyExistingSnapshot(root, files) {
++  const missing = new Map(files);
++  const directories = new Set();
++  for (const [name] of files) {
++    const parts = name.split("/");
++    for (let index = 1; index < parts.length; index++)
++      directories.add(parts.slice(0, index).join("/"));
++  }
++  const pending = [""];
++  while (pending.length) {
++    const prefix = pending.pop();
++    for (const entry of await readdir(path.join(root, prefix), {
++      withFileTypes: true,
++    })) {
++      const name = prefix ? `${prefix}/${entry.name}` : entry.name;
++      if (entry.isDirectory() && directories.delete(name)) {
++        pending.push(name);
++      } else if (entry.isFile() && missing.has(name)) {
++        const bytes = await readFile(path.join(root, name));
++        if (!bytes.equals(missing.get(name)))
++          throw new Error(
++            `refusing to overwrite existing snapshot file ${name}`,
++          );
++        missing.delete(name);
++      } else {
++        throw new Error(`unexpected existing snapshot path ${name}`);
++      }
++    }
++  }
++  if (missing.size)
++    throw new Error("refusing to overwrite an incomplete existing snapshot");
++}
++
++async function commitSnapshot(root, record, files, index) {
++  const existingName = (await readdir(path.join(root, "versions"))).find(
++    (name) => name.toLowerCase() === record.version.toLowerCase(),
++  );
++  if (existingName && existingName !== record.version)
++    throw new Error("aliased existing snapshot version");
++  const versionRoot = path.join(root, "versions", record.version);
++  const existing = await lstat(versionRoot).catch((error) => {
++    if (error.code !== "ENOENT") throw error;
++  });
++  if (existing) {
++    if (!existing.isDirectory())
++      throw new Error("existing snapshot must be a directory");
++    await verifyExistingSnapshot(versionRoot, files);
++  }
++  const staging = await mkdtemp(
++    path.join(path.dirname(path.resolve(root)), ".wizzy-snapshot-"),
++  );
++  try {
++    if (!existing) {
++      const stagedVersion = path.join(staging, "version");
++      await mkdir(stagedVersion);
++      for (const [name, bytes] of files) {
++        const target = path.join(stagedVersion, ...name.split("/"));
++        await mkdir(path.dirname(target), { recursive: true });
++        await writeFile(target, bytes, { flag: "wx", flush: true });
++      }
++      await rename(stagedVersion, versionRoot);
++    }
++    const stagedIndex = path.join(staging, "index.json");
++    await writeFile(stagedIndex, `${JSON.stringify(index, null, 2)}\n`, {
++      flag: "wx",
++      flush: true,
++    });
++    await rename(stagedIndex, path.join(root, "versions", "index.json"));
++  } finally {
++    await rm(staging, { recursive: true, force: true });
++  }
+ }
+ 
+ export async function retainVersionSnapshots(origin, root = dist) {
+@@ -83,7 +165,6 @@
+       continue;
+     }
+ 
+-    const versionRoot = path.join(root, "versions", record.version);
+     const files = [];
+     for (const [name, expected] of Object.entries(manifest.files)) {
+       const bytes = await remoteBytes(
+@@ -97,25 +178,15 @@
+       }
+       files.push([name, bytes]);
+     }
+-    await mkdir(versionRoot);
+-    for (const [name, bytes] of files) {
+-      const target = path.join(versionRoot, ...name.split("/"));
+-      await mkdir(path.dirname(target), { recursive: true });
+-      await writeFile(target, bytes);
+-    }
+-    await writeFile(path.join(versionRoot, "manifest.json"), manifestBytes);
++    files.push(["manifest.json", manifestBytes]);
+     localVersions.set(record.version, record);
++    localIndex.versions = [...localVersions.values()].sort((left, right) =>
++      left.version.localeCompare(right.version),
++    );
++    await commitSnapshot(root, record, files, localIndex);
+     retained += 1;
+   }
+ 
+-  localIndex.versions = [...localVersions.values()].sort((left, right) =>
+-    left.version.localeCompare(right.version),
+-  );
+-  await writeFile(
+-    localIndexPath,
+-    `${JSON.stringify(localIndex, null, 2)}\n`,
+-    "utf8",
+-  );
+   return retained;
+ }
+ 
+--- a/site/scripts/machine-docs.test.mjs
++++ b/site/scripts/machine-docs.test.mjs
+@@ -1,7 +1,17 @@
+ import assert from "node:assert/strict";
+ import { createServer } from "node:http";
+ import { createHash } from "node:crypto";
+-import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
++import {
++  lstat,
++  mkdtemp,
++  mkdir,
++  readdir,
++  readFile,
++  rename,
++  rm,
++  utimes,
++  writeFile,
++} from "node:fs/promises";
+ import os from "node:os";
+ import path from "node:path";
+ import test from "node:test";
+@@ -31,6 +41,71 @@
+     documentationIdentity({ ...releaseEnv, WIZZY_LANGUAGE_LEVEL: "" }).released,
+     false,
+   );
++});
++
++test("release identities share the complete SemVer contract", () => {
++  for (const version of [
++    "0.0.0",
++    "1.2.3-rc.1+build.007",
++    "1.2.3+007",
++    "1.2.3-0",
++    "1.2.3-01a.--",
++  ]) {
++    assert.equal(
++      documentationIdentity({ ...releaseEnv, WIZZY_DOCS_VERSION: version })
++        .released,
++      true,
++      version,
++    );
++    validateSnapshotIndex({
++      schemaVersion: 1,
++      versions: [
++        {
++          version,
++          languageLevel: releaseEnv.WIZZY_LANGUAGE_LEVEL,
++          sourceCommit: releaseEnv.WIZZY_SOURCE_COMMIT,
++          manifest: `/versions/${version}/manifest.json`,
++        },
++      ],
++    });
++  }
++  for (const version of [
++    "01.2.3",
++    "1.02.3",
++    "1.2.03",
++    "1.2.3-01",
++    "1.2.3-rc.01",
++    "1.2.3-",
++    "1.2.3+",
++    "1.2.3-rc.",
++    "1.2.3+build.",
++    "1.2.3-rc..1",
++    "1.2.3+build..1",
++    "1.2.3-rc_1",
++    "1.2.3\n",
++  ]) {
++    assert.equal(
++      documentationIdentity({ ...releaseEnv, WIZZY_DOCS_VERSION: version })
++        .released,
++      false,
++      version,
++    );
++    assert.throws(
++      () =>
++        validateSnapshotIndex({
++          schemaVersion: 1,
++          versions: [
++            {
++              version,
++              languageLevel: releaseEnv.WIZZY_LANGUAGE_LEVEL,
++              sourceCommit: releaseEnv.WIZZY_SOURCE_COMMIT,
++              manifest: `/versions/${version}/manifest.json`,
++            },
++          ],
++        }),
++      /invalid snapshot version/,
++    );
++  }
+ });
+ 
+ test("a release snapshot records deterministic file hashes", async () => {
+@@ -152,7 +227,10 @@
+     { files: {} },
+     { files: { "llms.txt": "missing" } },
+     { files: { "manifest.json": "a".repeat(64) } },
++    { files: { "manifest.json/guide.md": "a".repeat(64) } },
++    { files: { "MANIFEST.JSON/guide.md": "a".repeat(64) } },
+     { files: { "guide.md": "a".repeat(64), "GUIDE.md": "b".repeat(64) } },
++    { files: { guides: "a".repeat(64), "guides/intro.md": "b".repeat(64) } },
+   ]) {
+     assert.throws(() =>
+       validateSnapshotManifest({ ...manifest, ...change }, record),
+@@ -196,7 +274,12 @@
+       if (!bytes) {
+         response.statusCode = 404;
+         response.end();
+-      } else response.end(corrupt ? Buffer.from("changed bytes") : bytes);
++      } else
++        response.end(
++          corrupt && request.url.endsWith("guides/intro.md")
++            ? Buffer.from("changed bytes")
++            : bytes,
++        );
+     }
+   });
+   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+@@ -224,10 +307,9 @@
+           await readFile(path.join(output, "versions", "index.json")),
+           before,
+         );
+-        await assert.rejects(
+-          readFile(path.join(output, "versions", "0.1.0", "manifest.json")),
+-          { code: "ENOENT" },
+-        );
++        await assert.rejects(lstat(path.join(output, "versions", "0.1.0")), {
++          code: "ENOENT",
++        });
+       } else {
+         assert.equal(await retainVersionSnapshots(origin, output), 1);
+         for (const [file, bytes] of Object.entries(files))
+@@ -249,3 +331,204 @@
+     await rm(root, { recursive: true, force: true });
+   }
+ });
++
++function publishedSnapshot(version) {
++  const record = {
++    version,
++    languageLevel: "0.1",
++    sourceCommit: "a".repeat(40),
++    manifest: `/versions/${version}/manifest.json`,
++  };
++  const files = {
++    "llms.txt": Buffer.from(`index for ${version}\n`),
++    "guides/intro.md": Buffer.from(`guide for ${version}\n`),
++  };
++  const manifest = Buffer.from(
++    JSON.stringify({
++      schemaVersion: 1,
++      toolchainVersion: version,
++      languageLevel: record.languageLevel,
++      sourceCommit: record.sourceCommit,
++      files: Object.fromEntries(
++        Object.entries(files).map(([name, bytes]) => [
++          name,
++          createHash("sha256").update(bytes).digest("hex"),
++        ]),
++      ),
++    }),
++  );
++  return { record, files, manifest };
++}
++
++async function retentionFixture(t, snapshots, beforeResponse = () => {}) {
++  const parent = await mkdtemp(path.join(os.tmpdir(), "wizzy-doc-retry-"));
++  t.after(() => rm(parent, { recursive: true, force: true }));
++  const root = path.join(parent, "dist");
++  const current = path.join(root, "versions", "0.2.0");
++  await mkdir(current, { recursive: true });
++  await writeFile(path.join(current, "llms.txt"), "current docs\n");
++  await finalizeMachineDocs(root, {
++    ...releaseEnv,
++    WIZZY_DOCS_VERSION: "0.2.0",
++  });
++  const responses = new Map([
++    [
++      "/versions/index.json",
++      Buffer.from(
++        JSON.stringify({
++          schemaVersion: 1,
++          versions: snapshots.map(({ record }) => record),
++        }),
++      ),
++    ],
++  ]);
++  for (const { record, files, manifest } of snapshots) {
++    responses.set(record.manifest, manifest);
++    for (const [name, bytes] of Object.entries(files))
++      responses.set(`/versions/${record.version}/${name}`, bytes);
++  }
++  const server = createServer(async (request, response) => {
++    try {
++      await beforeResponse(request.url);
++      const bytes = responses.get(request.url);
++      response.statusCode = bytes ? 200 : 404;
++      response.end(bytes);
++    } catch (error) {
++      response.statusCode = 500;
++      response.end(String(error));
++    }
++  });
++  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
++  t.after(
++    () =>
++      new Promise((resolve, reject) =>
++        server.close((error) => (error ? reject(error) : resolve())),
++      ),
++  );
++  return {
++    root,
++    parent,
++    responses,
++    origin: new URL(`http://127.0.0.1:${server.address().port}`),
++  };
++}
++
++test("each retained version survives a later download failure and retry", async (t) => {
++  const first = publishedSnapshot("0.1.0");
++  const second = publishedSnapshot("0.1.1");
++  const { root, parent, responses, origin } = await retentionFixture(t, [
++    first,
++    second,
++  ]);
++  responses.delete(second.record.manifest);
++  await assert.rejects(retainVersionSnapshots(origin, root), /HTTP 404/);
++  const indexPath = path.join(root, "versions", "index.json");
++  const retainedIndex = JSON.parse(await readFile(indexPath, "utf8"));
++  assert.deepEqual(
++    retainedIndex.versions.map(({ version }) => version),
++    ["0.1.0", "0.2.0"],
++  );
++  assert.deepEqual(
++    await readFile(path.join(root, "versions", "0.1.0", "manifest.json")),
++    first.manifest,
++  );
++  await assert.rejects(lstat(path.join(root, "versions", "0.1.1")), {
++    code: "ENOENT",
++  });
++  responses.set(second.record.manifest, second.manifest);
++  assert.equal(await retainVersionSnapshots(origin, root), 1);
++  assert.equal(await retainVersionSnapshots(origin, root), 0);
++  assert.deepEqual(
++    JSON.parse(await readFile(indexPath, "utf8")).versions.map(
++      ({ version }) => version,
++    ),
++    ["0.1.0", "0.1.1", "0.2.0"],
++  );
++  for (const { record, files, manifest } of [first, second]) {
++    for (const [name, bytes] of [
++      ...Object.entries(files),
++      ["manifest.json", manifest],
++    ])
++      assert.deepEqual(
++        await readFile(path.join(root, "versions", record.version, name)),
++        bytes,
++      );
++  }
++  assert.deepEqual(await readdir(parent), ["dist"]);
++});
++
++test("an index write failure retries only an exact complete snapshot", async (t) => {
++  const snapshot = publishedSnapshot("0.1.0");
++  let blockIndex = true;
++  const fixture = await retentionFixture(t, [snapshot], async (route) => {
++    if (blockIndex && route === snapshot.record.manifest) {
++      blockIndex = false;
++      await rename(indexPath, backupPath);
++      await mkdir(indexPath);
++    }
++  });
++  const { root, parent, origin } = fixture;
++  const indexPath = path.join(root, "versions", "index.json");
++  const backupPath = path.join(parent, "index-before.json");
++  const before = await readFile(indexPath);
++  await assert.rejects(retainVersionSnapshots(origin, root), (error) =>
++    ["EISDIR", "EPERM", "EEXIST", "ENOTDIR"].includes(error.code),
++  );
++  assert.deepEqual(await readFile(backupPath), before);
++  await rm(indexPath, { recursive: true });
++  await rename(backupPath, indexPath);
++  const versionRoot = path.join(root, "versions", snapshot.record.version);
++  assert.deepEqual(
++    await readFile(path.join(versionRoot, "manifest.json")),
++    snapshot.manifest,
++  );
++  const payload = path.join(versionRoot, "llms.txt");
++  await writeFile(payload, "local changes\n");
++  await assert.rejects(
++    retainVersionSnapshots(origin, root),
++    /refusing to overwrite existing snapshot file/,
++  );
++  assert.equal(await readFile(payload, "utf8"), "local changes\n");
++  assert.deepEqual(await readFile(indexPath), before);
++  await rm(payload);
++  await assert.rejects(
++    retainVersionSnapshots(origin, root),
++    /incomplete existing snapshot/,
++  );
++  assert.deepEqual(await readFile(indexPath), before);
++  await writeFile(payload, snapshot.files["llms.txt"]);
++  const extra = path.join(versionRoot, "extra.txt");
++  await writeFile(extra, "unlisted bytes\n");
++  await assert.rejects(
++    retainVersionSnapshots(origin, root),
++    /unexpected existing snapshot path/,
++  );
++  assert.equal(await readFile(extra, "utf8"), "unlisted bytes\n");
++  assert.deepEqual(await readFile(indexPath), before);
++  await rm(extra);
++  const oldTime = new Date("2000-01-01T00:00:00Z");
++  await utimes(payload, oldTime, oldTime);
++  assert.equal(await retainVersionSnapshots(origin, root), 1);
++  assert.equal(
++    (await lstat(payload)).mtime.toISOString(),
++    oldTime.toISOString(),
++  );
++  assert.deepEqual(await readFile(payload), snapshot.files["llms.txt"]);
++  assert.deepEqual(await readdir(parent), ["dist"]);
++  assert.equal(await retainVersionSnapshots(origin, root), 0);
++});
++
++test("an unindexed version cannot alias a different directory spelling", async (t) => {
++  const snapshot = publishedSnapshot("0.1.0-rc.1");
++  const { root, origin } = await retentionFixture(t, [snapshot]);
++  const alias = path.join(root, "versions", "0.1.0-RC.1");
++  await mkdir(alias);
++  const indexPath = path.join(root, "versions", "index.json");
++  const before = await readFile(indexPath);
++  await assert.rejects(
++    retainVersionSnapshots(origin, root),
++    /aliased existing snapshot version/,
++  );
++  assert.deepEqual(await readFile(indexPath), before);
++  assert.deepEqual(await readdir(alias), []);
++});
+--- a/site/scripts/stage-docs.test.mjs
++++ b/site/scripts/stage-docs.test.mjs
+@@ -8,6 +8,7 @@
+   assertManifestCoverage,
+   buildRouteManifest,
+   exclusionReason,
++  repoRoot,
+   routeHref,
+   validateRouteManifest,
+ } from "./route-manifest.mjs";
+@@ -171,6 +172,27 @@
+   assert.doesNotMatch(output, /examples\/v0\.1\/README\.md/);
+ });
+ 
++test("raw evidence Markdown keeps its repository link and bytes", async () => {
++  const source =
++    "docs/research/artifacts/compiler-local-gates-4c6a214/summary.md";
++  const before = await readFile(path.join(repoRoot, source));
++  const routes = await buildRouteManifest();
++  for (const machine of [false, true]) {
++    const output = await transformMarkdown(
++      "ROADMAP.md",
++      `# Roadmap\n\nSee [the retained evidence](${source}).\n`,
++      routes,
++      { machine },
++    );
++    assert.ok(
++      output.includes(
++        `https://github.com/wizards-ecosystem/wizards-ink/blob/main/${source}`,
++      ),
++    );
++  }
++  assert.deepEqual(await readFile(path.join(repoRoot, source)), before);
++});
++
+ test("encoded Windows traversal cannot escape the repository", async () => {
+   const routes = [
+     { source: "ROADMAP.md", route: "project/roadmap", searchable: true },

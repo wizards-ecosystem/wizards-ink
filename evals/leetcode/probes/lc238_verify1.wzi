@@ -1,0 +1,13 @@
+// WZAUDIT: verify lc238 item 1. Tries the descending spellings the author says do not exist: (0..n).rev() and rev(0..n).
+
+fn backwards_indices(n: Int) -> List<Int> {
+    var out = List<Int>()
+    for i in (0..n).rev() {
+        out.push(i)
+    }
+    out
+}
+
+test "rev" {
+    assert backwards_indices(3) == [2, 1, 0]
+}

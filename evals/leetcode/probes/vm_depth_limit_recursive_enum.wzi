@@ -1,0 +1,31 @@
+// WZAUDIT: probe. VM internal panic when the call-depth limit is reached while frames
+// hold a recursive enum value; the tree walker reports the documented panic instead.
+// Expected (spec/07): a clean `call depth limit reached` panic on every backend.
+
+enum Chain {
+    End
+    Link(Int, Chain)
+}
+
+fn build(n: Int) -> Chain {
+    var c = Chain.End
+    for i in 0..n {
+        c = Chain.Link(i, c)
+    }
+    c
+}
+
+fn length(c: Chain) -> Int {
+    match c {
+        End => 0
+        Link(_, rest) => 1 + length(rest)
+    }
+}
+
+test "3999 links fits under the limit" {
+    assert length(build(3990)) == 3990
+}
+
+test "4100 links exceeds the limit" {
+    assert length(build(4100)) == 4100
+}

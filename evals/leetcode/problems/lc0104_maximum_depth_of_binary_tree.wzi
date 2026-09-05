@@ -1,0 +1,202 @@
+// WZAUDIT: LeetCode 104 "Maximum Depth of Binary Tree" (Easy, Trees)
+// Audit-suite program, not an accepted example. See evals/leetcode/README.md.
+// Verification: source-bound records are retained in ../results/.
+// Gap: the primary recursive solution omits the full-depth assertion.
+// Findings: WZA-001, WZA-002 (recursive depth tests capped at 2,500 nodes)
+//
+// Contract: given the root of a binary tree with 0 to 10^4 nodes, answer the number of
+// nodes on the longest root-to-leaf path; an empty tree has depth 0.
+// Model: a recursive struct with `TreeNode?` children, LeetCode's own shape. `max_depth` is
+// the canonical recursive DFS, O(n) time and O(height) frames, so its deep tests stay under
+// 3,000 nodes (WZA-002; on the VM the overflow is an abort, WZA-001). `max_depth_by_levels`
+// is the iterative BFS that meets the full 10^4 constraint. `from_level_order` reads
+// LeetCode's serialization so the example trees are written exactly as LeetCode prints them.
+
+struct TreeNode {
+    value: Int
+    left: TreeNode?
+    right: TreeNode?
+}
+
+fn max_depth(root: TreeNode?) -> Int {
+    match root {
+        None => 0
+        Some(TreeNode(left, right, ..)) => 1 + max(max_depth(left), max_depth(right))
+    }
+}
+
+fn max_depth_by_levels(root: TreeNode?) -> Int {
+    var level = List<TreeNode>()
+    level.push_present(root)
+    var depth = 0
+    while level.len() > 0 {
+        depth += 1
+        var next = List<TreeNode>()
+        for node in level {
+            next.push_present(node.left)
+            next.push_present(node.right)
+        }
+        level = next
+    }
+    depth
+}
+
+fn push_present(nodes: inout List<TreeNode>, node: TreeNode?) {
+    match node {
+        Some(n) => nodes.push(n)
+        None => {}
+    }
+}
+
+// LeetCode's serialization: breadth-first, a null takes a slot but lists no children, so
+// the k-th present node's children sit at slots 2k + 1 and 2k + 2.
+fn from_level_order(items: List<Int?>) -> TreeNode? {
+    var rank_of = List<Int>()
+    var present = 0
+    for item in items {
+        rank_of.push(present)
+        if item.is_some() {
+            present += 1
+        }
+    }
+    node_at(items, rank_of, 0)
+}
+
+fn node_at(items: List<Int?>, rank_of: List<Int>, at: Int) -> TreeNode? {
+    let value = match items.get(at) {
+        Some(Some(v)) => v
+        _ => return None
+    }
+    let first_child = 2 * rank_of[at] + 1
+    Some(
+        TreeNode(
+            value,
+            left: node_at(items, rank_of, first_child),
+            right: node_at(items, rank_of, first_child + 1),
+        ),
+    )
+}
+
+fn leaf(value: Int) -> TreeNode? {
+    Some(TreeNode(value, left: None, right: None))
+}
+
+fn left_chain(n: Int) -> TreeNode? {
+    var tree: TreeNode? = None
+    for i in 0..n {
+        tree = Some(TreeNode(value: i, left: tree, right: None))
+    }
+    tree
+}
+
+// A chain of n nodes that hangs on the left at even depths and on the right at odd ones.
+fn zigzag(n: Int) -> TreeNode? {
+    var tree: TreeNode? = None
+    for i in 0..n {
+        let (left, right) = if i % 2 == 0 { (tree, None) } else { (None, tree) }
+        tree = Some(TreeNode(value: i, left, right))
+    }
+    tree
+}
+
+fn perfect(depth: Int) -> TreeNode? {
+    if depth == 0 {
+        return None
+    }
+    Some(TreeNode(value: depth, left: perfect(depth - 1), right: perfect(depth - 1)))
+}
+
+// Deterministic pseudo-random serialization: about one slot in four is null.
+fn scrambled(slots: Int) -> List<Int?> {
+    var items = List<Int?>()
+    var seed = 12345
+    for i in 0..slots {
+        seed = (seed * 1103515245 + 12345) % 2147483648
+        if seed % 4 == 0 {
+            items.push(None)
+        } else {
+            items.push(Some(i))
+        }
+    }
+    items
+}
+
+test "leetcode examples" {
+    assert max_depth(
+        from_level_order([Some(3), Some(9), Some(20), None, None, Some(15), Some(7)]),
+    )
+        == 3
+    assert max_depth(from_level_order([Some(1), None, Some(2)])) == 2
+    assert max_depth_by_levels(
+        from_level_order([Some(3), Some(9), Some(20), None, None, Some(15), Some(7)]),
+    )
+        == 3
+    assert max_depth_by_levels(from_level_order([Some(1), None, Some(2)])) == 2
+}
+
+test "empty tree and single node" {
+    assert max_depth(None) == 0
+    assert max_depth(from_level_order([])) == 0
+    assert max_depth(from_level_order([None])) == 0
+    assert max_depth(leaf(7)) == 1
+    assert max_depth_by_levels(None) == 0
+    assert max_depth_by_levels(leaf(7)) == 1
+}
+
+test "builder follows leetcode serialization" {
+    // [1,null,2,3]: the null under 1 lists no children, so 3 is the left child of 2.
+    let tree = from_level_order([Some(1), None, Some(2), Some(3)])
+    let expected = Some(
+        TreeNode(
+            value: 1,
+            left: None,
+            right: Some(TreeNode(value: 2, left: leaf(3), right: None)),
+        ),
+    )
+    assert tree == expected
+    assert max_depth(tree) == 3
+}
+
+test "deepest leaf hides under the thinner side" {
+    // 1 -> (2 -> (4, 5), 3 -> (null, 6 -> (null, 7))): the bushy left side is only 3 deep.
+    let items = [
+        Some(1),
+        Some(2),
+        Some(3),
+        Some(4),
+        Some(5),
+        None,
+        Some(6),
+        None,
+        None,
+        None,
+        None,
+        None,
+        Some(7),
+    ]
+    let tree = from_level_order(items)
+    assert max_depth(tree) == 4
+    assert max_depth_by_levels(tree) == 4
+    assert max_depth(zigzag(2500)) == 2500
+    assert max_depth_by_levels(zigzag(2500)) == 2500
+}
+
+test "degenerate chain" {
+    assert max_depth(left_chain(2500)) == 2500
+    assert max_depth_by_levels(left_chain(2500)) == 2500
+    // Original constraint-sized assertion, blocked by WZA-002 (4,000-frame limit) and on the
+    // VM by WZA-001 (the overflow aborts the process instead of panicking):
+    // assert max_depth(left_chain(10000)) == 10000
+    assert max_depth_by_levels(left_chain(10000)) == 10000
+    assert max_depth_by_levels(zigzag(10000)) == 10000
+}
+
+test "large inputs stay fast" {
+    let full = perfect(13)
+    assert max_depth(full) == 13
+    assert max_depth_by_levels(full) == 13
+    let random = from_level_order(scrambled(20000))
+    let depth = max_depth(random)
+    assert depth > 13
+    assert max_depth_by_levels(random) == depth
+}

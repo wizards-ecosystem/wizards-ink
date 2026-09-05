@@ -1,0 +1,52 @@
+{
+  "schema_version": 1,
+  "changed_files": [
+    {
+      "path": ".github/workflows/release.yml",
+      "before_sha256": "070be9f401a1cd221807cd00016d472a2ed049b06f39d6abd59d9decc7ad8a98",
+      "sha256": "a67da7d14d7bbbee007ac89d38999817886c2703a8b71bf9ea78b421ef4752dd"
+    },
+    {
+      "path": "scripts/test_agent_rehearsal_workflow.py",
+      "before_sha256": "44bd694fee7e438beb92b2d2e99e1df827b1768ac3275e5339410a06c9b8a724",
+      "sha256": "e01afcdf3fc6a56b9f45dda1f80e83c1f0f6bbeca003b36162410245c1fbe3b5"
+    },
+    {
+      "path": "site/README.md",
+      "before_sha256": "3d055cfa227c64b80b23c37bc82f8ec7a6845b18adb60bf84c8c5aba524690d4",
+      "sha256": "b06e503af7999ff9ef30a46fb47061af4ad72bb479973313cf90e519d0e8234f"
+    }
+  ],
+  "aliases": {
+    "worker": "wizzylang-site",
+    "worker_characters": 14,
+    "source_sha_hex_digits": 40,
+    "source_hash_bits": 160,
+    "preview_alias": "preview-<full40C>",
+    "production_alias": "release-<full40C>",
+    "preview_label_characters": 63,
+    "release_label_characters": 63,
+    "source_identity": "complete C is preserved without a separate alias-suffix output"
+  },
+  "checks": [
+    {
+      "command": "python -m unittest discover -s scripts -p test_agent_rehearsal_workflow.py -v",
+      "python": "3.14.3",
+      "exit_code": 0,
+      "passed": 8,
+      "failed": 0,
+      "log": "workflow-tests.log"
+    },
+    {
+      "command": "pnpm exec prettier --check ../.github/workflows/release.yml README.md",
+      "cwd": "site",
+      "exit_code": 0,
+      "log": "format-check.log"
+    }
+  ],
+  "site_yml": "read-only inspected; only Wrangler dry-run, no preview alias",
+  "site_operations": "read-only inspected; no stale alias formula",
+  "independent_review": "independent-review.json",
+  "actionlint": "root integration pending",
+  "no_deployment_or_commit": true
+}

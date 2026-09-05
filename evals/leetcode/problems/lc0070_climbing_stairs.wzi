@@ -1,0 +1,80 @@
+// WZAUDIT: LeetCode 70 "Climbing Stairs" (Easy, 1-D DP)
+// Source: https://leetcode.com/problems/climbing-stairs/description/
+// Contract: 1..45 stairs; count ordered sequences of one-step and two-step moves.
+// Candidate: O(n) time and O(1) auxiliary space; every original result fits Int.
+// Oracles enumerate move sequences and count placements of two-step moves.
+// Verification: source-bound records are retained in ../results/.
+
+fn climb_stairs(stairs: Int) -> Int {
+    var previous = 1
+    var current = 1
+    for _ in 1..stairs {
+        let next = previous + current
+        previous = current
+        current = next
+    }
+    current
+}
+
+fn stairs_by_sequences(stairs: Int) -> Int {
+    var remaining = [stairs]
+    var ways = 0
+    loop {
+        let rest = remaining.pop() ?? break
+        if rest == 0 {
+            ways += 1
+        } else {
+            remaining.push(rest - 1)
+            if rest >= 2 {
+                remaining.push(rest - 2)
+            }
+        }
+    }
+    ways
+}
+
+fn choose(total: Int, selected: Int) -> Int {
+    var result = 1
+    for index in 1..=selected {
+        result = result * (total - selected + index) / index
+    }
+    result
+}
+
+fn stairs_by_placements(stairs: Int) -> Int {
+    var ways = 0
+    for twos in 0..=stairs / 2 {
+        ways += choose(stairs - twos, twos)
+    }
+    ways
+}
+
+test "primary examples" {
+    assert climb_stairs(2) == 2
+    assert climb_stairs(3) == 3
+}
+
+test "one stair and distinct move orders" {
+    assert climb_stairs(1) == 1
+    assert climb_stairs(4) == 5
+    assert climb_stairs(5) == 8
+    assert climb_stairs(6) == 13
+}
+
+test "all small stair counts agree with sequence enumeration" {
+    for stairs in 1..=14 {
+        assert climb_stairs(stairs) == stairs_by_sequences(stairs)
+    }
+}
+
+test "full original numeric bound" {
+    assert climb_stairs(40) == 165580141
+    assert climb_stairs(44) == 1134903170
+    assert climb_stairs(45) == 1836311903
+}
+
+test "every original input agrees with move placement counts" {
+    for stairs in 1..=45 {
+        assert climb_stairs(stairs) == stairs_by_placements(stairs)
+    }
+}

@@ -1,0 +1,160 @@
+{
+  "schema_version": 1,
+  "evidence_class": "tested",
+  "commit": "4c6a2140964c5502f8a63ffa424dbc64fd76a3cd",
+  "platform": "Windows-11-10.0.26200-SP0",
+  "rustc": "rustc 1.97.1 (8bab26f4f 2026-07-14)\nbinary: rustc\ncommit-hash: 8bab26f4f68e0e26f0bb7960be334d5b520ea452\ncommit-date: 2026-07-14\nhost: x86_64-pc-windows-gnu\nrelease: 1.97.1\nLLVM version: 22.1.6",
+  "checks": [
+    {
+      "argv": [
+        "cargo",
+        "fmt",
+        "--all"
+      ],
+      "exit_code": 0,
+      "seconds": 3.4561489999759942,
+      "log": "command-01.log",
+      "log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "argv": [
+        "cargo",
+        "clippy",
+        "--all-targets",
+        "--locked",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "exit_code": 0,
+      "seconds": 9.896039200015366,
+      "log": "command-02.log",
+      "log_sha256": "7195dd75d7b2b87a0b55cd28b9581fef562af28ed22a69af3fdcb871cb0ff342"
+    },
+    {
+      "argv": [
+        "cargo",
+        "test",
+        "--locked"
+      ],
+      "exit_code": 0,
+      "seconds": 112.23504290002165,
+      "log": "command-03.log",
+      "log_sha256": "d60e2cbbfb984b3e462b49100fb704b10d329fd8d900359eb5bd91b7716e3f3c"
+    },
+    {
+      "argv": [
+        "cargo",
+        "clippy",
+        "--all-targets",
+        "--features",
+        "stack-profile",
+        "--locked",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "exit_code": 0,
+      "seconds": 11.28448719996959,
+      "log": "command-04.log",
+      "log_sha256": "0cc62f6e0499c0bc28dd6eb1b0ee7f7e89b02996fd63e9c5c4bd3f87247386e0"
+    },
+    {
+      "argv": [
+        "cargo",
+        "+1.95.0",
+        "check",
+        "--all-targets",
+        "--features",
+        "stack-profile",
+        "--locked"
+      ],
+      "exit_code": 0,
+      "seconds": 10.668784500041511,
+      "log": "command-05.log",
+      "log_sha256": "2200784402c67fee25aeb00183607b8f88639f0437e4be9fc0568d136bbd8141"
+    },
+    {
+      "argv": [
+        "C:\\Users\\isaac\\AppData\\Local\\Python\\pythoncore-3.14-64\\python.exe",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        "scripts",
+        "-p",
+        "test_*.py"
+      ],
+      "exit_code": 0,
+      "seconds": 0.23178949998691678,
+      "log": "command-06.log",
+      "log_sha256": "1eeaab9f2ed86b9fbb6b14041ba8a49d18f1ce5e896766172ec9ac9dcb2ac264"
+    }
+  ],
+  "cargo_test": {
+    "groups": 65,
+    "passed": 1454,
+    "failed": 0,
+    "ignored": 3
+  },
+  "profiling": {
+    "execution": "profile/execution.json",
+    "metric": "max_observed_frame_address_displacement_bytes",
+    "artifacts": [
+      "profile/wizc-dev.json",
+      "profile/wzi-dev.json",
+      "profile/wizc-release.json",
+      "profile/wzi-release.json"
+    ],
+    "observed_maxima": {
+      "dev": 57792,
+      "release": 22256
+    },
+    "limitation": "Sampled frame-address displacements in instrumented builds, not stack pointers, high-water marks or upper bounds."
+  },
+  "packaging": {
+    "cli_feature": "checks/package-wzi.log",
+    "cli_archive_example": "checks/package-wzi-examples.log",
+    "exit_codes": [
+      0,
+      0
+    ]
+  },
+  "platform_ci": {
+    "status": "not-started",
+    "workflow_run": "https://github.com/wizards-ecosystem/wizards-ink/actions/runs/33957061651",
+    "example_check": "https://github.com/wizards-ecosystem/wizards-ink/actions/runs/33957061651/job/101282186177",
+    "observed_job_steps": 0,
+    "reason": "GitHub Actions account billing/spending preflight refused the jobs. No platform-test result or artifact was produced."
+  },
+  "files": {
+    "checks/command-01.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "checks/command-02.log": "7195dd75d7b2b87a0b55cd28b9581fef562af28ed22a69af3fdcb871cb0ff342",
+    "checks/command-03.log": "d60e2cbbfb984b3e462b49100fb704b10d329fd8d900359eb5bd91b7716e3f3c",
+    "checks/command-04.log": "0cc62f6e0499c0bc28dd6eb1b0ee7f7e89b02996fd63e9c5c4bd3f87247386e0",
+    "checks/command-05.log": "2200784402c67fee25aeb00183607b8f88639f0437e4be9fc0568d136bbd8141",
+    "checks/command-06.log": "1eeaab9f2ed86b9fbb6b14041ba8a49d18f1ce5e896766172ec9ac9dcb2ac264",
+    "checks/package-wzi-examples.log": "95dfa583f0dff18b885ca0a422e1c8fc5053dd86beab17bed11d904a11062bb6",
+    "checks/package-wzi.log": "7c0d57a9a4e2ea58d11cbe414ac9a6e0049206a781e84c89b2a7410971febf8c",
+    "profile/command-01.log": "c88ff63f2afeab7cc16530d9698f1fd0cab3cedaa75bed3760daf5fbad060685",
+    "profile/command-02.log": "c45ed4297cdad4be24bcecdb59dd4c9ea552a847ca8c556b277b7b0afd734790",
+    "profile/command-03.log": "528df654fcaca6cc84b5449f2e30e083be87367845f7e05653e46e97bb7c502e",
+    "profile/command-04.log": "93760b6d9fbe748c1ac2d86f1427d03806a0c67fc56370bdb93d008228d1233a",
+    "profile/command-05.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "profile/command-06.log": "1d6f3786ce66247c207b8cc613e7b1fe1dc2aaf2e0d7a2b6f7e5e0dd44a513ef",
+    "profile/command-07.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "profile/command-08.log": "5ebb5f76b0931ae4564c266f0c7124e45a8f8d6545d11e94432af7b939c983a7",
+    "profile/command-09.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "profile/command-10.log": "8c8e392dfa6ed4239a5bfc0d926278424c086ba5a3b149e4fe3df8c1f718336b",
+    "profile/command-11.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "profile/execution.json": "1fbaa6b6c78bb463bc5fc8a7fd52bf5ffab134fb7b56843ddeb3d27b9374512c",
+    "profile/wizc-dev-sources.json": "4ddb98052fe9d03badc502a80550026937f118d6d857e014923a8ec839a118e0",
+    "profile/wizc-dev.json": "e4d734ef670073c5bba66ed15b3133f1d254e19c04767abb9c73f480af8f5682",
+    "profile/wizc-release-sources.json": "4ddb98052fe9d03badc502a80550026937f118d6d857e014923a8ec839a118e0",
+    "profile/wizc-release.json": "fc38ae155860c51cbcb376bca11f6afb4d196c4ea0fe749cb5aa048f810a0b3c",
+    "profile/wzi-dev-sources.json": "4ddb98052fe9d03badc502a80550026937f118d6d857e014923a8ec839a118e0",
+    "profile/wzi-dev.json": "949416c48be0aaa39101d454493268ec35da94cb2610d7869b359fddf6bbfc2c",
+    "profile/wzi-release-sources.json": "4ddb98052fe9d03badc502a80550026937f118d6d857e014923a8ec839a118e0",
+    "profile/wzi-release.json": "1fcb0fe6d4d141d3eee29e1f2fc5eb92308559d0855701f427db1d4b999032b8"
+  }
+}

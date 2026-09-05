@@ -1,0 +1,9 @@
+// WZAUDIT: diagnostics quality. A String passed where Int is expected; expects one type-mismatch at the argument.
+
+fn double(n: Int) -> Int {
+    n * 2
+}
+
+test "double" {
+    assert double("2") == 4
+}

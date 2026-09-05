@@ -1,5 +1,11 @@
 // One source for what the site tells crawlers and social clients.
 
+import {
+  versionPattern,
+  languagePattern,
+  commitPattern,
+} from "./snapshot-manifest.mjs";
+
 export const siteName = "Wizzy";
 
 export const siteDescription =
@@ -21,6 +27,26 @@ export function sitePublic(env = process.env) {
   throw new Error(
     `SITE_PUBLIC must be unset, 0, or 1, not ${JSON.stringify(value)}`,
   );
+}
+
+export function documentationIdentity(env = process.env) {
+  const version = env.WIZZY_DOCS_VERSION ?? "unreleased";
+  const languageLevel = env.WIZZY_LANGUAGE_LEVEL ?? "unreleased";
+  const sourceCommit = env.WIZZY_SOURCE_COMMIT ?? "working-tree";
+  const released =
+    versionPattern.test(version) &&
+    languagePattern.test(languageLevel) &&
+    languageLevel !== "unreleased" &&
+    commitPattern.test(sourceCommit);
+
+  if (sitePublic(env) && !released) {
+    throw new Error(
+      "SITE_PUBLIC=1 requires WIZZY_DOCS_VERSION as semver, a released " +
+        "WIZZY_LANGUAGE_LEVEL, and WIZZY_SOURCE_COMMIT as a 40-character SHA",
+    );
+  }
+
+  return { version, languageLevel, sourceCommit, released };
 }
 
 // Major social crawlers do not render SVG previews.

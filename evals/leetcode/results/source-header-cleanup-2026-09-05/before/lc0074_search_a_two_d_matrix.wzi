@@ -1,0 +1,121 @@
+// WZAUDIT: LeetCode 74 "Search a 2D Matrix" (Medium, Binary Search)
+// Audit-suite program, not an accepted example. See evals/leetcode/README.md.
+// Contract: matrix is m rows of n Ints (LeetCode: 1 <= m, n <= 100, cells in [-10^4, 10^4]);
+// every row is sorted non-decreasing and each row's first cell exceeds the previous row's
+// last, so read row-major the matrix is one sorted list. Answer whether target is a cell.
+// Modeling: a plain List<List<Int>>. locate binary-searches the virtual flat index range
+// 0..m*n, mapping mid to (mid / n, mid % n), and answers the cell as (row, col)?;
+// search_matrix is LeetCode's Bool view of it. O(log(m*n)) time, O(1) space, iterative,
+// so the call-depth limit (WZA-001, WZA-002) does not apply. An empty matrix or a
+// matrix of empty rows answers None.
+// Status: reviewed; runtime verification pending for this source.
+// Findings: none
+
+fn locate(matrix: List<List<Int>>, target: Int) -> (Int, Int)? {
+    let cols = matrix.get(0)?.len() ?? 0
+    var lo = 0
+    var hi = matrix.len() * cols - 1
+    while lo <= hi {
+        let mid = lo + (hi - lo) / 2
+        let row = mid / cols
+        let col = mid % cols
+        let probe = matrix[row][col]
+        if probe == target {
+            return Some((row, col))
+        }
+        if probe < target {
+            lo = mid + 1
+        } else {
+            hi = mid - 1
+        }
+    }
+    None
+}
+
+fn search_matrix(matrix: List<List<Int>>, target: Int) -> Bool {
+    locate(matrix, target).is_some()
+}
+
+// Cell (r, c) holds 3 * (r * cols + c), so every 3k + 1 and 3k + 2 is absent.
+fn strided(rows: Int, cols: Int) -> List<List<Int>> {
+    var matrix = List<List<Int>>()
+    for r in 0..rows {
+        var row = List<Int>()
+        for c in 0..cols {
+            row.push(3 * (r * cols + c))
+        }
+        matrix.push(row)
+    }
+    matrix
+}
+
+test "leetcode examples" {
+    let matrix = [[1, 3, 5, 7], [10, 11, 16, 20], [23, 30, 34, 60]]
+    assert search_matrix(matrix, 3)
+    assert !search_matrix(matrix, 13)
+    assert locate(matrix, 3) == Some((0, 1))
+    assert locate(matrix, 13) == None
+}
+
+test "empty matrix, single cell, single row, single column" {
+    assert locate([], 1) == None
+    assert locate([[]], 1) == None
+    assert locate([[5]], 5) == Some((0, 0))
+    assert locate([[5]], 4) == None
+    assert locate([[5]], 6) == None
+    assert locate([[1, 2, 3, 4, 5]], 1) == Some((0, 0))
+    assert locate([[1, 2, 3, 4, 5]], 5) == Some((0, 4))
+    assert locate([[1, 2, 3, 4, 5]], 0) == None
+    assert locate([[1], [2], [3], [4], [5]], 4) == Some((3, 0))
+    assert locate([[1], [2], [3], [4], [5]], 6) == None
+}
+
+test "adversarial: gaps between rows, extremes, duplicates, negatives" {
+    let matrix = [[1, 3, 5, 7], [10, 11, 16, 20], [23, 30, 34, 60]]
+    for r in 0..3 {
+        for c in 0..4 {
+            assert locate(matrix, matrix[r][c]) == Some((r, c))
+        }
+    }
+    for t in [0, 2, 4, 6, 8, 9, 12, 15, 17, 19, 21, 22, 25, 33, 59, 61, 100] {
+        assert !search_matrix(matrix, t), "{t} is not a cell"
+    }
+    let dup = [[-10000, -10000, -9999], [-5, 0, 0], [7, 7, 10000]]
+    assert search_matrix(dup, -10000)
+    assert search_matrix(dup, -9999)
+    assert search_matrix(dup, 0)
+    assert search_matrix(dup, 7)
+    assert search_matrix(dup, 10000)
+    assert !search_matrix(dup, -10001)
+    assert !search_matrix(dup, -1)
+    assert !search_matrix(dup, 9999)
+    assert !search_matrix(dup, 10001)
+}
+
+test "every shape up to 6 x 6, every present and absent value" {
+    for rows in 1..=6 {
+        for cols in 1..=6 {
+            let matrix = strided(rows, cols)
+            for k in 0..rows * cols {
+                assert locate(matrix, 3 * k) == Some((k / cols, k % cols))
+                assert locate(matrix, 3 * k + 1) == None
+                assert locate(matrix, 3 * k + 2) == None
+            }
+            assert locate(matrix, -1) == None
+            assert locate(matrix, 3 * rows * cols) == None
+        }
+    }
+}
+
+test "beyond the original row and value bounds: every cell and adjacent gaps" {
+    let rows = 300
+    let cols = 100
+    let matrix = strided(rows, cols)
+    for k in 0..rows * cols {
+        assert locate(matrix, 3 * k) == Some((k / cols, k % cols))
+        assert locate(matrix, 3 * k + 1) == None
+    }
+    assert locate(matrix, -1) == None
+    assert locate(matrix, 3 * rows * cols) == None
+    assert locate(matrix, 3 * rows * cols - 1) == None
+}

@@ -1,0 +1,88 @@
+// WZAUDIT: LeetCode 198 "House Robber" (Medium, Dynamic Programming)
+// Source: https://leetcode.com/problems/house-robber/description/
+// Contract: 1..100 houses, each 0..400; maximize the sum with no adjacent houses.
+// Candidate: O(n) time, O(1) auxiliary space; enumerate subsets for the oracle.
+// Status: partial; current executable verification and independent review pending.
+// Stress beyond the original length bound is labeled separately.
+
+fn rob(houses: List<Int>) -> Int {
+    var before = 0
+    var best = 0
+    for money in houses {
+        let next = max(best, before + money)
+        before = best
+        best = next
+    }
+    best
+}
+
+fn rob_by_subsets(houses: List<Int>) -> Int {
+    var best = 0
+    for mask in 0..shl(1, houses.len()) {
+        if bit_and(mask, shl(mask, 1)) != 0 {
+            continue
+        }
+        var total = 0
+        for index in 0..houses.len() {
+            if bit_and(mask, shl(1, index)) != 0 {
+                total += houses[index]
+            }
+        }
+        best = max(best, total)
+    }
+    best
+}
+
+test "primary examples" {
+    assert rob([1, 2, 3, 1]) == 4
+    assert rob([2, 7, 9, 3, 1]) == 12
+}
+
+test "single house and adjacency choices" {
+    assert rob([0]) == 0
+    assert rob([400]) == 400
+    assert rob([400, 400]) == 400
+    assert rob([400, 0, 400]) == 800
+    assert rob([2, 1, 1, 2]) == 4
+    assert rob([5, 9, 5]) == 10
+}
+
+test "all small inputs agree with independent subset enumeration" {
+    var cases = 1
+    for length in 1..=6 {
+        cases *= 3
+        for code in 0..cases {
+            var digits = code
+            var houses = List<Int>()
+            for _ in 0..length {
+                houses.push(digits % 3)
+                digits /= 3
+            }
+            assert rob(houses) == rob_by_subsets(houses)
+        }
+    }
+    for seed in 1..=16 {
+        var state = seed
+        var houses = List<Int>()
+        for _ in 0..10 {
+            state = (state * 48271) % 2147483647
+            houses.push(state % 401)
+        }
+        assert rob(houses) == rob_by_subsets(houses)
+    }
+}
+
+test "full constraint boundaries" {
+    assert rob(filled(100, 400)) == 20000
+    assert rob(filled(99, 400)) == 20000
+    assert rob(filled(100, 0)) == 0
+    var ends = filled(100, 0)
+    ends[0] = 400
+    ends[99] = 400
+    assert rob(ends) == 800
+}
+
+test "larger stress beyond the original length bound" {
+    assert rob(filled(20000, 400)) == 4000000
+    assert rob(filled(20001, 400)) == 4000400
+}

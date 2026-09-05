@@ -1,0 +1,17 @@
+// WZAUDIT: limits. A loop of 10^8 iterations on each backend; records wall time and whether fuel checking has any visible cost or effect. Expected sum of i % 7 over 0..10^8 is 299999995.
+
+test "ten million iterations" {
+    var acc = 0
+    for i in 0..10000000 {
+        acc += i % 7
+    }
+    assert acc == 29999994
+}
+
+test "hundred million iterations" {
+    var acc = 0
+    for i in 0..100000000 {
+        acc += i % 7
+    }
+    assert acc == 299999995
+}

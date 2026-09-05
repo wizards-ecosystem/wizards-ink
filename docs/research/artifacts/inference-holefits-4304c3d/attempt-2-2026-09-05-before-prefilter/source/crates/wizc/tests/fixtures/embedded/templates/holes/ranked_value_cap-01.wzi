@@ -1,0 +1,2 @@
+fn pick({parameters}) -> Int { ??? }
+fn main() {}

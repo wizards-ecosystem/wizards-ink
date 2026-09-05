@@ -1,0 +1,83 @@
+--- before-prefilter/crates/wizc/src/api.rs
++++ crates/wizc/src/api.rs
+@@ -2279,6 +2279,9 @@
+         let mut fits = HoleFits::new(expected, allowed, itself);
+         for (candidate, symbol) in in_scope.iter().enumerate() {
+             let Some(_) = &symbol.ty else { continue };
++            if !fits.accepts(&symbol.name, &symbol.effects) {
++                continue;
++            }
+             let Some(ty) = self.lookup_ty(index, symbol) else {
+                 continue;
+             };
+--- before-prefilter/crates/wizc/src/check/hole_fits.rs
++++ crates/wizc/src/check/hole_fits.rs
+@@ -42,13 +42,12 @@
+         }
+     }
+ 
++    pub(crate) fn accepts(&self, name: &str, effects: &[String]) -> bool {
++        self.enclosing != Some(name) && effects.iter().all(|effect| self.allowed.contains(effect))
++    }
++
+     pub(crate) fn consider(&mut self, candidate: Candidate<'_>) {
+-        if self.enclosing == Some(candidate.name)
+-            || candidate
+-                .effects
+-                .iter()
+-                .any(|effect| !self.allowed.contains(effect))
+-        {
++        if !self.accepts(candidate.name, candidate.effects) {
+             return;
+         }
+         if shape_matches(&candidate.ty, self.expected) {
+--- before-prefilter/crates/wizc/src/check/hole_fits/tests.rs
++++ crates/wizc/src/check/hole_fits/tests.rs
+@@ -126,6 +126,47 @@
+ }
+ 
+ #[test]
++fn selection_and_resolved_candidates_share_the_authority_and_name_contract() {
++    let allowed = vec!["fs.read".to_owned()];
++    let expected_ty = Ty::Int;
++    let cases: [(&str, &[&str], bool); 7] = [
++        ("inside", &[], false),
++        ("quiet", &[], true),
++        ("reader", &["fs.read"], true),
++        ("broad", &["fs"], false),
++        ("mixed", &["fs.read", "io"], false),
++        ("writer", &["fs.write"], false),
++        ("duplicate", &["fs.read", "fs.read"], true),
++    ];
++    for (index, (name, effects, accepted)) in cases.into_iter().enumerate() {
++        let effects: Vec<String> = effects.iter().map(|effect| (*effect).to_owned()).collect();
++        for (ty, text, kind) in [
++            (Ty::Int, name.to_owned(), Kind::Exact),
++            (call(0, Ty::Int), format!("{name}()"), Kind::Refine),
++        ] {
++            let mut fits = HoleFits::new(&expected_ty, &allowed, Some("inside"));
++            assert_eq!(fits.accepts(name, &effects), accepted, "{name}");
++            fits.consider(Candidate {
++                index,
++                name,
++                ty,
++                effects: &effects,
++            });
++            let expected = if accepted {
++                vec![Choice {
++                    candidate: index,
++                    text,
++                    kind,
++                }]
++            } else {
++                vec![]
++            };
++            assert_eq!(fits.finish(), expected, "{name}");
++        }
++    }
++}
++
++#[test]
+ fn equal_rank_candidates_keep_input_identity_and_are_not_deduplicated() {
+     let entries = vec![
+         entry("same", call(1, Ty::Int), &["io"]),

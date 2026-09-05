@@ -1,0 +1,130 @@
+// WZAUDIT: LeetCode 57 "Insert Interval" (Medium, Intervals)
+// Source: https://leetcode.com/problems/insert-interval/description/
+// Contract: 0..10000 sorted disjoint closed intervals; endpoints are in 0..100000.
+// Tuples preserve the two endpoints. The original permits returning a new interval list.
+// Candidate: O(n) time and output space, O(1) additional scalar state.
+// Oracle: connected components of the interval-overlap graph on small inputs.
+// Verification: source-bound records are retained in ../results/.
+
+fn insert_interval(intervals: List<(Int, Int)>, added: (Int, Int)) -> List<(Int, Int)> {
+    var (left, right) = added
+    var index = 0
+    var answer = List<(Int, Int)>()
+    while index < intervals.len() {
+        let (start, end) = intervals[index]
+        if end >= left {
+            break
+        }
+        answer.push((start, end))
+        index += 1
+    }
+    while index < intervals.len() {
+        let (start, end) = intervals[index]
+        if start > right {
+            break
+        }
+        left = min(left, start)
+        right = max(right, end)
+        index += 1
+    }
+    answer.push((left, right))
+    for remaining in index..intervals.len() {
+        answer.push(intervals[remaining])
+    }
+    answer
+}
+
+fn interval_components(
+    intervals: List<(Int, Int)>,
+    added: (Int, Int),
+) -> List<(Int, Int)> {
+    let pool = intervals.concat([added])
+    var visited = filled(pool.len(), false)
+    var answer = List<(Int, Int)>()
+    for seed in 0..pool.len() {
+        if visited[seed] {
+            continue
+        }
+        var (left, right) = pool[seed]
+        var pending = [seed]
+        visited[seed] = true
+        loop {
+            let current = pending.pop() ?? break
+            let (start, end) = pool[current]
+            left = min(left, start)
+            right = max(right, end)
+            for next in 0..pool.len() {
+                let (other_start, other_end) = pool[next]
+                if !visited[next] && start <= other_end && other_start <= end {
+                    visited[next] = true
+                    pending.push(next)
+                }
+            }
+        }
+        answer.push((left, right))
+    }
+    answer.sorted()
+}
+
+test "primary examples" {
+    assert insert_interval([(1, 3), (6, 9)], (2, 5)) == [(1, 5), (6, 9)]
+    assert insert_interval([(1, 2), (3, 5), (6, 7), (8, 10), (12, 16)], (4, 8))
+        == [(1, 2), (3, 10), (12, 16)]
+}
+
+test "empty, points, touching endpoints and containment" {
+    assert insert_interval([], (0, 100000)) == [(0, 100000)]
+    assert insert_interval([], (0, 0)) == [(0, 0)]
+    assert insert_interval([(1, 3)], (3, 5)) == [(1, 5)]
+    assert insert_interval([(1, 3)], (0, 1)) == [(0, 3)]
+    assert insert_interval([(0, 100000)], (3, 5)) == [(0, 100000)]
+    assert insert_interval([(0, 0), (2, 2)], (1, 1)) == [(0, 0), (1, 1), (2, 2)]
+    assert insert_interval([(0, 0), (2, 2)], (0, 2)) == [(0, 2)]
+}
+
+test "all disjoint interval families on four endpoints match graph connectivity" {
+    var choices = List<(Int, Int)>()
+    for start in 0..=3 {
+        for end in start..=3 {
+            choices.push((start, end))
+        }
+    }
+    var checked = 0
+    for mask in 0..1.shl(choices.len()) {
+        var intervals = List<(Int, Int)>()
+        for index in 0..choices.len() {
+            if mask.bit_and(1.shl(index)) != 0 {
+                intervals.push(choices[index])
+            }
+        }
+        var disjoint = true
+        for index in 1..intervals.len() {
+            let (_, previous_end) = intervals[index - 1]
+            let (start, _) = intervals[index]
+            if start <= previous_end {
+                disjoint = false
+                break
+            }
+        }
+        if !disjoint {
+            continue
+        }
+        for added in choices {
+            assert insert_interval(intervals, added)
+                == interval_components(intervals, added)
+            checked += 1
+        }
+    }
+    assert checked == 340
+}
+
+test "full original count and endpoint bounds" {
+    var intervals = List<(Int, Int)>()
+    for index in 0..10000 {
+        intervals.push((3 * index + 1, 3 * index + 2))
+    }
+    assert insert_interval(intervals, (0, 100000)) == [(0, 100000)]
+    assert insert_interval(intervals, (100000, 100000))
+        == intervals.concat([(100000, 100000)])
+    assert insert_interval(intervals, (0, 0)) == [(0, 0)].concat(intervals)
+}

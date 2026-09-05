@@ -1,0 +1,38 @@
+// WZAUDIT: bench sliding_window_chars. A 1_000_000-character string over a..z from a MINSTD
+// LCG, longest substring without repeats through a Map<String, Int> of last positions;
+// expects the best width and folded window-width checksum to match the other twins exactly.
+
+fn next_state(state: Int) -> Int {
+    (state * 48271) % 2147483647
+}
+
+fn main() uses io {
+    let n = 1_000_000
+    let modulus = 1_000_000_007
+    var pieces = List<String>()
+    var state = 12345
+    for _ in 0..n {
+        state = next_state(state)
+        pieces.push((97 + state % 26).character().unwrap())
+    }
+    let text = pieces.join("")
+    let chars = text.chars()
+    var last = Map<String, Int>()
+    var start = 0
+    var best = 0
+    var checksum = 0
+    for i in 0..chars.len() {
+        let c = chars[i]
+        let j = last[c] ?? -1
+        if j >= start {
+            start = j + 1
+        }
+        last[c] = i
+        let width = i - start + 1
+        if width > best {
+            best = width
+        }
+        checksum = (checksum * 31 + width) % modulus
+    }
+    print("sliding_window_chars len={chars.len()} best={best} checksum={checksum}")
+}

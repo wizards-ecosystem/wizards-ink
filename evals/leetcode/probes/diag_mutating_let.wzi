@@ -1,0 +1,11 @@
+// WZAUDIT: diagnostics quality. push on a let binding; expects one immutable at `xs` suggesting `var`.
+
+fn build() -> List<Int> {
+    let xs = [1]
+    xs.push(2)
+    xs
+}
+
+test "build" {
+    assert build() == [1, 2]
+}

@@ -69,7 +69,7 @@ benchmark number in the title.
 
 | Story element | What the current tree supports | Boundary on public wording | Next evidence |
 | --- | --- | --- | --- |
-| Readable source | A frozen syntax, acceptance corpus, formatter, generated problem catalogue, and explicit simplicity decisions. | Readability is a design goal and observable property, not a proven universal fact. Show code and let readers judge. | Independent onboarding and code-review studies. |
+| Readable source | An accepted syntax, acceptance corpus, formatter, generated problem catalogue, and explicit simplicity decisions. | Readability is a design goal and observable property, not a proven universal fact. Show code and let readers judge. | Independent onboarding and code-review studies. |
 | Value semantics and memory safety | Value semantics, inout exclusivity, structural linear resources, optimized reference-counted heap, interpreter/VM/native tests, and adversarial cleanup work. | Say "designed and checked for memory safety at the language boundary" while experimental. Do not imply a `mechanized` soundness proof or audit. | Close all known soundness issues, publish adversarial tests and model status. |
 | Structured concurrency | Scope-owned tasks, cancellation and resource cleanup are `specified` and exercised on the VM runtime. | Say "structured concurrency on the current VM." Do not promise deterministic schedules or OS-thread race safety. | Capability-aware runtime tests, broader scheduler work, external evaluation. |
 | Effect inference | Rank-1 inference and enforcement, diagnostics, `wzi effects`, and compiler queries exist. | Do not imply effect rows are stored in function types; that remains v0.3 work. | Land effect rows in types and package integration. |

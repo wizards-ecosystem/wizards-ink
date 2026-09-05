@@ -1,0 +1,52 @@
+// WZAUDIT: formatter probe, a long match with short and block arms mixed, comments between arms and at line ends. Deliberately non-canonical; fmt must keep each comment beside what it described, put one arm per line, and be idempotent.
+// Not an accepted example; `wzi fmt --check` is expected to report this file.
+
+fn classify(token: String, depth: Int) -> (String, Int) {
+    match token {
+        "(" | "[" | "{{" => ("open", depth + 1),   // pushes
+        ")" | "]" | "}}" => { // pops
+            let next = depth - 1
+            if next < 0 { ("underflow", 0) } else { ("close", next) } },
+        // digits are operands
+        "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" => ("digit", depth),
+        "+" | "-" => ("additive", depth), "*" | "/" => ("multiplicative", depth),
+        " " => ("space", depth), // ignored by the parser
+
+
+        t if t.starts_with("x") => {
+            var kind = "word"
+            if t.len() > 1 { kind = "hex" }
+            (kind, depth) }
+        t if t.len() > 1 => ("word", depth)
+        _ => ("unknown", depth) // fallthrough
+    }
+}
+
+fn score(op: String, left: Int, right: Int) -> Int {
+    match op { "+" => left + right, "-" => left - right, "*" => left * right,
+        "max" => max(left, right), "min" => min(left, right), _ => 0 }
+}
+
+test "classify" {
+    assert classify("(", 0) == ("open", 1)
+    assert classify("{{", 0) == ("open", 1)
+    assert classify(")", 0) == ("underflow", 0)
+    assert classify("}}", 2) == ("close", 1)
+    assert classify("7", 3) == ("digit", 3)
+    assert classify("+", 1) == ("additive", 1)
+    assert classify("*", 1) == ("multiplicative", 1)
+    assert classify(" ", 1) == ("space", 1)
+    assert classify("x", 1) == ("word", 1)
+    assert classify("x1f", 1) == ("hex", 1)
+    assert classify("abc", 1) == ("word", 1)
+    assert classify("?", 1) == ("unknown", 1)
+}
+
+test "score" {
+    assert score("+", 2, 3) == 5
+    assert score("-", 2, 3) == -1
+    assert score("*", 2, 3) == 6
+    assert score("max", 2, 3) == 3
+    assert score("min", 2, 3) == 2
+    assert score("?", 2, 3) == 0
+}

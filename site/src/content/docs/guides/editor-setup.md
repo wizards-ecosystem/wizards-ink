@@ -20,4 +20,11 @@ configuration as contributor setup, and keep the binary and source checkout at t
 revision. If the process exits, inspect stderr and reproduce the issue with `wzi check`
 before filing a compiler defect.
 
+The official extension is deferred until Wizzy 1.0. It will be a thin client published to
+the VS Code Marketplace and Open VSX: declarative highlighting plus `wzi lsp`, with no
+bundled or downloaded compiler. It will resolve an explicit `wizzy.server.path` first and
+then `wzi` on `PATH`, verify the project toolchain version, and start the executable server
+only in trusted workspaces. Until that compatibility and cross-platform matrix is held,
+manual LSP configuration is the supported path.
+
 See [LSP behavior](../lsp/) and the canonical [tooling design](../../reference/tooling/).

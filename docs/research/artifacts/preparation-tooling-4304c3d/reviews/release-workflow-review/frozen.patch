@@ -1,0 +1,73 @@
+--- a/.github/workflows/release.yml
++++ b/.github/workflows/release.yml
+@@ -604,7 +604,7 @@
+           wranglerVersion: "4.129.0"
+           command: >-
+             versions upload
+-            --preview-alias=candidate-${{ needs.metadata.outputs.version }}
++            --preview-alias=preview-${{ needs.metadata.outputs.commit }}
+             --tag=candidate-${{ needs.metadata.outputs.version }}-${{ github.run_id }}-${{ github.run_attempt }}
+             --message="candidate ${{ needs.metadata.outputs.tag }} at ${{ needs.metadata.outputs.commit }}"
+       - name: probe the protected candidate
+@@ -645,7 +645,7 @@
+           path: site/dist
+       - name: recheck the downloaded publication artifact
+         working-directory: site
+-        run: pnpm docs:machine:check
++        run: node scripts/check-machine-docs.mjs
+       - id: upload
+         name: upload the checked publication artifact
+         uses: cloudflare/wrangler-action@da0e0dfe58b7a431659754fdf3f186c529afbe65 # v3.14.1
+@@ -657,7 +657,7 @@
+           wranglerVersion: "4.129.0"
+           command: >-
+             versions upload
+-            --preview-alias=release-${{ needs.metadata.outputs.version }}
++            --preview-alias=release-${{ needs.metadata.outputs.commit }}
+             --tag=release-${{ needs.metadata.outputs.version }}-${{ github.run_id }}-${{ github.run_attempt }}
+             --message="release ${{ needs.metadata.outputs.tag }} at ${{ needs.metadata.outputs.commit }}"
+       - name: probe the exact publication version before promotion
+--- a/scripts/test_agent_rehearsal_workflow.py
++++ b/scripts/test_agent_rehearsal_workflow.py
+@@ -101,6 +101,28 @@
+         self.assertIn('if [ "$RELEASE_PRERELEASE" = true ]; then', publish)
+         self.assertNotIn('*-*)', publish)
+ 
++    def test_worker_aliases_fit_the_actual_worker_dns_label(self):
++        wrangler = WORKFLOW.parents[2] / "site/wrangler.jsonc"
++        worker = re.search(r'"name":\s*"([^"]+)"', wrangler.read_text(encoding="utf-8"))[1]
++        source = "0123456789abcdef" * 2 + "01234567"
++        for job, prefix in (("deploy-preview", "preview-"), ("deploy-production", "release-")):
++            with self.subTest(job=job):
++                template = re.search(r"--preview-alias=(.+)", self.jobs[job])[1]
++                alias = template.replace("${{ needs.metadata.outputs.commit }}", source)
++                self.assertEqual(alias, prefix + source)
++                self.assertRegex(alias, r"^[a-z][a-z0-9-]*$")
++                self.assertLessEqual(len(f"{alias}-{worker}"), 63)
++
++    def test_production_artifact_recheck_uses_the_available_node_runtime(self):
++        production = self.jobs["deploy-production"]
++        setup = production.index("uses: actions/setup-node@")
++        check = production.index("name: recheck the downloaded publication artifact")
++        upload = production.index("name: upload the checked publication artifact")
++        self.assertLess(setup, check)
++        self.assertLess(check, upload)
++        self.assertIn("working-directory: site\n        run: node scripts/check-machine-docs.mjs", production[check:upload])
++        self.assertNotIn("pnpm", production[check:upload])
++
+ 
+ if __name__ == "__main__":
+     unittest.main()
+--- a/site/README.md
++++ b/site/README.md
+@@ -163,8 +163,8 @@
+ the tag. Once a prior language level exists, set `WIZZY_PREVIOUS_LANGUAGE_LEVEL` too;
+ packaging then requires its checked-in generated `language-<level>.md` reference. A
+ manual release-workflow run builds a noindex candidate and, when
+-`deploy_preview` is selected, uploads it with the alias `candidate-<version>`. A public
+-tag always does the same before production promotion. The `production` environment
++`deploy_preview` is selected, uploads it with the alias `preview-<full-source-commit>`.
++A public tag always does the same before production promotion. The `production` environment
+ approval occurs before upload. The workflow then probes the protected hosted route with
+ the Access service token; production depends on that successful deployment and probe.
+ 

@@ -21,7 +21,8 @@ def members(root: Path) -> list[tuple[Path, str]]:
     for path in paths:
         if path.is_symlink() or not (path.is_dir() or path.is_file()):
             raise ValueError(f"release input contains an unsupported file: {path}")
-        relative = path.relative_to(root).as_posix()
+        relative_path = path.relative_to(root)
+        relative = "" if relative_path == Path(".") else relative_path.as_posix()
         name = root.name if not relative else f"{root.name}/{relative}"
         result.append((path, name))
     return result

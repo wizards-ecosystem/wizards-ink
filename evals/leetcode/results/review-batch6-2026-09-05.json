@@ -1,0 +1,941 @@
+{
+  "tag": "WZAUDIT",
+  "schema": 1,
+  "date": "2026-09-05",
+  "reviewer": "Independent sixth batch algorithm review",
+  "method": [
+    "Read all thirteen complete existing candidate implementations, helper oracles and tests against all thirteen current primary official problem statements.",
+    "Reviewed original input/output constraints, correctness invariants, arithmetic, representation and materialization costs, copy-on-write implications, workload labels and independent oracle coverage.",
+    "Preserved all 30 existing function bodies and every original workload; corrected three false author expected fleet counts, repaired metadata and added an exact integer-reference comparison.",
+    "Ran no compiler builds, Wizzy commands, benchmarks, algorithm executions or crash/reproduction probes. Validation here consists of static source comparison, JSON checks and source hashing."
+  ],
+  "selection": {
+    "ids": [
+      153,
+      167,
+      217,
+      242,
+      338,
+      347,
+      424,
+      567,
+      704,
+      739,
+      853,
+      875,
+      973
+    ],
+    "count": 13,
+    "basis": "The thirteen assigned existing implementations not covered by prior algorithm-review records."
+  },
+  "independence": {
+    "basis": "New source-level algorithm review, distinct from historical author reports and the prior 150-entry scope/prediction audit.",
+    "new_algorithm_reviews": 13,
+    "prior_150_entry_scope_review_counted_as_new_independence": false,
+    "prior_algorithm_review_ids": [
+      1,
+      3,
+      4,
+      11,
+      15,
+      20,
+      21,
+      22,
+      23,
+      33,
+      36,
+      42,
+      45,
+      48,
+      49,
+      51,
+      53,
+      55,
+      56,
+      74,
+      76,
+      78,
+      84,
+      98,
+      102,
+      104,
+      121,
+      125,
+      128,
+      146,
+      150,
+      155,
+      198,
+      200,
+      206,
+      207,
+      208,
+      213,
+      238,
+      239,
+      271,
+      295,
+      322,
+      743,
+      746,
+      1143
+    ],
+    "prior_review_records": [
+      "results/review-2026-09-05.json",
+      "results/review-batch2-2026-09-05.json",
+      "results/review-batch3-2026-09-05.json",
+      "results/review-batch4-2026-09-05.json",
+      "results/review-batch5-2026-09-05.json"
+    ],
+    "overlap_with_prior_algorithm_reviews": 0,
+    "each_file_counted_once": true
+  },
+  "denominator": {
+    "selected_existing_implementations": 13,
+    "review_records_covering_existing_implementations_after_this_batch": 59,
+    "total_catalog_tasks": 150,
+    "note": "Review coverage counts do not change the catalog denominator or establish full original-scope or executable completion."
+  },
+  "runtime_status": "This review contributes no executable pass credit. Current reviewed hashes require separately source-bound runtime verification; historical author passes and scope research are not execution evidence.",
+  "law_sources": [
+    "docs/decisions/0003-value-semantics-inout.md",
+    "docs/decisions/0051-ranges-are-values.md",
+    "docs/spec/03-types.md",
+    "docs/spec/05-functions.md",
+    "docs/spec/08-strings.md"
+  ],
+  "summary": {
+    "reviewed_files": 13,
+    "primary_statements_read": 13,
+    "source_files_with_header_or_test_repairs": 13,
+    "candidate_wrong_answer_defects_found": 0,
+    "author_test_defects_fixed": 3,
+    "files_with_new_oracle_assertions": 1,
+    "existing_function_bodies_preserved": 30,
+    "existing_function_bodies_changed": 0,
+    "new_oracle_functions": 1,
+    "existing_assertion_statements": 278,
+    "existing_assertions_unchanged": 275,
+    "existing_assertions_with_corrected_expected_values": 3,
+    "new_assertion_statements": 3,
+    "current_assertion_statements": 281,
+    "assertions_weakened": 0,
+    "workloads_reduced": 0,
+    "new_execution_pass_credit": 0
+  },
+  "reviews": [
+    {
+      "id": 153,
+      "file": "problems/lc0153_find_minimum_in_rotated_sorted_array.wzi",
+      "source_sha256_before_review": "f0c6499757553f744cae6c15060848b67784188482c6fcbf9d1ac60b6cc9179a",
+      "source_sha256": "8ccf54f0fd01625df5aefbdc7b267da1ca02c7fba49fc1a508f6ffc43406b28e",
+      "title": "Find Minimum in Rotated Sorted Array",
+      "original_source": {
+        "url": "https://leetcode.com/problems/find-minimum-in-rotated-sorted-array/description/",
+        "accessed": "2026-09-05",
+        "kind": "primary problem statement",
+        "status": "primary-statement-read"
+      },
+      "original_scope": {
+        "input": "A distinct ascending array rotated between one and n times; 1 <= n <= 5,000 and values in [-5,000, 5,000].",
+        "output": "The minimum element, using O(log n) time."
+      },
+      "fidelity": {
+        "assessment": "Faithful search with an explicit Option adapter.",
+        "reasoning": "The minimum remains in the inclusive [lo, hi] interval. A midpoint greater than the final element excludes the left segment; otherwise the midpoint remains a possible minimum and becomes hi. Distinctness justifies both eliminations.",
+        "extensions": [
+          "An empty array returns None.",
+          "Int64-extreme values and oversized lists are additional cases."
+        ],
+        "representation": "Some(value) carries the original scalar answer; immutable List input is not materialized or mutated by the solver."
+      },
+      "complexity": {
+        "time": "O(log n).",
+        "auxiliary_space": "O(1), excluding existing input storage.",
+        "evidence": "Each step halves the remaining index interval. Arithmetic uses bounded indices; comparisons do not subtract input values."
+      },
+      "tests": {
+        "existing": "All three examples, singletons, sorted and rotated arrays, every pivot for sizes 1 through 8, end pivots and extra Int64 boundaries.",
+        "independent_oracle": "The all-pivot small fixtures compare against the List minimum scan, independent of binary-search elimination.",
+        "original_bound_coverage": "Small lawful cases cover all rotation positions. The 20,000-element workload and its values exceed the original bounds and remain intact.",
+        "gaps": [
+          "No isolated maximum-size 5,000-element fixture satisfying the original value bounds.",
+          "No runtime or measured complexity evidence from this review."
+        ]
+      },
+      "repairs": [
+        "Restored the original value constraint in the header.",
+        "Labeled oversized/value-expanded tests as additional stress.",
+        "Replaced historical pass language with pending current-source verification."
+      ],
+      "execution": {
+        "status": "not-run",
+        "source_sha256": "8ccf54f0fd01625df5aefbdc7b267da1ca02c7fba49fc1a508f6ffc43406b28e",
+        "pass_credit": 0,
+        "note": "Static review only; this field describes this review, not any independently recorded subsequent run."
+      },
+      "review_independence": "New algorithm-source review; prior scope classification is not counted as an independent algorithm review.",
+      "status_note": "No candidate defect found by static inspection does not establish complete test coverage or a runtime pass."
+    },
+    {
+      "id": 167,
+      "file": "problems/lc0167_two_sum_ii_input_array_is_sorted.wzi",
+      "source_sha256_before_review": "11af4b766bcedfe74d14480c7ca59840f52caedfd621c9915c5732edd479e5b5",
+      "source_sha256": "07802756596c12e188fcc19b74bf79abb57557b459cfecf4bdea0589f064ed58",
+      "title": "Two Sum II - Input Array Is Sorted",
+      "original_source": {
+        "url": "https://leetcode.com/problems/two-sum-ii-input-array-is-sorted/description/",
+        "accessed": "2026-09-05",
+        "kind": "primary problem statement",
+        "status": "primary-statement-read"
+      },
+      "original_scope": {
+        "input": "A nondecreasing array of 2 to 30,000 integers; both values and target are in [-1,000, 1,000], with exactly one valid pair.",
+        "output": "Distinct one-based indices summing to target, using constant extra space."
+      },
+      "fidelity": {
+        "assessment": "Faithful two-pointer search with a tuple/Option adapter.",
+        "reasoning": "If the endpoint sum is too small, no partner within the interval can complete the left value; if too large, no partner can complete the right value. Advancing the corresponding endpoint preserves any answer. Original-domain sums are within [-2,000, 2,000].",
+        "extensions": [
+          "Empty, missing-answer and multiple-answer inputs are additional cases.",
+          "Some((i, j)) maps to the original two-element answer array; None handles absent pairs."
+        ],
+        "representation": "Input reads share immutable List storage; neither pointer movement nor result construction copies the input elements."
+      },
+      "complexity": {
+        "time": "O(n).",
+        "auxiliary_space": "O(1), excluding existing input storage.",
+        "evidence": "The endpoints converge at most n - 1 steps; collection value semantics do not require an eager deep copy."
+      },
+      "tests": {
+        "existing": "Official examples, repeated values, signs, boundaries and deterministic generated sorted arrays across multiple targets.",
+        "independent_oracle": "Returned pairs are checked directly for distinct valid indices and the target sum; absent results are checked by an all-pairs search.",
+        "original_bound_coverage": "Generated small values exercise legal arithmetic, although many generated cases intentionally lack the unique-answer guarantee. The 100,000-element fixture exceeds original length, values and target bounds.",
+        "gaps": [
+          "No isolated maximum-length legal fixture with a unique pair.",
+          "The helper generator's bounded recurrence fits Int64, but generated cases are finite rather than exhaustive."
+        ]
+      },
+      "repairs": [
+        "Restored target and unique-answer constraints and described the result adapter.",
+        "Replaced the inaccurate claim that by-value passing means values are never copied.",
+        "Labeled expanded size/value/target stress and removed current-pass credit."
+      ],
+      "execution": {
+        "status": "not-run",
+        "source_sha256": "07802756596c12e188fcc19b74bf79abb57557b459cfecf4bdea0589f064ed58",
+        "pass_credit": 0,
+        "note": "Static review only; this field describes this review, not any independently recorded subsequent run."
+      },
+      "review_independence": "New algorithm-source review; prior scope classification is not counted as an independent algorithm review.",
+      "status_note": "No candidate defect found by static inspection does not establish complete test coverage or a runtime pass."
+    },
+    {
+      "id": 217,
+      "file": "problems/lc0217_contains_duplicate.wzi",
+      "source_sha256_before_review": "a886f141177531df0fe469f97d517d3f30110bdfb2bb3871c0d361af476540d4",
+      "source_sha256": "2a02e978ef4b13c9c4a19b6026b49215efb9602641ad73edd0ddf39a21777f85",
+      "title": "Contains Duplicate",
+      "original_source": {
+        "url": "https://leetcode.com/problems/contains-duplicate/description/",
+        "accessed": "2026-09-05",
+        "kind": "primary problem statement",
+        "status": "primary-statement-read"
+      },
+      "original_scope": {
+        "input": "An integer array of length 1 to 100,000 with values between -1,000,000,000 and 1,000,000,000.",
+        "output": "Whether any value occurs at least twice."
+      },
+      "fidelity": {
+        "assessment": "Faithful value-array interface.",
+        "reasoning": "Before each insertion, the set contains exactly the previously visited values. A successful membership check is therefore a duplicate witness; reaching the end without one proves every input value distinct.",
+        "extensions": [
+          "The empty array returns false.",
+          "Int64 extrema and an appended 100,001st element are additional cases."
+        ],
+        "representation": "The scalar-key Set retains at most one entry per distinct input value; input reads do not force copy-on-write."
+      },
+      "complexity": {
+        "time": "Expected O(n), with early return at the first duplicate.",
+        "auxiliary_space": "O(u) for u distinct visited values, bounded by O(n).",
+        "evidence": "One membership query and at most one insertion per visited element; hash-table costs are expected/amortized rather than a measured worst-case guarantee."
+      },
+      "tests": {
+        "existing": "All three examples, repeated endpoints, negatives, all-equal values, extreme extensions and large constructed lists.",
+        "independent_oracle": "Known constructed expected results; no separate algorithmic oracle or generated differential comparison.",
+        "original_bound_coverage": "The 100,000-distinct-element case is lawful. Appending a duplicate produces an additional 100,001-element case; repeated cycling returns after the first repeated value.",
+        "gaps": [
+          "No independent exhaustive small-input oracle.",
+          "The large repeating case does not demonstrate traversal of the entire list or measured scaling."
+        ]
+      },
+      "repairs": [
+        "Qualified hash-based time as expected O(n).",
+        "Made current-source runtime status pending."
+      ],
+      "execution": {
+        "status": "not-run",
+        "source_sha256": "2a02e978ef4b13c9c4a19b6026b49215efb9602641ad73edd0ddf39a21777f85",
+        "pass_credit": 0,
+        "note": "Static review only; this field describes this review, not any independently recorded subsequent run."
+      },
+      "review_independence": "New algorithm-source review; prior scope classification is not counted as an independent algorithm review.",
+      "status_note": "No candidate defect found by static inspection does not establish complete test coverage or a runtime pass."
+    },
+    {
+      "id": 242,
+      "file": "problems/lc0242_valid_anagram.wzi",
+      "source_sha256_before_review": "4fc9c2db9f8741e586f3b8a9af0dc54d77952ec7064aee21bf187461e04dd62b",
+      "source_sha256": "3d876933e76062fd533ae24a9a5746cd2ece7aab9a6eec5f6e58c8e56af02aed",
+      "title": "Valid Anagram",
+      "original_source": {
+        "url": "https://leetcode.com/problems/valid-anagram/description/",
+        "accessed": "2026-09-05",
+        "kind": "primary problem statement",
+        "status": "primary-statement-read"
+      },
+      "original_scope": {
+        "input": "Two lowercase English-letter strings, each of length 1 to 50,000.",
+        "output": "Whether the strings have identical character multiplicities; arbitrary Unicode is a separate follow-up."
+      },
+      "fidelity": {
+        "assessment": "Faithful to the original lowercase-letter problem.",
+        "reasoning": "Unequal character lengths cannot be anagrams. With equal lengths, incrementing one string's 26 counts and decrementing the other's leaves all zero exactly when their multisets match.",
+        "extensions": [
+          "Empty strings are supported.",
+          "The separate arbitrary-Unicode follow-up is not implemented."
+        ],
+        "representation": "chars() produces List<String> values under the string specification. The alphabet table is constant sized, but materialized characters occupy linear storage."
+      },
+      "complexity": {
+        "time": "O(n + m).",
+        "auxiliary_space": "O(n + m) materialized characters in the worst case; only the 26-entry table is O(1).",
+        "evidence": "String character traversal and fixed-alphabet counter updates are linear. No timing or allocation measurement was performed."
+      },
+      "tests": {
+        "existing": "Both examples, multiplicity counterexamples, full alphabet, reordered 49,998-character cycles and exact 50,000-character cases.",
+        "independent_oracle": "Expected counts are constructed directly; no independent sorting or frequency-map oracle.",
+        "original_bound_coverage": "Maximum-length and near-limit cases satisfy the original alphabet and length constraints.",
+        "gaps": [
+          "No independent generated oracle.",
+          "Unicode follow-up coverage is outside this implementation's declared contract."
+        ]
+      },
+      "repairs": [
+        "Corrected the space claim to include chars() materialization.",
+        "Removed an unsupported speed claim from the large-test label.",
+        "Made current-source runtime status pending."
+      ],
+      "execution": {
+        "status": "not-run",
+        "source_sha256": "3d876933e76062fd533ae24a9a5746cd2ece7aab9a6eec5f6e58c8e56af02aed",
+        "pass_credit": 0,
+        "note": "Static review only; this field describes this review, not any independently recorded subsequent run."
+      },
+      "review_independence": "New algorithm-source review; prior scope classification is not counted as an independent algorithm review.",
+      "status_note": "No candidate defect found by static inspection does not establish complete test coverage or a runtime pass."
+    },
+    {
+      "id": 338,
+      "file": "problems/lc0338_counting_bits.wzi",
+      "source_sha256_before_review": "2de46fc837cbd0b02870f1424c4fbbef6c5cd83cc187d70a926fc176326357c4",
+      "source_sha256": "1dbbabc642d880b892ab02b514daa6ab2cf8564ed9f1e89c2581bc5e467e3d09",
+      "title": "Counting Bits",
+      "original_source": {
+        "url": "https://leetcode.com/problems/counting-bits/description/",
+        "accessed": "2026-09-05",
+        "kind": "primary problem statement",
+        "status": "primary-statement-read"
+      },
+      "original_scope": {
+        "input": "An integer n between 0 and 100,000.",
+        "output": "A list of population counts for every integer from 0 through n; the follow-up asks for O(n) time without a built-in population-count routine."
+      },
+      "fidelity": {
+        "assessment": "Faithful dynamic-programming recurrence.",
+        "reasoning": "For positive i, shifting right by one gives an already-computed smaller index; its population count plus the low bit is exactly the answer for i. The initialized zero entry is the base case. The 1..=0 range is empty under ADR-0051.",
+        "extensions": [
+          "n = 131,071 is an additional beyond-bound test."
+        ],
+        "representation": "The answer List is the only size-dependent solver collection; bit operations act on nonnegative Int values."
+      },
+      "complexity": {
+        "time": "O(n).",
+        "auxiliary_space": "O(1) excluding the O(n) required output.",
+        "evidence": "Each output entry uses one prior entry, one shift and one low-bit operation. No built-in population-count function is used."
+      },
+      "tests": {
+        "existing": "Examples, zero, small tables and powers-of-two boundaries; a 131,071 table includes full 17-bit-pattern aggregate checks.",
+        "independent_oracle": "The popcount helper repeatedly clears a set bit, independently checking every value through 4,096.",
+        "original_bound_coverage": "The larger table includes an assertion for index 100,000, but its requested n exceeds the original maximum.",
+        "gaps": [
+          "No direct n = 100,000 invocation.",
+          "The aggregate 17 * 65,536 count is mathematical fixture evidence, not measured linear scaling."
+        ]
+      },
+      "repairs": [
+        "Clarified recurrence, output space and absence of a built-in count operation.",
+        "Relabeled the all-seventeen-bit-pattern workload as additional stress.",
+        "Made current-source runtime status pending."
+      ],
+      "execution": {
+        "status": "not-run",
+        "source_sha256": "1dbbabc642d880b892ab02b514daa6ab2cf8564ed9f1e89c2581bc5e467e3d09",
+        "pass_credit": 0,
+        "note": "Static review only; this field describes this review, not any independently recorded subsequent run."
+      },
+      "review_independence": "New algorithm-source review; prior scope classification is not counted as an independent algorithm review.",
+      "status_note": "No candidate defect found by static inspection does not establish complete test coverage or a runtime pass."
+    },
+    {
+      "id": 347,
+      "file": "problems/lc0347_top_k_frequent_elements.wzi",
+      "source_sha256_before_review": "c9f5528287af16f9b921fcb938202dcec9f1947feef91b6862f81eeb46193d54",
+      "source_sha256": "8580cdb76d786d6b93df62bfbc8fca8c5f7e4d09d5944e510179b34741d2d1ea",
+      "title": "Top K Frequent Elements",
+      "original_source": {
+        "url": "https://leetcode.com/problems/top-k-frequent-elements/description/",
+        "accessed": "2026-09-05",
+        "kind": "primary problem statement",
+        "status": "primary-statement-read"
+      },
+      "original_scope": {
+        "input": "An array of 1 to 100,000 values in [-10,000, 10,000], with 1 <= k <= the number of distinct values and a unique answer set.",
+        "output": "The k most frequent values in any order; the follow-up requires better than O(n log n) time."
+      },
+      "fidelity": {
+        "assessment": "Faithful bucket-frequency algorithm on the original unique-answer contract.",
+        "reasoning": "Map counts place each distinct value in exactly its frequency bucket. Traversing buckets in descending frequency emits the required k values. Insertion-order map iteration gives a deterministic tie extension.",
+        "extensions": [
+          "k == 0 returns an empty list; k above the distinct count returns every value.",
+          "Negative k is outside the declared extension; the old k <= 0 claim was false.",
+          "Tied selection boundaries intentionally exercise a broader contract."
+        ],
+        "representation": "The count map, n + 1 buckets and emitted values require linear storage. Initially shared empty buckets do not retain a growing shared nonempty alias during mutation."
+      },
+      "complexity": {
+        "time": "Expected O(n).",
+        "auxiliary_space": "O(n), including buckets, counts, iteration materialization if any, and output.",
+        "evidence": "One hash update per input and one emission per selected distinct value; the reverse bucket scan has length n. No elapsed-time claim is retained."
+      },
+      "tests": {
+        "existing": "The first two current examples, count ordering, deterministic ties, signs, repeated values and triangular distinct-count fixtures.",
+        "independent_oracle": "Known constructed frequency distributions; no separate sort-by-frequency or all-counts oracle.",
+        "original_bound_coverage": "The 99,681-element triangular case is lawful. The 100,000-element equal-count case with k equal to all distinct values is lawful; choosing only seven tied values is an extension.",
+        "gaps": [
+          "The current official third example is not explicitly included.",
+          "No independent algorithmic oracle.",
+          "Boundary-tie tests do not satisfy the original unique-answer promise."
+        ]
+      },
+      "repairs": [
+        "Corrected k <= 0 metadata to k == 0 without changing the solver.",
+        "Qualified hashing costs and removed an unsupported historical 1.2-second claim.",
+        "Made large-test labels and runtime status explicit."
+      ],
+      "execution": {
+        "status": "not-run",
+        "source_sha256": "8580cdb76d786d6b93df62bfbc8fca8c5f7e4d09d5944e510179b34741d2d1ea",
+        "pass_credit": 0,
+        "note": "Static review only; this field describes this review, not any independently recorded subsequent run."
+      },
+      "review_independence": "New algorithm-source review; prior scope classification is not counted as an independent algorithm review.",
+      "status_note": "No candidate defect found by static inspection does not establish complete test coverage or a runtime pass."
+    },
+    {
+      "id": 424,
+      "file": "problems/lc0424_longest_repeating_character_replacement.wzi",
+      "source_sha256_before_review": "b2c5206ca2566e6853e8e2c1ded6ea0273b0075ca6aea534662e53e04c40ce9b",
+      "source_sha256": "488e1430035b95dd4226e69cd72a75459346f3b2267ea836a78113a6a4720a0a",
+      "title": "Longest Repeating Character Replacement",
+      "original_source": {
+        "url": "https://leetcode.com/problems/longest-repeating-character-replacement/description/",
+        "accessed": "2026-09-05",
+        "kind": "primary problem statement",
+        "status": "primary-statement-read"
+      },
+      "original_scope": {
+        "input": "A string of 1 to 100,000 uppercase English letters and a replacement budget between zero and its length.",
+        "output": "The longest substring that can be made one repeated letter using at most the budget."
+      },
+      "fidelity": {
+        "assessment": "Faithful lazy-maximum sliding window for the answer length.",
+        "reasoning": "The historical maximum frequency never decreases. A step either increases retained length by one or shifts left once and retains its length. A stale frequency can leave the current window invalid, but cannot create a larger length without a feasible witness; it is not a valid-window reconstruction algorithm.",
+        "extensions": [
+          "An empty string and a budget exceeding length are additional cases."
+        ],
+        "representation": "The 26 counts are constant sized; chars() materializes the whole string in a List."
+      },
+      "complexity": {
+        "time": "O(n).",
+        "auxiliary_space": "O(n) materialized character storage, beyond the O(1) counter table.",
+        "evidence": "Each character enters once and leaves at most once. The quadratic test oracle is separate from solver complexity."
+      },
+      "tests": {
+        "existing": "Both examples, changing best letters, zero budget, six 200-character three-letter fixtures and a 150-character full-alphabet fixture over multiple budgets.",
+        "independent_oracle": "brute_force enumerates all substrings with fresh exact counts for each left endpoint; it shares the alphabet encoder but not the lazy maximum or shrink rule.",
+        "original_bound_coverage": "100,000-character alternating, constant and generated binary cases are lawful; the repeated full alphabet is 99,996 characters.",
+        "gaps": [
+          "The generated zero-budget result < 64 is an unexecuted deterministic fixture claim, not established here by exhaustive enumeration.",
+          "No runtime or allocation evidence is produced."
+        ]
+      },
+      "repairs": [
+        "Corrected the claim that the retained window must always be feasible.",
+        "Included chars() in auxiliary space.",
+        "Removed a scaling claim from the large-test label and made verification pending."
+      ],
+      "execution": {
+        "status": "not-run",
+        "source_sha256": "488e1430035b95dd4226e69cd72a75459346f3b2267ea836a78113a6a4720a0a",
+        "pass_credit": 0,
+        "note": "Static review only; this field describes this review, not any independently recorded subsequent run."
+      },
+      "review_independence": "New algorithm-source review; prior scope classification is not counted as an independent algorithm review.",
+      "status_note": "No candidate defect found by static inspection does not establish complete test coverage or a runtime pass."
+    },
+    {
+      "id": 567,
+      "file": "problems/lc0567_permutation_in_string.wzi",
+      "source_sha256_before_review": "f3a92dd929dda45ddba20a5594a02b453115ddbf8ad79137ee5df798f4285ef7",
+      "source_sha256": "bbcbeac4717e79062998bc8105a2719439cd52d9eb36f430ffd3b59be26db826",
+      "title": "Permutation in String",
+      "original_source": {
+        "url": "https://leetcode.com/problems/permutation-in-string/description/",
+        "accessed": "2026-09-05",
+        "kind": "primary problem statement",
+        "status": "primary-statement-read"
+      },
+      "original_scope": {
+        "input": "Two lowercase English-letter strings, each between 1 and 10,000 characters.",
+        "output": "Whether some permutation of the first string is a contiguous substring of the second."
+      },
+      "fidelity": {
+        "assessment": "Faithful fixed-width frequency-balance window.",
+        "reasoning": "Each balance equals the current window count minus the pattern count. shift reports exactly the change in the number of nonzero balances. Testing zero before every slide and after the final slide covers every window; entering and leaving equal letters cancel correctly.",
+        "extensions": [
+          "An empty pattern is included in every text.",
+          "Characters outside the lowercase alphabet are outside the solver contract."
+        ],
+        "representation": "Both chars() calls materialize character Lists; the fixed balance table and initial filter do not make total auxiliary storage constant."
+      },
+      "complexity": {
+        "time": "O(m + n).",
+        "auxiliary_space": "O(m + n) character storage, plus O(1) fixed-alphabet counters.",
+        "evidence": "Initial construction and one constant-sized pair of balance updates per slide; no string indexing or repeated whole-window recount occurs."
+      },
+      "tests": {
+        "existing": "Both examples, one-character inputs, width mismatch, multiplicity, first and last windows, repeated letters and near misses.",
+        "independent_oracle": "Hand-constructed multiset witnesses and contradictions; no independently sorted-window or exhaustive permutation oracle.",
+        "original_bound_coverage": "Both 10,000-character maximum-length inputs occur in lawful z/y cases. The 100,000-character cycle and alternating texts remain additional stress.",
+        "gaps": [
+          "No generated differential oracle.",
+          "Several large text cases exceed the original 10,000-character bound."
+        ]
+      },
+      "repairs": [
+        "Corrected constant-space metadata to include both materialized strings.",
+        "Distinguished original maximum cases from additional long-text stress.",
+        "Made current-source verification pending."
+      ],
+      "execution": {
+        "status": "not-run",
+        "source_sha256": "bbcbeac4717e79062998bc8105a2719439cd52d9eb36f430ffd3b59be26db826",
+        "pass_credit": 0,
+        "note": "Static review only; this field describes this review, not any independently recorded subsequent run."
+      },
+      "review_independence": "New algorithm-source review; prior scope classification is not counted as an independent algorithm review.",
+      "status_note": "No candidate defect found by static inspection does not establish complete test coverage or a runtime pass."
+    },
+    {
+      "id": 704,
+      "file": "problems/lc0704_binary_search.wzi",
+      "source_sha256_before_review": "573f6903f225340108995a726476d7b6693e709bef92cb83956fd61ffeb0de1f",
+      "source_sha256": "b6cd36402be69a4626aebf998e034db34bb4442d81577c879e6222fabfb7afc1",
+      "title": "Binary Search",
+      "original_source": {
+        "url": "https://leetcode.com/problems/binary-search/description/",
+        "accessed": "2026-09-05",
+        "kind": "primary problem statement",
+        "status": "primary-statement-read"
+      },
+      "original_scope": {
+        "input": "A strictly increasing array of 1 to 10,000 distinct integers, with both values and target strictly between -10,000 and 10,000.",
+        "output": "The target index, or -1 if absent, using O(log n) time."
+      },
+      "fidelity": {
+        "assessment": "Faithful half-open search with an Option result adapter.",
+        "reasoning": "The possible answer remains in [lo, hi). The midpoint equality returns its index; lower and upper comparisons exclude exactly the impossible segment. lo + (hi - lo) / 2 avoids summing endpoint indices.",
+        "extensions": [
+          "The empty array returns None.",
+          "Boundary values equal to +/-10,000 and larger constructed values are additional inputs."
+        ],
+        "representation": "Some(index) corresponds to the original index and None to -1; no input mutation or collection materialization."
+      },
+      "complexity": {
+        "time": "O(log n).",
+        "auxiliary_space": "O(1), excluding input storage.",
+        "evidence": "Each iteration removes at least half of the current interval; index arithmetic remains bounded by input length."
+      },
+      "tests": {
+        "existing": "Both examples, singleton and absent cases, every present index and interleaved absent value for sizes 1 through 8, signs and endpoints.",
+        "independent_oracle": "Known constructed positions and gaps; no independent linear-search helper.",
+        "original_bound_coverage": "Small original-domain fixtures are present. The 50,000-element even-number list exceeds both length and value bounds.",
+        "gaps": [
+          "No isolated maximum-length 10,000-element case satisfying the strict value range.",
+          "No generated differential search oracle."
+        ]
+      },
+      "repairs": [
+        "Corrected original length and strict numeric constraints.",
+        "Documented the Option adapter.",
+        "Relabeled numeric-boundary and large workloads as extensions and made verification pending."
+      ],
+      "execution": {
+        "status": "not-run",
+        "source_sha256": "b6cd36402be69a4626aebf998e034db34bb4442d81577c879e6222fabfb7afc1",
+        "pass_credit": 0,
+        "note": "Static review only; this field describes this review, not any independently recorded subsequent run."
+      },
+      "review_independence": "New algorithm-source review; prior scope classification is not counted as an independent algorithm review.",
+      "status_note": "No candidate defect found by static inspection does not establish complete test coverage or a runtime pass."
+    },
+    {
+      "id": 739,
+      "file": "problems/lc0739_daily_temperatures.wzi",
+      "source_sha256_before_review": "53506bbfdebd25104b7325b9156913d27fcf775f7f1fadba24c78f87913bd2f0",
+      "source_sha256": "f98df1139bb8566aea61374d644a350326166a321dd41b3460768743da9221ff",
+      "title": "Daily Temperatures",
+      "original_source": {
+        "url": "https://leetcode.com/problems/daily-temperatures/description/",
+        "accessed": "2026-09-05",
+        "kind": "primary problem statement",
+        "status": "primary-statement-read"
+      },
+      "original_scope": {
+        "input": "A list of 1 to 100,000 daily temperatures, each from 30 to 100.",
+        "output": "For each day, the number of days until a strictly warmer temperature, or zero when none follows."
+      },
+      "fidelity": {
+        "assessment": "Faithful monotone pending-index stack.",
+        "reasoning": "Pending indices have nonincreasing temperatures. A new strictly warmer value resolves popped indices at their first warmer day because every intervening day failed that comparison. Equal temperatures remain pending; unresolved entries keep zero.",
+        "extensions": [
+          "An empty input returns an empty answer."
+        ],
+        "representation": "The index stack and result List grow linearly; input reads do not require a copied input buffer."
+      },
+      "complexity": {
+        "time": "O(n).",
+        "auxiliary_space": "O(n) pending stack, plus O(n) output.",
+        "evidence": "Each index is pushed once and popped at most once; the nested while loop does not imply quadratic solver work."
+      },
+      "tests": {
+        "existing": "All three examples, equal plateaus, monotone values, local peaks and five 2,000-element generated cases.",
+        "independent_oracle": "daily_temperatures_by_scan checks each later day in order and selects the first warmer one; it is independent of the stack invariant.",
+        "original_bound_coverage": "All 100,000-element descending-cycle, rising-cycle and late-warmer plateau cases satisfy the original temperature bounds.",
+        "gaps": [
+          "Only five deterministic generated cases are compared with the quadratic oracle.",
+          "No elapsed-time or allocation measurement is claimed."
+        ]
+      },
+      "repairs": [
+        "Replaced an unmeasured scaling claim with a descriptive maximum-length test label.",
+        "Made current-source verification pending."
+      ],
+      "execution": {
+        "status": "not-run",
+        "source_sha256": "f98df1139bb8566aea61374d644a350326166a321dd41b3460768743da9221ff",
+        "pass_credit": 0,
+        "note": "Static review only; this field describes this review, not any independently recorded subsequent run."
+      },
+      "review_independence": "New algorithm-source review; prior scope classification is not counted as an independent algorithm review.",
+      "status_note": "No candidate defect found by static inspection does not establish complete test coverage or a runtime pass."
+    },
+    {
+      "id": 853,
+      "file": "problems/lc0853_car_fleet.wzi",
+      "source_sha256_before_review": "f9ebde309496bad44413bfb77d579b76c29fdc0ba7bc5ebd8a299c569ce5f009",
+      "source_sha256": "2eb2ebadb86e81b1dcc1b7b256985644729c904cabc218fdfd6e1231922c3260",
+      "title": "Car Fleet",
+      "original_source": {
+        "url": "https://leetcode.com/problems/car-fleet/description/",
+        "accessed": "2026-09-05",
+        "kind": "primary problem statement",
+        "status": "primary-statement-read"
+      },
+      "original_scope": {
+        "input": "Between 1 and 100,000 cars at distinct positions below a target from 1 to 1,000,000; every speed is from 1 to 1,000,000.",
+        "output": "The number of fleets reaching the target without passing; catching a fleet at the target counts as joining it."
+      },
+      "fidelity": {
+        "assessment": "Faithful descending-position arrival-time algorithm; three historical author expectations were incorrect.",
+        "reasoning": "Reading cars nearest the target first, an arrival no later than the current fleet leader joins that fleet; a later arrival creates a new fleet. Fleet times are strict suffix maxima of free arrival times. A fast rear car cannot pass a slower fleet it catches.",
+        "extensions": [
+          "An empty car list returns zero."
+        ],
+        "representation": "Position/speed tuples and a fleet-time List use O(n) storage. Float ratios are rounded rather than exact: for unequal positive integer ratios a/b and c/d within these bounds, relative separation is |ad - bc| / max(ad, bc) >= 10^-12. This exceeds binary64 rounding error; equal exact ratios round equally."
+      },
+      "complexity": {
+        "time": "O(n log n).",
+        "auxiliary_space": "O(n), including car materialization, sort keys/storage and fleet times.",
+        "evidence": "One sort and one scan. The new small-input reference uses O(n^2) comparisons and O(1) workspace; integer cross-products are at most 10^12 within original bounds."
+      },
+      "tests": {
+        "existing": "All three examples, ties at the target, varied input order and large equal-speed, catching and alternating-speed fleets.",
+        "independent_oracle": "New car_fleet_exact compares every car against every car ahead using integer cross-products; it uses no sort, Float or fleet stack. Eight deterministic 31-car permutations compare both algorithms. Two new near-equal-ratio cases differ by one in their exact cross-products.",
+        "original_bound_coverage": "The existing 100,000-car fixtures and all new comparisons satisfy original position, speed and target constraints.",
+        "gaps": [
+          "The new oracle shares the mathematical arrival characterization, but not the numeric representation or traversal algorithm.",
+          "No continuous-motion simulation, exhaustive floating-bound enumeration or executable verification is claimed."
+        ]
+      },
+      "repairs": [
+        "Corrected the original minimum car count and the claim that Float arrival ratios are exact.",
+        "Corrected target 1,000,000; positions [0, 1]; speeds [1,000,000, 999,999]: expected 2 -> 1, since both free arrival times equal one.",
+        "Corrected target 100; positions [0, 50, 60, 70]; speeds [1,000,000, 1, 1, 1]: expected 1 -> 3; the fast rear car joins the nearest slow fleet without passing the other two.",
+        "Corrected target 100; positions [99, 0, 1, 2]; speeds [1,000,000, 1, 1, 1]: expected 2 -> 4; all four arrival times start separate fleets.",
+        "Preserved every original workload and candidate function body; added one exact all-pairs reference and three assertion statements.",
+        "Made status and findings explicit and removed a measured-scaling implication from the maximum-size label."
+      ],
+      "execution": {
+        "status": "not-run",
+        "source_sha256": "2eb2ebadb86e81b1dcc1b7b256985644729c904cabc218fdfd6e1231922c3260",
+        "pass_credit": 0,
+        "note": "Static review only; this field describes this review, not any independently recorded subsequent run."
+      },
+      "review_independence": "New algorithm-source review; prior scope classification is not counted as an independent algorithm review.",
+      "status_note": "No candidate defect found by static inspection does not establish complete test coverage or a runtime pass."
+    },
+    {
+      "id": 875,
+      "file": "problems/lc0875_koko_eating_bananas.wzi",
+      "source_sha256_before_review": "2005f2bc9da58f21bff720af0a80c0448ebc1cba8a817cdcac0f5054c9ac892e",
+      "source_sha256": "b2973b5b05c3ca5ccf3bb60100f69888f564b5fa1530f6aa24c21f4d7435cd23",
+      "title": "Koko Eating Bananas",
+      "original_source": {
+        "url": "https://leetcode.com/problems/koko-eating-bananas/description/",
+        "accessed": "2026-09-05",
+        "kind": "primary problem statement",
+        "status": "primary-statement-read"
+      },
+      "original_scope": {
+        "input": "From 1 to 10,000 positive piles, each at most 1,000,000,000, and an hour budget between the pile count and 1,000,000,000.",
+        "output": "The minimum positive integer eating speed that finishes every pile within the budget, spending whole hours on each pile."
+      },
+      "fidelity": {
+        "assessment": "Faithful lower-bound search on a monotone feasibility predicate.",
+        "reasoning": "The maximum pile is a feasible upper speed when h is at least the number of piles. Total ceiling hours decrease monotonically with speed, so binary search keeps the first feasible value. The ceiling numerator is at most 1,999,999,999 and total hours at most 10^13, both fitting Int64.",
+        "extensions": [
+          "Some(speed) carries the original scalar answer.",
+          "An impossible h below pile count returns None; empty nonnegative-budget cases return Some(1)."
+        ],
+        "representation": "Repeated hours checks read the existing List without materializing another collection or mutating shared input."
+      },
+      "complexity": {
+        "time": "O(n log M), where M is the largest pile.",
+        "auxiliary_space": "O(1), excluding input storage.",
+        "evidence": "Each feasibility scan visits all piles; the speed interval halves until one value remains."
+      },
+      "tests": {
+        "existing": "All three examples, ceiling boundaries, billion-banana piles and multiple original-domain hour budgets over 10,000 piles.",
+        "independent_oracle": "is_minimal_speed checks feasibility at the answer and failure at its predecessor, independently of binary-search control flow. It shares hours_needed and therefore is not independent of the ceiling formula.",
+        "original_bound_coverage": "Maximum pile size and maximum pile count are present together in lawful fixtures; all-one and varied-pile cases add distinct shapes.",
+        "gaps": [
+          "No independent exhaustive small-speed oracle or alternative ceiling arithmetic.",
+          "The minimality helper assumes a positive candidate; unexpected None falls back to zero and fails the test rather than establishing a valid result."
+        ]
+      },
+      "repairs": [
+        "Clarified constant auxiliary workspace.",
+        "Replaced a performance label with the actual maximum-size/hour-budget coverage.",
+        "Made current-source verification pending."
+      ],
+      "execution": {
+        "status": "not-run",
+        "source_sha256": "b2973b5b05c3ca5ccf3bb60100f69888f564b5fa1530f6aa24c21f4d7435cd23",
+        "pass_credit": 0,
+        "note": "Static review only; this field describes this review, not any independently recorded subsequent run."
+      },
+      "review_independence": "New algorithm-source review; prior scope classification is not counted as an independent algorithm review.",
+      "status_note": "No candidate defect found by static inspection does not establish complete test coverage or a runtime pass."
+    },
+    {
+      "id": 973,
+      "file": "problems/lc0973_k_closest_points_to_origin.wzi",
+      "source_sha256_before_review": "5eefcab68da2a8b7222c65de6010e6d9370cc599da5d3cd985e6059f4ebe198f",
+      "source_sha256": "8cfd0f7db6d1c76b1c188405494af86b47dd57b99a475892dde542ec9a5a03c5",
+      "title": "K Closest Points to Origin",
+      "original_source": {
+        "url": "https://leetcode.com/problems/k-closest-points-to-origin/description/",
+        "accessed": "2026-09-05",
+        "kind": "primary problem statement",
+        "status": "primary-statement-read"
+      },
+      "original_scope": {
+        "input": "Between 1 and 10,000 two-dimensional integer points with coordinates in [-10,000, 10,000], and 1 <= k <= n.",
+        "output": "The k points nearest the origin in any order; the answer is unique except for ordering."
+      },
+      "fidelity": {
+        "assessment": "Faithful bounded farthest-first heap with a tuple representation adapter.",
+        "reasoning": "The min-heap key Desc(squared distance) puts the farthest retained point first. After each insertion, removing that point when size exceeds k preserves exactly the k nearest seen points. Reverse extraction orders the output by increasing distance.",
+        "extensions": [
+          "Empty input, k outside 1..=n and tied selection boundaries are broader cases.",
+          "Duplicate coordinates remain a multiset; tuple points replace two-element arrays."
+        ],
+        "representation": "Both heap and output hold O(k) scalar tuples within the original k bound. Squared distances are at most 200,000,000, safely within Int64; no square root is required."
+      },
+      "complexity": {
+        "time": "O(n log(k + 1)), including the k = 1 case.",
+        "auxiliary_space": "O(k) retained heap and O(k) output.",
+        "evidence": "Each input causes one insertion and at most one removal; existing input storage is read without mutation. No sorting of all n input points is introduced."
+      },
+      "tests": {
+        "existing": "Both examples, signs, nearest-first extraction, all retained points, duplicates, ties and extreme original coordinates.",
+        "independent_oracle": "Hand-constructed expected points and distances; distances shares the same squared-distance arithmetic and is not an independent selection oracle.",
+        "original_bound_coverage": "Corner values reach the exact legal maximum squared distance. The 100,000-point descending-distance fixture exceeds original count and coordinate bounds.",
+        "gaps": [
+          "No independent full-sort or all-pairs rank oracle.",
+          "The tied ring checks size and distances without checking source membership.",
+          "No isolated maximum-count 10,000-point fixture satisfying original coordinate bounds."
+        ]
+      },
+      "repairs": [
+        "Corrected squared distance from a strict bound to an inclusive 200,000,000 maximum.",
+        "Used log(k + 1) so the time expression covers k = 1.",
+        "Labeled the large fixture as additional point-count/coordinate stress and made verification pending."
+      ],
+      "execution": {
+        "status": "not-run",
+        "source_sha256": "8cfd0f7db6d1c76b1c188405494af86b47dd57b99a475892dde542ec9a5a03c5",
+        "pass_credit": 0,
+        "note": "Static review only; this field describes this review, not any independently recorded subsequent run."
+      },
+      "review_independence": "New algorithm-source review; prior scope classification is not counted as an independent algorithm review.",
+      "status_note": "No candidate defect found by static inspection does not establish complete test coverage or a runtime pass."
+    }
+  ],
+  "validation": {
+    "kind": "static-only",
+    "function_body_comparison": "Compared every original top-level function against its current body; all 30 were byte-for-byte identical after normalizing file line endings.",
+    "original_test_comparison": "Compared all original test bodies after ignoring comments, whitespace and changed test labels. Every input construction, loop bound and assertion was retained; only the three documented LC0853 expected values changed.",
+    "new_test_inventory": "LC0853 adds one exact all-pairs integer reference, two explicit near-ratio assertions and one oracle-comparison assertion executed by a future run for each of eight generated 31-car permutations.",
+    "source_hashes": "SHA-256 of actual source file bytes, before and after review; filenames are portable suite-relative paths.",
+    "per_file_preservation": [
+      {
+        "id": 153,
+        "existing_functions": 2,
+        "function_bodies_unchanged": true,
+        "existing_test_bodies_preserved_except_three_corrected_expectations": true,
+        "assertions_before": 19,
+        "assertions_after": 19
+      },
+      {
+        "id": 167,
+        "existing_functions": 3,
+        "function_bodies_unchanged": true,
+        "existing_test_bodies_preserved_except_three_corrected_expectations": true,
+        "assertions_before": 28,
+        "assertions_after": 28
+      },
+      {
+        "id": 217,
+        "existing_functions": 1,
+        "function_bodies_unchanged": true,
+        "existing_test_bodies_preserved_except_three_corrected_expectations": true,
+        "assertions_before": 19,
+        "assertions_after": 19
+      },
+      {
+        "id": 242,
+        "existing_functions": 2,
+        "function_bodies_unchanged": true,
+        "existing_test_bodies_preserved_except_three_corrected_expectations": true,
+        "assertions_before": 19,
+        "assertions_after": 19
+      },
+      {
+        "id": 338,
+        "existing_functions": 2,
+        "function_bodies_unchanged": true,
+        "existing_test_bodies_preserved_except_three_corrected_expectations": true,
+        "assertions_before": 15,
+        "assertions_after": 15
+      },
+      {
+        "id": 347,
+        "existing_functions": 1,
+        "function_bodies_unchanged": true,
+        "existing_test_bodies_preserved_except_three_corrected_expectations": true,
+        "assertions_before": 24,
+        "assertions_after": 24
+      },
+      {
+        "id": 424,
+        "existing_functions": 4,
+        "function_bodies_unchanged": true,
+        "existing_test_bodies_preserved_except_three_corrected_expectations": true,
+        "assertions_before": 25,
+        "assertions_after": 25
+      },
+      {
+        "id": 567,
+        "existing_functions": 3,
+        "function_bodies_unchanged": true,
+        "existing_test_bodies_preserved_except_three_corrected_expectations": true,
+        "assertions_before": 26,
+        "assertions_after": 26
+      },
+      {
+        "id": 704,
+        "existing_functions": 2,
+        "function_bodies_unchanged": true,
+        "existing_test_bodies_preserved_except_three_corrected_expectations": true,
+        "assertions_before": 25,
+        "assertions_after": 25
+      },
+      {
+        "id": 739,
+        "existing_functions": 3,
+        "function_bodies_unchanged": true,
+        "existing_test_bodies_preserved_except_three_corrected_expectations": true,
+        "assertions_before": 22,
+        "assertions_after": 22
+      },
+      {
+        "id": 853,
+        "existing_functions": 1,
+        "function_bodies_unchanged": true,
+        "existing_test_bodies_preserved_except_three_corrected_expectations": true,
+        "assertions_before": 20,
+        "assertions_after": 23
+      },
+      {
+        "id": 875,
+        "existing_functions": 3,
+        "function_bodies_unchanged": true,
+        "existing_test_bodies_preserved_except_three_corrected_expectations": true,
+        "assertions_before": 19,
+        "assertions_after": 19
+      },
+      {
+        "id": 973,
+        "existing_functions": 3,
+        "function_bodies_unchanged": true,
+        "existing_test_bodies_preserved_except_three_corrected_expectations": true,
+        "assertions_before": 17,
+        "assertions_after": 17
+      }
+    ],
+    "compiler_builds_run": 0,
+    "wizzy_commands_run": 0,
+    "algorithm_executions_run": 0,
+    "limitations": "No compiler syntax/format gate or executable assertion check was performed by this static review. Timing, allocations and compiler/backend performance remain unmeasured here."
+  },
+  "remaining": [
+    "Run required compiler/source checks and source-bound executable verification separately; this review cannot promote any task to an executable pass.",
+    "Several retained stress workloads exceed original bounds; individual reviews identify which lawful maximum cases are still absent.",
+    "Independent algorithmic oracles are absent or partial for several files; those gaps remain explicit rather than being inferred away from large test sizes.",
+    "LC0853's three corrected expected values and newly added reference comparisons need execution against the current attested compiler.",
+    "All 59 implemented files having a source review does not mean all 150 catalog problems are implemented, faithful at full original bounds or executable."
+  ]
+}

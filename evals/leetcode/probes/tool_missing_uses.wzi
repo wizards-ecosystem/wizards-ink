@@ -1,0 +1,9 @@
+// WZAUDIT: tooling. A function that prints without a `uses` clause: expects `check` to report `missing-effect` and `fix` to insert `uses io`.
+
+fn shout(s: String) {
+    print("{s}!")
+}
+
+fn main() uses io {
+    shout("hi")
+}

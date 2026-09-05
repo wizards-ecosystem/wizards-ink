@@ -1,0 +1,86 @@
+// WZAUDIT: scratch probe for lc0036, prints every seed whose poisoned puzzle is not caught where expected.
+
+fn first_conflict(board: List<List<String>>) -> (Int, Int)? {
+    var rows = Set<(Int, String)>()
+    var cols = Set<(Int, String)>()
+    var boxes = Set<(Int, String)>()
+    for r in 0..board.len() {
+        let row = board[r]
+        for c in 0..row.len() {
+            let cell = row[c]
+            if cell == "." {
+                continue
+            }
+            let b = r / 3 * 3 + c / 3
+            if rows.contains((r, cell)) || cols.contains((c, cell))
+                || boxes.contains((b, cell)) {
+                return Some((r, c))
+            }
+            rows.add((r, cell))
+            cols.add((c, cell))
+            boxes.add((b, cell))
+        }
+    }
+    None
+}
+
+fn next_state(state: Int) -> Int {
+    (state * 1103515245 + 12345) % 2147483648
+}
+
+fn solved_grid(seed: Int) -> List<List<String>> {
+    var digits = [1, 2, 3, 4, 5, 6, 7, 8, 9]
+    var state = seed
+    for k in 0..8 {
+        let i = 8 - k
+        state = next_state(state)
+        digits.swap(i, state % (i + 1))
+    }
+    var grid = filled(9, filled(9, "."))
+    for r in 0..9 {
+        for c in 0..9 {
+            grid[r][c] = "{digits[(r * 3 + r / 3 + c) % 9]}"
+        }
+    }
+    grid
+}
+
+fn with_holes(grid: List<List<String>>, seed: Int) -> List<List<String>> {
+    var puzzle = grid
+    var state = seed
+    for r in 0..9 {
+        for c in 0..9 {
+            state = next_state(state)
+            if state % 2 == 0 {
+                puzzle[r][c] = "."
+            }
+        }
+    }
+    puzzle
+}
+
+fn show(label: String, grid: List<List<String>>) uses io {
+    print(label)
+    for row in grid {
+        print(row.join(""))
+    }
+}
+
+fn main() uses io {
+    for seed in 0..200 {
+        let full = solved_grid(seed)
+        var puzzle = with_holes(full, seed)
+        let before = first_conflict(puzzle)
+        let r = seed % 9
+        let c1 = seed / 9 % 9
+        let c2 = (c1 + 1 + seed / 81 % 8) % 9
+        puzzle[r][c1] = full[r][c1]
+        puzzle[r][c2] = full[r][c1]
+        let actual = first_conflict(puzzle)
+        let expected = Some((r, max(c1, c2)))
+        if actual != expected || before != None {
+            print("seed={seed} r={r} c1={c1} c2={c2} before={before} actual={actual} expected={expected}")
+            show("poisoned", puzzle)
+        }
+    }
+}

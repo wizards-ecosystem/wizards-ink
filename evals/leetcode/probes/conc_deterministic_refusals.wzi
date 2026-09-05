@@ -1,0 +1,50 @@
+// WZAUDIT: concurrency probe, expected compile refusals under `scope deterministic`.
+// shared_channel_sum spawns senders in a loop on one channel handed in from outside
+// (spec/11: "A spawn inside a loop is a fresh task every turn, so it conflicts with
+// itself unless the channel is allocated in the same loop", expects
+// nondeterministic-channel). timed_sum reads the clock inside the scope (spec/11: "it may
+// not exercise `time` or `random`"). This file is expected to fail `wzi check`; the
+// diagnostics are the evidence.
+// Audit-suite program, not an accepted example. See evals/leetcode/README.md.
+
+import std.time as time
+
+fn chunk_sum(xs: List<Int>, lo: Int, hi: Int) -> Int {
+    var total = 0
+    for i in lo..hi {
+        total += xs[i]
+    }
+    total
+}
+
+fn send_only(xs: List<Int>, lo: Int, hi: Int, out: Channel<Int>) {
+    out.send(chunk_sum(xs, lo, hi))
+}
+
+fn shared_channel_sum(xs: List<Int>, parts: Int) -> Int {
+    let n = xs.len()
+    let out: Channel<Int> = channel(parts)
+    scope deterministic {
+        for p in 0..parts {
+            let _ = spawn send_only(xs, n * p / parts, n * (p + 1) / parts, out)
+        }
+        var total = 0
+        for _ in 0..parts {
+            total += out.receive() ?? 0
+        }
+        total
+    }
+}
+
+fn timed_sum(xs: List<Int>) -> Int uses time {
+    scope deterministic {
+        let t = spawn chunk_sum(xs, 0, xs.len())
+        let started = time.now_ms()
+        t.join() + started - started
+    }
+}
+
+test "both refusals are compile-time, so this never runs" {
+    assert shared_channel_sum([1, 2, 3, 4], 2) == 10
+    assert timed_sum([1, 2, 3, 4]) == 10
+}

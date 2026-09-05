@@ -13,6 +13,8 @@ const exactRoutes = [
   ["ROADMAP.md", "project/roadmap", "Roadmap"],
   ["CONTRIBUTING.md", "project/contributing", "Contributing"],
   ["GOVERNANCE.md", "project/governance", "Governance"],
+  ["SECURITY.md", "project/security", "Security reporting"],
+  ["SUPPORT.md", "project/support", "Getting help"],
   ["docs/vision.md", "design/vision", "Vision"],
   [
     "docs/os-userland.md",
@@ -123,7 +125,15 @@ const excludedExact = new Map([
 ]);
 
 const excludedPrefixes = [
+  [
+    "docs/research/artifacts/",
+    "raw hashed evidence remains in the repository without documentation transformation",
+  ],
   ["crates/", "crate-local package documentation remains on GitHub"],
+  [
+    "evals/",
+    "retained release-evaluation inputs and evidence stay in the repository",
+  ],
   ["generated/runs/", "generated run logs remain repository evidence"],
   [
     "inbox_notes/",
@@ -132,6 +142,10 @@ const excludedPrefixes = [
   [
     "site/",
     "site implementation and authored pages are loaded directly, not staged as canonical docs",
+  ],
+  [
+    "skills/",
+    "portable agent skills are release artifacts, not canonical reader documentation",
   ],
 ];
 
@@ -152,6 +166,7 @@ for (const name of [
   "news-beats.md",
   "outlets.md",
   "press-kit.md",
+  "site-operations.md",
   "social.md",
 ]) {
   excludedExact.set(
@@ -223,6 +238,7 @@ export async function buildRouteManifest() {
   }));
   for (const group of routeGroups) {
     for (const source of await markdownFiles(group.directory)) {
+      if (exclusionReason(source)) continue;
       routes.push({
         source,
         route: groupRoute(group, source),

@@ -1,0 +1,60 @@
+// WZAUDIT: formatter probe, if/else if chains of five branches in expression and statement form, with a nested chain. Deliberately non-canonical; expects ADR-0108 layout (one group per chain, all branches inline or all multiline) and idempotence.
+// Not an accepted example; `wzi fmt --check` is expected to report this file.
+
+fn grade(score: Int) -> String {
+    if score >= 90 { "A" } else if score >= 80 { "B" } else if score >= 70 { "C" } else if score >= 60 { "D" } else { "F" }
+}
+
+fn bucket(counts: inout List<Int>, value: Int) {
+    if value < 0 { counts[0] += 1 } else if value < 10 { counts[1] += 1 } else if value < 100 { counts[2] += 1 } else if value < 1000 { counts[3] += 1 } else { counts[4] += 1 }
+}
+
+fn corner(r: Int, c: Int, rows: Int, cols: Int) -> String {
+    if r < 0 || r >= rows { "off vertically" } else if c < 0 || c >= cols { "off horizontally" } else {
+        if r == 0 { if c == 0 { "top left" } else if c == cols - 1 { "top right" } else { "top edge" } } else if r == rows - 1 { "bottom row" } else { "interior" }
+    }
+}
+
+fn sign(n: Int) -> Int { if n < 0 { -1 } else if n == 0 { 0 } else { 1 } }
+
+fn step(n: Int) -> Int {
+    if n % 15 == 0 {
+        0
+    } else if n % 5 == 0 { 5 } else if n % 3 == 0 { 3 } else if n % 2 == 0 {
+        2
+    } else { 1 }
+}
+
+test "grade" {
+    assert grade(95) == "A"
+    assert grade(85) == "B"
+    assert grade(75) == "C"
+    assert grade(65) == "D"
+    assert grade(5) == "F"
+}
+
+test "bucket" {
+    var counts = [0, 0, 0, 0, 0]
+    for v in [-3, 4, 40, 400, 4000] {
+        bucket(&counts, v)
+    }
+    assert counts == [1, 1, 1, 1, 1]
+}
+
+test "corner and sign and step" {
+    assert corner(-1, 0, 3, 3) == "off vertically"
+    assert corner(0, 9, 3, 3) == "off horizontally"
+    assert corner(0, 0, 3, 3) == "top left"
+    assert corner(0, 2, 3, 3) == "top right"
+    assert corner(0, 1, 3, 3) == "top edge"
+    assert corner(2, 1, 3, 3) == "bottom row"
+    assert corner(1, 1, 3, 3) == "interior"
+    assert sign(-4) == -1
+    assert sign(0) == 0
+    assert sign(9) == 1
+    assert step(30) == 0
+    assert step(10) == 5
+    assert step(9) == 3
+    assert step(8) == 2
+    assert step(7) == 1
+}

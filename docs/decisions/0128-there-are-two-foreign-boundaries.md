@@ -64,7 +64,7 @@ over the standard library's outer ring ([ADR-0028](0028-stdlib-scope.md)). The s
 stops at `std.http` and `std.json` because that is where the standard library stops. A
 service that stores anything needs SQLite; one that ships anything compressed needs zstd;
 one that runs on the Wizard's OS needs the platform's handle ABI, which
-[os-userland.md](../os-userland.md#1-why-this-is-a-candidate-at-all) section 1 describes.
+[OS-userland study](../research/os-userland-study-2026-09-04.md#1-why-this-is-a-candidate-at-all) section 1 describes.
 Under ADR-0026 each of those is reachable only after being compiled to a component, and
 none of them ships that way.
 

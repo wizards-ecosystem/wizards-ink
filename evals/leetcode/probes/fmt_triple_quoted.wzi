@@ -1,0 +1,56 @@
+// WZAUDIT: formatter probe, triple-quoted strings with holes, at two indentation depths and as a call argument, with the closer at a non-canonical column. ADR-0060 says the body and its closer move together and the text between is never rewritten; the test pins the value so a semantic change would fail after formatting.
+// Not an accepted example; `wzi fmt --check` is expected to report this file.
+
+fn report(name: String, total: Int, items: List<Int>) -> String {
+  """
+  Report for {name}
+    total: {total}
+    items: {items.len()} ({items})
+  done
+  """
+}
+
+fn banner(wide: Bool) -> String {
+    if wide {
+      let text = """
+      ====
+      wide {wide}
+      ====
+      """
+      text
+    } else {
+        "narrow\n"
+    }
+}
+
+fn wrap(body: String) -> String { "[{body}]" }
+
+fn wrapped(n: Int) -> String {
+    wrap("""
+        n is {n}
+        and {n * 2}
+        """)
+}
+
+fn program() -> String {
+    let code = raw"""
+        fn main() {
+            print("hi {x}")
+        }
+        """
+    code
+}
+
+test "report" {
+    assert report("x", 3, [1, 2]) == "Report for x\n  total: 3\n  items: 2 ([1, 2])\ndone\n"
+}
+
+test "banner" {
+    assert banner(true) == "====\nwide true\n====\n"
+    assert banner(false) == "narrow\n"
+}
+
+test "wrapped and program" {
+    assert wrapped(4) == "[n is 4\nand 8\n]"
+    assert program() == "fn main() {{\n    print(\"hi {{x}}\")\n}}\n"
+}

@@ -1,0 +1,130 @@
+// WZAUDIT: LeetCode 49 "Group Anagrams" (Medium, Arrays & Hashing)
+// Audit-suite program, not an accepted example. See evals/leetcode/README.md.
+// Contract: words is a List<String> of lowercase ASCII words (1 <= n <= 10^4, each 0..100
+// chars); answer the anagram groups as List<List<String>>, any order accepted by LeetCode.
+// This solution fixes group order and member order to first appearance so tests are exact.
+// Algorithm: a 26-count key maps to a group index. Expected time is O(total characters +
+// 26n), including empty words; auxiliary keys use O(26g) space for g groups, plus chars()
+// storage for one word and the output. Physical append/copy costs are not measured here.
+// Verification: source-bound records are retained in ../results/.
+// Findings: none
+
+fn letter_counts(word: String) -> List<Int> {
+    var counts = filled(26, 0)
+    for c in word.chars() {
+        counts[c.code_point() - "a".code_point()] += 1
+    }
+    counts
+}
+
+fn group_anagrams(words: List<String>) -> List<List<String>> {
+    var groups = List<List<String>>()
+    var slot = Map<List<Int>, Int>()
+    for word in words {
+        let key = letter_counts(word)
+        match slot[key] {
+            Some(i) => groups[i].push(word)
+            None => {
+                slot[key] = groups.len()
+                groups.push([word])
+            }
+        }
+    }
+    groups
+}
+
+fn rotated(word: String, by: Int) -> String {
+    let cs = word.chars()
+    let cut = by % cs.len()
+    concat(cs.slice(cut..cs.len()), cs.slice(0..cut)).join("")
+}
+
+fn digits_word(n: Int, width: Int) -> String {
+    var letters = List<String>()
+    var rest = n
+    for _ in 0..width {
+        letters.push((rest % 10 + "a".code_point()).character().unwrap())
+        rest = rest / 10
+    }
+    letters.join("")
+}
+
+test "leetcode examples" {
+    assert group_anagrams(["eat", "tea", "tan", "ate", "nat", "bat"])
+        == [["eat", "tea", "ate"], ["tan", "nat"], ["bat"]]
+    assert group_anagrams([""]) == [[""]]
+    assert group_anagrams(["a"]) == [["a"]]
+}
+
+test "empty input and lone words" {
+    assert group_anagrams([]) == []
+    assert group_anagrams(["z"]) == [["z"]]
+    assert group_anagrams(["", ""]) == [["", ""]]
+    assert group_anagrams(["ab", "cd"]) == [["ab"], ["cd"]]
+}
+
+test "adversarial keys" {
+    // equal code-point sums, equal lengths, repeated letters, prefixes, and duplicates
+    let words = [
+        "ac",
+        "bb",
+        "ca",
+        "abd",
+        "bad",
+        "dab",
+        "abcd",
+        "aab",
+        "aba",
+        "abb",
+        "aab",
+        "zz",
+    ]
+    assert group_anagrams(words)
+        == [
+            ["ac", "ca"],
+            ["bb"],
+            ["abd", "bad", "dab"],
+            ["abcd"],
+            ["aab", "aba", "aab"],
+            ["abb"],
+            ["zz"],
+        ]
+    let long = "abcdefghijklmnopqrstuvwxyz".repeat(3)
+    let same = rotated(long, 7)
+    let other = "{long.slice(0..77)}a"
+    assert group_anagrams([long, same, other, long]) == [[long, same, long], [other]]
+}
+
+test "ten thousand words preserve groups and the full input multiset" {
+    // 10,000 words of 13 letters: a 3-letter code for i % 1000 plus a rotated filler,
+    // so the 1,000 codes collapse into the 220 multisets of three digits.
+    var words = List<String>()
+    for i in 0..10000 {
+        words.push("{digits_word(i % 1000, 3)}{rotated("wizardsink", i / 1000)}")
+    }
+    let groups = group_anagrams(words)
+    assert groups.len() == 220
+    var total = 0
+    var seen = Set<List<Int>>()
+    var sorted_keys = Set<String>()
+    var all_members = List<String>()
+    for group in groups {
+        total += group.len()
+        let key = letter_counts(group[0])
+        let sorted_key = group[0].chars().sorted().join("")
+        assert !seen.contains(key)
+        seen.add(key)
+        assert !sorted_keys.contains(sorted_key)
+        sorted_keys.add(sorted_key)
+        for member in group {
+            assert letter_counts(member) == key
+            assert member.chars().sorted().join("") == sorted_key
+            all_members.push(member)
+        }
+    }
+    assert total == 10000
+    assert all_members.sorted() == words.sorted()
+    assert groups[0].len() == 10
+    assert groups[1].len() == 30
+    assert groups.map(fn(g) { g.len() }).max() == Some(60)
+}

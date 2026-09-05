@@ -1,0 +1,14 @@
+// WZAUDIT: probe. Control for vm_depth_limit_recursive_enum: the same depth with only
+// Int frames. Both backends should report `call depth limit reached` cleanly.
+
+fn depth(n: Int) -> Int {
+    if n == 0 { 0 } else { 1 + depth(n - 1) }
+}
+
+test "depth 3990 fits" {
+    assert depth(3990) == 3990
+}
+
+test "depth 4100 exceeds the limit" {
+    assert depth(4100) == 4100
+}

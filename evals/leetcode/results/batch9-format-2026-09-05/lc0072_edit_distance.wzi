@@ -1,0 +1,115 @@
+// WZAUDIT: LeetCode 72 "Edit Distance" (Medium, 2-D DP)
+// Source: https://leetcode.com/problems/edit-distance/description/
+// Contract: lowercase English strings, each of length 0..500; insert, delete or replace.
+// Candidate: O(m * n + m + n) time; a rolling row plus both chars() lists use O(m + n) space.
+// Oracle: breadth-first search of the bounded binary-string edit graph.
+// Verification: source-bound records are retained in ../results/.
+
+fn edit_distance(first: String, second: String) -> Int {
+    let a = first.chars()
+    let b = second.chars()
+    let (longer, shorter) = if a.len() >= b.len() { (a, b) } else { (b, a) }
+    var costs = filled(shorter.len() + 1, 0)
+    for index in 0..costs.len() {
+        costs[index] = index
+    }
+    for row in 1..=longer.len() {
+        var diagonal = costs[0]
+        costs[0] = row
+        for col in 1..=shorter.len() {
+            let above = costs[col]
+            let substitution = if longer[row - 1] == shorter[col - 1] { 0 } else { 1 }
+            costs[col] = min(diagonal + substitution, min(above + 1, costs[col - 1] + 1))
+            diagonal = above
+        }
+    }
+    costs[shorter.len()]
+}
+
+fn edit_neighbors(word: String, bound: Int) -> List<String> {
+    let letters = word.chars()
+    let length = letters.len()
+    var neighbors = List<String>()
+    for index in 0..length {
+        neighbors.push(letters.slice(0..index).concat(letters.slice(index + 1..length)).join(""))
+        for letter in ["a", "b"] {
+            var changed = letters
+            changed[index] = letter
+            neighbors.push(changed.join(""))
+        }
+    }
+    if length < bound {
+        for index in 0..=length {
+            for letter in ["a", "b"] {
+                let inserted = letters.slice(0..index).concat([letter])
+                    .concat(letters.slice(index..length))
+                neighbors.push(inserted.join(""))
+            }
+        }
+    }
+    neighbors
+}
+
+fn edit_graph_distance(first: String, second: String) -> Int? {
+    let bound = max(first.len(), second.len())
+    var frontier = [first]
+    var visited = Set<String>()
+    visited.add(first)
+    var distance = 0
+    while frontier.len() > 0 {
+        var following = List<String>()
+        for word in frontier {
+            if word == second { return Some(distance) }
+            for neighbor in edit_neighbors(word, bound) {
+                if !visited.contains(neighbor) {
+                    visited.add(neighbor)
+                    following.push(neighbor)
+                }
+            }
+        }
+        frontier = following
+        distance += 1
+    }
+    None
+}
+
+test "primary examples" {
+    assert edit_distance("horse", "ros") == 3
+    assert edit_distance("intention", "execution") == 5
+}
+
+test "empty strings and individual edit operations" {
+    assert edit_distance("", "") == 0
+    assert edit_distance("", "a") == 1
+    assert edit_distance("z", "") == 1
+    assert edit_distance("a", "z") == 1
+    assert edit_distance("ab", "a") == 1
+    assert edit_distance("a", "ab") == 1
+    assert edit_distance("abc", "axc") == 1
+    assert edit_distance("ab", "ba") == 2
+}
+
+test "all binary words through length three match edit-graph shortest paths" {
+    let words = ["", "a", "b", "aa", "ab", "ba", "bb", "aaa", "aab", "aba", "abb",
+        "baa", "bab", "bba", "bbb"]
+    var checked = 0
+    for first in words {
+        for second in words {
+            assert Some(edit_distance(first, second)) == edit_graph_distance(first, second)
+            checked += 1
+        }
+    }
+    assert checked == 225
+}
+
+test "full original lengths and alphabet endpoints" {
+    let same = "a".repeat(500)
+    let different = "z".repeat(500)
+    assert edit_distance(same, same) == 0
+    assert edit_distance(same, different) == 500
+    assert edit_distance(same, "") == 500
+    assert edit_distance("", different) == 500
+    assert edit_distance("ab".repeat(250), "ba".repeat(250)) == 2
+    assert edit_distance("{same.slice(0..250)}{different.slice(0..250)}",
+        "{different.slice(0..250)}{same.slice(0..250)}") == 500
+}

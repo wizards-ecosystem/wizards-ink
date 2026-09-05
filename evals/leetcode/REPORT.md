@@ -1,0 +1,216 @@
+<!-- WZAUDIT: evidence report; current preparation remains incomplete. -->
+
+# Wizzy audit report
+
+The recovered audit is incomplete. It establishes useful algorithm coverage and several
+actionable reports, but it does not establish Foundation readiness or a clean
+correctness grade. This report separates the historical run from work being completed
+against the current compiler. The [research method](RESEARCH.md) defines the evidence
+needed for the final assessment.
+
+## Latest complete preparation run
+
+The [72-file run](results/holefits-4304-portfolio-2026-09-05.json) passes all 351 test
+blocks on each backend with a 120-second limit for each process. No failure, panic or
+timeout was recorded; source files, compiler inputs and the executable stayed stable.
+The source is checker checkpoint `4304c3d` plus the separately retained CLI scaffold
+overlay, not a clean-commit release build. The
+[dated manifest](results/preparation-4304c3d-manifest.json) records 72 source-matching
+reviews and passes, with 78 absent implementations in the unchanged 150-task catalog.
+
+[Batch nine](results/review-batch9-2026-09-05.json) independently reviews six new
+implementations, 15 functions, 25 test blocks and 84 assertion statements. Its separate
+cardinality checks confirm the exhaustive finite domains. The
+[header conservation review](results/review-batch10-2026-09-05.json) preserves the
+previous 66 algorithm judgments through comment-only edits; it does not add another
+complete review opinion. All old source bytes, reviews and failed runs remain retained.
+
+WZA-008 and WZA-009 are repaired in `1c23e98`: checked generic bounds now inform resource
+cleanup, and tree place validation ends its temporary alias before mutation. The
+[repair archive](../../docs/research/artifacts/runtime-owner-bounds-f31e56c/README.md)
+retains positive ownership/counter tests and the 1,475-pass combined Rust gate. The
+original Min Stack, Parentheses and RPN workloads all pass the ordinary 120-second
+budget in the new portfolio run. Earlier timeouts are not relabeled, and concurrent
+wall times provide no controlled speed comparison.
+
+Original task fidelity, omitted depth assertions, the seven unavailable primary
+statements, missing catalog coverage and cross-language comparison evidence remain
+separate from file-pass counts. Foundation acceptance and final grades remain open.
+The sections below retain earlier checkpoints and their then-current results.
+
+## Historical evidence at takeover
+
+The audit began against a reported `d2e9519` release build on Windows. Its records lack
+an executable hash, so that source association is reported provenance rather than a
+verified binary identity. The [recovery record](results/recovery-2026-09-05.json)
+preserves completed worker returns and identifies incomplete workflow stages.
+
+| Dimension | Retained evidence | Assessment at takeover |
+| --- | --- | --- |
+| Coverage | 53 problem files; 150-task catalog; 20 manifest entries; 40 completed author returns | Incomplete. File presence and author reports are not independently verified coverage |
+| Correctness | [Later algorithm run](results/2026-09-05-004306.json): 34 passing files of 37 attempted, one backend disagreement and two timeouts; [initial probe run](results/2026-09-05-002951.json) and WZA-001 report a VM cleanup failure | Not clean. The old harness omitted some raw output, so the cause of the disagreement cannot be inferred from its outcome label |
+| Ergonomics | Per-problem friction and missing-library notes in the recovered author returns | Useful qualitative evidence; incomplete independent review |
+| Diagnostics | Seven initial [finding records](FINDINGS.md), diagnostic probes, and one recovered detailed diagnostics review | Specific weaknesses are documented; broad grading awaits reviewed expectations and current results |
+| Tooling | Partial formatter, JSON, explanation and protocol artifacts; interrupted review stages | Ungraded. Harness correctness must hold before missing output can be judged as a compiler result |
+| Performance | Historical concurrency timings and two timeout rows | Ungraded. These do not constitute the promised equivalent cross-language benchmark comparison |
+| Differentiation | Eight recovered comparative judgments, including concrete snippets, plus authors' estimates | Ungraded as a broad claim. Concrete measured comparator programs and independent judgments are still needed |
+
+The 37-file algorithm run reported 171 VM test blocks. `lc0020_valid_parentheses.wzi`
+passed on the VM while its tree-walker process exited unsuccessfully without a parsed
+test array. The old record did not retain that process's stdout, so it cannot say why.
+`lc0155_min_stack.wzi` timed out on both backends;
+`lc0295_find_median_from_data_stream.wzi` timed out on the tree walker. A timeout is a
+recorded limit outcome, not proof of a wrong algorithm or a backend semantic defect.
+
+## Current integration
+
+The complete catalog and recovered returns are now portable repository artifacts.
+[RESEARCH.md](RESEARCH.md) provides the missing synthesis, independent-oracle method,
+comparison scorecard, and evidence requirements. The
+[Foundation integration record](../../docs/research/audit-suite-integration-2026-09-05.md)
+assigns unfinished work to the existing roadmap, with G-056 and G-110 owning the permanent
+algorithm crucible.
+
+WZA-001 has an ownership repair in commit `a9cf638a10165aff25e41cc00692e30d01196ba9`.
+Static inspection
+found that entry cleanup listed borrowed argument slots as owners. The plan now derives
+from the installed slots' ownership, preserving reverse parameter cleanup and the
+caller's borrowed storage. Focused tests cover ownership combinations and actual slot
+consumption. That checkpoint passed formatting, all-target Clippy with warnings denied,
+and the complete Rust test gate (1,425 passed, three existing ignored tests). This
+evidence verifies the cleanup ownership rule; it does not close G-027's broader
+execution-budget work or establish that the entire recovered audit passes.
+
+The reconciled harness passes 30 Python tests and preserves raw process output and
+source/binary provenance. The manifest contains all 150 catalog entries and all 51
+recovered author, verification and judgment returns. An independent
+[eight-solution review](results/review-2026-09-05.json) distinguishes original task
+constraints from larger stress workloads and retains the incomplete historical outcomes.
+Against the attested checkpoint, six whole files pass, including median-of-stream.
+Parentheses still times out on the tree walker at 120 seconds; Min Stack times out on
+both backends at that budget. All 20 focused commands for their existing nonstress test
+blocks pass. The raw outputs and unchanged executable hash are retained; concurrent
+compiler edits mean these runs establish checkpoint observations, not verification of
+the changing preparation tree. A file pass also does not establish an omitted original
+constraint, such as the recursive tree solution's maximum-depth case.
+
+The [second independent review](results/review-batch2-2026-09-05.json) adds twelve distinct
+implementations, bringing the reviewed total to twenty. It found an author-test defect
+in Valid Sudoku: 437 of the 3,000 generated boards named the wrong first conflict.
+The repaired expectations retain all boards and exact conflict assertions; independent
+pairwise and unit-set models agree for all 3,000. Maximum-length and zero-weight edge
+assertions also close gaps in Longest Substring and Network Delay Time. These source
+hashes had not been executed on Wizzy at review time, so the static review added no
+runtime pass credit. Later runs are recorded separately below.
+
+The [150-task scope review](results/scope-review-2026-09-05.json) preserves the original
+catalog predictions and separates current expressibility, accepted future design,
+adaptations and faithful implementations. Its [primary-source access record](results/scope-primary-access-2026-09-05.json)
+contains 143 readable statements and seven subscription-only statements still awaiting
+verification. Identity-sensitive tasks require explicit observation, mutation and cost
+proofs for a handle representation; a value snapshot does not establish a fresh-node
+clone.
+
+Six [new implementations](results/author-batch3-2026-09-05.json) cover Jump Game I/II,
+Maximum Subarray, House Robber I/II and Min Cost Climbing Stairs. Their
+[independent review](results/review-batch3-2026-09-05.json) checks distinct graph,
+interval and subset oracles plus full original bounds. All six complete files pass
+formatting, warning-free checking, and both backends, with 30 test blocks per backend.
+The source and compiler inputs stayed unchanged, and every run used executable SHA-256
+`5a1b7b95f23907c3bc66b291966ac40f6bc5f43fc7af16f5bb4c053b3cdebbf1`.
+These are attested preparation-tree results; the build includes the recorded uncommitted
+CLI scaffold work and does not claim to be the immutable `4c6a214` source alone.
+The [manifest](problems/manifest.json) links all six raw runs and rechecks their hashes.
+
+The [fourth review batch](results/review-batch4-2026-09-05.json) brought the independent
+implementation review count to 38. It preserves 34 existing function bodies and 283
+assertions while adding nine oracle assertions and correcting contract/complexity notes.
+It added no execution credit at review time.
+
+The [fifth batch](results/review-batch5-2026-09-05.json) reviews eight further files. It
+repairs the undefined `concat_ramp` helper in an LC0021 expected expression using the
+existing `ramp` and `concat` functions, preserving the exact expected sequence and
+100,000-node workload. All 46 existing function bodies and 178 original assertion intents
+remain, with eight new oracle assertions. Original-depth coverage is still missing for
+LC0098 and LC0206; node-identity and alias observations remain incomplete where required.
+LC0271 has a reviewed local codec contract, but its subscription-only official statement
+does not establish original-task fidelity.
+
+The [sixth batch](results/review-batch6-2026-09-05.json) reviews the remaining thirteen
+implementations. It corrects three LC0853 fleet-count expectations to one, three and four,
+retaining the same cars, speeds and destinations. An independent all-pairs integer-arrival
+oracle and near-equal-ratio cases supplement the unchanged candidate. All 30 existing
+function bodies and 278 original assertion statements remain; three expected values are
+corrected and three assertion statements are added. String materialization costs,
+original-bound extensions and unsupported timing claims are also corrected.
+
+The completed six-batch reconciliation snapshot has source-matching static reviews for
+all 59 implementations. Its denominator remains 150: 91 entries lack implementations,
+and it recorded six passes and 144 `not-run` entries before the full run. Static review alone grants
+no runtime pass, original-contract completion or grade. The all-150 scope record retains
+150 matching catalog identities, but all scope observations are marked
+`review-inputs-changed` because their recorded `STATUS.md` and `ROADMAP.md` context no longer matches.
+The original context hashes and implementation snapshots are preserved.
+
+The [59-file run](results/reviewed59-2026-09-05.json), stamped
+`2026-09-05-094407-6c88610f`, finished with 51 passes, three checking failures, two
+formatting differences and three timeouts. No process recorded a panic. The compiler
+inputs and executable remained stable, using the same attested binary identified above.
+These results retain complete raw output and do not constitute a controlled timing
+comparison.
+The [retained build inputs](results/compiler-preparation-4c6a214/inputs.json) include the
+exact source overlay and harness: two CLI scaffold files differ semantically from the
+clean commit, and three compiler files differ only in line endings. The recorded source
+and executable hashes, rather than the commit label alone, identify this preparation build.
+
+The checking failures were author-source mismatches with the language rules: LC0004
+and LC0021 ended value-returning functions with unit-valued loops, LC0004 also had
+unescaped braces in a test title, and LC0208's new review fixture used the reserved
+identifier `query`. The LC0208 error was introduced by the independent review, not the
+recovered implementation. LC0036 and LC0853 passed both backends but differed from
+canonical formatting, so they did not receive file-pass credit in that run.
+
+The [follow-up review](results/review-batch8-2026-09-05.json) binds the five repaired
+source hashes, original failures and unchanged workloads. LC0004 now finds the first
+valid partition before evaluating its median; LC0021 selects the remaining tail before
+returning the merged value. The LC0208 repair only renames the fixture binder and its
+uses. Canonical formatting completes the changes. All five files then passed complete
+120-second-budget runs on both backends; their source, executable and compiler inputs
+stayed stable. The raw runs are retained for
+[LC0004](results/repaired-lc0004-2026-09-05.json),
+[LC0021](results/repaired-lc0021-2026-09-05.json),
+[LC0036](results/repaired-lc0036-2026-09-05.json),
+[LC0208](results/repaired-lc0208-2026-09-05.json) and
+[LC0853](results/repaired-lc0853-2026-09-05.json).
+LC0021's node-splicing fidelity gap remains despite its executable pass.
+
+Those follow-ups brought the original 59-file selection to 56 passes and three timeouts
+at the 120-second command budget. LC0020 and LC0150 timed out on the tree walker; LC0155
+timed out on both backends.
+
+Seven [new author files](results/author-batch7-2026-09-05.json) now have
+[independent review](results/review-batch7-2026-09-05.json) and separate complete passing
+runs at 120 seconds. The review covers 21 functions, 35 test blocks and 113 assertions,
+including independent bounded oracles and original maximum fixtures. Preliminary review
+caught LC0202's unit-valued trailing loop before the author record froze. Root later
+formatted LC0066 and replaced LC0268's unreachable oracle sentinel with its actual
+remaining candidate; every original assertion and workload remains. The final LC0268
+hash has a [separate repeated passing run](results/batch7-lc0268-final-2026-09-05.json).
+
+All 66 present implementations therefore have static reviews, with 84 missing catalog
+entries and 63 passes at the 120-second budget. The
+[LC0020](results/extended600-lc0020-2026-09-05.json) and
+[LC0150](results/extended600-lc0150-2026-09-05.json) 600-second runs also pass, with
+tree-walker observations of 470.88 and 273.30 seconds respectively. Those observations
+include concurrent machine load and do not replace the original 120-second timeouts.
+The retained [preparation snapshot](results/preparation-4c6a214-reconciliation.md) has 65 passes, one timeout and 84 `not-run` entries out of
+150; LC0155 also
+[timed out on both backends at 600 seconds](results/extended600-lc0155-2026-09-05.json).
+A larger command budget is
+neither a repaired compiler defect nor a controlled benchmark result.
+
+Final-candidate runs, diagnostic expectations, remaining catalog coverage, and
+comparative measurements are still being completed. The final
+report must bind current results and all finding dispositions to one candidate revision.
+No letter grade is assigned where that evidence is absent. No assertion or task
+constraint is weakened to turn a historical failure into a pass.

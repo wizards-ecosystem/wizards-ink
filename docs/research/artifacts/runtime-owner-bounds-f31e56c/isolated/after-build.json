@@ -1,0 +1,36 @@
+{
+  "command": [
+    "cargo",
+    "+1.97.1",
+    "build",
+    "-p",
+    "wizc",
+    "--example",
+    "text_bench",
+    "--locked"
+  ],
+  "cwd": "C:\\Users\\isaac\\Documents\\wizards-ink-runtime-owner-bounds",
+  "exit_code": 0,
+  "base_commit": "0cd0e95f900394a92a9ee53980b1761e4f083caf",
+  "source_hashes": {
+    "crates/wizc/src/check/infer.rs": "7363099784da88e600a82288d8843aec7f5a1c6ca2303fa6173aa0f9bc35c201",
+    "crates/wizc/src/check/mod.rs": "868d33f09f21f3e84f6a307623eb9e11e91541cd256cd7f636f370459a91a8ba",
+    "crates/wizc/src/check/world.rs": "096c2d3732c66880f59cdafed143c7701f4d058919c6d72cf664dfd3e27d8c83",
+    "crates/wizc/src/check/world/tests.rs": "9362a1a6a08639a7f31827fc60b009a5e854954e7e0f370b29267472b9a3f46f",
+    "crates/wizc/src/interp/eval.rs": "159748296f1aa000a43e42169808feafd6fc07c54fde2dec949e5ccc8ba40c2c",
+    "crates/wizc/src/interp/eval/machine.rs": "17ec115a738696bfed0d4cf2f89068bcf4d0c779829830a80f668635b8f4756f",
+    "crates/wizc/src/vm/compile.rs": "fd0f5f726bebc0cc779d0527e22d2782403accd9fe3c675b1fbf28a5cf11782a",
+    "crates/wizc/src/vm/compile/calls.rs": "6c59f46a9c61cb84220de3e81c37f647280bb1413da7e45f1a0c4be34bc6f6e5",
+    "crates/wizc/src/vm/compile/expr.rs": "591d62240611540cc0f06e2351ad83937d82ab15551aa36f6b5f2de903f42a2d",
+    "crates/wizc/tests/fixtures/embedded/programs/memory/alias_then_unique_pop-01.wzi": "075e5fd86e852678d27ce827111bf85ea578c524f4e55b790fb8431dacf63759",
+    "crates/wizc/tests/fixtures/embedded/programs/memory/generic_default_bounds-01.wzi": "d5a1920c627425e8fbe241017d040d41c82d483486f3594d70636e89fe1d2e2b",
+    "crates/wizc/tests/fixtures/embedded/programs/resources/generic_builtin_owner_bounds-01.wzi": "e5e171043420632a5ca5a7720e2b49edf3d5f96632e78f875b1a8f06dc96fecc",
+    "crates/wizc/tests/fixtures/embedded/templates/memory/copy_closures-01.wzi": "7c03302cd923828d5617bd9aeaede3cff56f62c5a0eca76262638ba70b952be6",
+    "crates/wizc/tests/fixtures/embedded/templates/memory/copy_stack-01.wzi": "992db3d30ad3055c07fd8feb809172a76cf3bda88f86251b25dde0261ddb608d",
+    "crates/wizc/tests/memory.rs": "6e82769f087a15a120f39309dd45d010cfc04f59b3d1cb4203880d02d6b88f08",
+    "crates/wizc/tests/memory/ownership.rs": "ffc9d44bcbecee75f4ab7861f17f8dbc75b1456facf54b6c047f74a1a94b3c92",
+    "crates/wizc/tests/resources.rs": "88e4de012e3cccfde2fd6d459596ba28eb9ad11377fbf914ddbfee28f997091b"
+  },
+  "binary": "C:\\Users\\isaac\\Documents\\wizards-ink-runtime-owner-bounds\\target\\runtime-owner-evidence\\text_bench_after.exe",
+  "binary_sha256": "1cd85957398426de9dd6ec1186645093cd11edf2da9ca07dcd884e6147fda0a7"
+}

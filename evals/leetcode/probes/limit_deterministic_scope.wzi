@@ -1,0 +1,46 @@
+// WZAUDIT: limits. A `scope deterministic` body that builds a Map and a Set (spec/11: the scope may not exercise time or random, and its result must be identical under every schedule); expects the scope to check and to run identically on both backends.
+
+fn build_inside() -> (Int, Int, List<Int>) {
+    var m = Map<String, Int>()
+    var s = Set<Int>()
+    var order = List<Int>()
+    scope deterministic {
+        for i in 0..5000 {
+            m["k{i % 700}"] = i
+            s.add(i % 900)
+        }
+        for (_, v) in m {
+            if v % 100 == 0 {
+                order.push(v)
+            }
+        }
+        for x in s {
+            if x % 300 == 0 {
+                order.push(x)
+            }
+        }
+    }
+    (m.len(), s.len(), order)
+}
+
+test "deterministic scope with a map and a set" {
+    let (ml, sl, order) = build_inside()
+    assert ml == 700
+    assert sl == 900
+    assert order == [4900, 4300, 4400, 4500, 4600, 4700, 4800, 0, 300, 600]
+    let (ml2, sl2, order2) = build_inside()
+    assert ml2 == ml
+    assert sl2 == sl
+    assert order2 == order
+}
+
+test "deterministic scope yields a value" {
+    let total = scope deterministic {
+        var s = Set<(Int, Int)>()
+        for i in 0..100 {
+            s.add((i % 10, i % 7))
+        }
+        s.len()
+    }
+    assert total == 70
+}

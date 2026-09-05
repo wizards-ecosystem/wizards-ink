@@ -1,0 +1,120 @@
+// WZAUDIT: LeetCode 853 "Car Fleet" (Medium, Stack)
+// Audit-suite program, not an accepted example. See evals/leetcode/README.md.
+// Contract: target is the destination mile; position and speed are same-length lists
+// (1 <= n <= 10^5, 0 <= position[i] < target <= 10^6, positions distinct, 1 <= speed[i] <= 10^6).
+// Answer how many fleets arrive: a car that catches the car ahead slows to its speed and
+// they arrive together. O(n log n) time for the sort, O(n) space, no recursion.
+// Modeling: a car is the tuple (position, speed). Cars are sorted nearest-target first and a
+// List<Float> stack holds the arrival time of each fleet's leader; a car arriving no later
+// than the top merges into that fleet, a later one starts a new fleet, so the stack depth
+// is the answer. Float times are rounded, not exact rational values. On the original bounds,
+// distinct positive ratios differ relatively by at least 10^-12, exceeding binary64 rounding.
+// Status: pending current-source verification; three historical expected fleet counts corrected.
+// Findings: three author-test expectations corrected; no candidate defect found by static review.
+
+fn car_fleet(target: Int, position: List<Int>, speed: List<Int>) -> Int {
+    var cars = List<(Int, Int)>()
+    for i in 0..position.len() {
+        cars.push((position[i], speed[i]))
+    }
+    cars.sort_by_key(
+        fn(car) {
+            let (p, _) = car
+            Desc(p)
+        },
+    )
+    var fleets = List<Float>()
+    for (p, s) in cars {
+        let arrival = Float(target - p) / Float(s)
+        match fleets.get(fleets.len() - 1) {
+            Some(leader) if arrival <= leader => continue
+            _ => fleets.push(arrival)
+        }
+    }
+    fleets.len()
+}
+
+fn car_fleet_exact(target: Int, position: List<Int>, speed: List<Int>) -> Int {
+    var count = 0
+    for i in 0..position.len() {
+        var leads = true
+        for j in 0..position.len() {
+            if position[j] > position[i]
+                && (target - position[i]) * speed[j]
+                    <= (target - position[j]) * speed[i] {
+                leads = false
+                break
+            }
+        }
+        if leads {
+            count += 1
+        }
+    }
+    count
+}
+
+test "leetcode examples" {
+    assert car_fleet(12, [10, 8, 0, 5, 3], [2, 4, 1, 1, 3]) == 3
+    assert car_fleet(10, [3], [3]) == 1
+    assert car_fleet(100, [0, 2, 4], [4, 2, 1]) == 1
+}
+
+test "no cars and one car" {
+    assert car_fleet(10, [], []) == 0
+    assert car_fleet(10, [0], [1]) == 1
+    assert car_fleet(10, [9], [1000000]) == 1
+}
+
+test "adversarial shapes" {
+    // equal speeds never meet
+    assert car_fleet(10, [0, 1, 2, 3], [5, 5, 5, 5]) == 4
+    // the car behind is slowed by a fleet, not by the car directly ahead of it
+    assert car_fleet(10, [8, 6, 0], [1, 4, 6]) == 1
+    // arriving at exactly the same moment counts as catching up, including 1/3 vs 2/6
+    assert car_fleet(10, [0, 5], [2, 1]) == 1
+    assert car_fleet(6, [5, 4], [3, 6]) == 1
+    // both free arrival times are exactly one hour
+    assert car_fleet(1000000, [0, 1], [1000000, 999999]) == 1
+    // faster cars nearer the target: no fleet ever forms; slower cars nearer: one fleet
+    assert car_fleet(10, [0, 1, 2, 3], [1, 2, 3, 4]) == 4
+    assert car_fleet(10, [0, 1, 2, 3], [4, 3, 2, 1]) == 1
+    // input order is irrelevant
+    assert car_fleet(10, [3, 0, 2, 1], [1, 4, 2, 3]) == 1
+    assert car_fleet(10, [2, 3, 0, 1], [3, 4, 1, 2]) == 4
+    // joining a slow fleet does not let a fast car pass the other equal-speed leaders
+    assert car_fleet(100, [0, 50, 60, 70], [1000000, 1, 1, 1]) == 3
+    assert car_fleet(100, [99, 0, 1, 2], [1000000, 1, 1, 1]) == 4
+}
+
+test "integer arrival comparisons without sorting or a fleet stack" {
+    assert car_fleet(1000000, [1, 2], [1000000, 999999]) == 2
+    assert car_fleet(1000000, [0, 1], [999999, 999998]) == 1
+    for seed in 1..=8 {
+        var positions = List<Int>()
+        var speeds = List<Int>()
+        for i in 0..31 {
+            positions.push((i * 17 + seed) % 31)
+            speeds.push(1 + (i * i + seed * 7) % 23)
+        }
+        assert car_fleet(100, positions, speeds)
+            == car_fleet_exact(100, positions, speeds)
+    }
+}
+
+test "maximum-size equal-speed, catching, and alternating-speed fleets" {
+    let n = 100000
+    let target = 1000000
+    var positions = List<Int>()
+    var same = List<Int>()
+    var faster_behind = List<Int>()
+    var alternating = List<Int>()
+    for i in 0..n {
+        positions.push(i)
+        same.push(7)
+        faster_behind.push(n - i)
+        alternating.push(if i % 2 == 0 { 2 } else { 1 })
+    }
+    assert car_fleet(target, positions, same) == n
+    assert car_fleet(target, positions, faster_behind) == 1
+    assert car_fleet(target, positions, alternating) == n / 2
+}

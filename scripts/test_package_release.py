@@ -55,6 +55,8 @@ class PackageReleaseTests(unittest.TestCase):
                 self.assertEqual(archive.extractfile(binary).read(), b"binary\x00payload")
 
             with zipfile.ZipFile(zip_path) as archive:
+                self.assertIn(f"{root.name}/", archive.namelist())
+                self.assertNotIn(f"{root.name}/./", archive.namelist())
                 binary = archive.getinfo(f"{root.name}/bin/wzi.exe")
                 self.assertEqual(binary.date_time, package_release.ZIP_EPOCH)
                 self.assertEqual((binary.external_attr >> 16) & 0o777, 0o755)

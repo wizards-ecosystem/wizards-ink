@@ -6,18 +6,22 @@ justified it.
 
 `crates/wizc/tests/law.rs` keeps this index complete, so every file below is listed.
 
-Three kinds of report, in the order they were run: the **audit** of the original draft
-brief; the **deep-research pass** over every decided pillar (2026-08-23), run *before*
-implementation began — six parallel investigations, each mandated to **break** the
-corresponding decision against current CS research, production-language experience and
-community evidence rather than confirm it; and the **corpus review** (2026-08-24), which
-read the decisions against the code that implements them. Every crack the research pass
-found was resolved in [ADR-0017](../decisions/0017-call-syntax-constructors.md) and
+The archive contains research, proposals, implementation audits, measurements, handoffs,
+and reconciliation records. Their dates identify the examined state; historical findings
+and proposed schedules do not override [STATUS.md](../../STATUS.md) or the
+[roadmap](../../ROADMAP.md#program-map). A proposal schedules no work until it enters the
+existing decision and subtraction process.
+
+The earliest sequence was the original draft-brief audit, the six-pillar research pass
+(2026-08-23), and the implementation corpus review (2026-08-24). The research conclusions
+landed in [ADR-0017](../decisions/0017-call-syntax-constructors.md) and
 [ADR-0018](../decisions/0018-research-pass-refinements.md); the review's five forks became
-[ADRs 0038–0042](../decisions/README.md).
+[ADRs 0038–0042](../decisions/README.md). Later records preserve their own evidence and
+dispositions below.
 
 | Report | Pillar stress-tested | Biggest findings |
 | --- | --- | --- |
+| [syntax-style-archive-2026-09-05.md](syntax-style-archive-2026-09-05.md) | Historical root LeetCode syntax study, archived without changing its contents | WZA-007 disposition: current readers use the spec and gated acceptance corpus; algorithm evaluation continues in the evidence-bearing audit suite |
 | [effects.md](effects.md) | Dial-3 effects, implicit polymorphism, `suspend` | Function types need an effect component at data boundaries; `suspend` must be tracked but never displayed; mocking via capability values, not continuation handlers |
 | [memory.md](memory.md) | The RC engine's algorithms and failure modes | Confinement is per *green thread*, not OS thread; drop-guided frame-limited reuse supersedes original Perceus; move-on-unique channel sends; iterative drop |
 | [value-semantics.md](value-semantics.md) | Value semantics, slices, closures, generics, traits | inout paths + COW slices solve the view problem annotation-free; escaping closures may not mutate captures (compile error); VM should type-erase, not monomorphize |
@@ -36,12 +40,12 @@ found was resolved in [ADR-0017](../decisions/0017-call-syntax-constructors.md) 
 | [syntax-lock-handoff-2026-08-26.md](syntax-lock-handoff-2026-08-26.md) | Historical consolidation checkpoint and dependency order | Records the handoff that led to naming/rename, variants, ordering keys, opaque types, structural unwind, nominal summaries, driver/determinism, inventory, and the Core gate; the foundation matrix is current |
 | [memory-engine-handoff-2026-08-27.md](memory-engine-handoff-2026-08-27.md) | Tested pause at the v0.2 memory gate | Records the WIR-M/raw-heap checkpoint, the failing Go comparison, exact verification, and the ordered performance work before packaging |
 | [pre-package-handoff-2026-08-29.md](pre-package-handoff-2026-08-29.md) | Historical pre-package checkpoint | Records general native recursion/aggregate lowering, the mechanically enforced hot-path gate, the reported five-sample Go comparison whose raw record was not retained, full debug/release validation, and the exact next boundary |
-| [foundation-law-matrix.md](foundation-law-matrix.md) | Not a report: the gated index of every decision's governing edge, spec, backend status, fixtures and evidence class | Required by ADR-0085 and enforced by `crates/wizc/tests/law.rs`; the tiebreak when a date and a document disagree |
+| [foundation-law-matrix.md](foundation-law-matrix.md) | Not a report: the gated index of every decision's governing edge, spec, backend status, fixtures and evidence class | Required by ADR-0085 and enforced by `crates/wizc/tests/law.rs`; links each status claim to governing law and executable evidence |
 | [pre-bootstrap-readiness-2026-08-29.md](pre-bootstrap-readiness-2026-08-29.md) | The syntax-lock exit audit: what stood between the tree and a v0.4 self-hosted compiler, run as three independent passes against the spec and a full compiler written in Wizzy | Closed 2026-08-29/30, every remaining item and every friction finding this project intended to take |
 | [pre-bootstrap-handoff-2026-08-29.md](pre-bootstrap-handoff-2026-08-29.md) | Where the tree stood once that audit closed | Records state and sequence at `0cfff66` rather than reopening decisions |
 | [audit-2026-08-30-containers-and-catalogue.md](audit-2026-08-30-containers-and-catalogue.md) | Adversarial pass plus continuation resolution after the pre-bootstrap handoff | `Set.remove` and `Map.first_entry` complexity defects closed by ADR-0097; stale catalogue claims closed by ADR-0098; string-length drift, conditional layout asymmetry, and the suspected deep-key drop were respectively fixed or disproved |
 | [linear-channel-endpoints.md](linear-channel-endpoints.md) | Deterministic-scope channel ownership | Linear send endpoints (linear π-calculus, session types, Rust `oneshot`, Pony caps) would let structural linearity enforce one-owner by construction and retire the identity dataflow ADR-0088 patches conservatively; open questions listed for the deciding ADR |
-| [ai-era-native-plan.md](ai-era-native-plan.md) | Queued cross-project investigation of trustworthy AI-built and AI-operated software across language, compiler, runtime, library, and ecosystem layers | A research plan only: prototypes and threats route through ADR-0041/0068's existing evidence process before any language decision |
+| [ai-era-native-plan.md](ai-era-native-plan.md) | Historical cross-project investigation proposal for trustworthy AI-built and AI-operated software across language, compiler, runtime, library, and ecosystem layers | No active queue: any investigation enters through the roadmap subtraction gate; prototypes and threats still require the existing evidence process |
 | [brief-audit.md](brief-audit.md) | The original ChatGPT-generated draft brief | Contradictions, semantic holes and sequencing errors in the first brief — every defect resolved, each linking the ADR that closed it |
 | [pre-release-language-cleanup-handoff-2026-09-01.md](pre-release-language-cleanup-handoff-2026-09-01.md) | Post-ADR-0117 audit of unreleased migration and dual-spelling surface | Separates removable `opaque`, empty-map, and import-binding migration machinery from durable error recovery and external protocol support; records the import-alias, optional-type, and empty-map decisions required before implementation |
 | [batch-6-integration-gate-2026-09-01.md](batch-6-integration-gate-2026-09-01.md) | The final adversarial integration pass over language, runtime, queries, catalogue, rehearsal, performance gate and public docs | Identifies retained measurements by their actual source, since the fixes formed a later tree than the audited commit |
@@ -56,8 +60,16 @@ found was resolved in [ADR-0017](../decisions/0017-call-syntax-constructors.md) 
 | [security-threat-model-2026-09-04.md](security-threat-model-2026-09-04.md) | Assets, actors, trust boundaries, required properties, and current limits used by the 2026-09-04 scan | Audit aid only; current law and implementation remain authoritative |
 | [security-hardening-2026-09-04/hardening.md](security-hardening-2026-09-04/hardening.md) | Derived design review of caller-owned pathname checks versus retained directory-capability source loading | Recommends making source authority an owned loader input; keeps G-024 separate |
 | [uses-boundary-study-2026-09-04.md](uses-boundary-study-2026-09-04.md) | Dial 3's exact private `uses` clauses against a boundary-explicit alternative that infers private effects and writes clauses only on `main`, `pub`, and other contracts | Current design kept: the corpus carries 11 private clauses across 71 example functions and none across the 151-function rehearsal, and the alternative left four of seven in-module effect changes with no source trace and a fifth visible only on `close`; found and fixed `wzi effects`, `wzi doc`, and `wzi capabilities` presenting a hole-incomplete summary as authority-free |
+| [os-userland-study-2026-09-04.md](os-userland-study-2026-09-04.md) | Historical comparison with the Wizard's OS, first recorded 2026-08-25 and moved into research on 2026-09-04 | Preserves the original platform, ABI, runtime and numeric questions; the current OS guide routes accepted work to the roadmap and records instead of inheriting historical facts |
+| [foundation-preparation-2026-09-04.md](foundation-preparation-2026-09-04.md) | Foundation preparation scope and documentation reconciliation after the owner deferred production self-hosting until real development exercises Wizzy | Evidence record only: targets M0 through M3 and the OS seam, preserves the later public-preview fixed-point requirement, and records concrete documentation checks |
+| [inference-transactions-2026-09-05.md](inference-transactions-2026-09-05.md) | G-021 speculative inference ownership and rollback; bounded G-022 obligation, exclusivity and hole-fit owners | One state-policy declaration and journaled rollback; shared obligation evaluation, ordered exclusivity diagnostics and checker-owned hole-fit policy, with retained 947 ModuleTables and distinct 953 query comparisons; probe/recovery and pattern ownership remain open |
+| [compiler-stack-repair-2026-09-05.md](compiler-stack-repair-2026-09-05.md) | G-020 compiler traversal repair and component evidence | Explicit continuation worklists preserve parser, lowering, formatter, effect, and VM-pattern behavior; the ordinary-stack contract remains open until all paths and platform gates hold |
+| [audit-suite-integration-2026-09-05.md](audit-suite-integration-2026-09-05.md) | Recovery of the interrupted independent Wizzy testing and audit suite | Retains unfinished stage evidence and the 150-problem catalog, separates historical observations from later fixes, and assigns completion to existing Foundation and benchmark rows |
+| [runtime ownership repair evidence](artifacts/runtime-owner-bounds-f31e56c/README.md) | G-028 generic runtime ownership bounds and tree place-validation costs | Exact isolated and combined source overlays, counter regressions and full Rust gates; original Min Stack and all 72 present audit files pass at 120 seconds per process on the attested release build, with broader acceptance and benchmark claims kept separate |
+| [preparation tooling evidence](artifacts/preparation-tooling-4304c3d/README.md) | Local release, deployment-probe, snapshot-retention and skill-installation preparation at the `4304c3d` working tree | Exact review artifacts and source-bound Rust/site checks, packaging and harness test logs, and workflow lint; mocked hosting and local builds do not establish a deployed release |
 
-Method note: reports were produced by independent web-research agents with full context
-of Wizzy's decisions and an adversarial brief. Citations link to primary sources (papers,
-language docs, RFCs, postmortems). Where a report's recommendation was adopted, the spec
-or design doc is the normative text; these files are the evidence trail.
+The early pillar reports used independent web research with an adversarial brief; later
+records also include repository-only inspection and executable experiments. Each report
+owns its method, source revision, retained artifacts, and limitations. Where a
+recommendation was adopted, the accepted record, spec, or design document is the normative
+text; these files preserve the evidence trail.

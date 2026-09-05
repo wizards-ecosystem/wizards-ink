@@ -1,0 +1,121 @@
+// WZAUDIT: LeetCode 295 "Find Median from Data Stream" (Hard, Heap (Design))
+// Audit-suite program, not an accepted example. See evals/leetcode/README.md.
+// Status: pass
+// Findings: none
+// Contract: `add_num(num)` with num in [-10^5, 10^5] and `find_median()` answering the
+// median of everything added so far as a Float, up to 5 * 10^4 calls; LeetCode only calls
+// find_median on a non-empty stream, modeled here as Float? so the empty stream is None.
+// Model: a Design problem is a struct plus top-level functions taking it inout, dot-called
+// on a var. Two heaps: `low` is a max-heap (Heap<Desc<Int>>) of the smaller half and
+// `high` a min-heap of the larger half; `low` keeps the extra element when the count is
+// odd. add_num is O(log n), find_median O(1). Nothing recurses.
+
+struct MedianFinder {
+    low: Heap<Desc<Int>>
+    high: Heap<Int>
+}
+
+fn median_finder() -> MedianFinder {
+    MedianFinder(low: Heap<Desc<Int>>(), high: Heap<Int>())
+}
+
+fn inner(wrapped: Desc<Int>) -> Int {
+    match wrapped {
+        Desc(value) => value
+    }
+}
+
+fn add_num(finder: inout MedianFinder, num: Int) {
+    finder.low.push(Desc(num))
+    let largest = finder.low.pop() ?? return
+    finder.high.push(largest.inner())
+    if finder.high.len() > finder.low.len() {
+        let smallest = finder.high.pop() ?? return
+        finder.low.push(Desc(smallest))
+    }
+}
+
+fn find_median(finder: MedianFinder) -> Float? {
+    let low_top = finder.low.peek() ?? return None
+    if finder.low.len() > finder.high.len() {
+        return Some(Float(low_top.inner()))
+    }
+    let high_top = finder.high.peek() ?? return None
+    Some(Float(low_top.inner() + high_top) / 2.0)
+}
+
+fn brute_median(values: List<Int>) -> Float? {
+    if values.len() == 0 {
+        return None
+    }
+    let sorted = values.sorted()
+    let n = sorted.len()
+    if n % 2 == 1 {
+        return Some(Float(sorted[n / 2]))
+    }
+    Some(Float(sorted[n / 2 - 1] + sorted[n / 2]) / 2.0)
+}
+
+fn agrees_with_brute_force(stream: List<Int>) -> Bool {
+    var finder = median_finder()
+    var seen = List<Int>()
+    for num in stream {
+        finder.add_num(num)
+        seen.push(num)
+        if finder.find_median() != brute_median(seen) {
+            return false
+        }
+    }
+    true
+}
+
+test "leetcode examples" {
+    var finder = median_finder()
+    finder.add_num(1)
+    finder.add_num(2)
+    assert finder.find_median() == Some(1.5)
+    finder.add_num(3)
+    assert finder.find_median() == Some(2.0)
+}
+
+test "empty stream and single element" {
+    var finder = median_finder()
+    assert finder.find_median() == None
+    finder.add_num(-100000)
+    assert finder.find_median() == Some(-100000.0)
+    finder.add_num(100000)
+    assert finder.find_median() == Some(0.0)
+    finder.add_num(7)
+    assert finder.find_median() == Some(7.0)
+}
+
+test "adversarial streams match a sorted reference after every add" {
+    var descending = List<Int>()
+    var alternating = List<Int>()
+    var plateau = List<Int>()
+    for k in 0..300 {
+        descending.push(100000 - k * 333)
+        alternating.push(if k % 2 == 0 { 100000 - k } else { -100000 + k })
+        plateau.push(if k < 150 { 5 } else { 5 - k % 3 })
+    }
+    assert agrees_with_brute_force(descending)
+    assert agrees_with_brute_force(alternating)
+    assert agrees_with_brute_force(plateau)
+    assert agrees_with_brute_force([-3, -3, -3, 0, -3, 4, 4, 4, 4, -100000, 100000])
+}
+
+test "large input stays fast" {
+    // 100,000 adds in a scrambled permutation of 0..100000, twice the LeetCode call cap
+    let n = 100000
+    var finder = median_finder()
+    var seen = List<Int>()
+    for i in 0..n {
+        let num = (i * 7919) % n
+        finder.add_num(num)
+        seen.push(num)
+        if i % 10000 == 9999 {
+            assert finder.find_median() == brute_median(seen)
+        }
+    }
+    assert finder.find_median() == Some(49999.5)
+}

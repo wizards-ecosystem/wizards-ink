@@ -1,0 +1,39 @@
+// WZAUDIT: formatter probe, chains of four and more UFCS calls that must wrap, with closures inside the links and an index at the end. Expects leading-dot continuation (ADR-0053) and idempotence.
+// Not an accepted example; `wzi fmt --check` is expected to report this file.
+
+fn word_lengths(text: String) -> List<Int> {
+    text.trim().to_lower().split(" ").filter(fn(w) { w.len() > 3 }).map(fn(w) { w.len() }).sorted()
+}
+
+fn top_keys(counts: Map<String, Int>) -> List<String> {
+    counts.keys().filter(fn(k) { (counts[k] ?? 0) > 1 }).map(fn(k) { k.to_upper() }).sorted()
+}
+
+fn longest_word_length(text: String) -> Int {
+    let lengths = text.trim().split(" ").map(fn(w) { w.len() }).sorted()
+    lengths[lengths.len() - 1]
+}
+
+fn shout_first_long_word(sentence_with_a_long_name: String, minimum_length: Int) -> String {
+    sentence_with_a_long_name.trim().split(" ").filter(fn(w) { w.len() >= minimum_length }).map(fn(w) { w.to_upper() })[0]
+}
+
+fn trailing_style(text: String) -> List<String> {
+    text.
+        trim().
+        split(",").
+        map(fn(part) { part.trim() }).
+        filter(fn(part) { part.len() > 0 })
+}
+
+test "chains" {
+    assert word_lengths("  The quick brown fox jumps over the lazy dog ") == [4, 4, 5, 5, 5]
+    var counts = Map<String, Int>()
+    counts["a"] = 1
+    counts["bb"] = 2
+    counts["cc"] = 3
+    assert top_keys(counts) == ["BB", "CC"]
+    assert longest_word_length("a bb ccc") == 3
+    assert shout_first_long_word("to be or not to be", 3) == "NOT"
+    assert trailing_style(" a, b ,, c ") == ["a", "b", "c"]
+}

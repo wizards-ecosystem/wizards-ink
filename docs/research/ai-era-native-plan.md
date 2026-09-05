@@ -1,6 +1,11 @@
 # Research Plan: AI-Era-Native Wizzy
 
-Status: **queued investigation — no decisions made**
+Status: **historical investigation proposal — no decisions made**
+
+Archived as a proposal on 2026-09-04. This file schedules no active work. Any investigation
+must enter through the [roadmap subtraction gate](../../ROADMAP.md#roadmap-subtraction)
+and the [current thesis](../vision.md); the original questions below remain evidence of
+what was proposed, including framing superseded by ADR-0125.
 
 - Written: 2026-08-25
 - Relationship to current work: separate from the syntax-freeze correctness queue and

@@ -1,0 +1,135 @@
+// WZAUDIT: LeetCode 78 "Subsets" (Medium, Backtracking)
+// Audit-suite program, not an accepted example. See evals/leetcode/README.md.
+// Status: reviewed; runtime verification pending for this source.
+// Findings: WZA-004 (shapes the helper as a top-level fn; no test weakened)
+// Contract: numbers is a List<Int> of distinct values (LeetCode: 1 <= len <= 10, values in
+// -10..=10); answer the power set, every subset exactly once, in any order.
+// Model: prefix-extension backtracking. extend records the current prefix, then for each
+// i >= start pushes numbers[i], recurses from i + 1, and pops. Each subset keeps input order
+// and the answer comes out in lexicographic order of index sequences, which the tests pin.
+// The prefix and the answer travel through inout parameters of a top-level fn because a
+// stored closure captures immutable copies (spec/05). The helper uses len + 1 frames;
+// n = 17 is additional stress beyond the original bound. Expanded output uses O(n * 2^n)
+// elements; backtracking has O(n) working state, with prefix snapshots charged to output.
+
+fn subsets(numbers: List<Int>) -> List<List<Int>> {
+    var out = List<List<Int>>()
+    var prefix = List<Int>()
+    extend(numbers, 0, &prefix, &out)
+    out
+}
+
+fn extend(
+    numbers: List<Int>,
+    start: Int,
+    prefix: inout List<Int>,
+    out: inout List<List<Int>>,
+) {
+    out.push(prefix)
+    for i in start..numbers.len() {
+        prefix.push(numbers[i])
+        extend(numbers, i + 1, &prefix, &out)
+        let _ = prefix.pop()
+    }
+}
+
+fn positions(numbers: List<Int>) -> Map<Int, Int> {
+    var at = Map<Int, Int>()
+    for i in 0..numbers.len() {
+        at[numbers[i]] = i
+    }
+    at
+}
+
+// Answers the subset count when `answer` is exactly the power set of `numbers` in
+// lexicographic index order with every subset in input order, else the first violation.
+fn check_power_set(numbers: List<Int>, answer: List<List<Int>>) -> Result<Int, String> {
+    let expected = shl(1, numbers.len())
+    if answer.len() != expected {
+        return Err("expected {expected} subsets, got {answer.len()}")
+    }
+    let at = positions(numbers)
+    var seen = Set<Int>()
+    var previous = List<Int>()
+    for k in 0..answer.len() {
+        let subset = answer[k]
+        var mask = 0
+        var last = -1
+        var indexes = List<Int>()
+        for value in subset {
+            let i =
+                at[value] ?? return Err("subset {k} holds {value}, which is not an input")
+            if i <= last {
+                return Err("subset {k} is out of input order: {subset}")
+            }
+            mask = mask.bit_or(shl(1, i))
+            last = i
+            indexes.push(i)
+        }
+        if seen.contains(mask) {
+            return Err("subset {k} repeats {subset}")
+        }
+        seen.add(mask)
+        if k > 0 && indexes <= previous {
+            return Err("subset {k} breaks lexicographic order: {subset}")
+        }
+        previous = indexes
+    }
+    Ok(seen.len())
+}
+
+test "leetcode examples" {
+    assert subsets([1, 2, 3]) == [[], [1], [1, 2], [1, 2, 3], [1, 3], [2], [2, 3], [3]]
+    assert subsets([0]) == [[], [0]]
+}
+
+test "empty input has exactly the empty subset" {
+    assert subsets([]) == [[]]
+    assert check_power_set([], subsets([])) == Ok(1)
+    assert check_power_set([7], subsets([7])) == Ok(2)
+}
+
+test "input order is kept, never sorted" {
+    let answer = subsets([3, -10, 10])
+    assert answer == [[], [3], [3, -10], [3, -10, 10], [3, 10], [-10], [-10, 10], [10]]
+    assert check_power_set([3, -10, 10], answer) == Ok(8)
+}
+
+test "full-size leetcode input at the value bounds" {
+    let numbers = [-10, 10, -9, 9, 0, 7, -7, 1, -1, 5]
+    let answer = subsets(numbers)
+    assert check_power_set(numbers, answer) == Ok(1024)
+    var distinct = Set<List<Int>>()
+    for subset in answer {
+        distinct.add(subset)
+    }
+    assert distinct.len() == 1024
+    assert answer[1023] == [5]
+    assert answer[1] == [-10]
+    assert answer[10] == [-10, 10, -9, 9, 0, 7, -7, 1, -1, 5]
+}
+
+test "checker rejects a wrong answer" {
+    assert check_power_set([1, 2], [[], [1], [2]]) == Err("expected 4 subsets, got 3")
+    assert check_power_set([1, 2], [[], [1], [1, 2], [1]]) == Err("subset 3 repeats [1]")
+    assert check_power_set([1, 2], [[], [1], [2, 1], [2]])
+        == Err("subset 2 is out of input order: [2, 1]")
+    assert check_power_set([1, 2], [[], [1], [1, 3], [2]])
+        == Err("subset 2 holds 3, which is not an input")
+    assert check_power_set([1, 2], [[], [1], [2], [1, 2]])
+        == Err("subset 3 breaks lexicographic order: [1, 2]")
+}
+
+test "beyond the original bounds: n = 17 gives 131,072 subsets and 1,114,112 elements" {
+    var numbers = List<Int>()
+    for i in 0..17 {
+        numbers.push(i * 3 - 20)
+    }
+    let answer = subsets(numbers)
+    assert check_power_set(numbers, answer) == Ok(131072)
+    var total = 0
+    for subset in answer {
+        total += subset.len()
+    }
+    assert total == 17 * 65536
+}

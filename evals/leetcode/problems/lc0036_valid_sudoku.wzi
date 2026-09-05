@@ -1,0 +1,225 @@
+// WZAUDIT: LeetCode 36 "Valid Sudoku" (Medium, Arrays & Hashing)
+// Audit-suite program, not an accepted example. See evals/leetcode/README.md.
+// Contract: board is a 9x9 List<List<String>> whose cells are "1".."9" or "."; answer whether
+// every row, every column, and every 3x3 box holds no repeated digit. Blank cells are ignored,
+// and validity does not require the puzzle to be solvable.
+// Algorithm: one row-major pass over the 81 cells with three Set<(Int, String)> of the digits
+// already seen per row, column, and box, O(81) time and space. first_conflict answers the first
+// repeated cell as an Option so tests can pin exactly where a board fails; is_valid_sudoku is
+// the LeetCode contract on top of it. An empty board or an all-blank board is vacuously valid.
+// Verification: source-bound records are retained in ../results/.
+// Findings: the generated first-conflict expectation was wrong at seed 145.
+
+fn first_conflict(board: List<List<String>>) -> (Int, Int)? {
+    var rows = Set<(Int, String)>()
+    var cols = Set<(Int, String)>()
+    var boxes = Set<(Int, String)>()
+    for r in 0..board.len() {
+        let row = board[r]
+        for c in 0..row.len() {
+            let cell = row[c]
+            if cell == "." {
+                continue
+            }
+            let b = r / 3 * 3 + c / 3
+            if rows.contains((r, cell)) || cols.contains((c, cell))
+                || boxes.contains((b, cell)) {
+                return Some((r, c))
+            }
+            rows.add((r, cell))
+            cols.add((c, cell))
+            boxes.add((b, cell))
+        }
+    }
+    None
+}
+
+fn is_valid_sudoku(board: List<List<String>>) -> Bool {
+    first_conflict(board).is_none()
+}
+
+fn first_conflict_by_pairs(board: List<List<String>>) -> (Int, Int)? {
+    for r in 0..board.len() {
+        for c in 0..board[r].len() {
+            let cell = board[r][c]
+            if cell == "." {
+                continue
+            }
+            for prior_r in 0..=r {
+                for prior_c in 0..board[prior_r].len() {
+                    if prior_r == r && prior_c >= c {
+                        break
+                    }
+                    let same_unit =
+                        prior_r == r || prior_c == c
+                            || (prior_r / 3 == r / 3 && prior_c / 3 == c / 3)
+                    if same_unit && board[prior_r][prior_c] == cell {
+                        return Some((r, c))
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+fn board(rows: List<String>) -> List<List<String>> {
+    rows.map(fn(row) { row.chars() })
+}
+
+fn next_state(state: Int) -> Int {
+    (state * 1103515245 + 12345) % 2147483648
+}
+
+// A complete valid grid: the shifted pattern (r * 3 + r / 3 + c) % 9 relabeled by a
+// Fisher-Yates shuffle of the nine digits driven by seed.
+fn solved_grid(seed: Int) -> List<List<String>> {
+    var digits = [1, 2, 3, 4, 5, 6, 7, 8, 9]
+    var state = seed
+    for k in 0..8 {
+        let i = 8 - k
+        state = next_state(state)
+        digits.swap(i, state % (i + 1))
+    }
+    var grid = filled(9, filled(9, "."))
+    for r in 0..9 {
+        for c in 0..9 {
+            grid[r][c] = "{digits[(r * 3 + r / 3 + c) % 9]}"
+        }
+    }
+    grid
+}
+
+fn with_holes(grid: List<List<String>>, seed: Int) -> List<List<String>> {
+    var puzzle = grid
+    var state = seed
+    for r in 0..9 {
+        for c in 0..9 {
+            state = next_state(state)
+            if state % 2 == 0 {
+                puzzle[r][c] = "."
+            }
+        }
+    }
+    puzzle
+}
+
+test "leetcode examples" {
+    let example = [
+        "53..7....",
+        "6..195...",
+        ".98....6.",
+        "8...6...3",
+        "4..8.3..1",
+        "7...2...6",
+        ".6....28.",
+        "...419..5",
+        "....8..79",
+    ]
+    assert is_valid_sudoku(board(example))
+    var broken = board(example)
+    broken[0][0] = "8"
+    assert !is_valid_sudoku(broken)
+    // the 8 at (0, 0) and the 8 at (2, 2) share the top-left box
+    assert first_conflict(broken) == Some((2, 2))
+}
+
+test "empty, blank, and single-cell boards are valid" {
+    assert is_valid_sudoku([])
+    assert first_conflict([]) == None
+    let blank = filled(9, filled(9, "."))
+    assert is_valid_sudoku(blank)
+    var lone = blank
+    lone[4][4] = "5"
+    assert is_valid_sudoku(lone)
+    assert first_conflict(lone) == None
+}
+
+test "adversarial boards" {
+    // duplicate only in a column, rows and boxes clean
+    let column_only = board(
+        [
+            "123456789",
+            "456789123",
+            "789123456",
+            "123456789",
+            ".........",
+            ".........",
+            ".........",
+            ".........",
+            ".........",
+        ],
+    )
+    assert first_conflict(column_only) == Some((3, 0))
+    // a Latin square: every row and column clean, every box broken
+    var latin = filled(9, filled(9, "."))
+    for r in 0..9 {
+        for c in 0..9 {
+            latin[r][c] = "{(r + c) % 9 + 1}"
+        }
+    }
+    assert first_conflict(latin) == Some((1, 0))
+    // duplicate on a box diagonal, sharing neither row nor column
+    var diagonal = filled(9, filled(9, "."))
+    diagonal[3][3] = "7"
+    diagonal[5][5] = "7"
+    assert first_conflict(diagonal) == Some((5, 5))
+    // the same digit nine times is fine when it sits in nine different rows, columns, and boxes
+    var spread = filled(9, filled(9, "."))
+    for r in 0..9 {
+        spread[r][(r * 3 + r / 3) % 9] = "9"
+    }
+    assert is_valid_sudoku(spread)
+    // conflicts at the very first and very last cells
+    var early = filled(9, filled(9, "."))
+    early[0][0] = "1"
+    early[0][1] = "1"
+    assert first_conflict(early) == Some((0, 1))
+    var late = filled(9, filled(9, "."))
+    late[8][0] = "2"
+    late[8][8] = "2"
+    assert first_conflict(late) == Some((8, 8))
+    // a complete valid grid, then the same grid with two rows from different bands swapped
+    let solved = solved_grid(0)
+    assert is_valid_sudoku(solved)
+    var swapped = solved
+    swapped.swap(0, 3)
+    assert !is_valid_sudoku(swapped)
+}
+
+test "a generated duplicate can conflict before its later row partner" {
+    let puzzle = board(
+        [
+            ".2.4.6.8.",
+            "2.6.8.521",
+            ".8.5.1.9.",
+            "2.4.6.8.5",
+            ".6.8.5.1.",
+            "8.5.1.9.7",
+            ".4.6.8.5.",
+            "6.8.5.1.9",
+            ".5.1.9.7.",
+        ],
+    )
+    assert first_conflict_by_pairs(puzzle) == Some((1, 0))
+    assert first_conflict(puzzle) == Some((1, 0))
+}
+
+test "3000 generated boards agree with independent pairwise constraints" {
+    // 3,000 boards: each solved grid is valid, its punched puzzle is valid, and copying one
+    // digit onto another cell of the same row is caught at its first conflicting cell.
+    for seed in 0..3000 {
+        let full = solved_grid(seed)
+        assert is_valid_sudoku(full)
+        var puzzle = with_holes(full, seed)
+        assert first_conflict(puzzle) == None
+        let r = seed % 9
+        let c1 = seed / 9 % 9
+        let c2 = (c1 + 1 + seed / 81 % 8) % 9
+        puzzle[r][c1] = full[r][c1]
+        puzzle[r][c2] = full[r][c1]
+        let expected = first_conflict_by_pairs(puzzle)
+        assert expected.is_some()
+        assert first_conflict(puzzle) == expected
+    }
+}

@@ -1,0 +1,178 @@
+// WZAUDIT: LeetCode 21 "Merge Two Sorted Lists" (Easy, Linked List)
+// Audit-suite program, not an accepted example. See evals/leetcode/README.md.
+// Contract: given the heads of two singly linked lists of Int, each sorted ascending,
+// splice them into one sorted list and answer its head. 0 to 50 nodes per list, values in
+// -100..=100.
+// Model: recursive enum values preserve sequence and multiplicity, without proving the
+// required reuse of original nodes. Both merges allocate prefixes; O(n + m) operations
+// and space, with O(n + m) guest stack for merge_recursive.
+// Status: static review complete; current runtime pending, original node splicing unverified.
+// History: WZA-001/WZA-002 motivated the preserved 2,800-node recursive stress cap.
+// Those reports are historical evidence, not current runtime results. Both algorithms
+// retain a complete 50 + 50-node original-bound fixture.
+
+enum ListNode {
+    End
+    Node(Int, ListNode)
+}
+
+fn merge_two_lists(list1: ListNode, list2: ListNode) -> ListNode {
+    var left = list1
+    var right = list2
+    var taken = ListNode.End
+    loop {
+        match (left, right) {
+            (Node(x, xs), Node(y, _)) if x <= y => {
+                taken = Node(x, taken)
+                left = xs
+            }
+            (Node(_, _), Node(y, ys)) => {
+                taken = Node(y, taken)
+                right = ys
+            }
+            (End, rest) => {
+                left = rest
+                break
+            }
+            (_, End) => break
+        }
+    }
+    unwind_onto(taken, left)
+}
+
+fn unwind_onto(stacked: ListNode, tail: ListNode) -> ListNode {
+    var out = tail
+    var rest = stacked
+    loop {
+        match rest {
+            End => break
+            Node(value, next) => {
+                out = Node(value, out)
+                rest = next
+            }
+        }
+    }
+    out
+}
+
+fn merge_recursive(list1: ListNode, list2: ListNode) -> ListNode {
+    match (list1, list2) {
+        (End, rest) => rest
+        (rest, End) => rest
+        (Node(x, xs), Node(y, _)) if x <= y => Node(x, merge_recursive(xs, list2))
+        (Node(_, _), Node(y, ys)) => Node(y, merge_recursive(list1, ys))
+    }
+}
+
+fn from_list(values: List<Int>) -> ListNode {
+    var head = ListNode.End
+    let n = values.len()
+    for k in 0..n {
+        head = Node(values[n - 1 - k], head)
+    }
+    head
+}
+
+fn to_list(head: ListNode) -> List<Int> {
+    var out = List<Int>()
+    var rest = head
+    loop {
+        match rest {
+            End => break
+            Node(value, next) => {
+                out.push(value)
+                rest = next
+            }
+        }
+    }
+    out
+}
+
+fn ramp(from: Int, count: Int, step: Int) -> List<Int> {
+    var xs = List<Int>()
+    for i in 0..count {
+        xs.push(from + i * step)
+    }
+    xs
+}
+
+test "leetcode examples" {
+    assert merge_two_lists(from_list([1, 2, 4]), from_list([1, 3, 4])).to_list()
+        == [1, 1, 2, 3, 4, 4]
+    assert merge_two_lists(End, End) == End
+    assert merge_two_lists(End, from_list([0])) == from_list([0])
+    assert merge_recursive(from_list([1, 2, 4]), from_list([1, 3, 4])).to_list()
+        == [1, 1, 2, 3, 4, 4]
+    assert merge_recursive(End, End) == End
+    assert merge_recursive(End, from_list([0])) == from_list([0])
+}
+
+test "empty and single node" {
+    assert merge_two_lists(from_list([5]), End) == Node(5, End)
+    assert merge_two_lists(End, from_list([5])) == Node(5, End)
+    assert merge_two_lists(from_list([2]), from_list([1])).to_list() == [1, 2]
+    assert merge_two_lists(from_list([1]), from_list([2])).to_list() == [1, 2]
+    assert merge_two_lists(from_list([3]), from_list([3])).to_list() == [3, 3]
+    assert merge_recursive(from_list([2]), from_list([1])).to_list() == [1, 2]
+    assert merge_recursive(from_list([3]), from_list([3])).to_list() == [3, 3]
+}
+
+test "ties, extremes, disjoint ranges, and value semantics" {
+    let a = from_list([-100, -100, 0, 100])
+    let b = from_list([-100, 0, 0, 100, 100])
+    let expected = [-100, -100, -100, 0, 0, 0, 100, 100, 100]
+    assert merge_two_lists(a, b).to_list() == expected
+    assert merge_two_lists(b, a).to_list() == expected
+    assert merge_recursive(a, b) == merge_two_lists(a, b)
+    assert a.to_list() == [-100, -100, 0, 100]
+    assert b.to_list() == [-100, 0, 0, 100, 100]
+    let low = from_list([1, 2, 3])
+    let high = from_list([4, 5, 6])
+    assert merge_two_lists(low, high).to_list() == [1, 2, 3, 4, 5, 6]
+    assert merge_two_lists(high, low).to_list() == [1, 2, 3, 4, 5, 6]
+    assert merge_two_lists(from_list([1, 9]), from_list([2, 3, 4, 5])).to_list()
+        == [1, 2, 3, 4, 5, 9]
+    let full1 = from_list(ramp(-100, 50, 4))
+    let full2 = from_list(ramp(-98, 50, 4))
+    assert merge_two_lists(full1, full2) == from_list(ramp(-100, 100, 2))
+    assert merge_recursive(full1, full2) == from_list(ramp(-100, 100, 2))
+}
+
+test "value merge matches concatenation and sorting" {
+    for seed in 0..64 {
+        var left = List<Int>()
+        var right = List<Int>()
+        for i in 0..7 {
+            left.push((seed * 11 + i * 17) % 201 - 100)
+            right.push((seed * 23 + i * 31) % 201 - 100)
+        }
+        var expected = left.concat(right)
+        expected.sort()
+        left.sort()
+        right.sort()
+        assert merge_two_lists(from_list(left), from_list(right)).to_list() == expected
+        assert merge_recursive(from_list(left), from_list(right)).to_list() == expected
+    }
+}
+
+test "stress beyond original node and payload bounds" {
+    let n = 100000
+    let evens = from_list(ramp(0, n, 2))
+    let odds = from_list(ramp(1, n, 2))
+    let merged = merge_two_lists(evens, odds)
+    assert merged == from_list(ramp(0, 2 * n, 1))
+    assert merge_two_lists(odds, evens) == merged
+    let long = from_list(ramp(10, n, 1))
+    assert merge_two_lists(from_list([5]), long).to_list()
+        == ramp(5, 1, 1).concat(ramp(10, n, 1))
+}
+
+test "recursive shape at 2,800 nodes" {
+    // Original assertion, bounded because of WZA-002 (see header):
+    // let n = 100000
+    let n = 1400
+    let evens = from_list(ramp(0, n, 2))
+    let odds = from_list(ramp(1, n, 2))
+    assert merge_recursive(evens, odds) == from_list(ramp(0, 2 * n, 1))
+    assert merge_recursive(evens, odds) == merge_two_lists(evens, odds)
+}

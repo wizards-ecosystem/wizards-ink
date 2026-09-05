@@ -1,0 +1,39 @@
+{
+  "base": "0cd0e95f900394a92a9ee53980b1761e4f083caf",
+  "checks": [
+    {
+      "argv": [
+        "cargo",
+        "fmt",
+        "--all"
+      ],
+      "exit_code": 0,
+      "log": "root-fmt.log",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "argv": [
+        "cargo",
+        "clippy",
+        "--all-targets",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "exit_code": 0,
+      "log": "root-clippy.log",
+      "sha256": "9a7b2d9af78adfdd05d4587735a945421f44ad4de6d27ac84a551c2378dd02de"
+    },
+    {
+      "argv": [
+        "cargo",
+        "test"
+      ],
+      "exit_code": 0,
+      "log": "root-test.log",
+      "sha256": "75d6cb1994d86885c89e0ab07905d3e9d6fb621da31211e1050d80e417d4c7e7"
+    }
+  ],
+  "complete": true,
+  "finished_at": "2026-09-05T10:56:42.644872+00:00"
+}

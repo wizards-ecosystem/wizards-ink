@@ -1,0 +1,11 @@
+{
+  "command": [
+    "C:\\Users\\isaac\\Documents\\wizards-ink\\target\\toolchains\\node-v24.20.0-win-x64\\node.exe",
+    "--test",
+    "scripts/probe-deployment.test.mjs",
+    "scripts/agent-skill.test.mjs"
+  ],
+  "cwd": "C:\\Users\\isaac\\Documents\\wizards-ink\\site",
+  "node": "24.20.0",
+  "exit_code": 0
+}

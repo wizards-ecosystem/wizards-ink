@@ -1,0 +1,1084 @@
+--- a/site/scripts/probe-deployment.mjs
++++ b/site/scripts/probe-deployment.mjs
+@@ -1,94 +1,221 @@
+ #!/usr/bin/env node
+ 
+ import assert from "node:assert/strict";
+-
+-function argument(name, required = true) {
+-  const index = process.argv.indexOf(name);
+-  const value = index === -1 ? undefined : process.argv[index + 1];
+-  if (required && !value) throw new Error(`${name} is required`);
+-  return value;
+-}
+-
+-const origin = new URL(argument("--origin"));
+-const version = argument("--version", false);
+-const published = process.argv.includes("--public");
+-const expectAccess = process.argv.includes("--expect-access");
+-assert.equal(origin.protocol, "https:", "deployment must use TLS");
+-
+-const accessHeaders = {};
+-if (process.env.CF_ACCESS_CLIENT_ID && process.env.CF_ACCESS_CLIENT_SECRET) {
+-  accessHeaders["CF-Access-Client-Id"] = process.env.CF_ACCESS_CLIENT_ID;
+-  accessHeaders["CF-Access-Client-Secret"] =
+-    process.env.CF_ACCESS_CLIENT_SECRET;
+-}
+-
+-async function request(route, options = {}) {
+-  const response = await fetch(new URL(route, origin), {
+-    redirect: options.redirect ?? "follow",
+-    headers: options.access === false ? {} : accessHeaders,
++import { createHash } from "node:crypto";
++import { readFile } from "node:fs/promises";
++import path from "node:path";
++import { pathToFileURL } from "node:url";
++import { parseArgs } from "node:util";
++import {
++  validateSnapshotIndex,
++  validateSnapshotManifest,
++  validateSnapshotRecord,
++} from "./snapshot-manifest.mjs";
++
++function digest(bytes) {
++  return createHash("sha256").update(bytes).digest("hex");
++}
++
++function originUrl(value, tls = true) {
++  const url = new URL(value);
++  assert.ok(
++    (tls
++      ? url.protocol === "https:"
++      : ["http:", "https:"].includes(url.protocol)) &&
++      !url.username &&
++      !url.password &&
++      url.pathname === "/" &&
++      !url.search &&
++      !url.hash,
++    "deployment origin must be an origin-only URL" + (tls ? " using TLS" : ""),
++  );
++  return url;
++}
++
++async function checkedArtifact(config) {
++  assert.ok(config.artifactRoot, "--artifact-root is required");
++  const record = validateSnapshotRecord({
++    version: config.version,
++    languageLevel: config.languageLevel,
++    sourceCommit: config.sourceCommit,
++    manifest: `/versions/${config.version}/manifest.json`,
+   });
+-  if (options.status)
++  const root = path.resolve(config.artifactRoot);
++  const indexBytes = await readFile(path.join(root, "versions", "index.json"));
++  const index = validateSnapshotIndex(JSON.parse(indexBytes));
++  const entry = index.versions.find(
++    (entry) => entry.version === record.version,
++  );
++  assert.ok(
++    entry,
++    "requested version is missing from the local artifact index",
++  );
++  for (const key of Object.keys(record)) {
++    assert.equal(entry[key], record[key], `local snapshot ${key} mismatch`);
++  }
++  const versionRoot = path.join(root, "versions", record.version);
++  const manifestBytes = await readFile(path.join(versionRoot, "manifest.json"));
++  const manifest = validateSnapshotManifest(JSON.parse(manifestBytes), record);
++  for (const [name, expected] of Object.entries(manifest.files)) {
++    assert.equal(
++      digest(await readFile(path.join(versionRoot, name))),
++      expected,
++      `local snapshot payload differs: ${name}`,
++    );
++  }
++  return { root, record, indexBytes, manifestBytes, manifest };
++}
++
++export async function probeDeployment(config, fetcher = fetch) {
++  const origin = originUrl(config.origin);
++  const redirects = (config.redirectOrigins ?? []).map((value) =>
++    originUrl(value, false),
++  );
++  const artifact = await checkedArtifact(config);
++  const accessHeaders = {};
++  if (config.expectAccess) {
+     assert.ok(
+-      options.status.includes(response.status),
+-      `${route}: HTTP ${response.status}`,
+-    );
+-  else assert.equal(response.status, 200, `${route}: HTTP ${response.status}`);
+-  return response;
+-}
+-
+-if (expectAccess) {
+-  const blocked = await request("/", {
+-    access: false,
+-    redirect: "manual",
+-    status: [302, 401, 403],
++      config.accessClientId && config.accessClientSecret,
++      "protected deployment probe needs Access service-token secrets",
++    );
++    accessHeaders["CF-Access-Client-Id"] = config.accessClientId;
++    accessHeaders["CF-Access-Client-Secret"] = config.accessClientSecret;
++  }
++  const deadline = AbortSignal.timeout(180_000);
++  async function request(url, { anonymous = false, statuses = [200] } = {}) {
++    const response = await fetcher(url, {
++      redirect: anonymous ? "manual" : "error",
++      headers: anonymous ? {} : accessHeaders,
++      signal: AbortSignal.any([deadline, AbortSignal.timeout(30_000)]),
++    });
++    assert.ok(
++      statuses.includes(response.status),
++      `${url.pathname}: HTTP ${response.status}`,
++    );
++    return response;
++  }
++  async function bytes(route) {
++    const response = await request(new URL(route, origin));
++    return { response, bytes: Buffer.from(await response.arrayBuffer()) };
++  }
++  async function current(route, name) {
++    const result = await bytes(route);
++    assert.ok(
++      result.bytes.equals(await readFile(path.join(artifact.root, name))),
++      `deployed current asset differs from local artifact: ${route}`,
++    );
++    return result;
++  }
++
++  if (config.expectAccess) {
++    const blocked = await request(origin, {
++      anonymous: true,
++      statuses: [302, 401, 403],
++    });
++    if (blocked.status === 302) {
++      const location = blocked.headers.get("location");
++      assert.ok(location, "Access challenge is missing its location");
++      const login = new URL(location, origin);
++      assert.ok(
++        login.protocol === "https:" &&
++          /^\/cdn-cgi\/access\/login(?:\/|$)/.test(login.pathname),
++        "anonymous redirect is not an Access login challenge",
++      );
++    }
++    await blocked.arrayBuffer();
++  }
++
++  const home = (await current("/", "index.html")).bytes.toString("utf8");
++  const robots = (await current("/robots.txt", "robots.txt")).bytes.toString(
++    "utf8",
++  );
++  const llms = (await current("/llms.txt", "llms.txt")).bytes.toString("utf8");
++  const full = (
++    await current("/llms-full.txt", "llms-full.txt")
++  ).bytes.toString("utf8");
++  const markdown = await current("/guides/agents.md", "guides/agents.md");
++  assert.match(
++    markdown.response.headers.get("content-type") ?? "",
++    /^text\/markdown\b/i,
++  );
++  assert.match(llms, /\/guides\/agents\.md/);
++  assert.doesNotMatch(full, /<WizzyExample\b/);
++  if (config.published) {
++    assert.doesNotMatch(home, /noindex/i);
++    assert.match(robots, /^Allow: \/\s*$/m);
++    assert.doesNotMatch(robots, /^Disallow: \/\s*$/m);
++    await current("/sitemap-index.xml", "sitemap-index.xml");
++  } else {
++    assert.match(home, /noindex, nofollow/i);
++    assert.match(robots, /^Disallow: \/\s*$/m);
++  }
++
++  const index = await bytes("/versions/index.json");
++  validateSnapshotIndex(JSON.parse(index.bytes));
++  assert.ok(
++    index.bytes.equals(artifact.indexBytes),
++    "deployed snapshot index differs from local artifact",
++  );
++  const manifest = await bytes(artifact.record.manifest);
++  validateSnapshotManifest(JSON.parse(manifest.bytes), artifact.record);
++  assert.ok(
++    manifest.bytes.equals(artifact.manifestBytes),
++    "deployed snapshot manifest differs from local artifact",
++  );
++  for (const [name, expected] of Object.entries(artifact.manifest.files)) {
++    const payload = await bytes(`/versions/${artifact.record.version}/${name}`);
++    assert.equal(
++      digest(payload.bytes),
++      expected,
++      `deployed snapshot payload differs: ${name}`,
++    );
++  }
++
++  const route = "/guides/agents/?probe=wizzy";
++  for (const source of redirects) {
++    const response = await request(new URL(route, source), {
++      anonymous: true,
++      statuses: [301, 308],
++    });
++    assert.equal(
++      new URL(response.headers.get("location"), source).href,
++      `https://wizzylang.org${route}`,
++      "canonical redirect must preserve the path and query",
++    );
++    await response.arrayBuffer();
++  }
++  return { origin: origin.origin, ...artifact.record };
++}
++
++if (
++  process.argv[1] &&
++  import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href
++) {
++  const { values } = parseArgs({
++    options: {
++      origin: { type: "string" },
++      "artifact-root": { type: "string" },
++      version: { type: "string" },
++      "source-commit": { type: "string" },
++      "language-level": { type: "string" },
++      public: { type: "boolean", default: false },
++      "expect-access": { type: "boolean", default: false },
++      "redirect-origin": { type: "string", multiple: true },
++    },
+   });
+-  assert.ok(
+-    blocked.status !== 200,
+-    "preview is reachable without Cloudflare Access",
+-  );
+-  assert.ok(
+-    Object.keys(accessHeaders).length === 2,
+-    "protected preview smoke test needs Access service-token secrets",
+-  );
+-}
+-
+-const home = await (await request("/")).text();
+-const robots = await (await request("/robots.txt")).text();
+-const llms = await (await request("/llms.txt")).text();
+-const full = await (await request("/llms-full.txt")).text();
+-const markdown = await request("/guides/agents.md");
+-assert.match(markdown.headers.get("content-type") ?? "", /^text\/markdown\b/i);
+-assert.match(llms, /\/guides\/agents\.md/);
+-assert.doesNotMatch(full, /<WizzyExample\b/);
+-
+-if (published) {
+-  assert.doesNotMatch(home, /noindex/i);
+-  assert.match(robots, /Allow: \//);
+-  await request("/sitemap-index.xml");
+-  assert.ok(version, "a public probe needs --version");
+-  await request(`/versions/${version}/llms.txt`);
+-  await request(`/versions/${version}/llms-full.txt`);
+-  await request(`/versions/${version}/manifest.json`);
+-  await request("/versions/index.json");
+-} else {
+-  assert.match(home, /noindex, nofollow/i);
+-  assert.match(robots, /Disallow: \//);
+-}
+-
+-for (let index = 0; index < process.argv.length; index += 1) {
+-  if (process.argv[index] !== "--redirect-origin") continue;
+-  const source = new URL(process.argv[index + 1]);
+-  const response = await fetch(new URL("/guides/agents/", source), {
+-    redirect: "manual",
++  const result = await probeDeployment({
++    origin: values.origin,
++    artifactRoot: values["artifact-root"],
++    version: values.version,
++    sourceCommit: values["source-commit"],
++    languageLevel: values["language-level"],
++    published: values.public,
++    expectAccess: values["expect-access"],
++    redirectOrigins: values["redirect-origin"],
++    accessClientId: process.env.CF_ACCESS_CLIENT_ID,
++    accessClientSecret: process.env.CF_ACCESS_CLIENT_SECRET,
+   });
+-  assert.ok(
+-    [301, 308].includes(response.status),
+-    `${source.origin}: HTTP ${response.status}`,
+-  );
+-  assert.equal(
+-    new URL(response.headers.get("location"), source).href,
+-    "https://wizzylang.org/guides/agents/",
+-  );
+-}
+-
+-process.stdout.write(`deployment probe passed for ${origin.origin}\n`);
++  process.stdout.write(
++    `deployment probe matched the supplied artifact for ${result.origin}: ${result.version} at ${result.sourceCommit}\n`,
++  );
++}
+--- a/site/scripts/probe-deployment.test.mjs
++++ b/site/scripts/probe-deployment.test.mjs
+@@ -0,0 +1,446 @@
++import assert from "node:assert/strict";
++import { createHash } from "node:crypto";
++import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
++import os from "node:os";
++import path from "node:path";
++import test from "node:test";
++import { probeDeployment } from "./probe-deployment.mjs";
++
++const sourceCommit = "a".repeat(40);
++const version = "0.1.0-rc.1+build.007";
++const versionRoute = `/versions/${version}`;
++
++function json(value) {
++  return Buffer.from(JSON.stringify(value, null, 2) + "\n");
++}
++
++async function fixture(published, run) {
++  const root = await mkdtemp(path.join(os.tmpdir(), "wizzy-deployment-probe-"));
++  try {
++    const record = {
++      version,
++      languageLevel: "0.1",
++      sourceCommit,
++      manifest: `${versionRoute}/manifest.json`,
++    };
++    const index = {
++      schemaVersion: 1,
++      versions: [
++        {
++          ...record,
++          version: "0.0.9",
++          manifest: "/versions/0.0.9/manifest.json",
++        },
++        record,
++      ],
++    };
++    const payloads = {
++      "llms.txt": Buffer.from("# Wizzy\n[Agents](/guides/agents.md)\n"),
++      "llms-full.txt": Buffer.from("# Complete language reference\n"),
++      "guides/agents.md": Buffer.from("# Agents\nUse the compiler queries.\n"),
++    };
++    const manifest = {
++      schemaVersion: 1,
++      toolchainVersion: version,
++      languageLevel: "0.1",
++      sourceCommit,
++      files: Object.fromEntries(
++        Object.entries(payloads).map(([name, bytes]) => [
++          name,
++          createHash("sha256").update(bytes).digest("hex"),
++        ]),
++      ),
++    };
++    const assets = new Map([
++      [
++        "/",
++        Buffer.from(
++          published
++            ? "<html>Wizzy</html>"
++            : '<meta name="robots" content="noindex, nofollow">Wizzy',
++        ),
++      ],
++      [
++        "/robots.txt",
++        Buffer.from(
++          published
++            ? "User-agent: *\nAllow: /\n"
++            : "User-agent: *\nDisallow: /\n",
++        ),
++      ],
++      ["/sitemap-index.xml", Buffer.from("<sitemapindex />")],
++      ["/versions/index.json", json(index)],
++      [record.manifest, json(manifest)],
++    ]);
++    for (const [name, bytes] of Object.entries(payloads)) {
++      assets.set(`/${name}`, bytes);
++      assets.set(`${versionRoute}/${name}`, bytes);
++    }
++    for (const [route, bytes] of assets) {
++      const name = route === "/" ? "index.html" : route.slice(1);
++      const file = path.join(root, name);
++      await mkdir(path.dirname(file), { recursive: true });
++      await writeFile(file, bytes);
++    }
++    await run({
++      root,
++      record,
++      index,
++      manifest,
++      assets,
++      requests: [],
++      config: {
++        origin: "https://preview.example.test",
++        artifactRoot: root,
++        version,
++        sourceCommit,
++        languageLevel: "0.1",
++        published,
++        expectAccess: !published,
++        accessClientId: "test-client",
++        accessClientSecret: "test-secret",
++      },
++    });
++  } finally {
++    await rm(root, { recursive: true, force: true });
++  }
++}
++
++function mockFetch(state, override = () => undefined) {
++  return (input, init) => {
++    const url = new URL(input);
++    state.requests.push({ url, init });
++    assert.ok(init.signal instanceof AbortSignal);
++    const anonymous = init.redirect === "manual";
++    assert.equal(init.redirect, anonymous ? "manual" : "error");
++    assert.deepEqual(
++      init.headers,
++      anonymous || !state.config.expectAccess
++        ? {}
++        : {
++            "CF-Access-Client-Id": "test-client",
++            "CF-Access-Client-Secret": "test-secret",
++          },
++    );
++    const custom = override(url, init);
++    if (custom) return Promise.resolve(custom);
++    if (anonymous && url.origin === state.config.origin) {
++      return Promise.resolve(
++        new Response(null, {
++          status: 302,
++          headers: {
++            location:
++              "https://access.example.test/cdn-cgi/access/login/application",
++          },
++        }),
++      );
++    }
++    if (anonymous) {
++      return Promise.resolve(
++        new Response(null, {
++          status: 308,
++          headers: {
++            location: `https://wizzylang.org${url.pathname}${url.search}`,
++          },
++        }),
++      );
++    }
++    const bytes = state.assets.get(url.pathname);
++    return Promise.resolve(
++      new Response(bytes, {
++        status: bytes ? 200 : 404,
++        headers: {
++          "content-type": url.pathname.endsWith(".md")
++            ? "text/markdown; charset=utf-8"
++            : "text/plain",
++        },
++      }),
++    );
++  };
++}
++
++test("protected noindex and public deployments bind the requested release and every snapshot payload", async () => {
++  for (const published of [false, true]) {
++    await fixture(published, async (state) => {
++      const result = await probeDeployment(state.config, mockFetch(state));
++      assert.equal(result.sourceCommit, sourceCommit);
++      assert.equal(result.version, version);
++      for (const name of Object.keys(state.manifest.files)) {
++        assert.ok(
++          state.requests.some(
++            ({ url }) => url.pathname === `${versionRoute}/${name}`,
++          ),
++        );
++      }
++      assert.equal(
++        state.requests.filter(({ init }) => init.redirect === "manual").length,
++        published ? 0 : 1,
++      );
++    });
++  }
++});
++
++test("the public artifact also passes through the protected pre-promotion check", async () => {
++  await fixture(true, async (state) => {
++    state.config.expectAccess = true;
++    await probeDeployment(state.config, mockFetch(state));
++    assert.equal(state.requests[0].init.redirect, "manual");
++  });
++});
++
++test("missing release inputs and stale local identity fail before any request in both profiles", async () => {
++  for (const published of [false, true]) {
++    await fixture(published, async (state) => {
++      for (const change of [
++        { artifactRoot: undefined },
++        { version: undefined },
++        { version: "0.2.0" },
++        { sourceCommit: "b".repeat(40) },
++        { languageLevel: "0.2" },
++      ]) {
++        await assert.rejects(
++          probeDeployment({ ...state.config, ...change }, mockFetch(state)),
++        );
++      }
++      assert.equal(state.requests.length, 0);
++    });
++  }
++});
++
++test("a changed local snapshot payload is refused before any request", async () => {
++  await fixture(true, async (state) => {
++    await writeFile(
++      path.join(state.root, "versions", version, "guides", "agents.md"),
++      "changed local text",
++    );
++    await assert.rejects(
++      probeDeployment(state.config, mockFetch(state)),
++      /local snapshot payload differs/,
++    );
++    assert.equal(state.requests.length, 0);
++  });
++});
++
++test("both profiles reject stale source, wrong version, and wrong language in the deployed manifest", async () => {
++  for (const published of [false, true]) {
++    await fixture(published, async (state) => {
++      for (const [change, error] of [
++        [{ sourceCommit: "b".repeat(40) }, /source commit mismatch/],
++        [{ toolchainVersion: "0.2.0" }, /version mismatch/],
++        [{ languageLevel: "0.2" }, /language level mismatch/],
++      ]) {
++        state.assets.set(
++          state.record.manifest,
++          json({ ...state.manifest, ...change }),
++        );
++        await assert.rejects(
++          probeDeployment(state.config, mockFetch(state)),
++          error,
++        );
++      }
++    });
++  }
++});
++
++test("both profiles reject an incomplete index, including a missing historical entry", async () => {
++  for (const published of [false, true]) {
++    await fixture(published, async (state) => {
++      for (const versions of [[], [state.record]]) {
++        state.assets.set(
++          "/versions/index.json",
++          json({ ...state.index, versions }),
++        );
++        await assert.rejects(
++          probeDeployment(state.config, mockFetch(state)),
++          /snapshot index differs/,
++        );
++      }
++      state.assets.set("/versions/index.json", Buffer.from("{}"));
++      await assert.rejects(
++        probeDeployment(state.config, mockFetch(state)),
++        /invalid snapshot index/,
++      );
++    });
++  }
++});
++
++test("both profiles reject changed payloads and a self-consistent replacement manifest", async () => {
++  for (const published of [false, true]) {
++    await fixture(published, async (state) => {
++      const name = "guides/agents.md";
++      const changed = Buffer.from("# Other language revision\n");
++      state.assets.set(`${versionRoute}/${name}`, changed);
++      await assert.rejects(
++        probeDeployment(state.config, mockFetch(state)),
++        /deployed snapshot payload differs/,
++      );
++      state.assets.set(
++        state.record.manifest,
++        json({
++          ...state.manifest,
++          files: {
++            ...state.manifest.files,
++            [name]: createHash("sha256").update(changed).digest("hex"),
++          },
++        }),
++      );
++      await assert.rejects(
++        probeDeployment(state.config, mockFetch(state)),
++        /snapshot manifest differs/,
++      );
++    });
++  }
++});
++
++test("missing deployed snapshot files do not pass as available routes", async () => {
++  await fixture(false, async (state) => {
++    state.assets.delete(`${versionRoute}/llms-full.txt`);
++    await assert.rejects(
++      probeDeployment(state.config, mockFetch(state)),
++      /HTTP 404/,
++    );
++  });
++});
++
++test("current assets must match the artifact and its requested indexing profile", async () => {
++  for (const published of [false, true]) {
++    await fixture(published, async (state) => {
++      state.assets.set("/", Buffer.from("<html>Different homepage</html>"));
++      await assert.rejects(
++        probeDeployment(state.config, mockFetch(state)),
++        /current asset differs/,
++      );
++    });
++    await fixture(published, async (state) => {
++      await assert.rejects(
++        probeDeployment(
++          { ...state.config, published: !published },
++          mockFetch(state),
++        ),
++        /noindex/,
++      );
++    });
++  }
++});
++
++test("Access requires secrets, anonymous denial, and successful credentialed content", async () => {
++  await fixture(false, async (state) => {
++    await assert.rejects(
++      probeDeployment(
++        { ...state.config, accessClientSecret: "" },
++        mockFetch(state),
++      ),
++      /service-token secrets/,
++    );
++    assert.equal(state.requests.length, 0);
++    await assert.rejects(
++      probeDeployment(
++        state.config,
++        mockFetch(state, (_url, init) =>
++          init.redirect === "manual"
++            ? new Response("anonymous content")
++            : undefined,
++        ),
++      ),
++      /HTTP 200/,
++    );
++    await assert.rejects(
++      probeDeployment(
++        state.config,
++        mockFetch(state, (_url, init) =>
++          init.redirect === "manual"
++            ? new Response(null, {
++                status: 302,
++                headers: { location: "https://preview.example.test/elsewhere" },
++              })
++            : undefined,
++        ),
++      ),
++      /not an Access login challenge/,
++    );
++    await assert.rejects(
++      probeDeployment(
++        state.config,
++        mockFetch(state, (_url, init) =>
++          init.redirect === "error"
++            ? new Response("Access denied", { status: 403 })
++            : undefined,
++        ),
++      ),
++      /HTTP 403/,
++    );
++    for (const status of [401, 403]) {
++      await probeDeployment(
++        state.config,
++        mockFetch(state, (_url, init) =>
++          init.redirect === "manual"
++            ? new Response(null, { status })
++            : undefined,
++        ),
++      );
++    }
++  });
++});
++
++test("credentialed content requests reject redirects and propagate request failures", async () => {
++  await fixture(false, async (state) => {
++    const redirect = mockFetch(state, (_url, init) =>
++      init.redirect === "error"
++        ? new Response(null, {
++            status: 302,
++            headers: { location: "https://other.example.test/" },
++          })
++        : undefined,
++    );
++    await assert.rejects(probeDeployment(state.config, redirect), /HTTP 302/);
++    await assert.rejects(
++      probeDeployment(state.config, (_url, init) => {
++        assert.ok(init.signal instanceof AbortSignal);
++        return Promise.reject(
++          new DOMException("Request aborted", "TimeoutError"),
++        );
++      }),
++      { name: "TimeoutError" },
++    );
++  });
++});
++
++test("HTTP and HTTPS canonical redirects preserve the query and receive no credentials", async () => {
++  await fixture(true, async (state) => {
++    const config = {
++      ...state.config,
++      expectAccess: true,
++      redirectOrigins: [
++        "http://www.wizzylang.org",
++        "https://www.wizzylang.org",
++      ],
++    };
++    state.config.expectAccess = true;
++    await probeDeployment(config, mockFetch(state));
++    const redirects = state.requests.filter(
++      ({ url }) => url.hostname === "www.wizzylang.org",
++    );
++    assert.equal(redirects.length, 2);
++    assert.ok(
++      redirects.every(
++        ({ url, init }) =>
++          url.search === "?probe=wizzy" &&
++          Object.keys(init.headers).length === 0,
++      ),
++    );
++    await assert.rejects(
++      probeDeployment(
++        config,
++        mockFetch(state, (url) =>
++          url.hostname === "www.wizzylang.org"
++            ? new Response(null, {
++                status: 301,
++                headers: { location: "https://wizzylang.org/guides/agents/" },
++              })
++            : undefined,
++        ),
++      ),
++      /preserve the path and query/,
++    );
++  });
++});
+--- a/site/scripts/agent-skill.test.mjs
++++ b/site/scripts/agent-skill.test.mjs
+@@ -46,21 +46,18 @@
+     ]) {
+       const install = path.join(temporary, agent);
+       await mkdir(install);
+-      const windowsNpx = path.join(
+-        path.dirname(process.execPath),
++      const skillsCli = path.join(
++        repoRoot,
++        "site",
+         "node_modules",
+-        "npm",
++        "skills",
+         "bin",
+-        "npx-cli.js",
++        "cli.mjs",
+       );
+-      const command = process.platform === "win32" ? process.execPath : "npx";
+-      const prefix = process.platform === "win32" ? [windowsNpx] : [];
+       const result = spawnSync(
+-        command,
++        process.execPath,
+         [
+-          ...prefix,
+-          "--yes",
+-          "skills@1.5.23",
++          skillsCli,
+           "add",
+           repoRoot,
+           "--agent",
+@@ -69,7 +66,12 @@
+           "wizzy-language",
+           "--yes",
+         ],
+-        { cwd: install, encoding: "utf8", windowsHide: true },
++        {
++          cwd: install,
++          encoding: "utf8",
++          windowsHide: true,
++          env: { ...process.env, DO_NOT_TRACK: "1" },
++        },
+       );
+       assert.equal(
+         result.status,
+--- a/site/scripts/check.mjs
++++ b/site/scripts/check.mjs
+@@ -20,6 +20,7 @@
+   "--test",
+   "scripts/agent-skill.test.mjs",
+   "scripts/machine-docs.test.mjs",
++  "scripts/probe-deployment.test.mjs",
+   "scripts/stage-docs.test.mjs",
+   "scripts/site.test.mjs",
+ ]);
+--- a/site/package.json
++++ b/site/package.json
+@@ -5,7 +5,7 @@
+   "type": "module",
+   "packageManager": "pnpm@11.25.0",
+   "engines": {
+-    "node": ">=22.12.0",
++    "node": ">=22.20.0",
+     "pnpm": "11.25.0"
+   },
+   "scripts": {
+@@ -14,7 +14,7 @@
+     "preview": "astro preview",
+     "check": "node scripts/check.mjs",
+     "docs:stage": "node scripts/stage-docs.mjs",
+-    "docs:test": "node --test scripts/agent-skill.test.mjs scripts/machine-docs.test.mjs scripts/stage-docs.test.mjs scripts/site.test.mjs",
++    "docs:test": "node --test scripts/agent-skill.test.mjs scripts/machine-docs.test.mjs scripts/probe-deployment.test.mjs scripts/stage-docs.test.mjs scripts/site.test.mjs",
+     "docs:machine:check": "node scripts/check-machine-docs.mjs",
+     "docs:snapshots:retain": "node scripts/retain-version-snapshots.mjs",
+     "examples:verify": "node scripts/verify-examples.mjs",
+--- a/site/pnpm-lock.yaml
++++ b/site/pnpm-lock.yaml
+@@ -48,6 +48,9 @@
+       shiki:
+         specifier: 4.4.3
+         version: 4.4.3
++      skills:
++        specifier: 1.5.23
++        version: 1.5.23
+       typescript:
+         specifier: 6.0.3
+         version: 6.0.3
+@@ -699,6 +702,10 @@
+     cpu: [x64]
+     os: [win32]
+ 
++  '@isaacs/fs-minipass@4.0.1':
++    resolution: {integrity: sha512-wgm9Ehl2jpeqP3zw/7mo3kRHFp5MEDhqAdwy1fTGkHAwnkGOVsgpvQhL8B5n1qlb01jV3n/bI0ZfZp5lWA1k4w==}
++    engines: {node: '>=18.0.0'}
++
+   '@jridgewell/sourcemap-codec@1.6.0':
+     resolution: {integrity: sha512-T7jf+5zgsZHwNJ4lvQ7/aezbyk0nNX+zJVWpmHA7VYsEx7a7qr5Rg5IbtJFqkgze5Y2sruq1RUY8Q837Od7iFw==}
+ 
+@@ -1085,6 +1092,10 @@
+     resolution: {integrity: sha512-TQMmc3w+5AxjpL8iIiwebF73dRDF4fBIieAqGn9RGCWaEVwQ6Fb2cGe31Yns0RRIzii5goJ1Y7xbMwo1TxMplw==}
+     engines: {node: '>= 20.19.0'}
+ 
++  chownr@3.0.0:
++    resolution: {integrity: sha512-+IxzY9BZOQd/XuYPRmrvEVjF/nqj5kgT4kEq7VofrDoM1MxoRjEWkrCC3EtLi59TVawxTAn+orJwFQcrqEN1+g==}
++    engines: {node: '>=18'}
++
+   ci-info@4.4.0:
+     resolution: {integrity: sha512-77PSwercCZU2Fc4sX94eF8k8Pxte6JAwL4/ICZLFjJLqegs7kCuAsqqj/70NQF6TvDpgFjkubQB2FW2ZZddvQg==}
+     engines: {node: '>=8'}
+@@ -1730,6 +1741,14 @@
+   micromark@4.0.2:
+     resolution: {integrity: sha512-zpe98Q6kvavpCr1NPVSCMebCKfD7CA2NqZ+rykeNhONIJBpc1tFKt9hucLGwha3jNTNI8lHpctWJWoimVF4PfA==}
+ 
++  minipass@7.1.3:
++    resolution: {integrity: sha512-tEBHqDnIoM/1rXME1zgka9g6Q2lcoCkxHLuc7ODJ5BxbP5d4c2Z5cGgtXAku59200Cx7diuHTOYfSBD8n6mm8A==}
++    engines: {node: '>=16 || 14 >=14.17'}
++
++  minizlib@3.1.0:
++    resolution: {integrity: sha512-KZxYo1BUkWD2TVFLr0MQoM8vUUigWD3LlD83a/75BqC+4qE0Hb1Vo5v1FgcfaNXvfXzr+5EhQ6ing/CaBijTlw==}
++    engines: {node: '>= 18'}
++
+   mrmime@2.0.1:
+     resolution: {integrity: sha512-Y3wQdFg2Va6etvQ5I82yUhGdsKrcYox6p7FfL1LbK2J4V01F9TGlepTIhnK24t7koZibmg82KGglhA1XK5IsLQ==}
+     engines: {node: '>=10'}
+@@ -2012,6 +2031,11 @@
+     engines: {node: '>=20.19.5', npm: '>=10.8.2'}
+     hasBin: true
+ 
++  skills@1.5.23:
++    resolution: {integrity: sha512-+hMNBSi35yfX0sKD+ZcRm9y5or7u313OdkcvrRvJAsAzGCaA8wRTu2OmVdN0KRbk9ybqKby5dijkn6OVvNTUmw==}
++    engines: {node: '>=22.20.0'}
++    hasBin: true
++
+   smol-toml@1.8.0:
+     resolution: {integrity: sha512-kCZr2V3ch9i00x8zXRhjUNVcjG9ijES5dDudkXvUVCT5QlJNQWElSJdZqyPemffHoLNUYwOcou0Fy+ojN0uHSQ==}
+     engines: {node: '>= 18'}
+@@ -2058,6 +2082,10 @@
+     resolution: {integrity: sha512-bkxnTg1kSU0guhIBmibA6UUhrQmPVA1XsQLN+ylCd+UWzbnLkySOcXpyk1mrl05f+pcaCx2eHb+sp6BgMZWX+Q==}
+     engines: {node: '>=16'}
+     hasBin: true
++
++  tar@7.5.22:
++    resolution: {integrity: sha512-MFO/QzvtAOmJbkhOaCTvbGcFN9L9b+JunIsDwaKljSOdcLMea3NJ1k9Usz/rjdfSXTq4dfzfeS7W4p4YOAAHeA==}
++    engines: {node: '>=18'}
+ 
+   tiny-inflate@1.0.3:
+     resolution: {integrity: sha512-pkY1fj1cKHb2seWDy0B16HeWyczlJA9/WW3u3c4z/NiWDsO3DOU5D7nhTLE9CF0yXv/QZFY7sEJmj24dK+Rrqw==}
+@@ -2396,6 +2424,10 @@
+   y18n@5.0.8:
+     resolution: {integrity: sha512-0pfFzegeDWJHJIAmTLRP2DwHjdF5s7jo9tuztdQxAhINCdvS+3nGINqPd00AphqJR/0LhANUS6/+7SCb98YOfA==}
+     engines: {node: '>=10'}
++
++  yallist@5.0.0:
++    resolution: {integrity: sha512-YgvUTfwqyc7UXVMrB+SImsVYSmTS8X/tSrtdNZMImM+n7+QTriRXyXim0mBrTXNeqzVF0KWGgHPeiyViFFrNDw==}
++    engines: {node: '>=18'}
+ 
+   yaml-language-server@1.23.0:
+     resolution: {integrity: sha512-3qVyCOexLCWw06PQa5kRPwvMWMZ/eZeCRWUvgD6a0OkqL/4iCnxy2WumbWifa937Uo5xhyWJ0uxlU39ljhNh7A==}
+@@ -3014,6 +3046,10 @@
+ 
+   '@img/sharp-win32-x64@0.35.4':
+     optional: true
++
++  '@isaacs/fs-minipass@4.0.1':
++    dependencies:
++      minipass: 7.1.3
+ 
+   '@jridgewell/sourcemap-codec@1.6.0': {}
+ 
+@@ -3451,6 +3487,8 @@
+     dependencies:
+       readdirp: 5.1.1
+ 
++  chownr@3.0.0: {}
++
+   ci-info@4.4.0: {}
+ 
+   cliui@9.0.1:
+@@ -4477,6 +4515,12 @@
+       micromark-util-types: 2.0.2
+     transitivePeerDependencies:
+       - supports-color
++
++  minipass@7.1.3: {}
++
++  minizlib@3.1.0:
++    dependencies:
++      minipass: 7.1.3
+ 
+   mrmime@2.0.1: {}
+ 
+@@ -4906,6 +4950,11 @@
+       arg: 5.0.2
+       sax: 1.6.1
+ 
++  skills@1.5.23:
++    dependencies:
++      tar: 7.5.22
++      yaml: 2.9.0
++
+   smol-toml@1.8.0: {}
+ 
+   source-map-js@1.2.1: {}
+@@ -4957,6 +5006,14 @@
+       csso: 5.0.5
+       picocolors: 1.1.1
+       sax: 1.6.1
++
++  tar@7.5.22:
++    dependencies:
++      '@isaacs/fs-minipass': 4.0.1
++      chownr: 3.0.0
++      minipass: 7.1.3
++      minizlib: 3.1.0
++      yallist: 5.0.0
+ 
+   tiny-inflate@1.0.3: {}
+ 
+@@ -5222,6 +5279,8 @@
+   xxhash-wasm@1.1.0: {}
+ 
+   y18n@5.0.8: {}
++
++  yallist@5.0.0: {}
+ 
+   yaml-language-server@1.23.0:
+     dependencies:
+--- a/.github/workflows/release.yml
++++ b/.github/workflows/release.yml
+@@ -615,7 +615,10 @@
+         run: >-
+           node site/scripts/probe-deployment.mjs
+           --origin "$DEPLOYMENT_URL"
++          --artifact-root site/dist
+           --version "${{ needs.metadata.outputs.version }}"
++          --source-commit "${{ needs.metadata.outputs.commit }}"
++          --language-level "${{ needs.metadata.outputs.language-level }}"
+           --expect-access
+ 
+   deploy-production:
+@@ -668,7 +671,10 @@
+         run: >-
+           node site/scripts/probe-deployment.mjs
+           --origin "$DEPLOYMENT_URL"
++          --artifact-root site/dist
+           --version "${{ needs.metadata.outputs.version }}"
++          --source-commit "${{ needs.metadata.outputs.commit }}"
++          --language-level "${{ needs.metadata.outputs.language-level }}"
+           --public
+           --expect-access
+       - name: promote the checked Worker version
+@@ -688,6 +694,10 @@
+         run: >-
+           node site/scripts/probe-deployment.mjs
+           --origin https://wizzylang.org
++          --artifact-root site/dist
+           --version "${{ needs.metadata.outputs.version }}"
++          --source-commit "${{ needs.metadata.outputs.commit }}"
++          --language-level "${{ needs.metadata.outputs.language-level }}"
+           --public
++          --redirect-origin http://www.wizzylang.org
+           --redirect-origin https://www.wizzylang.org
+--- a/site/README.md
++++ b/site/README.md
+@@ -6,8 +6,8 @@
+ `site/dist/`.
+ 
+ The production stack is pinned to Astro 7.2.10, Starlight 0.41.10, Node 24.20.0 LTS,
+-and pnpm 11.25.0. Astro 7 requires Node 22.12 or newer; Node 24 is the production LTS
+-selected here. pnpm 11.25.0 is the Node 24/Corepack-compatible package-manager version
++and pnpm 11.25.0. The locked build and test dependencies require Node 22.20 or newer;
++Node 24 is the production LTS selected here. pnpm 11.25.0 is the Node 24/Corepack-compatible package-manager version
+ validated with this dependency graph. Upgrade the runtime, package manager, direct
+ dependencies, and lockfile together through the full site gate. TypeScript is pinned
+ to 6.0.3 because `@astrojs/check` 0.9.10 does not support TypeScript 7.
+@@ -96,8 +96,11 @@
+ unnamed links, missing required routes, a sitemap entry outside the published origin and
+ base, or an indexing state that disagrees with `SITE_PUBLIC`.
+ Probe external sites separately with `pnpm --dir site links:external`; network failures
+-are warnings because third-party availability is not a reliable build dependency. Nothing
+-else in the build reaches the network either, which is why the site ships no webfont.
++are warnings because third-party availability is not a reliable build dependency. After
++`pnpm install --frozen-lockfile`, the build uses local dependencies and does not reach the
++network. The skill installation test invokes the locked `skills` CLI on this local
++repository with `DO_NOT_TRACK=1`, disabling its telemetry and audit requests. The site
++also ships no webfont.
+ 
+ Serve the result with any static file server. For example, from `site/`:
+ 
+--- a/docs/launch/site-operations.md
++++ b/docs/launch/site-operations.md
+@@ -184,15 +184,31 @@
+ 
+ After the first green public deployment:
+ 
+-1. Run the public probe again from a clean machine:
++1. Download the checked `wizzy-site` artifact from the exact release workflow run to
++   `site/dist` on a clean machine. Use that run's trusted source commit and language
++   level, then run the public probe:
+ 
+    ```sh
+    node site/scripts/probe-deployment.mjs \
+      --origin https://wizzylang.org \
++     --artifact-root site/dist \
+      --version X.Y.Z \
++     --source-commit <40-character-source-commit> \
++     --language-level 0.1 \
+      --public \
++     --redirect-origin http://www.wizzylang.org \
+      --redirect-origin https://www.wizzylang.org
+    ```
++
++   Both protected and public probes require this checked artifact and exact release
++   identity. They compare the deployed index and requested manifest byte for byte,
++   hash every requested version payload, and compare the homepage and selected
++   current machine-documentation assets to the artifact. This does not verify every
++   HTML, CSS, or JavaScript asset or every historical version payload. The artifact
++   must come from the trusted workflow; a locally authored manifest is not release
++   evidence. Access probes also require anonymous denial followed by successful
++   credentialed content checks; credentialed requests reject redirects and have
++   deadlines.
+ 
+ 2. Confirm an anonymous preview URL is still blocked by Access.
+ 3. Set the GitHub repository homepage to `https://wizzylang.org`.

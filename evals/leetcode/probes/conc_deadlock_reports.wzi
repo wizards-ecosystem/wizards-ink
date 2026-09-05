@@ -1,0 +1,27 @@
+// WZAUDIT: concurrency probe, a real deadlock must be reported, not hung. The scope body
+// receives on a channel whose only sender is a task that itself waits on a second channel
+// nobody feeds. spec/11: "A program in which every thread is blocked cannot make progress,
+// and says so rather than hanging: panic: every task is blocked: the program cannot make
+// progress". Expects that panic and a nonzero exit from `wzi run`, within the timeout.
+// Audit-suite program, not an accepted example. See evals/leetcode/README.md.
+
+fn forward_one(input: Channel<Int>, out: Channel<Int>) {
+    let v = input.receive() ?? 0
+    out.send(v)
+    out.close()
+}
+
+fn stuck() -> Int {
+    let never_fed: Channel<Int> = channel(1)
+    let out: Channel<Int> = channel(1)
+    scope {
+        let _ = spawn forward_one(never_fed, out)
+        out.receive() ?? -1
+    }
+}
+
+fn main() uses io {
+    print("before")
+    print("{stuck()}")
+    print("after")
+}

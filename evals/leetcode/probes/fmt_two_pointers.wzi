@@ -1,0 +1,63 @@
+// WZAUDIT: formatter probe, while loops with two pointers and compound assignments, written with no spaces and inline statement blocks. Expects canonical spacing around every operator, statement ifs broken onto their own lines, and idempotence.
+// Not an accepted example; `wzi fmt --check` is expected to report this file.
+
+fn max_area(height: List<Int>) -> Int {
+    var lo=0
+    var hi=height.len()-1
+    var best=0
+    while lo<hi {
+        let width=hi-lo
+        let h=min(height[lo],height[hi])
+        best=max(best,width*h)
+        if height[lo]<height[hi] {lo+=1} else {hi-=1}
+    }
+    best
+}
+
+fn sorted_squares(xs: List<Int>) -> List<Int> {
+    var out = filled(xs.len(), 0)
+    var lo = 0
+    var hi = xs.len() - 1
+    var k = xs.len() - 1
+    while lo <= hi {
+        let a = xs[lo] * xs[lo]
+        let b = xs[hi] * xs[hi]
+        if a > b { out[k] = a
+            lo += 1 } else { out[k] = b
+            hi -= 1 }
+        k -= 1
+    }
+    out
+}
+
+fn reverse_vowels(s: String) -> String {
+    var chars = s.chars()
+    var lo = 0
+    var hi = chars.len() - 1
+    while lo < hi {
+        while lo < hi && !"aeiouAEIOU".contains(chars[lo]) { lo += 1 }
+        while lo < hi && !"aeiouAEIOU".contains(chars[hi]) { hi -= 1 }
+        if lo < hi { chars.swap(lo, hi)
+          lo += 1
+                hi -= 1 }
+    }
+    chars.join("")
+}
+
+test "max area" {
+    assert max_area([1, 8, 6, 2, 5, 4, 8, 3, 7]) == 49
+    assert max_area([1, 1]) == 1
+    assert max_area([]) == 0
+}
+
+test "sorted squares" {
+    assert sorted_squares([-4, -1, 0, 3, 10]) == [0, 1, 9, 16, 100]
+    assert sorted_squares([-7, -3, 2, 3, 11]) == [4, 9, 9, 49, 121]
+    assert sorted_squares([]) == []
+}
+
+test "reverse vowels" {
+    assert reverse_vowels("hello") == "holle"
+    assert reverse_vowels("leetcode") == "leotcede"
+    assert reverse_vowels("xyz") == "xyz"
+}

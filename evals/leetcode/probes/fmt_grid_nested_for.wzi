@@ -1,0 +1,41 @@
+// WZAUDIT: formatter probe, a three-level nested for over a grid with guard continues, written with the loops collapsed onto one line. Expects one loop per line with the canonical block layout and idempotence.
+// Not an accepted example; `wzi fmt --check` is expected to report this file.
+
+fn count_windows(grid: List<List<Int>>, size: Int, limit: Int) -> Int {
+    var total = 0
+    for r in 0..grid.len() { for c in 0..grid[r].len() { for k in 0..size {
+        if r + k >= grid.len() || c + k >= grid[r].len() { continue }
+        if grid[r + k][c + k] > limit { continue }
+        total += grid[r + k][c + k] } } }
+    total
+}
+
+fn neighbors_sum(grid: List<List<Int>>) -> List<List<Int>> {
+    let rows = grid.len()
+    var out = filled(rows, filled(grid[0].len(), 0))
+    for r in 0..rows {
+      for c in 0..grid[r].len() {
+                for (dr, dc) in [(-1, 0), (1, 0), (0, -1), (0, 1)] {
+                let nr = r + dr
+                let nc = c + dc
+                if nr < 0 || nr >= rows { continue }
+                if nc < 0 || nc >= grid[nr].len() { continue }
+                out[r][c] += grid[nr][nc]
+            }
+        }
+    }
+    out
+}
+
+test "count windows" {
+    let grid = [[1, 2, 3], [4, 5, 6], [7, 8, 9]]
+    assert count_windows(grid, 2, 8) == 55
+    assert count_windows(grid, 2, 100) == 73
+    assert count_windows(grid, 1, 100) == 45
+    assert count_windows([], 3, 100) == 0
+}
+
+test "neighbors sum" {
+    let grid = [[1, 2], [3, 4]]
+    assert neighbors_sum(grid) == [[5, 5], [5, 5]]
+}

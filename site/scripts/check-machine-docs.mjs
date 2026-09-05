@@ -1,0 +1,119 @@
+#!/usr/bin/env node
+
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { readFile, readdir } from "node:fs/promises";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import {
+  validateSnapshotIndex,
+  validateSnapshotManifest,
+} from "./snapshot-manifest.mjs";
+
+const siteRoot = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  "..",
+);
+const dist = path.join(siteRoot, "dist");
+const documentationRoots = new Set([
+  "community",
+  "concepts",
+  "design",
+  "guides",
+  "learn",
+  "project",
+  "reference",
+]);
+
+async function filesBelow(directory, prefix = "") {
+  const files = [];
+  for (const entry of await readdir(directory, { withFileTypes: true })) {
+    const relative = path.posix.join(prefix, entry.name);
+    if (entry.isDirectory())
+      files.push(
+        ...(await filesBelow(path.join(directory, entry.name), relative)),
+      );
+    else if (entry.isFile()) files.push(relative);
+  }
+  return files;
+}
+
+function digest(bytes) {
+  return createHash("sha256").update(bytes).digest("hex");
+}
+
+export async function checkMachineDocs(root = dist) {
+  const files = await filesBelow(root);
+  const names = new Set(files);
+  for (const htmlName of files.filter((name) => name.endsWith("/index.html"))) {
+    const first = htmlName.split("/")[0];
+    if (!documentationRoots.has(first)) continue;
+    const markdownName = `${htmlName.slice(0, -"/index.html".length)}.md`;
+    assert.ok(names.has(markdownName), `missing Markdown twin for ${htmlName}`);
+    const html = await readFile(
+      path.join(root, ...htmlName.split("/")),
+      "utf8",
+    );
+    const expectedHref = `/${markdownName}`;
+    assert.match(
+      html,
+      new RegExp(
+        `<link rel="alternate" type="text/markdown" href="${expectedHref.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}"`,
+      ),
+      `missing Markdown alternate for ${htmlName}`,
+    );
+  }
+
+  for (const name of files.filter((file) => file.endsWith(".md"))) {
+    const markdown = await readFile(
+      path.join(root, ...name.split("/")),
+      "utf8",
+    );
+    assert.doesNotMatch(markdown, /^import\s+.*\.astro["'];?\s*$/m, name);
+    assert.doesNotMatch(markdown, /<WizzyExample\b/, name);
+  }
+
+  const llms = await readFile(path.join(root, "llms.txt"), "utf8");
+  const routes = [
+    ...llms.matchAll(/\]\(https?:\/\/[^/]+\/([^)#?]+\.md)(?:[?#][^)]*)?\)/g),
+  ];
+  assert.ok(routes.length > 10, "llms.txt has too few Markdown routes");
+  for (const match of routes)
+    assert.ok(names.has(match[1]), `llms.txt target is missing: ${match[1]}`);
+  const full = await readFile(path.join(root, "llms-full.txt"), "utf8");
+  assert.doesNotMatch(full, /<WizzyExample\b/);
+  assert.doesNotMatch(
+    full,
+    /<!-- wizzy-doc:[^>]*; route=project\/launch(?:\/| )/,
+    "llms-full.txt includes internal launch operations",
+  );
+
+  const indexName = "versions/index.json";
+  if (!names.has(indexName)) return;
+  const index = validateSnapshotIndex(
+    JSON.parse(
+      await readFile(path.join(root, "versions", "index.json"), "utf8"),
+    ),
+  );
+  for (const record of index.versions) {
+    const manifestName = record.manifest.replace(/^\//, "");
+    assert.ok(names.has(manifestName), `missing ${record.manifest}`);
+    const manifest = validateSnapshotManifest(
+      JSON.parse(
+        await readFile(path.join(root, ...manifestName.split("/")), "utf8"),
+      ),
+      record,
+    );
+    for (const [name, expected] of Object.entries(manifest.files)) {
+      const fileName = `versions/${record.version}/${name}`;
+      assert.ok(names.has(fileName), `missing ${fileName}`);
+      assert.equal(
+        digest(await readFile(path.join(root, ...fileName.split("/")))),
+        expected,
+        fileName,
+      );
+    }
+  }
+}
+
+await checkMachineDocs();

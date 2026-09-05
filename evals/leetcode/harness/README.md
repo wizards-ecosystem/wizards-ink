@@ -1,0 +1,63 @@
+<!-- WZAUDIT: audit runner contracts. -->
+
+# Running and reconciling the recovered suite
+
+The runners preserve complete command arguments, exit codes, stdout, stderr, timeouts,
+test rows, diagnostics, source hashes and binary hashes. Each invocation writes a new
+JSON record and Markdown summary. Existing historical records and `latest` files are
+preserved. A checkpoint is saved after each case; `complete: false` means interrupted.
+
+```sh
+py -3 -m unittest discover -s evals/leetcode/harness -p "test_*.py"
+py -3 evals/leetcode/harness/build_manifest.py
+py -3 evals/leetcode/harness/run_suite.py --build --filter lc0001
+py -3 evals/leetcode/harness/run_suite.py --build --resume evals/leetcode/results/RUN.json
+```
+
+`run_suite.py` defaults to `problems`. `--filter` matches filenames. `--timeout` applies
+to each command. `--build` records the release build and its compiler inputs; `--wzi`
+records an existing binary whose relationship to the current source is explicitly
+unattested. Resume reuses successful cases only when the binary, harness, timeout,
+case source and expectation match. Failed cases run again. A changed input or a
+nonpassing outcome gives a nonzero process exit status.
+
+Test names are an ordered list, so duplicate names remain visible. Both backends must
+agree on test results, output and failure reports. Empty test arrays do not establish a
+pass. Check failures retain diagnostics and stop before runtime execution.
+
+Probes without declared expectations are recorded as `manual-review` and do not run.
+`--dir probes --expectations PATH` accepts a JSON object with a `cases` mapping. A
+diagnostic case can declare `{"kind":"check-rejected","codes":["unknown-name"],
+"fmt":"observe"}`; the checker must reject it with exactly those error codes and the
+program is never executed. Successful program cases declare `{"kind":"tests-pass",
+"fmt":"canonical"}`. Crash and vulnerability reproduction records remain historical
+evidence for manual review.
+
+```sh
+py -3 evals/leetcode/harness/bench.py --build --filter hello --runs 5 --warmups 1
+py -3 evals/leetcode/harness/bench.py --build --mode concurrency --filter chunked_sum
+```
+
+The default benchmark mode runs the existing Wizzy, Python, Node and Go algorithm
+drivers. It records Go compilation separately, checks output agreement, preserves every
+warmup and measured attempt, and reports process timing distributions. These timings
+include startup, frontend work and execution; matching output does not prove identical
+algorithmic work. Missing runtimes, failed samples or changing output invalidate a
+comparison. Concurrency mode retains the six existing measurement programs and uses
+paired per-attempt ratios. Their `SystemTime` millisecond readings and fixed order are
+reported as limitations; zero-duration denominators cannot establish an overhead.
+
+To reconcile a completed run after compiler edits finish:
+
+```sh
+py -3 evals/leetcode/harness/build_manifest.py --run evals/leetcode/results/RUN.json
+```
+
+The manifest includes the full recovered catalog, actual file inventory, every recovered
+stage return and separate current verification. Historical author `pass` claims never
+become measured passes. A run can establish current verification only when its build
+record matches current compiler inputs and its file hashes match current cases. The
+current result also names its per-process time budget, which is read back from the
+retained run. A pass at 600 seconds does not establish a pass at 120 seconds. Earlier
+outcomes remain in the observations. The original manifest is archived by content hash
+before its first reconciliation.

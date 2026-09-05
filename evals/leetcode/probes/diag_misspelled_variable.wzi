@@ -1,0 +1,15 @@
+// WZAUDIT: diagnostics quality. A misspelled variable; expects one unknown-name at `counter` with a did-you-mean fix-it.
+
+fn count_up(xs: List<Int>) -> Int {
+    var count = 0
+    for x in xs {
+        if x > 0 {
+            counter += 1
+        }
+    }
+    count
+}
+
+test "count" {
+    assert count_up([1, -1, 2]) == 2
+}

@@ -116,7 +116,18 @@ specifies and builds it; until then the reserved spellings are landing sites, no
 
 ## Known defects and limitations
 
-- No known P0 correctness defect, and no known interpreter/VM semantic divergence.
+- **Recovered audit findings are under reconciliation.** The interrupted
+  [WZAUDIT suite](evals/leetcode/FINDINGS.md) reported a VM cleanup failure and a
+  backend disagreement against its historical build. Their current dispositions and
+  candidate validation belong to the
+  [audit integration record](docs/research/audit-suite-integration-2026-09-05.md);
+  an unfinished audit does not establish a clean correctness claim.
+- **Compiler stack acceptance.** Source-dependent compiler traversals use worklists,
+  and the CLI and integration harnesses no longer allocate oversized stacks. Complete
+  compiler and service cases pass on ordinary Windows threads. G-020 remains open for
+  the combined repository and cross-platform gate; sampled frame-address measurements
+  are observations, not total stack bounds
+  ([repair evidence](docs/research/compiler-stack-repair-2026-09-05.md)).
 - **VM teardown drains without a budget.** During execution every deferred-drop drain
   keeps ADR-0018's per-turn budget, including at task retirement. Teardown drains what is
   left in one step, because no turn remains to charge it to. `unbudgeted_drained` in

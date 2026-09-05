@@ -1,0 +1,23 @@
+// WZAUDIT: limits. A 2000 x 2000 grid via filled; expects value-semantic rows (writing one cell does not alias its neighbours) and a correct diagonal sum on both backends.
+
+test "two thousand square grid" {
+    var g = filled(2000, filled(2000, 0))
+    assert g.len() == 2000
+    assert g[1999].len() == 2000
+    for i in 0..2000 {
+        g[i][i] = i
+    }
+    g[0][1999] = 7
+    assert g[1][1999] == 0
+    assert g[0][1999] == 7
+    var total = 0
+    for i in 0..2000 {
+        total += g[i][i]
+    }
+    assert total == 1999000
+    var cells = 0
+    for row in g {
+        cells += row.len()
+    }
+    assert cells == 4000000
+}

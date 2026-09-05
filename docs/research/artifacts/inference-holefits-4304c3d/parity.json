@@ -1,0 +1,12 @@
+{
+  "equal": true,
+  "sha256": "9dff6b44560547850f04304d40724e5ce09d2b5f7a2a661c240a57a40a3475ed",
+  "bytes": 1757920,
+  "cases": 953,
+  "casesWithHoles": 24,
+  "writtenHoles": 29,
+  "cursorQueries": 4,
+  "answeredCursorQueries": 3,
+  "harnessSha256": "0f52d5c9712a0b3fe84ed0cf3d6f192fb029edb3700c26632f00639e4847a5f0",
+  "inputsSha256": "410f7c98762be6abe13c3c9d4800f391ca6992b07771977051ab5a3d4b9042ff"
+}

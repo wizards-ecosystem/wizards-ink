@@ -1,0 +1,61 @@
+// Diagnostic micro-workload; no original audit workload is replaced.
+struct Entry {
+    value: Int
+    floor: Int
+}
+
+struct MinStack {
+    entries: List<Entry>
+}
+
+fn min_stack() -> MinStack {
+    MinStack(entries: [])
+}
+
+fn last<T: Copy>(xs: List<T>) -> T? {
+    xs.get(xs.len() - 1)
+}
+
+fn push(s: inout MinStack, value: Int) {
+    let floor = min(value, s.get_min() ?? value)
+    s.entries.push(Entry(value, floor))
+}
+
+fn pop(s: inout MinStack) -> Int? {
+    s.entries.pop()?.value
+}
+
+fn top(s: MinStack) -> Int? {
+    s.entries.last()?.value
+}
+
+fn get_min(s: MinStack) -> Int? {
+    s.entries.last()?.floor
+}
+
+fn len(s: MinStack) -> Int {
+    s.entries.len()
+}
+
+fn main() uses io {
+    let count = 4000
+    var stack = min_stack()
+    for offset in 0..count {
+        let value = count - offset
+        stack.push(value)
+        assert stack.top() == Some(value)
+        assert stack.get_min() == Some(value)
+    }
+    assert stack.len() == count
+    var checksum = 0
+    for value in 1..=count {
+        assert stack.get_min() == Some(value)
+        assert stack.top() == Some(value)
+        let popped = stack.pop()
+        assert popped == Some(value)
+        checksum += popped ?? 0
+    }
+    assert stack.len() == 0
+    assert checksum == count * (count + 1) / 2
+    print("{count} {checksum} {stack.len()}")
+}

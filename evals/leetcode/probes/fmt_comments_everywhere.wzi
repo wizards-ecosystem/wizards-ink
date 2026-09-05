@@ -1,0 +1,68 @@
+// WZAUDIT: formatter probe, line comments planted in every awkward position algorithm code uses: after a match head, after an arrow, between if and else blocks, inside a wrapped argument list, between chain links, inside a closure, before a closing brace, and after a struct field. ADR-0060 says comments are carried across; the formatter's own verify pass refuses a file if one moves, so a refusal here is a finding as much as a moved comment would be.
+// Not an accepted example; `wzi fmt --check` is expected to report this file.
+
+struct Cell {
+    row: Int // zero-based
+    col: Int    // zero-based too
+    cost: Int
+}
+
+fn pick(cells: List<Cell>, budget: Int) -> Int { // greedy, cheapest first
+    var xs = cells // copy
+    xs.sort_by_key(fn(c) { // cheapest first
+        c.cost // the key
+    })
+    var spent = 0 // running total
+    var taken = 0
+    for c in xs { // in key order
+        if spent + c.cost > budget { // over budget
+            break // nothing cheaper is coming
+        } else { // affordable
+            spent += c.cost
+            taken += 1
+        } // end if
+        // trailing comment inside the loop body
+    }
+    taken // the answer
+    // comment before the closing brace
+}
+
+fn describe(c: Cell) -> String {
+    match c.cost { // by cost
+        0 => "free", // nothing
+        1 | 2 | 3 => // cheap
+            "cheap",
+        x if x > 100 => { // expensive
+            "expensive"
+        }
+        _ => "normal" // everything else
+        // comment after the last arm
+    }
+}
+
+fn total(cells: List<Cell>) -> Int {
+    cells // start with the cells
+        .filter(fn(c) { c.cost > 0 }) // ignore free ones
+        .map(fn(c) { c.cost }) // to costs
+        .sorted() // ascending
+        .len()
+}
+
+fn build(row: Int, col: Int, cost: Int) -> Cell {
+    Cell(
+        row: row, // first
+        col: col, // second
+        cost: cost, // third
+    )
+}
+
+test "pick" { // the tests
+    let cells = [build(0, 0, 5), build(0, 1, 1), build(1, 0, 3)] // three cells
+    assert pick(cells, 4) == 2, "one and three fit" // 1 + 3
+    assert pick(cells, 0) == 0
+    assert describe(build(0, 0, 0)) == "free"
+    assert describe(build(0, 0, 2)) == "cheap"
+    assert describe(build(0, 0, 500)) == "expensive"
+    assert describe(build(0, 0, 50)) == "normal"
+    assert total(cells) == 3
+}

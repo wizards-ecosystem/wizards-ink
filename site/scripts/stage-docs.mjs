@@ -98,6 +98,17 @@ function relativeRouteHref(fromRoute, toRoute) {
   return relative.endsWith("/") ? relative : `${relative}/`;
 }
 
+export function machinePath(route) {
+  return route.endsWith("/index") ? `${route.slice(0, -6)}.md` : `${route}.md`;
+}
+
+function relativeMachineHref(fromRoute, toRoute) {
+  const from = path.posix.dirname(machinePath(fromRoute));
+  let relative = path.posix.relative(from, machinePath(toRoute));
+  if (!relative.startsWith(".")) relative = `./${relative}`;
+  return relative;
+}
+
 function relativeAssetHref(fromRoute, assetRoute) {
   const from = fromRoute.endsWith("/index")
     ? path.posix.dirname(fromRoute)
@@ -223,12 +234,15 @@ export async function transformMarkdown(
     entry.title ?? (firstHeading ? textOf(firstHeading).trim() : undefined);
   if (!title)
     throw new Error(`${source} needs an H1 or an explicit title override`);
-  if (firstHeading) {
+  if (firstHeading && !options.machine) {
     const originalTitleAnchor = new GithubSlugger().slug(textOf(firstHeading));
     tree.children.splice(tree.children.indexOf(firstHeading), 1, {
       type: "html",
       value: `<span id="${originalTitleAnchor}" aria-hidden="true"></span>`,
     });
+    for (const node of tree.children) {
+      if (node.type === "heading" && node.depth === 1) node.depth = 2;
+    }
   }
 
   const firstParagraph = tree.children.find(
@@ -269,7 +283,10 @@ export async function transformMarkdown(
           throw new Error(`${source}: local link does not exist: ${url}`);
         const targetRoute = routeBySource.get(target.source);
         if (targetRoute) {
-          node.url = `${relativeRouteHref(entry.route, targetRoute.route)}${suffix}`;
+          const href = options.machine
+            ? relativeMachineHref(entry.route, targetRoute.route)
+            : relativeRouteHref(entry.route, targetRoute.route);
+          node.url = `${href}${suffix}`;
           return;
         }
         if (
@@ -280,7 +297,9 @@ export async function transformMarkdown(
             throw new Error(`${source}: image target is a directory: ${url}`);
           await (options.copyAsset ?? copyCanonicalAsset)(target.source);
           const assetRoute = `canonical-assets/${target.source}`;
-          node.url = `${relativeAssetHref(entry.route, assetRoute)}${suffix}`;
+          node.url = options.machine
+            ? `/${assetRoute}${suffix}`
+            : `${relativeAssetHref(entry.route, assetRoute)}${suffix}`;
           return;
         }
         node.url = `${target.directory ? githubTreeBase : githubBlobBase}${target.source}${suffix}`;
@@ -288,6 +307,8 @@ export async function transformMarkdown(
     );
   });
   await Promise.all(pending);
+
+  if (options.machine) return `${processor.stringify(tree).trim()}\n`;
 
   const frontmatter = [
     "---",

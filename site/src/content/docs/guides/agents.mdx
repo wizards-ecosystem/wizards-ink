@@ -11,10 +11,41 @@ Tools and agents can query the compiler without receiving authority to change la
 law. `wzi serve` speaks one JSON object per line; `wzi mcp` exposes the same closed dispatch
 through the Model Context Protocol.
 
+Install the portable, repository-owned skill in clients that implement the open Agent
+Skills format:
+
+```sh
+npx skills add wizards-ecosystem/wizards-ink --skill wizzy-language -g
+```
+
+The skill reads the project and toolchain version first, selects matching documentation,
+and treats compiler results as authoritative. Its source is
+[`skills/wizzy-language`](https://github.com/wizards-ecosystem/wizards-ink/tree/main/skills/wizzy-language).
+Every release also carries a checksummed skill ZIP for manual and Node-free installation.
+
 ```sh
 wzi serve
 wzi mcp
 ```
+
+For Codex, add the local server to `.codex/config.toml` in the project:
+
+```toml
+[mcp_servers.wizzy]
+command = "wzi"
+args = ["mcp", "--root", "."]
+```
+
+For Claude Code, record the equivalent project-scoped configuration:
+
+```sh
+claude mcp add --transport stdio --scope project wizzy -- wzi mcp --root .
+```
+
+Both snippets keep compiler queries rooted in the project. If MCP is unavailable, use the
+equivalent `wzi` commands directly: `fmt --check`, `check --deny-warnings`, `test`,
+`capabilities`, and the relevant compiler query. Inspect capabilities before execution and
+never broaden package authority without explicit user approval.
 
 The service advertises its query names and schemas. Queries include diagnostics, type and
 expected type at a position, symbols, members, definition, holes, ranked fits, effects,
@@ -27,4 +58,6 @@ This program deliberately carries one warning. CI captures its real JSON diagnos
 checks the artifact for drift. The other site examples must pass with warnings denied.
 
 An LLM is optional. The compiler remains the authority on syntax, types, effects, and
-edits. See [Tooling reference](../../reference/tooling/) for the shared architecture.
+edits. Start from the curated [`llms.txt`](../../llms.txt), use the
+[full export](../../llms-full.txt) only when bulk context is appropriate, and see
+[Tooling reference](../../reference/tooling/) for the shared architecture.

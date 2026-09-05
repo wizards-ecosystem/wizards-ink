@@ -1,5 +1,11 @@
 # Contributing to Wizzy
 
+Before publication, use the existing private repository-access channel for proposals
+and reports. Issue and pull-request instructions below describe the public contribution
+path; [ADR-0126](docs/decisions/0126-stability-is-earned-in-stages.md) keeps the work
+record in local roadmap tables until then. See [SUPPORT.md](SUPPORT.md) for ordinary
+problems and [SECURITY.md](SECURITY.md) for security concerns.
+
 Thanks for your interest in Wizzy! Contributions are welcome, from a one-line spec
 defect report to a full implementation phase. Wizzy is early: the v0.1 design is decided
 and the Rust implementation is in progress, so the most valuable contributions right now

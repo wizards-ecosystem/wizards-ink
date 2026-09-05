@@ -1,0 +1,98 @@
+// WZAUDIT: LeetCode 347 "Top K Frequent Elements" (Medium, Arrays & Hashing)
+// Audit-suite program, not an accepted example. See evals/leetcode/README.md.
+// Contract: nums is a List<Int> with 1 <= n <= 10^5 and -10^4 <= nums[i] <= 10^4; k is in
+// 1..=(number of distinct values) and the answer is guaranteed unique; return the k most
+// frequent values in any order. This solution fixes the order to descending count, ties by
+// first appearance in nums, so tests can be exact; k == 0 answers [] and k beyond the
+// distinct count answers every distinct value. Negative k is outside the declared extension.
+// Algorithm: expected O(n) time and O(n) storage. Count each value in a Map<Int, Int>, drop each
+// into the bucket indexed by its count (a List<List<Int>> of length n + 1), then walk the
+// buckets from count n down to 1 until k values are collected. Nothing recurses.
+// Status: pending current-source verification; historical author timing/pass is not credited.
+// Findings: none
+
+fn top_k_frequent(nums: List<Int>, k: Int) -> List<Int> {
+    var counts = Map<Int, Int>()
+    for x in nums {
+        counts[x] = (counts[x] ?? 0) + 1
+    }
+    var buckets = filled(nums.len() + 1, List<Int>())
+    for (x, count) in counts {
+        buckets[count].push(x)
+    }
+    var out = List<Int>()
+    for step in 0..nums.len() {
+        for x in buckets[nums.len() - step] {
+            if out.len() == k {
+                return out
+            }
+            out.push(x)
+        }
+    }
+    out
+}
+
+test "leetcode examples" {
+    assert top_k_frequent([1, 1, 1, 2, 2, 3], 2) == [1, 2]
+    assert top_k_frequent([1], 1) == [1]
+}
+
+test "single value, every value, and k out of range" {
+    assert top_k_frequent([7], 1) == [7]
+    assert top_k_frequent([5, 5, 5], 1) == [5]
+    assert top_k_frequent([3, 1, 2], 3) == [3, 1, 2]
+    assert top_k_frequent([3, 1, 2], 5) == [3, 1, 2]
+    assert top_k_frequent([1, 2], 0) == []
+    assert top_k_frequent([], 1) == []
+}
+
+test "descending count, then first appearance" {
+    assert top_k_frequent([4, 4, 9, 9, 9, 2, 2, 2, 2, 7], 3) == [2, 9, 4]
+    assert top_k_frequent([4, 4, 9, 9, 9, 2, 2, 2, 2, 7], 4) == [2, 9, 4, 7]
+    assert top_k_frequent([5, 1, 5, 1, 8, 8], 2) == [5, 1]
+    assert top_k_frequent([8, 1, 5, 1, 8, 5], 3) == [8, 1, 5]
+    assert top_k_frequent([1, 1, 1, 2, 2, 3], 2).sorted() == [1, 2]
+}
+
+test "negatives, extremes, all equal, all distinct" {
+    assert top_k_frequent([-10000, 10000, -10000, 0, 10000, -10000], 2) == [-10000, 10000]
+    assert top_k_frequent([-1, -1, -2, -2, -2, -3], 1) == [-2]
+    assert top_k_frequent([0, -1, 0, 1, -1, 0], 2) == [0, -1]
+    assert top_k_frequent(filled(1000, 42), 1) == [42]
+    var distinct = List<Int>()
+    for i in 0..1000 {
+        distinct.push(10000 - i)
+    }
+    assert top_k_frequent(distinct, 1000) == distinct
+    assert top_k_frequent(distinct, 1) == [10000]
+}
+
+test "near-limit distinct counts and maximum-size tied-count extensions" {
+    // value v appears exactly v times for v in 1..=446, interleaved round by round, so every
+    // count is distinct and the 99,681 elements fill 446 different buckets
+    let m = 446
+    var nums = List<Int>()
+    for round in 1..=m {
+        for v in round..=m {
+            nums.push(v)
+        }
+    }
+    assert nums.len() == 99681
+    assert top_k_frequent(nums, 3) == [446, 445, 444]
+    var everything = List<Int>()
+    for step in 0..m {
+        everything.push(m - step)
+    }
+    assert top_k_frequent(nums, m) == everything
+    // 100,000 elements over 1,000 values that all tie at 100, so one bucket holds them all
+    var flat = List<Int>()
+    for i in 0..100000 {
+        flat.push(i % 1000 - 500)
+    }
+    var order = List<Int>()
+    for i in 0..1000 {
+        order.push(i - 500)
+    }
+    assert top_k_frequent(flat, 1000) == order
+    assert top_k_frequent(flat, 7) == [-500, -499, -498, -497, -496, -495, -494]
+}

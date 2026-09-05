@@ -1,0 +1,147 @@
+// WZAUDIT: LeetCode 23 "Merge k Sorted Lists" (Hard, Linked List)
+// Audit-suite program, not an accepted example. See evals/leetcode/README.md.
+// Status: static review complete; current runtime pending.
+// Contract: merge k sorted linked lists; 0 <= k <= 10000, each length <= 500,
+// total nodes <= 10000, values in [-10000, 10000]. The statement does not require reuse.
+// Model: recursive enum values encode finite list occurrences. The result is rebuilt
+// from payloads; sequence/multiplicity tests do not establish original-node identity.
+// Cost: O(k + N log(k + 1)) operations, O(k) cursors/heap and O(N) collected/result values.
+// The solver and its conversions use iterative traversals.
+
+enum ListNode {
+    End
+    Node(Int, ListNode)
+}
+
+fn head(list: ListNode) -> Int? {
+    match list {
+        Node(value, _) => Some(value)
+        End => None
+    }
+}
+
+fn tail(list: ListNode) -> ListNode {
+    match list {
+        Node(_, rest) => rest
+        End => End
+    }
+}
+
+fn from_list(values: List<Int>) -> ListNode {
+    var out = End
+    let n = values.len()
+    for k in 0..n {
+        out = Node(values[n - 1 - k], out)
+    }
+    out
+}
+
+fn to_list(list: ListNode) -> List<Int> {
+    var out = List<Int>()
+    var cursor = list
+    loop {
+        match cursor {
+            End => break
+            Node(value, rest) => {
+                out.push(value)
+                cursor = rest
+            }
+        }
+    }
+    out
+}
+
+fn merge_k_lists(lists: List<ListNode>) -> ListNode {
+    var remaining = lists
+    var pending = Heap<(Int, Int)>()
+    for i in 0..remaining.len() {
+        let value = remaining[i].head() ?? continue
+        pending.push((value, i))
+    }
+    var merged = List<Int>()
+    loop {
+        let (value, i) = pending.pop() ?? break
+        merged.push(value)
+        remaining[i] = remaining[i].tail()
+        let next = remaining[i].head() ?? continue
+        pending.push((next, i))
+    }
+    from_list(merged)
+}
+
+test "leetcode examples" {
+    let lists = [from_list([1, 4, 5]), from_list([1, 3, 4]), from_list([2, 6])]
+    assert merge_k_lists(lists) == from_list([1, 1, 2, 3, 4, 4, 5, 6])
+    assert merge_k_lists([]) == End
+    assert merge_k_lists([End]) == End
+}
+
+test "single list and empty lists" {
+    assert merge_k_lists([from_list([7])]) == from_list([7])
+    assert merge_k_lists([End, End, End]) == End
+    assert merge_k_lists([End, from_list([-3, 0, 2]), End]) == from_list([-3, 0, 2])
+    assert to_list(End) == []
+    assert to_list(from_list([1, 2, 3])) == [1, 2, 3]
+}
+
+test "duplicates, negatives, and uneven lengths" {
+    let lists = [
+        from_list([-5, -5, 0, 0, 0, 10000]),
+        from_list([-10000]),
+        End,
+        from_list([0, 0]),
+        from_list([-5, 3, 3, 3, 9999, 10000]),
+    ]
+    let expected = [-10000, -5, -5, -5, 0, 0, 0, 0, 0, 3, 3, 3, 9999, 10000, 10000]
+    assert to_list(merge_k_lists(lists)) == expected
+}
+
+test "thousands of tiny lists interleave with empty ones" {
+    // list j holds j, j + 2000, ..., so every pop switches lists; k is 4000 with the gaps
+    var lists = List<ListNode>()
+    for j in 0..2000 {
+        lists.push(End)
+        lists.push(from_list([j - 5000, j - 3000, j - 1000, j + 1000, j + 3000]))
+    }
+    var expected = List<Int>()
+    for v in 0..10000 {
+        expected.push(v - 5000)
+    }
+    assert to_list(merge_k_lists(lists)) == expected
+}
+
+test "value merge matches flattening and sorting" {
+    for seed in 0..32 {
+        var lists = List<ListNode>()
+        var expected = List<Int>()
+        for j in 0..6 {
+            var values = List<Int>()
+            for i in 0..8 {
+                let value = (seed * 11 + j * 17 + i * 31) % 201 - 100
+                values.push(value)
+                expected.push(value)
+            }
+            values.sort()
+            lists.push(from_list(values))
+        }
+        expected.sort()
+        assert merge_k_lists(lists).to_list() == expected
+    }
+}
+
+test "stress beyond original total-node and payload bounds" {
+    // 250 lists of 200 nodes, interleaved: 50,000 nodes, five times the LeetCode maximum
+    var lists = List<ListNode>()
+    for j in 0..250 {
+        var values = List<Int>()
+        for step in 0..200 {
+            values.push(j + step * 250)
+        }
+        lists.push(from_list(values))
+    }
+    var expected = List<Int>()
+    for v in 0..50000 {
+        expected.push(v)
+    }
+    assert to_list(merge_k_lists(lists)) == expected
+}

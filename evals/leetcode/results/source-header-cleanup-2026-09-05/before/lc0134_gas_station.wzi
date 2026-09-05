@@ -1,0 +1,145 @@
+// WZAUDIT: LeetCode 134 "Gas Station" (Medium, Greedy)
+// Source: https://leetcode.com/problems/gas-station/description/
+// Contract: equal-length arrays of 1..100000 stations, gas/cost in 0..10000.
+// Start with an empty unlimited tank; return the unique feasible start or -1.
+// Candidate: O(n) time and O(1) auxiliary space; the oracle simulates each start.
+// Status: partial; formatting, execution and independent review pending.
+
+fn gas_station(gas: List<Int>, cost: List<Int>) -> Int {
+    var total = 0
+    var tank = 0
+    var start = 0
+    for index in 0..gas.len() {
+        let change = gas[index] - cost[index]
+        total += change
+        tank += change
+        if tank < 0 {
+            start = index + 1
+            tank = 0
+        }
+    }
+    if total < 0 { -1 } else { start }
+}
+
+fn completes_tour(gas: List<Int>, cost: List<Int>, start: Int) -> Bool {
+    var tank = 0
+    for offset in 0..gas.len() {
+        let station = (start + offset) % gas.len()
+        tank += gas[station]
+        if tank < cost[station] {
+            return false
+        }
+        tank -= cost[station]
+    }
+    true
+}
+
+fn tour_starts(gas: List<Int>, cost: List<Int>) -> List<Int> {
+    var starts = List<Int>()
+    for start in 0..gas.len() {
+        if completes_tour(gas, cost, start) {
+            starts.push(start)
+        }
+    }
+    starts
+}
+
+fn rotated(values: List<Int>, offset: Int) -> List<Int> {
+    var result = List<Int>()
+    for index in 0..values.len() {
+        result.push(values[(offset + index) % values.len()])
+    }
+    result
+}
+
+test "primary examples" {
+    assert gas_station([1, 2, 3, 4, 5], [3, 4, 5, 1, 2]) == 3
+    assert gas_station([2, 3, 4], [3, 4, 3]) == -1
+}
+
+test "one station and exact fuel exhaustion" {
+    assert gas_station([0], [0]) == 0
+    assert gas_station([1], [0]) == 0
+    assert gas_station([0], [1]) == -1
+    assert gas_station([10000], [10000]) == 0
+    assert gas_station([0, 2], [1, 1]) == 1
+    assert gas_station([2, 0], [1, 1]) == 0
+}
+
+test "all small uniquely solvable or impossible tours agree with simulation" {
+    var cases = 1
+    var enumerated = 0
+    var legal = 0
+    var multiple = 0
+    for length in 1..=4 {
+        cases *= 9
+        for code in 0..cases {
+            var digits = code
+            var gas = List<Int>()
+            var cost = List<Int>()
+            for _ in 0..length {
+                gas.push(digits % 3)
+                digits /= 3
+                cost.push(digits % 3)
+                digits /= 3
+            }
+            let starts = tour_starts(gas, cost)
+            enumerated += 1
+            if starts.len() <= 1 {
+                legal += 1
+                assert gas_station(gas, cost) == (starts.get(0) ?? -1)
+            } else {
+                multiple += 1
+            }
+        }
+    }
+    assert enumerated == 7380
+    assert legal > 0 && multiple > 0
+    assert legal + multiple == enumerated
+}
+
+test "full original length and fuel bounds" {
+    let length = 100000
+    var gas = filled(length, 1)
+    var cost = filled(length, 1)
+    gas[0] = 10000
+    cost[0] = 0
+    gas[length - 1] = 0
+    cost[length - 1] = 10000
+    assert gas_station(gas, cost) == 0
+    assert completes_tour(gas, cost, 0)
+
+    gas = filled(length, 0)
+    cost = filled(length, 0)
+    for index in 0..9999 {
+        cost[index] = 1
+    }
+    cost[length - 2] = 1
+    gas[length - 1] = 10000
+    assert gas_station(gas, cost) == length - 1
+    assert completes_tour(gas, cost, length - 1)
+
+    gas = filled(length, 10000)
+    cost = filled(length, 10000)
+    gas[length - 1] = 9999
+    assert gas_station(gas, cost) == -1
+}
+
+test "rotations preserve the unique starting station" {
+    for (gas, cost) in [
+        ([1, 2, 3, 4, 5], [3, 4, 5, 1, 2]),
+        ([5, 1, 2, 3, 4], [4, 4, 1, 5, 1]),
+    ] {
+        let starts = tour_starts(gas, cost)
+        assert starts.len() == 1
+        let start = starts[0]
+        let length = gas.len()
+        for offset in 0..length {
+            let moved_gas = rotated(gas, offset)
+            let moved_cost = rotated(cost, offset)
+            let expected = (start + length - offset) % length
+            assert gas_station(moved_gas, moved_cost) == expected
+            assert completes_tour(moved_gas, moved_cost, expected)
+        }
+    }
+}

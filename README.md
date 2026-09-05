@@ -138,6 +138,20 @@ runtime; the exact boundary is documented in
 To use Wizzy from an editor, point it at `wzi lsp`; to give an agent the compiler, point it
 at `wzi mcp`. Both speak their protocol over stdio and need no configuration.
 
+The public-preview release publishes a portable
+[`wizzy-language` skill](skills/wizzy-language/SKILL.md), a curated
+[`llms.txt`](https://wizzylang.org/llms.txt), and the complete
+[machine-readable export](https://wizzylang.org/llms-full.txt). Install the skill with:
+
+```sh
+npx skills add wizards-ecosystem/wizards-ink --skill wizzy-language -g
+```
+
+The website links each rendered documentation page to its clean Markdown twin. Released
+toolchains use immutable documentation below
+`https://wizzylang.org/versions/<toolchain-semver>/`; until the public-preview gate is
+promoted, the website URLs above are intentionally not claimed as live.
+
 ## Documentation
 
 | Where | What |
@@ -156,6 +170,7 @@ at `wzi mcp`. Both speak their protocol over stdio and need no configuration.
 | [STATUS.md](STATUS.md) | What is true of this tree today: what is built, what is only specified, what is missing |
 | [ROADMAP.md](ROADMAP.md) | The program map M0 to M7 over v0.3, v0.4, v0.5, and 1.0, with every change item in its milestone |
 | [GOVERNANCE.md](GOVERNANCE.md) | Who decides before 1.0: proposals, supersession, escalation, releases, security reports |
+| [skills/wizzy-language/](skills/wizzy-language/) | Portable agent workflow, version routing, compiler-owned examples, diagnostics, and authority guidance |
 
 The compiler library is [crates/wizc](crates/wizc/); the
 [crates/wzi](crates/wzi/) CLI, LSP, and MCP frontends are thin clients of its queries.

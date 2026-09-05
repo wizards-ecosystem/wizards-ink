@@ -1,0 +1,122 @@
+// WZAUDIT: LeetCode 1143 "Longest Common Subsequence" (Medium, 2-D Dynamic Programming)
+// Audit-suite program, not an accepted example. See evals/leetcode/README.md.
+// Contract: longest_common_subsequence(text1, text2) answers the length of the longest
+// subsequence common to both strings, 0 when either is empty; LeetCode bounds each at
+// 1 to 1,000 lowercase letters, this file accepts any code points. Row-rolling DP over
+// text1.chars() x text2.chars(): O(m * n) time. DP rows use O(min(m, n)) space;
+// materialized characters make total auxiliary space O(m + n). Iterative, so the
+// call-depth limit does not apply. lcs_brute enumerates every subsequence of its first
+// argument and is used only to cross-check random small inputs.
+// Status: pass
+// Findings: none
+
+fn longest_common_subsequence(text1: String, text2: String) -> Int {
+    let a = text1.chars()
+    let b = text2.chars()
+    let (rows, columns) = if a.len() >= b.len() { (a, b) } else { (b, a) }
+    var previous = filled(columns.len() + 1, 0)
+    var current = filled(columns.len() + 1, 0)
+    for c in rows {
+        for j in 0..columns.len() {
+            current[j + 1] = if c == columns[j] {
+                previous[j] + 1
+            } else {
+                max(previous[j + 1], current[j])
+            }
+        }
+        (previous, current) = (current, previous)
+    }
+    previous[columns.len()]
+}
+
+fn lcs_brute(text1: String, text2: String) -> Int {
+    let a = text1.chars()
+    let b = text2.chars()
+    var best = 0
+    for mask in 0..shl(1, a.len()) {
+        var picked = List<String>()
+        for i in 0..a.len() {
+            if bit_and(mask, shl(1, i)) != 0 {
+                picked.push(a[i])
+            }
+        }
+        if picked.len() > best && is_subsequence(picked, b) {
+            best = picked.len()
+        }
+    }
+    best
+}
+
+fn is_subsequence(needle: List<String>, haystack: List<String>) -> Bool {
+    var matched = 0
+    for c in haystack {
+        if matched < needle.len() && c == needle[matched] {
+            matched += 1
+        }
+    }
+    matched == needle.len()
+}
+
+fn pseudo_random_word(length: Int, seed: Int, alphabet: String) -> String {
+    let letters = alphabet.chars()
+    var state = seed
+    var word = List<String>()
+    for _ in 0..length {
+        state = (state * 1103515245 + 12345) % 2147483648
+        word.push(letters[(state / 65536) % letters.len()])
+    }
+    word.join("")
+}
+
+test "leetcode examples" {
+    assert longest_common_subsequence("abcde", "ace") == 3
+    assert longest_common_subsequence("abc", "abc") == 3
+    assert longest_common_subsequence("abc", "def") == 0
+}
+
+test "empty and single character edges" {
+    assert longest_common_subsequence("", "") == 0
+    assert longest_common_subsequence("", "abc") == 0
+    assert longest_common_subsequence("abc", "") == 0
+    assert longest_common_subsequence("a", "a") == 1
+    assert longest_common_subsequence("a", "b") == 0
+    assert longest_common_subsequence("a", "bab") == 1
+    assert longest_common_subsequence("bab", "a") == 1
+}
+
+test "adversarial alignments" {
+    assert longest_common_subsequence("abcba", "abcbcba") == 5
+    assert longest_common_subsequence("aaaa", "aa") == 2
+    assert longest_common_subsequence("bl", "yby") == 1
+    assert longest_common_subsequence("abcdef", "fedcba") == 1
+    assert longest_common_subsequence("ezupkr", "ubmrapg") == 2
+    assert longest_common_subsequence("oxcpqrsvwf", "shmtulqrypy") == 2
+    assert longest_common_subsequence("hofubmnylkra", "pqhgxgdofcvmr") == 5
+    assert longest_common_subsequence("xaxbxcx", "abc") == 3
+    assert longest_common_subsequence("héllo wörld", "hello world") == 9
+}
+
+test "agrees with brute force on random small input" {
+    for seed in 1..=40 {
+        let short = pseudo_random_word(seed % 9 + 2, seed, "abc")
+        let long = pseudo_random_word(11 - seed % 7, seed * 7919, "abcd")
+        assert longest_common_subsequence(short, long)
+            == lcs_brute(short, long), "seed {seed}: {short} vs {long}"
+        assert longest_common_subsequence(long, short)
+            == lcs_brute(short, long), "seed {seed}: {long} vs {short}"
+    }
+}
+
+test "maximum-length repetitive and generated strings" {
+    let run = "a".repeat(1000)
+    assert longest_common_subsequence(run, run) == 1000
+    assert longest_common_subsequence("ab".repeat(500), "ba".repeat(500)) == 999
+    let alphabet = "abcdefghijklmnopqrstuvwxyz".chars()
+    var cycling = List<String>()
+    for i in 0..1000 {
+        cycling.push(alphabet[i % 26])
+    }
+    assert longest_common_subsequence(cycling.join(""), "z".repeat(1000)) == 38
+    let noise = pseudo_random_word(1000, 42, "ab")
+    assert longest_common_subsequence(noise, noise) == 1000
+}

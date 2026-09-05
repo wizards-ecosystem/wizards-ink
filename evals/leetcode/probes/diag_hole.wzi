@@ -1,0 +1,13 @@
+// WZAUDIT: diagnostics quality. A `???` hole; expects one warning[hole] naming the type Int, and nothing else.
+
+fn parity(n: Int) -> Int {
+    if n % 2 == 0 {
+        0
+    } else {
+        ???
+    }
+}
+
+test "parity" {
+    assert parity(2) == 0
+}

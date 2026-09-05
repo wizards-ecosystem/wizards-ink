@@ -1,0 +1,208 @@
+{
+  "schema": 1,
+  "commit": "4304c3d8e593e76b7ab1c9238d0c062f1ed5cba8",
+  "baseCommit": "1c23e98b3729a5fd8c2f6cec34758ba69c297fe4",
+  "files": {
+    "attempt-1/clippy.log": {
+      "sha256": "a3839dc6406a792f07faa071f5bc77cc0c47190c9a058dd2cce953267843b7ef",
+      "bytes": 3991
+    },
+    "attempt-1/fmt.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "attempt-1/test.log": {
+      "sha256": "c9dd96f2e5b792fe26d222cd4eafbfcf588ee51ba527c90d11818f8325de737c",
+      "bytes": 53572
+    },
+    "attempt-1/validation.json": {
+      "sha256": "d00e558b20129d7b0fe7ac7df1d50de8a98e989175b572f868d01f0ea08b94b5",
+      "bytes": 2763
+    },
+    "attempt-2-2026-09-05-before-prefilter/clippy.log": {
+      "sha256": "d9267ad529827658dc373fe63dc3dcc37fadd93bf12733c224f9dcf8293ad563",
+      "bytes": 162
+    },
+    "attempt-2-2026-09-05-before-prefilter/disposition.txt": {
+      "sha256": "666b2ab5acb7b6463876582ad497f34085ec735f76d47444ee520c33363490c2",
+      "bytes": 282
+    },
+    "attempt-2-2026-09-05-before-prefilter/fmt.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "attempt-2-2026-09-05-before-prefilter/README.md": {
+      "sha256": "549282f898d0d7a2394acf53449b7746ef6ee4fec025410d5f904bcb3d1204c1",
+      "bytes": 1958
+    },
+    "attempt-2-2026-09-05-before-prefilter/source/crates/wizc/src/api.rs": {
+      "sha256": "f07178d3844e92fc2e4441e7d1d20bcc99b007daa1e7ef2bc43c67cd7827af35",
+      "bytes": 111818
+    },
+    "attempt-2-2026-09-05-before-prefilter/source/crates/wizc/src/check/hole_fits/tests.rs": {
+      "sha256": "5fe7f2f0e4d77549409e8d6b7d12f51c36db101cc1c854574b0bb15a5a846c74",
+      "bytes": 7647
+    },
+    "attempt-2-2026-09-05-before-prefilter/source/crates/wizc/src/check/hole_fits.rs": {
+      "sha256": "a7f911955a617605dd12adce3265b6f451050bf6ce8a31b494c455c54859a0d4",
+      "bytes": 3800
+    },
+    "attempt-2-2026-09-05-before-prefilter/source/crates/wizc/src/check/mod.rs": {
+      "sha256": "694279a410363a7dba6c7332142d352d9d3375f3f061eb69f0f9363e7c2c3cd8",
+      "bytes": 25159
+    },
+    "attempt-2-2026-09-05-before-prefilter/source/crates/wizc/tests/fixtures/embedded/programs/holes/refinement_arity-01.wzi": {
+      "sha256": "3f8058347876fabc401ae20dfe65ebd033cd34b2fd0e7a13dbc47596d45e219e",
+      "bytes": 289
+    },
+    "attempt-2-2026-09-05-before-prefilter/source/crates/wizc/tests/fixtures/embedded/templates/holes/ranked_value_cap-01.wzi": {
+      "sha256": "ce987916c94a465f494b702458d966f216993b7a53fbc2a70ef6b60d36152d62",
+      "bytes": 50
+    },
+    "attempt-2-2026-09-05-before-prefilter/source/crates/wizc/tests/holes.rs": {
+      "sha256": "01b7e5c024a161729f2e2f614a03f6061faf0488d7fc8d187c2084310477858c",
+      "bytes": 14357
+    },
+    "attempt-2-2026-09-05-before-prefilter/test.log": {
+      "sha256": "47c4dd6a583ce776b2f23cd2ca3786c50d066bbb54ef7fd599bf2fd0831a4bd0",
+      "bytes": 108360
+    },
+    "attempt-2-2026-09-05-before-prefilter/validation.json": {
+      "sha256": "9b3984895f8772930e435535c052b682df4fde4807904a7645a0c84353f5df69",
+      "bytes": 3435
+    },
+    "before-source.json": {
+      "sha256": "c1ab439f7178254868952925e374507c8f0f0d94d58e1e0734afbe9ac41b6345",
+      "bytes": 391
+    },
+    "clippy.log": {
+      "sha256": "c03ee01421d85fee70a193ebcc833aa55bd313c4eb4085e23a6d21e14c73b39c",
+      "bytes": 250
+    },
+    "fmt.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "focused-holes.log": {
+      "sha256": "7fac6342f088b98f31bdfe245e4c5466198547015ae320132ee6cece53cfed45",
+      "bytes": 1545
+    },
+    "focused-owner.log": {
+      "sha256": "aea2ea709b8be5481f17197033c87160492355bbfcba806f274ed064c6074786",
+      "bytes": 1244
+    },
+    "focused.json": {
+      "sha256": "885edd01a4068509fd06d684e038aeb83668e4b1adf776f06befe32ba77982ed",
+      "bytes": 620
+    },
+    "harness.rs": {
+      "sha256": "0f52d5c9712a0b3fe84ed0cf3d6f192fb029edb3700c26632f00639e4847a5f0",
+      "bytes": 2376
+    },
+    "inputs.json": {
+      "sha256": "410f7c98762be6abe13c3c9d4800f391ca6992b07771977051ab5a3d4b9042ff",
+      "bytes": 438195
+    },
+    "original-runbook.md": {
+      "sha256": "2ac4d2799d8eb68b65821a0db7e28c49b8f4c2ecce301b5eb565a72197979717",
+      "bytes": 2497
+    },
+    "parity.json": {
+      "sha256": "f437b3f0b11581f9e256f5c34bfa685a77649fa093e1ba274b575b2cb5201f01",
+      "bytes": 407
+    },
+    "population.json": {
+      "sha256": "1607531426b866df4dd7daae8fb3893d9b3c8cc9f594d166262048bfd8dd2cf7",
+      "bytes": 167004
+    },
+    "prefilter-followup.patch": {
+      "sha256": "ee51830b940efbaf492f37291c2f0771cd17cec5761cb3da0bc4a5a3f1326540",
+      "bytes": 3034
+    },
+    "prepare.py": {
+      "sha256": "8b8591f3410093959d8ce4251b1d6a6ae28240d9752049a53c5d8ec0b9c23589",
+      "bytes": 3245
+    },
+    "provenance.json": {
+      "sha256": "f963c12cf3170768e274e858fdbd380ac01e20c8d6a175d8323dfc5916b9fdb7",
+      "bytes": 2470
+    },
+    "queries.jsonl.gz": {
+      "sha256": "dc0493ba92d223279842279386456f10ee7d0b1b3a19d4190fd6ea49dd0a584b",
+      "bytes": 71648
+    },
+    "query-run.log": {
+      "sha256": "f43300ed866ec5e7dfda4ef8737f1091f8e5795b4f512aba0b64ca9679df0e88",
+      "bytes": 463
+    },
+    "README.md": {
+      "sha256": "ae985cbd885ac7058e147ea0bf06b4f8e2f22e7193d82c8bba58560a9ef22208",
+      "bytes": 5154
+    },
+    "source/crates/wizc/src/api.rs": {
+      "sha256": "67f7528896df3ab38e47cb5587d9ff6718126336d69eb3d75b7e3c0044aefc40",
+      "bytes": 111920
+    },
+    "source/crates/wizc/src/check/hole_fits/tests.rs": {
+      "sha256": "6adf45a75351791634d6446e8f1cb939a111f858371966df84f1096820980506",
+      "bytes": 9110
+    },
+    "source/crates/wizc/src/check/hole_fits.rs": {
+      "sha256": "3604423f4591d602419c37ab4d6f245c81127ee1a44d5f4417cea4418232e3bf",
+      "bytes": 3847
+    },
+    "source/crates/wizc/src/check/mod.rs": {
+      "sha256": "694279a410363a7dba6c7332142d352d9d3375f3f061eb69f0f9363e7c2c3cd8",
+      "bytes": 25159
+    },
+    "source/crates/wizc/tests/fixtures/embedded/programs/holes/refinement_arity-01.wzi": {
+      "sha256": "3f8058347876fabc401ae20dfe65ebd033cd34b2fd0e7a13dbc47596d45e219e",
+      "bytes": 289
+    },
+    "source/crates/wizc/tests/fixtures/embedded/templates/holes/ranked_value_cap-01.wzi": {
+      "sha256": "ce987916c94a465f494b702458d966f216993b7a53fbc2a70ef6b60d36152d62",
+      "bytes": 50
+    },
+    "source/crates/wizc/tests/holes.rs": {
+      "sha256": "01b7e5c024a161729f2e2f614a03f6061faf0488d7fc8d187c2084310477858c",
+      "bytes": 14357
+    },
+    "source-map.json": {
+      "sha256": "131bd6f394916d35cee82f8bcb4f3c53a2232c5d898a13c328aa445423999fb7",
+      "bytes": 3020
+    },
+    "test.log": {
+      "sha256": "6ec8585d50609ab8234bab8187be8557edaf834ddd5de0c964afad0518977999",
+      "bytes": 108558
+    },
+    "validate.py": {
+      "sha256": "80da817de6af069b8d027f515a7be705fae84e76abcc41392954f7643d2e09fe",
+      "bytes": 4901
+    },
+    "validation.json": {
+      "sha256": "37c007e44fc4dc430bc8f596e6b1eaa661b3267943b6afa1dc08fb6bc224f50d",
+      "bytes": 4315
+    },
+    "verify.py": {
+      "sha256": "2f7e992a5e24e2793cc3b6b7e36e4b07a43fdc7a6eecc6ab8e239768fc7bb3fe",
+      "bytes": 2736
+    }
+  },
+  "commonPayload": {
+    "file": "queries.jsonl.gz",
+    "uncompressedSha256": "9dff6b44560547850f04304d40724e5ce09d2b5f7a2a661c240a57a40a3475ed",
+    "uncompressedBytes": 1757920,
+    "compression": "gzip level 9, mtime=0; original before and after payloads and the first successful implementation payload are byte-identical"
+  },
+  "gate": {
+    "passed": 1485,
+    "failed": 0,
+    "ignored": 3
+  },
+  "focused": {
+    "ownerTests": 9,
+    "publicHoleTests": 22
+  },
+  "scope": "953 complete query payloads: 950 standalone embedded programs, one layout fixture and two generated cases; 29 written holes and four explicit cursor queries, three answered. This is distinct from the historical 947 complete ModuleTables population.",
+  "limits": "Windows GNU; no project-graph, runtime, performance, cross-platform or broader foundation/public gate claim. Seven exact tested source copies match commit blobs; the pre-commit gate identified HEAD as the base plus those edits."
+}

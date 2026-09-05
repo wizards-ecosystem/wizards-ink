@@ -1,0 +1,13 @@
+// WZAUDIT: tooling. Scalar printing program: expects `run --deny-all` to refuse `io` and `build --output` to succeed.
+
+fn greet(name: String) -> String {
+    "hello, {name}"
+}
+
+fn main() uses io {
+    print(greet("wizzy"))
+}
+
+test "greet" {
+    assert greet("a") == "hello, a"
+}

@@ -1,0 +1,43 @@
+---
+import Default from "@astrojs/starlight/components/Footer.astro";
+import { sitePath } from "../../lib/urls";
+---
+
+<Default {...Astro.props}><slot /></Default>
+<aside class="wiz-doc-footer" aria-label="Documentation feedback">
+  <a
+    href="https://github.com/wizards-ecosystem/wizards-ink/issues/new?labels=documentation"
+    >Report a documentation issue</a
+  >
+  <span aria-hidden="true">·</span>
+  <a href={sitePath("llms.txt")}>llms.txt</a>
+  <span aria-hidden="true">&middot;</span>
+  <a href={sitePath("llms-full.txt")}>Full Markdown</a>
+  <span aria-hidden="true">&middot;</span>
+  <a href={sitePath("guides/agents/")}>Agent skill</a>
+  <span aria-hidden="true">&middot;</span>
+  <a href="https://github.com/wizards-ecosystem/wizards-ink">Source</a>
+  <span aria-hidden="true">·</span>
+  <a
+    href="https://github.com/wizards-ecosystem/wizards-ink/blob/main/LICENSE-MIT"
+    >MIT</a
+  >
+  <span aria-hidden="true">or</span>
+  <a
+    href="https://github.com/wizards-ecosystem/wizards-ink/blob/main/LICENSE-APACHE"
+    >Apache-2.0</a
+  >
+</aside>
+
+<style>
+  .wiz-doc-footer {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem 0.55rem;
+    margin-top: 2rem;
+    border-top: 1px solid var(--sl-color-hairline);
+    padding-top: 1.25rem;
+    color: var(--sl-color-gray-3);
+    font-size: 0.78rem;
+  }
+</style>

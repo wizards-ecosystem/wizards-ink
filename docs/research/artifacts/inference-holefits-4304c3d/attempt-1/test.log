@@ -1,0 +1,862 @@
+   Compiling windows-sys v0.61.2
+   Compiling serde v1.0.229
+   Compiling anstyle v1.0.14
+   Compiling utf8parse v0.2.2
+   Compiling once_cell_polyfill v1.70.2
+   Compiling colorchoice v1.0.5
+   Compiling is_terminal_polyfill v1.70.2
+   Compiling clap_lex v1.1.0
+   Compiling strsim v0.11.1
+   Compiling wizrun v0.0.1 (C:\Users\isaac\Documents\wizards-ink-g022-holefits\crates\wizrun)
+   Compiling wizrt v0.0.1 (C:\Users\isaac\Documents\wizards-ink-g022-holefits\crates\wizrt)
+   Compiling getrandom v0.4.3
+   Compiling anstyle-parse v1.0.0
+   Compiling wasmtime-internal-jit-icache-coherence v48.0.1
+   Compiling cap-primitives v4.0.3
+   Compiling anstyle-wincon v3.0.11
+   Compiling anstyle-query v1.1.5
+   Compiling winapi-util v0.1.11
+   Compiling cranelift-jit v0.135.1
+   Compiling anstream v1.0.0
+   Compiling same-file v1.0.6
+   Compiling clap_builder v4.6.6
+   Compiling cranelift v0.135.1
+   Compiling cap-std v4.0.3
+   Compiling wizc v0.0.1 (C:\Users\isaac\Documents\wizards-ink-g022-holefits\crates\wizc)
+   Compiling clap v4.6.6
+   Compiling wzi v0.0.1 (C:\Users\isaac\Documents\wizards-ink-g022-holefits\crates\wzi)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 51.83s
+     Running unittests src\lib.rs (target\debug\deps\wizc-fee587fcb6da0d9e.exe)
+
+running 401 tests
+test check::effects::tests::declaring_a_leaf_declares_its_namespace ... ok
+test check::effects::tests::a_private_effect_is_visible_only_where_it_was_written ... ok
+test check::effects::tests::equal_paths_in_different_modules_are_nominally_distinct ... ok
+test check::effects::tests::a_bare_signature_renders_as_no_clause ... ok
+test check::effects::tests::an_ancestor_absorbs_its_children ... ok
+test check::effects::tests::a_declared_effect_never_rolls_up_into_its_own_name ... ok
+test check::effects::tests::a_partial_namespace_does_not ... ok
+test check::effects::tests::a_full_namespace_rolls_up ... ok
+test check::hole_fits::tests::shape_wildcards_are_independent_and_do_not_unify_variables ... ok
+test check::hole_fits::tests::equal_rank_candidates_keep_input_identity_and_are_not_deduplicated ... ok
+test check::hole_fits::tests::authority_and_enclosing_name_filter_exact_values_and_refinements ... ok
+test check::hole_fits::tests::structural_shapes_keep_constructor_nominal_and_arity_identity ... ok
+test artifact::tests::artifact_bytes_ignore_body_string_and_duplicate_pool_allocation ... ok
+test check::hole_fits::tests::the_refinement_arity_limit_does_not_reject_an_exact_function_value ... ok
+test check::hole_fits::tests::exact_values_precede_calls_ordered_by_arity_effects_and_name ... ok
+test check::infer::exclusivity::tests::access_order_is_maximal_path_then_indices_from_the_base_outward ... ok
+test check::exhaust::patterns::tests::variant_normalization_retains_declared_arity_and_ignores_extra_arguments ... ok
+test check::hole_fits::tests::the_twenty_result_cap_applies_after_complete_ranking ... ok
+test check::effect_check::walk::tests::a_closure_summary_returns_to_its_binding_before_a_later_call ... ok
+test check::infer::exclusivity::tests::calls_preserve_pair_order_read_order_and_per_expression_storage_deduplication ... ok
+test check::infer::exclusivity::tests::paths_resolve_storage_at_the_base_name_and_keep_projection_order ... ok
+test check::infer::exclusivity::tests::iteration_preserves_disjoint_siblings_and_reports_held_name_at_body_span ... ok
+test check::infer::exclusivity::tests::path_overlap_requires_a_distinct_corresponding_field ... ok
+test check::infer::exclusivity::tests::own_path_exemption_does_not_exempt_another_arguments_index_read ... ok
+test check::infer::exclusivity::tests::exclusivity_diagnostics_rollback_with_candidates_and_nested_transactions ... ok
+test check::infer::exclusivity::tests::storage_identity_includes_body_and_slot_instead_of_source_spelling ... ok
+test check::infer::obligations::tests::a_probe_checks_its_own_obligations_and_restores_inferred_types ... ok
+test check::infer::obligations::tests::finalization_keeps_phase_order_and_order_within_each_phase ... ok
+test check::infer::tests::every_early_exit_restores_every_checker_field ... ok
+test check::infer::obligations::tests::missing_and_potential_inputs_keep_their_existing_precedence ... ok
+test check::infer::tests::an_inner_rollback_preserves_the_committed_parent ... ok
+test check::escape::tests::deep_direct_calls_escape_only_across_a_closure_or_task_boundary ... ok
+test check::infer::tests::a_rejected_probe_cannot_suppress_the_real_type_size_diagnostic ... ok
+test check::infer::tests::nested_candidate_probes_restore_the_enclosing_probe ... ok
+test check::infer::obligations::tests::deferred_requirements_agree_inside_and_outside_a_probe ... ok
+test check::infer::tests::nested_commits_remain_owned_by_the_outer_transaction ... ok
+test check::infer::tests::unwinding_a_transaction_restores_open_bodies_and_scopes ... ok
+test check::infer::tests::nested_transactions_retain_the_enclosing_candidate_history_without_copying ... ok
+test check::hole_fits::tests::hole_shape_matching_retains_wildcards_at_depth ... ok
+test check::escape::tests::deep_shadowing_patterns_still_make_a_parameter_escape ... ok
+test check::infer::obligations::tests::call_lookup_preserves_mixed_obligations_and_discards_only_its_new_bounds ... ok
+test check::inhabited::tests::argument_substitution_and_widening_keep_formula_semantics ... ok
+test check::infer::walk::tests::suspended_transactions_restore_all_state_after_early_completion_and_unwind ... ok
+test check::determinism::tests::nested_type_projections_use_the_default_stack ... ok
+test check::traits::tests::a_container_is_only_as_good_as_its_contents ... ok
+test check::traits::tests::a_type_parameter_has_exactly_its_bounds ... ok
+test check::infer::tests::deep_recovery_walks_keep_source_order_on_a_default_thread ... ok
+test check::traits::tests::desc_has_exactly_its_payloads_traits ... ok
+test check::traits::tests::functions_have_only_copy ... ok
+test check::traits::tests::maps_are_never_ordered ... ok
+test check::linear::tests::deep_branch_loop_and_closure_contexts_use_the_default_stack ... ok
+test check::determinism::tests::deep_helper_contexts_preserve_channel_owners_on_default_stack ... ok
+test check::traits::tests::identity_handles_are_not_data ... ok
+test check::traits::tests::opacity_replaces_structural_traits_with_the_public_copy_contract ... ok
+test api::tests::deeply_nested_referenced_types_fit_a_small_host_stack ... ok
+test check::traits::tests::option_of_float_follows_its_payload ... ok
+test check::traits::tests::scalars_derive_everything_except_a_float_hash ... ok
+test check::infer::exclusivity::tests::deep_access_and_projection_paths_use_an_ordinary_thread ... ok
+test check::transaction::tests::a_panicking_iterator_does_not_escape_the_journal ... ok
+test check::transaction::tests::a_panicking_field_update_keeps_its_before_image ... ok
+test check::transaction::tests::a_panicking_snapshot_clone_cannot_remove_an_entry ... ok
+test check::traits::tests::sets_are_unordered_and_deques_follow_their_elements ... ok
+test check::transaction::tests::speculative_state_cannot_use_finalization_to_bypass_the_journal ... ok
+test check::types::debug::tests::every_variant_preserves_derived_debug_in_all_formatting_modes ... ok
+test check::effects::tests::canonicalization_preserves_exact_declared_authority_for_every_subset ... ok
+test check::exhaust::tests::shared_sequence_tails_drop_on_an_ordinary_stack ... ok
+test check::determinism::tests::deep_callable_captures_clone_and_drop_on_default_stack ... ok
+test check::types::tests::nested_commit_remains_undoable_by_its_parent ... ok
+test check::types::tests::nested_rollback_keeps_the_parent_and_top_level_commit_keeps_state ... ok
+test check::types::tests::a_checkpoint_cannot_close_its_parent_before_its_child - should panic ... ok
+test check::types::tests::instantiation_does_not_rewrite_parameters_inside_its_arguments ... ok
+test check::types::tests::never_unifies_without_binding ... ok
+test check::types::tests::probe_does_not_commit ... ok
+test check::types::tests::occurs_check ... ok
+test check::types::tests::rebuilding_and_display_preserve_every_type_constructor ... ok
+test check::types::tests::size_counts_bound_occurrences_and_mark_visits_each_free_variable_once ... ok
+test check::types::tests::unification_keeps_left_to_right_bindings_and_the_original_parent_error ... ok
+test check::types::tests::unify_basics ... ok
+test check::types::tests::unify_generic_containers ... ok
+test check::infer::walk::tests::deep_suspended_candidate_scopes_restore_history_on_a_default_thread ... ok
+test check::transaction::tests::seeded_map_edits_match_snapshots_through_nested_commit_and_rollback ... ok
+test check::types::tests::unifier_transactions_dispose_replaced_deep_types_iteratively ... ok
+test check::world::tests::private_signature_types_keep_first_mention_order_in_all_containers ... ok
+test check::world::tests::overload_parameters_require_finite_consistent_bindings ... ok
+test check::world::tests::resource_shapes_use_copy_bounds_without_erasing_fixed_resources ... ok
+test check::exhaust::patterns::tests::nested_patterns_normalize_clone_and_drop_on_an_ordinary_stack ... ok
+test check::traits::tests::deeply_nested_trait_solving_and_blame_fit_a_small_host_stack ... ok
+test check::world::tests::type_lowering_keeps_parent_and_child_diagnostic_order ... ok
+test check::effects::tests::deep_namespaces_use_an_ordinary_stack ... ok
+test diagnostics::tests::a_caret_is_as_wide_as_the_characters_it_covers ... ok
+test diagnostics::tests::a_caret_is_padded_in_columns ... ok
+test diagnostics::tests::a_caret_run_is_bounded_too ... ok
+test check::infer::walk::tests::deep_pattern_alternatives_share_bindings_and_marked_paths_keep_order ... ok
+test diagnostics::tests::a_column_counts_characters ... ok
+test diagnostics::tests::a_control_character_in_a_message_is_spelled_out_too ... ok
+test diagnostics::tests::a_control_character_in_the_source_is_spelled_out_not_emitted ... ok
+test diagnostics::tests::a_long_line_is_windowed_around_the_span ... ok
+test diagnostics::tests::a_reversed_span_has_no_length ... ok
+test diagnostics::tests::a_span_from_somewhere_else_does_not_abort ... ok
+test diagnostics::tests::the_caret_lands_under_the_span ... ok
+test fmt::doc::tests::a_hard_break_forces_every_enclosing_group ... ok
+test fmt::doc::tests::blank_emits_one_empty_line ... ok
+test fmt::doc::tests::fitting_a_group_includes_the_following_document ... ok
+test fmt::doc::tests::group_stays_flat_when_it_fits ... ok
+test fmt::tests::a_byte_order_mark_and_crlf_are_canonicalised ... ok
+test fmt::tests::a_column_is_a_column ... ok
+test check::effect_check::walk::tests::nested_closures_and_blocks_keep_effects_on_an_ordinary_stack ... ok
+test fmt::tests::a_comment_after_the_parameter_list_leaves_it_alone ... ok
+test fmt::tests::a_comment_between_brackets_is_indented_between_them ... ok
+test fmt::tests::a_comment_does_not_break_the_parameters ... ok
+test fmt::tests::a_comment_inside_an_effect_row_still_moves_after_it ... ok
+test fmt::tests::a_comment_keeps_what_it_describes ... ok
+test fmt::tests::a_hole_keeps_the_newlines_a_block_needs_between_statements ... ok
+test fmt::tests::a_comment_on_its_own_line_stays_before_the_uses_clause ... ok
+test fmt::tests::a_hole_is_flattened_including_its_indentation ... ok
+test fmt::tests::a_long_generic_parameter_list_formats_and_parses ... ok
+test fmt::tests::a_signature_that_fits_stays_on_one_line ... ok
+test fmt::tests::a_signature_breaks_at_its_parameters ... ok
+test fmt::tests::a_return_type_breaks_only_when_nothing_else_can ... ok
+test fmt::tests::a_trailing_comma_between_angle_brackets_is_kept_readable ... ok
+test fmt::tests::blank_lines_collapse_to_one ... ok
+test fmt::tests::an_optional_chain_breaks_with_leading_question_dots ... ok
+test fmt::tests::an_effect_row_in_a_type_keeps_its_parentheses ... ok
+test fmt::tests::a_wide_effect_row_breaks_at_its_commas ... ok
+test fmt::tests::comments_survive_in_place ... ok
+test fmt::tests::canonical_spacing ... ok
+test fmt::tests::deterministic_scope_keeps_its_one_spelling ... ok
+test fmt::tests::doc_comments_stay_attached ... ok
+test fmt::tests::effect_declarations_and_rows_format ... ok
+test fmt::tests::empty_collection_constructors_and_contextual_lists ... ok
+test fmt::tests::explicit_type_application_formats_as_one_call_suffix ... ok
+test fmt::tests::import_alias_spacing_comments_and_line_endings_are_canonical ... ok
+test fmt::tests::items_are_separated_by_one_blank_line ... ok
+test fmt::tests::empty_brackets_with_nothing_in_them_stay_together ... ok
+test fmt::tests::jumps_format_as_expressions ... ok
+test fmt::doc::tests::deeply_nested_layouts_fit_an_ordinary_stack ... ok
+test fmt::tests::every_match_arm_body_starts_on_the_arrow_line ... ok
+test fmt::tests::long_calls_break_one_argument_per_line ... ok
+test fmt::tests::long_chains_break_leading_dot ... ok
+test check::world::tests::signature_walks_fit_an_ordinary_stack ... ok
+test fmt::tests::match_always_breaks ... ok
+test fmt::tests::nothing_is_written_after_a_line_comment ... ok
+test fmt::tests::parameter_patterns_round_trip ... ok
+test fmt::tests::refuses_broken_input ... ok
+test check::types::drop::tests::public_type_owners_drop_implicitly_on_the_default_stack ... ok
+test fmt::tests::statement_ifs_break_but_expression_ifs_may_not ... ok
+test fmt::tests::option_types_use_the_canonical_suffix_without_changing_meaning ... ok
+test fmt::tests::trailing_chain_operators_are_canonicalised_to_leading ... ok
+test fmt::tests::strings_keep_their_holes_and_escapes ... ok
+test fmt::tests::the_uses_clause_breaks_without_taking_the_parameters_with_it ... ok
+test fmt::tests::structs_and_enums_use_newline_separated_members ... ok
+test interp::builtins::tests::retained_arguments_keep_their_original_parameter_identity ... ok
+test fmt::tests::uses_clause_breaks_only_when_the_header_is_too_wide ... ok
+test interp::builtins::tests::an_all_false_retain_mask_allocates_nothing ... ok
+test interp::builtins::tests::unretained_arguments_reuse_the_call_buffer ... ok
+test fmt::tests::uses_clauses_are_sorted ... ok
+test interp::heap::tests::counts_and_frame_limited_reuse_are_exact ... ok
+test interp::heap::tests::active_frames_do_not_share_reuse_cells ... ok
+test interp::heap::tests::interned_strings_use_the_immortal_count_without_rc_traffic ... ok
+test interp::heap::tests::reused_value_vectors_keep_their_payload_storage ... ok
+test interp::heap::tests::a_departing_machine_leaves_orphans_to_whoever_is_still_running ... ok
+test interp::heap::tests::deferred_work_is_budgeted_and_task_local ... ok
+test interp::heap::tests::orphaned_deferred_work_outlives_its_task_and_is_retired_at_teardown ... ok
+test interp::value::tests::a_collection_key_is_canonical_regardless_of_how_it_was_built ... ok
+test interp::value::tests::a_map_compacts_once_the_dead_outnumber_the_live ... ok
+test interp::value::tests::a_set_compacts_once_the_dead_outnumber_the_live ... ok
+test interp::value::tests::concatenating_unique_lists_reuses_the_left_storage ... ok
+test interp::key::tests::reconstructed_subkeys_do_not_retain_unrelated_nodes ... ok
+test interp::value::tests::float_render ... ok
+test interp::value::tests::finite_float_order_agrees_with_equality_across_bit_classes ... ok
+test interp::value::tests::float_to_int_respects_the_rounded_64_bit_boundary ... ok
+test interp::value::tests::inline_and_heap_text_have_the_same_value_laws ... ok
+test interp::value::tests::formats ... ok
+test interp::value::tests::list_window_laws_ignore_hidden_storage_and_handle_aliasing ... ok
+test interp::value::tests::list_windows_share_then_detach_only_the_visible_value ... ok
+test interp::value::tests::map_insertion_order ... ok
+test interp::value::tests::one_code_point_strings_need_no_heap_cell ... ok
+test interp::value::tests::list_windows_follow_the_vec_model_after_their_source_is_gone ... ok
+test interp::value::tests::percent_formatting_stays_in_the_finite_domain ... ok
+test interp::value::tests::set_insertion_order_and_equality_are_distinct ... ok
+test interp::value::tests::string_repetition_checks_size_before_copying ... ok
+test lower::tests::a_bare_import_has_one_exact_insertion_and_no_binding ... ok
+test interp::value::tests::the_oldest_entry_costs_nothing_to_find ... ok
+test lower::tests::a_recovered_opaque_name_is_not_an_opaque_modifier ... ok
+test lower::tests::bad_targets_rejected ... ok
+test check::types::tests::type_operations_fit_a_small_host_stack_without_recursive_temporaries ... ok
+test lower::tests::closure_sites_ignore_main_placement_and_later_items ... ok
+test lower::tests::format_specs_parse ... ok
+test lower::tests::imports_separate_the_loaded_path_from_the_written_binding ... ok
+test lower::tests::item_keywords_recover_as_names_without_becoming_modifiers ... ok
+test lower::tests::item_modifiers_are_recognized_only_before_the_declaration_keyword ... ok
+test lower::tests::items_lower ... ok
+test lower::tests::assignment_paths_keep_diagnostic_order_on_an_ordinary_stack ... ok
+test lower::tests::loop_forms_lower_to_one_neutral_model ... ok
+test lower::tests::method_call_shape ... ok
+test lower::tests::lowering_preserves_argument_loop_and_closure_allocation_order ... ok
+test lower::tests::nested_lowering_diagnostics_keep_their_original_order ... ok
+test lower::tests::string_unescape ... ok
+test lower::tests::pattern_string_holes_share_the_expression_continuations ... ok
+test check::types::debug::tests::nested_debug_uses_the_default_thread_stack ... ok
+test merge::tests::a_clause_that_only_reordered_merges_to_the_same_thing ... ok
+test merge::tests::a_new_function_is_left_to_git ... ok
+test merge::tests::a_removal_is_not_resurrected_by_the_unchanged_side ... ok
+test merge::tests::a_return_type_or_generics_do_not_confuse_the_clause ... ok
+test merge::tests::both_sides_gained_a_different_one ... ok
+test merge::tests::divergent_public_headroom_is_a_conflict ... ok
+test merge::tests::every_function_is_merged_independently ... ok
+test merge::tests::identical_sides_need_no_thought ... ok
+test merge::tests::independent_removals_are_combined ... ok
+test merge::tests::one_side_gained_an_effect ... ok
+test merge::tests::public_headroom_one_side_already_approved_can_merge ... ok
+test merge::tests::real_code_is_left_to_git ... ok
+test naming::tests::canonicalizer_refuses_empty_and_reserved_results ... ok
+test naming::tests::exact_name_classes ... ok
+test naming::tests::one_canonicalizer_renders_both_classes ... ok
+test native::preparation::tests::shared_dependencies_are_revisited_after_each_predecessor ... ok
+test native::tests::abandoning_a_partial_suspension_discards_staged_state ... ok
+test check::linear::tests::deep_value_contexts_preserve_live_sibling_cleanup_on_default_stack ... ok
+test native::tests::borrow_owner_does_not_confuse_object_and_tree_handles ... ok
+test native::tests::borrowed_list_origins_merge_control_flow_predecessors ... ok
+test check::types::drop::tests::implicit_type_destruction_also_completes_during_unwind ... ok
+test native::tests::cloning_a_suspended_borrow_retags_the_saved_owner ... ok
+test native::tests::borrowing_a_packed_aggregate_does_not_steal_its_owner ... ok
+test native::tests::compact_task_arena_reuses_a_slot_after_the_last_handle ... ok
+test native::tests::aggregate_equality_never_compares_native_handles ... ok
+test native::tests::cyclic_tree_schema_metadata_is_rejected ... ok
+test lower::tests::type_and_pattern_arenas_lower_on_an_ordinary_stack ... ok
+test check::types::drop::tests::mixed_public_types_drop_implicitly_on_the_default_stack ... ok
+test native::tests::compiles_an_integer_loop ... ok
+test check::infer::obligations::tests::inferred_inputs_record_the_same_requirements_when_probed_and_committed ... ok
+test native::tests::int_map_data_keeps_every_key_across_non_monotonic_inserts ... ok
+test native::tests::int_map_data_updates_an_identity_positioned_key_in_place ... ok
+test native::tests::int_map_preallocation_hint_cannot_force_an_unbounded_reserve ... ok
+test native::tests::direct_calls_reject_an_uninitialized_declared_result ... ok
+test check::world::tests::overlap_matches_ground_instantiation_for_small_signatures ... ok
+test native::tests::integer_remainder_wrap_case_agrees_with_wizzy ... ok
+test native::tests::invalid_suspend_insertion_is_side_effect_free ... ok
+test native::tests::joining_a_compact_task_consumes_its_handle ... ok
+test native::tests::loop_derived_remainders_keep_finite_bounds ... ok
+test native::tests::materialized_tree_construction_replaces_an_opaque_destination ... ok
+test native::tests::materialized_tree_fallback_does_not_consume_a_source ... ok
+test native::tests::range_proofs_merge_every_control_flow_predecessor ... ok
+test native::tests::packed_handles_reject_counts_beyond_their_width ... ok
+test check::infer::tests::nested_closure_bodies_use_the_expression_worklist_on_a_default_thread ... ok
+test native::tests::reaching_assignments_include_loop_backedges_and_entry_paths ... ok
+test native::tests::rejects_a_body_with_heap_operations ... ok
+test native::tests::rejects_a_generic_operation_inside_a_hot_loop ... ok
+test native::tests::rejects_generic_recursive_execution ... ok
+test native::tests::rejects_an_invalid_resume_pc ... ok
+test native::tests::retiring_a_materialized_compact_task_keeps_its_guest_result ... ok
+test check::inhabited::tests::mixed_type_formulas_fit_an_ordinary_stack ... ok
+test native::tests::sparse_maps_close_the_raw_append_window ... ok
+test native::tests::direct_helper_fallback_restores_fuel_and_parent_ownership ... ok
+test native::tests::fused_packed_wrappers_preserve_an_interior_logical_root ... ok
+test native::tests::reports_the_exact_overflow_site ... ok
+test native::tests::tree_fallback_preserves_an_unimportable_guest_field ... ok
+test native::tests::tree_field_cache_requires_transitive_read_only_calls ... ok
+test native::tests::tree_field_buffer_returns_after_its_last_shared_storage_handle ... ok
+test native::tests::tree_fallback_preserves_fields_when_the_root_schema_is_missing ... ok
+test native::tests::tree_field_handles_reject_counts_beyond_their_width ... ok
+test native::tests::tree_field_pool_keeps_one_largest_cleared_buffer ... ok
+test native::tests::tree_helper_bounds_and_uses_only_state_owned_register_windows ... ok
+test native::tests::tree_helper_rejects_inconsistent_schema_metadata ... ok
+test native::tests::tree_storage_drop_never_panics_when_the_pool_is_borrowed ... ok
+test project::tests::a_virtual_uri_is_not_rewritten_as_a_path ... ok
+test project::tests::confined_sources_reject_windows_namespaces_before_filesystem_access ... ok
+test project::tests::file_identity_follows_the_target_filesystem ... ok
+test repl::tests::a_block_takes_as_many_lines_as_it_takes ... ok
+test native::tests::direct_tree_parameters_guard_a_vm_imported_representation ... ok
+test check::world::tests::deeply_nested_linear_shapes_fit_a_small_host_stack ... ok
+test native::tests::suspended_calls_consume_arguments_and_reuse_register_snapshots ... ok
+test repl::tests::a_diagnostic_is_the_compilers_own_words ... ok
+test native::tests::yields_and_resumes_an_integer_loop_at_exact_backedge_budgets ... ok
+test project::tests::the_prelude_display_name_and_path_cannot_forge_prelude_status ... ok
+test interp::value::tests::deep_keys_convert_hash_compare_and_render_on_a_small_stack ... ok
+test check::exhaust::tests::legal_nested_patterns_preserve_witnesses ... ok
+test repl::tests::a_declaration_joins_the_session ... ok
+test native::tests::deep_tree_transfer_and_materialization_use_bounded_host_stack ... ok
+test repl::tests::a_multi_line_entry_is_canonically_indented ... ok
+test interp::value::tests::every_recursive_heap_payload_drops_iteratively_on_a_small_stack ... ok
+test repl::tests::a_failed_sort_by_key_leaves_the_list_in_its_original_order ... ok
+test repl::tests::a_later_nonescaping_closure_shares_an_existing_local ... ok
+test interp::key::tests::detached_nested_keys_preserve_laws_and_insertion_order_on_a_small_stack ... ok
+test repl::tests::a_binding_outlives_the_entry_that_made_it ... ok
+test check::infer::walk::tests::deep_function_value_and_method_calls_use_one_driver_on_a_default_thread ... ok
+test lower::tests::expression_continuations_lower_on_an_ordinary_stack ... ok
+test repl::tests::a_failed_spawned_task_rolls_back_the_entry_and_the_session_can_continue ... ok
+test check::world::tests::multivariable_overlap_matches_independent_ground_assignments ... ok
+test repl::tests::a_rejected_entry_does_not_rekey_a_stored_closure ... ok
+test repl::tests::a_rejected_entry_leaves_the_session_alone ... ok
+test repl::tests::a_leading_chain_cannot_rewrite_an_entry_that_ran ... ok
+test repl::tests::an_entry_ends_where_the_language_says_a_line_does ... ok
+test repl::tests::a_panicking_entry_rolls_the_session_back ... ok
+test repl::tests::a_session_is_a_file_you_could_have_written ... ok
+test repl::tests::a_rejected_item_does_not_rekey_a_stored_main_function ... ok
+test check::infer::walk::tests::seeded_candidate_orders_match_a_checker_that_never_probed ... ok
+test repl::tests::a_statement_that_changes_a_binding_is_remembered ... ok
+test fmt::tests::corpus_is_already_canonical ... ok
+test repl::tests::a_panicking_entry_cannot_mutate_a_resumed_cell ... ok
+test repl::tests::a_value_with_no_text_form_is_still_bound ... ok
+test repl::tests::a_session_is_attenuated_like_a_launch ... ok
+test repl::tests::a_stored_closure_survives_a_later_item ... ok
+test repl::tests::a_return_would_end_a_session_that_keeps_going ... ok
+test runtime::tests::a_non_unicode_windows_directory_name_is_rejected ... ok
+test repl::tests::a_stored_main_function_does_not_retarget_to_a_later_item ... ok
+test repl::tests::an_entry_that_is_wrong_for_another_reason_is_still_refused ... ok
+test runtime::tests::a_scripted_fault_fires_once_at_its_exact_occurrence ... ok
+test native::tests::power_of_two_immediate_remainders_preserve_signed_semantics ... ok
+test runtime::tests::ending_before_the_recording_reports_the_first_missing_event ... ok
+test runtime::tests::replay_checks_effect_results_and_finishes_the_whole_recording ... ok
+test runtime::tests::scheduling_never_changes_the_guest_entropy_stream ... ok
+test runtime::tests::simulated_directories_are_immediate_and_sorted ... ok
+test syntax::lexer::tests::a_line_ends_at_lf_at_crlf_or_at_cr ... ok
+test syntax::lexer::tests::a_block_comment_says_so_and_stops_there ... ok
+test syntax::lexer::tests::a_cr_ends_a_comment_and_an_unclosed_string ... ok
+test syntax::lexer::tests::a_hidden_character_is_refused_wherever_it_sits ... ok
+test repl::tests::identity_values_keep_their_identity_across_entries ... ok
+test syntax::lexer::tests::a_nested_string_still_escapes_its_own_quotes ... ok
+test syntax::lexer::tests::a_raw_control_character_is_named_by_its_code_point ... ok
+test syntax::lexer::tests::a_raw_prefix_touches_its_quote ... ok
+test syntax::lexer::tests::a_raw_string_has_no_holes_and_no_escapes ... ok
+test syntax::lexer::tests::an_escaped_quote_in_a_hole_is_one_error_each_and_nothing_else ... ok
+test syntax::lexer::tests::an_unclosed_format_spec_ends_its_hole ... ok
+test syntax::lexer::tests::braces_inside_hole ... ok
+test syntax::lexer::tests::comments ... ok
+test syntax::lexer::tests::exponents_are_floats_and_names_are_not ... ok
+test syntax::lexer::tests::format_specs ... ok
+test syntax::lexer::tests::interpolation ... ok
+test syntax::lexer::tests::keywords_and_idents ... ok
+test syntax::lexer::tests::leading_bom_is_trivia ... ok
+test syntax::lexer::tests::nested_string_in_hole ... ok
+test syntax::lexer::tests::numbers_and_dots ... ok
+test syntax::lexer::tests::operators ... ok
+test syntax::lexer::tests::plain_string ... ok
+test syntax::lexer::tests::reserved_tokens_diagnose ... ok
+test syntax::lexer::tests::string_errors ... ok
+test syntax::parser::tests::a_right_shift_is_refused_with_the_available_function ... ok
+test syntax::parser::tests::a_leading_operator_continues_its_line ... ok
+test syntax::parser::tests::an_import_without_as_parses_and_is_reported_by_lowering ... ok
+test syntax::parser::tests::a_token_nobody_can_read_still_holds_its_place ... ok
+test syntax::parser::tests::ambiguous_minus_rejected ... ok
+test repl::tests::return_discovery_fits_an_ordinary_stack_and_respects_body_boundaries ... ok
+test syntax::parser::tests::an_unclosed_for_head_stops_at_eof ... ok
+test syntax::parser::tests::deterministic_is_a_keyword_only_after_scope ... ok
+test syntax::parser::tests::comparison_chain_rejected ... ok
+test syntax::parser::tests::bare_try_at_line_end_rejected ... ok
+test syntax::parser::tests::fn_signature_forms ... ok
+test syntax::parser::tests::for_requires_an_iteration_header ... ok
+test syntax::parser::tests::expressions ... ok
+test syntax::parser::tests::items_parse ... ok
+test syntax::parser::tests::loop_forms_have_one_spelling_each ... ok
+test syntax::parser::tests::malformed_loop_shapes_are_rejected_once ... ok
+test syntax::parser::tests::match_forms ... ok
+test syntax::parser::tests::newline_ends_statement_before_paren ... ok
+test syntax::parser::tests::only_an_item_header_wraps_before_its_brace ... ok
+test syntax::parser::tests::opaque_in_a_name_position_is_an_ordinary_keyword_name_error ... ok
+test syntax::parser::tests::nesting_is_bounded_and_the_file_survives_it ... ok
+test syntax::parser::tests::question_is_specific_to_optional_types ... ok
+test syntax::parser::tests::shut_words_teach_the_language_mechanism ... ok
+test syntax::parser::tests::grammar_continuations_preserve_mixed_contexts_and_following_items ... ok
+test syntax::parser::tests::statement_termination_and_continuation ... ok
+test syntax::parser::tests::strings_with_holes ... ok
+test syntax::parser::tests::type_application_is_a_call_suffix_and_not_a_spacing_rule ... ok
+test syntax::tree::tests::reconstruction_preserves_tokens_trivia_and_recovery ... ok
+test repl::tests::only_the_generated_main_borrows_effect_inference ... ok
+test repl::tests::a_spawned_return_finishes_its_task_and_an_outer_return_still_ends_the_session ... ok
+test syntax::parser::tests::nested_grammar_uses_the_default_thread_stack ... ok
+test syntax::tree::tests::deeply_nested_arenas_reconstruct_on_an_ordinary_stack ... ok
+test repl::tests::multiple_stored_closures_keep_distinct_sites ... ok
+test repl::tests::nested_nonescaping_closures_share_a_resumed_local ... ok
+test vm::compile::tests::body_results_retain_declared_scalar_representations ... ok
+test vm::compile::tests::instruction_scalar_facts_do_not_leak_between_reused_temporaries ... ok
+test repl::tests::nothing_that_already_ran_runs_twice ... ok
+test vm::exec::tests::entry_cleanup_tracks_ownership_in_reverse_parameter_order ... ok
+test vm::exec::tests::a_ledger_with_holes_still_finds_its_threads ... ok
+test vm::memory::tests::a_dead_non_consuming_use_is_released_immediately ... ok
+test vm::memory::tests::a_projection_borrows_a_stable_local_base ... ok
+test vm::memory::tests::conditional_edges_release_only_the_values_dead_on_that_edge ... ok
+test vm::memory::tests::immediate_scalar_registers_need_no_release ... ok
+test repl::tests::a_name_written_again_takes_over ... ok
+test vm::memory::tests::only_the_last_use_moves ... ok
+test vm::exec::tests::concurrent_threads_get_their_own_slots ... ok
+test vm::exec::tests::a_retired_thread_gives_its_slot_back ... ok
+test vm::compile::tests::map_literals_plan_collision_cleanup_only_for_linear_values ... ok
+test repl::tests::nested_stored_main_functions_keep_their_source_identity ... ok
+test vm::exec::tests::slot_reads_and_entry_cleanup_preserve_the_owning_storage ... ok
+test fmt::tests::legal_nesting_formats_on_an_ordinary_stack ... ok
+test repl::tests::taking_a_name_over_does_not_reach_into_a_string ... ok
+test repl::tests::a_declaration_written_again_takes_over_too ... ok
+test repl::tests::a_wrapped_line_is_read_to_its_end ... ok
+test repl::tests::what_held_the_name_keeps_its_value ... ok
+test repl::tests::nested_closures_survive_an_item_with_a_default_body ... ok
+test vm::compile::tests::deep_block_continuations_preserve_body_metadata_on_an_ordinary_stack ... ok
+test repl::tests::renaming_an_item_does_not_rekey_a_closure_it_created ... ok
+test check::infer::walk::tests::deep_nominal_constructors_and_payload_patterns_use_continuations ... ok
+test vm::exec::tests::deep_task_trees_cancel_and_retire_without_host_recursion ... ok
+test vm::exec::tests::native_execution_carries_the_root_capability ... ok
+test check::infer::tests::deep_expression_continuations_restore_context_on_a_default_thread ... ok
+test vm::compile::tests::call_and_index_continuations_keep_evaluation_order_on_an_ordinary_stack ... ok
+test interp::value::tests::ordered_hash_containers_match_a_dense_model_under_mixed_operations ... ok
+test native::preparation::tests::dependency_chains_use_the_default_stack_for_every_preparation_proof ... ok
+
+test result: ok. 401 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.26s
+
+     Running tests\artifact.rs (target\debug\deps\artifact-c65e90b45864e39e.exe)
+
+running 7 tests
+test an_entry_is_mandatory ... ok
+test unreachable_nonportable_code_does_not_pollute_the_artifact ... ok
+test a_reachable_nonportable_operation_fails_without_an_artifact ... ok
+test compiler_vm_and_detached_runtime_agree_on_the_scalar_contract ... ok
+test defaults_and_generic_signatures_are_explicitly_refused_by_version_one ... ok
+test compiler_and_runtime_cover_every_portable_scalar_operation ... ok
+test independent_compiler_allocations_produce_identical_bytes ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests\authority.rs (target\debug\deps\authority-ab6d8f83a1ab1455.exe)
+
+running 14 tests
+test a_hole_says_the_manifest_may_understate ... ok
+test an_unresolved_call_says_the_manifest_may_understate ... ok
+test deny_all_grants_nothing ... ok
+test a_grant_is_a_namespace ... ok
+test an_unknown_public_summary_makes_the_package_incomplete ... ok
+test a_forwarding_parameter_is_not_a_requirement ... ok
+test a_manifest_is_derived_from_what_the_compiler_proved ... ok
+test an_unknown_test_summary_makes_the_test_manifest_incomplete ... ok
+test a_manifest_says_where_an_effect_comes_from ... ok
+test a_wrong_clause_does_not_stop_the_manifest ... ok
+test an_unreachable_unknown_function_does_not_make_the_manifest_incomplete ... ok
+test an_effect_nobody_declared_cannot_be_granted ... ok
+test no_flags_grants_everything_the_program_declares ... ok
+test only_a_clause_being_wrong_is_not_unsoundness ... ok
+
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests\capabilities.rs (target\debug\deps\capabilities-b700f9fbf40fd15c.exe)
+
+running 6 tests
+test portable_bytecode_refuses_the_capability_entry ... ok
+test both_backends_transport_the_same_root ... ok
+test the_entry_takes_nothing_or_the_root_capability ... ok
+test a_root_capability_is_carried_but_never_opened ... ok
+test a_launch_grants_least_authority ... ok
+test every_other_entry_signature_is_refused ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+
+     Running tests\check.rs (target\debug\deps\check-e84bd0a9435a0cf9.exe)
+
+running 95 tests
+test a_jump_is_an_expression_and_needs_no_block ... ok
+test a_float_literal_that_rounds_to_nothing_is_refused ... ok
+test an_escape_that_names_no_character_is_refused ... ok
+test a_callback_captured_by_a_returned_closure_is_escaping ... ok
+test a_resource_bound_and_left_alone_is_not_unused ... ok
+test a_local_ufcs_function_shadows_a_builtin ... ok
+test an_out_of_range_pattern_literal_is_reported_once ... ok
+test a_doubling_call_is_bounded_in_argument_position_too ... ok
+test bare_variants_are_local_values_and_constructors ... ok
+test a_range_pattern_covers_the_whole_signed_span ... ok
+test an_ordinary_nested_type_is_nowhere_near_the_ceiling ... ok
+test break_outside_loop ... ok
+test a_jump_fits_where_a_value_is_wanted ... ok
+test a_heap_is_not_iterable_sorted_or_a_key ... ok
+test const_cycle_rejected ... ok
+test assigning_unknown_name_suggests ... ok
+test a_try_with_nothing_after_it_is_ordinary ... ok
+test default_must_be_const ... ok
+test ctor_is_a_function_value ... ok
+test closure_params_infer_from_context ... ok
+test collection_constructor_arity_is_checked ... ok
+test a_pattern_may_name_a_negative_int ... ok
+test a_closure_escapes_exactly_when_the_callee_can_keep_it ... ok
+test a_subscript_inside_a_path_is_an_access_too ... ok
+test conditions_must_be_bool ... ok
+test a_default_cannot_read_a_parameter ... ok
+test a_call_that_doubles_its_argument_is_bounded_at_the_call ... ok
+test const_must_be_compile_time ... ok
+test a_range_covered_by_a_union_of_arms_is_unreachable ... ok
+test fn_values_are_not_comparable ... ok
+test a_closure_is_an_access_to_what_it_captures ... ok
+test an_inferred_type_that_doubles_per_line_is_refused_not_expanded ... ok
+test explicit_type_arguments_apply_to_every_direct_generic_callable ... ok
+test empty_literals_need_context ... ok
+test generics_infer ... ok
+test defaults_cover_missing_args ... ok
+test enum_needs_variant_construction ... ok
+test list_extrema_require_an_ordered_element ... ok
+test fn_params_do_not_escape ... ok
+test guards_do_not_count_for_exhaustiveness ... ok
+test if_as_value_needs_else ... ok
+test inout_first_param_dot_callable ... ok
+test main_signature_validated ... ok
+test map_keys_restricted ... ok
+test no_string_plus ... ok
+test a_public_signature_cannot_name_a_private_type ... ok
+test int_float_never_mix ... ok
+test escaping_closures_cannot_mutate_captures ... ok
+test labelled_first_arguments_resolve_only_plain_name_overloads ... ok
+test lowercase_pattern_names_never_silently_become_variants ... ok
+test exclusivity_enforced ... ok
+test nonescaping_closures_may_mutate_captures ... ok
+test let_is_immutable ... ok
+test explicit_type_arguments_are_complete_and_direct ... ok
+test naming_grammar_is_checked_exactly ... ok
+test inout_requires_ref_at_call ... ok
+test mutating_iteration_holds_storage_not_a_spelling ... ok
+test optional_suffix_is_the_option_type ... ok
+test nullary_variants_are_never_called ... ok
+test ref_on_plain_param_rejected ... ok
+test non_exhaustive_match_rejected ... ok
+test set_elements_must_hash ... ok
+test project_modules_respect_pub ... ok
+test or_patterns_bind_consistently ... ok
+test or_else_needs_option ... ok
+test opaque_copy_contract_is_checked_at_the_declaration ... ok
+test strings_not_position_indexable ... ok
+test same_scope_shadowing_rejected ... ok
+test std_imports_resolve ... ok
+test optional_chaining_flattens ... ok
+test try_operand_must_be_result ... ok
+test string_positions_are_not_assignable ... ok
+test ranges_are_values_and_patterns_remain_patterns ... ok
+test try_still_covers_a_whole_chain ... ok
+test mutating_iteration_requires_one_mutable_list_place ... ok
+test two_bare_variants_are_always_ambiguous ... ok
+test reaching_for_a_null_is_told_about_option ... ok
+test struct_patterns_check_fields ... ok
+test ufcs_dot_and_free_form_agree ... ok
+test wrong_label_rejected ... ok
+test the_smallest_int_can_be_written ... ok
+test stored_callables_have_only_their_structural_interface ... ok
+test struct_variant_collisions_follow_written_shape_and_expected_type ... ok
+test exclusivity_is_about_storage_not_about_names ... ok
+test try_needs_result_return ... ok
+test parameter_binders_are_irrefutable_and_inout_is_a_plain_name ... ok
+test unreachable_arm_rejected ... ok
+test struct_construction_needs_all_labels ... ok
+test string_positions_require_explicit_units ... ok
+test unused_results_are_errors ... ok
+test opaque_types_are_transparent_only_to_their_defining_module ... ok
+test try_takes_one_operand_not_the_line ... ok
+test a_name_that_is_never_used_says_so ... ok
+test a_format_spec_must_suit_its_type ... ok
+test an_inferred_type_that_grows_one_layer_per_line_is_refused_too ... ok
+
+test result: ok. 95 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.35s
+
+     Running tests\claims.rs (target\debug\deps\claims-794655a24a165dfe.exe)
+
+running 1 test
+test a_guarantee_names_its_evidence ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.94s
+
+     Running tests\concurrency.rs (target\debug\deps\concurrency-b71f97c3c05ab505.exe)
+
+running 31 tests
+test a_task_is_not_a_constant ... ok
+test a_closure_body_is_its_own_place_to_run ... ok
+test a_task_handle_has_no_derived_traits ... ok
+test a_negative_capacity_traps ... ok
+test a_program_that_cannot_progress_says_so ... ok
+test join_returns_a_finished_task_without_parking ... ok
+test a_closed_channel_drains_then_reads_none ... ok
+test a_scope_joins_every_task_it_started ... ok
+test a_blocking_builtin_called_as_a_value_retries_cleanly ... ok
+test one_local_passed_twice_keeps_its_borrowed_argument_alive ... ok
+test a_scope_returns_the_value_of_its_block ... ok
+test a_break_out_of_a_scope_still_waits ... ok
+test a_callback_may_block_because_it_runs_on_the_wizzy_stack ... ok
+test a_buffered_channel_takes_its_capacity_before_parking ... ok
+test a_failing_task_cancels_what_it_started_itself ... ok
+test cancellation_reaches_a_thread_that_never_blocks ... ok
+test a_spawned_constant_trap_unwinds_the_task ... ok
+test no_builtin_calls_back_into_wizzy_any_more ... ok
+test a_scope_failure_supersedes_a_delivered_channel_wake ... ok
+test a_failing_child_cancels_its_siblings_and_re_raises ... ok
+test a_nested_scope_fails_outward ... ok
+test a_rendezvous_send_waits_for_a_receiver ... ok
+test spawned_callbacks_cannot_share_captured_mutation ... ok
+test spawn_needs_a_scope ... ok
+test a_failure_reaches_a_parent_that_is_only_computing ... ok
+test sending_on_a_closed_channel_traps ... ok
+test spawn_absorbs_what_the_spawned_body_does ... ok
+test sort_by_key_callbacks_may_suspend ... ok
+test tasks_start_parked_and_run_in_spawn_order ... ok
+test a_return_out_of_a_scope_still_waits ... ok
+test threads_are_preempted_by_fuel_not_by_yielding ... ok
+
+test result: ok. 31 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+
+     Running tests\const_stack.rs (target\debug\deps\const_stack-984a5b0be52e6252.exe)
+
+running 7 tests
+test qualified_constant_edges_participate_in_cycle_checks ... ok
+test an_acyclic_dependent_is_not_blamed_for_a_constant_cycle ... ok
+test constructors_and_collections_keep_first_trap_source_order ... ok
+test lazy_constant_edges_only_trap_when_demanded ... ok
+test vm_constant_evaluation_is_one_scheduler_turn ... ok
+test long_constant_graphs_are_stack_safe ... ok
+test shared_failed_constant_cores_stay_linear ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 38.57s
+
+     Running tests\core_law.rs (target\debug\deps\core_law-ed1c1edc86c1eb7c.exe)
+
+running 4 tests
+test every_stated_property_has_specified_evidence ... ok
+test every_lowered_surface_variant_is_indexed ... ok
+test every_core_rule_is_indexed_exactly_once ... ok
+test indexed_rules_and_fixtures_exist ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\corpus.rs (target\debug\deps\corpus-df16937b58316ed3.exe)
+
+running 12 tests
+test every_future_sketch_has_a_canonical_module_filename ... ok
+test v01_examples_lex_clean ... ok
+test v03_examples_lex_and_parse_clean ... ok
+test v01_examples_parse_clean_and_lossless ... ok
+test v01_examples_lower_clean ... ok
+test v02_examples_lex_and_parse_clean ... ok
+test v03_examples_check_clean ... ok
+test the_prelude_holds_itself_to_the_corpus_standard ... ok
+test every_future_sketch_names_what_delivers_it ... ok
+test future_sketches_lex_clean ... ok
+test v02_examples_check_clean ... ok
+test v01_examples_check_clean ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.11s
+
+     Running tests\determinism.rs (target\debug\deps\determinism-a39709711060c1c8.exe)
+
+running 25 tests
+test channel_roles_flow_through_helpers_and_name_both_task_owners ... ok
+test a_deterministic_scope_accepts_one_sender_and_one_receiver_owner ... ok
+test concrete_callbacks_keep_their_exact_owner_facts ... ok
+test cleanup_uses_only_each_live_resource_leaf ... ok
+test duplicate_map_key_cleanup_has_the_task_owner_that_runs_it ... ok
+test channel_identities_survive_ordinary_storage ... ok
+test scripted_host_faults_map_to_guest_results_on_both_backends ... ok
+test finite_float_arithmetic_is_exactly_ieee ... ok
+test nothing_observable_comes_from_an_address ... ok
+test both_backends_observe_the_same_simulated_host_world ... ok
+test runtime_driver_operations_have_one_task_owner ... ok
+test forbidden_behavior_cannot_enter_a_deterministic_scope ... ok
+test builtin_cleanup_has_the_task_owner_that_runs_it ... ok
+test a_loop_spawn_is_one_owner_per_turn ... ok
+test repeated_generic_nominals_keep_their_type_argument_dependencies ... ok
+test panic_only_cleanup_stays_outside_scope_facts ... ok
+test a_recorded_concurrent_run_replays_decisions_and_effects ... ok
+test indexed_aggregate_updates_are_precise_or_conservative ... ok
+test aliased_channel_arguments_cannot_enter_a_deterministic_helper ... ok
+test implicit_cleanup_belongs_to_the_task_that_runs_it ... ok
+test helper_allocations_are_fresh_but_forwarded_channels_are_not ... ok
+test iteration_order_never_depends_on_a_hash ... ok
+test concurrency_is_reproducible_without_a_seed_at_all ... ok
+test a_seed_is_the_whole_of_a_run ... ok
+test the_corpus_runs_the_same_way_twice ... ok
+
+test result: ok. 25 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.22s
+
+     Running tests\differential.rs (target\debug\deps\differential-8607b4bd04738d1e.exe)
+
+running 8 tests
+test a_long_soak_finds_nothing_either ... ignored, a soak, not a gate: run it on purpose
+test native_regions_agree_on_a_larger_generated_corpus ... ignored, long native differential soak
+test a_failure_shrinks_to_the_statement_that_caused_it ... ok
+test native_regions_preserve_a_captured_inout_value_across_calls ... ok
+test shrinking_will_not_break_the_program_it_is_shrinking ... ok
+test the_two_backends_agree_on_programs_nobody_wrote ... ok
+test native_regions_agree_on_generated_programs ... ok
+test formatting_does_not_change_what_a_program_does ... ok
+
+test result: ok. 6 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 8.95s
+
+     Running tests\docs.rs (target\debug\deps\docs-5496b16f5aa5e906.exe)
+
+running 11 tests
+test the_formatter_keeps_doc_comments_where_they_were ... ok
+test a_doc_comment_belongs_to_the_item_below_it ... ok
+test a_signature_cannot_break_out_of_the_page ... ok
+test public_docs_separate_inferred_behavior_from_reserved_authority ... ok
+test a_blank_line_ends_the_run ... ok
+test an_undocumented_item_says_so_rather_than_showing_nothing ... ok
+test the_page_documents_what_is_public ... ok
+test an_incomplete_summary_is_not_rendered_authority_free ... ok
+test private_is_for_writing_not_publishing ... ok
+test the_page_is_a_rendering_of_the_items ... ok
+test hover_reads_the_same_text ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests\effects.rs (target\debug\deps\effects-41353a43d1494314.exe)
+
+running 46 tests
+test a_top_level_let_cannot_reach_an_effect ... ok
+test an_effect_row_in_a_type_is_refused_with_its_arrival_named ... ok
+test a_ufcs_receiver_can_be_effect_polymorphic ... ok
+test a_public_ceiling_may_reserve_an_effect_without_a_primitive ... ok
+test a_user_written_higher_order_function_stays_polymorphic ... ok
+test an_authority_free_function_value_escapes_freely ... ok
+test a_bare_signature_proves_authority_freedom ... ok
+test a_cleanup_polymorphic_builtin_value_is_rejected_without_panicking ... ok
+test an_authority_free_callback_costs_nothing ... ok
+test a_sub_effect_cannot_impersonate_its_parent ... ok
+test a_partial_namespace_does_not_roll_up ... ok
+test a_module_may_declare_its_own_effect ... ok
+test a_public_namespace_ceiling_may_reserve_unreached_children ... ok
+test a_late_assignment_propagates_to_every_caller ... ok
+test an_effect_may_only_be_declared_once ... ok
+test an_undeclared_effect_name_is_an_error ... ok
+test a_dead_permission_is_an_error_too ... ok
+test a_wrong_clause_names_both_directions ... ok
+test a_local_closure_carries_its_effects_to_its_call_site ... ok
+test an_unperformable_clause_is_not_machine_applicable ... ok
+test a_polymorphic_functions_own_effects_still_show ... ok
+test effect_visibility_is_module_scoped ... ok
+test assigning_a_function_valued_var_is_not_an_escape ... ok
+test mutual_recursion_reaches_a_fixpoint ... ok
+test an_effectful_function_value_may_not_escape ... ok
+test a_higher_order_caller_absorbs_its_callbacks_effects ... ok
+test authority_follows_a_home_module_dot_call_and_an_imported_variant ... ok
+test effects_flow_through_two_levels_of_forwarding ... ok
+test standard_effects_resolve_through_import_aliases ... ok
+test authority_cannot_hide_behind_a_home_module_dot_call ... ok
+test imported_effect_namespaces_expose_exactly_their_public_members ... ok
+test an_undeclared_effect_is_an_error_with_a_one_keystroke_fix ... ok
+test recursion_reaches_a_fixpoint ... ok
+test test_blocks_need_no_clause ... ok
+test effects_are_transitive ... ok
+test authority_follows_a_shadowed_fall_through ... ok
+test unrelated_modules_may_own_equal_effect_paths ... ok
+test a_full_namespace_rolls_up ... ok
+test the_v03_corpus_is_effect_honest ... ok
+test widening_a_public_ceiling_preserves_existing_headroom ... ok
+test the_full_capture_summary_keeps_behavior_unknown_and_provenance ... ok
+test a_clause_must_be_spelled_canonically ... ok
+test a_slot_assigned_later_in_a_loop_is_not_authority_free ... ok
+test the_v02_corpus_is_effect_honest ... ok
+test the_fixpoint_is_not_quadratic_in_call_depth ... ok
+test the_v01_corpus_is_effect_honest ... ok
+
+test result: ok. 46 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.11s
+
+     Running tests\execution_contract.rs (target\debug\deps\execution_contract-785e1e183b3be086.exe)
+
+running 8 tests
+test an_invalid_entry_index_is_a_diagnostic_not_an_index_panic ... ok
+test syntax_errors_are_an_execution_error_even_when_recovery_makes_an_ast ... ok
+test neither_backend_executes_a_program_with_checking_errors ... ok
+test a_raw_ast_check_is_not_an_executable_module_assembly ... ok
+test a_missing_or_reordered_unit_is_refused_before_compilation ... ok
+test replacing_an_in_place_module_cannot_reuse_its_ast_address ... ok
+test source_text_and_recovered_ast_are_both_exact ... ok
+test bytecode_can_only_run_with_the_check_that_produced_it ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.11s
+
+     Running tests\exhaust_stack.rs (target\debug\deps\exhaust_stack-33006a2fe845c00f.exe)
+
+running 2 tests
+test witnesses_keep_constructor_and_column_order ... ok
+test a_very_wide_product_is_checked_on_a_small_host_stack ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.43s
+
+     Running tests\explain.rs (target\debug\deps\explain-49a658f64107dec6.exe)
+
+running 5 tests
+test the_codes_that_matter_most_are_explained ... ok
+test explanations_name_the_current_collection_and_reserved_surfaces ... ok
+test bitwise_explanation_offers_the_named_api_as_the_replacement ... ok
+test every_explained_code_is_one_the_compiler_emits ... ok
+test nothing_these_programs_report_is_left_unexplained ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.19s
+
+     Running tests\fixits.rs (target\debug\deps\fixits-9a0f847bb3a2a495.exe)
+
+running 5 tests
+test overlapping_edits_are_refused ... ok
+test an_edit_that_does_not_fit_this_text_is_refused ... ok
+test callable_ambiguity_offers_choices_but_no_automatic_edits ... ok
+test every_certain_fix_leaves_the_file_readable ... ok
+test applying_every_certain_fix_settles ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+
+     Running tests\fixtures.rs (target\debug\deps\fixtures-d5e4e524c2f866f5.exe)
+
+running 17 tests
+test raw_rust_strings_cannot_hide_wizzy_programs ... ok
+test only_real_include_str_macros_reference_fixtures ... ok
+test a_standalone_numeric_dot_is_an_int_followed_by_a_missing_field ... ok
+test a_keyless_map_entry_is_one_error_naming_the_typed_construction ... ok
+test a_reached_interpolation_expression_keeps_its_diagnostic ... ok
+test a_raw_prefix_touches_its_quote ... ok
+test triple_quoted_string_layout_is_checked_at_its_boundaries ... ok
+test an_unparsed_hole_is_reported_at_its_brace ... ok
+test raw_strings_round_trip_and_format_canonically ... ok
+test triple_quoted_strings_are_one_formatter_unit ... ok
+test a_wrapped_operator_is_written_leading ... ok
+test dot_continuations_accept_every_line_ending ... ok
+test layout_inputs_parse_and_templates_are_nonempty ... ok
+test rust_tests_do_not_embed_wizzy_programs ... FAILED
+test syntax_error_fixtures_match_their_metadata ... ok
+test every_fixture_is_referenced_and_classified ... ok
+test complete_fixture_programs_are_canonical ... ok
+
+failures:
+
+---- rust_tests_do_not_embed_wizzy_programs stdout ----
+
+thread 'rust_tests_do_not_embed_wizzy_programs' (37028) panicked at crates\wizc\tests\fixtures.rs:441:5:
+move embedded Wizzy programs into checked-in fixtures:
+C:\Users\isaac\Documents\wizards-ink-g022-holefits\crates\wizc\tests\holes.rs:92
+C:\Users\isaac\Documents\wizards-ink-g022-holefits\crates\wizc\tests\holes.rs:111
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    rust_tests_do_not_embed_wizzy_programs
+
+test result: FAILED. 16 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.48s
+
+error: test failed, to rerun pass `-p wizc --test fixtures`

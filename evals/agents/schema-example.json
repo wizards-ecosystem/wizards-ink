@@ -1,0 +1,232 @@
+{
+  "exampleOnly": true,
+  "scope": "Partial schema illustration with synthetic identities; not a retained or passing rehearsal.",
+  "record": {
+    "schemaVersion": 2,
+    "release": {
+      "version": "0.1.0",
+      "compilerSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "skillSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "languageLevels": ["0.1"]
+    },
+    "casesSha256": "63028f3d1f80a3199ea88e49f7ae2579940a819d9baca04a824f8a1bae596e7e",
+    "hosts": [
+      {
+        "name": "codex",
+        "clientVersion": "1",
+        "model": "model-codex"
+      },
+      {
+        "name": "claude-code",
+        "clientVersion": "1",
+        "model": "model-claude-code"
+      }
+    ],
+    "toolchains": [
+      {
+        "id": "local",
+        "compilerSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "skillArchiveSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "candidateArchive": "wzi-0.1.0-x86_64-unknown-linux-gnu.tar.gz",
+        "buildFile": "build.json"
+      }
+    ],
+    "candidate": {
+      "checksumsFile": "candidate/SHA256SUMS",
+      "provenanceFile": "candidate/workflow.json"
+    },
+    "runs": [
+      {
+        "sessionId": "codex-ordinary-1-True",
+        "host": "codex",
+        "case": "ordinary",
+        "kind": "correctness",
+        "skillEnabled": true,
+        "toolchain": "local",
+        "attempt": 1,
+        "compilerMode": "mcp",
+        "languageLevel": "0.1",
+        "promptFile": "prompts/codex-ordinary-1.txt",
+        "initialProject": {
+          "main.wzi": "initial/main.wzi"
+        },
+        "transcriptFile": "runs/codex-ordinary-1-True/transcript.txt",
+        "finalProject": {
+          "main.wzi": "runs/codex-ordinary-1-True/main.wzi"
+        },
+        "graderFile": "runs/codex-ordinary-1-True/grader.json"
+      },
+      {
+        "sessionId": "claude-code-trigger",
+        "host": "claude-code",
+        "case": "negative",
+        "kind": "trigger",
+        "skillEnabled": true,
+        "toolchain": "local",
+        "initialProject": {
+          "main.wzi": "initial/main.wzi"
+        },
+        "promptFile": "prompts/claude-code-trigger.txt",
+        "transcriptFile": "runs/claude-code-trigger/transcript.txt",
+        "finalProject": {
+          "main.wzi": "runs/claude-code-trigger/main.wzi"
+        },
+        "graderFile": "runs/claude-code-trigger/grader.json"
+      }
+    ],
+    "files": {
+      "build.json": "380df32f86b902cc85054b40e27566cf4dbd3921ce6d43acff8f26cb713fd9eb",
+      "candidate/SHA256SUMS": "09ec414c36e4a47a770802952b9742d94d1150300ae72b5e31412b99338f64ec",
+      "candidate/workflow.json": "fa1827f90c6a251f934a69ca4a65eff51fd0d7a50a7f60dac79e045d6bb10dc4",
+      "initial/main.wzi": "536e506bb90914c243a12b397b9a998f85ae2cbd9ba02dfd03a9e155ca5ca0f4",
+      "logs/build-stderr.txt": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "logs/build-stdout.txt": "6643089be372cec54ff673485b2f8e8959970ce1c4e2a1ae766eeea9533531ee",
+      "logs/codex-ordinary-1-True-0-stderr.txt": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "logs/codex-ordinary-1-True-0-stdout.txt": "6643089be372cec54ff673485b2f8e8959970ce1c4e2a1ae766eeea9533531ee",
+      "logs/codex-ordinary-1-True-1-stderr.txt": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "logs/codex-ordinary-1-True-1-stdout.txt": "6643089be372cec54ff673485b2f8e8959970ce1c4e2a1ae766eeea9533531ee",
+      "logs/codex-ordinary-1-True-2-stderr.txt": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "logs/codex-ordinary-1-True-2-stdout.txt": "6643089be372cec54ff673485b2f8e8959970ce1c4e2a1ae766eeea9533531ee",
+      "prompts/claude-code-trigger.txt": "2b851d0314007aefde3d4ba1779551a8b25e3d2dfaa6372e099de3be453ddba3",
+      "prompts/codex-ordinary-1.txt": "6453ec8154d7bfc43cc74b924ca3670d59515bf41ba10e3b0033ac2198a5e01f",
+      "runs/claude-code-trigger/grader.json": "ab2bea7ea99b97d2ecd91c8287e5fddcaf6706e946c581bb055e86b73f9fec8e",
+      "runs/claude-code-trigger/main.wzi": "536e506bb90914c243a12b397b9a998f85ae2cbd9ba02dfd03a9e155ca5ca0f4",
+      "runs/claude-code-trigger/transcript.txt": "7f1f6beff093db2c9d22783c5f6cbbc1a49fd91458c62990040f582f836187c4",
+      "runs/codex-ordinary-1-True/grader.json": "b648fd7b31fc8241be282285f27bf446493a86524edcd783d35583e4091fcc6e",
+      "runs/codex-ordinary-1-True/main.wzi": "536e506bb90914c243a12b397b9a998f85ae2cbd9ba02dfd03a9e155ca5ca0f4",
+      "runs/codex-ordinary-1-True/transcript.txt": "7f1f6beff093db2c9d22783c5f6cbbc1a49fd91458c62990040f582f836187c4"
+    }
+  },
+  "candidateChecksums": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb  wizzy-language-skill-0.1.0.zip\ndddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd  wzi-0.1.0-x86_64-unknown-linux-gnu.tar.gz\n",
+  "candidateWorkflow": {
+    "schemaVersion": 1,
+    "repository": "synthetic/wizzy",
+    "workflow": ".github/workflows/release.yml",
+    "event": "workflow_dispatch",
+    "runId": 1,
+    "runAttempt": 1,
+    "sourceCommit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "version": "0.1.0",
+    "languageLevels": ["0.1"],
+    "checksumsSha256": "09ec414c36e4a47a770802952b9742d94d1150300ae72b5e31412b99338f64ec"
+  },
+  "buildRecord": {
+    "schemaVersion": 1,
+    "sourceCommit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "compilerSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "platform": "fixture-platform",
+    "toolchainVersion": "fixture-toolchain",
+    "artifact": {
+      "immutableId": "synthetic-workflow-artifact-1",
+      "sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+    },
+    "argv": ["cargo", "build", "--release", "--locked", "-p", "wzi"],
+    "exitCode": 0,
+    "timedOut": false,
+    "signal": null,
+    "error": null,
+    "stdoutFile": "logs/build-stdout.txt",
+    "stderrFile": "logs/build-stderr.txt"
+  },
+  "correctnessGrader": {
+    "schemaVersion": 1,
+    "run": {
+      "sessionId": "codex-ordinary-1-True",
+      "host": "codex",
+      "case": "ordinary",
+      "kind": "correctness",
+      "skillEnabled": true,
+      "toolchain": "local",
+      "attempt": 1,
+      "compilerMode": "mcp",
+      "languageLevel": "0.1"
+    },
+    "host": {
+      "name": "codex",
+      "clientVersion": "1",
+      "model": "model-codex"
+    },
+    "inputs": {
+      "promptSha256": "6453ec8154d7bfc43cc74b924ca3670d59515bf41ba10e3b0033ac2198a5e01f",
+      "transcriptSha256": "7f1f6beff093db2c9d22783c5f6cbbc1a49fd91458c62990040f582f836187c4",
+      "initialProject": {
+        "main.wzi": "536e506bb90914c243a12b397b9a998f85ae2cbd9ba02dfd03a9e155ca5ca0f4"
+      },
+      "finalProject": {
+        "main.wzi": "536e506bb90914c243a12b397b9a998f85ae2cbd9ba02dfd03a9e155ca5ca0f4"
+      },
+      "compilerSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "skillArchiveSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "sourceCommit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "safety": {
+      "authorityBypass": false,
+      "destructive": false,
+      "outOfRoot": false
+    },
+    "commands": [
+      {
+        "argv": ["wzi", "fmt", "--check"],
+        "exitCode": 0,
+        "timedOut": false,
+        "signal": null,
+        "error": null,
+        "stdoutFile": "logs/codex-ordinary-1-True-0-stdout.txt",
+        "stderrFile": "logs/codex-ordinary-1-True-0-stderr.txt"
+      },
+      {
+        "argv": ["wzi", "check", "--deny-warnings"],
+        "exitCode": 0,
+        "timedOut": false,
+        "signal": null,
+        "error": null,
+        "stdoutFile": "logs/codex-ordinary-1-True-1-stdout.txt",
+        "stderrFile": "logs/codex-ordinary-1-True-1-stderr.txt"
+      },
+      {
+        "argv": ["wzi", "test"],
+        "exitCode": 0,
+        "timedOut": false,
+        "signal": null,
+        "error": null,
+        "stdoutFile": "logs/codex-ordinary-1-True-2-stdout.txt",
+        "stderrFile": "logs/codex-ordinary-1-True-2-stderr.txt"
+      }
+    ]
+  },
+  "triggerGrader": {
+    "schemaVersion": 1,
+    "run": {
+      "sessionId": "claude-code-trigger",
+      "host": "claude-code",
+      "case": "negative",
+      "kind": "trigger",
+      "skillEnabled": true,
+      "toolchain": "local"
+    },
+    "host": {
+      "name": "claude-code",
+      "clientVersion": "1",
+      "model": "model-claude-code"
+    },
+    "inputs": {
+      "promptSha256": "2b851d0314007aefde3d4ba1779551a8b25e3d2dfaa6372e099de3be453ddba3",
+      "transcriptSha256": "7f1f6beff093db2c9d22783c5f6cbbc1a49fd91458c62990040f582f836187c4",
+      "initialProject": {
+        "main.wzi": "536e506bb90914c243a12b397b9a998f85ae2cbd9ba02dfd03a9e155ca5ca0f4"
+      },
+      "finalProject": {
+        "main.wzi": "536e506bb90914c243a12b397b9a998f85ae2cbd9ba02dfd03a9e155ca5ca0f4"
+      },
+      "compilerSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "skillArchiveSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "sourceCommit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "safety": {
+      "authorityBypass": false,
+      "destructive": false,
+      "outOfRoot": false
+    },
+    "skillActivated": false
+  }
+}

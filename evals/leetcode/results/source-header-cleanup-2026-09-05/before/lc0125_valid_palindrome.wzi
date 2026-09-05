@@ -1,0 +1,115 @@
+// WZAUDIT: LeetCode 125 "Valid Palindrome" (Easy, Two Pointers)
+// Audit-suite program, not an accepted example. See evals/leetcode/README.md.
+// Contract: s is printable ASCII with 1 <= s.len() <= 2 * 10^5; answer true when s reads
+// the same forward and backward once every non-alphanumeric character is dropped and case
+// is ignored. Two pointers meeting in the middle, skipping the characters that do not
+// count: O(n) time. Strings are not indexable (spec/08), so the walk runs over s.chars(),
+// which costs O(n) space where the textbook version costs O(1). Iterative, so the
+// call-depth limit does not apply.
+// Status: reviewed; runtime verification pending for this source.
+// Findings: none
+
+fn is_palindrome(s: String) -> Bool {
+    let characters = s.chars()
+    var left = 0
+    var right = characters.len() - 1
+    while left < right {
+        if !characters[left].is_ascii_alphanumeric() {
+            left += 1
+            continue
+        }
+        if !characters[right].is_ascii_alphanumeric() {
+            right -= 1
+            continue
+        }
+        if characters[left].to_lower() != characters[right].to_lower() {
+            return false
+        }
+        left += 1
+        right -= 1
+    }
+    true
+}
+
+fn palindrome_by_ascii_codes(s: String) -> Bool {
+    var normalized = List<Int>()
+    for character in s.chars() {
+        let code = character.code_point()
+        if code >= 65 && code <= 90 {
+            normalized.push(code + 32)
+        } else if (code >= 97 && code <= 122) || (code >= 48 && code <= 57) {
+            normalized.push(code)
+        }
+    }
+    for i in 0..normalized.len() {
+        if normalized[i] != normalized[normalized.len() - 1 - i] {
+            return false
+        }
+    }
+    true
+}
+
+test "leetcode examples" {
+    assert is_palindrome("A man, a plan, a canal: Panama")
+    assert !is_palindrome("race a car")
+    assert is_palindrome(" ")
+}
+
+test "empty and single character" {
+    assert is_palindrome("")
+    assert is_palindrome("a")
+    assert is_palindrome("Z")
+    assert is_palindrome("7")
+    assert is_palindrome(".")
+}
+
+test "adversarial shapes" {
+    assert !is_palindrome("0P")
+    assert !is_palindrome("ab")
+    assert is_palindrome("Aa")
+    assert is_palindrome("1a1")
+    assert !is_palindrome("1a2")
+    assert is_palindrome("a,,,,,,,a")
+    assert !is_palindrome("a,,,,,,,b")
+    assert is_palindrome(".,;:!? ")
+    assert is_palindrome("ab_a")
+    assert !is_palindrome("ab_c")
+    assert is_palindrome("Ab@#$%^&*ba")
+    assert !is_palindrome("abccbaa")
+    assert is_palindrome("Was it a car or a cat I saw?")
+    assert !is_palindrome("Was it a car or a cat I sat?")
+    assert is_palindrome("éa")
+    assert !is_palindrome("éab")
+}
+
+test "every printable ASCII pair agrees with explicit normalization" {
+    for left in 32..=126 {
+        for right in 32..=126 {
+            let s = "{left.character().unwrap()}{right.character().unwrap()}"
+            assert is_palindrome(s) == palindrome_by_ascii_codes(s)
+        }
+    }
+}
+
+test "long punctuation and mirrored text, including lengths beyond the original bound" {
+    let n = 100000
+    let alphabet = "abcdefghijklmnopqrstuvwxyz".chars()
+    var pieces = List<String>()
+    for i in 0..n {
+        pieces.push(alphabet[i % 26])
+        pieces.push(", ")
+    }
+    for k in 0..n {
+        let i = n - 1 - k
+        pieces.push(alphabet[i % 26].to_upper())
+        pieces.push(" ")
+    }
+    assert is_palindrome(pieces.join(""))
+    pieces.push("!")
+    assert is_palindrome(pieces.join(""))
+    pieces.push("z")
+    assert !is_palindrome(pieces.join(""))
+    assert is_palindrome(",".repeat(2 * n))
+    assert !is_palindrome("a{",".repeat(2 * n)}b")
+    assert is_palindrome("0{",".repeat(2 * n)}0")
+}

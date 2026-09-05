@@ -1,0 +1,20 @@
+// WZAUDIT: tooling. Structured concurrency: expects `run` on the VM to print `sum 14` and `run --tree-walk` to refuse with the sentence spec/11 quotes.
+
+fn square(n: Int) -> Int {
+    n * n
+}
+
+fn main() uses io {
+    let total = scope {
+        var tasks: List<Task<Int>> = []
+        for x in [1, 2, 3] {
+            tasks.push(spawn square(x))
+        }
+        var sum = 0
+        for t in tasks {
+            sum += t.join()
+        }
+        sum
+    }
+    print("sum {total}")
+}

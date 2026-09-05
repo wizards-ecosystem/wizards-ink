@@ -6,8 +6,8 @@ compiler. Pagefind, the sitemap, `llms.txt`, and every page are produced in
 `site/dist/`.
 
 The production stack is pinned to Astro 7.2.10, Starlight 0.41.10, Node 24.20.0 LTS,
-and pnpm 11.25.0. Astro 7 requires Node 22.12 or newer; Node 24 is the production LTS
-selected here. pnpm 11.25.0 is the Node 24/Corepack-compatible package-manager version
+and pnpm 11.25.0. The locked build and test dependencies require Node 22.20 or newer;
+Node 24 is the production LTS selected here. pnpm 11.25.0 is the Node 24/Corepack-compatible package-manager version
 validated with this dependency graph. Upgrade the runtime, package manager, direct
 dependencies, and lockfile together through the full site gate. TypeScript is pinned
 to 6.0.3 because `@astrojs/check` 0.9.10 does not support TypeScript 7.
@@ -55,18 +55,18 @@ and typed-hole output byte for byte.
 
 ## Production build
 
-`SITE_URL` is mandatory for the package build script. Use the public origin without the
-GitHub Pages repository path; set that path separately with `BASE_PATH`.
+`SITE_URL` is mandatory for the package build script. Production uses the fixed origin
+and root path:
 
 ```sh
-SITE_URL=https://docs.example.org pnpm --dir site build
+SITE_URL=https://wizzylang.org BASE_PATH=/ pnpm --dir site build
 ```
 
 For PowerShell:
 
 ```powershell
-$env:SITE_URL = 'https://docs.example.org'
-$env:BASE_PATH = ''
+$env:SITE_URL = 'https://wizzylang.org'
+$env:BASE_PATH = '/'
 pnpm --dir site build
 ```
 
@@ -74,22 +74,33 @@ pnpm --dir site build
 `noindex, nofollow`, `robots.txt` disallows every crawler, and the Open Graph card stays
 the SVG. That is what keeps a preview or staging deploy from being indexed before the
 launch gate permits it. Set `SITE_PUBLIC=1` and the build instead requires
-`public/social-card.png` at exactly 1200 by 630, refuses any page still carrying a robots
-directive, and checks that `robots.txt` advertises the sitemap under the real origin.
+`public/social-card.png` at exactly 1200 by 630, a semantic toolchain version, released
+language level, and full source commit. It refuses any page still carrying a robots
+directive and checks that `robots.txt` advertises the sitemap under the real origin.
 
 ```sh
-SITE_PUBLIC=1 SITE_URL=https://docs.example.org pnpm --dir site build
+SITE_PUBLIC=1 \
+SITE_URL=https://wizzylang.org \
+BASE_PATH=/ \
+WIZZY_DOCS_VERSION=0.1.0 \
+WIZZY_LANGUAGE_LEVEL=0.1 \
+WIZZY_SOURCE_COMMIT=<40-character-commit> \
+pnpm --dir site build
 ```
 
 The build stages canonical docs, runs Node tests and Astro checks with warnings treated
 as failures, emits static files to `site/dist/`, builds the local Pagefind index, sitemap,
-and `llms.txt`, then blocks on broken internal links, anchors, base-path escapes, missing
+and the machine-documentation interfaces, then blocks on broken internal links, anchors,
+base-path escapes, missing
 metadata, a missing or repeated page-level H1, duplicate element IDs, inaccessible
 unnamed links, missing required routes, a sitemap entry outside the published origin and
 base, or an indexing state that disagrees with `SITE_PUBLIC`.
 Probe external sites separately with `pnpm --dir site links:external`; network failures
-are warnings because third-party availability is not a reliable build dependency. Nothing
-else in the build reaches the network either, which is why the site ships no webfont.
+are warnings because third-party availability is not a reliable build dependency. After
+`pnpm install --frozen-lockfile`, the build uses local dependencies and does not reach the
+network. The skill installation test invokes the locked `skills` CLI on this local
+repository with `DO_NOT_TRACK=1`, disabling its telemetry and audit requests. The site
+also ships no webfont.
 
 Serve the result with any static file server. For example, from `site/`:
 
@@ -118,50 +129,78 @@ launch-readiness and claims records, and implementation evidence. Update that sn
 in the same pull request whenever a phase changes; the roadmap and other canonical pages
 flow through staging automatically.
 
-## Cloudflare Pages
+## Cloudflare Workers Static Assets
 
-Cloudflare Pages is the recommended first host once public deployment is authorized. It
-needs no adapter or credentials in this repository. Connect the Git repository manually
-and use:
+Production is the asset-only Worker `wizzylang-site`. It has no Worker script: Cloudflare
+serves the checked static files in `site/dist` directly. Do not connect the repository or
+enable Cloudflare Workers Builds. GitHub Actions builds, verifies, retains immutable prior
+snapshots, uploads an immutable Worker version containing the exact artifact, probes its
+protected preview URL, and explicitly promotes that version.
 
-- Production branch: `main`
-- Root directory: repository root
-- Build command:
-  `corepack enable && corepack prepare pnpm@11.25.0 --activate && pnpm --dir site install --frozen-lockfile && pnpm --dir site build`
-- Build output directory: `site/dist`
-- `NODE_VERSION`: `24.20.0`
-- `PNPM_VERSION`: `11.25.0`
-- `SITE_URL`: the final `https://` origin
-- `BASE_PATH`: unset for a root or custom-domain deployment
-- `SITE_PUBLIC`: unset until publication is authorized, then `1`
+The canonical inventory, launch sequence, rollback, and teardown procedure are in the
+[website operations runbook](../docs/launch/site-operations.md). Update its current-state
+record whenever an external resource or credential location changes.
 
-Cloudflare Git integration supplies branch and pull-request previews after a maintainer
-connects it. No `wrangler.toml` is used. When the custom domain changes, update
-`SITE_URL` and rebuild so canonical URLs, Open Graph metadata, `robots.txt`, and the
-sitemap agree.
-
-## GitHub Pages fallback
-
-The site supports a repository base path. This produces the shape for
-`https://wizards-ecosystem.github.io/wizards-ink/`:
+The one-time bootstrap must use a `SITE_PUBLIC=0` build. The first Workers upload must be a
+deployment, but `workers_dev` is disabled and no custom domain is attached yet, so it has
+no public production route:
 
 ```sh
-MSYS_NO_PATHCONV=1 SITE_URL=https://wizards-ecosystem.github.io BASE_PATH=/wizards-ink pnpm --dir site build
+SITE_URL=https://wizzylang.org BASE_PATH=/ SITE_PUBLIC=0 pnpm --dir site build
+npx wrangler@4.129.0 deploy --config site/wrangler.jsonc
 ```
 
-Git Bash rewrites a leading-slash argument into a Windows path, so without
-`MSYS_NO_PATHCONV=1` the base arrives as `C:/Program Files/Git/wizards-ink`. A mangled
-base stays self-consistent across canonical URLs, internal links, and the sitemap, so the
-build refuses any `BASE_PATH` that is not a slash-separated URL path rather than shipping
-one nothing downstream would notice. PowerShell and CI need no such prefix.
+After the protected candidate and launch gates pass, attach `wizzylang.org` as a Custom
+Domain for this Worker. The domain is a retained Cloudflare setting; the release workflow
+changes only versioned static assets and cannot broaden its routes.
 
-The checked-in site workflow validates exactly that shape and uploads `site/dist/` as a
-build artifact. It deliberately does not deploy. A maintainer must authorize and add the
-one chosen Pages publication mechanism if GitHub Pages becomes the host. Do not enable a
-second production deploy beside Cloudflare Pages.
+In GitHub, create a required-reviewer environment named `production`. Store only:
 
-Netlify, object storage, and a plain web server can serve the same `site/dist/` directory.
-Set `SITE_URL` and `BASE_PATH` to match the public mount before building.
+- `CLOUDFLARE_API_TOKEN`, a custom token with Workers Scripts Edit for only the owning
+  account;
+- `CLOUDFLARE_ACCOUNT_ID`;
+- `CLOUDFLARE_ACCESS_CLIENT_ID` and `CLOUDFLARE_ACCESS_CLIENT_SECRET`, a service token
+  allowed through the preview-only Worker Access policy.
+
+Set the non-secret `WIZZY_LANGUAGE_LEVEL` repository variable to the level promoted by
+the tag. Once a prior language level exists, set `WIZZY_PREVIOUS_LANGUAGE_LEVEL` too;
+packaging then requires its checked-in generated `language-<level>.md` reference. A
+manual release-workflow run builds a noindex candidate and, when
+`deploy_preview` is selected, uploads it with the alias `preview-<full-source-commit>`.
+A public tag always does the same before production promotion. The `production` environment
+approval occurs before upload. The workflow then probes the protected hosted route with
+the Access service token; production depends on that successful deployment and probe.
+
+Before the first candidate, configure Worker-level Cloudflare Access for previews only on
+`wizzylang-site`. Keep the Worker production `workers.dev` route disabled. Configure one
+zone-scoped redirect for `www.wizzylang.org` to `https://wizzylang.org`, preserving query
+strings and path suffixes. Domain-level redirects cannot be expressed in `_redirects`, so
+this is a retained Cloudflare zone setting and the production probe enforces it.
+
+Only a pushed, validated `v*` tag from a public repository can reach the production
+deployment job. The [retained Codex/Claude gate](../evals/agents/README.md) validates a
+separate evidence commit against the exact candidate source. The complete rebuilt
+native/skill archive set must match the retained official candidate checksums before
+public attestations, native releases, or crates.io publication. Those releases and the
+required environment approval precede production deployment. `main` and pull requests build
+`SITE_PUBLIC=0` artifacts and have no deploy job.
+
+The workflow fetches `/versions/index.json` from production, verifies every prior file
+against its manifest, carries those snapshots into the candidate, and refuses different
+bytes at an existing version. The checked artifact is the rollback unit; Cloudflare also
+retains the preceding Worker versions as rollback targets.
+
+## Machine-readable documentation
+
+Every public documentation page has a same-route `.md` twin and an HTML
+`rel="alternate"` link. `llms.txt` is the curated index; `llms-full.txt` concatenates that
+curation and excludes launch operations. A promoted build also emits immutable
+`/versions/<toolchain-semver>/` twins, indexes, and a SHA-256 manifest recording the
+toolchain version, language level, and source commit.
+
+Site-authored MDX is expanded before export. `WizzyExample` becomes its checked `.wzi`
+source, and the build rejects unresolved components, route drift, a missing twin, a bad
+alternate, a stale generated skill reference, a malformed snapshot, or a hash mismatch.
 
 ## Publication timing and remaining manual work
 
@@ -174,20 +213,22 @@ intentionally absent until their underlying systems and public artifacts exist.
 
 Before the first public deployment, a maintainer must:
 
-1. choose Cloudflare Pages or GitHub Pages as the single production deployment;
-2. connect the repository and preview builds in that host's UI;
-3. choose the public domain and set the exact `SITE_URL` (and `BASE_PATH` if needed);
+1. bootstrap the asset-only Worker without a public route, protect its previews, and keep
+   Workers Builds disabled;
+2. configure the protected GitHub environment, the preview Access policy, the
+   `www.wizzylang.org` redirect, and attach the apex Custom Domain only after the candidate
+   gate passes;
+3. set the released language-level variables, test the exact candidate source C, retain
+   its agent rehearsal afterward in E, and pin E as `WIZZY_AGENT_EVIDENCE_COMMIT`; inspect
+   the synthetic transcripts and approve their publication with the repository;
 4. set the repository homepage after the site is public;
-5. rasterize `public/social-card.svg` to a 1200 by 630 PNG at `public/social-card.png`,
-   because major social crawlers do not reliably accept SVG preview images. The build
-   enforces this: `SITE_PUBLIC=1` fails without a PNG of exactly that size, so no
-   metadata path needs editing by hand;
-6. rasterize the same canonical artwork to a separate 1280 by 640 PNG and set it as the
+5. rasterize the canonical artwork to a separate 1280 by 640 PNG and set it as the
    GitHub repository social preview;
-7. set `SITE_PUBLIC=1` in the host's build environment, which is the one switch that
-   turns indexing on; and
-8. decide whether GitHub Discussions should be enabled before adding any Discussions
+6. push the reviewed version tag; only that workflow sets `SITE_PUBLIC=1` and turns
+   indexing on; and
+7. decide whether GitHub Discussions should be enabled before adding any Discussions
    link. The current Community page uses Contributions and Issues only.
 
-These are external publication decisions, not build blockers. No credentials or paid
-service are required to build and inspect the complete static site locally.
+These external account changes cannot be made by repository CI. The production workflow
+fails closed until their credentials, approval, domain, redirects, Access policy, social
+card, release identity, and retained rehearsal are present.

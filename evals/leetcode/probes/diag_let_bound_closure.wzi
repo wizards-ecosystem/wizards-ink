@@ -1,0 +1,14 @@
+// WZAUDIT: probe for WZA-004. A let-bound closure that is only called in its own frame.
+
+fn sum_with_local_closure(xs: List<Int>) -> Int {
+    var total = 0
+    let add = fn(y: Int) { total += y }
+    for x in xs {
+        add(x)
+    }
+    total
+}
+
+test "closure" {
+    assert sum_with_local_closure([1, 2, 3]) == 6
+}

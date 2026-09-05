@@ -28,7 +28,7 @@ removed.
 | M3 | v0.3 exit | The Foundation and Bootstrap Baseline: a declared internal language level and its immutable gate record | [Gate 1](docs/launch/readiness.md#gate-1-foundation-and-bootstrap-baseline) |
 | M4 | v0.4 | The self-hosted compiler and the A builds B builds C fixed point | B and C byte-identical after normalized metadata, reproducible from a clean machine |
 | M5 | v0.5 | The first public preview; repository visibility and the first promoted release happen together | [Gate 2](docs/launch/readiness.md#gate-2-public-preview) |
-| M6 | after the preview | Multicore, supervision maturity, actors, expert shared memory, and graph domains | Each M6 row's acceptance under multicore simulation and replay |
+| M6 | after the preview | Multicore, supervision maturity, actors, expert shared memory, graph domains, and package-manager distribution | Each M6 row's acceptance under multicore simulation and replay, or its stated clean-machine distribution check |
 | M7 | 1.0 | The Wizard's OS userland and the 1.0 evidence | [Gate 3](docs/launch/readiness.md#gate-3-10-stability) |
 
 Rows in the milestone tables read: **Decision** in one line, **Depends on** as the ledger
@@ -398,11 +398,18 @@ because the serializer crucible of G-046 is the first program that needs both.
 the VM, and the native tier where the row names them, the fuzzing matrix and the
 resource-exhaustion budgets run in CI, and the syntax faucet is closed.
 
+The interrupted [WZAUDIT suite](evals/leetcode/README.md) is the ongoing algorithm and
+tooling evaluation for G-056 and G-110. Its
+[integration record](docs/research/audit-suite-integration-2026-09-05.md) assigns recovered
+findings, missing reviews, harness work, research, and performance comparisons to these
+existing rows. Its historical observations remain evidence even after a repair; a current
+pass requires a new source-bound result and cannot be inferred from an author's status.
+
 | ID | Decision | Depends on | Record | Acceptance |
 | --- | --- | --- | --- | --- |
-| G-020 | Public `wizc` APIs run on the caller's ordinary thread stack; `on_big_stack` and its duplicates go | G-001, G-002, G-003, G-004, G-005, G-006, G-007, G-008 | the G-020 record | Maximal legal nesting and near-limit inputs pass `check`, `fmt`, LSP, MCP, docs, VM, and native preparation on the platform default stack; stack use is measured in CI; no code calls `stack_size` to make correctness possible |
-| G-021 | One inference transaction owns every speculative checker mutation; transactions nest and nothing mutates outside them | G-001, G-002, G-003, G-004, G-005, G-006, G-007, G-008 | the G-021 record | Randomized candidate order, nested probes, and injected early exits leave diagnostics, types, and bindings identical to a checker that never probed |
-| G-022 | Checker modules are split by state ownership after G-021: probing, patterns, exclusivity, marks, hole fits, interface obligations | G-021 | none yet | Each module has one state owner and unit tests; no cyclic helper modules and no duplicated semantic rule |
+| G-020 | Public `wizc` APIs run on the caller's ordinary thread stack; `on_big_stack` and its duplicates go | G-001, G-002, G-003, G-004, G-005, G-006, G-007, G-008 | [compiler traversal repair](docs/research/compiler-stack-repair-2026-09-05.md) | Maximal legal nesting and near-limit inputs pass `check`, `fmt`, LSP, MCP, docs, VM, and native preparation on the platform default stack; stack use is measured in CI; no code calls `stack_size` to make correctness possible |
+| G-021 | One inference transaction owns every speculative checker mutation; transactions nest and nothing mutates outside them | G-001, G-002, G-003, G-004, G-005, G-006, G-007, G-008 | [transaction ownership and evidence](docs/research/inference-transactions-2026-09-05.md) | Randomized candidate order, nested probes, and injected early exits leave diagnostics, types, and bindings identical to a checker that never probed |
+| G-022 | Checker modules are split by state ownership after G-021: probing, patterns, exclusivity, marks, hole fits, interface obligations | G-021 | [checker-owner checkpoints and remaining boundaries](docs/research/inference-transactions-2026-09-05.md#module-ownership-after-the-transaction-repair) | Each module has one state owner and unit tests; no cyclic helper modules and no duplicated semantic rule |
 | G-023 | Independent semantic oracles stand beside the backend differential: metamorphic tests, a small-step Core reference, per-pass WIR invariants, translation validation for native regions | G-021 | none yet | Seeded mutation finds inserted wrong shared semantics; every lowering pass names the property it preserves; no differential is cited as sole evidence for a law |
 | G-024 | Compiler resource exhaustion is a designed failure: hostile source yields bounded diagnostics, never an abort, hang, or allocation explosion | G-020 | none yet | Per-input budgets, cancellation hooks for service queries, memory ceilings in stress CI, and deterministic budget-exceeded diagnostics across nesting, generics, candidate sets, imports, literals, marks, framing, and resolver graphs |
 | G-025 | Fuzzing is a permanent matrix over lexer, parser, formatter, lowering, checker, rollback, linearity, effects, packages, bytecode, backends, capability scopes, bindings, and migrations | G-020, G-021 | none yet | Corpus minimization, deterministic reproduction, sanitizer jobs, and a retained regression fixture for every unique crash or invariant failure |
@@ -532,6 +539,14 @@ prerequisite Core half already satisfies
 record is immutable and names commit, toolchain, language level, corpus, evidence status,
 known limitations, and migration policy.
 
+The internal migration rehearsal is a disposable candidate-corpus exercise using real
+diagnostic fixes, before/after compiler checks, and transactional rollback evidence. It
+does not declare a supported language level. G-111 records the first supported internal
+level; G-116 builds the persistent compatibility modes and cross-level package machinery
+against that baseline before a supported transition or the public preview. Rehearsal
+fixtures do not create an earlier compatibility epoch
+([ADR-0126](docs/decisions/0126-stability-is-earned-in-stages.md#migration-status)).
+
 | ID | Decision | Depends on | Record | Acceptance |
 | --- | --- | --- | --- | --- |
 | G-111 | The Foundation and Bootstrap Baseline is declared once every M0 record is reconciled, M1 and M2 hold, Core covers every shipped construct, the major claims are audited, one internal migration rehearsal has run, and all four crucibles pass | every M1 and M2 item | [ADR-0126](docs/decisions/0126-stability-is-earned-in-stages.md) | An immutable gate record naming commit, toolchain, language level, corpus, evidence status, limitations, and migration policy |
@@ -591,7 +606,7 @@ through a named language-level transition with a migration or a targeted error.
 
 | ID | Decision | Depends on | Record | Acceptance |
 | --- | --- | --- | --- | --- |
-| G-115 | The first public preview ships as a concentrated proof, and repository visibility and the promoted release happen together | G-113, G-116, G-117 | [ADR-0126](docs/decisions/0126-stability-is-earned-in-stages.md) | Every Gate 2 artifact is present at one SHA and nothing beyond the release contents is claimed |
+| G-115 | The first public preview ships as a concentrated proof, and repository visibility and the promoted release happen together | G-113, G-116, G-117 | [ADR-0126](docs/decisions/0126-stability-is-earned-in-stages.md) | Every Gate 2 artifact is bound to one candidate source SHA and nothing beyond the release contents is claimed |
 | G-117 | Public infrastructure is boring and trustworthy: protected `main`, required CI, release signing and attestation, a vulnerability route, a license inventory, an immutable release record, backup ownership, contributor terms, templates, support boundaries | G-111 | none yet | A public contributor cannot bypass the evidence gates by accident |
 | G-123 | Novelty claims stay conservative: Wizzy is a coherent synthesis of proven ideas and current research, and original research is claimed only after a publication-quality search, artifact, and result | G-001 | none yet | No "first" rests on a casual web search; the candidate contributions are listed as candidates |
 | G-130 | The root story is one falsifiable thesis about designing value semantics, optimized reuse, capture-aware effects, capability security, structured concurrency, and a queryable compiler as one system; AI appears late, as a consequence of richer compiler contracts | G-001 | none yet | A technical reader explains why Wizzy exists without reciting a feature list |
@@ -612,7 +627,10 @@ owned graph domain with typed generational handles
 ([ADR-0131](docs/decisions/0131-identity-lives-in-an-owned-graph-domain.md)), whose design
 is fixed before the Foundation Baseline and whose implementation is here. Supervision
 matures from the minimal boundary M2 ships into the operability tooling a long-running
-service needs. These are committed directions, not reasons to stay private: a blocker
+service needs. Package-manager integrations start only after G-115 has proved the
+release archives on clean machines: they install the exact checksummed, attested release
+assets and never become a second build or publication path. These are committed directions,
+not reasons to stay private: a blocker
 named in Gate 2 pulls an item earlier, and nothing else does.
 
 | ID | Decision | Depends on | Record | Acceptance |
@@ -622,6 +640,7 @@ named in Gate 2 pulls an item earlier, and nothing else does.
 | G-095 | Direct shared memory lives in an expert library: closure-guarded cells, atomics, and synchronization whose access cannot escape, with suspension while holding access rejected and a stated panic law | G-093, G-115 | [ADR-0135](docs/decisions/0135-ordinary-concurrency-is-tasks-values-moves-and-actors.md) | Counters, a read-mostly index, a contended cache, native integration, deadlock and poison diagnostics |
 | G-096 | The owned graph platform: `Arena<T>` with typed generational handles and a standard `Graph<Node, Edge>` layer; the arena owns storage, handles are values, relationships may cycle, stale access is checked, dropping the arena reclaims the domain | G-115 | [ADR-0131](docs/decisions/0131-identity-lives-in-an-owned-graph-domain.md) | Compiler symbol graph, cyclic workflow graph, parent and back edges, deletion and reuse, stale handles, large traversal, persistence round-trip |
 | G-097 | Service operability is a gate: task, scope, and supervisor dumps, cancellation ancestry, deadlock graphs, mailbox visibility, structured panic chains, redacted effect traces, COW profiler, backend attribution, shutdown diagnostics | G-093, G-094, G-115 | none yet | Operators diagnose seeded failures in the reference backend service without debug-only semantics |
+| G-118 | Package-manager distribution follows the first public release: a project-maintained Homebrew tap, WinGet and Scoop manifests, and a Nix package install the versioned `wzi` and `wizrun` release archives; GitHub Releases remain the sole binary source of truth | G-115, G-117 | none yet | Clean macOS, Linux, and Windows machines install, upgrade, run `wzi --version`, and uninstall each supported channel; every package pins the release URL and SHA-256, and the published instructions name its support boundary |
 
 ## 1.0 (M7)
 
@@ -852,6 +871,7 @@ item re-enters only when identity-level evidence changes, which the identity reg
 - the Wizard's OS userland runtime and application suite (G-082)
 - the broad service performance matrix (G-098)
 - diverse bootstrap trust (G-114)
+- package-manager distribution after the first public release (G-118)
 
 **Deferred from active scope**
 

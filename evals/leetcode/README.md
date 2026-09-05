@@ -1,0 +1,144 @@
+<!-- WZAUDIT: audit suite index; not language law. Everything under evals/leetcode/ is test material. -->
+
+# Wizzy audit suite (WZAUDIT)
+
+This directory is an **independent test-and-report suite** for Wizzy. It puts the language,
+compiler, VM, tree walker, formatter, diagnostics, and tooling under load with LeetCode
+problems and targeted probes, and it grades what it finds. It fixes nothing. Every defect,
+gap, or friction point it discovers is written up as a finding and left for the owners.
+
+Everything in this tree is tagged `WZAUDIT` in its header or JSON metadata so it can be found
+with one search and never mistaken for an accepted example, a spec fixture, or a design
+decision. Nothing here is law: `docs/decisions/` and `docs/spec/` remain authoritative, and
+an audit program that disagrees with them is evidence, not a proposal.
+
+Started 2026-09-05 against commit `d2e9519` on Windows 11 with the release `wzi` binary.
+
+The interrupted session is now part of the owner's active Foundation preparation.
+The [integration record](../../docs/research/audit-suite-integration-2026-09-05.md)
+maps unfinished coverage, reviews, reports, and findings to the existing roadmap.
+Recovered author claims are historical evidence; the run harness and independent
+review establish current results. The suite retains its reporting role while the
+implementation program repairs accepted defects through ordinary compiler changes.
+
+The latest complete [portfolio run](results/holefits-4304-portfolio-2026-09-05.json)
+passes all **72 files**, with 351 test blocks per backend at a 120-second subprocess
+budget. Its [dated reconciliation](results/preparation-4304c3d-reconciliation.md)
+retains 72 source-matching reviews and 72 passes across the unchanged 150-task catalog;
+78 tasks had no implementation at that checkpoint. The release executable was built
+from `4304c3d` plus the recorded CLI scaffold overlay, with stable source and binary
+hashes. This is preparation evidence, not an immutable release-candidate declaration.
+
+The [scope review](results/scope-review-2026-09-05.json) covers all 150 catalog entries:
+143 official statements were readable and seven remain unverified behind subscription
+access. Its recorded `STATUS.md` and `ROADMAP.md` context has since changed; the original
+snapshot stays intact and the manifest exposes that staleness. A passing local test
+file does not establish omitted original-depth coverage, node-splicing or identity
+requirements, or LC0271's unavailable original contract.
+
+The [six new implementations](results/author-batch9-2026-09-05.json) have a separate
+[independent review](results/review-batch9-2026-09-05.json), including original bounds,
+oracle mechanisms, finite-domain counts and materialization costs. The
+[header cleanup](results/source-header-cleanup-2026-09-05/transform.json) archives every
+pre-edit file and preserves all 222,776 declaration/body bytes. A
+[conservation review](results/review-batch10-2026-09-05.json) binds the previous 66
+algorithm reviews to the new comment-only hashes; it is not another complete algorithm
+opinion and grants no runtime credit. Verification state belongs in the
+[manifest](problems/manifest.json) and retained results, not source comments.
+
+The earlier [preparation snapshot](results/preparation-4c6a214-reconciliation.md), failed
+runs, reviewed author repairs and longer-budget observations remain unchanged.
+WZA-008/009's [runtime repair evidence](../../docs/research/artifacts/runtime-owner-bounds-f31e56c/README.md)
+explains the generic cleanup and place-alias costs that the new compiler removes.
+The original Min Stack workload now passes; its earlier 600-second timeouts remain
+historical evidence. Concurrent elapsed times are not controlled benchmarks.
+
+The [report](REPORT.md) retains the checkpoint history and remaining gaps. Final
+correctness, readability and cross-language cost grades remain unassigned until their
+required evidence is complete. Later compiler or problem changes invalidate current
+verification automatically; dated snapshots remain available.
+
+## Layout
+
+| Path | What it holds |
+| --- | --- |
+| `README.md` | This file: purpose, layout, rubric, how to run |
+| `AUTHORING.md` | How a problem file is written, verified idioms, verified gotchas |
+| `RESEARCH.md` | External test systems and patterns, with sources, and the solution rubric |
+| `REPORT.md` | Interim evidence report; grades remain unassigned until their evidence is complete |
+| `FINDINGS.md` | Index of every finding, one line each |
+| `findings/WZA-NNN-slug.md` | One finding per file: repro, expected, actual, law cited, action |
+| `problems/lcNNNN_slug.wzi` | One LeetCode problem per file with inline `test` blocks |
+| `problems/manifest.json` | All 150 catalog entries, actual files, recovered reviews, and separate current verification |
+| `problems/catalog.json` | All 150 selected task identities and original scope predictions, including unattempted entries |
+| `probes/*.wzi` | Targeted non-LeetCode programs: crash repros, diagnostics, limits, perf |
+| `harness/run_suite.py` | Runs selected algorithm cases through fmt, check, VM test, and tree-walk test; probes require reviewed expectations |
+| `harness/bench.py` | Wall-clock comparisons against Python, Node, and Go |
+| `results/` | Immutable historical records, new checkpointed runs, and reconciliation evidence; old `latest` files are retained historical artifacts |
+| `results/recovery-2026-09-05.json` | Historical worker returns, interruption counts, and artifact hashes recovered at takeover |
+
+## Rules of the suite
+
+1. **Test, do not fix.** Nothing outside `evals/leetcode/` is edited by this suite. A
+   compiler bug is a finding, never a patch.
+2. **Every claim has a repro.** A finding without a program that shows it is a note, not
+   a finding.
+3. **Law is cited, not guessed.** Each finding names the spec chapter or ADR it measured
+   against, and says whether the behavior is a defect (law says otherwise), a limitation
+   (law says so), or a gap (law is silent).
+4. **Author error is not a finding.** Suspected problems are verified against the spec by
+   a second reader before they are recorded. A wrong spelling that the spec answers is
+   fixed in the problem file and forgotten.
+5. **No duplicates.** One finding per root cause. A problem file that hits a known finding
+   links to it in its header instead of describing it again.
+
+## How to run
+
+```sh
+py -3 -m unittest discover -s evals/leetcode/harness -p "test_*.py"
+py -3 evals/leetcode/harness/run_suite.py --build --filter lc0001
+py -3 evals/leetcode/harness/run_suite.py --build
+py -3 evals/leetcode/harness/build_manifest.py --run evals/leetcode/results/RUN.json
+```
+
+The default selection is `problems`. Passing cases must format canonically, check with
+warnings denied, and pass nonempty, agreeing test results on both backends. The harness
+preserves complete output, commands, timeouts, source hashes and executable identity.
+`--build` also attests the compiler inputs; an existing binary supplied with `--wzi`
+does not establish a relationship to the current source. Interrupted runs retain a
+checkpoint after each case and can resume only matching successful cases. See the
+[runner contracts](harness/README.md) for reviewed probe expectations, resume rules,
+benchmark modes, and source-bound manifest reconciliation.
+
+## Status vocabulary
+
+| Status | Meaning |
+| --- | --- |
+| `pass` | Formats canonically, checks with warnings denied, every test passes on both backends |
+| `partial` | An implementation exists, but original constraints, assertions, or verification remain incomplete and are explicitly recorded |
+| `blocked` | Cannot be expressed or cannot run because of a recorded finding |
+| `out-of-scope` | A reviewed task contract lies outside the selected implemented language surface; accepted future features and adapted models are recorded separately |
+| `todo` | Not attempted yet |
+
+## Grading rubric
+
+The report grades seven dimensions A to F. A grade without evidence rows is not given.
+
+| Dimension | Question | Evidence |
+| --- | --- | --- |
+| Coverage | What share of the curated LeetCode set reaches verified `pass`? | `problems/manifest.json`, explicitly identified current run and review records |
+| Correctness | Does anything crash, diverge between backends, or compute a wrong answer? | findings tagged `defect` |
+| Ergonomics | How much friction does an idiomatic solution meet, and is it decided or accidental? | findings tagged `limitation` or `gap`, friction counts per problem |
+| Diagnostics | Do errors name the real mistake once, at the right place, with a usable fix? | `probes/diag_*.wzi` and their judged output |
+| Tooling | Do `fmt`, `check --json`, `test --json`, `explain`, `serve`, `mcp` behave as documented under this load? | tooling findings |
+| Performance | How does the VM compare to Python, Node, and Go on LeetCode-shaped work? | `harness/bench.py` results |
+| Differentiation | Where is the Wizzy solution cleaner than Python, Rust, or Go, and why? | rubric scores in the manifest |
+
+## Finding severities
+
+| Severity | Meaning |
+| --- | --- |
+| P0 | Crash, wrong answer, or backend divergence on a lawful program |
+| P1 | A lawful, common program cannot be written, or a documented tool contract is broken |
+| P2 | Friction with a workaround, a misleading diagnostic, or a documentation gap |
+| P3 | Polish |

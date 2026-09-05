@@ -1,0 +1,83 @@
+// WZAUDIT: LeetCode 875 "Koko Eating Bananas" (Medium, Binary Search)
+// Audit-suite program, not an accepted example. See evals/leetcode/README.md.
+// Contract: piles holds positive Ints (1 <= len <= 10^4, each <= 10^9) and h is the hours
+// available (len <= h <= 10^9); answer the smallest speed k >= 1 with sum of ceil(pile / k)
+// at most h. Modeling: no data structure, binary search on the answer over [1, max(piles)],
+// O(n log max) time and O(1) workspace. `None` when no speed finishes in time (h < len), which
+// constraints rule out; empty piles answer Some(1). Iterative, so no depth limit applies.
+// Status: pending current-source verification; historical author pass is not credited.
+// Findings: none
+
+fn min_eating_speed(piles: List<Int>, h: Int) -> Int? {
+    if h < piles.len() {
+        return None
+    }
+    var lo = 1
+    var hi = piles.max() ?? 1
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2
+        if hours_needed(piles, mid) <= h {
+            hi = mid
+        } else {
+            lo = mid + 1
+        }
+    }
+    Some(lo)
+}
+
+fn hours_needed(piles: List<Int>, speed: Int) -> Int {
+    var hours = 0
+    for pile in piles {
+        hours += (pile + speed - 1) / speed
+    }
+    hours
+}
+
+fn is_minimal_speed(piles: List<Int>, h: Int, speed: Int) -> Bool {
+    let fits = hours_needed(piles, speed) <= h
+    let below_fails = speed == 1 || hours_needed(piles, speed - 1) > h
+    speed >= 1 && fits && below_fails
+}
+
+test "leetcode examples" {
+    assert min_eating_speed([3, 6, 7, 11], 8) == Some(4)
+    assert min_eating_speed([30, 11, 23, 4, 20], 5) == Some(30)
+    assert min_eating_speed([30, 11, 23, 4, 20], 6) == Some(23)
+}
+
+test "single pile and empty piles" {
+    assert min_eating_speed([1], 1) == Some(1)
+    assert min_eating_speed([10], 3) == Some(4)
+    assert min_eating_speed([1000000000], 1) == Some(1000000000)
+    assert min_eating_speed([1000000000], 2) == Some(500000000)
+    assert min_eating_speed([], 0) == Some(1)
+}
+
+test "too few hours has no answer" {
+    assert min_eating_speed([1, 1], 1) == None
+    assert min_eating_speed([5, 5, 5], 3) == Some(5)
+}
+
+test "adversarial: largest values and ceiling boundaries" {
+    let big = filled(10000, 1000000000)
+    assert min_eating_speed(big, 10000) == Some(1000000000)
+    assert min_eating_speed(big, 20000) == Some(500000000)
+    assert min_eating_speed(big, 1000000000) == Some(10000)
+    assert min_eating_speed([1, 1000000000], 3) == Some(500000000)
+    let ones = filled(10000, 1)
+    assert min_eating_speed(ones, 1000000000) == Some(1)
+}
+
+test "maximum pile count with varied original-contract hour budgets" {
+    var piles = List<Int>()
+    for i in 1..=10000 {
+        piles.push(i)
+    }
+    assert min_eating_speed(piles, 50005000) == Some(1)
+    assert min_eating_speed(piles, 50004999) == Some(2)
+    assert min_eating_speed(piles, 10000) == Some(10000)
+    for h in [10001, 12345, 20000, 100000, 1000000] {
+        let speed = min_eating_speed(piles, h) ?? 0
+        assert is_minimal_speed(piles, h, speed), "h={h} speed={speed}"
+    }
+}

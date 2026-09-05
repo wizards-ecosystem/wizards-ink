@@ -1,0 +1,47 @@
+{
+  "baseCommit": "1c23e98b3729a5fd8c2f6cec34758ba69c297fe4",
+  "commit": "4304c3d8e593e76b7ab1c9238d0c062f1ed5cba8",
+  "finalGate": "The gate ran on baseCommit plus the seven exact source copies, before the implementation commit existed. All seven tested files match the implementation commit byte-for-byte.",
+  "inputVerification": {
+    "committedInputs": 951,
+    "exactUtf8GitBlobMatches": true,
+    "gitCommit": "1c23e98b3729a5fd8c2f6cec34758ba69c297fe4"
+  },
+  "population": {
+    "standaloneEmbeddedPrograms": 950,
+    "layoutFixtures": 1,
+    "generatedCases": 2,
+    "totalCases": 953,
+    "casesWithHoles": 24,
+    "writtenHoles": 29,
+    "explicitCursorQueries": 4,
+    "answeredCursorQueries": 3
+  },
+  "sharedPayloadAliases": [
+    {
+      "originalPath": "before.jsonl",
+      "retainedAs": "queries.jsonl.gz"
+    },
+    {
+      "originalPath": "after.jsonl",
+      "retainedAs": "queries.jsonl.gz"
+    },
+    {
+      "originalPath": "attempt-2-2026-09-05-before-prefilter/after.jsonl",
+      "retainedAs": "queries.jsonl.gz"
+    }
+  ],
+  "priorAttempts": [
+    {
+      "path": "attempt-1",
+      "result": "Formatting and Clippy passed. The full test gate rejected two newly embedded inline Wizzy programs; they were moved to classified fixture files. The validation and complete logs are retained; source copies from this failed attempt were not retained."
+    },
+    {
+      "path": "attempt-2-2026-09-05-before-prefilter",
+      "result": "The first complete ownership implementation passed 1,484 tests, exact query parity, formatting and Clippy. Its seven source copies and full logs are retained. Review found unnecessary lookup and type cloning before rejecting candidates."
+    }
+  ],
+  "costFollowup": "One checker-owned accepts(name, effects) predicate now runs before API type lookup; consider reuses it defensively. Rejected candidates avoid lookup and cloning as before. Admitted candidates repeat the cheap predicate. No performance or cost-parity claim is made.",
+  "review": "The parent independently reviewed all seven files, final source and log hashes, full query bytes, and all 951 committed input texts against base Git blobs before integration.",
+  "limits": "Windows GNU evidence only. Query cases are 950 standalone embedded programs with the prelude, one layout fixture and two generated ranking fixtures; four cursor positions are explicit. No project-graph parity, historical 947-population equivalence or performance claim."
+}

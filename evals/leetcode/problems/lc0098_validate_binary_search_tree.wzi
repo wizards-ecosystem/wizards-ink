@@ -1,0 +1,116 @@
+// WZAUDIT: LeetCode 98 "Validate Binary Search Tree" (Medium, Trees)
+// Audit-suite program, not an accepted example. See evals/leetcode/README.md.
+// Contract: root is a binary tree of 1 <= n <= 10^4 nodes with -2^31 <= val <= 2^31 - 1; answer
+// true when every node is strictly greater than all of its left subtree and strictly less than
+// all of its right subtree. Bounds propagation, O(n) time, O(height) stack.
+// Model: recursive values preserve the labels, nulls and left/right positions of a finite
+// tree. Only Bool is observable; node identity and mutation are absent from this task.
+// Open Int? bounds avoid numeric sentinels. The solver uses O(height) guest stack.
+// Verification: source-bound records are retained in ../results/.
+// Gap: required 10000-node chain coverage is missing.
+// History: WZA-001/WZA-002 motivated the preserved 2500-node chain cap and commented
+// original-bound assertion. These historical reports are not current runtime results.
+
+struct Node {
+    val: Int
+    left: Node?
+    right: Node?
+}
+
+fn is_valid_bst(root: Node?) -> Bool {
+    within(root, None, None)
+}
+
+fn within(tree: Node?, low: Int?, high: Int?) -> Bool {
+    let n = tree ?? return true
+    let above_low = low.map(fn(b) { b < n.val }) ?? true
+    let below_high = high.map(fn(b) { n.val < b }) ?? true
+    above_low && below_high && within(n.left, low, Some(n.val))
+        && within(n.right, Some(n.val), high)
+}
+
+fn leaf(v: Int) -> Node? {
+    Some(Node(val: v, left: None, right: None))
+}
+
+fn node(v: Int, left: Node?, right: Node?) -> Node? {
+    Some(Node(val: v, left, right))
+}
+
+fn from_sorted(xs: List<Int>, lo: Int, hi: Int) -> Node? {
+    if lo >= hi {
+        return None
+    }
+    let mid = (lo + hi) / 2
+    node(xs[mid], from_sorted(xs, lo, mid), from_sorted(xs, mid + 1, hi))
+}
+
+fn chain(n: Int) -> Node? {
+    var tree: Node? = None
+    for k in 0..n {
+        tree = node(n - 1 - k, None, tree)
+    }
+    tree
+}
+
+test "leetcode examples" {
+    // [2,1,3]
+    assert is_valid_bst(node(2, leaf(1), leaf(3)))
+    // [5,1,4,null,null,3,6]
+    assert !is_valid_bst(node(5, leaf(1), node(4, leaf(3), leaf(6))))
+}
+
+test "empty and single node" {
+    assert is_valid_bst(None)
+    assert is_valid_bst(leaf(0))
+    assert is_valid_bst(leaf(-2147483648))
+    assert is_valid_bst(leaf(2147483647))
+}
+
+test "adversarial shapes" {
+    // [5,4,6,null,null,3,7]: 3 fits under 6 but not under the root
+    assert !is_valid_bst(node(5, leaf(4), node(6, leaf(3), leaf(7))))
+    // [3,1,5,0,2,4,6,null,null,null,7]: 7 fits under 2 but not under the root
+    assert !is_valid_bst(
+        node(3, node(1, leaf(0), node(2, None, leaf(7))), node(5, leaf(4), leaf(6))),
+    )
+    // duplicates fail on either side
+    assert !is_valid_bst(node(2, leaf(2), leaf(3)))
+    assert !is_valid_bst(node(2, leaf(1), leaf(2)))
+    assert !is_valid_bst(node(1, None, leaf(1)))
+    // a 32-bit sentinel would misjudge these
+    assert is_valid_bst(node(-2147483648, None, leaf(2147483647)))
+    assert !is_valid_bst(node(-2147483648, leaf(-2147483648), None))
+    assert is_valid_bst(node(2147483647, leaf(-2147483648), None))
+    assert is_valid_bst(
+        node(0, leaf(-9223372036854775807 - 1), leaf(9223372036854775807)),
+    )
+    assert !is_valid_bst(node(9223372036854775807, None, leaf(9223372036854775807)))
+}
+
+test "balanced-tree stress beyond original node bound" {
+    let n = 65535
+    var xs = List<Int>()
+    for i in 0..n {
+        xs.push(i * 3)
+    }
+    assert is_valid_bst(from_sorted(xs, 0, n))
+    // swapping the root with its in-order predecessor breaks only an ancestor bound
+    var swapped = xs
+    let mid = n / 2
+    swapped.swap(mid - 1, mid)
+    assert !is_valid_bst(from_sorted(swapped, 0, n))
+    // one duplicate deep in the tree
+    var dup = xs
+    dup[12345] = dup[12344]
+    assert !is_valid_bst(from_sorted(dup, 0, n))
+}
+
+test "degenerate chain with historical depth cap" {
+    // Original-bound assertion omitted after historical WZA-002:
+    // assert is_valid_bst(chain(10000))
+    assert is_valid_bst(chain(2500))
+    assert is_valid_bst(node(2500, chain(2500), None))
+    // only the deepest node breaks the root's bound
+    assert !is_valid_bst(node(2499, chain(2500), None))
+}

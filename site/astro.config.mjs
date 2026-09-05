@@ -73,6 +73,7 @@ export default defineConfig({
       ],
       customCss: ["./src/styles/tokens.css", "./src/styles/docs.css"],
       components: {
+        Head: "./src/components/docs/Head.astro",
         SocialIcons: "./src/components/docs/PrimaryNav.astro",
         Footer: "./src/components/docs/Footer.astro",
       },

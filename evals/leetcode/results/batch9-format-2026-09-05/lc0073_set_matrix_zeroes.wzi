@@ -1,0 +1,126 @@
+// WZAUDIT: LeetCode 73 "Set Matrix Zeroes" (Medium, Math & Geometry)
+// Source: https://leetcode.com/problems/set-matrix-zeroes/description/
+// Contract: 1..200 rows and columns, signed 32-bit cells; mutate the caller's matrix.
+// Candidate: O(rows * columns) time and O(1) marker state in the first row and column.
+// Value-semantic COW may detach O(rows * columns) shared storage; no allocation bound is measured.
+// Oracle: inspect each cell's original row and column in an immutable snapshot.
+// Verification: source-bound records are retained in ../results/.
+
+fn set_matrix_zeroes(matrix: inout List<List<Int>>) {
+    let rows = matrix.len()
+    let cols = matrix[0].len()
+    var first_row_zero = false
+    var first_col_zero = false
+    for col in 0..cols {
+        if matrix[0][col] == 0 { first_row_zero = true }
+    }
+    for row in 0..rows {
+        if matrix[row][0] == 0 { first_col_zero = true }
+    }
+    for row in 1..rows {
+        for col in 1..cols {
+            if matrix[row][col] == 0 {
+                matrix[row][0] = 0
+                matrix[0][col] = 0
+            }
+        }
+    }
+    for row in 1..rows {
+        for col in 1..cols {
+            if matrix[row][0] == 0 || matrix[0][col] == 0 {
+                matrix[row][col] = 0
+            }
+        }
+    }
+    if first_row_zero {
+        for col in 0..cols { matrix[0][col] = 0 }
+    }
+    if first_col_zero {
+        for row in 0..rows { matrix[row][0] = 0 }
+    }
+}
+
+fn zeroes_from_snapshot(matrix: List<List<Int>>) -> List<List<Int>> {
+    let rows = matrix.len()
+    let cols = matrix[0].len()
+    var answer = filled(rows, filled(cols, 0))
+    for row in 0..rows {
+        for col in 0..cols {
+            var zero = false
+            for original_col in 0..cols {
+                if matrix[row][original_col] == 0 { zero = true }
+            }
+            for original_row in 0..rows {
+                if matrix[original_row][col] == 0 { zero = true }
+            }
+            answer[row][col] = if zero { 0 } else { matrix[row][col] }
+        }
+    }
+    answer
+}
+
+test "primary examples" {
+    var first = [[1, 1, 1], [1, 0, 1], [1, 1, 1]]
+    set_matrix_zeroes(&first)
+    assert first == [[1, 0, 1], [0, 0, 0], [1, 0, 1]]
+    var second = [[0, 1, 2, 0], [3, 4, 5, 2], [1, 3, 1, 5]]
+    set_matrix_zeroes(&second)
+    assert second == [[0, 0, 0, 0], [0, 4, 5, 0], [0, 3, 1, 0]]
+}
+
+test "single dimensions and independent marker flags" {
+    for input in [[[0]], [[-2147483648]], [[2147483647]], [[1, 0, 3]], [[1], [0], [3]],
+        [[1, 0], [2, 3]], [[1, 2], [0, 3]], [[0, 1], [2, 3]]] {
+        var matrix = input
+        set_matrix_zeroes(&matrix)
+        assert matrix == zeroes_from_snapshot(input)
+    }
+}
+
+test "all binary matrices through three by three match original-cell inspection" {
+    var checked = 0
+    for rows in 1..=3 {
+        for cols in 1..=3 {
+            for mask in 0..1.shl(rows * cols) {
+                var original = filled(rows, filled(cols, 0))
+                for row in 0..rows {
+                    for col in 0..cols {
+                        original[row][col] = mask.shr(row * cols + col).bit_and(1)
+                    }
+                }
+                var matrix = original
+                set_matrix_zeroes(&matrix)
+                assert matrix == zeroes_from_snapshot(original)
+                checked += 1
+            }
+        }
+    }
+    assert checked == 682
+}
+
+test "the caller changes while an independent value stays unchanged" {
+    let original = [[1, 2, 3], [4, 0, 6]]
+    var matrix = original
+    set_matrix_zeroes(&matrix)
+    assert matrix == [[1, 0, 3], [0, 0, 0]]
+    assert original == [[1, 2, 3], [4, 0, 6]]
+}
+
+test "full original matrix bounds and signed payload extremes" {
+    var full = filled(200, filled(200, 2147483647))
+    set_matrix_zeroes(&full)
+    assert full == filled(200, filled(200, 2147483647))
+    var zero = filled(200, filled(200, 0))
+    set_matrix_zeroes(&zero)
+    assert zero == filled(200, filled(200, 0))
+    var matrix = filled(200, filled(200, -2147483648))
+    matrix[99][101] = 0
+    var expected = filled(200, filled(200, -2147483648))
+    for row in 0..200 {
+        for col in 0..200 {
+            if row == 99 || col == 101 { expected[row][col] = 0 }
+        }
+    }
+    set_matrix_zeroes(&matrix)
+    assert matrix == expected
+}

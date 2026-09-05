@@ -1,0 +1,84 @@
+// WZAUDIT: LeetCode 62 "Unique Paths" (Medium, 2-D DP)
+// Source: https://leetcode.com/problems/unique-paths/description/
+// Contract: rows and columns are in 1..100, and the answer is at most 2000000000.
+// Candidate: O(rows * columns) time, O(min(rows, columns)) space for one rolling row.
+// Oracles enumerate small move paths and count choices of down-step positions.
+// Verification: source-bound records are retained in ../results/.
+
+fn unique_paths(rows: Int, cols: Int) -> Int {
+    let width = min(rows, cols)
+    let height = max(rows, cols)
+    var ways = filled(width, 1)
+    for _ in 1..height {
+        for col in 1..width {
+            ways[col] += ways[col - 1]
+        }
+    }
+    ways[width - 1]
+}
+
+fn paths_by_walks(rows: Int, cols: Int) -> Int {
+    var pending = [(rows - 1, cols - 1)]
+    var count = 0
+    loop {
+        let (down, right) = pending.pop() ?? break
+        if down == 0 || right == 0 {
+            count += 1
+        } else {
+            pending.push((down - 1, right))
+            pending.push((down, right - 1))
+        }
+    }
+    count
+}
+
+fn bounded_path_choices(rows: Int, cols: Int) -> Int? {
+    let steps = rows + cols - 2
+    let chosen = min(rows - 1, cols - 1)
+    var count = 1
+    for index in 1..=chosen {
+        count = count * (steps - chosen + index) / index
+        if count > 2000000000 {
+            return None
+        }
+    }
+    Some(count)
+}
+
+test "primary examples" {
+    assert unique_paths(3, 7) == 28
+    assert unique_paths(3, 2) == 3
+}
+
+test "single rows, columns and legal upper dimensions" {
+    assert unique_paths(1, 1) == 1
+    assert unique_paths(100, 1) == 1
+    assert unique_paths(1, 100) == 1
+    assert unique_paths(100, 2) == 100
+    assert unique_paths(2, 100) == 100
+    assert unique_paths(17, 18) == 1166803110
+    assert unique_paths(100, 7) == 1609344100
+    assert unique_paths(7, 100) == 1609344100
+}
+
+test "small grids match direct move enumeration" {
+    for rows in 1..=7 {
+        for cols in 1..=7 {
+            assert unique_paths(rows, cols) == paths_by_walks(rows, cols)
+        }
+    }
+}
+
+test "every grid satisfying the original answer bound matches combinations" {
+    var checked = 0
+    for rows in 1..=100 {
+        for cols in 1..=100 {
+            let expected = bounded_path_choices(rows, cols) ?? continue
+            assert unique_paths(rows, cols) == expected
+            checked += 1
+        }
+    }
+    assert checked == 1773
+    assert bounded_path_choices(18, 18) == None
+    assert bounded_path_choices(100, 100) == None
+}

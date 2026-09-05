@@ -1,0 +1,328 @@
+use super::*;
+
+impl<'a> Compiler<'a> {
+    pub(super) fn expr_inner(&mut self, expr: ExprId, dst: Reg) {
+        let module = self.module();
+        let ty = self.tables(module).expr_tys.get(&expr);
+        let resource = ty.is_some_and(|ty| self.holds_resource(ty));
+        self.note_resource(dst, resource);
+        let span = self.ast(module).expr(expr).span;
+        let kind = self.ast(module).expr(expr).kind.clone();
+        match kind {
+            ExprKind::Missing => unreachable!("missing expressions never survive checking"),
+            ExprKind::Int(n) => {
+                self.emit(Op::Int(dst, n), span);
+            }
+            ExprKind::Float(f) => {
+                self.emit(Op::Float(dst, f), span);
+            }
+            ExprKind::Bool(b) => {
+                self.emit(Op::Bool(dst, b), span);
+            }
+            ExprKind::Str(parts) => self.string(parts, dst, span),
+            ExprKind::Name(_) => self.resolved_name(expr, dst, span),
+            ExprKind::Field { base, optional, .. } => {
+                if self.tables(module).name_res.contains_key(&expr) {
+                    return self.resolved_name(expr, dst, span);
+                }
+                let mark = self.mark();
+                self.after_temp(base, move |this, base_reg| {
+                    let index = this.tables(module).field_res[&expr];
+                    if !optional {
+                        this.emit(Op::Project(dst, base_reg, index), span);
+                        this.abandon(span);
+                        this.release(mark);
+                        return;
+                    }
+                    // `?.` short-circuits: the whole chain is `None`.
+                    let option = this.checked.world.option;
+                    let is_some = this.temp();
+                    this.emit(Op::IsVariant(is_some, base_reg, option, 0), span);
+                    let to_none = this.emit(Op::JumpIfFalse(is_some, 0), span);
+                    this.emit(Op::Project(base_reg, base_reg, 0), span);
+                    this.emit(Op::Project(dst, base_reg, index), span);
+                    this.rewrap_optional(expr, dst, span);
+                    let to_end = this.emit(Op::Jump(0), span);
+                    let none_at = this.here();
+                    this.patch(to_none, none_at);
+                    this.emit(Op::None(dst), span);
+                    let end = this.here();
+                    this.patch(to_end, end);
+                    this.abandon(span);
+                    this.release(mark);
+                });
+            }
+            ExprKind::MethodCall {
+                base,
+                args,
+                optional,
+                ..
+            } => {
+                let target = self.tables(module).call_res.get(&expr).map(|r| r.target);
+                if matches!(target, Some(CallTarget::Value)) {
+                    self.call_field_value(expr, base, args, optional, dst, span);
+                } else {
+                    self.call(expr, Some(base), args, optional, dst, span);
+                }
+            }
+            ExprKind::Call { callee, args, .. } => {
+                let target = self.tables(module).call_res.get(&expr).map(|r| r.target);
+                if let Some(CallTarget::Value) = target {
+                    return self.call_value(callee, args, dst, span);
+                }
+                // `a.f(b)` parses as a call of a field expression; the checker
+                // says which is the receiver.
+                let receiver = match &self.ast(module).expr(callee).kind {
+                    ExprKind::Field { base, .. }
+                        if !self.tables(module).name_res.contains_key(&callee) =>
+                    {
+                        Some(*base)
+                    }
+                    _ => None,
+                };
+                self.call(expr, receiver, args, false, dst, span);
+            }
+            ExprKind::Index { .. } => {
+                let mark = self.mark();
+                self.path_of(
+                    expr,
+                    Box::new(move |this, (base, projs)| {
+                        let path = this.program.intern_path(projs);
+                        this.emit(Op::ReadPath(dst, base, path), span);
+                        this.release(mark);
+                    }),
+                );
+            }
+            ExprKind::Range {
+                start,
+                end,
+                inclusive,
+            } => {
+                let mark = self.mark();
+                let fields = self.temps(3);
+                self.after_expr(start, fields, move |this| {
+                    this.after_expr(end, fields + 1, move |this| {
+                        this.emit(Op::Bool(fields + 2, inclusive), span);
+                        this.emit(
+                            Op::Call(dst, Callee::Struct(this.checked.world.range), fields, 3, 0),
+                            span,
+                        );
+                        this.release(mark);
+                    });
+                });
+            }
+            ExprKind::Unary { op, operand } => {
+                let mark = self.mark();
+                self.after_temp(operand, move |this, src| {
+                    let op = match (op, this.is_float(operand)) {
+                        (UnOp::Neg, true) => Op::NegFloat(dst, src),
+                        (UnOp::Neg, false) => Op::NegInt(dst, src),
+                        (UnOp::Not, _) => Op::Not(dst, src),
+                    };
+                    this.emit(op, span);
+                    this.release(mark);
+                });
+            }
+            ExprKind::Binary { op, lhs, rhs } => self.binary(op, lhs, rhs, dst, span),
+            ExprKind::If {
+                cond,
+                then_branch,
+                else_branch,
+            } => {
+                let mark = self.mark();
+                self.after_temp(cond, move |this, cond_reg| {
+                    this.release(mark);
+                    let jump_else = this.emit(Op::JumpIfFalse(cond_reg, 0), span);
+                    this.after_expr(then_branch, dst, move |this| {
+                        let jump_end = this.emit(Op::Jump(0), span);
+                        let else_at = this.here();
+                        this.patch(jump_else, else_at);
+                        this.defer(move |this| {
+                            let end = this.here();
+                            this.patch(jump_end, end);
+                        });
+                        match else_branch {
+                            Some(other) => this.schedule_expr(other, dst),
+                            None => {
+                                this.emit(Op::Unit(dst), span);
+                            }
+                        }
+                    });
+                });
+            }
+            ExprKind::Match { scrutinee, arms } => {
+                let mark = self.mark();
+                self.after_temp(scrutinee, move |this, value| {
+                    this.match_arms(arms.into_iter(), value, dst, span, Vec::new(), mark);
+                });
+            }
+            ExprKind::Block(block) => {
+                self.defer(move |this| this.abandon(span));
+                match block.tail {
+                    Some(tail) => self.schedule_expr(tail, dst),
+                    None => self.defer(move |this| {
+                        this.emit(Op::Unit(dst), span);
+                    }),
+                }
+                for stmt in block.stmts.into_iter().rev() {
+                    self.defer(move |this| this.stmt(stmt));
+                }
+            }
+            ExprKind::Closure { .. } => {
+                let body = self.closure_body(module, expr);
+                let info = self.tables(module).closures.get(&expr);
+                let escaping = info.map(|c| c.escaping).unwrap_or(false);
+                let capture_cells = info.map(|c| c.capture_cells.clone()).unwrap_or_default();
+                let sources: Vec<CaptureSrc> = info
+                    .map(|c| c.captures.clone())
+                    .unwrap_or_default()
+                    .iter()
+                    .enumerate()
+                    .map(|(index, source)| {
+                        // Exactly the tree-walker's rule: a non-escaping closure
+                        // shares the frame's cell, an escaping one takes a copy —
+                        // boxed only when it mutates what it captured.
+                        let boxed = capture_cells.contains(&(index as u32));
+                        match (source, escaping, boxed) {
+                            (crate::check::CaptureSource::Local(slot), false, _) => {
+                                CaptureSrc::LocalShared(*slot)
+                            }
+                            (crate::check::CaptureSource::Local(slot), true, true) => {
+                                CaptureSrc::LocalBoxed(*slot)
+                            }
+                            (crate::check::CaptureSource::Local(slot), true, false) => {
+                                CaptureSrc::LocalCopy(*slot)
+                            }
+                            (crate::check::CaptureSource::Capture(outer), false, _) => {
+                                CaptureSrc::CaptureShared(*outer)
+                            }
+                            (crate::check::CaptureSource::Capture(outer), true, true) => {
+                                CaptureSrc::CaptureBoxed(*outer)
+                            }
+                            (crate::check::CaptureSource::Capture(outer), true, false) => {
+                                CaptureSrc::CaptureCopy(*outer)
+                            }
+                        }
+                    })
+                    .collect();
+                let captures = self.program.intern_captures(sources);
+                self.emit(Op::Closure(dst, body, captures), span);
+            }
+            ExprKind::Hole => {
+                let expected = self.checked.tables(module).expr_tys.get(&expr).cloned();
+                let text =
+                    crate::interp::eval::hole_message(&self.checked.world, expected.as_ref());
+                let pool = self.program.intern_string(&text);
+                let reg = self.temp();
+                self.emit(Op::Str(reg, pool), span);
+                self.emit(Op::Panic(reg), span);
+            }
+            ExprKind::Spawn(thunk) => {
+                let mark = self.mark();
+                self.after_temp(thunk, move |this, f| {
+                    this.emit(Op::Spawn(dst, f), span);
+                    this.release(mark);
+                });
+            }
+            ExprKind::Scope { body, .. } => {
+                self.emit(Op::ScopeEnter, span);
+                self.frame().scopes += 1;
+                self.after_expr(body, dst, move |this| {
+                    this.frame().scopes -= 1;
+                    this.emit(Op::ScopeExit, span);
+                });
+            }
+            ExprKind::Break | ExprKind::Continue => {
+                self.abandon(span);
+                let depth = self.frame().loops.last().expect("a loop").scopes;
+                self.exit_scopes(depth, span);
+                let at = self.emit(Op::Jump(0), span);
+                let loop_ = self.frame().loops.last_mut().expect("a loop");
+                if matches!(kind, ExprKind::Break) {
+                    loop_.breaks.push(at);
+                } else {
+                    loop_.continues.push(at);
+                }
+            }
+            ExprKind::Return(value) => {
+                let finish = move |this: &mut Self, reg| {
+                    this.commit_active_inout(span);
+                    this.abandon(span);
+                    this.exit_scopes(0, span);
+                    this.emit(Op::Return(reg), span);
+                };
+                match value {
+                    Some(value) => self.after_temp(value, finish),
+                    None => {
+                        let reg = self.temp();
+                        self.emit(Op::Unit(reg), span);
+                        finish(self, reg);
+                    }
+                }
+            }
+            ExprKind::Try(inner) => {
+                let mark = self.mark();
+                self.after_temp(inner, move |this, value| {
+                    let result = this.checked.world.result;
+                    let is_err = this.temp();
+                    this.emit(Op::IsVariant(is_err, value, result, 1), span);
+                    let skip = this.emit(Op::JumpIfFalse(is_err, 0), span);
+                    this.commit_active_inout(span);
+                    this.abandon(span);
+                    this.exit_scopes(0, span);
+                    this.emit(Op::Return(value), span);
+                    let ok_at = this.here();
+                    this.patch(skip, ok_at);
+                    this.emit(Op::Project(dst, value, 0), span);
+                    this.release(mark);
+                });
+            }
+            ExprKind::List(elems) | ExprKind::Tuple(elems) => {
+                let mark = self.mark();
+                let tuple = matches!(self.ast(module).expr(expr).kind, ExprKind::Tuple(_));
+                let count = elems.len() as u32;
+                self.expr_values(
+                    elems.into_iter(),
+                    Vec::new(),
+                    Box::new(move |this, values| {
+                        let start = this.temps(count);
+                        for (index, value) in values.into_iter().enumerate() {
+                            this.move_into(start + index as u32, value, span);
+                        }
+                        this.emit(
+                            if tuple {
+                                Op::Tuple(dst, start, count)
+                            } else {
+                                Op::List(dst, start, count)
+                            },
+                            span,
+                        );
+                        this.release(mark);
+                    }),
+                );
+            }
+            ExprKind::MapLit(entries) => {
+                let mark = self.mark();
+                let count = entries.len() as u32;
+                let expressions: Vec<_> = entries
+                    .into_iter()
+                    .flat_map(|(key, value)| [key, value])
+                    .collect();
+                self.expr_values(
+                    expressions.into_iter(),
+                    Vec::new(),
+                    Box::new(move |this, values| {
+                        let start = this.temps(count * 2);
+                        for (index, value) in values.into_iter().enumerate() {
+                            this.move_into(start + index as u32, value, span);
+                        }
+                        let cleanup_displaced =
+                            this.tables(this.module()).linear_exprs.contains_key(&expr);
+                        this.emit(Op::MapLit(dst, start, count, cleanup_displaced), span);
+                        this.release(mark);
+                    }),
+                );
+            }
+        }
+    }
+}

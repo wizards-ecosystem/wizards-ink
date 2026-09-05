@@ -1,0 +1,34 @@
+// WZAUDIT: bench two_sum_hash. n = 1_000_000 values in [0, 2_000_000) from a MINSTD LCG, one
+// pass over a Map<Int, Int> counting every complement hit; expects the checksum line to match
+// the Python, Node, and Go twins exactly.
+
+fn next_state(state: Int) -> Int {
+    (state * 48271) % 2147483647
+}
+
+fn main() uses io {
+    let n = 1_000_000
+    let modulus = 1_000_000_007
+    let target = 1_999_999
+    var values = filled(n, 0)
+    var state = 12345
+    for i in 0..n {
+        state = next_state(state)
+        values[i] = state % 2_000_000
+    }
+    var seen = Map<Int, Int>()
+    var matches = 0
+    var checksum = 0
+    for i in 0..n {
+        let value = values[i]
+        let j = seen[target - value] ?? -1
+        if j >= 0 {
+            matches += 1
+            checksum = (checksum * 31 + j) % modulus
+            checksum = (checksum * 31 + i) % modulus
+        }
+        seen[value] = i
+    }
+    checksum = (checksum * 31 + matches) % modulus
+    print("two_sum_hash n={n} matches={matches} checksum={checksum}")
+}

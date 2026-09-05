@@ -1,0 +1,101 @@
+// WZAUDIT: LeetCode 213 "House Robber II" (Medium, Dynamic Programming)
+// Source: https://leetcode.com/problems/house-robber-ii/description/
+// Contract: 1..100 houses, each 0..1000; first and last houses are adjacent.
+// Maximize a nonadjacent sum. One house may be taken when it is the only house.
+// Candidate: O(n) time, O(1) auxiliary space; enumerate circular subsets as oracle.
+// Status: partial; current executable verification and independent review pending.
+// Stress beyond the original length bound is labeled separately.
+
+fn rob_interval(houses: List<Int>, start: Int, end: Int) -> Int {
+    var before = 0
+    var best = 0
+    for index in start..end {
+        let next = max(best, before + houses[index])
+        before = best
+        best = next
+    }
+    best
+}
+
+fn rob_circle(houses: List<Int>) -> Int {
+    if houses.len() == 1 {
+        return houses[0]
+    }
+    max(rob_interval(houses, 0, houses.len() - 1), rob_interval(houses, 1, houses.len()))
+}
+
+fn rob_circle_by_subsets(houses: List<Int>) -> Int {
+    var best = 0
+    for mask in 0..shl(1, houses.len()) {
+        if bit_and(mask, shl(mask, 1)) != 0 {
+            continue
+        }
+        if houses.len() > 1 && bit_and(mask, 1) != 0
+            && bit_and(mask, shl(1, houses.len() - 1)) != 0 {
+            continue
+        }
+        var total = 0
+        for index in 0..houses.len() {
+            if bit_and(mask, shl(1, index)) != 0 {
+                total += houses[index]
+            }
+        }
+        best = max(best, total)
+    }
+    best
+}
+
+test "primary examples" {
+    assert rob_circle([2, 3, 2]) == 3
+    assert rob_circle([1, 2, 3, 1]) == 4
+    assert rob_circle([1, 2, 3]) == 3
+}
+
+test "single house and circular adjacency" {
+    assert rob_circle([0]) == 0
+    assert rob_circle([1000]) == 1000
+    assert rob_circle([1000, 1000]) == 1000
+    assert rob_circle([1000, 0, 1000]) == 1000
+    assert rob_circle([9, 1, 1, 9]) == 10
+    assert rob_circle([1, 9, 1, 9]) == 18
+}
+
+test "all small inputs agree with circular subset enumeration" {
+    var cases = 1
+    for length in 1..=6 {
+        cases *= 3
+        for code in 0..cases {
+            var digits = code
+            var houses = List<Int>()
+            for _ in 0..length {
+                houses.push(digits % 3)
+                digits /= 3
+            }
+            assert rob_circle(houses) == rob_circle_by_subsets(houses)
+        }
+    }
+    for seed in 1..=16 {
+        var state = seed
+        var houses = List<Int>()
+        for _ in 0..10 {
+            state = (state * 48271) % 2147483647
+            houses.push(state % 1001)
+        }
+        assert rob_circle(houses) == rob_circle_by_subsets(houses)
+    }
+}
+
+test "full constraint boundaries" {
+    assert rob_circle(filled(100, 1000)) == 50000
+    assert rob_circle(filled(99, 1000)) == 49000
+    assert rob_circle(filled(100, 0)) == 0
+    var ends = filled(100, 0)
+    ends[0] = 1000
+    ends[99] = 1000
+    assert rob_circle(ends) == 1000
+}
+
+test "larger stress beyond the original length bound" {
+    assert rob_circle(filled(20000, 1000)) == 10000000
+    assert rob_circle(filled(20001, 1000)) == 10000000
+}

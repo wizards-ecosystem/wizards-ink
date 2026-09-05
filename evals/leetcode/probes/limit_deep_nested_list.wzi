@@ -1,0 +1,66 @@
+// WZAUDIT: limits. A 2,000-deep nested list built iteratively through a recursive enum, then compared with ==, hashed into a Set, and shown; expects no internal panic and agreement across backends.
+
+enum Nest {
+    Leaf(Int)
+    Node(List<Nest>)
+}
+
+fn build(depth: Int, leaf: Int) -> Nest {
+    var n = Nest.Leaf(leaf)
+    for _ in 0..depth {
+        n = Nest.Node([n])
+    }
+    n
+}
+
+fn depth_of(n: Nest) -> Int {
+    var d = 0
+    var cur = n
+    loop {
+        match cur {
+            Nest.Leaf(_) => break
+            Nest.Node(kids) => {
+                d += 1
+                cur = kids[0]
+            }
+        }
+    }
+    d
+}
+
+test "2000 deep equal and unequal" {
+    let a = build(2000, 1)
+    let b = build(2000, 1)
+    let c = build(2000, 2)
+    let d = build(1999, 1)
+    assert a == b
+    assert a != c
+    assert a != d
+    assert depth_of(a) == 2000
+}
+
+test "2000 deep hashes into a set" {
+    var s = Set<Nest>()
+    s.add(build(2000, 1))
+    s.add(build(2000, 1))
+    s.add(build(2000, 2))
+    assert s.len() == 2
+    assert s.contains(build(2000, 2))
+    var m = Map<Nest, Int>()
+    m[build(2000, 1)] = 5
+    assert m[build(2000, 1)] == Some(5)
+}
+
+test "2000 deep shows" {
+    let text = "{build(2000, 1)}"
+    assert text.len() > 2000
+    assert text.starts_with("Node([Node([")
+}
+
+test "2000 deep copies and drops" {
+    var a = build(2000, 1)
+    let b = a
+    a = Nest.Leaf(0)
+    assert depth_of(b) == 2000
+    assert a == Nest.Leaf(0)
+}

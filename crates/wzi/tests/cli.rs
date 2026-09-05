@@ -97,6 +97,13 @@ fn every_command_takes_the_project_as_an_argument() {
 #[test]
 fn a_scaffolded_project_says_hello_and_passes_its_test() {
     let root = project("hello");
+    let agents = std::fs::read_to_string(root.join("AGENTS.md")).expect("agent instructions");
+    assert!(agents.contains("wzi check --deny-warnings"), "{agents}");
+    assert!(agents.contains("wzi capabilities"), "{agents}");
+    assert_eq!(
+        std::fs::read_to_string(root.join("CLAUDE.md")).expect("Claude import"),
+        "@AGENTS.md\n"
+    );
     let ran = wzi(&root, &["run"]);
     assert!(ran.status.success(), "{}", out(&ran));
     assert_eq!(out(&ran), "Hello, Wizzy!\n");

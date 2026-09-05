@@ -1,0 +1,11 @@
+// WZAUDIT: probe for WZA-003. Reading the receiver inside an inout call.
+
+fn swap_ends(xs: List<Int>) -> List<Int> {
+    var ys = xs
+    ys.swap(0, ys.len() - 1)
+    ys
+}
+
+test "swap ends" {
+    assert swap_ends([1, 2, 3]) == [3, 2, 1]
+}

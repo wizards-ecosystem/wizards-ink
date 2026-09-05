@@ -1,0 +1,101 @@
+// WZAUDIT: LeetCode 746 "Min Cost Climbing Stairs" (Easy, Dynamic Programming)
+// Source: https://leetcode.com/problems/min-cost-climbing-stairs/description/
+// Contract: 2..1000 costs, each 0..999; start at index 0 or 1 for free.
+// Pay the departure cost to move one or two steps; the top is index cost.len().
+// Candidate: O(n) time, O(1) auxiliary space; Dijkstra graph search is the oracle.
+// Status: partial; current executable verification and independent review pending.
+// Stress beyond the original length bound is labeled separately.
+
+fn min_cost(cost: List<Int>) -> Int {
+    var previous = 0
+    var current = 0
+    for step in 2..=cost.len() {
+        let next = min(current + cost[step - 1], previous + cost[step - 2])
+        previous = current
+        current = next
+    }
+    current
+}
+
+fn min_cost_by_graph(cost: List<Int>) -> Int {
+    var distance = filled(cost.len() + 1, -1)
+    var settled = filled(cost.len() + 1, false)
+    distance[0] = 0
+    distance[1] = 0
+    for _ in 0..=cost.len() {
+        var at = -1
+        for index in 0..=cost.len() {
+            if !settled[index] && distance[index] >= 0
+                && (at == -1 || distance[index] < distance[at]) {
+                at = index
+            }
+        }
+        if at == cost.len() {
+            return distance[at]
+        }
+        assert at >= 0
+        settled[at] = true
+        let paid = distance[at] + cost[at]
+        for next in at + 1..=min(cost.len(), at + 2) {
+            if distance[next] == -1 || paid < distance[next] {
+                distance[next] = paid
+            }
+        }
+    }
+    distance[cost.len()]
+}
+
+test "primary examples" {
+    assert min_cost([10, 15, 20]) == 15
+    assert min_cost([1, 100, 1, 1, 1, 100, 1, 1, 100, 1]) == 6
+}
+
+test "minimum length and starting choices" {
+    assert min_cost([0, 0]) == 0
+    assert min_cost([999, 999]) == 999
+    assert min_cost([0, 999]) == 0
+    assert min_cost([999, 0]) == 0
+    assert min_cost([999, 0, 999]) == 0
+    assert min_cost([0, 999, 0, 999]) == 0
+    assert min_cost([999, 0, 999, 0]) == 0
+}
+
+test "all small costs agree with shortest weighted paths" {
+    var cases = 3
+    for length in 2..=6 {
+        cases *= 3
+        for code in 0..cases {
+            var digits = code
+            var cost = List<Int>()
+            for _ in 0..length {
+                cost.push(digits % 3)
+                digits /= 3
+            }
+            assert min_cost(cost) == min_cost_by_graph(cost)
+        }
+    }
+    for seed in 1..=16 {
+        var state = seed
+        var cost = List<Int>()
+        for _ in 0..20 {
+            state = (state * 48271) % 2147483647
+            cost.push(state % 1000)
+        }
+        assert min_cost(cost) == min_cost_by_graph(cost)
+    }
+}
+
+test "full constraint boundaries" {
+    assert min_cost(filled(1000, 999)) == 499500
+    assert min_cost(filled(999, 999)) == 498501
+    assert min_cost(filled(1000, 0)) == 0
+    var barrier = filled(1000, 0)
+    barrier[499] = 999
+    barrier[500] = 999
+    assert min_cost(barrier) == 999
+}
+
+test "larger stress beyond the original length bound" {
+    assert min_cost(filled(20000, 999)) == 9990000
+    assert min_cost(filled(20000, 0)) == 0
+}

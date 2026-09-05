@@ -71,7 +71,9 @@ one immutable commit. Nothing about Gate 1 is a public action.
 
 ### Crucibles
 
-- [ ] The algorithm corpus breadth and quality threshold holds.
+- [ ] The algorithm corpus breadth and quality threshold holds, with a complete
+  [WZAUDIT](../../evals/leetcode/README.md) catalog disposition, reviewed solutions,
+  resolved findings, and source-bound candidate results.
 - [ ] The package and interop reference application holds.
 - [ ] The backend-shaped system holds under failure injection.
 - [ ] The self-hosting rehearsal compiles and runs on the chosen Foundation subset.
@@ -81,7 +83,8 @@ one immutable commit. Nothing about Gate 1 is a public action.
 ### Stability
 
 - [ ] A language level and a pinned toolchain are recorded.
-- [ ] A real migration rehearsal succeeds transactionally.
+- [ ] A real migration rehearsal on a disposable copy of the candidate corpus succeeds
+  transactionally, with before/after checks and rollback evidence.
 - [ ] The baseline gate record names every known limitation and evidence class.
 - [ ] Serious first-party Wizzy code begins only after this record lands.
 
@@ -90,11 +93,20 @@ level, corpus, evidence status, known limitations, and migration policy. It is r
 beside the milestone in the roadmap and is the first point at which first-party source
 is owed supported evolution.
 
+The rehearsal precedes the declaration and creates no compatibility epoch. The gate
+record declares the first supported internal level. G-116 then uses that baseline to
+exercise persistent old/current compatibility modes and cross-level package policy before
+a supported language transition or the public preview. This is the staged sequence in
+[ROADMAP.md](../../ROADMAP.md#m3-foundation-and-bootstrap-baseline); a test-only candidate
+level is not a supported level.
+
 ## Gate 2: public preview
 
-Gate 2 closes milestone M5. Every item must be true at one immutable candidate SHA. A
-waiver requires a written, publicly visible limitation and cannot waive correctness,
-artifact integrity, licensing, or a false core claim.
+Gate 2 closes milestone M5. Every item must hold for one immutable candidate source SHA.
+The [agent rehearsal](../../evals/agents/README.md) tests that source and retains its
+evidence in a separate later commit; the evidence commit does not replace the release
+source. A waiver requires a written, publicly visible limitation and cannot waive
+correctness, artifact integrity, licensing, or a false core claim.
 
 - [ ] The production compiler and the first-party tools are written in Wizzy
   ([ADR-0127](../decisions/0127-self-hosting-closes-the-compiler-not-the-runtime.md)).
@@ -113,6 +125,9 @@ artifact integrity, licensing, or a false core claim.
 - [ ] Multicore, graph-domain, OS-userland, ecosystem, and proof limitations are stated
   plainly, without omission and without apology.
 - [ ] Public visibility and the release announcement happen as one coordinated change.
+- [ ] The [website operations runbook](site-operations.md) is current at the candidate
+  SHA, and its protected-preview, domain, promotion, rollback, and cleanup checks have an
+  assigned release owner.
 
 ### Correctness and security
 
@@ -137,9 +152,11 @@ artifact integrity, licensing, or a false core claim.
 
 ### Installation, releases, and platforms
 
-- [ ] The release workflow produces immutable, checksummed, attested artifacts for each
-  advertised target from the tested commit, and a rehearsal verifies those artifacts
-  rather than a local developer build.
+- [ ] The official manual release workflow produces immutable, checksummed candidate
+  archives for each advertised target at the tested source commit. Installation rehearsals
+  use those exact archives. The tag workflow requires byte-for-byte equality with the
+  complete retained candidate archive manifest before public attestation and publication;
+  a local developer build or a changed rebuild cannot substitute for the tested bytes.
 - [ ] A clean-machine install succeeds without repository-specific state. Uninstall and
   upgrade instructions exist.
 - [ ] The supported platform table reflects systems exercised by CI and release smoke
@@ -149,6 +166,11 @@ artifact integrity, licensing, or a false core claim.
   security-fix path.
 - [ ] The project has an explicit open-source license, dependency license inventory,
   reporting route for vulnerabilities, and release signing/identity policy.
+
+System package-manager integration is deliberately **not** a Gate 2 prerequisite. Gate 2
+first proves that the official archives install, upgrade, and uninstall on clean machines;
+G-118 adds Homebrew, WinGet, Scoop, and Nix afterwards as hash-pinned consumers of those
+same GitHub Release assets.
 
 #### Making the repository public
 
@@ -165,6 +187,9 @@ moves alone. Flipping visibility is therefore one change, not a setting:
 - [ ] `site/src/content/docs/community/index.md` drops "not public yet".
 - [ ] `site/src/pages/index.astro` drops "not public yet".
 - [ ] `STATUS.md` drops "the repository is private".
+- [ ] The owner has inspected the retained synthetic agent tasks and approved publication
+  of their prompts, transcripts, project snapshots, and graders. Evidence branches share
+  the repository's visibility.
 - [ ] The repository description, topics, and homepage are set in the same session
   ([outlets.md](outlets.md)).
 
@@ -193,6 +218,9 @@ moves alone. Flipping visibility is therefore one change, not a setting:
   thresholds, all rows including regressions, and a reproducibility script.
 - [ ] Typed-hole, query, LSP, and MCP demos name exact support and have captured protocol
   transcripts tested against the candidate.
+- [ ] The [Codex and Claude Code rehearsal](../../evals/agents/README.md) passes for the
+  candidate source and advertised levels. Its full evidence commit SHA is pinned for the
+  tag workflow, and its archive digest and human review are retained.
 - [ ] The press kit and claims matrix are complete and link to evidence, not screenshots
   alone.
 
@@ -298,6 +326,7 @@ Create a retained launch record beside the release notes. It must contain:
 | Runtime tests | VM/native/backend matrix and unsupported paths |
 | Benchmarks | retained raw records and links, with no headline aggregate |
 | Docs | link check, snippet extraction test, claims review approver |
+| Agent rehearsal | tested source SHA, separate retained evidence SHA, archive digest, validation result, and human review of synthetic transcripts and graders |
 | External rehearsal | anonymized task results and friction issues, only with reviewer consent |
 | Known limitations | open soundness and correctness issues, absent scopes, experimental boundaries |
 

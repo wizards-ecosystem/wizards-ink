@@ -1,0 +1,8 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.10s
+     Running tests\ordinary_stack.rs (C:\Users\isaac\Documents\wizards-ink\target\debug\deps\ordinary_stack-c48e9207e5f85995.exe)
+
+running 1 test
+test public_compiler_calls_complete_on_an_ordinary_spawned_thread ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.11s
+

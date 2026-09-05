@@ -1,0 +1,149 @@
+// WZAUDIT: LeetCode 155 "Min Stack" (Medium, Stack (Design))
+// Audit-suite program, not an accepted example. See evals/leetcode/README.md.
+// Contract: a stack of Int with push, pop, top and get_min, each O(1); up to 30,000
+// operations on values in [-2^31, 2^31 - 1]. top, pop and get_min answer Option, None
+// on an empty stack, instead of a sentinel.
+// Model: a struct holding one List of Entry(value, floor), floor being the minimum at
+// and below that entry; top-level functions take it inout and are dot-called on a var.
+// Status: pass
+// Findings: none
+
+struct Entry {
+    value: Int
+    floor: Int
+}
+
+struct MinStack {
+    entries: List<Entry>
+}
+
+fn min_stack() -> MinStack {
+    MinStack(entries: [])
+}
+
+fn last<T: Copy>(xs: List<T>) -> T? {
+    xs.get(xs.len() - 1)
+}
+
+fn push(s: inout MinStack, value: Int) {
+    let floor = min(value, s.get_min() ?? value)
+    s.entries.push(Entry(value, floor))
+}
+
+fn pop(s: inout MinStack) -> Int? {
+    s.entries.pop()?.value
+}
+
+fn top(s: MinStack) -> Int? {
+    s.entries.last()?.value
+}
+
+fn get_min(s: MinStack) -> Int? {
+    s.entries.last()?.floor
+}
+
+fn len(s: MinStack) -> Int {
+    s.entries.len()
+}
+
+test "leetcode example" {
+    var s = min_stack()
+    s.push(-2)
+    s.push(0)
+    s.push(-3)
+    assert s.get_min() == Some(-3)
+    assert s.pop() == Some(-3)
+    assert s.top() == Some(0)
+    assert s.get_min() == Some(-2)
+}
+
+test "empty and single element" {
+    var s = min_stack()
+    assert s.len() == 0
+    assert s.top() == None
+    assert s.get_min() == None
+    assert s.pop() == None
+    s.push(5)
+    assert s.len() == 1
+    assert s.top() == Some(5)
+    assert s.get_min() == Some(5)
+    assert s.pop() == Some(5)
+    assert s.len() == 0
+    assert s.top() == None
+    assert s.get_min() == None
+}
+
+test "minimum tracks every pop" {
+    var s = min_stack()
+    for value in [3, 5, 2, 1, 4] {
+        s.push(value)
+    }
+    assert s.get_min() == Some(1)
+    assert s.pop() == Some(4)
+    assert s.get_min() == Some(1)
+    assert s.pop() == Some(1)
+    assert s.get_min() == Some(2)
+    assert s.pop() == Some(2)
+    assert s.get_min() == Some(3)
+    assert s.pop() == Some(5)
+    assert s.get_min() == Some(3)
+    assert s.pop() == Some(3)
+    assert s.get_min() == None
+}
+
+test "duplicate minimums, extremes, and value semantics" {
+    var s = min_stack()
+    s.push(1)
+    s.push(1)
+    s.push(2)
+    assert s.pop() == Some(2)
+    assert s.pop() == Some(1)
+    assert s.get_min() == Some(1)
+    assert s.pop() == Some(1)
+    assert s.get_min() == None
+
+    let low = -2147483648
+    let high = 2147483647
+    var t = min_stack()
+    t.push(high)
+    t.push(low)
+    t.push(high)
+    assert t.get_min() == Some(low)
+    assert t.top() == Some(high)
+    let snapshot = t
+    assert t.pop() == Some(high)
+    assert t.pop() == Some(low)
+    assert t.get_min() == Some(high)
+    assert snapshot.len() == 3
+    assert snapshot.get_min() == Some(low)
+    assert snapshot.top() == Some(high)
+}
+
+test "large pseudo-random input stays fast" {
+    let n = 100000
+    let ceiling = 10000
+    var s = min_stack()
+    var pushed = List<Int>()
+    var mins = List<Int>()
+    var running = ceiling
+    var x = 12345
+    for _ in 0..n {
+        x = (x * 1103515245 + 12345) % 2147483648
+        let value = x % (2 * ceiling + 1) - ceiling
+        running = min(running, value)
+        s.push(value)
+        pushed.push(value)
+        mins.push(running)
+        assert s.get_min() == Some(running)
+        assert s.top() == Some(value)
+    }
+    assert s.len() == n
+    for _ in 0..n {
+        assert s.get_min() == mins.last()
+        assert s.pop() == pushed.pop()
+        let _ = mins.pop()
+    }
+    assert s.len() == 0
+    assert s.top() == None
+    assert s.get_min() == None
+}

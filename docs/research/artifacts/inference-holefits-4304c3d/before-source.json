@@ -1,0 +1,8 @@
+{
+  "baseCommit": "1c23e98b3729a5fd8c2f6cec34758ba69c297fe4",
+  "sourceHashes": {
+    "crates/wizc/src/api.rs": "a73dcf09c305bb0ebb6ff12d89ce67b06153d8a0837a9712019c37bc87606a01",
+    "crates/wizc/src/check/mod.rs": "868d33f09f21f3e84f6a307623eb9e11e91541cd256cd7f636f370459a91a8ba",
+    "crates/wizc/tests/holes.rs": "e83a6719ddeac44f412caaef3fca168d9c90bf0f0d8ab2e340af35d2bfbd46a9"
+  }
+}

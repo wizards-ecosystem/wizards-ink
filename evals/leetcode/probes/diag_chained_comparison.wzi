@@ -1,0 +1,9 @@
+// WZAUDIT: diagnostics quality. `a < b < c`; expects one comparison-chain at the second `<` suggesting `a < b && b < c`.
+
+fn between(a: Int, b: Int, c: Int) -> Bool {
+    a < b < c
+}
+
+test "between" {
+    assert between(1, 2, 3)
+}

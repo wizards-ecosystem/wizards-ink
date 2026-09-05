@@ -1,0 +1,9 @@
+// WZAUDIT: diagnostics quality. String plus String; expects one no-string-plus at the `+` suggesting interpolation.
+
+fn greet(first: String, last: String) -> String {
+    first + " " + last
+}
+
+test "greet" {
+    assert greet("Ada", "Lovelace") == "Ada Lovelace"
+}

@@ -1,0 +1,853 @@
+{
+  "schemaVersion": 1,
+  "tag": "WZAUDIT",
+  "problems": [
+    {
+      "file": "lc0001_two_sum.wzi",
+      "id": 1,
+      "slug": "two_sum",
+      "title": "Two Sum",
+      "difficulty": "Easy",
+      "category": "Arrays & Hashing",
+      "status": "pass",
+      "iterations": 2,
+      "test_count": 5,
+      "large_test_seconds": 0.18,
+      "wizzy_loc": 12,
+      "python_loc_estimate": 8,
+      "modeling_notes": "No linked structure needed. Input is a plain List<Int>; the working state is a Map<Int, Int> from value to first index, built in one pass; the answer is (Int, Int)? so no-pair is None rather than a sentinel like [] or (-1, -1). Indices are answered as (earlier, later) by construction because the earlier index is stored before the later one is visited. Large tests use 50,000 and 30,000 elements with the only valid pair at the far end, so an O(n^2) mistake would show; no recursion, so WZA-001 and WZA-002 do not apply.",
+      "missing_prelude": [
+        "enumerate"
+      ],
+      "wizzy_cleaner": [
+        "The return type (Int, Int)? makes absence a typed None instead of Python's [] / None-by-convention or Go's (int, int, bool) triple, and the test can write == Some((0, 1)) directly.",
+        "match seen[needed] { Some(j) => return Some((j, i)) ... } fuses the lookup and the branch with no & or .get(&k) noise as in Rust, and the Some(j) => return ... arm needs no block because return is Never."
+      ],
+      "wizzy_worse": [
+        "Assignment is a statement, so the None arm cannot be `None => seen[x] = i`; after fmt it is a three-line block where Python, Rust (`{ seen.insert(x, i); }` is also a block, but one line) and Go write one line.",
+        "No enumerate: the loop is `for i in 0..numbers.len()` and `numbers[i]` is spelled twice, versus Python's `for i, x in enumerate(nums)` and Go's `for i, x := range nums`."
+      ],
+      "friction": [
+        {
+          "summary": "A bare assignment as a match-arm body (the exact spelling AUTHORING.md's File shape sample shows for Two Sum) is a parse error; the arm must be a block. The parser is lawful, the guide's sample is stale. Cost one verify cycle. Repro: evals/leetcode/probes/lc1_match_arm_assignment.wzi.",
+          "snippet": "match seen[target - numbers[i]] {\n    Some(j) => return Some((j, i))\n    None => seen[numbers[i]] = i\n}",
+          "observed": "error[expected]: expected a newline or `,` between match arms\n  --> C:/Users/isaac/Documents/wizards-ink/evals/leetcode/problems/lc0001_two_sum.wzi:15:38\n15 |             None => seen[numbers[i]] = i\n   |                                      ^\n(wzi fmt: \"no files were changed\", exit 1; wzi check --deny-warnings additionally printed, first: error[unused-result]: this Option<Int> value is unused \u2014 a discarded value is written `let _ = ...` at 13:9 pointing at `match seen[target - numbers[i]] {`)",
+          "law_checked": "spec/06: \"Arms are `pattern => expression`, or `pattern => { block }` where an arm needs several steps, separated by newlines or commas.\" spec/04: \"Wizzy is expression-oriented: `if`, `match`, and blocks are expressions. Loops are statements.\" and \"its value is the value of its final expression, or the unit value `()` if it ends with a statement.\" Assignment is not an expression, so the arm needs a block.",
+          "classification": "author_error_fixed",
+          "workaround": "None => { seen[numbers[i]] = i }  (wzi fmt then expands the block to three lines)",
+          "known_finding_id": ""
+        },
+        {
+          "summary": "The diagnostic for an assignment in arm position does not name the real mistake: it points at `=` and says only \"expected a newline or `,` between match arms\", never that an assignment is a statement needing `{ }`; under check and test the parse error is preceded by a spurious unused-result error on the whole match (recovery kept `None => seen[numbers[i]]` and typed the match as Option<Int>), and `wzi explain expected` has no long-form entry. Same probe as above.",
+          "snippet": "None => seen[numbers[i]] = i",
+          "observed": "error[unused-result]: this Option<Int> value is unused \u2014 a discarded value is written `let _ = ...`\n  --> ...lc1_match_arm_assignment.wzi:11:9\n11 |         match seen[target - numbers[i]] {\n   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n\nerror[expected]: expected a newline or `,` between match arms\n  --> ...lc1_match_arm_assignment.wzi:13:38\n13 |             None => seen[numbers[i]] = i\n   |                                      ^\n\n$ wzi explain expected\nerror: no long-form explanation for `expected` yet \u2014 `wzi explain --list` shows the codes that have one",
+          "law_checked": "spec/06 \"Arms are `pattern => expression`, or `pattern => { block }`\"; spec/04 \"Wizzy is expression-oriented: `if`, `match`, and blocks are expressions.\" Neither chapter says anything about diagnostic wording or about whether a parse error may cascade into type errors, so the law is silent.",
+          "classification": "gap",
+          "workaround": "Read spec/06 and wrap the arm in a block; ignore the unused-result line, which disappears with the parse error.",
+          "known_finding_id": ""
+        }
+      ],
+      "repair": null,
+      "judge": null,
+      "findings": [],
+      "notes": "Cycle 1 failed at fmt and check on the bare assignment arm copied from AUTHORING.md's sample; cycle 2 was clean on all four commands (fmt rewrote the block, check --deny-warnings ok, wzi test 5 passed in 0.18 s wall, wzi test --tree-walk 5 passed in 0.46 s wall). wzi fmt --check on the final file also exits 0, so the harness will see it as canonical. AUTHORING.md's File shape sample (None => seen[numbers[i]] = i) does not parse at d2e9519 and should be corrected by the suite owners; the probe lc1_match_arm_assignment.wzi is the evidence. Headers say Status: pass, Findings: none, matching this return. No em dashes in anything I wrote; the ones in the observed fields are verbatim compiler output.",
+      "workflows": [
+        "wf_3382c341-519"
+      ]
+    },
+    {
+      "file": "lc0003_longest_substring_without_repeating_characters.wzi",
+      "id": 3,
+      "slug": "longest_substring_without_repeating_characters",
+      "title": "Longest Substring Without Repeating Characters",
+      "difficulty": "Medium",
+      "category": "Sliding Window",
+      "status": "pass",
+      "iterations": 3,
+      "test_count": 4,
+      "large_test_seconds": 0.21,
+      "wizzy_loc": 16,
+      "python_loc_estimate": 9,
+      "modeling_notes": "No linked or recursive structure. The window is two Int cursors (left, right) plus a Map<String, Int> from character to its last index, so the window start jumps straight past a repeat in O(1) instead of shrinking one character at a time with a Set. Characters come from s.chars() bound once as a List<String>, because strings are not bracket-indexable and String.len() is O(n) by spec/08; indexing the list is O(1). Everything is value-semantic and iterative, so the call-depth limit (WZA-001, WZA-002) does not apply. Unicode is free: \"h\u00e9llo w\u00f6rld\" answers 7 because chars() and Map keys are code points.",
+      "missing_prelude": [
+        "enumerate"
+      ],
+      "wizzy_cleaner": [
+        "The window-jump rule is one expression with a guard: `left = match last_seen[c] { Some(previous) if previous >= left => previous + 1, _ => left }`. Python needs `if c in last_seen and last_seen[c] >= left` (two lookups), Rust needs `if let Some(&p) = last_seen.get(&c)` with borrow noise; Go's `if p, ok := m[c]; ok && p >= left` is the closest.",
+        "Code-point strings need no representation decision: the accented test passes as written, where Go needs `[]rune(s)` and Rust `.chars().collect::<Vec<_>>()` before indexing, and Python only gets it right by accident of str being code points."
+      ],
+      "wizzy_worse": [
+        "No `enumerate`, so the loop is `for right in 0..characters.len()` plus `let c = characters[right]` where Python writes `for right, c in enumerate(s)`.",
+        "Every character is a heap String: s.chars() materializes 50,000 one-character Strings and the Map keys are Strings, where Rust uses `char` and Go `rune`. Building large inputs in tests is also wordier: push pieces then join, and `(256 + i).character().unwrap()` where Python writes `chr(256 + i)`."
+      ],
+      "friction": [
+        {
+          "summary": "A bare assignment as a match-arm body is rejected; an arm body must be an expression or a block. Cost cycle 1.",
+          "snippet": "match last_seen[c] {\n    Some(previous) if previous >= left => left = previous + 1\n    _ => {}\n}",
+          "observed": "error[unused-result]: this Int value is unused \u2014 a discarded value is written `let _ = ...`\n  --> ...lc0003_longest_substring_without_repeating_characters.wzi:18:9\n18 |         match last_seen[c] {\n   |         ^^^^^^^^^^^^^^^^^^^^\n\nerror[expected]: expected a newline or `,` between match arms\n  --> ...:19:56\n19 |             Some(previous) if previous >= left => left = previous + 1\n   |                                                        ^\n\nerror[type-mismatch]: this arm has type (), but Int is required here\n  --> ...:20:18\n20 |             _ => {}\n   |                  ^^",
+          "law_checked": "spec/04-expressions-and-control-flow.md line 110: assignments \"are statements and evaluate to `()`\"; spec/06-pattern-matching.md line 12: \"Arms are `pattern => expression`, or `pattern => { block }` where an arm needs several steps, separated by newlines or commas.\" The rejection is law. When I read AUTHORING.md its Two Sum example still spelled `None => seen[numbers[i]] = i`, which I copied; the guide was corrected concurrently at 00:30:57 (block-wrapped example plus a new gotcha row at line 143), so no docs gap remains.",
+          "classification": "author_error_fixed",
+          "workaround": "Expression-form match, which reads better anyway: `left = match last_seen[c] { Some(previous) if previous >= left => previous + 1, _ => left }`. A block-wrapped arm `=> { left = previous + 1 }` is also accepted (verified in scratch).",
+          "known_finding_id": ""
+        },
+        {
+          "summary": "One statement-in-arm mistake draws three diagnostics; the first is anchored on the `match` keyword as unused-result and the third on the innocent sibling arm as type-mismatch, and none says the arm needs `{ ... }`. Minimal repro at probes/lc3_arm_assignment_cascade.wzi.",
+          "snippet": "fn f(o: Int?) -> Int {\n    var left = 0\n    match o {\n        Some(p) if p >= left => left = p + 1\n        _ => {}\n    }\n    left\n}",
+          "observed": "error[unused-result]: this Int value is unused \u2014 a discarded value is written `let _ = ...`\n  --> ...probes/lc3_arm_assignment_cascade.wzi:12:5\n12 |     match o {\n   |     ^^^^^^^^^\n\nerror[expected]: expected a newline or `,` between match arms\n  --> ...:13:38\n13 |         Some(p) if p >= left => left = p + 1\n   |                                      ^\n\nerror[type-mismatch]: this arm has type (), but Int is required here\n  --> ...:14:14\n14 |         _ => {}\n   |              ^^\n\nIdentical three-error shape in nine scratch variants: name or index target, first or last arm, sibling arm `return` or `{}`, inside or outside a loop. Only the block-wrapped spelling checks.",
+          "law_checked": "spec/08-strings.md states the principle for the analogous case: \"A spec that is wrong for its type draws one diagnostic, not one per rule it breaks\" and, for a bad hole, \"what the parser then finds wrong with it is about a program nobody wrote; those complaints go with the reading, and the one diagnostic that remains names the brace.\" No chapter promises the same for arms, so this is a gap rather than a contradiction.",
+          "classification": "gap",
+          "workaround": "None needed once the middle diagnostic is read; write the arm as an expression or wrap it in a block. Expected: a single error at the `=` with a fix-it that wraps the arm in `{ }`.",
+          "known_finding_id": ""
+        }
+      ],
+      "repair": null,
+      "judge": null,
+      "findings": [],
+      "notes": "Cycle 1 failed on the arm-assignment mistake; cycle 2 was clean on all four commands (fmt rewrote nothing, VM 0.194 s); cycle 3 was a header-only edit to name the probe, clean again (VM 0.210 s, tree-walk clean, same answers on both backends). The whole-file VM time includes both large cases: 50,000 characters cycling a 26-letter alphabet (answer 26) and 20,000 distinct code points repeated twice (answer 20,000). The adversarial test \"window start never moves backward\" pins the classic bug where left is set to previous + 1 unconditionally (\"abba\" must be 2, not 3). AUTHORING.md was edited by another session while I worked (00:30:57); the version I first read carried the bare-assignment spelling that cost me cycle 1, the current version documents the fix, so I report it as my own error rather than a docs gap. Nine scratch variants in the scratchpad established that the rejection is uniform and only the cascade is new; they were not added under probes/, only the single minimal repro was.",
+      "workflows": [
+        "wf_3382c341-519"
+      ]
+    },
+    {
+      "file": "lc0015_three_sum.wzi",
+      "id": 15,
+      "slug": "three_sum",
+      "title": "3Sum",
+      "difficulty": "Medium",
+      "category": "Two Pointers",
+      "status": "pass",
+      "iterations": 2,
+      "test_count": 5,
+      "large_test_seconds": 2.959,
+      "wizzy_loc": 34,
+      "python_loc_estimate": 21,
+      "modeling_notes": "No linked list, tree, graph, or design class is involved. A triplet is modeled as a tuple (Int, Int, Int) rather than a List<Int>: the size is fixed, and tuples derive Eq, Ord, and Hash, so tests compare answers directly with ==, check monotone order with previous < t, and put triplets in a Set<(Int, Int, Int)> without any comparator or import. The answer is a List<(Int, Int, Int)>. The function works on a sorted copy (let xs = numbers.sorted()) so value semantics leave the caller's list untouched and no inout is needed; the sweep is the canonical sort plus outer index with duplicate skipping plus two pointers, O(n log n + n^2), fully iterative so WZA-001 and WZA-002 do not apply. The brute-force reference three_sum_brute (O(n^3) into a Set) is a test helper, not part of the solution.",
+      "missing_prelude": [],
+      "wizzy_cleaner": [
+        "Tuple triplets with derived Eq/Ord/Hash: `three_sum(...) == [(-1, -1, 2), (-1, 0, 1)]`, `previous < t`, and `Set<(Int, Int, Int)>` all work with no comparator, no imports, and no dedup helper; Rust needs a HashSet import or sort+dedup and Go has no tuples at all, so it would need a struct and a hand-written comparator.",
+        "`let xs = numbers.sorted()` plus value semantics gives a private sorted copy in one expression with no question of whether the caller's list was mutated (Python's sorted vs sort, Go's explicit copy before slices.Sort); `filled(3000, 0)` and `for (a, b, c) in`-style destructuring keep the tests short."
+      ],
+      "wizzy_worse": [
+        "Mandatory braces and the formatter's one-statement-per-line rule expand the two pointer-advancing dedup loops to three lines each (`while lo < hi && xs[lo] == xs[lo - 1] { lo += 1 }` cannot stay on one line), which is most of the 34 vs 21 line gap against Python; Rust and Go allow the one-liner.",
+        "Reading fields back out of a tuple needs `let (a, b, c) = t` because there is no `.0`; minor, but Python and Rust index tuples directly."
+      ],
+      "friction": [],
+      "repair": null,
+      "judge": null,
+      "findings": [],
+      "notes": "Cycle 1 was clean on fmt, check, VM test, and tree-walk test at the first attempt; cycle 2 only re-verified after adding one non-vacuity assertion (`expected.contains((-11, 0, 11))`) to the brute-force cross-check test, and fmt reported 0 of 1 files changed, so the formatted form is stable. Whole-file wall time: VM 2.96 s, tree-walk 12.73 s. The large test feeds 3001 distinct values (every integer in -1500..=1500, scrambled by k * 1237 mod 3001) and asserts exactly m*m/2 = 1,125,000 triplets, derived from the 3m^2 + 3m + 1 ordered zero-sum triples in [-m, m]^3 minus (0, 0, 0) and the 6 * floor(m/2) two-equal triples, divided by 6; each triplet is then checked to sum to zero, be strictly increasing, and be lexicographically after the previous one, which proves uniqueness. The adversarial test includes filled(3000, 0) (dedup on a maximal all-zero input), all-positive and all-negative inputs, and the constraint extremes at plus and minus 100000. No test was weakened, no probe was written, and no known finding applied. The only non-Wizzy hiccup was that `bc` is absent on the machine for timing; shell arithmetic on date +%s%N was used instead.",
+      "workflows": [
+        "wf_3382c341-519"
+      ]
+    },
+    {
+      "file": "lc0023_merge_k_sorted_lists.wzi",
+      "id": 23,
+      "slug": "merge_k_sorted_lists",
+      "title": "Merge k Sorted Lists",
+      "difficulty": "Hard",
+      "category": "Linked List",
+      "status": "pass",
+      "iterations": 1,
+      "test_count": 5,
+      "large_test_seconds": 0.377,
+      "wizzy_loc": 55,
+      "python_loc_estimate": 28,
+      "modeling_notes": "Linked list is the recursive enum `enum ListNode { End, Node(Int, ListNode) }`; node identity is irrelevant to this problem so no arena was needed. Algorithm is the canonical min-heap of (value, list index) over `Heap<(Int, Int)>`, O(N log k), with `var remaining = lists` holding each list's unconsumed tail and `remaining[i] = remaining[i].tail()` advancing it (no exclusivity complaint since it is an assignment, not an inout call). Because a cons list can only be extended at the front, the merged values are collected into a `List<Int>` and folded back into a ListNode by prepending in reverse (`from_list`), which is O(N) and avoids recursion entirely; that intermediate list is the one concession the persistent-list model forces compared to a Python dummy-head append, and it is inherent to cons lists, not to Wizzy. Every traversal (`to_list`, the merge loop) is a `loop` over a `var` cursor reassigned to the tail, so the 4,000-frame limit (WZA-001, WZA-002) is never approached; the file says so in its header. Small helpers `head` and `tail` returning `Int?` and `ListNode` let the merge loop read as `?? continue` / `?? break` guards instead of nested matches with empty arms. A scratchpad probe built, walked, compared (derived Eq), rendered (Show), and dropped chains of 200,000 and 1,000,000 nodes on both backends without any runtime recursion failure (VM 1.1 s, tree-walk 4.1 s for the whole probe), so no bug probe was filed.",
+      "missing_prelude": [
+        "reverse",
+        "enumerate"
+      ],
+      "wizzy_cleaner": [
+        "The merge loop's guards `let (value, i) = pending.pop() ?? break` and `let next = remaining[i].head() ?? continue` read better than Python's `while heap:` plus `if lists[i]:` and than Rust's `while let Some(..)` with an inner `if let`; absence is one Option and one operator, with no sentinel None node.",
+        "The linked list is three lines of enum and the heap of tuples orders lexicographically with nothing written (no Ord impl, no comparator, no heapq tuple trick), which is shorter than Rust's `Option<Box<ListNode>>` plus `BinaryHeap<Reverse<..>>` and Go's container/heap interface boilerplate."
+      ],
+      "wizzy_worse": [
+        "A cons-list enum cannot be appended to in forward order, so the merge must collect values into a List<Int> and rebuild by prepending back to front; Python, Go, and Rust splice the existing nodes onto a dummy head in O(1) per node with no intermediate list and no re-allocation.",
+        "Without `reverse` or `enumerate` the two helper loops use index arithmetic (`values[n - 1 - k]`, `for i in 0..remaining.len()`) where Python writes `reversed(values)` and `enumerate(lists)`; the Wizzy solution is about twice the Python line count, mostly from head/tail/from_list/to_list scaffolding that Python's class with attributes does not need."
+      ],
+      "friction": [
+        {
+          "summary": "No `reverse` on List; building a cons list front to back from a List<Int> needs a reversed walk",
+          "snippet": "fn backwards(values: List<Int>) -> List<Int> {\n    values.reverse()\n}",
+          "observed": "error[unknown-method]: no in-scope function `reverse` takes List<Int> first\n --> missing_reverse.wzi:4:12\n4 |     values.reverse()\n  |            ^^^^^^^",
+          "law_checked": "spec/03 Collections lists the core List functions (push, pop, len, contains, map, filter, swap, sort, sort_by_key, sorted, concat, index_of, insertion_point, min, max, join); prelude-inventory.md has no reverse. spec/04: \"Ranges never count down: for over b..a with b > a is empty, not reversed.\"",
+          "classification": "gap",
+          "workaround": "Index arithmetic: `for k in 0..n { out = Node(values[n - 1 - k], out) }` in from_list. Did not cost a verify cycle; recorded because AUTHORING.md asks for every missed prelude function.",
+          "known_finding_id": ""
+        },
+        {
+          "summary": "No `enumerate` on List; seeding the heap with (value, list index) pairs falls back to an index loop",
+          "snippet": "for (i, v) in values.enumerate() {\n    out.push((i, v))\n}",
+          "observed": "error[unknown-method]: no in-scope function `enumerate` takes List<Int> first\n --> missing_enumerate.wzi:5:26\n5 |     for (i, v) in values.enumerate() {\n  |                          ^^^^^^^^^",
+          "law_checked": "spec/04: \"for x in e iterates a List<T>, Set<T>, or Deque<T> (binding each element by value), a range, or a Map<K, V>\"; no indexed form. prelude-inventory.md has no enumerate.",
+          "classification": "gap",
+          "workaround": "`for i in 0..remaining.len() { let value = remaining[i].head() ?? continue ... }`. Did not cost a verify cycle; recorded because AUTHORING.md asks for every missed prelude function.",
+          "known_finding_id": ""
+        }
+      ],
+      "repair": null,
+      "judge": null,
+      "findings": [],
+      "notes": "All four verify commands were clean on the first cycle (fmt rewrote nothing, check --deny-warnings ok, 5/5 tests on VM and tree-walk). Whole-file wall time: VM 0.377 s, tree-walk 1.373 s. Tests: LeetCode examples (including [] and [[]]); single list and lists of only End; duplicates, negatives, extreme values, uneven lengths; adversarial 4,000-list input where 2,000 five-node lists interleave so every pop switches lists, with an empty list between each pair; large 50,000-node input (250 lists of 200, interleaved), five times the LeetCode maximum. No test was weakened, no finding was hit, no probe file was written. Header reads Status: pass, Findings: none. Scratch probes for the deep-chain check and the two missing-prelude diagnostics live in the session scratchpad, not under evals/.",
+      "workflows": [
+        "wf_3382c341-519"
+      ]
+    },
+    {
+      "file": "lc0033_search_in_rotated_sorted_array.wzi",
+      "id": 33,
+      "slug": "search_in_rotated_sorted_array",
+      "title": "Search in Rotated Sorted Array",
+      "difficulty": "Medium",
+      "category": "Binary Search",
+      "status": "pass",
+      "iterations": 1,
+      "test_count": 5,
+      "large_test_seconds": 0.227,
+      "wizzy_loc": 25,
+      "python_loc_estimate": 17,
+      "modeling_notes": "The input is a flat rotated array, so it is modeled as a plain List<Int> with no node structure. The solution is the canonical one-pass iterative binary search (decide which half around mid is sorted, then whether target lies inside that half), O(log n) time and O(1) extra space. Because it is iterative there is no recursion depth, so WZA-001 and WZA-002 do not apply; the header says so. The answer is Int? (None for absent) instead of LeetCode's -1 sentinel. A small top-level helper rotated(n, pivot) builds test inputs with values 0, 3, 6, ... so that 3j + 1 is always a target that falls strictly between two elements; the expected index of value 3j is (j - pivot + n) % n. Tests: the three LeetCode examples; empty, single, and two-element lists; an exhaustive sweep of every pivot for n in 1..=8 checking every present value and every in-between and out-of-range absent value; unrotated and negative-valued lists; and a 20,000-element list rotated at 12345 where every element is searched for plus three absent targets (about 300k inner-loop iterations, which would take minutes if the search degraded to linear).",
+      "missing_prelude": [],
+      "wizzy_cleaner": [
+        "Int? return with None for absent reads better than LeetCode's -1 sentinel and the tests compare Option values structurally: assert search(xs, v) == Some(i) prints both sides on failure.",
+        "Signed 64-bit Int means hi = mid - 1 at mid == 0 and hi = nums.len() - 1 on an empty list are simply -1, so the loop guard lo <= hi needs none of the usize underflow care a Rust version needs; the test blocks live inline next to the function with no harness."
+      ],
+      "wizzy_worse": [
+        "Comparison operators do not chain (spec/04), so Python's nums[lo] <= target < nums[mid] becomes nums[lo] <= target && target < probe, and mandatory braces make the nested if/else about eight lines longer than the Python; Go reads the same as Wizzy here.",
+        "The formatter keeps else { if ... } as a nested block rather than offering an else-if collapse, which is correct but means the four-way branch is visually deeper than it is in Python."
+      ],
+      "friction": [],
+      "repair": null,
+      "judge": null,
+      "findings": [],
+      "notes": "All four commands were clean on the first verify cycle: wzi fmt rewrote nothing (fmt --check also exits 0), check --deny-warnings reports ok, wzi test passes 5/5 in 0.227s wall on the VM, and wzi test --tree-walk passes 5/5 in 1.076s wall. No backend disagreement, no crash, no diagnostic, so no probe file was written and the header reads Status: pass, Findings: none. wizzy_loc 25 counts fn search only; the rotated test helper adds 7 more non-test lines. Verification ran through Git Bash with absolute paths; the only tooling hiccup was the shell lacking bc for timing, which was replaced with awk and is unrelated to Wizzy.",
+      "workflows": [
+        "wf_3382c341-519"
+      ]
+    },
+    {
+      "file": "lc0042_trapping_rain_water.wzi",
+      "id": 42,
+      "slug": "trapping_rain_water",
+      "title": "Trapping Rain Water",
+      "difficulty": "Hard",
+      "category": "Two Pointers",
+      "status": "pass",
+      "iterations": 1,
+      "test_count": 5,
+      "large_test_seconds": 0.167,
+      "wizzy_loc": 19,
+      "python_loc_estimate": 13,
+      "modeling_notes": "No linked structure needed. The input is a plain List<Int> taken by value; the two pointers are `var lo`/`var hi` Ints with `var lo_max`/`var hi_max` running bounds, so the canonical O(n) time, O(1) extra space algorithm maps directly. `height.len() - 1` on an empty list is -1 and `while lo < hi` is then false, so the empty and single-bar cases need no guard. The cross-check reference `trap_by_bounds` uses two `filled(n, 0)` lists for prefix and suffix maxima; the suffix pass indexes as `n - 1 - k` because ranges never count down (spec/04). Random inputs come from a 64-bit-safe LCG in `pseudo_random_heights` (state < 2^31, multiplier ~2^30, no overflow trap).",
+      "missing_prelude": [
+        "reversed range iteration (the suffix-maximum scan is written as `for k in 0..n { let i = n - 1 - k }`; already listed in AUTHORING.md, cost no verify cycle)"
+      ],
+      "wizzy_cleaner": [
+        "Inline `test` blocks with `assert trap(xs) == 6` that print both sides on failure need no framework, no import, and no separate file; Rust needs `#[cfg(test)] mod tests { use super::*; #[test] fn ... }` and Go needs a `_test.go` file with `t.Errorf` boilerplate.",
+        "`var hi = height.len() - 1` on an empty list is simply -1 and the `while lo < hi` loop handles the empty and single-bar cases with no guard, as in Python; Rust's `usize` forces `if height.is_empty() { return 0 }` or `saturating_sub`, and idiomatic Go still guards."
+      ],
+      "wizzy_worse": [
+        "The suffix-maximum scan is `for k in 0..n { let i = n - 1 - k }` because ranges never count down; Python has `range(n - 1, -1, -1)`, Rust has `(0..n).rev()`, Go has `for i := n - 1; i >= 0; i--`.",
+        "Four separate `var` lines for the four counters versus Python's `lo_max = hi_max = water = 0`; the 19 Wizzy lines versus 13 Python lines are almost entirely declarations and closing braces, the algorithm body is line-for-line the same."
+      ],
+      "friction": [],
+      "repair": null,
+      "judge": null,
+      "findings": [],
+      "notes": "All four commands were clean on the first cycle: `wzi fmt` reported \"formatted 0 of 1 file\" (hand-written layout was already canonical), `check --deny-warnings` ok, VM `test` 5 passed in 0.167 s wall, `test --tree-walk` 5 passed with identical results. The five test blocks carry 19 assertions: both LeetCode examples; empty, single, two-bar, and all-zero inputs; ten adversarial shapes (monotone up and down, plateau, peak, equal walls, alternating ties that exercise the `else` branch on equal heights, the 100000 ceiling); five pseudo-random 2000-element inputs cross-checked against the independent prefix/suffix reference; and a large test with a 100,000-element sawtooth checked against the closed form 999 * 4950 plus a 50,002-element valley checked against 5000 * 50000 (answer 250,000,000, exercising 64-bit sums). No diagnostic, crash, wrong answer, or backend divergence was observed, so no probe was written. Header lines read \"Status: pass\" and \"Findings: none\". The 19-line count is `trap` alone; with the reference implementation and the LCG generator (test support that sits outside test blocks) the non-test line count is 49.",
+      "workflows": [
+        "wf_3382c341-519"
+      ]
+    },
+    {
+      "file": "lc0049_group_anagrams.wzi",
+      "id": 49,
+      "slug": "group_anagrams",
+      "title": "Group Anagrams",
+      "difficulty": "Medium",
+      "category": "Arrays & Hashing",
+      "status": "pass",
+      "iterations": 1,
+      "test_count": 4,
+      "large_test_seconds": 0.47,
+      "wizzy_loc": 22,
+      "python_loc_estimate": 12,
+      "modeling_notes": "Not a linked-list, tree, or graph problem. Groups are a List<List<String>> in first-appearance order, and a Map<List<Int>, Int> maps each word's 26-entry letter-count key (a hashable List<Int> value, allowed by spec/10 structural derivation) to the index of its group. This avoids the verified Map-of-lists idiom (var g = m[k] ?? []; g.push(x); m[k] = g), which copies the whole group on every append under value semantics and would make an all-anagrams input O(n^2); groups[i].push(word) through the nested index place is amortized O(1). Group order and member order are fixed to first appearance so tests compare exact values; LeetCode accepts any order. No recursion, so WZA-001 and WZA-002 do not apply.",
+      "missing_prelude": [
+        "Map entry access that mutates a stored value in place (m[k].push(v) or Map.get_or_insert), so a Map<K, List<V>> can append without the copy-back idiom",
+        "sum on List<Int> (the large test tallies group sizes with a var and +=)",
+        "chr-style shorthand: character() answers Option<String> and needs .unwrap() when building letters from code points"
+      ],
+      "wizzy_cleaner": [
+        "A List<Int> is a first-class hashable key: Map<List<Int>, Int> needs no tuple(...) conversion (Python), no [u8; 26] versus Vec<u8> cloning decision (Rust), and no string encoding of the key that Go forces because slices are not comparable",
+        "match slot[key] { Some(i) => groups[i].push(word) None => { ... } } does one lookup and mutates through the nested index place directly, where Python does `if key in slot` plus a second lookup and Go needs an ok-check plus a re-slice"
+      ],
+      "wizzy_worse": [
+        "No entry API on Map: appending to a Map<K, List<V>> in place is impossible (m[k] is V?, and the m[k] ?? [] copy-back is O(group) per insert), so the solution needs the group-index indirection that Python's defaultdict(list) and Rust's entry().or_default().push() make a one-liner",
+        "Test data construction is verbose: a letter from a code point is (n + \"a\".code_point()).character().unwrap(), rotating a string is concat(cs.slice(cut..len), cs.slice(0..cut)).join(\"\"), and totals need a var plus += for lack of sum"
+      ],
+      "friction": [],
+      "repair": null,
+      "judge": null,
+      "findings": [],
+      "notes": "All four commands (fmt, check --deny-warnings, test, test --tree-walk) were clean on the first cycle; VM run 0.47 s for the whole file (three runs: 0.467, 0.470, 0.462), tree-walk 1.32 s. Tests: LeetCode examples (including [\\\"\\\"] and [\\\"a\\\"]), empty input and lone words, adversarial keys (equal code-point sums like ac/bb, repeated letters, prefixes, duplicate words, 78-char rotations), and a 10,000-word large input of 13-letter words that collapse into exactly 220 groups, checked by count, total size, per-group key homogeneity, distinct keys across groups, and known group sizes (10, 30, max 60). wizzy_loc 22 counts letter_counts and group_anagrams only; two test-support helpers (rotated, digits_word) add 14 more non-test lines. fmt only re-wrapped long list literals and the two multi-line asserts. No probes written because no suspected compiler bug appeared.",
+      "workflows": [
+        "wf_3382c341-519"
+      ]
+    },
+    {
+      "file": "lc0051_n_queens.wzi",
+      "id": 51,
+      "slug": "n_queens",
+      "title": "N-Queens",
+      "difficulty": "Hard",
+      "category": "Backtracking",
+      "status": "pass",
+      "iterations": 1,
+      "test_count": 5,
+      "large_test_seconds": 1.98,
+      "wizzy_loc": 51,
+      "python_loc_estimate": 19,
+      "modeling_notes": "No linked list, tree, or graph is involved. The mutable design is a `struct Search` holding the partial placement (queen column per row in a `List<Int>`, plus `List<Bool>` occupancy for the n columns, 2n-1 diagonals indexed by row + col, and 2n-1 anti-diagonals indexed by row - col + n - 1) and the accumulated `List<List<String>>` of boards. `fn place(search: inout Search, row: Int)` recurses row by row and is dot-called as `search.place(row + 1)`, so the state is one value threaded by call-by-value-result rather than five `inout` parameters or closure-captured sets. Bool lists were chosen over bitmasks because Wizzy spells bit operations as functions (`bit_and`, `shl`), which read worse than `search.columns[col]` for the same O(1) test. Boards accumulate inside the struct; the inout copy-in/write-back showed no measurable cost (about 166,000 `place` calls at n = 11 run in under 2 s on the VM, 9 s on the tree walker). Recursion depth is n (at most 11 in the tests), so WZA-001 and WZA-002 are not approached. Exclusivity was exercised deliberately: `search.boards.push(render(search.queens, search.n))` passes `search.boards` inout while reading sibling fields in the same call, and the checker accepted it as the spec's statically distinct fields rule says it should. Test support is an independent `is_valid` board checker (one queen per row and column, no shared diagonal), a `Set<List<String>>` distinctness count, and the known solution counts 1, 0, 0, 2, 10, 4, 40, 92, 352, 724, 2680 for n = 1 to 11.",
+      "missing_prelude": [
+        "all",
+        "enumerate"
+      ],
+      "wizzy_cleaner": [
+        "The `inout Search` struct dot-called as `search.place(row + 1)` makes the backtracking state one explicit value with exact copy semantics, where Python closes over nonlocal sets, Rust threads several `&mut` parameters, and Go leans on closure or package state.",
+        "`render_row` returning `\"{left}Q{right}\"` and `queens.map(fn(col) { render_row(col, n) })` is as short as Python's comprehension and needs no strings.Builder as Go does."
+      ],
+      "wizzy_worse": [
+        "No string `+` means `\".\" * c + \"Q\" + \".\" * (n - c - 1)` becomes two `let` bindings plus an interpolation, and the struct field paths (`search.diagonals[diagonal] = true`) run longer than Python's `d1.add(row + c)`.",
+        "Without `all` or `enumerate`, `all_valid` and `is_valid` fall back to explicit index loops where Python writes `all(...)` and Rust `.iter().all(...)`; Go is equally verbose here. The struct declaration and constructor also add about 15 lines Python never writes, which is most of the 51 vs 19 gap."
+      ],
+      "friction": [],
+      "repair": null,
+      "judge": null,
+      "findings": [],
+      "notes": "All four commands were clean on the first cycle. `wzi fmt` rewrote the three-term `if` condition into the leading-`||` continuation form and collapsed the two-line expected list literal; both are canonical per spec chapter 01. The whole-file VM run was 1.98 s and the tree walker 9.0 s, with the large test (n = 10 and n = 11, 724 and 2,680 boards, every board validated and counted distinct) dominating both. VM and tree walker agreed on every assertion. No compiler defect, no diagnostic, and no known finding was hit, so no probe was written and the header reads `Status: pass` and `Findings: none`. The line count of 51 covers the struct through `solve_n_queens`; the three test-support checker functions add 49 more, which a Python solution would not include either.",
+      "workflows": [
+        "wf_3382c341-519"
+      ]
+    },
+    {
+      "file": "lc0076_minimum_window_substring.wzi",
+      "id": 76,
+      "slug": "minimum_window_substring",
+      "title": "Minimum Window Substring",
+      "difficulty": "Hard",
+      "category": "Sliding Window",
+      "status": "pass",
+      "iterations": 3,
+      "test_count": 4,
+      "large_test_seconds": 1.4,
+      "wizzy_loc": 41,
+      "python_loc_estimate": 20,
+      "modeling_notes": "Strings are modeled as `List<String>` of one-code-point strings from `s.chars()`, computed once outside the loop because `len()` and `slice()` on String are O(n) by code point (spec/08). The requirement counts are a `Map<String, Int>` keyed by character, built with `need[c] = (need[c] ?? 0) + 1`; a key present in the map means the character is in t, so absence via `need[c] ?? return 0` replaces a membership test. The window is a half-open `(Int, Int)?` over character indices, `None` until the first complete window, replaced only on a strictly smaller width so the earliest minimal window wins; the answer is `s.slice(a..b)` by code point, so non-ASCII input (tested with `\"h\u00e9llo w\u00f6rld\"`) slices correctly. The two mutations of the count map are top-level `inout` helpers `admit` and `release`, dot-called on the `var` map, each answering the delta to `missing` (1 or 0) rather than mutating two places at once, which keeps the main loop to `missing -= need.admit(chars[right])` and `missing += need.release(chars[left])`. Result is `String?` instead of the LeetCode empty-string sentinel; an empty t answers `Some(\"\")`, the empty window. No recursion, so WZA-001 and WZA-002 do not apply.",
+      "missing_prelude": [],
+      "wizzy_cleaner": [
+        "`let n = need[c] ?? return 0` folds the membership test, the lookup, and the early exit into one line; Python needs Counter or a defaultdict and a separate `if c in need`, Go needs the two-value map read, Rust needs `match map.get_mut(&c)`.",
+        "`let (a, b) = best ?? return None` then `Some(s.slice(a..b))` states the contract exactly: no empty-string sentinel, no `best is None` branch, and the caller cannot forget the no-window case.",
+        "`need.admit(c)` and `need.release(c)` are plain functions dot-called on a `var` map: helper methods on a built-in type without a class, an extension trait, or a receiver struct."
+      ],
+      "wizzy_worse": [
+        "Characters are `String` values, so every window step hashes a one-character string in a `Map<String, Int>` where Python hashes an interned single char and Go/Rust would index a `[256]int` or `[u8]` table; `chars()` also materializes a `List<String>` up front, and the whole file takes about 1.4 s on the VM (4.1 s tree-walk) for roughly 400k characters of input across the large test.",
+        "The index loop `for right in 0..chars.len()` with `chars[right]` and a separately tracked `left` is the same as Go and Rust, but Python's `enumerate(s)` and `s[left]` read one line shorter, and there is no `enumerate` in the prelude (not reached for here because both indices are needed anyway)."
+      ],
+      "friction": [
+        {
+          "summary": "Wrote the inout modifier before the parameter name (Swift and C# habit); Wizzy places it after the colon, before the type. Cost the first verify cycle (fmt and check both failed).",
+          "snippet": "fn admit(inout need: Map<String, Int>, c: String) -> Int {",
+          "observed": "error[keyword-name]: `inout` is a keyword and cannot be used as a name\n  --> evals/leetcode/problems/lc0076_minimum_window_substring.wzi:43:10\nerror[expected]: expected `:`\n  --> ...:43:16\nerror[expected]: expected `)`\n  --> ...:43:20\nerror[expected]: expected `{`\nerror[expected-expression]: expected an expression\nerror[expected]: expected a newline to end the statement\n(six diagnostics per helper under fmt; check added error[unknown-type]: cannot find type `need`, error[unknown-name]: cannot find `need` \u2014 did you mean `peek`?, error[type-mismatch]: this expression has type Int, but () is required here on `?? return 0`, and error[unused-result] on the tail `if n > 0 { 1 } else { 0 }`, fourteen per helper in all, plus arity and type-mismatch errors at both call sites)",
+          "law_checked": "spec/05 \"inout parameters\": the example reads `fn push_twice(list: inout List<Int>, x: Int)`; the modifier follows the colon and precedes the type. Line 17 of the same chapter: \"`inout` remains a plain name because writeback...\" is about a different position.",
+          "classification": "author_error_fixed",
+          "workaround": "fn admit(need: inout Map<String, Int>, c: String) -> Int  (same for release). The first diagnostic is correct; a fix-it suggesting `name: inout Type` would have saved the cascade, since the prefix position is the common habit from other languages.",
+          "known_finding_id": ""
+        },
+        {
+          "summary": "In a throwaway idiom probe (deleted after use) I put a bare assignment as a match-arm body; assignment is not an expression, so the arm needs a block. Cost one probe run, not a verify cycle on the solution file.",
+          "snippet": "match need[c] {\n    Some(n) => need[c] = n - 1\n    None => {}\n}",
+          "observed": "error[expected]: expected a newline or `,` between match arms\n  --> evals/leetcode/problems/lc0076_tmp_idiom_probe.wzi:13:28\n13 |         Some(n) => need[c] = n - 1\n   |                            ^\nplus cascaded: error[unused-result]: this Option<Int> value is unused \u2014 a discarded value is written `let _ = ...` (on the `match`), warning[unused-binding]: `n` is never used, and error[type-mismatch]: this arm has type (), but Option<Int> is required here (on `None => {}`)",
+          "law_checked": "spec/06: \"Arms are `pattern => expression`, or `pattern => { block }` where an arm needs several steps\"; spec/04: \"Wizzy is expression-oriented: `if`, `match`, and blocks are expressions. Loops are statements.\" Assignment is described only in spec/02 as reassignment of a `var`, never as an expression.",
+          "classification": "author_error_fixed",
+          "workaround": "Some(n) => { need[c] = n - 1 } with None => {} checks and passes on both backends (verified). The solution avoids the arm entirely with `let n = need[c] ?? return 0`. The diagnostic points at the `=` but does not say that assignment is a statement and the arm wants a block.",
+          "known_finding_id": ""
+        }
+      ],
+      "repair": null,
+      "judge": null,
+      "findings": [],
+      "notes": "Four test blocks hold 20 assertions: the three LeetCode examples; empty s, empty t, missing char, single-char window, t longer than s; multiplicity (`\"baaa\"/\"aab\"`, `\"bbaac\"/\"abc\"`), a tie (`\"abba\"/\"ab\"` answers the earliest `\"ab\"`), a whole-string window, a char absent from s, and a non-ASCII case (`\"h\u00e9llo w\u00f6rld\"/\"\u00f6l\"` answers `\"\u00f6rl\"`); the large block runs `\"abcdefghij\".repeat(10000)` (100k chars) twice, a 100,001-char `a...ba...a`, a 100,000-char `a...ab` that forces 99,998 releases in one contraction, and a 100k-char no-answer case. VM wall time for the whole file 1.26 to 1.41 s over four runs; tree-walk 4.07 s. A negative control (temporarily expecting `Some(\"BANX\")`) failed with `panic: assertion failed: Some(\"BANC\") == Some(\"BANX\")`, confirming `Option<String>` equality discriminates; the file was restored and re-verified. Two idioms verified on a throwaway probe and deleted: `need[c] = (need[c] ?? 0) + 1` is accepted with no exclusivity error, so WZA-003 does not extend to an index assignment whose right side reads the same map; and `None => {}` is a valid no-op arm when the other arm is a block. No compiler bug, crash, wrong answer, or VM versus tree-walk difference appeared, so no probe file under probes/ was written. Iteration count: cycle 1 failed at fmt/check on the inout spelling; cycle 2 all four clean; cycle 3 (after adopting the one-line tally) all four clean. Other lc*.wzi files appeared in problems/ during this session from parallel work and were not touched.",
+      "workflows": [
+        "wf_3382c341-519"
+      ]
+    },
+    {
+      "file": "lc0102_binary_tree_level_order_traversal.wzi",
+      "id": 102,
+      "slug": "binary_tree_level_order_traversal",
+      "title": "Binary Tree Level Order Traversal",
+      "difficulty": "Medium",
+      "category": "Trees",
+      "status": "pass",
+      "iterations": 4,
+      "test_count": 6,
+      "large_test_seconds": 0.461,
+      "wizzy_loc": 47,
+      "python_loc_estimate": 31,
+      "modeling_notes": "The binary tree is a recursive struct `Tree { value: Int, left: Tree?, right: Tree? }` and the root is `Tree?`; `Option` children give the recursion its base case exactly as spec/03 describes, and there is no node identity to preserve, so no arena was needed. The traversal is the textbook iterative BFS: a `Deque<Tree>` queue, `for _ in 0..queue.len()` to peel one level at a time, and `queue.push_back(child ?? continue)` over `[node.left, node.right]` to enqueue present children; nodes are pushed by value, which copy-on-write makes O(1). Tests deserialize LeetCode's level-order arrays (`List<Int?>`, None for null) with a two-pass builder: a prefix count of non-null entries (`ranks`), then a recursive `subtree` that places the children of the k-th non-null entry at positions 1 + 2k and 2 + 2k, depth equal to tree height. A separate iterative `chain(n)` helper builds the 100,000-deep right chain by wrapping from the leaf upward, so the deep adversarial case never recurses.",
+      "missing_prelude": [
+        "last"
+      ],
+      "wizzy_cleaner": [
+        "`queue.push_back(child ?? continue)` and `queue.push_back(root ?? return levels)` fold the null checks that Python (`if child:`), Go (`if child != nil`) and Rust (`if let Some(c)`) spell as separate statements; the whole BFS body is 15 lines with no branch that only tests for absence.",
+        "A node goes onto the deque by value with no ownership ceremony: Rust's idiomatic LeetCode tree is `Option<Rc<RefCell<TreeNode>>>` with `.borrow()` and `Rc::clone` at every step, while Wizzy's `Tree?` plus copy-on-write reads like Python and is still checked like Rust; structural `==` on `List<List<Int>>` in `assert` prints both sides on failure without `assert_eq!` or `reflect.DeepEqual`."
+      ],
+      "wizzy_worse": [
+        "Reaching an element of `List<Int?>` by position needs `(encoded.get(i) ?? None) ?? return None` to get through `Option<Option<Int>>`, where Python writes `if i >= len(a) or a[i] is None: return None`; and `wzi fmt` explodes an 11-element list literal that passes 90 columns into one element per line (13 lines for a one-line Python list), which makes test fixtures tall.",
+        "Struct construction has no field defaults, so a leaf is `Tree(value: -1000, left: None, right: None)` against Python's `TreeNode(-1000)`, and the prefix-count pass carries a manual `seen` counter because there is no `enumerate`/`scan`; `levels[99999]` stands in for a missing `last()`."
+      ],
+      "friction": [
+        {
+          "summary": "`spec` is a reserved identifier (claimed by the future contracts design), so naming the LeetCode serialization parameter `spec` was rejected at every one of its 16 uses.",
+          "snippet": "fn from_level_order(spec: List<Int?>) -> Tree? {\n    var ranks = List<Int>()\n    var seen = 0\n    for entry in spec {",
+          "observed": "error[reserved-word]: `spec` is reserved \u2014 contracts and ghost code are the verification dial, ADR-0036\n  --> evals/leetcode/problems/lc0102_binary_tree_level_order_traversal.wzi:39:21\n39 | fn from_level_order(spec: List<Int?>) -> Tree? {\n   |                     ^^^^\n(the same error repeated once per use of the name, 16 times, from fmt, check, test and test --tree-walk alike)",
+          "law_checked": "spec/01-lexical.md, Keywords: \"Claimed by recorded future designs (cannot be used as identifiers now): actor shared query fip component requires ensures spec deterministic\"",
+          "classification": "author_error_fixed",
+          "workaround": "Renamed the parameter and the test locals to `encoded`. Cost one verify cycle. Observation, not a bug: one error per use rather than one at the binding site makes a single rename look like 16 problems.",
+          "known_finding_id": ""
+        },
+        {
+          "summary": "The 4,000-frame call-depth limit caps how deep a tree the recursive LeetCode-serialization builder can produce, so the deepest tree built through `from_level_order` is 2,500 nodes and the 100,000-deep adversarial chain had to be built by a separate iterative helper.",
+          "snippet": "fn subtree(encoded: List<Int?>, ranks: List<Int>, i: Int) -> Tree? {\n    let value = (encoded.get(i) ?? None) ?? return None\n    let k = ranks[i]\n    let left = subtree(encoded, ranks, 1 + 2 * k)\n    let right = subtree(encoded, ranks, 2 + 2 * k)\n    Some(Tree(value, left, right))\n}",
+          "observed": "Not triggered: the 2,500-deep chain built recursively passed on both backends. The 100,000-deep chain was built iteratively by `fn chain(n: Int) -> Tree?` (a loop wrapping `Some(Tree(value: n - 1 - k, left: None, right: root))`) and level_order walked it in 0.33 s on the VM and 1.0 s on the tree walker; dropping the 100,000-deep nested value did not crash either backend.",
+          "law_checked": "spec/07-errors.md: \"A guest call stack deeper than 4,000 frames panics with `call depth limit reached`, on every backend, and no `checked_` form exists because the failure belongs to the call rather than to a value. ... The limit is fixed, not a tuning knob.\"",
+          "classification": "limitation",
+          "workaround": "The solution itself is an iterative BFS over a Deque, so only the test-side builder recurses; its inputs stay under 3,000 deep and the header says so. The deep adversarial case uses the iterative `chain` helper instead of the serialization builder.",
+          "known_finding_id": "WZA-002"
+        }
+      ],
+      "repair": null,
+      "judge": null,
+      "findings": [
+        "WZA-002"
+      ],
+      "notes": "All four commands are clean on the final file: fmt (no changes), check --deny-warnings ok, 6/6 on the VM in 0.461 s wall for the whole file, 6/6 on the tree walker in 2.49 s. Of the four verify cycles, cycle 1 failed only on the reserved word `spec`, cycle 2 was fully clean, cycle 3 failed because my own perl one-liner never inserted the `chain` helper (an `unknown-name` on `chain` that was my scripting error, not Wizzy), and cycle 4 was clean. No suspected compiler bug appeared, so no probe file was written under probes/: a scratch probe in the session scratchpad confirmed a 100,000-deep nested `Tree` value can be built, walked, and dropped on both backends, which is why that case was promoted into the problem file as the sixth test. The 47 non-test lines split into 22 for the struct plus `level_order` (the solution proper) and 25 for the three test-side builders (`from_level_order`, `subtree`, `chain`). The header's Findings line cites WZA-002 because the depth limit shaped the test design (WZA-001 is named alongside it in the header prose as the reason the limit must not be approached on the VM); no assertion was weakened.",
+      "workflows": [
+        "wf_3382c341-519"
+      ]
+    },
+    {
+      "file": "lc0104_maximum_depth_of_binary_tree.wzi",
+      "id": 104,
+      "slug": "maximum_depth_of_binary_tree",
+      "title": "Maximum Depth of Binary Tree",
+      "difficulty": "Easy",
+      "category": "Trees",
+      "status": "pass",
+      "iterations": 1,
+      "test_count": 6,
+      "large_test_seconds": 0.251,
+      "wizzy_loc": 94,
+      "python_loc_estimate": 55,
+      "modeling_notes": "The tree is a recursive struct `TreeNode { value: Int, left: TreeNode?, right: TreeNode? }`, exactly LeetCode's shape; spec/03 allows the recursion because Option bottoms it out, and the problem never needs node identity so no index arena is needed. Value semantics mean a parent cannot be patched after construction, so every builder is bottom-up: left_chain and zigzag fold a `var tree: TreeNode? = None` through a loop, perfect(depth) recurses only log n deep, and from_level_order reads LeetCode's serialization without a queue by noting that the k-th present slot's children sit at 2k+1 and 2k+2 (a rank prefix count plus one recursive node_at whose depth is the tree height, fine for the example trees). max_depth matches `Some(TreeNode(left, right, ..))` directly; max_depth_by_levels keeps the current level in a List<TreeNode> and builds the next one, needing no Deque. A scratch probe also confirmed that building, comparing with derived Eq, interpolating with Show, and dropping a 100,000-deep chain all work on both backends, so the runtime's own handling of deep values is not the problem; only guest recursion is.",
+      "missing_prelude": [
+        "flatten on Option<Option<T>> (items.get(at) on a List<Int?> answers Option<Option<Int>>, and ?? only peels one layer, so node_at needs a match on Some(Some(v)))",
+        "and_then on Option (same place; ?. cannot help because there is no member to chain)",
+        "a way to push an Option's payload into a List without a match (extend, or iterating an Option), which is the only reason push_present exists"
+      ],
+      "wizzy_cleaner": [
+        "The whole recursive answer is one match arm: `Some(TreeNode(left, right, ..)) => 1 + max(max_depth(left), max_depth(right))`. Python needs the `if root is None: return 0` guard plus attribute reads, Rust needs Option<Rc<RefCell<TreeNode>>> with borrow()/as_ref() ceremony, and Go needs nil checks on pointers.",
+        "Absence is explicit everywhere without sentinels: `let value = match items.get(at) { Some(Some(v)) => v, _ => return None }`, `?? return None`, and a `TreeNode?` field, and value semantics let a 100,000-node tree be built, compared with ==, and dropped with no Box/Rc/pointer plumbing at all."
+      ],
+      "wizzy_worse": [
+        "The 4,000-frame limit (WZA-002, and WZA-001 on the VM) turns a 3-line problem into two solutions: the iterative max_depth_by_levels plus push_present add 21 lines that Python (one setrecursionlimit call), Go, and Rust would not write, and the honest constraint-sized test survives only in a comment.",
+        "Small ergonomics around Option: pushing an Option's payload needs a match helper, Option<Option<Int>> from List<Int?>.get needs a two-level match because ?? peels one layer and ?. has nothing to chain, and wzi fmt expands `Some(TreeNode(...))` into a seven-line doubly nested block and pushes `== 3` onto its own continuation line under a long assert, which reads heavier than black or rustfmt output."
+      ],
+      "friction": [
+        {
+          "summary": "The fixed 4,000-frame call-depth limit stops the canonical recursive max_depth from meeting the problem's own constraint (up to 10^4 nodes, which a degenerate tree turns into a 10^4-deep recursion). The constraint-sized chain assertion had to be capped at 2,500 nodes (kept in a comment beside the weakened one) and a second, iterative solution max_depth_by_levels was added so the file still covers 10^4.",
+          "snippet": "fn max_depth(root: TreeNode?) -> Int {\n    match root {\n        None => 0\n        Some(TreeNode(left, right, ..)) => 1 + max(max_depth(left), max_depth(right))\n    }\n}\n\nassert max_depth(left_chain(10000)) == 10000",
+          "observed": "wzi test --tree-walk (scratch probe): test chain 10000 exceeds the limit ... FAILED\n    panic: call depth limit reached\n      --> probe_depth_limit.wzi:12:52\n      in max_depth at probe_depth_limit.wzi:12:52\n      ... 3985 more frames ...\n(exit 1; the 3,990-deep chain in the same file passes)",
+          "law_checked": "spec/07 Errors: \"A guest call stack deeper than 4,000 frames panics with `call depth limit reached`, on every backend, and no `checked_` form exists\"",
+          "classification": "limitation",
+          "workaround": "Recursive tests use left_chain(2500) and zigzag(2500); the 10^4 chains are asserted only through max_depth_by_levels, a level-order BFS over two List<TreeNode> values (15 lines plus a 6-line push_present helper) that a Python, Go, or Rust solution would not need.",
+          "known_finding_id": "WZA-002"
+        },
+        {
+          "summary": "On the VM the same overflow does not produce the documented panic: the process aborts inside the unwind with an internal `unreachable`, exit 101, and no later test in the file runs. So the file cannot even keep the 10^4 recursive assertion as an expected-failure test.",
+          "snippet": "assert max_depth(left_chain(10000)) == 10000",
+          "observed": "wzi test (VM, scratch probe):\nrunning 2 tests\n\nthread '<unnamed>' (20936) panicked at crates\\wizc\\src\\vm\\exec.rs:1010:34:\ninternal error: entered unreachable code: cleanup owners are not borrowed\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n\nthread 'main' (3412) panicked at crates\\wizc\\src\\lib.rs:58:10:\nthe compiler thread finishes: Any { .. }\n(exit 101; the tree walker reports the clean panic and exit 1)",
+          "law_checked": "spec/07 Errors: \"panics with `call depth limit reached`, on every backend ... The panic is still a structured exit: a call that reached admission owns its transferred arguments, closes them without running its body, and then unwinds its callers.\"",
+          "classification": "bug",
+          "workaround": "Same cap at 2,500 deep for every recursive call in the file; the 10^4 cases go through the iterative variant. No new probe written because the finding and its probes already exist (WZA-001).",
+          "known_finding_id": "WZA-001"
+        }
+      ],
+      "repair": null,
+      "judge": null,
+      "findings": [
+        "WZA-001",
+        "WZA-002"
+      ],
+      "notes": "Verify cycle on the problem file: wzi fmt (reflowed four spots: two long asserts, two nested Some(TreeNode(...)) constructors, one 13-element list literal), wzi check --deny-warnings ok, wzi test 6 passed in 0.251 s wall, wzi test --tree-walk 6 passed in 0.764 s wall; all clean in one cycle. Before writing the file, two scratch probes in the scratchpad (not under probes/) established the idioms and confirmed the known findings: nested `Some(TreeNode(left, right, ..))` patterns, `filled(n, None)` into List<Int?>, inout dot-calls, and a 100,000-deep chain built, measured iteratively, compared with derived Eq, interpolated with Show, and dropped, all clean on both backends; the recursive solution on a 10,000 chain reproduced WZA-001 verbatim on the VM (exit 101) and the documented panic on the tree walker (exit 1), while 3,990 passed. No new probe file was written because the only defect met is already recorded as WZA-001. The Findings header line cites WZA-001 and WZA-002; the weakened assertion keeps its original beside it in the degenerate chain test. Tests: leetcode examples (both solutions), empty tree and single node, builder follows leetcode serialization (a hand-built expected tree compared with ==), deepest leaf hides under the thinner side plus 2,500-deep zigzag, degenerate chain (2,500 recursive, 10,000 iterative), large inputs (a perfect tree of 8,191 nodes and a 20,000-slot pseudo-random serialization checked for agreement between the two solutions). Line count of 94 includes the 62 lines of test scaffolding builders (from_level_order, node_at, leaf, left_chain, zigzag, perfect, scrambled); the two solutions plus struct and helper are 32 lines.",
+      "workflows": [
+        "wf_3382c341-519"
+      ]
+    },
+    {
+      "file": "lc0121_best_time_to_buy_and_sell_stock.wzi",
+      "id": 121,
+      "slug": "best_time_to_buy_and_sell_stock",
+      "title": "Best Time to Buy and Sell Stock",
+      "difficulty": "Easy",
+      "category": "Sliding Window",
+      "status": "pass",
+      "iterations": 1,
+      "test_count": 5,
+      "large_test_seconds": 0.528,
+      "wizzy_loc": 9,
+      "python_loc_estimate": 7,
+      "modeling_notes": "No data-structure modeling needed: the input is a plain List<Int> and the answer is an Int. The solution is the canonical single pass that keeps the lowest price seen so far as the window's left edge and the best profit closed at the current day (O(n) time, O(1) space). The empty-list edge is handled with `var lowest = prices.get(0) ?? return 0` instead of an infinity sentinel, since the prelude has no Int bound constant and Option is the idiomatic spelling. Test support is two top-level functions: an O(n^2) pairwise reference and a deterministic LCG price generator, used to cross-check five random 500-element inputs. The large test runs three 100,000-element shapes (sawtooth, strictly falling, V-shaped valley).",
+      "missing_prelude": [],
+      "wizzy_cleaner": [
+        "`prices.get(0) ?? return 0` seeds the running minimum from the first element and handles the empty list in one line, where Python reaches for float('inf') and Rust for i64::MAX or a match on first()",
+        "`min`/`max` as free functions on Int make the loop body two lines, where Go (before 1.21) needs two explicit if-comparisons"
+      ],
+      "wizzy_worse": [
+        "No Int bound constant in the prelude, so a sentinel-free start requires the Option guard; Rust's `iter().fold` and Python's `min` over a running generator do not need a separate empty check",
+        "Test helpers (the pairwise reference and the LCG generator) must be top-level functions rather than closures or nested fns local to the test block (WZA-004, WZA-006 territory), which spreads test-only code across the file"
+      ],
+      "friction": [],
+      "repair": null,
+      "judge": null,
+      "findings": [],
+      "notes": "All four verify commands were clean on the first cycle: fmt rewrote nothing, check --deny-warnings ok, VM test 5/5 (0.528 s wall, timed in a second run because `bc` is absent on this shell; that re-run is not counted as a verify cycle), tree-walk test 5/5. No VM vs tree-walk difference, no diagnostics, no probe written. wizzy_loc counts only max_profit; the two test-support functions add 18 more non-test lines. Header reads `Status: pass` and `Findings: none`, matching this return.",
+      "workflows": [
+        "wf_f6d05391-31d"
+      ]
+    },
+    {
+      "file": "lc0146_lru_cache.wzi",
+      "id": 146,
+      "slug": "lru_cache",
+      "title": "LRU Cache",
+      "difficulty": "Medium",
+      "category": "Linked List (Design",
+      "status": "pass",
+      "iterations": 1,
+      "test_count": 5,
+      "large_test_seconds": 1.155,
+      "wizzy_loc": 57,
+      "python_loc_estimate": 40,
+      "modeling_notes": "Index-based arena, because move-to-front needs node identity. struct Node { key, value, prev: Int, next: Int } lives in nodes: List<Node>; nodes[0] is a circular sentinel so nodes[0].next is the MRU slot and nodes[0].prev the LRU slot, which removes every null check. slots: Map<Int, Int> maps key to arena index. On eviction the LRU slot is unlinked, its key removed from the map, and the same slot overwritten with the new node, so the arena is bounded by capacity + 1 and the map never accumulates tombstones beyond its live size. The Design class is struct LruCache plus top-level fns taking it inout (unlink, link_front, get, put), dot-called on a var; get returns Int? instead of LeetCode's -1. A local get(inout LruCache, Int) coexists with the prelude get on List without any diagnostic, as spec/05 says shadowing is per call. Exclusivity never bit: cache.slots.remove(cache.nodes[lru].key) passes slots inout while reading nodes, and the checker accepted them as statically disjoint fields, exactly as spec/02 states. The cross-check test uses a List<(Int, Int)> reference model with linear scans and an LCG driven through an inout Int (seed.next_random()), 20,000 mixed ops at capacity 25. The large test pins key 0 by reading it before each of 100,000 puts at capacity 1000, then checks that exactly capacity keys survive and the arena holds capacity + 1 nodes. No recursion anywhere, so WZA-001/WZA-002 are not in play.",
+      "missing_prelude": [
+        "remove(i) on List"
+      ],
+      "wizzy_cleaner": [
+        "The miss path is one line: `let slot = cache.slots[key] ?? return None`, and the Int? return removes the -1 sentinel that the Python, Go, and Rust LeetCode signatures all carry.",
+        "inout receivers dot-called on a var (`cache.unlink(slot)`, `cache.put(1, 1)`) give method ergonomics with no class, no self, and no &mut plumbing, and the value-semantics test (`var snapshot = cache` then diverge) is a one-line property that Python needs deepcopy for and Go cannot state at all."
+      ],
+      "wizzy_worse": [
+        "Without pointers the list is an arena of Int links, so `cache.nodes[before].next = after` reads heavier than Python's `node.prev.next = node.next`, and every hop pays an index bound check.",
+        "Discarding the removed value needs `let _ = cache.slots.remove(...)` where Python's del and Go's delete are silent, and the missing List.remove(i) turned a one-liner in the reference model into two slices and a concat."
+      ],
+      "friction": [
+        {
+          "summary": "No remove(i) on List, so the linear reference model deletes an entry by slicing around it and concatenating",
+          "snippet": "let after = i + 1\nlet n = entries.len()\nentries = entries[0..i].concat(entries[after..n])\nentries.push((k, v))",
+          "observed": "Not attempted, so no diagnostic to quote. AUTHORING.md lists remove(i) on lists under prelude surface not present, and prelude-inventory.md has remove only for Map and Set. It cost no verify cycle.",
+          "law_checked": "spec/03 Collections, List: 'Core functions (dot-callable via UFCS): push, pop, len, contains, map, filter, swap(i, j), sort(), sort_by_key(f), sorted(), concat(ys), index_of(v), insertion_point(v), min() and max()'; remove(i) is not among them",
+          "classification": "gap",
+          "workaround": "Two slices joined with concat after binding the bounds to lets (entries[0..i].concat(entries[after..n])), then push the moved entry; the fast path never needs it because evicted arena slots are reused in place.",
+          "known_finding_id": ""
+        }
+      ],
+      "repair": null,
+      "judge": null,
+      "findings": [],
+      "notes": "All four verify commands were clean on the first cycle: fmt reported 0 of 1 files changed, check --deny-warnings ok, 5 of 5 tests passed on the VM (1.155 s for the whole file, of which the large test with 300,000 operations is the bulk) and on the tree walker (4.628 s). The timing was taken in a second run because bc was absent in Git Bash; that run was not a verify cycle. Header reads Status: pass and Findings: none. No test was weakened. No probe was written because no crash, wrong answer, backend divergence, or spec-contradicting diagnostic appeared. Wizzy LOC counts the cache itself (two structs and five functions); the reference model and RNG used only by tests add 32 more lines. The Python estimate is the equivalent doubly-linked-list solution; the OrderedDict version would be about 15 lines, and Wizzy's insertion-ordered Map with first_entry and remove could support the same shortcut, which a follow-up problem could compare.",
+      "workflows": [
+        "wf_3382c341-519"
+      ]
+    },
+    {
+      "file": "lc0206_reverse_linked_list.wzi",
+      "id": 206,
+      "slug": "reverse_linked_list",
+      "title": "Reverse Linked List",
+      "difficulty": "Easy",
+      "category": "Linked List",
+      "status": "pass",
+      "iterations": 4,
+      "test_count": 5,
+      "large_test_seconds": 0.89,
+      "wizzy_loc": 62,
+      "python_loc_estimate": 26,
+      "modeling_notes": "The list is a recursive enum, `enum ListNode { End, Node(Int, ListNode) }`, because the answer is a value and the problem never observes node identity, so an index arena would only add bookkeeping. Iteration is `var rest = head` then `match rest { End => break, Node(value, next) => { ...; rest = next } }`; reversal conses each value onto an accumulator, which is O(n) time with O(1) extra space because binding `next` and reassigning `rest` are reference-count moves rather than copies (spec/02: the copy is semantic and copy-on-write). The recursive follow-up is an accumulator-passing `reverse_onto`; Wizzy does not eliminate the tail call, so it is bounded by the 4,000-frame limit and tested at 2,500 nodes. Deep chains as values are entirely safe: scratch runs built, reversed, and dropped 1,000,000-node chains on both backends (VM 2.1 s, tree walker 8.8 s), and derived `==` and `Show` on 100,000-deep chains passed on both backends, so only guest recursion is depth-limited, not the data. Bare `End`/`Node(..)` work in both expression and pattern position as spec/03 says; the file writes `ListNode.End` in expressions purely for readability. Test helpers `from_list`/`to_list` bridge to `List<Int>` so the LeetCode examples read as lists, and `ramp`/`ramp_down` build the large inputs.",
+      "missing_prelude": [
+        "reverse (List)",
+        "reversed ranges (a way to iterate a range or list back to front)",
+        "fold (List)"
+      ],
+      "wizzy_cleaner": [
+        "Value semantics make the reversal non-destructive with nothing written: `let flipped = head.reverse()` leaves `head` intact, and the test asserts it (`head.to_list() == [1, 2, 3]` afterwards, `flipped.reverse() == head`). Python, Go, and Rust pointer-rewiring versions consume the input, and Rust's `Option<Box<ListNode>>` version needs `take()` choreography to satisfy the borrow checker.",
+        "Derived structural `==` on the whole chain (`reverse_recursive(edge) == reverse(edge)`, `flipped == from_list(ramp_down(n))` at 200,000 nodes) plus the exhaustive `match` on End/Node give both the tests and the algorithm a compiler-checked shape; Python needs an `__eq__` or a to_list helper and relies on `while node:` truthiness. UFCS reads `from_list(xs).reverse().to_list()` with no class or impl block."
+      ],
+      "wizzy_worse": [
+        "A `loop` whose only exits are `return` is typed `()` (spec/04), so the natural `End => return reversed` inside `loop` does not typecheck as the function tail; Rust types that loop as `!`. The fix (`break` plus a trailing expression) reads fine, but the diagnostic points at the signature rather than the loop, so the cause is not obvious.",
+        "`from_list` must walk the input backwards with `values[values.len() - 1 - k]` because there is no List `reverse`, no reversed range, and no `fold`; Python is `for v in reversed(xs)`, Rust is `xs.iter().rev().fold(...)`. And the recursive follow-up, which LeetCode accepts at 5,000 nodes, cannot run at that size here (WZA-002, one frame per node, no tail-call elimination), whereas Go and Rust handle it and Python needs only `sys.setrecursionlimit`."
+      ],
+      "friction": [
+        {
+          "summary": "A `loop` whose only exits are `return` is typed `()` when it is the function's tail, so the natural reverse-until-End shape (`End => return reversed` inside `loop`, no trailing expression) fails to check. The diagnostic points at the signature's return type, not at the loop, so a reader arriving from Rust (where such a loop is `!`) gets no hint about the loop.",
+          "snippet": "fn reverse(head: ListNode) -> ListNode {\n    var reversed = ListNode.End\n    var rest = head\n    loop {\n        match rest {\n            End => return reversed\n            Node(value, next) => {\n                reversed = Node(value, reversed)\n                rest = next\n            }\n        }\n    }\n}",
+          "observed": "error[type-mismatch]: this function's body has type (), but ListNode is required here\n  --> scale_probe.wzi:30:40\n30 | fn reverse(head: ListNode) -> ListNode {\n   |                                        ^",
+          "law_checked": "spec/04 Expressions and Control Flow: 'Loops are statements.' and 'Loops are statements and evaluate to `()`.' Also spec/04: '`break`, `continue` and `return` are expressions of type `Never`', which is why `End => break` unifies with the other arm.",
+          "classification": "author_error_fixed",
+          "workaround": "`End => break` in the match arm and the accumulator (`reversed`) as the trailing expression after the loop. Cost one scratch verify cycle (plus one wasted on my own editing tool, not on Wizzy).",
+          "known_finding_id": ""
+        },
+        {
+          "summary": "The recursive follow-up cannot run at the constraint maximum of 5,000 nodes: the tail call in reverse_onto is not eliminated, so 5,000 frames exceed the 4,000-frame limit. The tree walker panics cleanly with `call depth limit reached` (WZA-002); the VM aborts with the internal `unreachable` error instead of the documented panic (WZA-001). The recursive test is bounded to 2,500 nodes and the 5,000-node assertion is kept in a comment beside it. The iterative solution is unaffected and is tested at 200,000 nodes.",
+          "snippet": "fn reverse_onto(rest: ListNode, reversed: ListNode) -> ListNode {\n    match rest {\n        End => reversed\n        Node(value, next) => reverse_onto(next, Node(value, reversed))\n    }\n}\n\ntest \"recursive reverse at 5000\" {\n    assert length(reverse_onto(chain(5000), ListNode.End)) == 5000\n}",
+          "observed": "VM (exit 101):\nthread '<unnamed>' (41292) panicked at crates\\wizc\\src\\vm\\exec.rs:1010:34:\ninternal error: entered unreachable code: cleanup owners are not borrowed\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n\nthread 'main' (15504) panicked at crates\\wizc\\src\\lib.rs:58:10:\nthe compiler thread finishes: Any { .. }\n\nTree walker (exit 1):\ntest recursive reverse at 5000 ... FAILED\n---- recursive reverse at 5000 ----\n    panic: call depth limit reached\n      --> rec5000.wzi:11:30\n      in reverse_onto at rec5000.wzi:11:30\n      ... 3985 more frames ...\n      in reverse_onto at rec5000.wzi:39:19\n      in test \"recursive reverse at 5000\" at rec5000.wzi:38:1",
+          "law_checked": "spec/07: 'A guest call stack deeper than 4,000 frames panics with `call depth limit reached`, on every backend, and no `checked_` form exists' and 'The limit is fixed, not a tuning knob. The panic is still a structured exit'. Nothing in spec/05 or spec/07 promises tail-call elimination, so the accumulator-passing form counts one frame per node.",
+          "classification": "limitation",
+          "workaround": "Ship the iterative reverse as the solution (200,000-node test passes on both backends); test reverse_recursive at 2,500 nodes, comfortably under the limit and away from the VM abort, with the original `let n = 5000` kept in a comment. No new probe: the 5,000-deep behavior is exactly probes/vm_depth_limit_recursive_enum.wzi.",
+          "known_finding_id": "WZA-002"
+        },
+        {
+          "summary": "Building the chain from a List in head-first order needs back-to-front iteration, and there is no List `reverse`, no reversed range, and no `fold`, so from_list falls back to index arithmetic. It did not cost a verify cycle (the AUTHORING idiom was known) but it is the least readable line in the file.",
+          "snippet": "fn from_list(values: List<Int>) -> ListNode {\n    var head = ListNode.End\n    for k in 0..values.len() {\n        head = Node(values[values.len() - 1 - k], head)\n    }\n    head\n}",
+          "observed": "Not a diagnostic. docs/spec/prelude-inventory.md lists no `reverse`, `rev`, or `fold` on List, and AUTHORING.md lists `reverse`, `fold`/`reduce`, and reversed ranges under 'Prelude surface not present'. The wanted spelling was `values.reverse().fold(End, fn(acc, v) { Node(v, acc) })` or `for v in values.reversed() { head = Node(v, head) }`.",
+          "law_checked": "spec/04 Ranges: 'Ranges never count down: `for` over `b..a` with `b > a` is empty, not reversed.' spec/03 Collections lists the List core functions (push, pop, len, contains, map, filter, swap, sort, sort_by_key, sorted, concat, index_of, insertion_point, min, max, join); no reverse or fold appears anywhere in the spec or the inventory.",
+          "classification": "gap",
+          "workaround": "`for k in 0..n { ... values[n - 1 - k] ... }` index arithmetic, the idiom AUTHORING.md gives for counting down.",
+          "known_finding_id": ""
+        }
+      ],
+      "repair": null,
+      "judge": null,
+      "findings": [
+        "WZA-002"
+      ],
+      "notes": "Verify cycles: 3 on a scratch exploration file (cycle 1 failed on the diverging-loop typing, cycle 2 repeated the same failure because my own edit did not apply, cycle 3 clean), then the final problem file passed fmt (no rewrite), check --deny-warnings, test, and test --tree-walk on its first cycle. Timings: VM whole file 0.76 s and 0.89 s on two runs (large test alone 0.84 s); tree walker whole file 2.9 s. No VM versus tree-walk disagreement anywhere, including the 200,000-node large test and derived == on that chain. The 5,000-deep recursive run was done only in scratch to capture verbatim evidence for the WZA-002 friction item; it reproduces WZA-001 on the VM and WZA-002 on the tree walker exactly as probes/vm_depth_limit_recursive_enum.wzi already does, so no new probe file was written. wizzy_loc of 62 counts every non-test line including the four helpers; the core (enum, reverse, reverse_recursive, reverse_onto) is 27 lines against about 12 for the equivalent Python class plus two reverse functions. Header Status and Findings lines match this return: pass, WZA-002 cited (with WZA-001 as the reason the bound stays clear of the limit).",
+      "workflows": [
+        "wf_3382c341-519"
+      ]
+    },
+    {
+      "file": "lc0207_course_schedule.wzi",
+      "id": 207,
+      "slug": "course_schedule",
+      "title": "Course Schedule",
+      "difficulty": "Medium",
+      "category": "Graphs",
+      "status": "pass",
+      "iterations": 1,
+      "test_count": 5,
+      "large_test_seconds": 0.8,
+      "wizzy_loc": 26,
+      "python_loc_estimate": 16,
+      "modeling_notes": "Courses are dense integers 0..course_count, so the graph is an index-addressed adjacency list `List<List<Int>>` built with `filled(course_count, List<Int>())`, where `unlocks[b]` lists the courses that need `b` first; a Map was unnecessary and node identity is never needed. Prerequisites are `List<(Int, Int)>` and are consumed with the tuple binder `for (course, before) in prerequisites` (spec/04). In-degrees are a parallel `List<Int>` from `filled(course_count, 0)`. The algorithm is Kahn's topological sort: a `Deque<Int>` of zero-in-degree courses drained with `let course = ready.pop_front() ?? break`, counting how many courses get taken; the answer is `taken == course_count`. O(V + E) time and space, fully iterative, so the 4,000-frame limit (WZA-002) never matters and the large test runs a 100,000-course chain. Mutation through an index place (`unlocks[before].push(course)`) worked exactly as spec/05 describes for `&xs[i]` places, and iterating `unlocks[course]` while mutating the separate `indegree` var raised no exclusivity issue.",
+      "missing_prelude": [],
+      "wizzy_cleaner": [
+        "`let course = ready.pop_front() ?? break` drains the queue in one line with no `while ready:` plus `popleft()` (Python) and no `while let Some(course) = ready.pop_front()` (Rust); the same `?? break` shape also reads better than Go's manual slice-as-queue.",
+        "`filled(course_count, List<Int>())` builds the adjacency list without the Python `[[]] * n` aliasing trap and without Go's make-then-loop, and `for (course, before) in prerequisites` destructures pairs as naturally as Python while Go would index `p[0], p[1]`."
+      ],
+      "wizzy_worse": [
+        "Seeding the queue with every zero-in-degree course takes a five-line `for` and `if` block where Python writes `deque(i for i in range(n) if indegree[i] == 0)`; there is no range-to-Deque path or enumerate-style filter to shorten it.",
+        "Brace-per-line layout makes the solution 26 lines against about 16 in Python for identical logic; nothing is harder, just longer."
+      ],
+      "friction": [],
+      "repair": null,
+      "judge": null,
+      "findings": [],
+      "notes": "Header says Status: pass and Findings: none, matching this return. Tests: the two LeetCode examples; single course, 2000 courses with no prerequisites, a disconnected pair, and a diamond (in-degree 2); adversarial cases with a 1000-long chain closed into a cycle by one back edge, a complete DAG on 100 courses (4,950 edges) with and without one reversed edge, a 3-cycle hidden as a separate component among 2000 courses, and a self-loop (outside the contract's a != b but still answered false); a LeetCode-maximum shape of 2000 courses with about 6,000 prerequisites both acyclic and with one back edge; and a 100,000-course chain both acyclic and cyclic. Whole-file wall time: VM 0.74 to 0.80 s across two runs, tree-walk 2.4 s. Test-fixture helpers `chain` and `complete_dag` add 19 more non-test lines (45 total before the first test block) but are not part of the solution count. No probe file was written because no suspected compiler bug appeared.",
+      "workflows": [
+        "wf_3382c341-519"
+      ]
+    },
+    {
+      "file": "lc0208_implement_trie_prefix_tree.wzi",
+      "id": 208,
+      "slug": "implement_trie_prefix_tree",
+      "title": "Implement Trie (Prefix Tree)",
+      "difficulty": "Medium",
+      "category": "Tries (Design",
+      "status": "pass",
+      "iterations": 1,
+      "test_count": 4,
+      "large_test_seconds": 1.283,
+      "wizzy_loc": 39,
+      "python_loc_estimate": 27,
+      "modeling_notes": "Design problem, so `struct Trie { nodes: List<Node> }` plus top-level functions: `insert(trie: inout Trie, word)` and `add_child(trie: inout Trie, parent, c)` mutate and are dot-called on a `var trie`; `node_of`, `search`, `starts_with` take the trie by value. Nodes live in an index-based arena (List<Node>, Int links) because a trie is grown in place and a cursor into a recursive struct cannot be held across an iterative walk; each `Node` keys its children by character in a `Map<String, Int>` so a missing child is `None` (`m[k]` is `V?`) rather than a sentinel index, and `children[c] ?? return None` / `children[c] ?? trie.add_child(node, c)` carry both walks. Nothing recurses, so WZA-001/002 are not in play. A recursive `struct Node { children: Map<String, Node> }` with recursive insert would also fit under the 4,000-frame limit (word length <= 2000) but needs the take-mutate-put-back dance per level; the arena is shorter and matches the task's modeling rule. Confirmed on both backends: a `??` right-hand side that mutates the same inout receiver the left-hand side reads (`trie.nodes[node].children[c] ?? trie.add_child(node, c)`), a nested lvalue path assignment through an inout param, a list index, and a map index (`trie.nodes[parent].children[c] = fresh`), a local `starts_with(Trie, String)` coexisting with the prelude's `starts_with(String, String)` under per-call shadowing (ADR-0120), and value semantics (`let snapshot = trie` stays unchanged after `trie.insert(\"dot\")`).",
+      "missing_prelude": [
+        "Map.get_or_insert (Python's setdefault; the missing-child branch became a separate inout fn add_child reached through `?? trie.add_child(node, c)`)"
+      ],
+      "wizzy_cleaner": [
+        "`node = trie.nodes[node].children[c] ?? return None` and `?? trie.add_child(node, c)` fold the whole missing-child branch into one line; Python needs an explicit `if node is None: return`, Go an `ok` check, Rust a `match`/`entry` chain.",
+        "Value semantics give a free snapshot test (`let snapshot = trie; trie.insert(\"dot\"); assert !snapshot.search(\"dot\")`), which Python and Go can only do with a deep copy and Rust with an explicit `.clone()`; the arena also has no lifetimes or borrow-checker friction, unlike a Rust trie of boxed nodes."
+      ],
+      "wizzy_worse": [
+        "No pointer identity, so the arena leaks into every line as `trie.nodes[node]` and `add_child` must exist as its own inout function; Python, Go, and Rust (Box) link child nodes directly and `insert` is three lines.",
+        "Two structs cost seven lines because fields go one per line and there are no default field values, so a `leaf()` constructor is also needed; Python's `__init__` with `{}` and `False` is two lines per class."
+      ],
+      "friction": [],
+      "repair": null,
+      "judge": null,
+      "findings": [],
+      "notes": "All four commands were clean on the single verify cycle; `fmt` reported the file already canonical and `fmt --check` also passes. VM wall time for the whole file is 1.28 s and tree-walk 3.52 s; isolating the large test in scratch copies gave 72 ms for the three small tests and about 1.4 s for the large test alone (20,000 pseudo-random eight-letter words inserted, then five queries per word). No compiler bug, VM/tree-walk divergence, or contradicting diagnostic appeared, so no probe was written. Tooling observation, not recorded as a finding: `wzi test --json` reports pass/fail and output per test but no per-test duration, so large-test timing had to be measured by hand. Header lines read `Status: pass` and `Findings: none`, matching this return.",
+      "workflows": [
+        "wf_3382c341-519"
+      ]
+    },
+    {
+      "file": "lc0217_contains_duplicate.wzi",
+      "id": 217,
+      "slug": "contains_duplicate",
+      "title": "Contains Duplicate",
+      "difficulty": "Easy",
+      "category": "Arrays & Hashing",
+      "status": "pass",
+      "iterations": 1,
+      "test_count": 5,
+      "large_test_seconds": 0.714,
+      "wizzy_loc": 10,
+      "python_loc_estimate": 7,
+      "modeling_notes": "No data-structure modeling was needed. The input is a plain List<Int> parameter passed by value and iterated with `for x in numbers`; the working state is a `var seen = Set<Int>()` mutated through the inout primitives `seen.add(x)` and read through `seen.contains(x)`. `add` returns unit, so it stands as a bare statement without `let _ =`. The function is iterative, so WZA-001 and WZA-002 do not apply and the large tests run at LeetCode's full 100,000-element bound.",
+      "missing_prelude": [],
+      "wizzy_cleaner": [
+        "`var seen = Set<Int>()` followed by `seen.add(x)` and `seen.contains(x)` reads exactly like the Python early-exit loop, with the mutation visible at the declaration (`var`) and no `&mut` or `.insert` return value to discard as in Rust.",
+        "Compared with Go, there is a real Set instead of `map[int]struct{}` and the `_, ok := seen[x]` two-value idiom; the whole function is 10 lines with no boilerplate."
+      ],
+      "wizzy_worse": [
+        "Python's canonical one-liner `len(set(nums)) != len(nums)` has no Wizzy spelling: the prelude only offers the empty constructor `Set<T>()` (prelude-inventory.md line 34), so building a Set from a List always takes an explicit loop. This was not reached for here because the early-exit loop is the better algorithm, so it is recorded as an observation, not a missing-prelude friction item.",
+        "`assert contains_duplicate([1, 2, 3, 1]) == true` is a little heavier than Rust's `assert!(contains_duplicate(...))`, though it is the spelling AUTHORING.md verifies and it prints both sides on failure."
+      ],
+      "friction": [],
+      "repair": null,
+      "judge": null,
+      "findings": [],
+      "notes": "All four commands (fmt, check --deny-warnings, test, test --tree-walk) were clean on the single verify cycle; fmt reported \"formatted 0 of 1 file\", so the file was already canonical. Wall time for the whole file: 0.714 s on the VM, 1.488 s on the tree walker, both under the five-second budget, with two large tests of 100,000 elements each (all-distinct scan, repeat at the very end, and a 1,000-value alphabet). The adversarial test covers [0, 0], sign-symmetric pairs, the LeetCode magnitude bounds, Int max and its negation, and a repeat at the last position. VM and tree-walk results agree, so no probe was written. The Python estimate of 7 lines is for the same early-exit loop; the set-length one-liner would be 2. No `uses` clause and no `main` were needed.",
+      "workflows": [
+        "wf_f6d05391-31d"
+      ]
+    },
+    {
+      "file": "lc0238_product_of_array_except_self.wzi",
+      "id": 238,
+      "slug": "product_of_array_except_self",
+      "title": "Product of Array Except Self",
+      "difficulty": "Medium",
+      "category": "Arrays & Hashing",
+      "status": "pass",
+      "iterations": 1,
+      "test_count": 4,
+      "large_test_seconds": 0.289,
+      "wizzy_loc": 16,
+      "python_loc_estimate": 12,
+      "modeling_notes": "Plain List<Int> in and List<Int> out; no linked list, tree, graph, or design class is involved. The answer buffer is built with filled(n, 1) and mutated in place through a var, first with a left-to-right prefix product and then with a right-to-left suffix product held in a single running Int, so the algorithm is O(n) time with O(1) extra space beyond the output and uses no division. The input parameter is a by-value List, so value semantics guarantee the caller's list is untouched without a defensive copy. No Result or Option is needed: the empty list answers [] and a single element answers [1] (the empty product), which is the natural extension of the contract rather than a sentinel. A deliberately naive O(n^2) reference function lives in the file only to cross-check the adversarial mixed-sign cases; check --deny-warnings did not flag it as unused because test blocks count as uses.",
+      "missing_prelude": [
+        "reversed ranges (a rev() on Range or a descending range spelling)"
+      ],
+      "wizzy_cleaner": [
+        "filled(n, 1) plus in-place answer[i] *= suffix reads like Python's [1] * n but with value semantics, and unlike Go there is no make() followed by a loop to overwrite zero-fill with ones; unlike Rust there are no usize/i64 casts around the reversed index.",
+        "assert product_except_self(xs) == xs compares whole 100,000-element lists structurally and prints both sides on failure; Go needs reflect.DeepEqual or a hand loop, and Rust needs assert_eq! with Debug derives."
+      ],
+      "wizzy_worse": [
+        "The suffix pass needs for k in 0..n { let i = n - 1 - k } where Python writes range(n - 1, -1, -1), Rust (0..n).rev(), and Go for i := n - 1; i >= 0; i-- ; this is the only place the 16 Wizzy lines exceed the 12 Python lines apart from closing braces.",
+        "Int overflow traps, so an input outside the 32-bit prefix/suffix contract panics rather than answering; Python's bignums would still produce a value. This is by design (spec/03) and matches Rust debug builds, but a test cannot assert the trap because there is no expect-panic form in test blocks."
+      ],
+      "friction": [
+        {
+          "summary": "Reached for a descending range to run the suffix pass from n-1 down to 0; Wizzy ranges never count down and there is no rev() or reversed range, so the index is derived from an ascending counter.",
+          "snippet": "for k in 0..n {\n    let i = n - 1 - k\n    answer[i] *= suffix\n    suffix *= numbers[i]\n}",
+          "observed": "No diagnostic: the workaround was written up front from the verified gotcha table, so it cost no verify cycle. It is recorded because AUTHORING.md asks that every missed prelude surface be noted.",
+          "law_checked": "docs/spec/04-expressions-and-control-flow.md: \"Ranges never count down: for over b..a with b > a is empty, not reversed.\" AUTHORING.md lists reversed ranges under \"Prelude surface not present\".",
+          "classification": "limitation",
+          "workaround": "for k in 0..n { let i = n - 1 - k ... }",
+          "known_finding_id": ""
+        }
+      ],
+      "repair": null,
+      "judge": null,
+      "findings": [],
+      "notes": "All four verify commands (fmt, check --deny-warnings, test, test --tree-walk) were clean on the first cycle; fmt reported the file already canonical and fmt --check also passes. Whole-file VM run was 0.289s wall including the two 100,000-element large cases (LeetCode's maximum n), so no larger input was attempted. Tests: the two LeetCode examples; empty, single, and pair edges; zeros at both ends and in the middle plus two mixed-sign lists cross-checked against the naive reference; and a large sign-pattern list (answer equals input because the count of -1 is even) and the same list with one zero planted at index 50000 (answer is all zeros except a 1 at that index). VM and tree-walk agree on every test. No compiler bug, crash, or backend divergence appeared, so no probe file was written. No uses clause is present and no test was weakened.",
+      "workflows": [
+        "wf_3382c341-519"
+      ]
+    },
+    {
+      "file": "lc0875_koko_eating_bananas.wzi",
+      "id": 875,
+      "slug": "koko_eating_bananas",
+      "title": "Koko Eating Bananas",
+      "difficulty": "Medium",
+      "category": "Binary Search",
+      "status": "pass",
+      "iterations": 1,
+      "test_count": 5,
+      "large_test_seconds": 0.33,
+      "wizzy_loc": 23,
+      "python_loc_estimate": 11,
+      "modeling_notes": "No data structure is needed. The answer is found by binary search over the speed range [1, max(piles)] with the invariant that hi is always feasible, so the function first rejects h < piles.len() (the only case where max(piles) itself is infeasible) with None, and empty piles fall out naturally as Some(1) via `piles.max() ?? 1`. hours_needed is a pure fn summing integer ceilings (pile + k - 1) / k in a var loop because the prelude has no sum/fold. The search is iterative, so WZA-001/WZA-002 do not apply. A test-only top-level fn is_minimal_speed certifies the large-input answers by monotonicity (speed feasible, speed - 1 infeasible) alongside three exact assertions computed by hand (1..=10000 piles: h = 50005000 gives 1, 50004999 gives 2, 10000 gives 10000).",
+      "missing_prelude": [
+        "sum",
+        "fold"
+      ],
+      "wizzy_cleaner": [
+        "`var hi = piles.max() ?? 1` and `-> Int?` make the empty-list and no-answer cases part of the signature instead of a sentinel -1 or a max(..., default=1) keyword",
+        "Integer-only arithmetic with overflow traps means the 10^13 hour sum at speed 1 is a checked 64-bit Int, with no float creep as in Python's math.ceil or Go's manual int64 casting"
+      ],
+      "wizzy_worse": [
+        "hours_needed needs a var accumulator loop (7 lines) where Python writes sum((p + k - 1) // k for p in piles) and Rust writes piles.iter().map(..).sum() on one line, because the prelude has no sum or fold",
+        "The test helper is_minimal_speed had to be a top-level fn rather than a local helper inside the test block, since nested fn declarations do not exist (WZA-006 territory, though not hit here because I knew to avoid it)"
+      ],
+      "friction": [],
+      "repair": null,
+      "judge": null,
+      "findings": [],
+      "notes": "All four verify commands were clean on the first cycle: `wzi fmt` reported \"formatted 0 of 1 file\" (the file was already canonical), `check --deny-warnings` printed ok, and both `test` and `test --tree-walk` passed 5/5. Whole-file wall time: 0.33 s on the VM, 1.72 s on the tree walker. The large tests exercise 10^4-element lists with values up to 10^9 about sixteen times (roughly 5 million inner-loop steps in total), including the adversarial all-10^9 list whose speed-1 hour sum is 10^13. No diagnostic was hit, no test was weakened, and no probe was needed. The one gap noticed is the absent `sum`/`fold`, already listed in AUTHORING.md's prelude-surface-not-present table. The 23-line count covers min_eating_speed and hours_needed; the test-only is_minimal_speed adds 5 more.",
+      "workflows": [
+        "wf_3382c341-519"
+      ]
+    },
+    {
+      "file": "lc0973_k_closest_points_to_origin.wzi",
+      "id": 973,
+      "slug": "k_closest_points_to_origin",
+      "title": "K Closest Points to Origin",
+      "difficulty": "Medium",
+      "category": "Heap",
+      "status": "pass",
+      "iterations": 1,
+      "test_count": 5,
+      "large_test_seconds": 0.45,
+      "wizzy_loc": 20,
+      "python_loc_estimate": 9,
+      "modeling_notes": "No linked list, tree, or graph is involved. A point is the tuple (Int, Int), so LeetCode's List<List<Int>> input becomes List<(Int, Int)>, which destructures directly in `for (x, y) in points` and compares structurally in tests. The heap element is the flat triple (Desc<Int>, Int, Int): Desc on the squared distance turns the min-heap into a bounded max-heap of size k (push, then pop once len exceeds k), and the trailing x, y make ties deterministic and carry the point itself so no index into the input is needed. Squared distance keeps everything in Int (max 2 * 10^8, far from overflow), so no Float or sqrt. Because the prelude has no `reverse`, the drained heap (which pops farthest first) is written back to front into `filled(kept, (0, 0))`, so the answer comes out nearest first; k <= 0 answers [] and k > n answers every point without special cases. Nothing recurses, so WZA-001 and WZA-002 do not apply. Tests use `.sorted()` on the output only where the problem's any-order contract leaves ties, and check distance sequences via a small `distances` helper elsewhere.",
+      "missing_prelude": [
+        "reverse"
+      ],
+      "wizzy_cleaner": [
+        "`Heap<(Desc<Int>, Int, Int)>` states the ordering in the type: Python needs the negated-key trick `(-(x*x + y*y), x, y)` and Go needs a hand-written container/heap interface (Len/Less/Swap/Push/Pop, roughly 25 extra lines); Rust's BinaryHeap with Reverse is the only comparable spelling.",
+        "`let (_, x, y) = farthest.pop() ?? break` drains the heap with no sentinel, no unwrap, and no separate emptiness check, and `for (x, y) in points` reads the input without an index or a `.0` access."
+      ],
+      "wizzy_worse": [
+        "No `reverse` on List, so producing nearest-first output needs `filled(kept, (0, 0))` plus `out[kept - 1 - slot] = (x, y)` index arithmetic where Python writes `[::-1]` or `sorted(...)` and Rust writes `into_sorted_vec()`.",
+        "A discarded pop must be written `let _ = farthest.pop()` where Python, Rust, and Go accept the bare call, and tuples having no `.0` means the distance helper spends a line destructuring before it can compute anything."
+      ],
+      "friction": [],
+      "repair": null,
+      "judge": null,
+      "findings": [],
+      "notes": "All four commands (fmt, check --deny-warnings, test, test --tree-walk) were clean on the first cycle; both backends pass all five tests and agree. VM wall time for the whole file is 0.44 to 0.47 s across two runs, dominated by the large test: 100,000 points fed farthest first with k = 1000, the worst case for a bounded heap because every push after the k-th evicts one. `wzi fmt` wrapped two assertions past the column limit onto a continuation line starting with `==` and exploded one five-element list literal onto separate lines with a trailing comma; nothing else changed. The 20-line count excludes the 3-line `distances` helper that only the tests use. No probe was written because no crash, wrong answer, backend difference, or spec-contradicting diagnostic appeared. The one prelude gap felt was `reverse`; the workaround (fill a pre-sized list back to front) is in the solution and noted in the header. No em dashes anywhere in the file.",
+      "workflows": [
+        "wf_3382c341-519"
+      ]
+    }
+  ]
+}

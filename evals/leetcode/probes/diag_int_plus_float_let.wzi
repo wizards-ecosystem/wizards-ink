@@ -1,0 +1,10 @@
+// WZAUDIT: diagnostics quality. The spec/03 sentence itself, `1 + 2.0`; expects one diagnostic at the `+` suggesting `Float(1) + 2.0`.
+
+fn three() -> Float {
+    let x = 1 + 2.0
+    x
+}
+
+test "three" {
+    assert three() == 3.0
+}

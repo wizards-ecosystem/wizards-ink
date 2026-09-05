@@ -1,0 +1,29 @@
+// WZAUDIT: limits. 1e308 * 10 must panic with Float overflow (spec/03: "arithmetic overflow panics with `Float overflow`") and checked_mul answers None; the last three tests are expected to FAIL with a panic.
+
+fn big() -> Float {
+    1e308
+}
+
+test "checked float overflow answers None" {
+    assert big().checked_mul(10.0) == None
+    assert big().checked_add(big()) == None
+    assert big().checked_mul(1.0) == Some(1e308)
+    assert 1e308.checked_int() == None
+    assert 1.5.checked_int() == Some(1)
+}
+
+test "float multiply overflow panics" {
+    let ten = 10.0
+    let v = big() * ten
+    assert v == 0.0
+}
+
+test "float add overflow panics" {
+    let v = big() + big()
+    assert v == 0.0
+}
+
+test "Int of an out of range Float panics" {
+    let v = Int(big())
+    assert v == 0
+}

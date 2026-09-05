@@ -1,0 +1,23 @@
+// WZAUDIT: tooling. A program with Maps and Lists: expects `build --output` to either succeed or refuse with a clear reason naming what is outside the closed subset.
+
+fn count(words: List<String>) -> Map<String, Int> {
+    var m = Map<String, Int>()
+    for w in words {
+        m[w] = (m[w] ?? 0) + 1
+    }
+    m
+}
+
+fn main() uses io {
+    let m = count(["a", "b", "a"])
+    for (k, v) in m {
+        print("{k} {v}")
+    }
+}
+
+test "count" {
+    let m = count(["x", "x", "y"])
+    assert m["x"] == Some(2)
+    assert m["y"] == Some(1)
+    assert m["z"] == None
+}

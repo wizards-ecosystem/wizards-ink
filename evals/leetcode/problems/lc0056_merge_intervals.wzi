@@ -1,0 +1,117 @@
+// WZAUDIT: LeetCode 56 "Merge Intervals" (Medium, Intervals)
+// Audit-suite program, not an accepted example. See evals/leetcode/README.md.
+// Verification: source-bound records are retained in ../results/.
+// Findings: none
+// Contract: intervals is a List of (start, end) with start <= end (LeetCode: 1 <= len <= 10^4,
+// 0 <= start <= end <= 10^4); answer the non-overlapping intervals that cover exactly the
+// same points, sorted by start. Touching intervals such as (1, 4) and (4, 5) merge.
+// Model: an interval is the tuple (Int, Int). A sorted copy is swept once, carrying the
+// open interval in two vars and pushing it whenever the next start lies past its end.
+// O(n log n) time, O(n) space, nothing recurses.
+
+fn merge_intervals(intervals: List<(Int, Int)>) -> List<(Int, Int)> {
+    let ordered = intervals.sorted()
+    var (lo, hi) = ordered.get(0) ?? return []
+    var merged = List<(Int, Int)>()
+    for (start, end) in ordered {
+        if start <= hi {
+            hi = max(hi, end)
+        } else {
+            merged.push((lo, hi))
+            (lo, hi) = (start, end)
+        }
+    }
+    merged.push((lo, hi))
+    merged
+}
+
+fn merge_brute(intervals: List<(Int, Int)>) -> List<(Int, Int)> {
+    var pool = intervals
+    var out = List<(Int, Int)>()
+    loop {
+        var (lo, hi) = pool.pop() ?? break
+        var grew = true
+        while grew {
+            grew = false
+            var rest = List<(Int, Int)>()
+            for (start, end) in pool {
+                if start <= hi && lo <= end {
+                    lo = min(lo, start)
+                    hi = max(hi, end)
+                    grew = true
+                } else {
+                    rest.push((start, end))
+                }
+            }
+            pool = rest
+        }
+        out.push((lo, hi))
+    }
+    out.sorted()
+}
+
+test "leetcode examples" {
+    assert merge_intervals([(1, 3), (2, 6), (8, 10), (15, 18)])
+        == [(1, 6), (8, 10), (15, 18)]
+    assert merge_intervals([(1, 4), (4, 5)]) == [(1, 5)]
+}
+
+test "empty and single interval" {
+    assert merge_intervals([]) == []
+    assert merge_intervals([(1, 1)]) == [(1, 1)]
+    assert merge_intervals([(0, 10000)]) == [(0, 10000)]
+}
+
+test "containment, duplicates, points, and unsorted input" {
+    assert merge_intervals([(1, 4), (2, 3)]) == [(1, 4)]
+    assert merge_intervals([(2, 3), (4, 5), (6, 7), (1, 10)]) == [(1, 10)]
+    assert merge_intervals([(1, 10), (2, 3), (11, 12)]) == [(1, 10), (11, 12)]
+    assert merge_intervals([(1, 4), (0, 4)]) == [(0, 4)]
+    assert merge_intervals([(1, 4), (0, 0)]) == [(0, 0), (1, 4)]
+    assert merge_intervals([(1, 4), (0, 1)]) == [(0, 4)]
+    assert merge_intervals([(1, 4), (0, 2), (3, 5)]) == [(0, 5)]
+    assert merge_intervals([(1, 1), (1, 1), (1, 1)]) == [(1, 1)]
+    assert merge_intervals([(1, 4), (1, 3), (1, 5), (1, 2)]) == [(1, 5)]
+    assert merge_intervals([(5, 5), (1, 2), (3, 4)]) == [(1, 2), (3, 4), (5, 5)]
+    assert merge_intervals([(9, 10), (7, 8), (5, 6), (3, 4), (1, 2)])
+        == [(1, 2), (3, 4), (5, 6), (7, 8), (9, 10)]
+    assert merge_intervals([(9, 10), (8, 9), (7, 8), (6, 7), (5, 6)]) == [(5, 10)]
+}
+
+test "matches the brute-force fixpoint on a pseudo-random input" {
+    var intervals = List<(Int, Int)>()
+    for i in 0..80 {
+        let start = (i * 37) % 401
+        let width = (i * 11) % 7
+        intervals.push((start, start + width))
+    }
+    let answer = merge_intervals(intervals)
+    assert answer == merge_brute(intervals)
+    assert answer.len() > 1, "the input should not collapse to one interval"
+    var previous_end = -1
+    for (start, end) in answer {
+        assert start > previous_end
+        assert start <= end
+        previous_end = end
+    }
+}
+
+test "beyond the original count and endpoint bounds: three interval families" {
+    let n = 50000
+    var disjoint = List<(Int, Int)>()
+    var chained = List<(Int, Int)>()
+    var nested = List<(Int, Int)>()
+    for k in 0..n {
+        let i = (k * 1237) % n
+        disjoint.push((3 * i, 3 * i + 1))
+        chained.push((i, i + 1))
+        nested.push((i, 2 * n - i))
+    }
+    var expected = List<(Int, Int)>()
+    for i in 0..n {
+        expected.push((3 * i, 3 * i + 1))
+    }
+    assert merge_intervals(disjoint) == expected
+    assert merge_intervals(chained) == [(0, n)]
+    assert merge_intervals(nested) == [(0, 2 * n)]
+}

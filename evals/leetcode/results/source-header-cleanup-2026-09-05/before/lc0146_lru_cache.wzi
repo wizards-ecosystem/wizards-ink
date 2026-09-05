@@ -1,0 +1,197 @@
+// WZAUDIT: LeetCode 146 "LRU Cache" (Medium, Linked List (Design))
+// Audit-suite program, not an accepted example. See evals/leetcode/README.md.
+// Status: static review complete; current runtime pending.
+// Contract: lru_cache(capacity) with 1 <= capacity <= 3000. put(key, value) inserts or updates
+// and evicts the least recently used entry when the cache would exceed its capacity;
+// get(key) answers the value and marks the entry most recently used. Average O(1) required.
+// At most 200000 calls; keys 0..10000, values 0..100000. Int? encodes the original -1 miss.
+// Model: a mutable struct with private integer links and a circular sentinel. Command
+// results depend on values and recency, not node handles. Space is O(capacity).
+// Expected/amortized O(1) operations assume a unique cache; mutating a saved value copy
+// may detach O(capacity) storage. Snapshot independence is an additional value contract.
+
+struct Node {
+    key: Int
+    value: Int
+    prev: Int
+    next: Int
+}
+
+struct LruCache {
+    capacity: Int
+    nodes: List<Node>
+    slots: Map<Int, Int>
+}
+
+fn lru_cache(capacity: Int) -> LruCache {
+    let sentinel = Node(key: 0, value: 0, prev: 0, next: 0)
+    LruCache(capacity, nodes: [sentinel], slots: Map<Int, Int>())
+}
+
+fn unlink(cache: inout LruCache, slot: Int) {
+    let before = cache.nodes[slot].prev
+    let after = cache.nodes[slot].next
+    cache.nodes[before].next = after
+    cache.nodes[after].prev = before
+}
+
+fn link_front(cache: inout LruCache, slot: Int) {
+    let first = cache.nodes[0].next
+    cache.nodes[slot].prev = 0
+    cache.nodes[slot].next = first
+    cache.nodes[first].prev = slot
+    cache.nodes[0].next = slot
+}
+
+fn get(cache: inout LruCache, key: Int) -> Int? {
+    let slot = cache.slots[key] ?? return None
+    cache.unlink(slot)
+    cache.link_front(slot)
+    Some(cache.nodes[slot].value)
+}
+
+fn put(cache: inout LruCache, key: Int, value: Int) {
+    match cache.slots[key] {
+        Some(slot) => {
+            cache.nodes[slot].value = value
+            cache.unlink(slot)
+            cache.link_front(slot)
+        }
+        None => {
+            let slot = if cache.slots.len() < cache.capacity {
+                cache.nodes.push(Node(key, value, prev: 0, next: 0))
+                cache.nodes.len() - 1
+            } else {
+                let lru = cache.nodes[0].prev
+                cache.unlink(lru)
+                let _ = cache.slots.remove(cache.nodes[lru].key)
+                cache.nodes[lru] = Node(key, value, prev: 0, next: 0)
+                lru
+            }
+            cache.slots[key] = slot
+            cache.link_front(slot)
+        }
+    }
+}
+
+// Reference model for the cross-check: entries ordered oldest first, linear time.
+fn slow_get(entries: inout List<(Int, Int)>, key: Int) -> Int? {
+    for i in 0..entries.len() {
+        let (k, v) = entries[i]
+        if k == key {
+            let after = i + 1
+            let n = entries.len()
+            entries = entries[0..i].concat(entries[after..n])
+            entries.push((k, v))
+            return Some(v)
+        }
+    }
+    None
+}
+
+fn slow_put(entries: inout List<(Int, Int)>, capacity: Int, key: Int, value: Int) {
+    match entries.slow_get(key) {
+        Some(_) => {
+            let last = entries.len() - 1
+            entries[last] = (key, value)
+        }
+        None => {
+            if entries.len() == capacity {
+                let n = entries.len()
+                entries = entries[1..n]
+            }
+            entries.push((key, value))
+        }
+    }
+}
+
+fn next_random(seed: inout Int) -> Int {
+    seed = (seed * 1103515245 + 12345) % 2147483648
+    seed.shr(8)
+}
+
+test "leetcode example" {
+    var cache = lru_cache(2)
+    cache.put(1, 1)
+    cache.put(2, 2)
+    assert cache.get(1) == Some(1)
+    cache.put(3, 3)
+    assert cache.get(2) == None
+    cache.put(4, 4)
+    assert cache.get(1) == None
+    assert cache.get(3) == Some(3)
+    assert cache.get(4) == Some(4)
+}
+
+test "empty cache and capacity one" {
+    var empty = lru_cache(3)
+    assert empty.get(0) == None
+    var one = lru_cache(1)
+    one.put(1, 10)
+    assert one.get(1) == Some(10)
+    one.put(2, 20)
+    assert one.get(1) == None
+    assert one.get(2) == Some(20)
+    one.put(2, 21)
+    assert one.get(2) == Some(21)
+    assert one.nodes.len() == 2
+}
+
+test "update refreshes recency and copies are independent" {
+    var cache = lru_cache(2)
+    cache.put(1, 1)
+    cache.put(2, 2)
+    cache.put(1, 11)
+    cache.put(3, 3)
+    assert cache.get(2) == None
+    assert cache.get(1) == Some(11)
+    var snapshot = cache
+    cache.put(4, 4)
+    assert cache.get(3) == None
+    assert snapshot.get(3) == Some(3)
+    assert snapshot.get(4) == None
+}
+
+test "matches a linear reference model" {
+    let capacity = 25
+    var fast = lru_cache(capacity)
+    var slow = List<(Int, Int)>()
+    var seed = 20260905
+    for _ in 0..20000 {
+        let key = seed.next_random() % 40
+        if seed.next_random() % 3 == 0 {
+            assert fast.get(key) == slow.slow_get(key)
+        } else {
+            let value = seed.next_random() % 1000
+            fast.put(key, value)
+            slow.slow_put(capacity, key, value)
+        }
+    }
+    assert fast.slots.len() == slow.len()
+    assert fast.slots.len() == capacity
+}
+
+test "stress beyond original call, key and value bounds" {
+    let capacity = 1000
+    let total = 100000
+    var cache = lru_cache(capacity)
+    cache.put(0, 0)
+    for i in 1..total {
+        assert cache.get(0) == Some(0)
+        cache.put(i, i * 2)
+    }
+    var present = 0
+    for i in 0..total {
+        match cache.get(i) {
+            Some(v) => {
+                present += 1
+                assert v == i * 2
+            }
+            None => {
+                assert i >= 1 && i <= total - capacity
+            }
+        }
+    }
+    assert present == capacity
+    assert cache.nodes.len() == capacity + 1
+}

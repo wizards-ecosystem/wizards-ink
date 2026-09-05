@@ -1,0 +1,5 @@
+// WZAUDIT: bench hello. Startup cost only: prints one line; expects "hello" on every runtime.
+
+fn main() uses io {
+    print("hello")
+}

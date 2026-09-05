@@ -1,0 +1,103 @@
+// WZAUDIT: concurrency probe, chunked sum under `scope deterministic`. One version joins a
+// List<Task<Int>>, the other gives every loop turn a fresh channel (ADR-0088 rule 1).
+// Expects both to check, agree with the sequential sum over 10^6 elements on the VM, a
+// clear tree-walk refusal, and an overhead factor against the plain loop.
+// Audit-suite program, not an accepted example. See evals/leetcode/README.md.
+
+import std.time as time
+
+fn build(n: Int) -> List<Int> {
+    var xs = List<Int>()
+    var seed = 7
+    for _ in 0..n {
+        seed = (seed * 1103515245 + 12345) % 2147483648
+        xs.push(seed % 1000)
+    }
+    xs
+}
+
+fn seq_sum(xs: List<Int>) -> Int {
+    var total = 0
+    for x in xs {
+        total += x
+    }
+    total
+}
+
+fn chunk_sum(xs: List<Int>, lo: Int, hi: Int) -> Int {
+    var total = 0
+    for i in lo..hi {
+        total += xs[i]
+    }
+    total
+}
+
+fn par_sum_det(xs: List<Int>, parts: Int) -> Int {
+    let n = xs.len()
+    scope deterministic {
+        var tasks: List<Task<Int>> = []
+        for p in 0..parts {
+            tasks.push(spawn chunk_sum(xs, n * p / parts, n * (p + 1) / parts))
+        }
+        var total = 0
+        for t in tasks {
+            total += t.join()
+        }
+        total
+    }
+}
+
+fn send_chunk(xs: List<Int>, lo: Int, hi: Int, out: Channel<Int>) {
+    out.send(chunk_sum(xs, lo, hi))
+    out.close()
+}
+
+fn par_sum_det_channels(xs: List<Int>, parts: Int) -> Int {
+    let n = xs.len()
+    scope deterministic {
+        var results: List<Channel<Int>> = []
+        for p in 0..parts {
+            let out: Channel<Int> = channel(1)
+            let _ = spawn send_chunk(xs, n * p / parts, n * (p + 1) / parts, out)
+            results.push(out)
+        }
+        var total = 0
+        for ch in results {
+            total += ch.receive() ?? 0
+        }
+        total
+    }
+}
+
+test "leetcode-shaped examples" {
+    assert par_sum_det([1, 2, 3, 4, 5], 2) == 15
+    assert par_sum_det([-5, 5], 2) == 0
+    assert par_sum_det([], 8) == 0
+    assert par_sum_det_channels([1, 2, 3, 4, 5], 2) == 15
+    assert par_sum_det_channels([], 8) == 0
+}
+
+test "one million elements agree with the sequential sum" {
+    let xs = build(1000000)
+    let expected = seq_sum(xs)
+    assert par_sum_det(xs, 8) == expected
+    assert par_sum_det_channels(xs, 8) == expected
+}
+
+fn main() uses io, time {
+    let xs = build(1000000)
+    let t0 = time.now_ms()
+    let a = seq_sum(xs)
+    let t1 = time.now_ms()
+    let b = par_sum_det(xs, 8)
+    let t2 = time.now_ms()
+    let c = par_sum_det_channels(xs, 8)
+    let t3 = time.now_ms()
+    let seq_ms = t1 - t0
+    let conc_ms = t2 - t1
+    let channels_ms = t3 - t2
+    let same = a == b && b == c
+    print(
+        "bench chunked_sum_deterministic seq_ms={seq_ms} conc_ms={conc_ms} channels_ms={channels_ms} same={same} n=1000000 tasks=8",
+    )
+}

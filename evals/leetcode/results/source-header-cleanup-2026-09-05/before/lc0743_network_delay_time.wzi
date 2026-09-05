@@ -1,0 +1,139 @@
+// WZAUDIT: LeetCode 743 "Network Delay Time" (Medium, Advanced Graphs)
+// Audit-suite program, not an accepted example. See evals/leetcode/README.md.
+// Status: pass
+// Findings: none
+// Contract: `times` holds directed edges (u, v, w) over nodes 1..=n and k is the source;
+// answer the time until every node has the signal, or None where LeetCode answers -1.
+// 1 <= k <= n <= 100, 1 <= edges <= 6000, 0 <= w <= 100, distinct directed pairs and
+// no self-loops. Empty graphs, self-loops and parallel edges below are extensions.
+// Model: the graph is an adjacency list List<List<(Int, Int)>> indexed by node (slot 0 is
+// unused). `shortest_times` is Dijkstra with a min-heap of (time, node) and lazy deletion:
+// a popped node that already has a time is stale and skipped, O(V + E log(E + 1)) time
+// and O(V + E) space. Nonnegative bounded weights keep Int arithmetic in range. The delay
+// is the largest settled time, or None as soon as a node has none. Nothing recurses.
+
+fn shortest_times(times: List<(Int, Int, Int)>, n: Int, source: Int) -> List<Int?> {
+    var adjacent = filled(n + 1, List<(Int, Int)>())
+    for (u, v, w) in times {
+        adjacent[u].push((v, w))
+    }
+    var settled: List<Int?> = filled(n + 1, None)
+    var pending = Heap<(Int, Int)>()
+    pending.push((0, source))
+    loop {
+        let (time, node) = pending.pop() ?? break
+        if settled[node].is_some() {
+            continue
+        }
+        settled[node] = Some(time)
+        for (next, weight) in adjacent[node] {
+            if settled[next].is_none() {
+                pending.push((time + weight, next))
+            }
+        }
+    }
+    settled
+}
+
+fn network_delay_time(times: List<(Int, Int, Int)>, n: Int, k: Int) -> Int? {
+    let settled = shortest_times(times, n, k)
+    var delay = 0
+    for node in 1..=n {
+        delay = max(delay, settled[node] ?? return None)
+    }
+    Some(delay)
+}
+
+// Every node reaches every other: weight 1 to the next node, `far` to any other node.
+fn complete_graph(n: Int, far: Int) -> List<(Int, Int, Int)> {
+    var times = List<(Int, Int, Int)>()
+    for u in 1..=n {
+        for v in 1..=n {
+            if v == u {
+                continue
+            }
+            times.push((u, v, if v == u + 1 { 1 } else { far }))
+        }
+    }
+    times
+}
+
+test "leetcode examples" {
+    assert network_delay_time([(2, 1, 1), (2, 3, 1), (3, 4, 1)], 4, 2) == Some(2)
+    assert network_delay_time([(1, 2, 1)], 2, 1) == Some(1)
+    assert network_delay_time([(1, 2, 1)], 2, 2) == None
+}
+
+test "single node and no edges" {
+    assert network_delay_time([], 1, 1) == Some(0)
+    assert network_delay_time([], 2, 1) == None
+    assert network_delay_time([(1, 1, 5)], 1, 1) == Some(0)
+    assert shortest_times([], 1, 1) == [None, Some(0)]
+    assert shortest_times([], 3, 2) == [None, None, Some(0), None]
+}
+
+test "shortest path beats fewest hops, parallel edges, self loops, and cycles" {
+    assert network_delay_time([(1, 2, 100), (1, 3, 1), (3, 2, 1)], 3, 1) == Some(2)
+    assert network_delay_time([(1, 2, 5), (1, 2, 2), (1, 2, 9)], 2, 1) == Some(2)
+    assert network_delay_time([(1, 1, 7), (1, 2, 3)], 2, 1) == Some(3)
+    assert network_delay_time([(1, 2, 1), (2, 3, 1), (3, 1, 1)], 3, 3) == Some(2)
+    assert network_delay_time([(2, 1, 1), (3, 1, 1)], 3, 1) == None
+    assert network_delay_time([(1, 2, 1), (3, 2, 1)], 3, 1) == None
+    assert network_delay_time([(3, 1, 4), (3, 2, 2)], 3, 3) == Some(4)
+}
+
+test "stale heap entries are skipped" {
+    // node 2 enters the heap at time 10, then again at time 2 through node 3
+    let times = [(1, 2, 10), (1, 3, 1), (3, 2, 1), (2, 4, 1)]
+    assert shortest_times(times, 4, 1) == [None, Some(0), Some(2), Some(1), Some(3)]
+    assert network_delay_time(times, 4, 1) == Some(3)
+}
+
+test "zero-weight edges and cycles preserve shortest distances" {
+    assert network_delay_time([(1, 2, 0)], 2, 1) == Some(0)
+    let times = [(1, 2, 0), (2, 1, 0), (2, 3, 2), (1, 3, 5)]
+    assert shortest_times(times, 3, 1) == [None, Some(0), Some(0), Some(2)]
+    assert network_delay_time(times, 3, 1) == Some(2)
+}
+
+test "complete graph at the LeetCode node maximum" {
+    // 100 nodes and all 9,900 edges: the direct edge wins up to `far` hops, the chain after
+    let times = complete_graph(100, 30)
+    let settled = shortest_times(times, 100, 1)
+    for v in 2..=100 {
+        assert settled[v] == Some(min(v - 1, 30))
+    }
+    assert network_delay_time(times, 100, 1) == Some(30)
+    assert network_delay_time(times, 100, 100) == Some(30)
+    assert network_delay_time(times, 100, 70) == Some(30)
+    assert network_delay_time(complete_graph(100, 200), 100, 1) == Some(99)
+    assert network_delay_time(complete_graph(100, 200), 100, 50) == Some(200)
+}
+
+test "beyond node and edge limits: bidirectional chain with shortcuts" {
+    // a 5,000-node chain in both directions, plus forward shortcuts of d nodes that cost
+    // d + 1 so they never win: about 50,000 edges and a heap full of stale entries
+    let n = 5000
+    var times = List<(Int, Int, Int)>()
+    for i in 1..=n {
+        if i < n {
+            times.push((i, i + 1, 1))
+        }
+        if i > 1 {
+            times.push((i, i - 1, 1))
+        }
+        for d in 2..=9 {
+            if i + d <= n {
+                times.push((i, i + d, d + 1))
+            }
+        }
+    }
+    var expected: List<Int?> = [None]
+    for i in 1..=n {
+        expected.push(Some(i - 1))
+    }
+    assert shortest_times(times, n, 1) == expected
+    assert network_delay_time(times, n, 1) == Some(n - 1)
+    assert network_delay_time(times, n, n) == Some(n - 1)
+    assert network_delay_time(times, n, 2500) == Some(2500)
+}

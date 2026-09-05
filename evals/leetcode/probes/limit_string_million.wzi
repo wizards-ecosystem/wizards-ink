@@ -1,0 +1,20 @@
+// WZAUDIT: limits. A String of 10^6 characters built by push and join, then chars(); expects len, chars().len(), and byte_count to agree on both backends.
+
+test "one million characters" {
+    var parts = List<String>()
+    for i in 0..1000000 {
+        if i % 2 == 0 {
+            parts.push("a")
+        } else {
+            parts.push("\u{e9}")
+        }
+    }
+    let s = parts.join("")
+    assert s.len() == 1000000
+    assert s.byte_count() == 1500000
+    let cs = s.chars()
+    assert cs.len() == 1000000
+    assert cs[0] == "a"
+    assert cs[999999] == "\u{e9}"
+    assert s.slice(999998..1000000) == "a\u{e9}"
+}

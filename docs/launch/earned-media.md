@@ -55,7 +55,7 @@ reach. Sources were checked on 2026-09-01.
 | Mojo | Modular's [2023 launch retrospective](https://www.modular.com/blog/mojo-its-finally-here) describes a browser playground, a focused AI and hardware use case, 120,000 signups, then a local SDK. Its [2026 Mojo 1.0 release](https://www.modular.com/blog/modular-26-5-mojo-1-0-is-here) created a later stability event. | Immediate trial and a specific workload convert curiosity. Preserve stability as a later promise rather than pretending the first public release is 1.0. | Broad performance and language-replacement claims invite scrutiny that a young toolchain cannot settle. Wizzy has neither Modular's resources nor its distribution. |
 | Gleam | [Gleam 1.0](https://gleam.run/news/gleam-version-1/) followed years of public releases, package infrastructure and community work, then made predictability and stability the news. | A calm, coherent language plus excellent tools can compound. Release cadence and community trust are part of the product. | Treating a version number as news without the accumulated ecosystem beneath it. |
 | MoonBit | Its [core open-source announcement](https://www.moonbitlang.com/blog/moonbitlang-core-opensource) followed a cloud IDE, compiler, build system, package manager and docs; the [project history](https://www.moonbitlang.com/about-us) shows coordinated toolchain delivery. | Ship the evaluation path, package story and docs together. A compiler repository alone is not a usable language launch. | Comparing reach or polish to a funded team, or open-sourcing before the local path works. |
-| Zig | Zig's [0.10 release notes](https://ziglang.org/download/0.10.0/release-notes.html) made self-hosting a concrete event, while its current [release expectations](https://ziglang.org/news/what-to-expect-from-release-month/) state plainly that it is not yet 1.0. | Honest phase boundaries build trust. Preserve real self-hosting as Beat 2 and define compatibility without rushing 1.0. | Calling a generated rehearsal self-hosting or promising stability the implementation cannot maintain. |
+| Zig | Zig's [0.10 release notes](https://ziglang.org/download/0.10.0/release-notes.html) made self-hosting a concrete event, while its current [release expectations](https://ziglang.org/news/what-to-expect-from-release-month/) state plainly that it is not yet 1.0. | Honest phase boundaries build trust. Make the retained self-hosting fixed point part of Beat 1; preserve the public compatibility transition as Beat 2 without rushing 1.0. | Calling a generated rehearsal self-hosting or promising stability the implementation cannot maintain. |
 | Roc | [Roc's official site](https://www.roc-lang.org/) makes examples and a browser compiler immediately available and ties the language to a distinct platform/application model. | A no-install path plus one coherent architectural idea helps people understand a new language quickly. | A playground that executes a special build or supports less than the copy implies. |
 | Koka | [Koka's site](https://koka-lang.github.io/) grounds the effect-language story in papers, releases and explicit non-production limitations. | Prior art must be named. A future effect/authority technical article needs research-quality definitions and evidence. | Claiming novelty for effects or confusing academic maturity with production maturity. |
 | Verse | Epic introduced Verse through [a technical language talk](https://www.youtube.com/watch?v=5prkKOIilJg) and an immediate [UEFN product context](https://dev.epicgames.com/documentation/en-us/fortnite/verse). | A real use context is more powerful than a generic language pitch. Wizzy's Beat 1 demos should be believable systems tasks. | Expecting a standalone language repository to reproduce a platform owner's distribution. |
@@ -68,7 +68,7 @@ reach. Sources were checked on 2026-09-01.
 | jank | The [jank build log](https://jank-lang.org/blog/2024-10-14-llvm-ir/) exemplifies repeated deep technical writing tied to an existing language community and talks. | Long-lived engineering logs can earn a later audience once the repository is public. | Calling private teaser posts "build in public" or posting routine progress as news. |
 
 Mojo, Gleam and MoonBit show that trial friction and toolchain completeness matter.
-Zig shows the value of preserving self-hosting and stability as later events. Koka and
+Zig shows that self-hosting and stability require distinct evidence. Koka and
 Austral make unsupported novelty claims especially dangerous. Fil-C shows the standard
 of proof expected for a safety headline. Across the set, the transferable pattern is a
 specific use context, runnable evidence, candid maturity, and repeated real milestones.
@@ -159,8 +159,9 @@ soundness issue list.
 
 **Is it self-hosted?**
 
-No. The current Wizzy sources implement a toy-compiler rehearsal. Explain the real
-bootstrap boundary and preserve it as future work.
+Use [STATUS.md](../../STATUS.md) for the current answer. Before the fixed point, call
+`generated/selfhost/` a toy-compiler rehearsal. At Beat 1, link the retained A, B, C
+artifacts and explain which compiler and runtime parts each stage builds.
 
 **What about governance and bus factor?**
 

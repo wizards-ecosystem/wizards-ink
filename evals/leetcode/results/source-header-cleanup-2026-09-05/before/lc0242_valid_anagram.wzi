@@ -1,0 +1,77 @@
+// WZAUDIT: LeetCode 242 "Valid Anagram" (Easy, Arrays & Hashing)
+// Audit-suite program, not an accepted example. See evals/leetcode/README.md.
+// Contract: s and t are lowercase ASCII strings (1 <= len <= 5 * 10^4); answer true iff
+// t is a permutation of s. Two empty strings count as a trivial anagram of each other.
+// Algorithm: length check, then one List<Int> of 26 letter counts incremented over s and
+// decremented over t; anagram iff every count returns to zero. O(n) time and O(n) additional
+// space for materialized chars(); only the 26-counter table has constant size.
+// Iterative, so the call-depth limit does not apply.
+// Status: pending current-source verification; historical author pass is not credited.
+// Findings: none
+
+fn letter_index(c: String) -> Int {
+    c.code_point() - "a".code_point()
+}
+
+fn is_anagram(s: String, t: String) -> Bool {
+    if s.len() != t.len() {
+        return false
+    }
+    var counts = filled(26, 0)
+    for c in s.chars() {
+        counts[letter_index(c)] += 1
+    }
+    for c in t.chars() {
+        counts[letter_index(c)] -= 1
+    }
+    counts == filled(26, 0)
+}
+
+test "leetcode examples" {
+    assert is_anagram("anagram", "nagaram")
+    assert !is_anagram("rat", "car")
+}
+
+test "empty and single character" {
+    assert is_anagram("", "")
+    assert is_anagram("a", "a")
+    assert !is_anagram("a", "b")
+    assert !is_anagram("a", "")
+    assert !is_anagram("ab", "a")
+}
+
+test "equal length, equal sums, different multisets" {
+    // equal code-point sums with different letters
+    assert !is_anagram("ac", "bb")
+    // same letters, different counts
+    assert !is_anagram("aabb", "abbb")
+    assert !is_anagram("aab", "abb")
+    // same multiset in a different order, with repeats
+    assert is_anagram("abc", "cba")
+    assert is_anagram("zzzz", "zzzz")
+    assert is_anagram("aabbcc", "cbacba")
+    // every letter once, forwards and backwards
+    let alphabet = "abcdefghijklmnopqrstuvwxyz"
+    assert is_anagram(alphabet, "zyxwvutsrqponmlkjihgfedcba")
+    assert !is_anagram(alphabet, "abcdefghijklmnopqrstuvwxyy")
+}
+
+test "near-limit and maximum-length original-alphabet inputs" {
+    // 49,998 = 26 * 1923 letters, so a forward and a backward cycle share every count
+    let alphabet = "abcdefghijklmnopqrstuvwxyz".chars()
+    var forward = List<String>()
+    var backward = List<String>()
+    for i in 0..49998 {
+        forward.push(alphabet[i % 26])
+        backward.push(alphabet[25 - i % 26])
+    }
+    let s = forward.join("")
+    assert is_anagram(s, backward.join(""))
+    // the last backward letter is a; changing it to b breaks two counts at the far end
+    backward[49997] = "b"
+    assert !is_anagram(s, backward.join(""))
+    // the difference sits only in the last character
+    let prefix = "a".repeat(49999)
+    assert !is_anagram("{prefix}b", "{prefix}c")
+    assert is_anagram("{prefix}b", "b{prefix}")
+}

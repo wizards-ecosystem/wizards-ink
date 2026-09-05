@@ -1,0 +1,125 @@
+// WZAUDIT: LeetCode 200 "Number of Islands" (Medium, Graphs)
+// Audit-suite program, not an accepted example. See evals/leetcode/README.md.
+// Verification: source-bound records are retained in ../results/.
+// Findings: none
+// Contract: given an m x n grid (1 <= m, n <= 300) of cells "1" (land) and "0" (water) as
+// List<List<String>>, count the islands: maximal groups of land cells joined horizontally
+// or vertically. The grid is a value, so the caller's grid is unchanged by the count.
+// Modeling: the grid is the graph. Every land cell is a vertex adjacent to its four
+// neighbours, so no adjacency list is built. Each island is sunk on a local copy of the
+// grid by a flood fill over an explicit List stack: O(m*n) time, O(m*n) extra space in
+// the worst case. Iterative on purpose: the serpentine test walks one 45,150-cell path,
+// far deeper than the 4,000-frame call-depth limit allows (WZA-002).
+
+fn num_islands(grid: List<List<String>>) -> Int {
+    var sea = grid
+    let cols = (grid.get(0) ?? []).len()
+    var count = 0
+    for r in 0..grid.len() {
+        for c in 0..cols {
+            if sea[r][c] != "1" {
+                continue
+            }
+            count += 1
+            sink(&sea, r, c)
+        }
+    }
+    count
+}
+
+fn sink(sea: inout List<List<String>>, r: Int, c: Int) {
+    let rows = sea.len()
+    let cols = sea[0].len()
+    let steps = [(-1, 0), (1, 0), (0, -1), (0, 1)]
+    var stack = [(r, c)]
+    sea[r][c] = "0"
+    loop {
+        let (y, x) = stack.pop() ?? break
+        for (dy, dx) in steps {
+            let ny = y + dy
+            let nx = x + dx
+            if ny < 0 || ny >= rows || nx < 0 || nx >= cols || sea[ny][nx] != "1" {
+                continue
+            }
+            sea[ny][nx] = "0"
+            stack.push((ny, nx))
+        }
+    }
+}
+
+fn from_rows(rows: List<String>) -> List<List<String>> {
+    rows.map(fn(row) { row.chars() })
+}
+
+fn checkerboard(rows: Int, cols: Int) -> List<List<String>> {
+    var grid = filled(rows, filled(cols, "0"))
+    for r in 0..rows {
+        for c in 0..cols {
+            if (r + c) % 2 == 0 {
+                grid[r][c] = "1"
+            }
+        }
+    }
+    grid
+}
+
+// Every even row is land, and odd rows carry one land cell at alternating ends, so the
+// whole grid is a single winding path.
+fn serpentine(rows: Int, cols: Int) -> List<List<String>> {
+    var grid = filled(rows, filled(cols, "0"))
+    for r in 0..rows {
+        if r % 2 == 0 {
+            grid[r] = filled(cols, "1")
+        } else if r % 4 == 1 {
+            grid[r][cols - 1] = "1"
+        } else {
+            grid[r][0] = "1"
+        }
+    }
+    grid
+}
+
+fn stripes(rows: Int, cols: Int) -> List<List<String>> {
+    var lines = List<String>()
+    for r in 0..rows {
+        lines.push(if r % 2 == 0 { "1".repeat(cols) } else { "0".repeat(cols) })
+    }
+    from_rows(lines)
+}
+
+test "leetcode examples" {
+    assert num_islands(from_rows(["11110", "11010", "11000", "00000"])) == 1
+    assert num_islands(from_rows(["11000", "11000", "00100", "00011"])) == 3
+}
+
+test "empty and single cell" {
+    assert num_islands([]) == 0
+    assert num_islands(from_rows([""])) == 0
+    assert num_islands(from_rows(["1"])) == 1
+    assert num_islands(from_rows(["0"])) == 0
+    assert num_islands(from_rows(["1", "0", "1", "0"])) == 2
+    assert num_islands(from_rows(["1010"])) == 2
+}
+
+test "diagonals do not connect, lakes nest, and the input is untouched" {
+    assert num_islands(from_rows(["10", "01"])) == 2
+    assert num_islands(from_rows(["101", "010", "101"])) == 5
+    assert num_islands(from_rows(["11111", "10001", "10101", "10001", "11111"])) == 2
+    assert num_islands(from_rows(["111111", "101010", "111111"])) == 1
+    let grid = from_rows(["110", "011", "100"])
+    assert num_islands(grid) == 2
+    assert grid == from_rows(["110", "011", "100"])
+}
+
+test "300 x 300 grids at the constraint maximum" {
+    assert num_islands(filled(300, filled(300, "1"))) == 1
+    assert num_islands(filled(300, filled(300, "0"))) == 0
+    assert num_islands(checkerboard(300, 300)) == 45000
+    assert num_islands(stripes(300, 300)) == 150
+    assert num_islands(serpentine(300, 300)) == 1
+}
+
+test "serpentine of 299 x 299 keeps its odd-sized ends joined" {
+    assert num_islands(serpentine(299, 299)) == 1
+    assert num_islands(checkerboard(299, 299)) == 44701
+}

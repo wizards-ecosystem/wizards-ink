@@ -8,6 +8,7 @@ import {
   assertManifestCoverage,
   buildRouteManifest,
   exclusionReason,
+  repoRoot,
   routeHref,
   validateRouteManifest,
 } from "./route-manifest.mjs";
@@ -20,6 +21,17 @@ test("the route manifest covers every audited Markdown source", async () => {
   assert.ok(audited.includes("site/README.md"));
   assert.match(exclusionReason("site/README.md"), /loaded directly/);
   assert.match(exclusionReason("inbox_notes/batch5-website.md"), /prompt/);
+  assert.match(
+    exclusionReason(
+      "docs/research/artifacts/compiler-local-gates-4c6a214/summary.md",
+    ),
+    /raw hashed evidence/,
+  );
+  assert.ok(
+    !routes.some((entry) =>
+      entry.source.startsWith("docs/research/artifacts/"),
+    ),
+  );
   assert.ok(
     routes.some(
       (entry) =>
@@ -85,6 +97,33 @@ test("Markdown links are parsed, rewritten, and keep anchors", async () => {
   assert.match(output, /slug: "reference\/spec\/lexical"/);
 });
 
+test("machine transformation keeps the title and targets Markdown twins", async () => {
+  const routes = [
+    {
+      source: "docs/spec/01-lexical.md",
+      route: "reference/spec/lexical",
+      searchable: true,
+    },
+    {
+      source: "docs/decisions/0001-rust-stage0.md",
+      route: "design/decisions/rust-stage0",
+      searchable: true,
+    },
+  ];
+  const output = await transformMarkdown(
+    "docs/spec/01-lexical.md",
+    "# Chapter\n\nSee [the rule](../decisions/0001-rust-stage0.md#decision).\n",
+    routes,
+    { machine: true },
+  );
+  assert.match(output, /^# Chapter$/m);
+  assert.match(
+    output,
+    /\.\.\/\.\.\/design\/decisions\/rust-stage0\.md#decision/,
+  );
+  assert.doesNotMatch(output, /^---$/m);
+});
+
 test("staging output has stable bytes for identical input", async () => {
   const temporary = await mkdtemp(path.join(os.tmpdir(), "wizzy-site-stage-"));
   try {
@@ -103,6 +142,20 @@ test("staging output has stable bytes for identical input", async () => {
   }
 });
 
+test("embedded document titles cannot create a second page H1", async () => {
+  const routes = [
+    { source: "ROADMAP.md", route: "project/roadmap", searchable: true },
+  ];
+  const output = await transformMarkdown(
+    "ROADMAP.md",
+    "# Archive\n\nIntro.\n\n---\n\n# Original title\n\n## Original section\n",
+    routes,
+  );
+  assert.doesNotMatch(output, /^# /m);
+  assert.match(output, /^## Original title$/m);
+  assert.match(output, /^## Original section$/m);
+});
+
 test("a repository directory without a README becomes a GitHub tree link", async () => {
   const routes = [
     { source: "ROADMAP.md", route: "project/roadmap", searchable: true },
@@ -117,6 +170,27 @@ test("a repository directory without a README becomes a GitHub tree link", async
     /github\.com\/wizards-ecosystem\/wizards-ink\/tree\/main\/examples\/v0\.1/,
   );
   assert.doesNotMatch(output, /examples\/v0\.1\/README\.md/);
+});
+
+test("raw evidence Markdown keeps its repository link and bytes", async () => {
+  const source =
+    "docs/research/artifacts/compiler-local-gates-4c6a214/summary.md";
+  const before = await readFile(path.join(repoRoot, source));
+  const routes = await buildRouteManifest();
+  for (const machine of [false, true]) {
+    const output = await transformMarkdown(
+      "ROADMAP.md",
+      `# Roadmap\n\nSee [the retained evidence](${source}).\n`,
+      routes,
+      { machine },
+    );
+    assert.ok(
+      output.includes(
+        `https://github.com/wizards-ecosystem/wizards-ink/blob/main/${source}`,
+      ),
+    );
+  }
+  assert.deepEqual(await readFile(path.join(repoRoot, source)), before);
 });
 
 test("encoded Windows traversal cannot escape the repository", async () => {

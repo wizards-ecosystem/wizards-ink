@@ -1,0 +1,26 @@
+// WZAUDIT: limits. A List of 10^6 Ints built by push, then sorted; expects both backends to finish with the right order and no internal panic.
+
+fn build(n: Int) -> List<Int> {
+    var xs = List<Int>()
+    for i in 0..n {
+        xs.push((i * 7919) % 1000003)
+    }
+    xs
+}
+
+test "one million pushes then sort" {
+    var xs = build(1000000)
+    assert xs.len() == 1000000
+    xs.sort()
+    assert xs.len() == 1000000
+    var ok = true
+    for i in 1..xs.len() {
+        if xs[i - 1] > xs[i] {
+            ok = false
+        }
+    }
+    assert ok
+    assert xs[0] == 0
+    assert xs.min() == Some(0)
+    assert xs.max() == Some(1000002)
+}

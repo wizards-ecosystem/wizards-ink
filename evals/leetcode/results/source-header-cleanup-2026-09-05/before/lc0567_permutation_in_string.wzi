@@ -1,0 +1,87 @@
+// WZAUDIT: LeetCode 567 "Permutation in String" (Medium, Sliding Window)
+// Audit-suite program, not an accepted example. See evals/leetcode/README.md.
+// Status: pending current-source verification; historical author pass is not credited.
+// Findings: none
+// Contract: check_inclusion(s1, s2) answers whether some permutation of s1 occurs as a
+// substring of s2; both are 1..10,000 lowercase English letters (a character outside a..z
+// is out of contract and traps on the count index; an empty s1 is trivially included).
+// Fixed window of |s1| over s2 with one balance per letter (window count minus s1 count)
+// and a count of unbalanced letters, so each step is O(1): O(|s1| + |s2|) time and
+// materialized character storage. Only the 26-letter balance table is O(1) space.
+
+fn check_inclusion(s1: String, s2: String) -> Bool {
+    let pattern = s1.chars()
+    let text = s2.chars()
+    let width = pattern.len()
+    if width > text.len() {
+        return false
+    }
+    var balance = filled(26, 0)
+    for i in 0..width {
+        balance[pattern[i].letter()] -= 1
+        balance[text[i].letter()] += 1
+    }
+    var unbalanced = balance.filter(fn(b) { b != 0 }).len()
+    for right in width..text.len() {
+        if unbalanced == 0 {
+            return true
+        }
+        unbalanced += balance.shift(text[right].letter(), 1)
+        unbalanced += balance.shift(text[right - width].letter(), -1)
+    }
+    unbalanced == 0
+}
+
+fn letter(c: String) -> Int {
+    c.code_point() - "a".code_point()
+}
+
+// Moves letter k's balance by delta; answers the change in the number of unbalanced letters.
+fn shift(balance: inout List<Int>, k: Int, delta: Int) -> Int {
+    let before = balance[k]
+    balance[k] += delta
+    if balance[k] == 0 { -1 } else if before == 0 { 1 } else { 0 }
+}
+
+test "leetcode examples" {
+    assert check_inclusion("ab", "eidbaooo") == true
+    assert check_inclusion("ab", "eidboaoo") == false
+}
+
+test "single characters and windows wider than the text" {
+    assert check_inclusion("a", "a") == true
+    assert check_inclusion("a", "b") == false
+    assert check_inclusion("a", "ba") == true
+    assert check_inclusion("ab", "a") == false
+    assert check_inclusion("", "") == true
+    assert check_inclusion("", "a") == true
+}
+
+test "multiplicity, window edges, and near misses" {
+    assert check_inclusion("adc", "dcda") == true
+    assert check_inclusion("aab", "abaa") == true
+    assert check_inclusion("aab", "abba") == false
+    assert check_inclusion("ab", "axb") == false
+    assert check_inclusion("abc", "bcaxxx") == true
+    assert check_inclusion("abc", "xxxxcab") == true
+    assert check_inclusion("abc", "cba") == true
+    assert check_inclusion("abcabc", "abcabcx") == true
+    assert check_inclusion("hello", "ooolleoooleh") == false
+    assert check_inclusion("zzzy", "zzzzzzzzzzzzyzzz") == true
+}
+
+test "original maximum lengths and additional 100000-character text stress" {
+    let cycle = "abcdefghij".repeat(10000)
+    assert check_inclusion("jab", cycle) == true
+    assert check_inclusion("aaa", cycle) == false
+    assert check_inclusion("abcdefghij".repeat(500), cycle) == true
+
+    let alternating = "ab".repeat(50000)
+    assert check_inclusion("ab".repeat(2500), alternating) == true
+    assert check_inclusion("{"a".repeat(2500)}{"b".repeat(2499)}c", alternating) == false
+
+    let zs = "z".repeat(9999)
+    assert check_inclusion("{zs}y", "y{zs}") == true
+    assert check_inclusion("z".repeat(10000), "{zs}y") == false
+    assert check_inclusion("z".repeat(10000), "y{zs}") == false
+}

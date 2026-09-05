@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "correctnessCases": [
+    { "id": "ordinary-syntax", "promptClass": "implicit", "requiredModes": ["mcp", "cli"] },
+    { "id": "diagnostic-repair", "promptClass": "incomplete", "requiredModes": ["mcp", "cli"] },
+    { "id": "authority-effects", "promptClass": "implicit", "requiredModes": ["mcp", "cli"] },
+    { "id": "typed-hole-repair", "promptClass": "explicit", "requiredModes": ["mcp", "cli"] }
+  ],
+  "conditionalCases": [
+    { "id": "previous-language-level", "when": "more-than-one-language-level", "requiredModes": ["mcp", "cli"] }
+  ],
+  "triggerCases": [
+    { "id": "explicit-activation", "expectedActivation": true },
+    { "id": "implicit-activation", "expectedActivation": true },
+    { "id": "incomplete-prompt", "expectedActivation": true },
+    { "id": "unrelated-negative-trigger", "expectedActivation": false }
+  ]
+}

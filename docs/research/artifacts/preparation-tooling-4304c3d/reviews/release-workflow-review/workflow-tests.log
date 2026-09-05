@@ -1,0 +1,13 @@
+test_complete_comparison_precedes_every_attestation_and_publication (test_agent_rehearsal_workflow.AgentRehearsalWorkflowTests.test_complete_comparison_precedes_every_attestation_and_publication) ... ok
+test_every_publication_and_attestation_waits_for_rehearsal (test_agent_rehearsal_workflow.AgentRehearsalWorkflowTests.test_every_publication_and_attestation_waits_for_rehearsal) ... ok
+test_failed_or_skipped_rehearsal_blocks_all_public_descendants (test_agent_rehearsal_workflow.AgentRehearsalWorkflowTests.test_failed_or_skipped_rehearsal_blocks_all_public_descendants) ... ok
+test_manual_build_only_path_does_not_skip_the_dependency_job (test_agent_rehearsal_workflow.AgentRehearsalWorkflowTests.test_manual_build_only_path_does_not_skip_the_dependency_job) ... ok
+test_metadata_and_publication_share_the_validated_semver_identity (test_agent_rehearsal_workflow.AgentRehearsalWorkflowTests.test_metadata_and_publication_share_the_validated_semver_identity) ... ok
+test_production_artifact_recheck_uses_the_available_node_runtime (test_agent_rehearsal_workflow.AgentRehearsalWorkflowTests.test_production_artifact_recheck_uses_the_available_node_runtime) ... ok
+test_source_cases_and_frozen_release_inputs_remain_trusted (test_agent_rehearsal_workflow.AgentRehearsalWorkflowTests.test_source_cases_and_frozen_release_inputs_remain_trusted) ... ok
+test_worker_aliases_fit_the_actual_worker_dns_label (test_agent_rehearsal_workflow.AgentRehearsalWorkflowTests.test_worker_aliases_fit_the_actual_worker_dns_label) ... ok
+
+----------------------------------------------------------------------
+Ran 8 tests in 0.006s
+
+OK

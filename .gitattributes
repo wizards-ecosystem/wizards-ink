@@ -5,8 +5,15 @@
 # `eol=lf` settles it for every clone regardless of anyone's `core.autocrlf`.
 * text=auto eol=lf
 
+# Retained evidence keeps the exact bytes addressed by its recorded hashes.
+docs/research/artifacts/** -text
+evals/agents/retained/** -text
+evals/leetcode/results/** -text
+evals/leetcode/problems/catalog.json -text
+
 # These fixtures deliberately preserve cursor padding and inter-item blank lines.
 crates/wizc/tests/fixtures/embedded/layout-inputs/holes/context_answers_where_no_hole_is_written-01.wzi whitespace=-blank-at-eol
 crates/wizc/tests/fixtures/embedded/templates/properties/item-01.wzi whitespace=-blank-at-eof
 crates/wizc/tests/fixtures/embedded/templates/properties/item-02.wzi whitespace=-blank-at-eof
 crates/wizc/tests/fixtures/embedded/templates/properties/item-03.wzi whitespace=-blank-at-eof
+evals/leetcode/probes/diag_unterminated_block.wzi whitespace=-blank-at-eol

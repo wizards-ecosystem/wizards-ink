@@ -1,0 +1,62 @@
+{
+  "tag": "WZAUDIT",
+  "kind": "canonical-formatting",
+  "binary_sha256": "68accce0d595adfa83a4fedd9d57a17e5323d922617bab94d9d8343eb462b150",
+  "records": [
+    {
+      "file": "evals/leetcode/problems/lc0054_spiral_matrix.wzi",
+      "before_sha256": "8792b4acd23278fc006c57f66cea5455299584b1402a2483717eb38a029802d3",
+      "after_sha256": "ed41d8673a75e39a4de809dac7f96adba80256540a5be6cd0c875a590d3c848a",
+      "changed": true,
+      "exit_code": 0,
+      "stdout": "C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\problems\\lc0054_spiral_matrix.wzi\nformatted 1 of 1 file\n",
+      "stderr": ""
+    },
+    {
+      "file": "evals/leetcode/problems/lc0057_insert_interval.wzi",
+      "before_sha256": "5eda6cf703edbc7c8975178073485785ef05f0905076e5ee78afda1c8c9877e3",
+      "after_sha256": "b4b675356de232bdff176f93215521be74995b28d5dd5c4ccd842b5621051450",
+      "changed": true,
+      "exit_code": 0,
+      "stdout": "C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\problems\\lc0057_insert_interval.wzi\nformatted 1 of 1 file\n",
+      "stderr": ""
+    },
+    {
+      "file": "evals/leetcode/problems/lc0062_unique_paths.wzi",
+      "before_sha256": "90d369158eeb447eb187938e303bcb500d8b191e1c668644b816486f4c2b020f",
+      "after_sha256": "e8b4c3d8b5f34fb02875cb7a4faa82bc5cb1fb72f4a62c9c5ac768b9359ddb28",
+      "changed": true,
+      "exit_code": 0,
+      "stdout": "C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\problems\\lc0062_unique_paths.wzi\nformatted 1 of 1 file\n",
+      "stderr": ""
+    },
+    {
+      "file": "evals/leetcode/problems/lc0072_edit_distance.wzi",
+      "before_sha256": "23faabb63229b345bdc89bd24f233fe17241af7e7218ceb91c70b270943ea34e",
+      "after_sha256": "6a4cdce88587370a535c8a5888b3dacdafb5cf1b8b0b75d84bd72be64a5b7788",
+      "changed": true,
+      "exit_code": 0,
+      "stdout": "C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\problems\\lc0072_edit_distance.wzi\nformatted 1 of 1 file\n",
+      "stderr": ""
+    },
+    {
+      "file": "evals/leetcode/problems/lc0073_set_matrix_zeroes.wzi",
+      "before_sha256": "c9ab368a22e17964012cf0ff85e4345d9859c2c91fc849cd62bb757c512afea2",
+      "after_sha256": "f9bd228c32dc369ccc424a67ac728c398acb2f1e32cf70d63a1753f31802ad39",
+      "changed": true,
+      "exit_code": 0,
+      "stdout": "C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\problems\\lc0073_set_matrix_zeroes.wzi\nformatted 1 of 1 file\n",
+      "stderr": ""
+    },
+    {
+      "file": "evals/leetcode/problems/lc0090_subsets_ii.wzi",
+      "before_sha256": "3f6a9416ecf2698929d23beacb490393b95f68c5b25bea3bee55840bce230ce7",
+      "after_sha256": "9e7d8633db9536cf9678f8a878c8cd76399745405659c1a3e4bcbb4521b3c3b6",
+      "changed": true,
+      "exit_code": 0,
+      "stdout": "C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\problems\\lc0090_subsets_ii.wzi\nformatted 1 of 1 file\n",
+      "stderr": ""
+    }
+  ],
+  "runtime_pass_credit": 0
+}

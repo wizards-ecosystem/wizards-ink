@@ -1,0 +1,52 @@
+// WZAUDIT: bench dijkstra_heap. 100_000 nodes and 500_000 undirected LCG edges with weights in
+// 1..=1000, Dijkstra from node 0 through a Heap<(Int, Int)> of (distance, node) with lazy
+// deletion; expects the reached count and folded distance checksum to match the other twins.
+
+fn next_state(state: Int) -> Int {
+    (state * 48271) % 2147483647
+}
+
+fn main() uses io {
+    let n = 100_000
+    let m = 500_000
+    let modulus = 1_000_000_007
+    let inf = 1_000_000_000_000
+    var adj = filled(n, List<(Int, Int)>())
+    var state = 12345
+    for _ in 0..m {
+        state = next_state(state)
+        let u = state % n
+        state = next_state(state)
+        let v = state % n
+        state = next_state(state)
+        let w = state % 1000 + 1
+        adj[u].push((v, w))
+        adj[v].push((u, w))
+    }
+    var dist = filled(n, inf)
+    var heap = Heap<(Int, Int)>()
+    dist[0] = 0
+    heap.push((0, 0))
+    loop {
+        let (d, u) = heap.pop() ?? break
+        if d > dist[u] {
+            continue
+        }
+        for (v, w) in adj[u] {
+            let nd = d + w
+            if nd < dist[v] {
+                dist[v] = nd
+                heap.push((nd, v))
+            }
+        }
+    }
+    var reached = 0
+    var checksum = 0
+    for d in dist {
+        if d < inf {
+            reached += 1
+            checksum = (checksum * 31 + d) % modulus
+        }
+    }
+    print("dijkstra_heap reached={reached} checksum={checksum}")
+}

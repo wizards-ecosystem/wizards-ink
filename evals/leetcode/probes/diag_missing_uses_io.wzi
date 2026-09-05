@@ -1,0 +1,9 @@
+// WZAUDIT: diagnostics quality. A printing fn without `uses io`; expects one missing-effect at the signature with a machine-applicable fix-it adding `uses io`.
+
+fn shout(message: String) {
+    print("{message}!")
+}
+
+fn main() uses io {
+    shout("hi")
+}

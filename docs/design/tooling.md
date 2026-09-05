@@ -212,7 +212,8 @@ accepted, not mitigated.
 | --- | --- |
 | GitHub Releases | Six native targets (Linux gnu/musl x64, Linux arm64, macOS x64/arm64, Windows x64) built on `v*` tags by `.github/workflows/release.yml`. **Shipped, unexercised**: no tag has run it yet. |
 | crates.io | `cargo install wzi`, the detached `wizrun` runner, the `wizc` compiler library, and the `wizrt` portable runtime. All four crates carry publication metadata. **Gated on the repository going public**; names unreserved. |
-| Script installer, package managers | Deferred. Neither is worth owning before the first tagged release proves the archives are right. |
+| Script installer | Deferred. It is not worth owning before the first tagged release proves the archives are right. |
+| System package managers | Post-preview (G-118): project-maintained Homebrew tap, WinGet and Scoop manifests, and a Nix package consume the exact GitHub Release archive and SHA-256. They are distribution channels, not alternate builds or binary sources. |
 
 **The crate version names a language milestone.** `0.1.0` means the v0.1 exit gate in
 [ROADMAP.md](../../ROADMAP.md) holds, `0.2.0` the v0.2 gate, and so on; until the first of
@@ -236,12 +237,29 @@ crates.io afterwards, naming this repository and `release.yml`. The job runs in 
 environment whose required-reviewer rule puts a person in front of an irreversible action,
 and it refuses to run at all if the tag does not name the version in the manifest.
 
-A tag containing a hyphen (`v0.1.0-rc.1`) publishes as a prerelease; a manual
-`workflow_dispatch` run retains the complete rehearsal as a private workflow artifact and
-publishes nothing, so the release path can be exercised without announcing anything or
-spending a version. Archives normalize order, ownership, permissions and timestamps. A
-retry of the same toolchain and commit therefore produces the same checksums, which makes
-the workflow's existing-release comparison an enforceable idempotency gate.
+A tag whose version has a prerelease component (`v0.1.0-rc.1`) publishes as a
+prerelease; a hyphen in build metadata alone does not. A manual
+`workflow_dispatch` run retains the build rehearsal as a workflow artifact and creates no
+GitHub Release, crates.io publication, or public attestation. The artifact has the
+repository's access controls. This exercises the build without spending a version.
+
+The [agent rehearsal](../../evals/agents/README.md) tests the exact candidate source commit
+C and retains its prompts, transcripts, project snapshots, and graders in a separate
+later evidence commit E. The public-tag workflow pins E through `WIZZY_AGENT_EVIDENCE_COMMIT`
+and validates it using C's trusted scripts and cases before public attestations or
+publication. Manual runs may supply E through `evidence_commit`; omitting it explicitly
+leaves the agent gate unverified while allowing the build rehearsal. Its official bundle
+contains native/skill archives, checksums, and separate workflow provenance. Rehearsals
+use those exact archives, and E retains the checksum/provenance files without adding
+binaries to Git. Every rebuilt archive must match E's expected digest, and the entire
+archive set must match before the publication job makes any public attestation.
+Same-repository evidence becomes public with the repository and requires the owner's
+publication review.
+
+Archives normalize order, ownership, permissions and timestamps. Native binary
+reproducibility still has to hold across candidate and release builds: a changed archive
+blocks promotion and requires a corrected candidate process. Neither archive metadata
+normalization nor the existing-release comparison permits replacing the rehearsed bytes.
 
 Releases are the reason the CI matrix in `.github/workflows/ci.yml` runs three operating
 systems rather than one. A release job that first learns about a platform difference on

@@ -1,0 +1,65 @@
+// WZAUDIT: LeetCode 1 "Two Sum" (Easy, Arrays & Hashing)
+// Audit-suite program, not an accepted example. See evals/leetcode/README.md.
+// Contract: numbers: List<Int>, target: Int. Answer Some((i, j)) with i < j and
+// numbers[i] + numbers[j] == target, using each index once; None when no pair exists.
+// LeetCode promises exactly one answer; None covers the audit's no-pair edges.
+// One pass with a Map from value to its latest index: expected O(n) time, O(n) space.
+// Status: pass
+// Findings: none
+
+fn two_sum(numbers: List<Int>, target: Int) -> (Int, Int)? {
+    var seen = Map<Int, Int>()
+    for i in 0..numbers.len() {
+        match seen[target - numbers[i]] {
+            Some(j) => return Some((j, i))
+            None => {
+                seen[numbers[i]] = i
+            }
+        }
+    }
+    None
+}
+
+test "leetcode examples" {
+    assert two_sum([2, 7, 11, 15], 9) == Some((0, 1))
+    assert two_sum([3, 2, 4], 6) == Some((1, 2))
+    assert two_sum([3, 3], 6) == Some((0, 1))
+}
+
+test "empty and single element" {
+    assert two_sum([], 0) == None
+    assert two_sum([5], 10) == None
+    assert two_sum([0], 0) == None
+}
+
+test "adversarial: no self reuse, negatives, duplicates, no pair" {
+    assert two_sum([4, 1, 2], 8) == None
+    assert two_sum([-3, 4, 3, 90], 0) == Some((0, 2))
+    assert two_sum([-1, -2, -3, -4, -5], -8) == Some((2, 4))
+    assert two_sum([1, 1, 1, 1], 2) == Some((0, 1))
+    assert two_sum([5, 5, 1, 9], 10) == Some((0, 1))
+    assert two_sum([1, 2, 3, 4, 5], 100) == None
+    assert two_sum([0, 4, 3, 0], 0) == Some((0, 3))
+}
+
+test "large input: pair sits at the very end" {
+    var xs = List<Int>()
+    let n = 50000
+    for i in 0..n {
+        xs.push(i * 2)
+    }
+    let a = 2 * (n - 2)
+    let b = 2 * (n - 1)
+    assert two_sum(xs, a + b) == Some((n - 2, n - 1))
+    assert two_sum(xs, a + b + 1) == None
+}
+
+test "large input: many duplicates and a negative target" {
+    var xs = List<Int>()
+    for i in 0..30000 {
+        xs.push(-(i % 100))
+    }
+    assert two_sum(xs, -1) == Some((0, 1))
+    assert two_sum(xs, -197) == Some((98, 99))
+    assert two_sum(xs, 1) == None
+}

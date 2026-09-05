@@ -1,0 +1,118 @@
+// WZAUDIT: LeetCode 739 "Daily Temperatures" (Medium, Stack)
+// Audit-suite program, not an accepted example. See evals/leetcode/README.md.
+// Contract: temperatures is a List<Int> of daily readings, 1 <= len <= 10^5 and 30 <= t <= 100;
+// answer[i] is how many days pass before a strictly warmer day, 0 when none ever comes.
+// Monotonic stack of the indices still waiting, O(n) time and space: every index is pushed
+// and popped at most once. The 0 is the problem's own output encoding and stays unambiguous,
+// since a real wait is never 0 days, so the return keeps the LeetCode List<Int> contract.
+// daily_temperatures_by_scan is the O(n^2) reference, used only to cross-check random input.
+// Status: pending current-source verification; historical author pass is not credited.
+// Findings: none
+
+fn daily_temperatures(temperatures: List<Int>) -> List<Int> {
+    let n = temperatures.len()
+    var answer = filled(n, 0)
+    var pending = List<Int>()
+    for i in 0..n {
+        while pending.len() > 0
+            && temperatures[pending[pending.len() - 1]] < temperatures[i] {
+            let j = pending.pop() ?? break
+            answer[j] = i - j
+        }
+        pending.push(i)
+    }
+    answer
+}
+
+fn daily_temperatures_by_scan(temperatures: List<Int>) -> List<Int> {
+    let n = temperatures.len()
+    var answer = filled(n, 0)
+    for i in 0..n {
+        for j in (i + 1)..n {
+            if temperatures[j] > temperatures[i] {
+                answer[i] = j - i
+                break
+            }
+        }
+    }
+    answer
+}
+
+fn pseudo_random_temperatures(count: Int, seed: Int) -> List<Int> {
+    var state = seed
+    var temperatures = List<Int>()
+    for _ in 0..count {
+        state = (state * 1103515245 + 12345) % 2147483648
+        temperatures.push(30 + state % 71)
+    }
+    temperatures
+}
+
+test "leetcode examples" {
+    assert daily_temperatures([73, 74, 75, 71, 69, 72, 76, 73])
+        == [1, 1, 4, 2, 1, 1, 0, 0]
+    assert daily_temperatures([30, 40, 50, 60]) == [1, 1, 1, 0]
+    assert daily_temperatures([30, 60, 90]) == [1, 1, 0]
+}
+
+test "empty and one or two days" {
+    assert daily_temperatures([]) == []
+    assert daily_temperatures([50]) == [0]
+    assert daily_temperatures([30, 30]) == [0, 0]
+    assert daily_temperatures([30, 31]) == [1, 0]
+    assert daily_temperatures([31, 30]) == [0, 0]
+}
+
+test "adversarial shapes" {
+    assert daily_temperatures([100, 90, 80, 70]) == [0, 0, 0, 0]
+    assert daily_temperatures([50, 50, 50, 50]) == [0, 0, 0, 0]
+    assert daily_temperatures([50, 50, 50, 51]) == [3, 2, 1, 0]
+    assert daily_temperatures([90, 80, 70, 100]) == [3, 2, 1, 0]
+    assert daily_temperatures([70, 80, 90, 100]) == [1, 1, 1, 0]
+    assert daily_temperatures([80, 70, 90, 60, 100]) == [2, 1, 2, 1, 0]
+    assert daily_temperatures([50, 40, 50, 40, 50]) == [0, 1, 0, 1, 0]
+    assert daily_temperatures([60, 50, 55, 50, 70]) == [4, 1, 2, 1, 0]
+    assert daily_temperatures([100, 30, 100, 30, 99]) == [0, 1, 0, 1, 0]
+}
+
+test "agrees with the quadratic scan on random input" {
+    for seed in 1..=5 {
+        let temperatures = pseudo_random_temperatures(2000, seed)
+        assert daily_temperatures(temperatures)
+            == daily_temperatures_by_scan(temperatures)
+    }
+}
+
+test "maximum-length original-temperature cycles and plateau" {
+    let n = 100000
+
+    var falling = List<Int>()
+    for i in 0..n {
+        falling.push(100 - i % 71)
+    }
+    let waits = daily_temperatures(falling)
+    assert waits.len() == n
+    for i in 0..n {
+        let r = i % 71
+        let next_peak = i + 71 - r
+        let expected = if r == 0 || next_peak >= n { 0 } else { 71 - r }
+        assert waits[i] == expected
+    }
+
+    var plateau = filled(n - 1, 50)
+    plateau.push(51)
+    let resolved = daily_temperatures(plateau)
+    for i in 0..n {
+        assert resolved[i] == n - 1 - i
+    }
+
+    var rising = List<Int>()
+    for i in 0..n {
+        rising.push(30 + i % 71)
+    }
+    let steps = daily_temperatures(rising)
+    for i in 0..n {
+        let expected = if i == n - 1 || i % 71 == 70 { 0 } else { 1 }
+        assert steps[i] == expected
+    }
+}

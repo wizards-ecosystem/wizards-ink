@@ -1,0 +1,17 @@
+// WZAUDIT: limits. Int overflow at exactly 2^63-1 plus one must panic (spec/03: "Overflow traps (panics) in every build mode"), and checked_add must answer None. The second test is expected to FAIL with a panic; the first must pass.
+
+fn top() -> Int {
+    9223372036854775807
+}
+
+test "checked_add at the top answers None" {
+    assert top().checked_add(1) == None
+    assert top().checked_add(0) == Some(9223372036854775807)
+    assert 9223372036854775806.checked_add(1) == Some(top())
+}
+
+test "plain add at the top panics" {
+    let one = 1
+    let sum = top() + one
+    assert sum == 0
+}

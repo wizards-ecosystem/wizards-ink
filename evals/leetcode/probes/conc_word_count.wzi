@@ -1,0 +1,91 @@
+// WZAUDIT: concurrency probe, word count over 8 chunks. Each task counts its slice into
+// its own Map<String, Int>; the scope body merges the joined maps. Expects the merged map
+// to equal the single-pass count on the VM (Map equality ignores insertion order), a
+// clear tree-walk refusal, and an overhead factor against the single pass.
+// Audit-suite program, not an accepted example. See evals/leetcode/README.md.
+
+import std.time as time
+
+fn vocabulary() -> List<String> {
+    ["the", "quick", "brown", "fox", "jumps", "over", "lazy", "dog", "wizzy", "scope"]
+}
+
+fn build_words(n: Int) -> List<String> {
+    let vocab = vocabulary()
+    var words = List<String>()
+    var seed = 11
+    for _ in 0..n {
+        seed = (seed * 1103515245 + 12345) % 2147483648
+        words.push(vocab[seed % vocab.len()])
+    }
+    words
+}
+
+fn count_range(words: List<String>, lo: Int, hi: Int) -> Map<String, Int> {
+    var counts = Map<String, Int>()
+    for i in lo..hi {
+        let w = words[i]
+        counts[w] = (counts[w] ?? 0) + 1
+    }
+    counts
+}
+
+fn seq_count(words: List<String>) -> Map<String, Int> {
+    count_range(words, 0, words.len())
+}
+
+fn par_count(words: List<String>, parts: Int) -> Map<String, Int> {
+    let n = words.len()
+    var merged = Map<String, Int>()
+    scope {
+        var tasks: List<Task<Map<String, Int>>> = []
+        for p in 0..parts {
+            tasks.push(spawn count_range(words, n * p / parts, n * (p + 1) / parts))
+        }
+        for t in tasks {
+            for (word, count) in t.join() {
+                merged[word] = (merged[word] ?? 0) + count
+            }
+        }
+    }
+    merged
+}
+
+test "leetcode 192 style sentence" {
+    let words = "the day is sunny the the the sunny is is".split(" ")
+    let counts = par_count(words, 8)
+    assert counts["the"] == Some(4)
+    assert counts["is"] == Some(3)
+    assert counts["sunny"] == Some(2)
+    assert counts["day"] == Some(1)
+    assert counts["night"] == None
+    assert counts == seq_count(words)
+}
+
+test "edges" {
+    assert par_count([], 8) == Map<String, Int>()
+    assert par_count(["one"], 8)["one"] == Some(1)
+}
+
+test "two hundred thousand words over 8 chunks agree with one pass" {
+    let words = build_words(200000)
+    let expected = seq_count(words)
+    let merged = par_count(words, 8)
+    assert merged == expected
+    assert merged.len() == 10
+}
+
+fn main() uses io, time {
+    let words = build_words(200000)
+    let t0 = time.now_ms()
+    let a = seq_count(words)
+    let t1 = time.now_ms()
+    let b = par_count(words, 8)
+    let t2 = time.now_ms()
+    let seq_ms = t1 - t0
+    let conc_ms = t2 - t1
+    let same = a == b
+    print(
+        "bench word_count seq_ms={seq_ms} conc_ms={conc_ms} same={same} n=200000 tasks=8",
+    )
+}

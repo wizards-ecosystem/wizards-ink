@@ -1,0 +1,23 @@
+✔ the portable skill has valid identity and no missing local references (30.9497ms)
+✔ the generated language reference has no drift (21.8168ms)
+✔ the skill installs cleanly in Codex and Claude project layouts (1152.7448ms)
+✔ protected noindex and public deployments bind the requested release and every snapshot payload (42.2495ms)
+✔ the public artifact also passes through the protected pre-promotion check (9.8229ms)
+✔ missing release inputs and stale local identity fail before any request in both profiles (16.1655ms)
+✔ a changed local snapshot payload is refused before any request (11.3382ms)
+✔ both profiles reject stale source, wrong version, and wrong language in the deployed manifest (25.9822ms)
+✔ both profiles reject an incomplete index, including a missing historical entry (25.8794ms)
+✔ both profiles reject changed payloads and a self-consistent replacement manifest (26.9487ms)
+✔ missing deployed snapshot files do not pass as available routes (11.0775ms)
+✔ current assets must match the artifact and its requested indexing profile (41.6307ms)
+✔ Access requires secrets, anonymous denial, and successful credentialed content (18.8391ms)
+✔ credentialed content requests reject redirects and propagate request failures (9.6394ms)
+✔ HTTP and HTTPS canonical redirects preserve the query and receive no credentials (13.2053ms)
+ℹ tests 15
+ℹ suites 0
+ℹ pass 15
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1275.2467

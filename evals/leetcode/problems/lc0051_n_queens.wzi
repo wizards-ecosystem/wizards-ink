@@ -1,0 +1,164 @@
+// WZAUDIT: LeetCode 51 "N-Queens" (Hard, Backtracking)
+// Audit-suite program, not an accepted example. See evals/leetcode/README.md.
+// Verification: source-bound records are retained in ../results/.
+// Findings: none
+// Contract: n in [1, 9]; answer every distinct placement of n queens on an n x n board with
+// no two attacking, each board as n strings of "." and "Q" holding one queen per row, in
+// any order. Row-major backtracking with O(1) attack tests, O(n) per placed queen.
+// Model: a Search struct holds the partial placement (the queen's column per row plus Bool
+// occupancy lists for columns, diagonals, and anti-diagonals) and every board found so
+// far; place(inout Search, row) backtracks row by row and is dot-called on a var.
+// Recursion depth is n, so the 4,000-frame limit (WZA-002) is never approached; the large
+// test stops at n = 11, which is 2,680 boards and far past the LeetCode maximum of 9.
+
+struct Search {
+    n: Int
+    queens: List<Int>
+    columns: List<Bool>
+    diagonals: List<Bool>
+    antidiagonals: List<Bool>
+    boards: List<List<String>>
+}
+
+fn render_row(col: Int, n: Int) -> String {
+    let left = ".".repeat(col)
+    let right = ".".repeat(n - col - 1)
+    "{left}Q{right}"
+}
+
+fn render(queens: List<Int>, n: Int) -> List<String> {
+    queens.map(fn(col) { render_row(col, n) })
+}
+
+fn place(search: inout Search, row: Int) {
+    if row == search.n {
+        search.boards.push(render(search.queens, search.n))
+        return
+    }
+    for col in 0..search.n {
+        let diagonal = row + col
+        let antidiagonal = row - col + search.n - 1
+        if search.columns[col] || search.diagonals[diagonal]
+            || search.antidiagonals[antidiagonal] {
+            continue
+        }
+        search.columns[col] = true
+        search.diagonals[diagonal] = true
+        search.antidiagonals[antidiagonal] = true
+        search.queens.push(col)
+        search.place(row + 1)
+        let _ = search.queens.pop()
+        search.columns[col] = false
+        search.diagonals[diagonal] = false
+        search.antidiagonals[antidiagonal] = false
+    }
+}
+
+fn solve_n_queens(n: Int) -> List<List<String>> {
+    var search = Search(
+        n: n,
+        queens: [],
+        columns: filled(n, false),
+        diagonals: filled(2 * n - 1, false),
+        antidiagonals: filled(2 * n - 1, false),
+        boards: [],
+    )
+    search.place(0)
+    search.boards
+}
+
+// Independent checker: exactly one queen per row and column, none sharing a diagonal.
+fn is_valid(board: List<String>, n: Int) -> Bool {
+    if board.len() != n {
+        return false
+    }
+    var queens = List<(Int, Int)>()
+    for row in 0..n {
+        let cells = board[row].chars()
+        if cells.len() != n {
+            return false
+        }
+        var found = 0
+        for col in 0..n {
+            if cells[col] == "Q" {
+                queens.push((row, col))
+                found += 1
+            } else if cells[col] != "." {
+                return false
+            }
+        }
+        if found != 1 {
+            return false
+        }
+    }
+    for i in 0..queens.len() {
+        for j in 0..i {
+            let (r1, c1) = queens[i]
+            let (r2, c2) = queens[j]
+            if c1 == c2 || abs(r1 - r2) == abs(c1 - c2) {
+                return false
+            }
+        }
+    }
+    true
+}
+
+fn distinct_count(boards: List<List<String>>) -> Int {
+    var seen = Set<List<String>>()
+    for board in boards {
+        seen.add(board)
+    }
+    seen.len()
+}
+
+fn all_valid(boards: List<List<String>>, n: Int) -> Bool {
+    for board in boards {
+        if !is_valid(board, n) {
+            return false
+        }
+    }
+    true
+}
+
+test "leetcode examples" {
+    let expected = [[".Q..", "...Q", "Q...", "..Q."], ["..Q.", "Q...", "...Q", ".Q.."]]
+    assert solve_n_queens(4) == expected
+    assert solve_n_queens(1) == [["Q"]]
+}
+
+test "single square and the boards with no answer" {
+    assert solve_n_queens(1) == [["Q"]]
+    assert solve_n_queens(2) == []
+    assert solve_n_queens(3) == []
+}
+
+test "every board is valid and distinct, with the known counts" {
+    let counts = [1, 0, 0, 2, 10, 4, 40, 92, 352]
+    for n in 1..=9 {
+        let boards = solve_n_queens(n)
+        assert boards.len() == counts[n - 1], "n = {n}"
+        assert distinct_count(boards) == counts[n - 1], "n = {n}"
+        assert all_valid(boards, n), "n = {n}"
+    }
+}
+
+test "the checker rejects attacking and malformed boards" {
+    assert !is_valid(["QQ..", "....", "....", "...."], 4)
+    assert !is_valid(["Q...", "Q...", "....", "...."], 4)
+    assert !is_valid(["Q...", ".Q..", "....", "...."], 4)
+    assert !is_valid(["Q...", "....", "....", "...Q"], 4)
+    assert !is_valid(["Q..", "..Q"], 3)
+    assert !is_valid(["Q...", "...Q", ".X..", "..Q."], 4)
+    assert is_valid([".Q..", "...Q", "Q...", "..Q."], 4)
+}
+
+test "large input stays fast" {
+    let ten = solve_n_queens(10)
+    assert ten.len() == 724
+    assert distinct_count(ten) == 724
+    assert all_valid(ten, 10)
+    let eleven = solve_n_queens(11)
+    assert eleven.len() == 2680
+    assert distinct_count(eleven) == 2680
+    assert all_valid(eleven, 11)
+}

@@ -69,7 +69,7 @@ publication, and the release owner must repeat the checks in
 | Milestone | Attention work | Public action |
 | --- | --- | --- |
 | Private pre-baseline (M0 to M2) | Build the site, docs, evaluation kit, demo script, release process, and genuine community familiarity. Recheck claims after every gate. | None. No teaser campaign. |
-| Gate 1 held (M3) | Retain the baseline gate record. Begin the production compiler and first-party tools in Wizzy. Give external private reviewers honest evaluation access only if the maintainer chooses. | None. The baseline is internal. |
+| Gate 1 held (M3) | Retain the baseline gate record and the completed private-review evidence. Durable first-party development is eligible to begin; the owner sequences the production compiler afterward. | None. The baseline is internal. |
 | Fixed point held (M4) | Retain the A, B, C artifacts and logs. Rehearse the language-level machinery on the self-hosted compiler. | None. Do not relabel the rehearsal and do not pre-announce the compiler. |
 | Gate 2 candidate (M5) | Run the readiness gate at one immutable release SHA. Publish repository, artifacts, docs, website, security limitations, runnable authority demo, and the self-hosted compiler together. | Beat 1: personal launch post, appropriate community submissions, Changelog submission. Conditional Show HN. |
 | Stabilization | Fix onboarding friction, publish measured build notes, answer technical questions, and collect only real usage evidence. | Follow up where discussion already exists. No repetitive reposting. |
@@ -84,6 +84,8 @@ publication, and the release owner must repeat the checks in
   later README, website, launch copy, talks, and social posts.
 - [Launch readiness](readiness.md) owns the three gates and the roadmap
   synchronization rule.
+- [Website operations](site-operations.md) records the staged Cloudflare/GitHub state and
+  owns launch completion, rollback, and exact cleanup procedures.
 - [Earned media](earned-media.md) defines the campaign, HN plan, press conduct,
   comparable-launch lessons, GitHub preparation, and evaluation sequence.
 - [Outlets and communities](outlets.md) ranks destinations and records current routes,
@@ -124,7 +126,7 @@ the maintainer rather than hidden assumptions:
 | ATTN-7 | Should AI involvement lead the story? | No. Disclose it accurately when relevant, use the compiler-verification hook sparingly, and keep the permanent use-case story unchanged. | [Positioning](positioning.md#ai-is-an-amplifier) and [claims](claims.md) |
 | ATTN-8 | When should `.wzi` enter GitHub Linguist? | Only after public, distributed usage meets Linguist's documented evidence threshold. | [GitHub plan](earned-media.md#github) |
 | ATTN-9 | What is the first follow-up headline? | The first public compatibility transition: a named language level moved with `wzi fix` and a rehearsed migration. | [Beat 2](news-beats.md#beat-2-the-first-public-compatibility-transition) |
-| ATTN-10 | Is private external review required before Beat 1? | Strongly preferred, not a hard blocker. Give two consenting technical readers candidate access when practical, then fix or disclose their friction. | [Readiness](readiness.md#strongly-preferred-before-beat-1) |
+| ATTN-10 | Is private external review required before Beat 1? | Gate 1 requires external private reviewers to complete install and use tasks without maintainer rescue. Repeating the authority demo with two consenting readers on the preview candidate is strongly preferred. | [Gate 1 crucibles](readiness.md#crucibles) and [preview rehearsal](readiness.md#strongly-preferred-before-beat-1) |
 | ATTN-11 | What authenticates Beat 1 artifacts? | Checksums plus the existing release attestation are acceptable if clean-machine verification passes. Add a separate signing identity only through an explicit release-policy decision; do not claim signatures that do not exist. | [Release gate](readiness.md#installation-releases-and-platforms) |
 | ATTN-12 | What community and governance surface launches? | Publish the real single-maintainer decision process, a private security-report route, issues, and at most one durable discussion venue. Do not open chat until named moderation capacity exists. | [Contributor readiness](readiness.md#contributor-and-community-readiness) |
 | ATTN-13 | Which result becomes Beat 3? | Prefer a capability-security result if its model and independent reproduction are ready; otherwise choose the query-compiler result. Never announce a mixed or incomplete proof package. | [Beat 3](news-beats.md#beat-3-technical-proof) |

@@ -1,0 +1,89 @@
+// WZAUDIT: LeetCode 66 "Plus One" (Easy, Math & Geometry)
+// Source: https://leetcode.com/problems/plus-one/description/
+// Contract: 1..100 decimal digits, most significant first, without leading zeros.
+// Return the digits of the represented nonnegative integer plus one.
+// Candidate: O(n) worst-case time and result storage; input value is preserved.
+// Status: partial; formatting, execution and independent review pending.
+
+fn plus_one(digits: List<Int>) -> List<Int> {
+    var result = digits
+    let length = result.len()
+    for offset in 0..length {
+        let index = length - 1 - offset
+        if result[index] < 9 {
+            result[index] += 1
+            return result
+        }
+        result[index] = 0
+    }
+    [1].concat(result)
+}
+
+fn decimal_digits(number: Int) -> List<Int> {
+    var divisor = 1
+    while number / divisor >= 10 {
+        divisor *= 10
+    }
+    var result = List<Int>()
+    while divisor > 0 {
+        result.push((number / divisor) % 10)
+        divisor /= 10
+    }
+    result
+}
+
+test "primary examples" {
+    assert plus_one([1, 2, 3]) == [1, 2, 4]
+    assert plus_one([4, 3, 2, 1]) == [4, 3, 2, 2]
+    assert plus_one([9]) == [1, 0]
+}
+
+test "single digits and carry boundaries" {
+    assert plus_one([0]) == [1]
+    assert plus_one([8]) == [9]
+    assert plus_one([1, 9, 9]) == [2, 0, 0]
+    assert plus_one([9, 0, 9]) == [9, 1, 0]
+    assert plus_one([9, 9, 9]) == [1, 0, 0, 0]
+}
+
+test "every small decimal integer agrees with arithmetic" {
+    for number in 0..10000 {
+        assert plus_one(decimal_digits(number)) == decimal_digits(number + 1)
+    }
+}
+
+test "full original digit bound" {
+    assert plus_one(filled(100, 9)) == [1].concat(filled(100, 0))
+    var digits = filled(100, 0)
+    digits[0] = 1
+    var expected = digits
+    expected[99] = 1
+    assert plus_one(digits) == expected
+    digits[99] = 8
+    expected[99] = 9
+    assert plus_one(digits) == expected
+}
+
+test "each carry suffix preserves the independent input value" {
+    for suffix in 0..100 {
+        var digits = filled(100, 4)
+        for index in 100 - suffix..100 {
+            digits[index] = 9
+        }
+        let saved = digits
+        let result = plus_one(digits)
+        assert digits == saved
+        assert result.len() == 100
+        let changed = 99 - suffix
+        for index in 0..100 {
+            let expected = if index < changed {
+                4
+            } else if index == changed {
+                5
+            } else {
+                0
+            }
+            assert result[index] == expected
+        }
+    }
+}

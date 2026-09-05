@@ -1,0 +1,36 @@
+// WZAUDIT: limits. xs[2..2] is empty and xs[3..1] panics (spec/04: "`xs[2..2]` is `[]`, but `xs[3..1]` panics"); the last three tests are expected to FAIL with a panic.
+
+test "empty and full slices" {
+    let xs = [10, 20, 30, 40, 50]
+    assert xs[2..2] == []
+    assert xs[2..2].len() == 0
+    assert xs[0..0] == []
+    assert xs[5..5] == []
+    assert xs.slice(2..2).len() == 0
+    assert xs[1..=1] == [20]
+    assert xs[0..5] == [10, 20, 30, 40, 50]
+    assert xs[4..=4] == [50]
+    assert "hello".slice(2..2) == ""
+    assert "hello".slice(0..5) == "hello"
+    assert "".slice(0..0) == ""
+    let empty = List<Int>()
+    assert empty[0..0] == []
+}
+
+test "reversed slice panics" {
+    let xs = [10, 20, 30, 40, 50]
+    let ys = xs[3..1]
+    assert ys.len() == 0
+}
+
+test "slice past the end panics" {
+    let xs = [10, 20, 30, 40, 50]
+    let ys = xs[3..6]
+    assert ys.len() == 0
+}
+
+test "reversed string slice panics" {
+    let s = "hello"
+    let t = s.slice(3..1)
+    assert t == ""
+}

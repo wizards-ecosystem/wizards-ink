@@ -1,0 +1,87 @@
+// WZAUDIT: LeetCode 53 "Maximum Subarray" (Medium, Dynamic Programming)
+// Source: https://leetcode.com/problems/maximum-subarray/description/
+// Contract: 1..100000 entries, each -10000..10000; subarrays are nonempty.
+// Candidate: O(n) time, O(1) auxiliary space; the oracle sums every interval.
+// Status: partial; current executable verification and independent review pending.
+// Stress beyond the original length bound is labeled separately.
+
+fn max_subarray(numbers: List<Int>) -> Int {
+    var suffix = numbers[0]
+    var best = suffix
+    for index in 1..numbers.len() {
+        suffix = max(numbers[index], suffix + numbers[index])
+        best = max(best, suffix)
+    }
+    best
+}
+
+fn max_subarray_by_intervals(numbers: List<Int>) -> Int {
+    var best = numbers[0]
+    for start in 0..numbers.len() {
+        for end in start + 1..=numbers.len() {
+            var total = 0
+            for index in start..end {
+                total += numbers[index]
+            }
+            best = max(best, total)
+        }
+    }
+    best
+}
+
+test "primary examples" {
+    assert max_subarray([-2, 1, -3, 4, -1, 2, 1, -5, 4]) == 6
+    assert max_subarray([1]) == 1
+    assert max_subarray([5, 4, -1, 7, 8]) == 23
+}
+
+test "nonempty singleton and competing intervals" {
+    assert max_subarray([-10000]) == -10000
+    assert max_subarray([10000]) == 10000
+    assert max_subarray([0]) == 0
+    assert max_subarray([-9, -2, -7]) == -2
+    assert max_subarray([8, -20, 9, 10]) == 19
+    assert max_subarray([8, -1, 7, -20, 9]) == 14
+    assert max_subarray([0, -1, 0]) == 0
+}
+
+test "all small arrays agree with every nonempty interval" {
+    var cases = 1
+    for length in 1..=6 {
+        cases *= 3
+        for code in 0..cases {
+            var digits = code
+            var numbers = List<Int>()
+            for _ in 0..length {
+                numbers.push(digits % 3 - 1)
+                digits /= 3
+            }
+            assert max_subarray(numbers) == max_subarray_by_intervals(numbers)
+        }
+    }
+    for seed in 1..=16 {
+        var state = seed
+        var numbers = List<Int>()
+        for _ in 0..24 {
+            state = (state * 48271) % 2147483647
+            numbers.push(state % 20001 - 10000)
+        }
+        assert max_subarray(numbers) == max_subarray_by_intervals(numbers)
+    }
+}
+
+test "full constraint boundaries" {
+    assert max_subarray(filled(100000, 10000)) == 1000000000
+    assert max_subarray(filled(100000, -10000)) == -10000
+    assert max_subarray(filled(100000, 0)) == 0
+    var alternating = List<Int>()
+    for index in 0..100000 {
+        alternating.push(if index % 2 == 0 { 10000 } else { -10000 })
+    }
+    assert max_subarray(alternating) == 10000
+}
+
+test "larger stress beyond the original length bound" {
+    assert max_subarray(filled(200000, 1)) == 200000
+    assert max_subarray(filled(200000, -1)) == -1
+}

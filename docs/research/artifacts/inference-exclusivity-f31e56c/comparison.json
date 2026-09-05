@@ -1,0 +1,11 @@
+{
+  "base": "0cd0e95f900394a92a9ee53980b1761e4f083caf",
+  "fixture_count": 947,
+  "changed_tables": [],
+  "identical_bytes": true,
+  "before_sha256": "cf890554eb2cb3e5d4d408f77196e610e16fff56e7e342d81fa6db198751665e",
+  "after_sha256": "cf890554eb2cb3e5d4d408f77196e610e16fff56e7e342d81fa6db198751665e",
+  "helper_sha256": "f805e3fa1d79c0ea309278e2953ebbe29da19b2fb19bffccce373a7588ce6a6c",
+  "all_input_hashes_unchanged": true,
+  "scope": "Committed embedded/programs fixtures checked individually; complete main ModuleTables, ordered lists and diagnostics, sorted maps/sets; no runtime execution."
+}

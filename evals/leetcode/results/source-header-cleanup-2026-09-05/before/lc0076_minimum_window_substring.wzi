@@ -1,0 +1,88 @@
+// WZAUDIT: LeetCode 76 "Minimum Window Substring" (Hard, Sliding Window)
+// Audit-suite program, not an accepted example. See evals/leetcode/README.md.
+// Status: pass
+// Findings: none
+// Original contract: nonempty s and t contain at most 100,000 English letters each;
+// return the unique shortest covering substring with multiplicity, or "" if none exists.
+// Model: None represents no window. Empty inputs, Unicode code points and earliest ties
+// extend the original domain. Expected O(|s| + |t|) time and O(|s| + |t|) auxiliary space.
+
+fn min_window(s: String, t: String) -> String? {
+    let chars = s.chars()
+    let pattern = t.chars()
+    if pattern.len() == 0 {
+        return Some("")
+    }
+    var need = Map<String, Int>()
+    for c in pattern {
+        need[c] = (need[c] ?? 0) + 1
+    }
+    var missing = pattern.len()
+    var left = 0
+    var best: (Int, Int)? = None
+    for right in 0..chars.len() {
+        missing -= need.admit(chars[right])
+        while missing == 0 {
+            let width = right + 1 - left
+            let improves = match best {
+                Some((a, b)) => width < b - a
+                None => true
+            }
+            if improves {
+                best = Some((left, right + 1))
+            }
+            missing += need.release(chars[left])
+            left += 1
+        }
+    }
+    let (a, b) = best ?? return None
+    Some(s.slice(a..b))
+}
+
+// Counts c into the window; answers 1 when it met an outstanding need, else 0.
+fn admit(need: inout Map<String, Int>, c: String) -> Int {
+    let n = need[c] ?? return 0
+    need[c] = n - 1
+    if n > 0 { 1 } else { 0 }
+}
+
+// Drops c from the window; answers 1 when the window now lacks it, else 0.
+fn release(need: inout Map<String, Int>, c: String) -> Int {
+    let n = need[c] ?? return 0
+    need[c] = n + 1
+    if n >= 0 { 1 } else { 0 }
+}
+
+test "leetcode examples" {
+    assert min_window("ADOBECODEBANC", "ABC") == Some("BANC")
+    assert min_window("a", "a") == Some("a")
+    assert min_window("a", "aa") == None
+}
+
+test "empty and single character edges" {
+    assert min_window("", "a") == None
+    assert min_window("a", "") == Some("")
+    assert min_window("a", "b") == None
+    assert min_window("ab", "b") == Some("b")
+    assert min_window("ab", "abc") == None
+}
+
+test "multiplicity, ties, and code points" {
+    assert min_window("aaab", "ab") == Some("ab")
+    assert min_window("baaa", "aab") == Some("baa")
+    assert min_window("abba", "ab") == Some("ab")
+    assert min_window("abc", "cba") == Some("abc")
+    assert min_window("ADOBECODEBANC", "ABCZ") == None
+    assert min_window("héllo wörld", "öl") == Some("örl")
+    assert min_window("bbaac", "abc") == Some("baac")
+}
+
+test "long cycling, repeated and missing-character windows" {
+    let cycle = "abcdefghij".repeat(10000)
+    assert min_window(cycle, "jab") == Some("jab")
+    assert min_window(cycle, "aaa") == Some("abcdefghijabcdefghija")
+    let run = "a".repeat(50000)
+    assert min_window("{run}b{run}", "ab") == Some("ab")
+    assert min_window("{"a".repeat(99999)}b", "ab") == Some("ab")
+    assert min_window("{run}{run}", "b") == None
+}

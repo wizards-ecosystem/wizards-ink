@@ -1,0 +1,710 @@
+{
+  "tag": "WZAUDIT",
+  "schema": 1,
+  "date": "2026-09-05",
+  "author": "Batch 7 algorithm author",
+  "status": "partial",
+  "scope": {
+    "new_problem_ids": [
+      66,
+      70,
+      134,
+      136,
+      202,
+      268,
+      300
+    ],
+    "new_problem_files": 7,
+    "existing_problem_files_modified_by_this_author": 0,
+    "compiler_or_harness_edits": 0,
+    "crash_probes_executed": 0,
+    "catalog_entries": 150,
+    "catalog_predictions_changed": false,
+    "problem_files_before": 59,
+    "problem_files_after": 66
+  },
+  "provenance": {
+    "authoring_guide": "AUTHORING.md",
+    "scope_record": "results/scope-review-2026-09-05.json",
+    "law_and_input_records": [
+      {
+        "file": "evals/leetcode/AUTHORING.md",
+        "sha256": "b4403213d57b9c5f185500197112d5bfbbebfd0119d2ba0fbc0802f2b4f3af00"
+      },
+      {
+        "file": "evals/leetcode/problems/catalog.json",
+        "sha256": "5a0c59b1dfb2faf1df56a462bc879c03c4d8c2d6f21b4be5b54019c9d199f825"
+      },
+      {
+        "file": "evals/leetcode/results/scope-review-2026-09-05.json",
+        "sha256": "3a85a7c2f06cb30a7f3f9cb60b663012bfe1ae986aeffa752def2a7db27c07a2"
+      },
+      {
+        "file": "docs/spec/02-bindings-and-mutation.md",
+        "sha256": "55b2d6a8a19ea11ac0941578645cc591b6c9278990131afe4ea39eff2cbe1f5c"
+      },
+      {
+        "file": "docs/spec/03-types.md",
+        "sha256": "1898e6ff4719584f0ead60fe32a57b4ad39465c75fafca4194e27d24c660fef4"
+      },
+      {
+        "file": "docs/spec/04-expressions-and-control-flow.md",
+        "sha256": "9a8b5bf88110295237cfd215f18aabd66f76bc551899d3d69e6307c001d64458"
+      },
+      {
+        "file": "docs/spec/05-functions.md",
+        "sha256": "53fd92846cd6e58ad0c591ca34a643f70cd5fecc98a452a4733038c13c09d460"
+      },
+      {
+        "file": "docs/spec/08-strings.md",
+        "sha256": "677c61017719ab85b667d83c8a443172dfe949cda26af5e9bd7d3471dfc0acf3"
+      },
+      {
+        "file": "docs/decisions/0073-bitwise-int-uses-the-fixed-width-pattern.md",
+        "sha256": "7aba01ee6b03a8974a383385f312516cfa8ac6c9ce9ec86581a4b9dd32058b8d"
+      },
+      {
+        "file": "docs/decisions/0134-systems-numerics-and-bytes-are-ordinary-types.md",
+        "sha256": "00de34a3d1aaaffe02b3239537279d0d0a73a478b9b1d6f9dbe0eb9e1f8dfc58"
+      }
+    ],
+    "primary_statements": "All seven current official public LeetCode descriptions read directly on 2026-09-05. Each program retains its catalog ID, slug, title and category.",
+    "assignment_precedence": "The bounded author task authorizes this results artifact and prohibits Cargo/Wizzy execution. The guide's usual verification commands remain pending for root rather than executed by this author.",
+    "current_source_hashes": "Per-program SHA256 values identify exactly the unexecuted authored files."
+  },
+  "verification": {
+    "format_status": "not-run",
+    "check_status": "not-run",
+    "vm_status": "not-run",
+    "tree_walk_status": "not-run",
+    "cargo_commands": 0,
+    "wizzy_commands": 0,
+    "runtime_verification_iterations": 0,
+    "independent_review": "pending root/Tesla review of frozen hashes",
+    "execution_pass_credit": 0,
+    "independent_review_credit": 0,
+    "elapsed_time_claims": []
+  },
+  "limits": [
+    "This is an authoring record, not an independent algorithm review or execution result.",
+    "All 35 test blocks and 113 assertion statements are unexecuted; authored case counts and expected values are specifications, not runtime observations.",
+    "Small exhaustive checks are restricted to explicitly stated domains. Every original maximum is retained as a fixture; they do not enumerate all legal inputs.",
+    "LC134 filters only the original unique-solution promise; LC136 and LC268 filter only original multiplicity/distinctness promises. Excluded inputs are recorded rather than presented as tested original cases.",
+    "LC136's largest legal length is 29999 because its required multiplicities cannot produce an even length. No workload was reduced to avoid a compiler/runtime limit.",
+    "No empty/nonpositive behavior beyond the primary contracts is claimed; LC66's single zero digit is retained.",
+    "Candidate cost estimates include stated representation costs and exclude separate test/oracle data structures. No measurements substantiate performance yet.",
+    "There are no unmet original node/alias identity requirements in these seven scalar/array tasks; optional original complexity follow-ups for 268 and 300 are implemented.",
+    "No beyond-contract stress was added; full original bounds, exhaustive small domains and selected legal families supply the authored workloads.",
+    "One pre-freeze LC202 author-law repair came from preliminary collaborator feedback. It provides no completed independent-review credit."
+  ],
+  "programs": [
+    {
+      "id": 66,
+      "slug": "plus-one",
+      "title": "Plus One",
+      "category": "Math & Geometry",
+      "file": "problems/lc0066_plus_one.wzi",
+      "source_sha256": "6fcdf151da1b442573982f16f973917c9e8456ea806cbc9ba7ab7321d286fd4a",
+      "status": "partial",
+      "original_catalog_prediction": "in",
+      "source": {
+        "url": "https://leetcode.com/problems/plus-one/description/",
+        "accessed": "2026-09-05",
+        "kind": "primary-statement-read"
+      },
+      "contract": {
+        "bounds": {
+          "length": [
+            1,
+            100
+          ],
+          "digit": [
+            0,
+            9
+          ],
+          "precondition": "Most-significant-first decimal digits with no leading zero except the representation [0]."
+        },
+        "output": "The decimal digit list after incrementing the represented nonnegative integer by one.",
+        "identity_obligations": "No original object/node identity or alias-mutation requirement is lost by this scalar/List interface."
+      },
+      "candidate": {
+        "functions": [
+          "plus_one"
+        ],
+        "time": "O(n) worst case, including a possible copy-on-write detachment of the input buffer.",
+        "auxiliary_space": "O(n) returned digit storage, at most n + 1 digits; constant scalar traversal state. No whole-number conversion is used by the candidate.",
+        "invariant": "All already-visited trailing nines become zeros. Incrementing the first smaller digit ends carry propagation; an all-nine input needs one leading digit.",
+        "representation": "List<Int> preserves each ordered decimal digit; no input-node identity or in-place mutation requirement is present. Input preservation is an additional value guarantee whose copying cost is included."
+      },
+      "tests": {
+        "blocks": [
+          "primary examples",
+          "single digits and carry boundaries",
+          "every small decimal integer agrees with arithmetic",
+          "full original digit bound",
+          "each carry suffix preserves the independent input value"
+        ],
+        "primary_examples": true,
+        "small_oracle": {
+          "mechanism": "For every integer from 0 through 9999, independently extract most-significant digits using division by a place-value divisor and compare the candidate with the digits of number+1. Only this bounded oracle uses whole-number arithmetic.",
+          "expected_inputs": 10000,
+          "exhaustive_domain": "Every nonnegative decimal integer from 0 through 9999.",
+          "independence": "The oracle increments an Int before decimal conversion; it does not propagate a carry through an input digit list."
+        },
+        "original_boundaries": "Three 100-digit fixtures cover all nines (101-digit output), leading one with trailing zeros, and an increment without carry. Another block checks all 100 possible carry-suffix lengths below the all-nine case and every resulting position.",
+        "additional_coverage": "All 100 carry-suffix cases preserve and compare the input value. No beyond-contract stress added.",
+        "assertion_statements": 15,
+        "workload_reduced": false
+      },
+      "verification": {
+        "format": "not-run",
+        "check": "not-run",
+        "vm": "not-run",
+        "tree_walk": "not-run",
+        "independent_review": "pending",
+        "source_sha256": "6fcdf151da1b442573982f16f973917c9e8456ea806cbc9ba7ab7321d286fd4a",
+        "execution_pass_credit": 0
+      },
+      "authoring": {
+        "friction": [],
+        "missing_prelude_functions": [],
+        "runtime_verification_iterations": 0,
+        "line_comparison": {
+          "scope": "Only the named candidate functions, nonblank lines including braces. The Python sketch is authored and unexecuted; it is not an independent oracle or runtime benchmark.",
+          "wizzy_lines": 13,
+          "python_lines": 8,
+          "python_reference": "def plus_one(digits):\n    result = digits.copy()\n    for index in range(len(result) - 1, -1, -1):\n        if result[index] < 9:\n            result[index] += 1\n            return result\n        result[index] = 0\n    return [1] + result"
+        },
+        "language_comparison": {
+          "python": "Python offers a descending range and list concatenation operator; Wizzy uses an explicit reverse index and concat. Both sketches account for preserving the input.",
+          "rust": "Comparable control flow; Rust normally spells the read-only array input as a slice reference. This record makes no runtime or generated-code comparison.",
+          "go": "Comparable loops and scalar state. Wizzy uses explicit let/var plus expression-valued final results; this record makes no runtime comparison."
+        }
+      }
+    },
+    {
+      "id": 70,
+      "slug": "climbing-stairs",
+      "title": "Climbing Stairs",
+      "category": "1-D DP",
+      "file": "problems/lc0070_climbing_stairs.wzi",
+      "source_sha256": "bc8f7b2a5fbfa68f6b5ef919c0469a5f8745c697dc7ccd09e56fa059ea9a9ad8",
+      "status": "partial",
+      "original_catalog_prediction": "in",
+      "source": {
+        "url": "https://leetcode.com/problems/climbing-stairs/description/",
+        "accessed": "2026-09-05",
+        "kind": "primary-statement-read"
+      },
+      "contract": {
+        "bounds": {
+          "stairs": [
+            1,
+            45
+          ]
+        },
+        "output": "Number of distinct ordered sequences of one-step and two-step moves reaching the top.",
+        "identity_obligations": "No original object/node identity or alias-mutation requirement is lost by this scalar/List interface."
+      },
+      "candidate": {
+        "functions": [
+          "climb_stairs"
+        ],
+        "time": "O(n).",
+        "auxiliary_space": "O(1).",
+        "invariant": "The two rolling counts represent the previous two stair totals; every noninitial route ends in one of the two permitted step sizes.",
+        "representation": "Scalar Int input and output preserve the complete original domain. The largest output is 1836311903; the oracle's binomial intermediate products also fit signed 64-bit Int."
+      },
+      "tests": {
+        "blocks": [
+          "primary examples",
+          "one stair and distinct move orders",
+          "all small stair counts agree with sequence enumeration",
+          "full original numeric bound",
+          "every original input agrees with move placement counts"
+        ],
+        "primary_examples": true,
+        "small_oracle": {
+          "mechanism": "An explicit pending-state stack enumerates every legal sequence for stairs 1..14. A separate placement formula sums choose(n-k,k) for k two-step moves and checks every original input 1..45.",
+          "expected_small_inputs": 14,
+          "exhaustive_domain": "All step sequences for each n in 1..14; all 45 original input values also receive a separate combinatorial comparison.",
+          "independence": "Sequence enumeration does not memoize or reuse the candidate recurrence. The second oracle counts ways to choose positions for two-step moves, rather than computing rolling Fibonacci values."
+        },
+        "original_boundaries": "Explicit n = 40, 44 and 45 literals include the original maximum 1836311903. Every n in 1..45 is compared with binomial placements.",
+        "additional_coverage": "Zero stairs and larger stair counts are outside the original contract and are not claimed as covered original inputs.",
+        "assertion_statements": 11,
+        "workload_reduced": false
+      },
+      "verification": {
+        "format": "not-run",
+        "check": "not-run",
+        "vm": "not-run",
+        "tree_walk": "not-run",
+        "independent_review": "pending",
+        "source_sha256": "bc8f7b2a5fbfa68f6b5ef919c0469a5f8745c697dc7ccd09e56fa059ea9a9ad8",
+        "execution_pass_credit": 0
+      },
+      "authoring": {
+        "friction": [],
+        "missing_prelude_functions": [],
+        "runtime_verification_iterations": 0,
+        "line_comparison": {
+          "scope": "Only the named candidate functions, nonblank lines including braces. The Python sketch is authored and unexecuted; it is not an independent oracle or runtime benchmark.",
+          "wizzy_lines": 10,
+          "python_lines": 5,
+          "python_reference": "def climb_stairs(stairs):\n    previous = current = 1\n    for _ in range(1, stairs):\n        previous, current = current, previous + current\n    return current"
+        },
+        "language_comparison": {
+          "python": "Python tuple assignment shortens the state update. Wizzy uses a named next count and explicit assignments; both are scalar loops.",
+          "rust": "Comparable control flow; Rust normally spells the read-only array input as a slice reference. This record makes no runtime or generated-code comparison.",
+          "go": "Comparable loops and scalar state. Wizzy uses explicit let/var plus expression-valued final results; this record makes no runtime comparison."
+        }
+      }
+    },
+    {
+      "id": 134,
+      "slug": "gas-station",
+      "title": "Gas Station",
+      "category": "Greedy",
+      "file": "problems/lc0134_gas_station.wzi",
+      "source_sha256": "e0ebc956e1645cb8f4832b99a4bf16acd036755514f579d55e7fb7e466840c49",
+      "status": "partial",
+      "original_catalog_prediction": "in",
+      "source": {
+        "url": "https://leetcode.com/problems/gas-station/description/",
+        "accessed": "2026-09-05",
+        "kind": "primary-statement-read"
+      },
+      "contract": {
+        "bounds": {
+          "length": [
+            1,
+            100000
+          ],
+          "gas": [
+            0,
+            10000
+          ],
+          "cost": [
+            0,
+            10000
+          ],
+          "precondition": "Equal lengths; unlimited tank initially empty; a feasible starting station is unique if it exists."
+        },
+        "output": "The zero-based feasible starting station, or -1 if no clockwise full circuit is possible.",
+        "identity_obligations": "No original object/node identity or alias-mutation requirement is lost by this scalar/List interface."
+      },
+      "candidate": {
+        "functions": [
+          "gas_station"
+        ],
+        "time": "O(n).",
+        "auxiliary_space": "O(1); both input Lists are read without slicing or mutation.",
+        "invariant": "When the tank first becomes negative, no station in the current attempted segment can start a successful tour, so the next candidate is after that segment. A nonnegative total makes the final candidate feasible.",
+        "representation": "Original scalar arrays, index base and -1 sentinel are preserved. At the original bounds, accumulated absolute gas/cost totals are at most 1e9, within Int."
+      },
+      "tests": {
+        "blocks": [
+          "primary examples",
+          "one station and exact fuel exhaustion",
+          "all small uniquely solvable or impossible tours agree with simulation",
+          "full original length and fuel bounds",
+          "rotations preserve the unique starting station"
+        ],
+        "primary_examples": true,
+        "small_oracle": {
+          "mechanism": "For every gas/cost array pair of lengths 1..4 over 0, 1, 2, independently simulate a full circuit from every possible start. Compare only cases with zero or one feasible start, exactly matching the original uniqueness promise.",
+          "expected_enumerated_inputs": 7380,
+          "exhaustive_domain": "All 9^n gas/cost pairs for n in 1..4; the generator explicitly counts and separates multiple-solution cases.",
+          "admissible_count": "Computed and asserted nonzero in the unexecuted test; no measured count is claimed.",
+          "independence": "The oracle carries fuel along each complete circular path and never uses the candidate's failed-prefix elimination or total-sum theorem."
+        },
+        "original_boundaries": "Three length 100000 fixtures: a unique start at 0 using gas/cost 10000, a unique start at 99999 with exactly 10000 total fuel needed, and an impossible total deficit of one with entries at the 10000 bound. The two successful fixtures also validate the returned tour by direct simulation.",
+        "additional_coverage": "Every rotation of two known unique five-station tours checks index translation and the resulting path. Multiple-solution inputs are outside the promised domain and receive no candidate correctness credit.",
+        "assertion_statements": 20,
+        "workload_reduced": false
+      },
+      "verification": {
+        "format": "not-run",
+        "check": "not-run",
+        "vm": "not-run",
+        "tree_walk": "not-run",
+        "independent_review": "pending",
+        "source_sha256": "e0ebc956e1645cb8f4832b99a4bf16acd036755514f579d55e7fb7e466840c49",
+        "execution_pass_credit": 0
+      },
+      "authoring": {
+        "friction": [],
+        "missing_prelude_functions": [],
+        "runtime_verification_iterations": 0,
+        "line_comparison": {
+          "scope": "Only the named candidate functions, nonblank lines including braces. The Python sketch is authored and unexecuted; it is not an independent oracle or runtime benchmark.",
+          "wizzy_lines": 15,
+          "python_lines": 10,
+          "python_reference": "def gas_station(gas, cost):\n    total = tank = start = 0\n    for index in range(len(gas)):\n        change = gas[index] - cost[index]\n        total += change\n        tank += change\n        if tank < 0:\n            start = index + 1\n            tank = 0\n    return -1 if total < 0 else start"
+        },
+        "language_comparison": {
+          "python": "The Wizzy and Python candidates use the same indexed scan and three scalar states. Wizzy makes each mutable binding explicit.",
+          "rust": "Comparable control flow; Rust normally spells the read-only array input as a slice reference. This record makes no runtime or generated-code comparison.",
+          "go": "Comparable loops and scalar state. Wizzy uses explicit let/var plus expression-valued final results; this record makes no runtime comparison."
+        }
+      }
+    },
+    {
+      "id": 136,
+      "slug": "single-number",
+      "title": "Single Number",
+      "category": "Bit Manipulation",
+      "file": "problems/lc0136_single_number.wzi",
+      "source_sha256": "e0ec58e188bec7de5c74e396d4ca451ac42f43f68d1186e2e73022bba038a300",
+      "status": "partial",
+      "original_catalog_prediction": "in",
+      "source": {
+        "url": "https://leetcode.com/problems/single-number/description/",
+        "accessed": "2026-09-05",
+        "kind": "primary-statement-read"
+      },
+      "contract": {
+        "bounds": {
+          "nominal_length": [
+            1,
+            30000
+          ],
+          "largest_legal_length": 29999,
+          "value": [
+            -30000,
+            30000
+          ],
+          "precondition": "Exactly one value occurs once; every other distinct value occurs exactly twice.",
+          "required_complexity": "O(n) time and O(1) extra space."
+        },
+        "output": "The sole value whose multiplicity is one.",
+        "identity_obligations": "No original object/node identity or alias-mutation requirement is lost by this scalar/List interface."
+      },
+      "candidate": {
+        "functions": [
+          "single_number"
+        ],
+        "time": "O(n).",
+        "auxiliary_space": "O(1); the count Map appears only in tests.",
+        "invariant": "Every paired 64-bit pattern XORs to zero; XOR with zero preserves the singleton, including its signed representation.",
+        "representation": "Current signed 64-bit Int exactly represents all original values. Pair cancellation preserves the same mathematical singleton for this bounded signed input; no reference identity is involved."
+      },
+      "tests": {
+        "blocks": [
+          "primary examples",
+          "single values, zero and signed endpoints",
+          "all small legal multisets agree with frequency counting",
+          "largest legal input and endpoint singleton positions",
+          "shuffled pairs agree with the independent count oracle"
+        ],
+        "primary_examples": true,
+        "small_oracle": {
+          "mechanism": "A frequency Map accepts an input only when exactly one value occurs once and all others occur twice, then returns that singleton. The small generator enumerates all arrays of lengths 1, 3, 5 over {-1, 0, 1}.",
+          "expected_enumerated_inputs": 273,
+          "expected_admissible_inputs": 111,
+          "exhaustive_domain": "All original-multiplicity arrays over a three-value alphabet through the largest possible length 5 for that alphabet.",
+          "independence": "Counting multiplicities uses neither bit operations nor an XOR-derived expected value. Expected admissible counts are combinatorial author assertions, not measured runtime results."
+        },
+        "original_boundaries": "The pair-plus-singleton law forces odd length, so 29999 is the largest legal input under the 30000 cap. The full fixture has 14999 separated negative pairs and a singleton at 30000, then -30000 at middle, first and last positions.",
+        "additional_coverage": "Thirty-two shuffled 101-element valid inputs compare the known singleton and frequency oracle. The arithmetic generator stays within signed 64-bit Int.",
+        "assertion_statements": 19,
+        "workload_reduced": false
+      },
+      "verification": {
+        "format": "not-run",
+        "check": "not-run",
+        "vm": "not-run",
+        "tree_walk": "not-run",
+        "independent_review": "pending",
+        "source_sha256": "e0ec58e188bec7de5c74e396d4ca451ac42f43f68d1186e2e73022bba038a300",
+        "execution_pass_credit": 0
+      },
+      "authoring": {
+        "friction": [],
+        "missing_prelude_functions": [],
+        "runtime_verification_iterations": 0,
+        "line_comparison": {
+          "scope": "Only the named candidate functions, nonblank lines including braces. The Python sketch is authored and unexecuted; it is not an independent oracle or runtime benchmark.",
+          "wizzy_lines": 7,
+          "python_lines": 5,
+          "python_reference": "def single_number(numbers):\n    result = 0\n    for value in numbers:\n        result ^= value\n    return result"
+        },
+        "language_comparison": {
+          "python": "Python uses the XOR operator; this Wizzy version uses the currently available bit_xor function. ADR-0134's broader bit-operator/numeric surface remains a separate implementation boundary.",
+          "rust": "Comparable control flow; Rust normally spells the read-only array input as a slice reference. This record makes no runtime or generated-code comparison.",
+          "go": "Comparable loops and scalar state. Wizzy uses explicit let/var plus expression-valued final results; this record makes no runtime comparison."
+        }
+      }
+    },
+    {
+      "id": 202,
+      "slug": "happy-number",
+      "title": "Happy Number",
+      "category": "Math & Geometry",
+      "file": "problems/lc0202_happy_number.wzi",
+      "source_sha256": "efd6f461b193cd29991158af5b1a236a5a43466a7183504d8a8d02938e71e224",
+      "status": "partial",
+      "original_catalog_prediction": "in",
+      "source": {
+        "url": "https://leetcode.com/problems/happy-number/description/",
+        "accessed": "2026-09-05",
+        "kind": "primary-statement-read"
+      },
+      "contract": {
+        "bounds": {
+          "number": [
+            1,
+            2147483647
+          ]
+        },
+        "output": "Whether repeated sums of squared decimal digits reach one instead of entering another cycle.",
+        "identity_obligations": "No original object/node identity or alias-mutation requirement is lost by this scalar/List interface."
+      },
+      "candidate": {
+        "functions": [
+          "squared_digits",
+          "is_happy"
+        ],
+        "time": "O(D * (mu + lambda)) digit work as an upper bound, where D is the largest visited digit count and mu/lambda describe the transition orbit. Within the original domain D<=10; the first image is<=810 and subsequent states stay in a finite small range.",
+        "auxiliary_space": "O(1); Floyd's two integer cursors do not retain visited states.",
+        "invariant": "Both cursors follow the same deterministic transition, one moving twice as fast. Their meeting is at 1 exactly when the reachable cycle is the fixed point 1.",
+        "representation": "Integer equality is the observable state identity. This finite numeric process needs no reference objects or owned Graph domain."
+      },
+      "tests": {
+        "blocks": [
+          "primary examples",
+          "one, decimal zeros and a nontrivial unhappy cycle",
+          "digit extraction agrees with decimal text",
+          "every small positive integer agrees with visited-state detection",
+          "full original integer bound and its neighborhood"
+        ],
+        "primary_examples": true,
+        "small_oracle": {
+          "mechanism": "Convert each visited number to ordinary decimal text and sum the character digits' squares; detect repeats with a Set. Compare arithmetic digit extraction on every n in 1..1000, then compare happiness independently on the same full small domain and the 256 values ending at the original maximum.",
+          "expected_small_inputs": 1000,
+          "expected_upper_neighborhood_inputs": 256,
+          "exhaustive_domain": "Every positive n in 1..1000, plus 2147483392..2147483647.",
+          "independence": "Both the transition conversion (text versus arithmetic division) and repetition detection (visited Set versus Floyd) differ from the candidate."
+        },
+        "original_boundaries": "The maximum 2147483647 maps to 260, then the unhappy cycle. 2147483646 is also unhappy; 2147483645 maps 236→49→97→130→10→1 and is happy. The fixtures include these exact expectations and 1000000000.",
+        "additional_coverage": "The full known unhappy cycle 4, 16, 37, 58, 89, 145, 42, 20 is asserted. Nonpositive inputs are outside the original contract.",
+        "assertion_statements": 16,
+        "workload_reduced": false
+      },
+      "verification": {
+        "format": "not-run",
+        "check": "not-run",
+        "vm": "not-run",
+        "tree_walk": "not-run",
+        "independent_review": "pending",
+        "source_sha256": "efd6f461b193cd29991158af5b1a236a5a43466a7183504d8a8d02938e71e224",
+        "execution_pass_credit": 0
+      },
+      "authoring": {
+        "friction": [
+          {
+            "classification": "author_error_fixed",
+            "origin": "Preliminary collaborator static feedback before source freeze; no compiler execution.",
+            "before": "if slow == fast { return slow == 1 } inside a tail loop with no later function expression",
+            "after": "if slow == fast { break }, followed by slow == 1 as the function's final expression",
+            "law": "docs/spec/04-expressions-and-control-flow.md: loop forms are statements and evaluate to ().",
+            "diagnostic_or_behavior": "No diagnostic was executed or claimed; the draft did not supply an ordinary Bool final value under the documented statement rule.",
+            "repair": "Preserved the exact Floyd transition sequence and collision condition; changed only how the final Bool is supplied.",
+            "known_finding_id": null
+          }
+        ],
+        "missing_prelude_functions": [],
+        "runtime_verification_iterations": 0,
+        "line_comparison": {
+          "scope": "Only the named candidate functions, nonblank lines including braces. The Python sketch is authored and unexecuted; it is not an independent oracle or runtime benchmark.",
+          "wizzy_lines": 22,
+          "python_lines": 14,
+          "python_reference": "def squared_digits(number):\n    total = 0\n    while number:\n        digit = number % 10\n        total += digit * digit\n        number //= 10\n    return total\n\ndef is_happy(number):\n    slow = fast = number\n    while True:\n        slow = squared_digits(slow)\n        fast = squared_digits(squared_digits(fast))\n        if slow == fast:\n            return slow == 1"
+        },
+        "language_comparison": {
+          "python": "Both languages express arithmetic transitions and Floyd cursors directly. Wizzy's loop is a unit-valued statement, so this candidate breaks at collision and supplies its Bool as a final expression.",
+          "rust": "Comparable control flow; Rust normally spells the read-only array input as a slice reference. This record makes no runtime or generated-code comparison.",
+          "go": "Comparable loops and scalar state. Wizzy uses explicit let/var plus expression-valued final results; this record makes no runtime comparison."
+        }
+      }
+    },
+    {
+      "id": 268,
+      "slug": "missing-number",
+      "title": "Missing Number",
+      "category": "Bit Manipulation",
+      "file": "problems/lc0268_missing_number.wzi",
+      "source_sha256": "1f19aa9b573cd90330aed6fe3c6920be635dc280d1403542cc2829839d327935",
+      "status": "partial",
+      "original_catalog_prediction": "in",
+      "source": {
+        "url": "https://leetcode.com/problems/missing-number/description/",
+        "accessed": "2026-09-05",
+        "kind": "primary-statement-read"
+      },
+      "contract": {
+        "bounds": {
+          "length": [
+            1,
+            10000
+          ],
+          "value": "0..n inclusive",
+          "precondition": "All n input values are distinct.",
+          "follow_up": "O(n) time and O(1) extra space."
+        },
+        "output": "The only integer in 0..n absent from the input.",
+        "identity_obligations": "No original object/node identity or alias-mutation requirement is lost by this scalar/List interface."
+      },
+      "candidate": {
+        "functions": [
+          "missing_number"
+        ],
+        "time": "O(n).",
+        "auxiliary_space": "O(1).",
+        "invariant": "XOR over 0..n and all input entries cancels every present value, leaving the omitted one.",
+        "representation": "The original range, distinctness, index base and scalar result are unchanged; bounded nonnegative Int patterns preserve the required XOR cancellation."
+      },
+      "tests": {
+        "blocks": [
+          "primary examples",
+          "single entries and omissions at either end",
+          "every small distinct array agrees with membership search",
+          "full original length and value bounds",
+          "rotations of every omission agree with membership search"
+        ],
+        "primary_examples": true,
+        "small_oracle": {
+          "mechanism": "Search every candidate value from 0 through n using ordinary List membership. Enumerate all arrays of length n over 0..n for n in 1..5 and select those with n distinct values via a Set.",
+          "expected_enumerated_inputs": 8476,
+          "expected_admissible_inputs": 872,
+          "exhaustive_domain": "Every legal permutation and omission for n in 1..5.",
+          "independence": "Neither the membership-search result nor distinctness filter uses XOR or the candidate's index-cancellation formula. 872 is the sum of (n+1)! for n in 1..5."
+        },
+        "original_boundaries": "Five 10000-element fixtures omit 0, 1, 4999, 9999 and 10000; each input is built in descending order and retains every other original-range value.",
+        "additional_coverage": "For n 31, every omission and all 31 rotations compare both the known omitted value and the membership oracle: 992 additional legal inputs.",
+        "assertion_statements": 15,
+        "workload_reduced": false
+      },
+      "verification": {
+        "format": "not-run",
+        "check": "not-run",
+        "vm": "not-run",
+        "tree_walk": "not-run",
+        "independent_review": "pending",
+        "source_sha256": "1f19aa9b573cd90330aed6fe3c6920be635dc280d1403542cc2829839d327935",
+        "execution_pass_credit": 0
+      },
+      "authoring": {
+        "friction": [],
+        "missing_prelude_functions": [],
+        "runtime_verification_iterations": 0,
+        "line_comparison": {
+          "scope": "Only the named candidate functions, nonblank lines including braces. The Python sketch is authored and unexecuted; it is not an independent oracle or runtime benchmark.",
+          "wizzy_lines": 7,
+          "python_lines": 5,
+          "python_reference": "def missing_number(numbers):\n    missing = len(numbers)\n    for index, value in enumerate(numbers):\n        missing ^= index ^ value\n    return missing"
+        },
+        "language_comparison": {
+          "python": "Python enumerate packages index/value traversal. Wizzy uses its ordinary index range and bit_xor calls; no extra collection is created by the candidate.",
+          "rust": "Comparable control flow; Rust normally spells the read-only array input as a slice reference. This record makes no runtime or generated-code comparison.",
+          "go": "Comparable loops and scalar state. Wizzy uses explicit let/var plus expression-valued final results; this record makes no runtime comparison."
+        }
+      }
+    },
+    {
+      "id": 300,
+      "slug": "longest-increasing-subsequence",
+      "title": "Longest Increasing Subsequence",
+      "category": "1-D DP",
+      "file": "problems/lc0300_longest_increasing_subsequence.wzi",
+      "source_sha256": "6d929d3308ac1c8c10cb5da4915ee605a259fc234292c3930982e35b841d9a5d",
+      "status": "partial",
+      "original_catalog_prediction": "in",
+      "source": {
+        "url": "https://leetcode.com/problems/longest-increasing-subsequence/description/",
+        "accessed": "2026-09-05",
+        "kind": "primary-statement-read"
+      },
+      "contract": {
+        "bounds": {
+          "length": [
+            1,
+            2500
+          ],
+          "value": [
+            -10000,
+            10000
+          ],
+          "follow_up": "O(n log n) time."
+        },
+        "output": "Length of the longest strictly increasing subsequence, preserving original index order.",
+        "identity_obligations": "No original object/node identity or alias-mutation requirement is lost by this scalar/List interface."
+      },
+      "candidate": {
+        "functions": [
+          "lis_length"
+        ],
+        "time": "O(n log n), using the documented lower-bound insertion_point operation and amortized List append.",
+        "auxiliary_space": "O(n) tails; the original input is read without slicing or mutation.",
+        "invariant": "tails[k] is the smallest possible final value of a strictly increasing subsequence of lengthk+1 in the processed prefix. Lower bound replaces equal values instead of extending the length.",
+        "representation": "List<Int> preserves input ordering and scalar comparisons; the result is a length and exposes no node identity."
+      },
+      "tests": {
+        "blocks": [
+          "primary examples",
+          "single values, strictness and signed endpoints",
+          "all small arrays agree with subsequence enumeration",
+          "full original length and payload bounds",
+          "seeded arrays agree with ending-index dynamic programming"
+        ],
+        "primary_examples": true,
+        "small_oracle": {
+          "mechanism": "For every array of lengths 1..6 over {-1, 0, 1}, enumerate every subset of indices, retain only strictly increasing selected sequences, and take the largest cardinality. Separately compare 16 seeded 80-element arrays with quadratic ending-index dynamic programming.",
+          "expected_small_inputs": 1092,
+          "exhaustive_domain": "All 3^n arrays for n in 1..6, with all 2^n index subsets per array.",
+          "independence": "Subset enumeration checks the definition directly; the longer-case oracle examines every earlier index and never maintains binary-searched tails."
+        },
+        "original_boundaries": "Four 2500-element cases cover strictly increasing, strictly decreasing, alternating -10000/10000 and all 10000 payloads. Both monotone fixtures include both original numeric endpoints.",
+        "additional_coverage": "The seeded inputs remain within the original length and payload range. No beyond-contract scaling or measured performance claim is made.",
+        "assertion_statements": 17,
+        "workload_reduced": false
+      },
+      "verification": {
+        "format": "not-run",
+        "check": "not-run",
+        "vm": "not-run",
+        "tree_walk": "not-run",
+        "independent_review": "pending",
+        "source_sha256": "6d929d3308ac1c8c10cb5da4915ee605a259fc234292c3930982e35b841d9a5d",
+        "execution_pass_credit": 0
+      },
+      "authoring": {
+        "friction": [],
+        "missing_prelude_functions": [],
+        "runtime_verification_iterations": 0,
+        "line_comparison": {
+          "scope": "Only the named candidate functions, nonblank lines including braces. The Python sketch is authored and unexecuted; it is not an independent oracle or runtime benchmark.",
+          "wizzy_lines": 12,
+          "python_lines": 10,
+          "python_reference": "def lis_length(numbers):\n    from bisect import bisect_left\n    tails = []\n    for value in numbers:\n        index = bisect_left(tails, value)\n        if index == len(tails):\n            tails.append(value)\n        else:\n            tails[index] = value\n    return len(tails)"
+        },
+        "language_comparison": {
+          "python": "Wizzy exposes lower-bound search as a List method; Python imports bisect_left. Both candidates keep the same tails array and strictness invariant.",
+          "rust": "Comparable control flow; Rust normally spells the read-only array input as a slice reference. This record makes no runtime or generated-code comparison.",
+          "go": "Comparable loops and scalar state. Wizzy uses explicit let/var plus expression-valued final results; this record makes no runtime comparison."
+        }
+      }
+    }
+  ],
+  "static_integrity": {
+    "existing_59_problem_hashes_unchanged": false,
+    "new_files": 7,
+    "unique_test_names_within_each_file": true,
+    "test_blocks": 35,
+    "assertion_statements": 113,
+    "filenames_match_catalog_ids_and_canonical_module_spelling": true,
+    "no_commented_or_omitted_original_assertions": true,
+    "checks": "Read/hashing/JSON and source-shape checks only; no compiler, formatter, algorithm or oracle execution."
+  }
+}

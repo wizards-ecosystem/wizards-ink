@@ -1,0 +1,703 @@
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  # A release workflow that has never run is a release workflow that does not
+  # work. This path exercises the complete build without creating a tag or a
+  # public release; pushing the verified tag remains the one publication edge.
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Prospective tag to build as a release rehearsal"
+        required: true
+      language_level:
+        description: "Released language level advertised by this candidate"
+        required: true
+      evidence_commit:
+        description: "Full retained agent evidence commit SHA; optional for build-only rehearsal"
+        required: false
+      deploy_preview:
+        description: "Deploy the checked artifact to a protected candidate branch"
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  NODE_VERSION: "24.20.0"
+  PNPM_VERSION: "11.25.0"
+  RUST_VERSION: "1.97.1"
+  ALLOW_UNVERIFIED_ARCHIVES: ${{ github.event_name != 'push' || github.event.repository.private }}
+
+concurrency:
+  group: release-${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  metadata:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.release.outputs.tag }}
+      version: ${{ steps.release.outputs.version }}
+      prerelease: ${{ steps.release.outputs.prerelease }}
+      commit: ${{ steps.release.outputs.commit }}
+      evidence-commit: ${{ steps.release.outputs.evidence_commit }}
+      language-level: ${{ steps.release.outputs.language_level }}
+      previous-language-level: ${{ steps.release.outputs.previous_language_level }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7
+        with:
+          python-version: "3.13.7"
+      - uses: dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c # stable
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+      - id: release
+        name: validate the release identity
+        env:
+          REQUESTED_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+          EVIDENCE_COMMIT: ${{ github.event_name == 'push' && vars.WIZZY_AGENT_EVIDENCE_COMMIT || inputs.evidence_commit }}
+          LANGUAGE_LEVEL: ${{ github.event_name == 'workflow_dispatch' && inputs.language_level || vars.WIZZY_LANGUAGE_LEVEL }}
+          PREVIOUS_LANGUAGE_LEVEL: ${{ vars.WIZZY_PREVIOUS_LANGUAGE_LEVEL }}
+        run: |
+          if [[ -n "$EVIDENCE_COMMIT" && ! "$EVIDENCE_COMMIT" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "agent evidence commit must be a full lowercase SHA" >&2
+            exit 1
+          fi
+          if [[ ! "$LANGUAGE_LEVEL" =~ ^[0-9A-Za-z.-]+$ || "$LANGUAGE_LEVEL" = unreleased ]] ||
+             [[ -n "$PREVIOUS_LANGUAGE_LEVEL" && ( ! "$PREVIOUS_LANGUAGE_LEVEL" =~ ^[0-9A-Za-z.-]+$ || "$PREVIOUS_LANGUAGE_LEVEL" = unreleased || "$PREVIOUS_LANGUAGE_LEVEL" = "$LANGUAGE_LEVEL" ) ]]; then
+            echo "release language levels must be distinct released identifiers" >&2
+            exit 1
+          fi
+          version=$(cargo metadata --no-deps --format-version 1 \
+            | jq -r '.packages[] | select(.name == "wzi") | .version')
+          prerelease=$(python scripts/release_version.py \
+            --tag "$REQUESTED_TAG" --version "$version")
+          commit=$(git rev-parse HEAD)
+          if git ls-remote --exit-code --tags origin "refs/tags/$REQUESTED_TAG" > /dev/null; then
+            git fetch --force --no-tags origin \
+              "refs/tags/$REQUESTED_TAG:refs/tags/$REQUESTED_TAG"
+            tagged_commit=$(git rev-parse "$REQUESTED_TAG^{commit}")
+            if [ "$tagged_commit" != "$commit" ]; then
+              echo "tag $REQUESTED_TAG points to $tagged_commit, not build commit $commit" >&2
+              exit 1
+            fi
+          elif [ "${{ github.event_name }}" = "push" ]; then
+            echo "pushed tag $REQUESTED_TAG is not present on origin" >&2
+            exit 1
+          fi
+          {
+            echo "tag=$REQUESTED_TAG"
+            echo "version=$version"
+            echo "prerelease=$prerelease"
+            echo "commit=$commit"
+            echo "evidence_commit=$EVIDENCE_COMMIT"
+            echo "language_level=$LANGUAGE_LEVEL"
+            echo "previous_language_level=$PREVIOUS_LANGUAGE_LEVEL"
+          } >> "$GITHUB_OUTPUT"
+
+  # A tag is a new event and does not inherit the checks from a branch push.
+  # Releases request the slow generated differential and self-hosting gate too.
+  verify:
+    uses: ./.github/workflows/ci.yml
+    with:
+      run_soak: true
+
+  memory-gate:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c # stable
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        with:
+          go-version: "1.27.0"
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
+      - name: retained five-sample memory gate
+        shell: pwsh
+        run: ./benchmarks/memory/run.ps1 -Samples 5 -RequireGate -Out memory-gate.json
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        if: always()
+        with:
+          name: memory-gate
+          path: memory-gate.json
+          if-no-files-found: warn
+
+  agent-rehearsal:
+    needs: metadata
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7
+        with:
+          python-version: "3.13.7"
+      - name: validate the retained Codex and Claude Code rehearsal
+        env:
+          RELEASE_COMMIT: ${{ needs.metadata.outputs.commit }}
+          RELEASE_VERSION: ${{ needs.metadata.outputs.version }}
+          RELEASE_REPOSITORY: ${{ github.repository }}
+          EVIDENCE_COMMIT: ${{ needs.metadata.outputs.evidence-commit }}
+          LANGUAGE_LEVEL: ${{ needs.metadata.outputs.language-level }}
+          PREVIOUS_LANGUAGE_LEVEL: ${{ needs.metadata.outputs.previous-language-level }}
+          REQUIRE_EVIDENCE: ${{ github.event_name == 'push' && github.event.repository.private == false }}
+        run: |
+          arguments=(--language-level "$LANGUAGE_LEVEL")
+          if [ -n "$PREVIOUS_LANGUAGE_LEVEL" ]; then
+            arguments+=(--language-level "$PREVIOUS_LANGUAGE_LEVEL")
+          fi
+          if [ "$REQUIRE_EVIDENCE" = true ]; then
+            arguments+=(--required)
+          fi
+          python scripts/validate_agent_rehearsal.py \
+            --evidence-commit "$EVIDENCE_COMMIT" \
+            --version "$RELEASE_VERSION" \
+            --commit "$RELEASE_COMMIT" \
+            --release-repository "$RELEASE_REPOSITORY" \
+            "${arguments[@]}" \
+            --summary agent-rehearsal-summary.json
+          {
+            echo '### Retained agent rehearsal'
+            echo '```json'
+            cat agent-rehearsal-summary.json
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: retain the evidence identity and archive digest
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: agent-rehearsal-identity
+          path: agent-rehearsal-summary.json
+          if-no-files-found: error
+
+  build-site:
+    needs: [metadata, verify, memory-gate, agent-rehearsal]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      BASE_PATH: /
+      SITE_PUBLIC: "0"
+      SITE_URL: https://wizzylang.org
+      WIZZY_DOCS_VERSION: ${{ needs.metadata.outputs.version }}
+      WIZZY_LANGUAGE_LEVEL: ${{ needs.metadata.outputs.language-level }}
+      WIZZY_SOURCE_COMMIT: ${{ needs.metadata.outputs.commit }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c # stable
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7
+        with:
+          python-version: "3.13.7"
+      - name: enable the pinned package manager
+        run: |
+          corepack enable
+          corepack prepare "pnpm@${PNPM_VERSION}" --activate
+          test "$(pnpm --version)" = "$PNPM_VERSION"
+      - run: cargo build --release --locked -p wzi
+      - working-directory: site
+        run: pnpm install --frozen-lockfile
+      - name: verify compiler-owned examples
+        working-directory: site
+        run: pnpm examples:verify -- --wzi ../target/release/wzi
+      - name: build and check the exact Worker asset artifact
+        working-directory: site
+        run: pnpm build
+      - name: retain and verify previously published immutable snapshots
+        working-directory: site
+        run: |
+          pnpm docs:snapshots:retain -- --origin https://wizzylang.org
+          pnpm docs:machine:check
+          pnpm links:internal
+          npx --yes wrangler@4.129.0 deploy --dry-run
+      - name: package the portable skill
+        env:
+          RELEASE_COMMIT: ${{ needs.metadata.outputs.commit }}
+          RELEASE_VERSION: ${{ needs.metadata.outputs.version }}
+          WIZZY_PREVIOUS_LANGUAGE_LEVEL: ${{ needs.metadata.outputs.previous-language-level }}
+        run: |
+          levels=(--language-level "$WIZZY_LANGUAGE_LEVEL")
+          if [ -n "$WIZZY_PREVIOUS_LANGUAGE_LEVEL" ]; then
+            levels+=(--language-level "$WIZZY_PREVIOUS_LANGUAGE_LEVEL")
+          fi
+          python scripts/package_skill.py \
+            --version "$RELEASE_VERSION" \
+            "${levels[@]}" \
+            --commit "$RELEASE_COMMIT" \
+            --output "dist/wizzy-language-skill-${RELEASE_VERSION}.zip"
+      - name: download the checked rehearsal identity
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          name: agent-rehearsal-identity
+          path: rehearsal
+      - name: compare the skill archive with the retained candidate
+        shell: bash
+        env:
+          RELEASE_COMMIT: ${{ needs.metadata.outputs.commit }}
+          RELEASE_VERSION: ${{ needs.metadata.outputs.version }}
+          EVIDENCE_COMMIT: ${{ needs.metadata.outputs.evidence-commit }}
+        run: |
+          arguments=()
+          if [ "$ALLOW_UNVERIFIED_ARCHIVES" = true ]; then
+            arguments+=(--allow-unverified)
+          fi
+          python scripts/release_artifacts.py compare \
+            --root dist --subset \
+            --summary rehearsal/agent-rehearsal-summary.json \
+            --version "$RELEASE_VERSION" --commit "$RELEASE_COMMIT" \
+            --evidence-commit "$EVIDENCE_COMMIT" "${arguments[@]}"
+      - name: retain the checked candidate artifact
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: wizzy-site-preview
+          path: site/dist
+          if-no-files-found: error
+          retention-days: 30
+      - name: build the promoted production artifact
+        if: github.event_name == 'push' && github.event.repository.private == false
+        working-directory: site
+        env:
+          SITE_PUBLIC: "1"
+        run: |
+          pnpm build
+          pnpm docs:snapshots:retain -- --origin https://wizzylang.org
+          pnpm docs:machine:check
+          pnpm links:internal
+          npx --yes wrangler@4.129.0 deploy --dry-run
+      - name: retain the checked production artifact
+        if: github.event_name == 'push' && github.event.repository.private == false
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: wizzy-site
+          path: site/dist
+          if-no-files-found: error
+          retention-days: 30
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: release-skill
+          path: dist/wizzy-language-skill-*.zip
+          if-no-files-found: error
+
+  # Native runners wherever one exists, because a cross-linker is one more thing
+  # that can be wrong on the day of a release. macOS is the exception: Apple
+  # Silicon builds both Darwin targets with its own toolchain and no extra
+  # linker, which is just as well, because Intel runners are being retired.
+  build:
+    needs: [metadata, verify, memory-gate, agent-rehearsal]
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-gnu
+            os: ubuntu-latest
+          - target: x86_64-unknown-linux-musl
+            os: ubuntu-latest
+            packages: musl-tools
+          - target: aarch64-unknown-linux-gnu
+            os: ubuntu-24.04-arm
+          # Apple Silicon cross-compiles to Intel with the same toolchain, so one
+          # runner family covers both. The Intel images are being retired
+          # outright, and macos-13 already was.
+          - target: x86_64-apple-darwin
+            os: macos-latest
+          - target: aarch64-apple-darwin
+            os: macos-latest
+          - target: x86_64-pc-windows-msvc
+            os: windows-latest
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c # stable
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
+        with:
+          key: ${{ matrix.target }}
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7
+        with:
+          python-version: "3.13.7"
+      - if: matrix.packages
+        run: sudo apt-get update && sudo apt-get install -y ${{ matrix.packages }}
+
+      - run: >-
+          cargo build --release --locked -p wzi -p wizrun
+          --target ${{ matrix.target }}
+
+      # The archive carries both licences because the package is dual-licensed
+      # and a downloaded binary is the only copy some users will ever hold.
+      - name: package
+        shell: bash
+        env:
+          RELEASE_VERSION: ${{ needs.metadata.outputs.version }}
+        run: |
+          stem="wzi-${RELEASE_VERSION}-${{ matrix.target }}"
+          mkdir -p "dist/${stem}"
+          if [ "${{ runner.os }}" = "Windows" ]; then
+            cp "target/${{ matrix.target }}/release/wzi.exe" "dist/${stem}/"
+            cp "target/${{ matrix.target }}/release/wizrun.exe" "dist/${stem}/"
+          else
+            cp "target/${{ matrix.target }}/release/wzi" "dist/${stem}/"
+            cp "target/${{ matrix.target }}/release/wizrun" "dist/${stem}/"
+          fi
+          cp README.md LICENSE-MIT LICENSE-APACHE "dist/${stem}/"
+          if [ "${{ runner.os }}" = "Windows" ]; then
+            python scripts/package_release.py --format zip \
+              "dist/${stem}" "dist/${stem}.zip"
+          else
+            python scripts/package_release.py --format tar.gz \
+              "dist/${stem}" "dist/${stem}.tar.gz"
+          fi
+          rm -rf "dist/${stem}"
+
+      - name: download the checked rehearsal identity
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          name: agent-rehearsal-identity
+          path: rehearsal
+      - name: compare the native archive with the retained candidate
+        shell: bash
+        env:
+          RELEASE_COMMIT: ${{ needs.metadata.outputs.commit }}
+          RELEASE_VERSION: ${{ needs.metadata.outputs.version }}
+          EVIDENCE_COMMIT: ${{ needs.metadata.outputs.evidence-commit }}
+        run: |
+          arguments=()
+          if [ "$ALLOW_UNVERIFIED_ARCHIVES" = true ]; then
+            arguments+=(--allow-unverified)
+          fi
+          python scripts/release_artifacts.py compare \
+            --root dist --subset \
+            --summary rehearsal/agent-rehearsal-summary.json \
+            --version "$RELEASE_VERSION" --commit "$RELEASE_COMMIT" \
+            --evidence-commit "$EVIDENCE_COMMIT" "${arguments[@]}"
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: release-${{ matrix.target }}
+          path: dist/*
+          if-no-files-found: error
+
+  publish:
+    needs: [metadata, build, build-site, agent-rehearsal]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+      artifact-metadata: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7
+        with:
+          python-version: "3.13.7"
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          path: dist
+          merge-multiple: true
+          pattern: release-*
+      - name: download the checked rehearsal identity
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          name: agent-rehearsal-identity
+          path: rehearsal
+      - name: compare the complete archive set before public attestation
+        env:
+          RELEASE_COMMIT: ${{ needs.metadata.outputs.commit }}
+          RELEASE_VERSION: ${{ needs.metadata.outputs.version }}
+          EVIDENCE_COMMIT: ${{ needs.metadata.outputs.evidence-commit }}
+        run: |
+          arguments=()
+          if [ "$ALLOW_UNVERIFIED_ARCHIVES" = true ]; then
+            arguments+=(--allow-unverified)
+          fi
+          python scripts/release_artifacts.py compare \
+            --root dist \
+            --summary rehearsal/agent-rehearsal-summary.json \
+            --version "$RELEASE_VERSION" --commit "$RELEASE_COMMIT" \
+            --evidence-commit "$EVIDENCE_COMMIT" "${arguments[@]}"
+
+      # The measured gate remains its own retained workflow artifact. It has a
+      # fresh timestamp and samples on every run, so putting it in `dist` would
+      # make an otherwise identical release impossible to retry idempotently.
+
+      # One checksum file for every release asset: a user verifying a download
+      # should not have to guess which manifest describes theirs.
+      - name: capture the exact archives and workflow provenance
+        env:
+          RELEASE_COMMIT: ${{ needs.metadata.outputs.commit }}
+          RELEASE_VERSION: ${{ needs.metadata.outputs.version }}
+          RELEASE_REPOSITORY: ${{ github.repository }}
+          LANGUAGE_LEVEL: ${{ needs.metadata.outputs.language-level }}
+          PREVIOUS_LANGUAGE_LEVEL: ${{ needs.metadata.outputs.previous-language-level }}
+        run: |
+          arguments=(--language-level "$LANGUAGE_LEVEL")
+          if [ -n "$PREVIOUS_LANGUAGE_LEVEL" ]; then
+            arguments+=(--language-level "$PREVIOUS_LANGUAGE_LEVEL")
+          fi
+          python scripts/release_artifacts.py capture \
+            --root dist --provenance candidate-build.json \
+            --version "$RELEASE_VERSION" --commit "$RELEASE_COMMIT" \
+            --repository "$RELEASE_REPOSITORY" \
+            --run-id "$GITHUB_RUN_ID" --run-attempt "$GITHUB_RUN_ATTEMPT" \
+            --event "$GITHUB_EVENT_NAME" "${arguments[@]}"
+
+      - name: attest the matched public archives and checksum manifest
+        if: github.event_name == 'push' && github.event.repository.private == false
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+        with:
+          subject-path: dist/*
+
+      - name: retain the manual rehearsal bundle
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: release-rehearsal-${{ needs.metadata.outputs.tag }}
+          path: |
+            dist/*
+            candidate-build.json
+          if-no-files-found: error
+
+      # A manual run stops at the retained bundle and cannot create a tag.
+      - name: publish the pushed tag
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.metadata.outputs.tag }}
+          RELEASE_PRERELEASE: ${{ needs.metadata.outputs.prerelease }}
+        run: |
+          flags=()
+          if [ "$RELEASE_PRERELEASE" = true ]; then
+            flags+=(--prerelease)
+          fi
+          if gh release view "$RELEASE_TAG" > /dev/null 2>&1; then
+            previous=$(mktemp -d)
+            if ! gh release download "$RELEASE_TAG" --pattern SHA256SUMS --dir "$previous"; then
+              echo "existing release has no verifiable checksum manifest" >&2
+              exit 1
+            fi
+            if ! cmp --silent dist/SHA256SUMS "$previous/SHA256SUMS"; then
+              echo "existing release assets do not match this build" >&2
+              exit 1
+            fi
+            find dist -maxdepth 1 -type f -printf '%f\n' | sort > "$previous/expected"
+            gh release view "$RELEASE_TAG" --json assets --jq '.assets[].name' \
+              | sort > "$previous/actual"
+            extras=$(comm -13 "$previous/expected" "$previous/actual")
+            if [ -n "$extras" ]; then
+              echo "existing release has assets outside its checksum manifest:" >&2
+              echo "$extras" >&2
+              exit 1
+            fi
+            gh release upload "$RELEASE_TAG" dist/* --clobber
+          else
+            gh release create "$RELEASE_TAG" dist/* \
+              --title "$RELEASE_TAG" \
+              --generate-notes \
+              --notes $'Machine-readable documentation: https://wizzylang.org/llms.txt\n\nFull export: https://wizzylang.org/llms-full.txt\n\nInstall the portable skill: npx skills add wizards-ecosystem/wizards-ink --skill wizzy-language -g' \
+              --target "${{ needs.metadata.outputs.commit }}" \
+              "${flags[@]}"
+          fi
+
+  # Trusted Publishing: GitHub's OIDC identity is exchanged for a crates.io
+  # token that lives minutes and is revoked when the job ends, so this
+  # repository stores no registry credential at all. The `release` environment
+  # carries the required-reviewer rule, because a published version can never be
+  # withdrawn or renumbered, so a person approves it.
+  crates-io:
+    needs: [metadata, build, publish, agent-rehearsal]
+    # Publishing to crates.io publishes source, permanently and publicly. While
+    # this repository is private that is never the intent, so the job refuses
+    # rather than relying on nobody pushing a tag.
+    if: github.event_name == 'push' && github.event.repository.private == false
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c # stable
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+
+      - uses: rust-lang/crates-io-auth-action@c6f97d42243bad5fab37ca0427f495c86d5b1a18 # v1.0.5
+        id: auth
+
+      # Publish dependencies before their consumers and wait for Cargo itself
+      # to resolve each exact version. The existence checks make a retry safe
+      # after a partial run loses its connection.
+      - name: publish the dependency-ordered crates
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+          RELEASE_VERSION: ${{ needs.metadata.outputs.version }}
+        run: |
+          registry_has() {
+            cargo info "$1@$RELEASE_VERSION" --registry crates-io > /dev/null 2>&1
+          }
+
+          wait_for_registry() {
+            for attempt in $(seq 1 30); do
+              if registry_has "$1"; then
+                return 0
+              fi
+              echo "waiting for $1 $RELEASE_VERSION to reach the crates.io index ($attempt/30)"
+              sleep 10
+            done
+            echo "$1 $RELEASE_VERSION did not reach the crates.io index" >&2
+            return 1
+          }
+
+          publish_once() {
+            if registry_has "$1"; then
+              echo "$1 $RELEASE_VERSION is already published"
+            elif ! cargo publish -p "$1" --locked; then
+              registry_has "$1" || return 1
+              echo "$1 $RELEASE_VERSION became visible after the publish response failed"
+            fi
+            wait_for_registry "$1"
+          }
+
+          publish_once wizrt
+          publish_once wizc
+          publish_once wizrun
+          cargo package -p wzi --locked
+          publish_once wzi
+
+  deploy-preview:
+    needs: [metadata, build-site]
+    if: >-
+      (github.event_name == 'workflow_dispatch' && inputs.deploy_preview) ||
+      (github.event_name == 'push' && github.event.repository.private == false)
+    runs-on: ubuntu-latest
+    environment: production
+    permissions:
+      contents: read
+      deployments: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          name: wizzy-site-preview
+          path: site/dist
+      - id: deploy
+        name: deploy the checked candidate artifact
+        uses: cloudflare/wrangler-action@da0e0dfe58b7a431659754fdf3f186c529afbe65 # v3.14.1
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          gitHubToken: ${{ secrets.GITHUB_TOKEN }}
+          workingDirectory: site
+          wranglerVersion: "4.129.0"
+          command: >-
+            versions upload
+            --preview-alias=preview-${{ needs.metadata.outputs.commit }}
+            --tag=candidate-${{ needs.metadata.outputs.version }}-${{ github.run_id }}-${{ github.run_attempt }}
+            --message="candidate ${{ needs.metadata.outputs.tag }} at ${{ needs.metadata.outputs.commit }}"
+      - name: probe the protected candidate
+        env:
+          CF_ACCESS_CLIENT_ID: ${{ secrets.CLOUDFLARE_ACCESS_CLIENT_ID }}
+          CF_ACCESS_CLIENT_SECRET: ${{ secrets.CLOUDFLARE_ACCESS_CLIENT_SECRET }}
+          DEPLOYMENT_URL: ${{ steps.deploy.outputs.deployment-url }}
+        run: >-
+          node site/scripts/probe-deployment.mjs
+          --origin "$DEPLOYMENT_URL"
+          --artifact-root site/dist
+          --version "${{ needs.metadata.outputs.version }}"
+          --source-commit "${{ needs.metadata.outputs.commit }}"
+          --language-level "${{ needs.metadata.outputs.language-level }}"
+          --expect-access
+
+  deploy-production:
+    needs:
+      [
+        metadata,
+        build-site,
+        publish,
+        crates-io,
+        agent-rehearsal,
+        deploy-preview,
+      ]
+    if: github.event_name == 'push' && github.event.repository.private == false
+    runs-on: ubuntu-latest
+    environment: production
+    permissions:
+      contents: read
+      deployments: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          name: wizzy-site
+          path: site/dist
+      - name: recheck the downloaded publication artifact
+        working-directory: site
+        run: node scripts/check-machine-docs.mjs
+      - id: upload
+        name: upload the checked publication artifact
+        uses: cloudflare/wrangler-action@da0e0dfe58b7a431659754fdf3f186c529afbe65 # v3.14.1
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          gitHubToken: ${{ secrets.GITHUB_TOKEN }}
+          workingDirectory: site
+          wranglerVersion: "4.129.0"
+          command: >-
+            versions upload
+            --preview-alias=release-${{ needs.metadata.outputs.commit }}
+            --tag=release-${{ needs.metadata.outputs.version }}-${{ github.run_id }}-${{ github.run_attempt }}
+            --message="release ${{ needs.metadata.outputs.tag }} at ${{ needs.metadata.outputs.commit }}"
+      - name: probe the exact publication version before promotion
+        env:
+          CF_ACCESS_CLIENT_ID: ${{ secrets.CLOUDFLARE_ACCESS_CLIENT_ID }}
+          CF_ACCESS_CLIENT_SECRET: ${{ secrets.CLOUDFLARE_ACCESS_CLIENT_SECRET }}
+          DEPLOYMENT_URL: ${{ steps.upload.outputs.deployment-url }}
+        run: >-
+          node site/scripts/probe-deployment.mjs
+          --origin "$DEPLOYMENT_URL"
+          --artifact-root site/dist
+          --version "${{ needs.metadata.outputs.version }}"
+          --source-commit "${{ needs.metadata.outputs.commit }}"
+          --language-level "${{ needs.metadata.outputs.language-level }}"
+          --public
+          --expect-access
+      - name: promote the checked Worker version
+        uses: cloudflare/wrangler-action@da0e0dfe58b7a431659754fdf3f186c529afbe65 # v3.14.1
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          gitHubToken: ${{ secrets.GITHUB_TOKEN }}
+          workingDirectory: site
+          wranglerVersion: "4.129.0"
+          command: >-
+            versions deploy
+            --version-tag=release-${{ needs.metadata.outputs.version }}-${{ github.run_id }}-${{ github.run_attempt }}@100%
+            --message="release ${{ needs.metadata.outputs.tag }} at ${{ needs.metadata.outputs.commit }}"
+            --yes
+      - name: probe production, redirects, TLS, and immutable routes
+        run: >-
+          node site/scripts/probe-deployment.mjs
+          --origin https://wizzylang.org
+          --artifact-root site/dist
+          --version "${{ needs.metadata.outputs.version }}"
+          --source-commit "${{ needs.metadata.outputs.commit }}"
+          --language-level "${{ needs.metadata.outputs.language-level }}"
+          --public
+          --redirect-origin http://www.wizzylang.org
+          --redirect-origin https://www.wizzylang.org

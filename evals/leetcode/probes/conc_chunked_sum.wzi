@@ -1,0 +1,79 @@
+// WZAUDIT: concurrency probe, parallel chunked sum. One spawn per chunk inside a scope,
+// handles kept in a List<Task<Int>>, joined in order. Expects the same total as the
+// sequential loop over 10^6 elements on the VM, a clear tree-walk refusal, and a
+// measurable overhead factor from the single-threaded scheduler (no speedup expected).
+// Audit-suite program, not an accepted example. See evals/leetcode/README.md.
+
+import std.time as time
+
+fn build(n: Int) -> List<Int> {
+    var xs = List<Int>()
+    var seed = 7
+    for _ in 0..n {
+        seed = (seed * 1103515245 + 12345) % 2147483648
+        xs.push(seed % 1000)
+    }
+    xs
+}
+
+fn seq_sum(xs: List<Int>) -> Int {
+    var total = 0
+    for x in xs {
+        total += x
+    }
+    total
+}
+
+fn chunk_sum(xs: List<Int>, lo: Int, hi: Int) -> Int {
+    var total = 0
+    for i in lo..hi {
+        total += xs[i]
+    }
+    total
+}
+
+fn par_sum(xs: List<Int>, parts: Int) -> Int {
+    let n = xs.len()
+    scope {
+        var tasks: List<Task<Int>> = []
+        for p in 0..parts {
+            tasks.push(spawn chunk_sum(xs, n * p / parts, n * (p + 1) / parts))
+        }
+        var total = 0
+        for t in tasks {
+            total += t.join()
+        }
+        total
+    }
+}
+
+test "leetcode-shaped examples" {
+    assert par_sum([1, 2, 3, 4, 5], 2) == 15
+    assert par_sum([-5, 5], 2) == 0
+    assert par_sum([7], 4) == 7
+}
+
+test "empty input and more parts than elements" {
+    assert par_sum([], 8) == 0
+    assert par_sum([1, 2, 3], 8) == 6
+}
+
+test "one million elements agree with the sequential sum" {
+    let xs = build(1000000)
+    assert par_sum(xs, 8) == seq_sum(xs)
+}
+
+fn main() uses io, time {
+    let xs = build(1000000)
+    let t0 = time.now_ms()
+    let a = seq_sum(xs)
+    let t1 = time.now_ms()
+    let b = par_sum(xs, 8)
+    let t2 = time.now_ms()
+    let seq_ms = t1 - t0
+    let conc_ms = t2 - t1
+    let same = a == b
+    print(
+        "bench chunked_sum seq_ms={seq_ms} conc_ms={conc_ms} same={same} n=1000000 tasks=8",
+    )
+}

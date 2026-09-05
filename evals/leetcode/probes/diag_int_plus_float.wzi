@@ -1,0 +1,9 @@
+// WZAUDIT: diagnostics quality. Int plus Float; expects one diagnostic at the `+` suggesting `Float(total)`.
+
+fn half(total: Int) -> Float {
+    total / 2.0
+}
+
+test "half" {
+    assert half(3) == 1.5
+}

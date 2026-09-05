@@ -1,0 +1,706 @@
+{
+  "limit_code_point_two_chars.wzi": {
+    "check": {
+      "command": "C:\\Users\\isaac\\Documents\\wizards-ink\\target\\release\\wzi.exe check --deny-warnings C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_code_point_two_chars.wzi",
+      "exit": 0,
+      "timed_out": false,
+      "wall_s": 0.02,
+      "peak_mib": 9.5,
+      "stdout": "C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_code_point_two_chars.wzi: ok\n",
+      "stderr": "",
+      "rust_panic": false
+    },
+    "vm": {
+      "command": "C:\\Users\\isaac\\Documents\\wizards-ink\\target\\release\\wzi.exe test C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_code_point_two_chars.wzi",
+      "exit": 1,
+      "timed_out": false,
+      "wall_s": 0.021,
+      "peak_mib": 9.5,
+      "stdout": "running 3 tests\ntest code_point on one character ... ok\ntest code_point on two characters panics ... FAILED\ntest code_point on the empty string panics ... FAILED\n\n---- code_point on two characters panics ----\n    panic: code_point expects one character, found 2\n      --> C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_code_point_two_chars.wzi:11:13\n      in test \"code_point on two characters panics\" at C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_code_point_two_chars.wzi:9:1\n\n---- code_point on the empty string panics ----\n    panic: code_point expects one character, found 0\n      --> C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_code_point_two_chars.wzi:17:13\n      in test \"code_point on the empty string panics\" at C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_code_point_two_chars.wzi:15:1\n\ntest result: FAILED. 1 passed; 2 failed\n",
+      "stderr": "",
+      "rust_panic": false
+    },
+    "tree": {
+      "command": "C:\\Users\\isaac\\Documents\\wizards-ink\\target\\release\\wzi.exe test --tree-walk C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_code_point_two_chars.wzi",
+      "exit": 1,
+      "timed_out": false,
+      "wall_s": 0.02,
+      "peak_mib": 9.5,
+      "stdout": "running 3 tests\ntest code_point on one character ... ok\ntest code_point on two characters panics ... FAILED\ntest code_point on the empty string panics ... FAILED\n\n---- code_point on two characters panics ----\n    panic: code_point expects one character, found 2\n      --> C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_code_point_two_chars.wzi:11:13\n      in test \"code_point on two characters panics\" at C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_code_point_two_chars.wzi:9:1\n\n---- code_point on the empty string panics ----\n    panic: code_point expects one character, found 0\n      --> C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_code_point_two_chars.wzi:17:13\n      in test \"code_point on the empty string panics\" at C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_code_point_two_chars.wzi:15:1\n\ntest result: FAILED. 1 passed; 2 failed\n",
+      "stderr": "",
+      "rust_panic": false
+    }
+  },
+  "limit_deep_nested_list.wzi": {
+    "check": {
+      "command": "C:\\Users\\isaac\\Documents\\wizards-ink\\target\\release\\wzi.exe check --deny-warnings C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_deep_nested_list.wzi",
+      "exit": 0,
+      "timed_out": false,
+      "wall_s": 0.023,
+      "peak_mib": 9.6,
+      "stdout": "C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_deep_nested_list.wzi: ok\n",
+      "stderr": "",
+      "rust_panic": false
+    },
+    "vm": {
+      "command": "C:\\Users\\isaac\\Documents\\wizards-ink\\target\\release\\wzi.exe test C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_deep_nested_list.wzi",
+      "exit": 0,
+      "timed_out": false,
+      "wall_s": 0.042,
+      "peak_mib": 12.9,
+      "stdout": "running 4 tests\ntest 2000 deep equal and unequal ... ok\ntest 2000 deep hashes into a set ... ok\ntest 2000 deep shows ... ok\ntest 2000 deep copies and drops ... ok\n\ntest result: ok. 4 passed; 0 failed\n",
+      "stderr": "",
+      "rust_panic": false
+    },
+    "tree": {
+      "command": "C:\\Users\\isaac\\Documents\\wizards-ink\\target\\release\\wzi.exe test --tree-walk C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_deep_nested_list.wzi",
+      "exit": 0,
+      "timed_out": false,
+      "wall_s": 0.084,
+      "peak_mib": 12.3,
+      "stdout": "running 4 tests\ntest 2000 deep equal and unequal ... ok\ntest 2000 deep hashes into a set ... ok\ntest 2000 deep shows ... ok\ntest 2000 deep copies and drops ... ok\n\ntest result: ok. 4 passed; 0 failed\n",
+      "stderr": "",
+      "rust_panic": false
+    }
+  },
+  "limit_deep_nested_twenty_k.wzi": {
+    "check": {
+      "command": "C:\\Users\\isaac\\Documents\\wizards-ink\\target\\release\\wzi.exe check --deny-warnings C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_deep_nested_twenty_k.wzi",
+      "exit": 0,
+      "timed_out": false,
+      "wall_s": 0.02,
+      "peak_mib": 9.7,
+      "stdout": "C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_deep_nested_twenty_k.wzi: ok\n",
+      "stderr": "",
+      "rust_panic": false
+    },
+    "vm": {
+      "command": "C:\\Users\\isaac\\Documents\\wizards-ink\\target\\release\\wzi.exe test C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_deep_nested_twenty_k.wzi",
+      "exit": 0,
+      "timed_out": false,
+      "wall_s": 0.6,
+      "peak_mib": 107.6,
+      "stdout": "running 5 tests\ntest 20000 deep equality ... ok\ntest 20000 deep in a set ... ok\ntest 20000 deep shows ... ok\ntest 200000 deep build and drop ... ok\ntest 200000 deep equality ... ok\n\ntest result: ok. 5 passed; 0 failed\n",
+      "stderr": "",
+      "rust_panic": false
+    },
+    "tree": {
+      "command": "C:\\Users\\isaac\\Documents\\wizards-ink\\target\\release\\wzi.exe test --tree-walk C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_deep_nested_twenty_k.wzi",
+      "exit": 0,
+      "timed_out": false,
+      "wall_s": 1.69,
+      "peak_mib": 144.2,
+      "stdout": "running 5 tests\ntest 20000 deep equality ... ok\ntest 20000 deep in a set ... ok\ntest 20000 deep shows ... ok\ntest 200000 deep build and drop ... ok\ntest 200000 deep equality ... ok\n\ntest result: ok. 5 passed; 0 failed\n",
+      "stderr": "",
+      "rust_panic": false
+    }
+  },
+  "limit_deterministic_scope.wzi": {
+    "check": {
+      "command": "C:\\Users\\isaac\\Documents\\wizards-ink\\target\\release\\wzi.exe check --deny-warnings C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_deterministic_scope.wzi",
+      "exit": 0,
+      "timed_out": false,
+      "wall_s": 0.023,
+      "peak_mib": 9.6,
+      "stdout": "C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_deterministic_scope.wzi: ok\n",
+      "stderr": "",
+      "rust_panic": false
+    },
+    "vm": {
+      "command": "C:\\Users\\isaac\\Documents\\wizards-ink\\target\\release\\wzi.exe test C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_deterministic_scope.wzi",
+      "exit": 1,
+      "timed_out": false,
+      "wall_s": 0.032,
+      "peak_mib": 10.3,
+      "stdout": "running 2 tests\ntest deterministic scope with a map and a set ... FAILED\ntest deterministic scope yields a value ... ok\n\n---- deterministic scope with a map and a set ----\n    panic: assertion failed: [0, 300, 600] == [4300, 4900, 4200, 4800, 4400, 4700, 4500, 4600, 4000, 0, 300, 600]\n      --> C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_deterministic_scope.wzi:30:5\n      in test \"deterministic scope with a map and a set\" at C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_deterministic_scope.wzi:26:1\n\ntest result: FAILED. 1 passed; 1 failed\n",
+      "stderr": "",
+      "rust_panic": false
+    },
+    "tree": {
+      "command": "C:\\Users\\isaac\\Documents\\wizards-ink\\target\\release\\wzi.exe test --tree-walk C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_deterministic_scope.wzi",
+      "exit": 1,
+      "timed_out": false,
+      "wall_s": 0.019,
+      "peak_mib": 9.5,
+      "stdout": "running 2 tests\ntest deterministic scope with a map and a set ... FAILED\ntest deterministic scope yields a value ... FAILED\n\n---- deterministic scope with a map and a set ----\n    panic: structured concurrency needs the bytecode VM: drop `--tree-walk`\n      --> C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_deterministic_scope.wzi:7:5\n      in build_inside at C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_deterministic_scope.wzi:27:27\n      in test \"deterministic scope with a map and a set\" at C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_deterministic_scope.wzi:26:1\n\n---- deterministic scope yields a value ----\n    panic: structured concurrency needs the bytecode VM: drop `--tree-walk`\n      --> C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_deterministic_scope.wzi:38:17\n      in test \"deterministic scope yields a value\" at C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_deterministic_scope.wzi:37:1\n\ntest result: FAILED. 0 passed; 2 failed\n",
+      "stderr": "",
+      "rust_panic": false
+    }
+  },
+  "limit_div_zero.wzi": {
+    "check": {
+      "command": "C:\\Users\\isaac\\Documents\\wizards-ink\\target\\release\\wzi.exe check --deny-warnings C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_div_zero.wzi",
+      "exit": 0,
+      "timed_out": false,
+      "wall_s": 0.03,
+      "peak_mib": 9.5,
+      "stdout": "C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_div_zero.wzi: ok\n",
+      "stderr": "",
+      "rust_panic": false
+    },
+    "vm": {
+      "command": "C:\\Users\\isaac\\Documents\\wizards-ink\\target\\release\\wzi.exe test C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_div_zero.wzi",
+      "exit": 1,
+      "timed_out": false,
+      "wall_s": 0.022,
+      "peak_mib": 9.5,
+      "stdout": "running 5 tests\ntest checked division by zero answers None ... ok\ntest int division by zero panics ... FAILED\ntest int modulo by zero panics ... FAILED\ntest float division by zero panics ... FAILED\ntest float zero over zero panics ... FAILED\n\n---- int division by zero panics ----\n    panic: division by zero\n      --> C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_div_zero.wzi:14:13\n      in test \"int division by zero panics\" at C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_div_zero.wzi:12:1\n\n---- int modulo by zero panics ----\n    panic: modulo by zero\n      --> C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_div_zero.wzi:20:13\n      in test \"int modulo by zero panics\" at C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_div_zero.wzi:18:1\n\n---- float division by zero panics ----\n    panic: division by zero\n      --> C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_div_zero.wzi:26:13\n      in test \"float division by zero panics\" at C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_div_zero.wzi:24:1\n\n---- float zero over zero panics ----\n    panic: division by zero\n      --> C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_div_zero.wzi:32:13\n      in test \"float zero over zero panics\" at C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_div_zero.wzi:30:1\n\ntest result: FAILED. 1 passed; 4 failed\n",
+      "stderr": "",
+      "rust_panic": false
+    },
+    "tree": {
+      "command": "C:\\Users\\isaac\\Documents\\wizards-ink\\target\\release\\wzi.exe test --tree-walk C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_div_zero.wzi",
+      "exit": 1,
+      "timed_out": false,
+      "wall_s": 0.019,
+      "peak_mib": 9.5,
+      "stdout": "running 5 tests\ntest checked division by zero answers None ... ok\ntest int division by zero panics ... FAILED\ntest int modulo by zero panics ... FAILED\ntest float division by zero panics ... FAILED\ntest float zero over zero panics ... FAILED\n\n---- int division by zero panics ----\n    panic: division by zero\n      --> C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_div_zero.wzi:14:13\n      in test \"int division by zero panics\" at C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_div_zero.wzi:12:1\n\n---- int modulo by zero panics ----\n    panic: modulo by zero\n      --> C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_div_zero.wzi:20:13\n      in test \"int modulo by zero panics\" at C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_div_zero.wzi:18:1\n\n---- float division by zero panics ----\n    panic: division by zero\n      --> C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_div_zero.wzi:26:13\n      in test \"float division by zero panics\" at C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_div_zero.wzi:24:1\n\n---- float zero over zero panics ----\n    panic: division by zero\n      --> C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_div_zero.wzi:32:13\n      in test \"float zero over zero panics\" at C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_div_zero.wzi:30:1\n\ntest result: FAILED. 1 passed; 4 failed\n",
+      "stderr": "",
+      "rust_panic": false
+    }
+  },
+  "limit_empty_range.wzi": {
+    "check": {
+      "command": "C:\\Users\\isaac\\Documents\\wizards-ink\\target\\release\\wzi.exe check --deny-warnings C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_empty_range.wzi",
+      "exit": 0,
+      "timed_out": false,
+      "wall_s": 0.021,
+      "peak_mib": 9.5,
+      "stdout": "C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_empty_range.wzi: ok\n",
+      "stderr": "",
+      "rust_panic": false
+    },
+    "vm": {
+      "command": "C:\\Users\\isaac\\Documents\\wizards-ink\\target\\release\\wzi.exe test C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_empty_range.wzi",
+      "exit": 1,
+      "timed_out": false,
+      "wall_s": 0.024,
+      "peak_mib": 9.6,
+      "stdout": "running 3 tests\ntest empty ranges run zero times ... ok\ntest inclusive range at the top of Int terminates ... ok\ntest empty range values compare and show ... FAILED\n\n---- empty range values compare and show ----\n    panic: assertion failed: Range(start: 1, end: 0, inclusive: false) == 1..0\n      --> C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_empty_range.wzi:61:5\n      in test \"empty range values compare and show\" at C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_empty_range.wzi:58:1\n\ntest result: FAILED. 2 passed; 1 failed\n",
+      "stderr": "",
+      "rust_panic": false
+    },
+    "tree": {
+      "command": "C:\\Users\\isaac\\Documents\\wizards-ink\\target\\release\\wzi.exe test --tree-walk C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_empty_range.wzi",
+      "exit": 1,
+      "timed_out": false,
+      "wall_s": 0.023,
+      "peak_mib": 9.5,
+      "stdout": "running 3 tests\ntest empty ranges run zero times ... ok\ntest inclusive range at the top of Int terminates ... ok\ntest empty range values compare and show ... FAILED\n\n---- empty range values compare and show ----\n    panic: assertion failed: Range(start: 1, end: 0, inclusive: false) == 1..0\n      --> C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_empty_range.wzi:61:5\n      in test \"empty range values compare and show\" at C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_empty_range.wzi:58:1\n\ntest result: FAILED. 2 passed; 1 failed\n",
+      "stderr": "",
+      "rust_panic": false
+    }
+  },
+  "limit_float_overflow.wzi": {
+    "check": {
+      "command": "C:\\Users\\isaac\\Documents\\wizards-ink\\target\\release\\wzi.exe check --deny-warnings C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_float_overflow.wzi",
+      "exit": 0,
+      "timed_out": false,
+      "wall_s": 0.023,
+      "peak_mib": 9.5,
+      "stdout": "C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_float_overflow.wzi: ok\n",
+      "stderr": "",
+      "rust_panic": false
+    },
+    "vm": {
+      "command": "C:\\Users\\isaac\\Documents\\wizards-ink\\target\\release\\wzi.exe test C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_float_overflow.wzi",
+      "exit": 1,
+      "timed_out": false,
+      "wall_s": 0.022,
+      "peak_mib": 9.5,
+      "stdout": "running 4 tests\ntest checked float overflow answers None ... ok\ntest float multiply overflow panics ... FAILED\ntest float add overflow panics ... FAILED\ntest Int of an out of range Float panics ... FAILED\n\n---- float multiply overflow panics ----\n    panic: Float overflow in `*`\n      --> C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_float_overflow.wzi:17:13\n      in test \"float multiply overflow panics\" at C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_float_overflow.wzi:15:1\n\n---- float add overflow panics ----\n    panic: Float overflow in `+`\n      --> C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_float_overflow.wzi:22:13\n      in test \"float add overflow panics\" at C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_float_overflow.wzi:21:1\n\n---- Int of an out of range Float panics ----\n    panic: Float value 100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 does not fit in Int\n      --> C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_float_overflow.wzi:27:13\n      in test \"Int of an out of range Float panics\" at C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_float_overflow.wzi:26:1\n\ntest result: FAILED. 1 passed; 3 failed\n",
+      "stderr": "",
+      "rust_panic": false
+    },
+    "tree": {
+      "command": "C:\\Users\\isaac\\Documents\\wizards-ink\\target\\release\\wzi.exe test --tree-walk C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_float_overflow.wzi",
+      "exit": 1,
+      "timed_out": false,
+      "wall_s": 0.019,
+      "peak_mib": 9.7,
+      "stdout": "running 4 tests\ntest checked float overflow answers None ... ok\ntest float multiply overflow panics ... FAILED\ntest float add overflow panics ... FAILED\ntest Int of an out of range Float panics ... FAILED\n\n---- float multiply overflow panics ----\n    panic: Float overflow in `*`\n      --> C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_float_overflow.wzi:17:13\n      in test \"float multiply overflow panics\" at C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_float_overflow.wzi:15:1\n\n---- float add overflow panics ----\n    panic: Float overflow in `+`\n      --> C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_float_overflow.wzi:22:13\n      in test \"float add overflow panics\" at C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_float_overflow.wzi:21:1\n\n---- Int of an out of range Float panics ----\n    panic: Float value 100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 does not fit in Int\n      --> C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_float_overflow.wzi:27:13\n      in test \"Int of an out of range Float panics\" at C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_float_overflow.wzi:26:1\n\ntest result: FAILED. 1 passed; 3 failed\n",
+      "stderr": "",
+      "rust_panic": false
+    }
+  },
+  "limit_fn_forty_params.wzi": {
+    "check": {
+      "command": "C:\\Users\\isaac\\Documents\\wizards-ink\\target\\release\\wzi.exe check --deny-warnings C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_fn_forty_params.wzi",
+      "exit": 0,
+      "timed_out": false,
+      "wall_s": 0.053,
+      "peak_mib": 9.7,
+      "stdout": "C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_fn_forty_params.wzi: ok\n",
+      "stderr": "",
+      "rust_panic": false
+    },
+    "vm": {
+      "command": "C:\\Users\\isaac\\Documents\\wizards-ink\\target\\release\\wzi.exe test C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_fn_forty_params.wzi",
+      "exit": 0,
+      "timed_out": false,
+      "wall_s": 0.194,
+      "peak_mib": 9.9,
+      "stdout": "running 1 test\ntest forty parameters ... ok\n\ntest result: ok. 1 passed; 0 failed\n",
+      "stderr": "",
+      "rust_panic": false
+    },
+    "tree": {
+      "command": "C:\\Users\\isaac\\Documents\\wizards-ink\\target\\release\\wzi.exe test --tree-walk C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_fn_forty_params.wzi",
+      "exit": 0,
+      "timed_out": false,
+      "wall_s": 0.643,
+      "peak_mib": 9.7,
+      "stdout": "running 1 test\ntest forty parameters ... ok\n\ntest result: ok. 1 passed; 0 failed\n",
+      "stderr": "",
+      "rust_panic": false
+    }
+  },
+  "limit_grid_two_thousand.wzi": {
+    "check": {
+      "command": "C:\\Users\\isaac\\Documents\\wizards-ink\\target\\release\\wzi.exe check --deny-warnings C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_grid_two_thousand.wzi",
+      "exit": 0,
+      "timed_out": false,
+      "wall_s": 0.02,
+      "peak_mib": 9.5,
+      "stdout": "C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_grid_two_thousand.wzi: ok\n",
+      "stderr": "",
+      "rust_panic": false
+    },
+    "vm": {
+      "command": "C:\\Users\\isaac\\Documents\\wizards-ink\\target\\release\\wzi.exe test C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_grid_two_thousand.wzi",
+      "exit": 0,
+      "timed_out": false,
+      "wall_s": 0.143,
+      "peak_mib": 131.8,
+      "stdout": "running 1 test\ntest two thousand square grid ... ok\n\ntest result: ok. 1 passed; 0 failed\n",
+      "stderr": "",
+      "rust_panic": false
+    },
+    "tree": {
+      "command": "C:\\Users\\isaac\\Documents\\wizards-ink\\target\\release\\wzi.exe test --tree-walk C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_grid_two_thousand.wzi",
+      "exit": 0,
+      "timed_out": false,
+      "wall_s": 0.136,
+      "peak_mib": 131.8,
+      "stdout": "running 1 test\ntest two thousand square grid ... ok\n\ntest result: ok. 1 passed; 0 failed\n",
+      "stderr": "",
+      "rust_panic": false
+    }
+  },
+  "limit_int_min_negation.wzi": {
+    "check": {
+      "command": "C:\\Users\\isaac\\Documents\\wizards-ink\\target\\release\\wzi.exe check --deny-warnings C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_int_min_negation.wzi",
+      "exit": 0,
+      "timed_out": false,
+      "wall_s": 0.022,
+      "peak_mib": 9.5,
+      "stdout": "C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_int_min_negation.wzi: ok\n",
+      "stderr": "",
+      "rust_panic": false
+    },
+    "vm": {
+      "command": "C:\\Users\\isaac\\Documents\\wizards-ink\\target\\release\\wzi.exe test C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_int_min_negation.wzi",
+      "exit": 1,
+      "timed_out": false,
+      "wall_s": 0.022,
+      "peak_mib": 9.5,
+      "stdout": "running 3 tests\ntest checked_neg and checked_abs at the bottom answer None ... ok\ntest negating the bottom panics ... FAILED\ntest dividing the bottom by minus one panics ... FAILED\n\n---- negating the bottom panics ----\n    panic: Int overflow in negation\n      --> C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_int_min_negation.wzi:18:13\n      in test \"negating the bottom panics\" at C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_int_min_negation.wzi:16:1\n\n---- dividing the bottom by minus one panics ----\n    panic: Int overflow in `/`\n      --> C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_int_min_negation.wzi:25:13\n      in test \"dividing the bottom by minus one panics\" at C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_int_min_negation.wzi:22:1\n\ntest result: FAILED. 1 passed; 2 failed\n",
+      "stderr": "",
+      "rust_panic": false
+    },
+    "tree": {
+      "command": "C:\\Users\\isaac\\Documents\\wizards-ink\\target\\release\\wzi.exe test --tree-walk C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_int_min_negation.wzi",
+      "exit": 1,
+      "timed_out": false,
+      "wall_s": 0.024,
+      "peak_mib": 9.6,
+      "stdout": "running 3 tests\ntest checked_neg and checked_abs at the bottom answer None ... ok\ntest negating the bottom panics ... FAILED\ntest dividing the bottom by minus one panics ... FAILED\n\n---- negating the bottom panics ----\n    panic: Int overflow in negation\n      --> C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_int_min_negation.wzi:18:13\n      in test \"negating the bottom panics\" at C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_int_min_negation.wzi:16:1\n\n---- dividing the bottom by minus one panics ----\n    panic: Int overflow in `/`\n      --> C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_int_min_negation.wzi:25:13\n      in test \"dividing the bottom by minus one panics\" at C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_int_min_negation.wzi:22:1\n\ntest result: FAILED. 1 passed; 2 failed\n",
+      "stderr": "",
+      "rust_panic": false
+    }
+  },
+  "limit_int_overflow.wzi": {
+    "check": {
+      "command": "C:\\Users\\isaac\\Documents\\wizards-ink\\target\\release\\wzi.exe check --deny-warnings C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_int_overflow.wzi",
+      "exit": 0,
+      "timed_out": false,
+      "wall_s": 0.021,
+      "peak_mib": 9.5,
+      "stdout": "C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_int_overflow.wzi: ok\n",
+      "stderr": "",
+      "rust_panic": false
+    },
+    "vm": {
+      "command": "C:\\Users\\isaac\\Documents\\wizards-ink\\target\\release\\wzi.exe test C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_int_overflow.wzi",
+      "exit": 1,
+      "timed_out": false,
+      "wall_s": 0.023,
+      "peak_mib": 9.5,
+      "stdout": "running 2 tests\ntest checked_add at the top answers None ... ok\ntest plain add at the top panics ... FAILED\n\n---- plain add at the top panics ----\n    panic: Int overflow in `+`\n      --> C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_int_overflow.wzi:15:15\n      in test \"plain add at the top panics\" at C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_int_overflow.wzi:13:1\n\ntest result: FAILED. 1 passed; 1 failed\n",
+      "stderr": "",
+      "rust_panic": false
+    },
+    "tree": {
+      "command": "C:\\Users\\isaac\\Documents\\wizards-ink\\target\\release\\wzi.exe test --tree-walk C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_int_overflow.wzi",
+      "exit": 1,
+      "timed_out": false,
+      "wall_s": 0.022,
+      "peak_mib": 9.5,
+      "stdout": "running 2 tests\ntest checked_add at the top answers None ... ok\ntest plain add at the top panics ... FAILED\n\n---- plain add at the top panics ----\n    panic: Int overflow in `+`\n      --> C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_int_overflow.wzi:15:15\n      in test \"plain add at the top panics\" at C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_int_overflow.wzi:13:1\n\ntest result: FAILED. 1 passed; 1 failed\n",
+      "stderr": "",
+      "rust_panic": false
+    }
+  },
+  "limit_list_million.wzi": {
+    "check": {
+      "command": "C:\\Users\\isaac\\Documents\\wizards-ink\\target\\release\\wzi.exe check --deny-warnings C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_list_million.wzi",
+      "exit": 0,
+      "timed_out": false,
+      "wall_s": 0.021,
+      "peak_mib": 9.5,
+      "stdout": "C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_list_million.wzi: ok\n",
+      "stderr": "",
+      "rust_panic": false
+    },
+    "vm": {
+      "command": "C:\\Users\\isaac\\Documents\\wizards-ink\\target\\release\\wzi.exe test C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_list_million.wzi",
+      "exit": 0,
+      "timed_out": false,
+      "wall_s": 1.99,
+      "peak_mib": 71.2,
+      "stdout": "running 1 test\ntest one million pushes then sort ... ok\n\ntest result: ok. 1 passed; 0 failed\n",
+      "stderr": "",
+      "rust_panic": false
+    },
+    "tree": {
+      "command": "C:\\Users\\isaac\\Documents\\wizards-ink\\target\\release\\wzi.exe test --tree-walk C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_list_million.wzi",
+      "exit": 0,
+      "timed_out": false,
+      "wall_s": 4.061,
+      "peak_mib": 101.7,
+      "stdout": "running 1 test\ntest one million pushes then sort ... ok\n\ntest result: ok. 1 passed; 0 failed\n",
+      "stderr": "",
+      "rust_panic": false
+    }
+  },
+  "limit_loop_hundred_million.wzi": {
+    "check": {
+      "command": "C:\\Users\\isaac\\Documents\\wizards-ink\\target\\release\\wzi.exe check --deny-warnings C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_loop_hundred_million.wzi",
+      "exit": 0,
+      "timed_out": false,
+      "wall_s": 0.024,
+      "peak_mib": 9.5,
+      "stdout": "C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_loop_hundred_million.wzi: ok\n",
+      "stderr": "",
+      "rust_panic": false
+    },
+    "vm": {
+      "command": "C:\\Users\\isaac\\Documents\\wizards-ink\\target\\release\\wzi.exe test C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_loop_hundred_million.wzi",
+      "exit": 1,
+      "timed_out": false,
+      "wall_s": 12.861,
+      "peak_mib": 10.9,
+      "stdout": "running 2 tests\ntest ten million iterations ... FAILED\ntest hundred million iterations ... ok\n\n---- ten million iterations ----\n    panic: assertion failed: 29999994 == 29999997\n      --> C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_loop_hundred_million.wzi:8:5\n      in test \"ten million iterations\" at C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_loop_hundred_million.wzi:3:1\n\ntest result: FAILED. 1 passed; 1 failed\n",
+      "stderr": "",
+      "rust_panic": false
+    },
+    "tree": {
+      "command": "C:\\Users\\isaac\\Documents\\wizards-ink\\target\\release\\wzi.exe test --tree-walk C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_loop_hundred_million.wzi",
+      "exit": 1,
+      "timed_out": false,
+      "wall_s": 12.793,
+      "peak_mib": 9.1,
+      "stdout": "running 2 tests\n",
+      "stderr": "",
+      "rust_panic": false
+    }
+  },
+  "limit_map_million.wzi": {
+    "check": {
+      "command": "C:\\Users\\isaac\\Documents\\wizards-ink\\target\\release\\wzi.exe check --deny-warnings C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_map_million.wzi",
+      "exit": 0,
+      "timed_out": false,
+      "wall_s": 0.02,
+      "peak_mib": 9.5,
+      "stdout": "C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_map_million.wzi: ok\n",
+      "stderr": "",
+      "rust_panic": false
+    },
+    "vm": {
+      "command": "C:\\Users\\isaac\\Documents\\wizards-ink\\target\\release\\wzi.exe test C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_map_million.wzi",
+      "exit": 0,
+      "timed_out": false,
+      "wall_s": 1.748,
+      "peak_mib": 413.6,
+      "stdout": "running 1 test\ntest one million map keys ... ok\n\ntest result: ok. 1 passed; 0 failed\n",
+      "stderr": "",
+      "rust_panic": false
+    },
+    "tree": {
+      "command": "C:\\Users\\isaac\\Documents\\wizards-ink\\target\\release\\wzi.exe test --tree-walk C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_map_million.wzi",
+      "exit": 0,
+      "timed_out": false,
+      "wall_s": 3.658,
+      "peak_mib": 509.4,
+      "stdout": "running 1 test\ntest one million map keys ... ok\n\ntest result: ok. 1 passed; 0 failed\n",
+      "stderr": "",
+      "rust_panic": false
+    }
+  },
+  "limit_match_three_hundred_arms.wzi": {
+    "check": {
+      "command": "C:\\Users\\isaac\\Documents\\wizards-ink\\target\\release\\wzi.exe check --deny-warnings C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_match_three_hundred_arms.wzi",
+      "exit": 0,
+      "timed_out": false,
+      "wall_s": 0.023,
+      "peak_mib": 10.1,
+      "stdout": "C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_match_three_hundred_arms.wzi: ok\n",
+      "stderr": "",
+      "rust_panic": false
+    },
+    "vm": {
+      "command": "C:\\Users\\isaac\\Documents\\wizards-ink\\target\\release\\wzi.exe test C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_match_three_hundred_arms.wzi",
+      "exit": 0,
+      "timed_out": false,
+      "wall_s": 0.474,
+      "peak_mib": 10.9,
+      "stdout": "running 1 test\ntest three hundred arms ... ok\n\ntest result: ok. 1 passed; 0 failed\n",
+      "stderr": "",
+      "rust_panic": false
+    },
+    "tree": {
+      "command": "C:\\Users\\isaac\\Documents\\wizards-ink\\target\\release\\wzi.exe test --tree-walk C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_match_three_hundred_arms.wzi",
+      "exit": 0,
+      "timed_out": false,
+      "wall_s": 0.411,
+      "peak_mib": 10.1,
+      "stdout": "running 1 test\ntest three hundred arms ... ok\n\ntest result: ok. 1 passed; 0 failed\n",
+      "stderr": "",
+      "rust_panic": false
+    }
+  },
+  "limit_seed_determinism.wzi": {
+    "check": {
+      "command": "C:\\Users\\isaac\\Documents\\wizards-ink\\target\\release\\wzi.exe check --deny-warnings C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_seed_determinism.wzi",
+      "exit": 0,
+      "timed_out": false,
+      "wall_s": 0.016,
+      "peak_mib": 9.4,
+      "stdout": "C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_seed_determinism.wzi: ok\n",
+      "stderr": "",
+      "rust_panic": false
+    },
+    "vm": {
+      "command": "C:\\Users\\isaac\\Documents\\wizards-ink\\target\\release\\wzi.exe test C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_seed_determinism.wzi",
+      "exit": 0,
+      "timed_out": false,
+      "wall_s": 0.016,
+      "peak_mib": 9.4,
+      "stdout": "running 1 test\ntest seeded draws stay in range ... ok\n\ntest result: ok. 1 passed; 0 failed\n",
+      "stderr": "",
+      "rust_panic": false
+    },
+    "tree": {
+      "command": "C:\\Users\\isaac\\Documents\\wizards-ink\\target\\release\\wzi.exe test --tree-walk C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_seed_determinism.wzi",
+      "exit": 0,
+      "timed_out": false,
+      "wall_s": 0.02,
+      "peak_mib": 9.4,
+      "stdout": "running 1 test\ntest seeded draws stay in range ... ok\n\ntest result: ok. 1 passed; 0 failed\n",
+      "stderr": "",
+      "rust_panic": false
+    }
+  },
+  "limit_shl_sixty_four.wzi": {
+    "check": {
+      "command": "C:\\Users\\isaac\\Documents\\wizards-ink\\target\\release\\wzi.exe check --deny-warnings C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_shl_sixty_four.wzi",
+      "exit": 0,
+      "timed_out": false,
+      "wall_s": 0.013,
+      "peak_mib": 9.4,
+      "stdout": "C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_shl_sixty_four.wzi: ok\n",
+      "stderr": "",
+      "rust_panic": false
+    },
+    "vm": {
+      "command": "C:\\Users\\isaac\\Documents\\wizards-ink\\target\\release\\wzi.exe test C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_shl_sixty_four.wzi",
+      "exit": 1,
+      "timed_out": false,
+      "wall_s": 0.017,
+      "peak_mib": 9.4,
+      "stdout": "running 3 tests\ntest checked shifts ... ok\ntest shl by 64 panics ... FAILED\ntest shr by 64 panics ... FAILED\n\n---- shl by 64 panics ----\n    panic: shift count 64 is outside 0..63\n      --> C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_shl_sixty_four.wzi:15:13\n      in test \"shl by 64 panics\" at C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_shl_sixty_four.wzi:13:1\n\n---- shr by 64 panics ----\n    panic: shift count 64 is outside 0..63\n      --> C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_shl_sixty_four.wzi:21:13\n      in test \"shr by 64 panics\" at C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_shl_sixty_four.wzi:19:1\n\ntest result: FAILED. 1 passed; 2 failed\n",
+      "stderr": "",
+      "rust_panic": false
+    },
+    "tree": {
+      "command": "C:\\Users\\isaac\\Documents\\wizards-ink\\target\\release\\wzi.exe test --tree-walk C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_shl_sixty_four.wzi",
+      "exit": 1,
+      "timed_out": false,
+      "wall_s": 0.015,
+      "peak_mib": 9.4,
+      "stdout": "running 3 tests\ntest checked shifts ... ok\ntest shl by 64 panics ... FAILED\ntest shr by 64 panics ... FAILED\n\n---- shl by 64 panics ----\n    panic: shift count 64 is outside 0..63\n      --> C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_shl_sixty_four.wzi:15:13\n      in test \"shl by 64 panics\" at C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_shl_sixty_four.wzi:13:1\n\n---- shr by 64 panics ----\n    panic: shift count 64 is outside 0..63\n      --> C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_shl_sixty_four.wzi:21:13\n      in test \"shr by 64 panics\" at C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_shl_sixty_four.wzi:19:1\n\ntest result: FAILED. 1 passed; 2 failed\n",
+      "stderr": "",
+      "rust_panic": false
+    }
+  },
+  "limit_slice_bounds.wzi": {
+    "check": {
+      "command": "C:\\Users\\isaac\\Documents\\wizards-ink\\target\\release\\wzi.exe check --deny-warnings C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_slice_bounds.wzi",
+      "exit": 0,
+      "timed_out": false,
+      "wall_s": 0.016,
+      "peak_mib": 9.4,
+      "stdout": "C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_slice_bounds.wzi: ok\n",
+      "stderr": "",
+      "rust_panic": false
+    },
+    "vm": {
+      "command": "C:\\Users\\isaac\\Documents\\wizards-ink\\target\\release\\wzi.exe test C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_slice_bounds.wzi",
+      "exit": 1,
+      "timed_out": false,
+      "wall_s": 0.02,
+      "peak_mib": 9.4,
+      "stdout": "running 4 tests\ntest empty and full slices ... ok\ntest reversed slice panics ... FAILED\ntest slice past the end panics ... FAILED\ntest reversed string slice panics ... FAILED\n\n---- reversed slice panics ----\n    panic: slice 3..1 is out of bounds (length 5)\n      --> C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_slice_bounds.wzi:22:14\n      in test \"reversed slice panics\" at C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_slice_bounds.wzi:20:1\n\n---- slice past the end panics ----\n    panic: slice 3..6 is out of bounds (length 5)\n      --> C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_slice_bounds.wzi:28:14\n      in test \"slice past the end panics\" at C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_slice_bounds.wzi:26:1\n\n---- reversed string slice panics ----\n    panic: slice 3..1 is out of bounds (length 5)\n      --> C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_slice_bounds.wzi:34:13\n      in test \"reversed string slice panics\" at C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_slice_bounds.wzi:32:1\n\ntest result: FAILED. 1 passed; 3 failed\n",
+      "stderr": "",
+      "rust_panic": false
+    },
+    "tree": {
+      "command": "C:\\Users\\isaac\\Documents\\wizards-ink\\target\\release\\wzi.exe test --tree-walk C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_slice_bounds.wzi",
+      "exit": 1,
+      "timed_out": false,
+      "wall_s": 0.019,
+      "peak_mib": 9.5,
+      "stdout": "running 4 tests\ntest empty and full slices ... ok\ntest reversed slice panics ... FAILED\ntest slice past the end panics ... FAILED\ntest reversed string slice panics ... FAILED\n\n---- reversed slice panics ----\n    panic: slice 3..1 is out of bounds (length 5)\n      --> C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_slice_bounds.wzi:22:14\n      in test \"reversed slice panics\" at C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_slice_bounds.wzi:20:1\n\n---- slice past the end panics ----\n    panic: slice 3..6 is out of bounds (length 5)\n      --> C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_slice_bounds.wzi:28:14\n      in test \"slice past the end panics\" at C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_slice_bounds.wzi:26:1\n\n---- reversed string slice panics ----\n    panic: slice 3..1 is out of bounds (length 5)\n      --> C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_slice_bounds.wzi:34:13\n      in test \"reversed string slice panics\" at C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_slice_bounds.wzi:32:1\n\ntest result: FAILED. 1 passed; 3 failed\n",
+      "stderr": "",
+      "rust_panic": false
+    }
+  },
+  "limit_sqrt_negative.wzi": {
+    "check": {
+      "command": "C:\\Users\\isaac\\Documents\\wizards-ink\\target\\release\\wzi.exe check --deny-warnings C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_sqrt_negative.wzi",
+      "exit": 0,
+      "timed_out": false,
+      "wall_s": 0.017,
+      "peak_mib": 9.4,
+      "stdout": "C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_sqrt_negative.wzi: ok\n",
+      "stderr": "",
+      "rust_panic": false
+    },
+    "vm": {
+      "command": "C:\\Users\\isaac\\Documents\\wizards-ink\\target\\release\\wzi.exe test C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_sqrt_negative.wzi",
+      "exit": 1,
+      "timed_out": false,
+      "wall_s": 0.018,
+      "peak_mib": 9.5,
+      "stdout": "running 2 tests\ntest checked_sqrt answers None on a negative ... ok\ntest sqrt of minus one panics ... FAILED\n\n---- sqrt of minus one panics ----\n    panic: sqrt has no real result for -1.0\n      --> C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_sqrt_negative.wzi:15:13\n      in test \"sqrt of minus one panics\" at C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_sqrt_negative.wzi:14:1\n\ntest result: FAILED. 1 passed; 1 failed\n",
+      "stderr": "",
+      "rust_panic": false
+    },
+    "tree": {
+      "command": "C:\\Users\\isaac\\Documents\\wizards-ink\\target\\release\\wzi.exe test --tree-walk C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_sqrt_negative.wzi",
+      "exit": 1,
+      "timed_out": false,
+      "wall_s": 0.02,
+      "peak_mib": 9.4,
+      "stdout": "running 2 tests\ntest checked_sqrt answers None on a negative ... ok\ntest sqrt of minus one panics ... FAILED\n\n---- sqrt of minus one panics ----\n    panic: sqrt has no real result for -1.0\n      --> C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_sqrt_negative.wzi:15:13\n      in test \"sqrt of minus one panics\" at C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_sqrt_negative.wzi:14:1\n\ntest result: FAILED. 1 passed; 1 failed\n",
+      "stderr": "",
+      "rust_panic": false
+    }
+  },
+  "limit_string_million.wzi": {
+    "check": {
+      "command": "C:\\Users\\isaac\\Documents\\wizards-ink\\target\\release\\wzi.exe check --deny-warnings C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_string_million.wzi",
+      "exit": 0,
+      "timed_out": false,
+      "wall_s": 0.019,
+      "peak_mib": 9.5,
+      "stdout": "C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_string_million.wzi: ok\n",
+      "stderr": "",
+      "rust_panic": false
+    },
+    "vm": {
+      "command": "C:\\Users\\isaac\\Documents\\wizards-ink\\target\\release\\wzi.exe test C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_string_million.wzi",
+      "exit": 0,
+      "timed_out": false,
+      "wall_s": 0.638,
+      "peak_mib": 118.3,
+      "stdout": "running 1 test\ntest one million characters ... ok\n\ntest result: ok. 1 passed; 0 failed\n",
+      "stderr": "",
+      "rust_panic": false
+    },
+    "tree": {
+      "command": "C:\\Users\\isaac\\Documents\\wizards-ink\\target\\release\\wzi.exe test --tree-walk C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_string_million.wzi",
+      "exit": 0,
+      "timed_out": false,
+      "wall_s": 1.982,
+      "peak_mib": 103.0,
+      "stdout": "running 1 test\ntest one million characters ... ok\n\ntest result: ok. 1 passed; 0 failed\n",
+      "stderr": "",
+      "rust_panic": false
+    }
+  },
+  "limit_struct_sixty_fields.wzi": {
+    "check": {
+      "command": "C:\\Users\\isaac\\Documents\\wizards-ink\\target\\release\\wzi.exe check --deny-warnings C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_struct_sixty_fields.wzi",
+      "exit": 0,
+      "timed_out": false,
+      "wall_s": 0.025,
+      "peak_mib": 9.4,
+      "stdout": "C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_struct_sixty_fields.wzi: ok\n",
+      "stderr": "",
+      "rust_panic": false
+    },
+    "vm": {
+      "command": "C:\\Users\\isaac\\Documents\\wizards-ink\\target\\release\\wzi.exe test C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_struct_sixty_fields.wzi",
+      "exit": 0,
+      "timed_out": false,
+      "wall_s": 0.024,
+      "peak_mib": 9.6,
+      "stdout": "running 1 test\ntest sixty fields ... ok\n\ntest result: ok. 1 passed; 0 failed\n",
+      "stderr": "",
+      "rust_panic": false
+    },
+    "tree": {
+      "command": "C:\\Users\\isaac\\Documents\\wizards-ink\\target\\release\\wzi.exe test --tree-walk C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_struct_sixty_fields.wzi",
+      "exit": 0,
+      "timed_out": false,
+      "wall_s": 0.024,
+      "peak_mib": 9.6,
+      "stdout": "running 1 test\ntest sixty fields ... ok\n\ntest result: ok. 1 passed; 0 failed\n",
+      "stderr": "",
+      "rust_panic": false
+    }
+  },
+  "limit_unicode.wzi": {
+    "check": {
+      "command": "C:\\Users\\isaac\\Documents\\wizards-ink\\target\\release\\wzi.exe check --deny-warnings C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_unicode.wzi",
+      "exit": 0,
+      "timed_out": false,
+      "wall_s": 0.016,
+      "peak_mib": 9.4,
+      "stdout": "C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_unicode.wzi: ok\n",
+      "stderr": "",
+      "rust_panic": false
+    },
+    "vm": {
+      "command": "C:\\Users\\isaac\\Documents\\wizards-ink\\target\\release\\wzi.exe test C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_unicode.wzi",
+      "exit": 0,
+      "timed_out": false,
+      "wall_s": 0.016,
+      "peak_mib": 9.4,
+      "stdout": "running 5 tests\ntest combining mark is two code points ... ok\ntest flag emoji is two regional indicators ... ok\ntest zwj family is five code points ... ok\ntest code points round trip ... ok\ntest byte_slice on a boundary and split of chars ... ok\n\ntest result: ok. 5 passed; 0 failed\n",
+      "stderr": "",
+      "rust_panic": false
+    },
+    "tree": {
+      "command": "C:\\Users\\isaac\\Documents\\wizards-ink\\target\\release\\wzi.exe test --tree-walk C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\probes\\limit_unicode.wzi",
+      "exit": 0,
+      "timed_out": false,
+      "wall_s": 0.017,
+      "peak_mib": 9.5,
+      "stdout": "running 5 tests\ntest combining mark is two code points ... ok\ntest flag emoji is two regional indicators ... ok\ntest zwj family is five code points ... ok\ntest code points round trip ... ok\ntest byte_slice on a boundary and split of chars ... ok\n\ntest result: ok. 5 passed; 0 failed\n",
+      "stderr": "",
+      "rust_panic": false
+    }
+  }
+}

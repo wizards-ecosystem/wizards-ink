@@ -1,0 +1,63 @@
+// WZAUDIT: LeetCode 3 "Longest Substring Without Repeating Characters" (Medium, Sliding Window)
+// Audit-suite program, not an accepted example. See evals/leetcode/README.md.
+// Contract: given a string s (0 <= length <= 100,000; English letters, digits, symbols, spaces),
+// answer the length of the longest substring with no repeated character.
+// Sliding window over s.chars() with a Map from character to its last index, so the
+// window start jumps straight past a repeat: expected O(n) time. The map uses
+// O(min(n, alphabet)) space; materializing chars() makes total auxiliary space O(n).
+// Iterative, so the call-depth limit does not apply.
+// Status: pass
+// Findings: none known. New diagnostic-cascade evidence, no ID yet:
+// probes/lc3_arm_assignment_cascade.wzi (a bare assignment in a match arm draws three errors).
+
+fn length_of_longest_substring(s: String) -> Int {
+    let characters = s.chars()
+    var last_seen = Map<String, Int>()
+    var left = 0
+    var best = 0
+    for right in 0..characters.len() {
+        let c = characters[right]
+        left = match last_seen[c] {
+            Some(previous) if previous >= left => previous + 1
+            _ => left
+        }
+        last_seen[c] = right
+        best = max(best, right - left + 1)
+    }
+    best
+}
+
+test "leetcode examples" {
+    assert length_of_longest_substring("abcabcbb") == 3
+    assert length_of_longest_substring("bbbbb") == 1
+    assert length_of_longest_substring("pwwkew") == 3
+}
+
+test "empty and single character" {
+    assert length_of_longest_substring("") == 0
+    assert length_of_longest_substring(" ") == 1
+    assert length_of_longest_substring("a") == 1
+}
+
+test "window start never moves backward" {
+    assert length_of_longest_substring("abba") == 2
+    assert length_of_longest_substring("tmmzuxt") == 5
+    assert length_of_longest_substring("dvdf") == 3
+    assert length_of_longest_substring("héllo wörld") == 7
+}
+
+test "long cycling and distinct-character inputs" {
+    let alphabet = "abcdefghijklmnopqrstuvwxyz".chars()
+    var cycling = List<String>()
+    for i in 0..50000 {
+        cycling.push(alphabet[i % 26])
+    }
+    assert length_of_longest_substring(cycling.join("")) == 26
+    assert length_of_longest_substring(cycling.join("").repeat(2)) == 26
+
+    var distinct = List<String>()
+    for i in 0..20000 {
+        distinct.push((256 + i).character().unwrap())
+    }
+    assert length_of_longest_substring(distinct.join("").repeat(2)) == 20000
+}

@@ -1,0 +1,27 @@
+// WZAUDIT: limits. Negating the smallest Int must panic (spec/03 overflow traps) and checked_neg and checked_abs must answer None; the last two tests are expected to FAIL with a panic.
+
+fn bottom() -> Int {
+    -9223372036854775807 - 1
+}
+
+test "checked_neg and checked_abs at the bottom answer None" {
+    assert bottom().checked_neg() == None
+    assert bottom().checked_abs() == None
+    assert (-5).checked_neg() == Some(5)
+    assert bottom() % -1 == 0
+    assert bottom().checked_div(-1) == None
+    assert bottom().checked_rem(-1) == Some(0)
+}
+
+test "negating the bottom panics" {
+    let b = bottom()
+    let n = -b
+    assert n == 0
+}
+
+test "dividing the bottom by minus one panics" {
+    let b = bottom()
+    let m = -1
+    let q = b / m
+    assert q == 0
+}
