@@ -246,25 +246,27 @@ pub(super) fn mutate(checker: &mut Checker<'_>, step: usize) {
                     ty: Ty::Int,
                 },
             );
-            checker.bound_checks.push(BoundCheck {
-                ty: Ty::Bool,
-                wanted: Trait::Hash,
+            checker.obligations.push(
+                Ty::Bool,
                 span,
-                why: "candidate".to_owned(),
-            });
+                Requirement::Bound {
+                    wanted: Trait::Hash,
+                    why: "candidate".to_owned(),
+                },
+            );
             checker.audit.push((span, Ty::Bool));
             checker.expr_tys.push((ExprId(0), Ty::Bool));
             checker.pat_tys.push((PatId(0), Ty::Bool));
             checker.holes_found.push((ExprId(0), Ty::Bool));
-            checker.holes.push(HoleCheck {
-                ty: Ty::Bool,
-                format: None,
-                span,
-            });
-            checker.stmt_results.push((span, Ty::Bool));
             checker
-                .hash_members
-                .push((HashMember::SetElement, span, Ty::Bool));
+                .obligations
+                .push(Ty::Bool, span, Requirement::Interpolation(None));
+            checker
+                .obligations
+                .push(Ty::Bool, span, Requirement::Discarded);
+            checker
+                .obligations
+                .push(Ty::Bool, span, Requirement::SetElement);
             checker.call_type_args.push((ExprId(0), vec![Ty::Bool]));
         }
         5 => {

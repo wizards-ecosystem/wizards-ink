@@ -89,9 +89,11 @@ impl<'a> Walk<'a> {
                 walk.next(move |checker, walk| {
                     let ty = walk.take();
                     if !checker.ast.cut_short(expr) {
-                        checker
-                            .stmt_results
-                            .push((checker.ast.expr(expr).span, ty.clone()));
+                        checker.obligations.push(
+                            ty.clone(),
+                            checker.ast.expr(expr).span,
+                            Requirement::Discarded,
+                        );
                     }
                     walk.result(if matches!(checker.u.shallow(&ty), Ty::Never) {
                         Ty::Never
@@ -187,8 +189,12 @@ impl<'a> Walk<'a> {
                     && !checker.ast.cut_short(tail)
                 {
                     let resolved = checker.u.shallow(&ty);
-                    if !(resolved.is_unit() || matches!(resolved, Ty::Never | Ty::Error)) {
-                        checker.stmt_results.push((checker.ast.expr(tail).span, ty));
+                    if !obligations::may_discard(&resolved) {
+                        checker.obligations.push(
+                            ty,
+                            checker.ast.expr(tail).span,
+                            Requirement::Discarded,
+                        );
                     }
                 }
                 checker.bodies.update(

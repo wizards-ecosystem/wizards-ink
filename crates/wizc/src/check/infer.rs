@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::ops::{Deref, DerefMut};
 
+mod obligations;
 mod patterns;
 mod recovery;
 mod source;
@@ -9,6 +10,7 @@ mod walk;
 #[cfg(test)]
 use transactions::InferenceTxn;
 
+use obligations::{Obligations, Phase, Requirement};
 use source::{collect_accesses, collect_recovery_marks};
 
 use super::transaction::{
@@ -20,7 +22,7 @@ use crate::check::exhaust;
 use crate::check::types::*;
 use std::collections::BTreeSet;
 
-use crate::check::traits::{self, Trait};
+use crate::check::traits::Trait;
 use crate::check::world::{Builtin, ReceiverUse, TypeDef, UfcsCandidates, ValueDef, World};
 use crate::check::{
     ArgSource, Binding, BodyInfo, CallRes, CallTarget, CaptureSource, ClosureInfo, IndexKind,
@@ -204,23 +206,6 @@ struct BodyCtx {
     loop_depth: u32,
 }
 
-#[derive(Clone, Debug, PartialEq)]
-struct HoleCheck {
-    ty: Ty,
-    format: Option<ast::FormatSpec>,
-    span: Span,
-}
-
-/// A trait a type must have, checked once inference has resolved it.
-#[derive(Clone, Debug, PartialEq)]
-struct BoundCheck {
-    ty: Ty,
-    wanted: Trait,
-    span: Span,
-    /// What needed it, for the diagnostic: "`sort` needs an order".
-    why: String,
-}
-
 enum Resolved {
     Value(NameRes, Ty),
     BareVariants(Vec<(EnumId, u32)>),
@@ -270,10 +255,7 @@ struct ProbeStart {
     diagnostics: usize,
     audit: usize,
     holes_found: usize,
-    holes: usize,
-    stmt_results: usize,
-    hash_members: usize,
-    bound_checks: usize,
+    obligations: usize,
     expr_tys: usize,
 }
 
@@ -282,12 +264,6 @@ enum ProbeViability {
     Invalid,
     Viable,
     Potential,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum HashMember {
-    MapKey,
-    SetElement,
 }
 
 struct ProbeOutcome {
@@ -545,7 +521,7 @@ inference_checker! {
         bodies: Journal<Vec<BodyCtx>> => Journaled,
         generic_names: Vec<String> => Cloned,
         param_bounds: Vec<BTreeSet<Trait>> => Cloned,
-        bound_checks: Append<BoundCheck> => Appended,
+        obligations: Obligations => Appended,
         span_hint: Span => Cloned,
         audit: Append<(Span, Ty)> => Appended,
         expr_tys: Append<(ExprId, Ty)> => Appended,
@@ -555,9 +531,6 @@ inference_checker! {
         reported_type_size: bool => Cloned,
         visible_from: Option<u32> => Cloned,
         bindings_start: usize => Cloned,
-        holes: Append<HoleCheck> => Appended,
-        stmt_results: Append<(Span, Ty)> => Appended,
-        hash_members: Append<(HashMember, Span, Ty)> => Appended,
         call_type_args: Append<(ExprId, Vec<Ty>)> => Appended,
         const_mode: bool => Cloned,
         allow_fn_param: bool => Cloned,
@@ -591,7 +564,7 @@ impl<'a> Checker<'a> {
             bodies: Journal::default(),
             generic_names,
             param_bounds,
-            bound_checks: Append::default(),
+            obligations: Obligations::default(),
             span_hint: Span::new(0, 0),
             audit: Append::default(),
             expr_tys: Append::default(),
@@ -601,9 +574,6 @@ impl<'a> Checker<'a> {
             reported_type_size: false,
             visible_from: None,
             bindings_start,
-            holes: Append::default(),
-            stmt_results: Append::default(),
-            hash_members: Append::default(),
             call_type_args: Append::default(),
             scope_depth: 0,
             const_mode: false,
@@ -769,7 +739,8 @@ impl<'a> Checker<'a> {
             let span = tail
                 .map(|t| self.ast.expr(t).span)
                 .unwrap_or(self.ast.expr(body).span);
-            self.stmt_results.push((span, body_ty.clone()));
+            self.obligations
+                .push(body_ty.clone(), span, Requirement::Discarded);
         } else {
             let span = self.ast.expr(body).span;
             self.unify_at(body_ty, ret, span, "this function's body");
@@ -1236,9 +1207,9 @@ impl<'a> Checker<'a> {
     }
 
     fn resolve_call_name(&mut self, name: &str) -> Resolved {
-        let bounds = Appended::save(&mut self.bound_checks);
+        let bounds = self.obligations.len();
         let resolved = self.resolve_name(name);
-        Appended::restore(&mut self.bound_checks, bounds);
+        self.obligations.discard_lookup_bounds(bounds);
         resolved
     }
 
@@ -2068,10 +2039,7 @@ impl<'a> Checker<'a> {
             diagnostics: self.tables.diagnostics.len(),
             audit: self.audit.len(),
             holes_found: self.holes_found.len(),
-            holes: self.holes.len(),
-            stmt_results: self.stmt_results.len(),
-            hash_members: self.hash_members.len(),
-            bound_checks: self.bound_checks.len(),
+            obligations: self.obligations.len(),
             expr_tys: self.expr_tys.len(),
         }
     }
@@ -2184,6 +2152,16 @@ impl<'a> Checker<'a> {
         (recovered, slots)
     }
 
+    fn obligation_context(&self) -> obligations::Context<'_> {
+        obligations::Context {
+            world: self.world,
+            module: self.module_id,
+            unifier: &self.u,
+            bounds: &self.param_bounds,
+            names: &self.generic_names,
+        }
+    }
+
     fn probe_is_viable(&mut self, start: ProbeStart, probe: &CandidateProbe) -> bool {
         if self.expr_tys[start.expr_tys..]
             .iter()
@@ -2206,24 +2184,12 @@ impl<'a> Checker<'a> {
             self.u.mark(ty);
         }
 
-        let display_holes: Vec<_> = self.holes[start.holes..]
-            .iter()
-            .map(|hole| (hole.ty.clone(), hole.format, hole.span))
-            .collect();
-        for (hole_ty, format, span) in display_holes {
-            let ty = self.u.resolve(&hole_ty);
-            if !traits::holds_from(
-                self.world,
-                self.module_id,
-                &ty,
-                Trait::Show,
-                &self.param_bounds,
-            ) {
-                return false;
-            }
-            if let Some(spec) = format {
-                self.check_format(&ty, &spec, span);
-            }
+        if !self.obligations.accepts(
+            self.obligation_context(),
+            start.obligations,
+            Phase::Interpolation,
+        ) {
+            return false;
         }
         if self.tables.diagnostics[start.diagnostics..]
             .iter()
@@ -2244,56 +2210,12 @@ impl<'a> Checker<'a> {
         {
             return false;
         }
-        if self.stmt_results[start.stmt_results..]
-            .iter()
-            .any(|(_, ty)| {
-                let ty = self.u.resolve(ty);
-                !(ty.is_unit() || matches!(ty, Ty::Never | Ty::Error))
+        [Phase::Discarded, Phase::HashMembership, Phase::Bounds]
+            .into_iter()
+            .all(|phase| {
+                self.obligations
+                    .accepts(self.obligation_context(), start.obligations, phase)
             })
-        {
-            return false;
-        }
-        for (kind, span, ty) in &self.hash_members[start.hash_members..] {
-            let mut diagnostics = Vec::new();
-            let ty = self.u.resolve(ty);
-            match kind {
-                HashMember::MapKey => self.world.require_hashable_key(
-                    self.module_id,
-                    &ty,
-                    &self.param_bounds,
-                    &self.generic_names,
-                    *span,
-                    &mut diagnostics,
-                ),
-                HashMember::SetElement => self.world.require_hashable_set_element(
-                    self.module_id,
-                    &ty,
-                    &self.param_bounds,
-                    &self.generic_names,
-                    *span,
-                    &mut diagnostics,
-                ),
-            }
-            if diagnostics
-                .iter()
-                .any(|diagnostic| diagnostic.severity == Severity::Error)
-            {
-                return false;
-            }
-        }
-        if self.bound_checks[start.bound_checks..].iter().any(|check| {
-            let ty = self.u.resolve(&check.ty);
-            !traits::holds_from(
-                self.world,
-                self.module_id,
-                &ty,
-                check.wanted,
-                &self.param_bounds,
-            )
-        }) {
-            return false;
-        }
-        true
     }
 
     fn record_ambiguous_holes(&mut self, args: &[ast::Arg]) {
@@ -2793,12 +2715,14 @@ impl<'a> Checker<'a> {
     /// Records a trait a type must have. Inference may not have resolved the
     /// type yet, so the answer is settled once, at the end.
     fn require(&mut self, ty: &Ty, wanted: Trait, span: Span, why: impl Into<String>) {
-        self.bound_checks.push(BoundCheck {
-            ty: ty.clone(),
-            wanted,
+        self.obligations.push(
+            ty.clone(),
             span,
-            why: why.into(),
-        });
+            Requirement::Bound {
+                wanted,
+                why: why.into(),
+            },
+        );
     }
 
     /// Fresh type arguments for one use of a generic definition, with its
@@ -2866,57 +2790,6 @@ impl<'a> Checker<'a> {
     /// The bounds of one builtin's type parameters, in parameter order.
     fn builtin_bounds(&self, id: BuiltinId) -> Vec<BTreeSet<Trait>> {
         self.world.builtin_param_bounds(id)
-    }
-
-    fn verify_bounds(&mut self) {
-        let checks = std::mem::take(&mut self.bound_checks);
-        for check in checks {
-            let ty = self.u.resolve(&check.ty);
-            if traits::holds_from(
-                self.world,
-                self.module_id,
-                &ty,
-                check.wanted,
-                &self.param_bounds,
-            ) {
-                continue;
-            }
-            let culprit = traits::blame_from(
-                self.world,
-                self.module_id,
-                &ty,
-                check.wanted,
-                &self.param_bounds,
-            )
-            .unwrap_or(ty.clone());
-            let shown = self.show(&ty);
-            let blamed = self.show(&culprit);
-            let detail = match culprit {
-                Ty::Param(_) => {
-                    let wanted = check.wanted.name();
-                    let article = if wanted.starts_with(['A', 'E', 'I', 'O', 'U']) {
-                        "an"
-                    } else {
-                        "a"
-                    };
-                    format!("`{blamed}` is a type parameter without {article} `{wanted}` bound")
-                }
-                Ty::Float if check.wanted == Trait::Hash => {
-                    "`Float` is deliberately not hashable".to_string()
-                }
-                Ty::Fn(..) => format!("`{blamed}` is a function"),
-                _ => format!("`{blamed}` does not"),
-            };
-            let requirement = check.wanted.requirement();
-            self.error(
-                "missing-bound",
-                check.span,
-                format!(
-                    "`{shown}` must {requirement} here — {} — but {detail}",
-                    check.why
-                ),
-            );
-        }
     }
 
     fn lower_type(&mut self, ty: ast::TypeId) -> Ty {
@@ -3053,89 +2926,12 @@ impl<'a> Checker<'a> {
             }
         }
 
-        let results = std::mem::take(&mut self.stmt_results);
-        for (span, ty) in results {
-            let resolved = self.u.resolve(&ty);
-            if !(resolved.is_unit() || matches!(resolved, Ty::Never | Ty::Error)) {
-                let shown = display(&resolved, self.world);
-                self.error(
-                    "unused-result",
-                    span,
-                    format!(
-                        "this {shown} value is unused — a discarded value is written `let _ = ...`{}",
-                        if self.world.holds_resource(&ty) {
-                            ", except a resource, which has to be consumed"
-                        } else {
-                            ""
-                        }
-                    ),
-                );
-            }
-        }
-
-        let holes = std::mem::take(&mut self.holes);
-        for hole in holes {
-            let ty = self.u.resolve(&hole.ty);
-            if !traits::holds_from(
-                self.world,
-                self.module_id,
-                &ty,
-                Trait::Show,
-                &self.param_bounds,
-            ) {
-                let shown = display(&ty, self.world);
-                let culprit = traits::blame_from(
-                    self.world,
-                    self.module_id,
-                    &ty,
-                    Trait::Show,
-                    &self.param_bounds,
-                )
-                .unwrap_or(ty.clone());
-                let blamed = display(&culprit, self.world);
-                let message = if matches!(culprit, Ty::Param(_)) {
-                    format!(
-                        "`{shown}` has no text form — `{blamed}` is a type parameter without a `Show` bound"
-                    )
-                } else if blamed == shown {
-                    format!("`{shown}` has no text form")
-                } else {
-                    format!("`{shown}` has no text form — `{blamed}` inside it has none")
-                };
-                self.error("not-displayable", hole.span, message);
-            }
-            if let Some(spec) = hole.format {
-                self.check_format(&ty, &spec, hole.span);
-            }
-        }
-
-        let hash_members = std::mem::take(&mut self.hash_members);
-        for (kind, span, ty) in hash_members {
-            let resolved = self.u.resolve(&ty);
-            let mut diagnostics = Vec::new();
-            match kind {
-                HashMember::MapKey => self.world.require_hashable_key(
-                    self.module_id,
-                    &resolved,
-                    &self.param_bounds,
-                    &self.generic_names,
-                    span,
-                    &mut diagnostics,
-                ),
-                HashMember::SetElement => self.world.require_hashable_set_element(
-                    self.module_id,
-                    &resolved,
-                    &self.param_bounds,
-                    &self.generic_names,
-                    span,
-                    &mut diagnostics,
-                ),
-            }
+        let obligations = std::mem::take(&mut self.obligations);
+        for phase in Phase::FINALIZATION {
+            let diagnostics = obligations.diagnostics(self.obligation_context(), 0, phase);
             self.tables
                 .extend(|tables| &mut tables.diagnostics, diagnostics);
         }
-
-        self.verify_bounds();
 
         for (expr, args) in std::mem::take(&mut self.call_type_args) {
             self.tables.finalized().call_type_args.insert(
@@ -3176,53 +2972,6 @@ impl<'a> Checker<'a> {
             // twice. A pattern with no expression behind it is a parameter,
             // and those are checked against their written types.
         }
-    }
-
-    fn check_format(&mut self, ty: &Ty, spec: &ast::FormatSpec, span: Span) {
-        let is_int = matches!(ty, Ty::Int);
-        let is_float = matches!(ty, Ty::Float);
-        let is_num = is_int || is_float;
-        if matches!(ty, Ty::Error) {
-            return;
-        }
-        let shown = display(ty, self.world);
-        // One diagnostic, not one per rule the spec breaks: `{n:.1%}` on an Int
-        // breaks two and is one mistake.
-        let wrong = match spec.kind {
-            Some(ast::FmtKind::HexLower | ast::FmtKind::HexUpper | ast::FmtKind::Binary)
-                if !is_int =>
-            {
-                format!("hex and binary formats need Int — this is {shown}")
-            }
-            Some(ast::FmtKind::Scientific | ast::FmtKind::Percent) if !is_float => {
-                format!("`e` and `%` formats need Float — this is {shown}")
-            }
-            // `,` groups decimal digits into thousands, and neither base 16,
-            // base 2 nor an exponent has thousands to group. It used to be
-            // applied anyway: `{1234567:,x}` was `12d,687`, digits cut into
-            // threes that mean nothing, and `{1.5e9:,e}` dropped it in silence.
-            Some(kind)
-                if spec.comma
-                    && matches!(
-                        kind,
-                        ast::FmtKind::HexLower
-                            | ast::FmtKind::HexUpper
-                            | ast::FmtKind::Binary
-                            | ast::FmtKind::Scientific
-                    ) =>
-            {
-                "`,` groups thousands, which base 16, base 2 and an exponent do not have"
-                    .to_string()
-            }
-            _ if spec.precision.is_some() && !is_float => {
-                format!("`.N` fixes decimal digits on Float — this is {shown}")
-            }
-            _ if (spec.comma || spec.plus || spec.zero) && !is_num => {
-                format!("`,`, `+`, and zero-padding are numeric — this is {shown}")
-            }
-            _ => return,
-        };
-        self.error("bad-format-for-type", span, wrong);
     }
 }
 

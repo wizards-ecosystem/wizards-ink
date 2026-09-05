@@ -119,11 +119,11 @@ impl<'a> Walk<'a> {
                     if let StrPart::Hole { expr, format, .. } = part {
                         self.next(move |checker, walk| {
                             let ty = walk.take();
-                            checker.holes.push(HoleCheck {
+                            checker.obligations.push(
                                 ty,
-                                format,
-                                span: checker.ast.expr(expr).span,
-                            });
+                                checker.ast.expr(expr).span,
+                                Requirement::Interpolation(format),
+                            );
                         });
                         self.infer(expr, None);
                     }
@@ -294,8 +294,8 @@ impl<'a> Walk<'a> {
                 self.next(move |checker, walk| {
                     if written {
                         checker
-                            .hash_members
-                            .push((HashMember::MapKey, span, result_key));
+                            .obligations
+                            .push(result_key, span, Requirement::MapKey);
                     }
                     walk.result(ty);
                 });

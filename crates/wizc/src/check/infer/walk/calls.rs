@@ -215,16 +215,16 @@ impl<'a> Walk<'a> {
                     let bounds = checker.builtin_bounds(id);
                     generic_args = checker.instantiate_for_call(expr, &bounds, sig.name, span);
                     match sig.kind {
-                        Builtin::MapNew => checker.hash_members.push((
-                            HashMember::MapKey,
-                            span,
+                        Builtin::MapNew => checker.obligations.push(
                             generic_args[0].clone(),
-                        )),
-                        Builtin::SetNew => checker.hash_members.push((
-                            HashMember::SetElement,
                             span,
+                            Requirement::MapKey,
+                        ),
+                        Builtin::SetNew => checker.obligations.push(
                             generic_args[0].clone(),
-                        )),
+                            span,
+                            Requirement::SetElement,
+                        ),
                         _ => {}
                     }
                     params = sig
