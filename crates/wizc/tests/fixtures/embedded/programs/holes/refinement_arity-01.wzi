@@ -1,0 +1,21 @@
+fn make_zero() -> Int {
+    0
+}
+
+fn make_one(value: Int) -> Int {
+    value
+}
+
+fn make_two(left: Int, right: Int) -> Int {
+    left + right
+}
+
+fn make_three(first: Int, second: Int, third: Int) -> Int {
+    first + second + third
+}
+
+fn pick(fallback: Int) -> Int {
+    ???
+}
+
+fn main() {}

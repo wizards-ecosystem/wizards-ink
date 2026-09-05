@@ -2265,8 +2265,6 @@ impl Session {
         }
     }
 
-    /// GHC's shape, with Wizzy's extra question: a candidate whose effects the
-    /// enclosing clause does not allow is not a fit, however well it types.
     fn rank_fits(
         &self,
         index: usize,
@@ -2275,61 +2273,39 @@ impl Session {
         allowed: &[String],
         enclosing: Option<FnId>,
     ) -> Vec<Fit> {
-        // Filling a hole with a call to the function it is in is a suggestion
-        // nobody wanted.
-        let itself = enclosing.map(|id| self.checked.world.fn_info(id).name.clone());
-        let mut exact = Vec::new();
-        let mut refine = Vec::new();
-        for symbol in in_scope {
-            let Some(shown) = &symbol.ty else { continue };
-            if itself.as_deref() == Some(symbol.name.as_str()) {
-                continue;
-            }
-            if symbol
-                .effects
-                .iter()
-                .any(|effect| !allowed.iter().any(|ok| effect == ok))
-            {
+        use crate::check::hole_fits::{Candidate, HoleFits, Kind};
+
+        let itself = enclosing.map(|id| self.checked.world.fn_info(id).name.as_str());
+        let mut fits = HoleFits::new(expected, allowed, itself);
+        for (candidate, symbol) in in_scope.iter().enumerate() {
+            let Some(_) = &symbol.ty else { continue };
+            if !fits.accepts(&symbol.name, &symbol.effects) {
                 continue;
             }
             let Some(ty) = self.lookup_ty(index, symbol) else {
                 continue;
             };
-            if hole_shape_matches(&ty, expected) {
-                exact.push(Fit {
-                    text: symbol.name.clone(),
-                    kind: "exact",
-                    ty: shown.clone(),
-                    effects: symbol.effects.clone(),
-                });
-                continue;
-            }
-            // A refinement fit is one call away, and only worth offering while
-            // the call is small enough to read.
-            if let Ty::Fn(params, ret) = &ty
-                && params.len() <= 2
-                && hole_shape_matches(ret, expected)
-            {
-                let holes: Vec<&str> = params.iter().map(|_| "_").collect();
-                // Fewer arguments first, then fewer effects: the smallest and
-                // quietest thing that would work.
-                refine.push((
-                    (params.len(), symbol.effects.len()),
-                    Fit {
-                        text: format!("{}({})", symbol.name, holes.join(", ")),
-                        kind: "refine",
-                        ty: shown.clone(),
-                        effects: symbol.effects.clone(),
-                    },
-                ));
-            }
+            fits.consider(Candidate {
+                index: candidate,
+                name: &symbol.name,
+                ty,
+                effects: &symbol.effects,
+            });
         }
-        exact.sort_by(|a, b| a.text.cmp(&b.text));
-        refine.sort_by(|a, b| (a.0, &a.1.text).cmp(&(b.0, &b.1.text)));
-        exact
+        fits.finish()
             .into_iter()
-            .chain(refine.into_iter().map(|(_, fit)| fit))
-            .take(20)
+            .map(|choice| {
+                let symbol = &in_scope[choice.candidate];
+                Fit {
+                    text: choice.text,
+                    kind: match choice.kind {
+                        Kind::Exact => "exact",
+                        Kind::Refine => "refine",
+                    },
+                    ty: symbol.ty.clone().expect("a typed fit candidate"),
+                    effects: symbol.effects.clone(),
+                }
+            })
             .collect()
     }
 
@@ -2841,41 +2817,6 @@ fn sarif_results(found: &[FileDiagnostic], sources: &[(String, String)]) -> Vec<
         .collect()
 }
 
-fn hole_shape_matches(candidate: &Ty, expected: &Ty) -> bool {
-    let mut pending = vec![(candidate, expected)];
-    while let Some((candidate, expected)) = pending.pop() {
-        match (candidate, expected) {
-            (Ty::Param(_), _) | (_, Ty::Param(_)) | (Ty::Error, _) | (_, Ty::Error) => {}
-            (Ty::List(a), Ty::List(b))
-            | (Ty::Set(a), Ty::Set(b))
-            | (Ty::Deque(a), Ty::Deque(b))
-            | (Ty::Heap(a), Ty::Heap(b))
-            | (Ty::Task(a), Ty::Task(b))
-            | (Ty::Chan(a), Ty::Chan(b)) => pending.push((a, b)),
-            (Ty::Map(ak, av), Ty::Map(bk, bv)) => {
-                pending.push((av, bv));
-                pending.push((ak, bk));
-            }
-            (Ty::Tuple(a), Ty::Tuple(b)) if a.len() == b.len() => {
-                pending.extend(a.iter().zip(b).rev());
-            }
-            (Ty::Fn(ap, ar), Ty::Fn(bp, br)) if ap.len() == bp.len() => {
-                pending.push((ar, br));
-                pending.extend(ap.iter().zip(bp).rev());
-            }
-            (Ty::Struct(a, aa), Ty::Struct(b, ba)) if a == b && aa.len() == ba.len() => {
-                pending.extend(aa.iter().zip(ba).rev());
-            }
-            (Ty::Enum(a, aa), Ty::Enum(b, ba)) if a == b && aa.len() == ba.len() => {
-                pending.extend(aa.iter().zip(ba).rev());
-            }
-            _ if candidate == expected => {}
-            _ => return false,
-        }
-    }
-    true
-}
-
 /// SARIF wants a URI, and a Windows path is not one.
 fn file_uri(path: &str) -> String {
     if path.starts_with("file://") {
@@ -2961,23 +2902,6 @@ fn at(lines: &LineIndex, offset: u32) -> At {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn hole_shape_matching_retains_wildcards_at_depth() {
-        std::thread::spawn(|| {
-            let mut candidate = Ty::Param(0);
-            let mut expected = Ty::Int;
-            for _ in 0..20_000 {
-                candidate = Ty::List(Box::new(candidate));
-                expected = Ty::List(Box::new(expected));
-            }
-            assert!(hole_shape_matches(&candidate, &expected));
-            assert!(hole_shape_matches(&expected, &candidate));
-            assert!(!hole_shape_matches(&candidate, &Ty::Bool));
-        })
-        .join()
-        .expect("hole matching fits the ordinary thread stack");
-    }
 
     #[test]
     fn deeply_nested_referenced_types_fit_a_small_host_stack() {

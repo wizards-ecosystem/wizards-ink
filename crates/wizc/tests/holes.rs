@@ -83,6 +83,62 @@ fn bare_variants_are_ranked_as_values_and_constructors() {
 }
 
 #[test]
+fn fits_cap_the_ranked_values_after_sorting_the_visible_scope() {
+    let parameters = (0..25)
+        .rev()
+        .map(|index| format!("exact{index:02}: Int"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let source = include_str!("fixtures/embedded/templates/holes/ranked_value_cap-01.wzi")
+        .replace("{parameters}", &parameters);
+    let session = session(&source);
+    assert!(!session.checked.has_errors());
+    let holes = session.holes();
+    assert_eq!(
+        holes[0]
+            .fits
+            .iter()
+            .map(|fit| fit.text.clone())
+            .collect::<Vec<_>>(),
+        (0..20)
+            .map(|index| format!("exact{index:02}"))
+            .collect::<Vec<_>>()
+    );
+    assert!(holes[0].fits.iter().all(|fit| fit.kind == "exact"));
+}
+
+#[test]
+fn written_and_cursor_holes_share_the_complete_refinement_policy() {
+    let source = include_str!("fixtures/embedded/programs/holes/refinement_arity-01.wzi");
+    let offset = source.find("???").unwrap() as u32;
+    let written = session(source);
+    assert!(!written.checked.has_errors());
+    let hole = written.fits("main.wzi", offset).unwrap();
+    assert_eq!(
+        hole.fits
+            .iter()
+            .map(|fit| (fit.text.as_str(), fit.kind))
+            .collect::<Vec<_>>(),
+        vec![
+            ("fallback", "exact"),
+            ("make_zero()", "refine"),
+            ("make_one(_)", "refine"),
+            ("make_two(_, _)", "refine"),
+        ]
+    );
+    let expected = serde_json::to_value(&hole.fits).unwrap();
+    let cursor = session(&source.replace("???", ""));
+    assert_eq!(
+        serde_json::to_value(cursor.fits("main.wzi", offset).unwrap().fits).unwrap(),
+        expected
+    );
+    assert_eq!(
+        serde_json::to_value(cursor.context_for("main.wzi", offset).unwrap().hole.fits).unwrap(),
+        expected
+    );
+}
+
+#[test]
 fn a_fit_the_clause_does_not_allow_is_not_a_fit() {
     let holes = session(PROGRAM).holes();
     let pure: Vec<&str> = holes[0].fits.iter().map(|f| f.text.as_str()).collect();

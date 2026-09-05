@@ -3,6 +3,7 @@ pub mod effect_check;
 pub mod effects;
 pub mod escape;
 pub mod exhaust;
+pub(crate) mod hole_fits;
 pub mod infer;
 pub mod inhabited;
 pub mod linear;
