@@ -117,3 +117,30 @@ fn compiled_defaults_use_the_callee_generic_owner() {
         assert_eq!(output, "closed unused\n0\n");
     }
 }
+
+#[test]
+fn ordinary_snapshots_and_normal_cleanup_match_independent_values() {
+    let template =
+        include_str!("../fixtures/embedded/templates/memory_oracle/snapshot_cleanup-01.wzi");
+    let cases = [
+        (false, 0, "[[201, 202], [30, 40]]"),
+        (false, 1, "[[10, 20], [201, 202]]"),
+        (true, 0, "[[101, 102], [30, 40]]"),
+        (true, 1, "[[10, 20], [101, 102]]"),
+    ];
+    for (flag, index, updated) in cases {
+        let source = template
+            .replace("__FLAG__", &flag.to_string())
+            .replace("__INDEX__", &index.to_string());
+        let expected = format!("closed second\nclosed first\n[[10, 20], [30, 40]] {updated}\n");
+        for tree in [true, false] {
+            let (output, counters) = counted(source.clone(), tree);
+            assert_eq!(output, expected, "flag={flag}, index={index}, tree={tree}");
+            assert_eq!(counters.pooled, 0, "{counters:?}");
+            assert_eq!(
+                counters.system_allocations, counters.system_frees,
+                "{counters:?}"
+            );
+        }
+    }
+}

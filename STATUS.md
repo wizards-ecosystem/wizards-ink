@@ -31,7 +31,7 @@ than a maturity claim ([tooling](docs/design/tooling.md)).
 | Core language | The v0.1 and v0.2 surfaces run, format, and check | An experimental implementation, not a stability promise |
 | Tree walker | The reference interpreter | Shared non-concurrent subset only; it refuses concurrency explicitly |
 | Bytecode VM | The default runner for `run` and `test` | Where structured concurrency lives |
-| Independent semantic checks | Mathematical integer expectations and a bounded Core call/control reference; structural bytecode checks surround ownership optimization | [Selected conformance and sensitivity evidence](docs/research/semantic-oracles-2026-09-05.md); wider Core and semantic-preservation gates remain open |
+| Independent semantic checks | Mathematical integer expectations, bounded Core call/control and ownership-pass references; structural bytecode checks surround ownership optimization | [Selected conformance and sensitivity evidence](docs/research/semantic-oracles-2026-09-05.md); wider Core and semantic-preservation gates remain open |
 | Effects | Rank-1 inference across the call graph; `uses` checked both ways | Effect rows in stored function types are M1 work |
 | Authority | Compiler-computed report; whole-program `--allow` and `--deny-all` narrowing at launch, for `run`, `test` and `repl`; the root `Caps` it authorizes handed to `fn main(caps: Caps)` | Attenuation, scoped grants, capability-taking primitives, and package approval are M2 work |
 | Resources | Structural linearity, one unwind, derived reverse-order cleanup | No standard-library resource handles; some data positions stay forbidden |

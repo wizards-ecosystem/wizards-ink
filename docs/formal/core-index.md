@@ -13,7 +13,7 @@ a proof.
 | `G-TYPE` | types | `crates/wizc/tests/check.rs`, `crates/wizc/tests/traits.rs` |
 | `G-SUMMARY` | capture summaries | `crates/wizc/tests/effects.rs`, `crates/wizc/tests/authority.rs` |
 | `G-PLACE` | places | `crates/wizc/tests/in_place.rs`, `crates/wizc/tests/check.rs`, `crates/wizc/tests/core_oracle.rs` |
-| `G-VALUE` | values | `crates/wizc/tests/differential.rs`, `crates/wizc/tests/memory.rs` |
+| `G-VALUE` | values | `crates/wizc/tests/differential.rs`, `crates/wizc/tests/memory.rs`, `crates/wizc/src/vm/memory/oracle.rs` |
 | `G-PATTERN` | patterns | `crates/wizc/tests/check.rs`, `crates/wizc/tests/vm.rs` |
 | `G-TERM` | terms | `crates/wizc/tests/run.rs`, `crates/wizc/tests/vm.rs` |
 | `G-SIGNAL` | abrupt results | `crates/wizc/tests/run.rs`, `crates/wizc/tests/termination.rs` |
@@ -46,13 +46,13 @@ a proof.
 | `E-FOR-INOUT` | mutating-iteration elaboration | `crates/wizc/tests/check.rs`, `crates/wizc/tests/vm.rs` |
 | `E-SUGAR` | resolved surface sugar | `crates/wizc/tests/check.rs`, `crates/wizc/tests/vm.rs` |
 | `R-CONTEXT` | evaluation contexts | `crates/wizc/tests/differential.rs`, `crates/wizc/tests/core_oracle.rs` |
-| `R-LOCAL` | local reductions | `crates/wizc/tests/run.rs`, `crates/wizc/tests/vm.rs`, `crates/wizc/tests/core_oracle.rs` |
+| `R-LOCAL` | local reductions | `crates/wizc/tests/run.rs`, `crates/wizc/tests/vm.rs`, `crates/wizc/tests/core_oracle.rs`, `crates/wizc/src/vm/memory/oracle.rs` |
 | `R-MAP` | map collision reduction and cleanup | `crates/wizc/tests/resources.rs`, `crates/wizc/tests/determinism.rs` |
 | `R-CONTROL` | control transitions | `crates/wizc/tests/run.rs`, `crates/wizc/tests/range.rs`, `crates/wizc/tests/core_oracle.rs` |
 | `R-FOR-INOUT` | exclusive element take/writeback | `crates/wizc/tests/vm.rs`, `crates/wizc/tests/resources.rs` |
 | `R-CALL` | calls/writeback | `crates/wizc/tests/in_place.rs`, `crates/wizc/tests/differential.rs`, `crates/wizc/tests/core_oracle.rs` |
 | `R-CONST` | constant forcing/cache | `crates/wizc/tests/const_stack.rs` |
-| `R-CLEAN` | normal cleanup | `crates/wizc/tests/resources.rs` |
+| `R-CLEAN` | normal cleanup | `crates/wizc/tests/resources.rs`, `crates/wizc/src/vm/memory/oracle.rs` |
 | `R-UNWIND` | re-entrant unwind | `crates/wizc/tests/resources.rs`, `crates/wizc/tests/termination.rs` |
 | `R-DROP` | explicit abandonment | `crates/wizc/tests/resources.rs` |
 | `R-SCHEDULE` | scheduler/fuel | `crates/wizc/tests/concurrency.rs`, `crates/wizc/tests/determinism.rs` |
@@ -142,7 +142,7 @@ variant therefore fails compilation until its stable key is mapped here.
 | --- | --- | --- | --- |
 | `T1` | `specified` | `G-TYPE`, `G-TERM`, `G-MACHINE`, `S-JUDGMENT`, `R-CONTEXT`, `R-LOCAL`, `R-CONTROL` | `crates/wizc/tests/differential.rs`, `crates/wizc/tests/vm.rs` |
 | `T2` | `specified` | `G-SUMMARY`, `S-CALL`, `S-PRIMITIVE`, `S-MARK`, `P-DRIVER` | `crates/wizc/tests/effects.rs`, `crates/wizc/tests/authority.rs` |
-| `T3` | `specified` | `G-VALUE`, `G-PLACE`, `R-CALL` | `crates/wizc/tests/memory.rs`, `crates/wizc/tests/in_place.rs` |
+| `T3` | `specified` | `G-VALUE`, `G-PLACE`, `R-CALL` | `crates/wizc/tests/memory.rs`, `crates/wizc/tests/in_place.rs`, `crates/wizc/src/vm/memory/oracle.rs` |
 | `T4` | `specified` | `S-READS`, `S-OVERLAP`, `S-CALL`, `S-FOR-INOUT`, `R-CALL`, `R-FOR-INOUT` | `crates/wizc/tests/check.rs`, `crates/wizc/tests/resources.rs` |
 | `T5` | `specified` | `S-TRAITS`, `S-SPAWN`, `R-SPAWN`, `R-CHANNEL` | `crates/wizc/tests/concurrency.rs`, `crates/wizc/tests/traits.rs` |
 | `T6` | `specified` | `R-SCHEDULE` | `crates/wizc/tests/concurrency.rs` |

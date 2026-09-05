@@ -8,13 +8,14 @@ does not declare any acceptance held.
 ## Latest preparation evidence
 
 The [current portfolio run](../../evals/leetcode/REPORT.md#latest-complete-preparation-run)
-passes all 82 implemented files and 390 test blocks per backend. Its 1,548 compiler
-inputs match the combined 1,515-pass Rust gate on base `493b199` with the reviewed
-Core/scalar oracles and bytecode validator. The
+passes all 82 implemented files and 390 test blocks per backend. Its 1,551 compiler
+inputs match the combined 1,518-pass Rust gate on base `7ae3565` with the reviewed
+ownership oracle. The
 [semantic-oracle study](semantic-oracles-2026-09-05.md) advances the independent evidence
 method inherited from this audit: mathematical scalar expectations, bounded Core event
-and value expectations, shared-lowering sensitivity, and structural checks around memory
-optimization. The current reconciliation preserves all earlier observations and the
+and value expectations, independent ownership-pass relations, shared-lowering and
+symbolic sensitivity, and structural checks around memory optimization. The current
+reconciliation preserves all earlier observations and the
 unchanged 150-task catalog. Original-contract, comparison and remaining Foundation work
 continues under the roadmap assignments below; the following checkpoints retain their
 historical source and outcome boundaries.

@@ -111,6 +111,14 @@ const excludedExact = new Map([
   ["AGENTS.md", "contributor operating instructions, not reader documentation"],
   ["CLAUDE.md", "tool-specific contributor instructions"],
   [
+    "courier_needs.md",
+    "downstream requirements remain repository evidence; the research mapping owns site context",
+  ],
+  [
+    "conclave_needs.md",
+    "downstream requirements remain repository evidence; the research mapping owns site context",
+  ],
+  [
     "README.md",
     "repository landing copy is linked as evidence but is not the site status source",
   ],

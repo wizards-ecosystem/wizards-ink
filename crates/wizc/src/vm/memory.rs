@@ -7,6 +7,9 @@
 
 use super::code::{Body, Callee, CaptureSrc, Op, Program, Proj, Reg, Root};
 
+#[cfg(test)]
+mod oracle;
+
 #[derive(Default)]
 struct Flow {
     uses: Vec<Reg>,

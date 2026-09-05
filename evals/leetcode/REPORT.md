@@ -10,6 +10,25 @@ needed for the final assessment.
 
 ## Latest complete preparation run
 
+The [ownership-oracle preparation run](results/memory-oracle-reviewed82-2026-09-05.json)
+passes all 82 files and 390 test blocks on each backend at 120 seconds per subprocess.
+All 328 case processes finish successfully. Its 1,551 compiler inputs match the
+1,518-pass Rust gate on base `7ae3565` plus the five reviewed memory-oracle files.
+The [composition packet](../../docs/research/artifacts/memory-oracle-combined-7ae3565/README.md)
+retains the input maps, source joins, raw logs and independent readback of all process
+results and reconciliation history. The
+[dated manifest](results/memory-oracle-7ae3565-manifest.json) preserves the earlier
+observations and adds this fresh run. No source drift, failure, panic, timeout or backend
+disagreement was recorded. The unchanged catalog retains 82 source-matching reviews and
+passes, with 68 absent implementations.
+
+The [independent ownership checks](../../docs/research/semantic-oracles-2026-09-05.md#ownership-pass-relational-checks)
+compare 24 finite before/after memory-pass cases with expectations computed outside the
+compiler. They supply additional compiler-law evidence; original-task fidelity,
+comparative grades and the broader Foundation gates remain open.
+
+## Earlier Core/scalar/validator preparation run
+
 The [semantic-oracle preparation run](results/oracles-combined-reviewed82-2026-09-05.json)
 passes all 82 files and 390 test blocks on each backend, with a 120-second limit per
 subprocess. All 328 case processes finish successfully. Its 1,548 compiler inputs match

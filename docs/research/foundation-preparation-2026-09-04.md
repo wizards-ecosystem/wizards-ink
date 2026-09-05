@@ -10,8 +10,8 @@ working-tree preparation and are not evidence from an immutable release candidat
 ## Latest preparation evidence
 
 The [semantic-check record](semantic-oracles-2026-09-05.md) is the latest compiler
-checkpoint in this record. It combines independent Core and scalar expectations with
-structural bytecode validation around ownership optimization. The
+checkpoint in this record. It combines independent Core and scalar expectations,
+ownership-pass relations and structural bytecode validation. The
 [audit report](../../evals/leetcode/REPORT.md#latest-complete-preparation-run) identifies
 the latest complete algorithm run and its exact compiler inputs. Earlier observations
 below remain dated evidence; no historical result is relabeled as current.
@@ -24,12 +24,24 @@ has exercised the language. The current work therefore targets M0 through M3, in
 the G-082 platform seam and the existing compiler-shaped rehearsal. It does not implement
 M4 self-hosting or publish anything.
 
+The owner also requested commits and pushes at useful implementation checkpoints,
+followed by consolidation of local and remote branches, worktrees and pull requests
+into a clean main state after implementation and testing. Cleanup must preserve unique
+work and the commit objects required by archived verification. A private preparation
+branch or passing local gate does not authorize a baseline declaration or publication.
+
 On 2026-09-05 the owner added the interrupted "Wizzy testing and audit suite" work to
 this same goal. Its [integration record](audit-suite-integration-2026-09-05.md) maps
 the recovered `evals/leetcode/` evidence, unfinished coverage, research, reports, and
 regressions into the existing roadmap. Completing that audit is part of Foundation
 preparation; keeping its historical measurements separate from later repairs preserves
 its independent grading role.
+
+The [Courier and Conclave mapping](consumer-foundation-handoff-2026-09-05.md) checks
+this roadmap against the owner's downstream requirements and identifies future test
+opportunities. The owner will write both applications. Ink's scope is its own language,
+runtime, libraries and bounded fixtures; their implementation and delivery are not
+assigned to this goal.
 
 This ordering fits [ADR-0126](../decisions/0126-stability-is-earned-in-stages.md): the
 Foundation and Bootstrap Baseline permits durable first-party development, while the

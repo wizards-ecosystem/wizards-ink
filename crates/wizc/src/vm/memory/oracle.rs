@@ -1,0 +1,539 @@
+#[path = "reference.rs"]
+mod reference;
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use reference::{Aggregate, Datum, Instruction, Observation, Run, Selector};
+use serde_json::{Value as Json, json};
+
+use crate::check::types::ModuleId;
+use crate::span::Span;
+use crate::vm::code::{Body, CleanupDrop, Op, Program, Proj, Root};
+
+struct Case {
+    name: String,
+    family: &'static str,
+    inputs: Vec<Datum>,
+    expected: Observation,
+    program: Program,
+}
+
+fn program(registers: u32, params: u32, code: Vec<Op>, paths: Vec<Vec<Proj>>) -> Program {
+    let length = code.len();
+    Program {
+        bodies: vec![Body {
+            name: "memory_oracle".into(),
+            module: ModuleId(0),
+            span: Span::new(0, length as u32),
+            site: None,
+            params,
+            registers,
+            scalar: vec![false; registers as usize],
+            scalar_types: vec![None; registers as usize],
+            scalar_results: vec![None; length],
+            result_scalar: None,
+            resource_masks: vec![vec![true; registers as usize]],
+            resource_states: vec![0; length],
+            reuse_capacity: length as u32,
+            cells: Vec::new(),
+            spans: (0..length)
+                .map(|pc| Span::new(pc as u32, pc as u32 + 1))
+                .collect(),
+            code,
+        }],
+        paths,
+        writebacks: vec![Vec::new()],
+        ..Program::default()
+    }
+}
+
+fn list(values: &[i64]) -> Datum {
+    Datum::List(values.iter().copied().map(Datum::Int).collect())
+}
+
+fn rows(data: usize) -> Vec<Vec<i64>> {
+    if data == 0 {
+        vec![vec![10, 20], vec![30, 40]]
+    } else {
+        vec![vec![-4, 7], vec![9, -2]]
+    }
+}
+
+fn matrix(rows: &[Vec<i64>]) -> Datum {
+    Datum::List(rows.iter().map(|row| list(row)).collect())
+}
+
+fn snapshot(flag: bool, index: usize, data: usize) -> Case {
+    let original = rows(data);
+    let replacement = if flag { 101 } else { 201 } + data as i64 * 5;
+    let mut updated = original.clone();
+    updated[index] = vec![replacement, replacement + 1];
+    let expected = Observation {
+        value: Datum::Tuple(vec![matrix(&original), matrix(&updated)]),
+        closed: Vec::new(),
+    };
+    let mut code = vec![
+        Op::Int(2, index as i64),
+        Op::Load(3, Root::Local(0)),
+        Op::Dup(4, 3),
+        Op::JumpIfFalse(1, 9),
+        Op::Int(5, 101 + data as i64 * 5),
+        Op::Int(6, 102 + data as i64 * 5),
+        Op::List(7, 5, 2),
+        Op::WritePath(Root::Local(3), 0, 7),
+        Op::Jump(13),
+        Op::Int(5, 201 + data as i64 * 5),
+        Op::Int(6, 202 + data as i64 * 5),
+        Op::List(7, 5, 2),
+        Op::WritePath(Root::Local(3), 0, 7),
+    ];
+    code.extend([
+        Op::Load(5, Root::Local(4)),
+        Op::Load(6, Root::Local(3)),
+        Op::Tuple(8, 5, 2),
+        Op::Return(8),
+    ]);
+    Case {
+        name: format!("snapshot-{flag}-{index}-{data}"),
+        family: "snapshot",
+        inputs: vec![matrix(&original), Datum::Bool(flag)],
+        expected,
+        program: program(9, 2, code, vec![vec![Proj::Index(2)]]),
+    }
+}
+
+fn transfers(index: usize, data: usize) -> Case {
+    let original = rows(data);
+    let mut selected = original[index].clone();
+    selected[0] = 50 + data as i64;
+    Case {
+        name: format!("transfers-{index}-{data}"),
+        family: "transfers",
+        inputs: vec![matrix(&original)],
+        expected: Observation {
+            value: Datum::Some(Box::new(list(&selected))),
+            closed: Vec::new(),
+        },
+        program: program(
+            14,
+            1,
+            vec![
+                Op::Load(1, Root::Local(0)),
+                Op::Dup(2, 1),
+                Op::Store(Root::Local(3), 2),
+                Op::Load(4, Root::Local(3)),
+                Op::Int(5, index as i64),
+                Op::ReadPath(6, 4, 0),
+                Op::Int(7, 50 + data as i64),
+                Op::Int(8, 0),
+                Op::WritePath(Root::Local(6), 1, 7),
+                Op::Dup(9, 6),
+                Op::Int(10, 999),
+                Op::Tuple(11, 9, 2),
+                Op::Project(12, 11, 0),
+                Op::Some(13, 12),
+                Op::Return(13),
+            ],
+            vec![vec![Proj::Index(5)], vec![Proj::Index(8)]],
+        ),
+    }
+}
+
+fn projection_owner(replaced: bool, index: usize) -> Case {
+    let original = rows(0);
+    let mut code = vec![Op::Load(2, Root::Local(0)), Op::Int(3, index as i64)];
+    if replaced {
+        code.push(Op::Store(Root::Local(0), 1));
+    }
+    code.extend([Op::ReadPath(4, 2, 0), Op::Return(4)]);
+    Case {
+        name: format!("projection-{replaced}-{index}"),
+        family: if replaced { "replaced" } else { "stable" },
+        inputs: vec![matrix(&original), matrix(&rows(1))],
+        expected: Observation {
+            value: list(&original[index]),
+            closed: Vec::new(),
+        },
+        program: program(5, 2, code, vec![vec![Proj::Index(3)]]),
+    }
+}
+
+fn diamond(flag: bool, inverted: bool) -> Case {
+    let left = list(&[101, 102]);
+    let right = list(&[201, 202]);
+    let (branch, fallthrough, target) = if inverted {
+        (Op::JumpIfTrue(2, 5), 4, 3)
+    } else {
+        (Op::JumpIfFalse(2, 5), 3, 4)
+    };
+    Case {
+        name: format!("diamond-{flag}-{inverted}"),
+        family: "diamond",
+        expected: Observation {
+            value: if flag { left.clone() } else { right.clone() },
+            closed: Vec::new(),
+        },
+        inputs: vec![left, right, Datum::Bool(flag)],
+        program: program(
+            6,
+            3,
+            vec![
+                Op::Load(3, Root::Local(0)),
+                Op::Load(4, Root::Local(1)),
+                branch,
+                Op::Dup(5, fallthrough),
+                Op::Return(5),
+                Op::Dup(5, target),
+                Op::Return(5),
+            ],
+            Vec::new(),
+        ),
+    }
+}
+
+fn cleanup(flag: bool, reverse: bool) -> Case {
+    let acquisition = if reverse { [1, 0] } else { [0, 1] };
+    let mut program = program(
+        10,
+        4,
+        vec![
+            Op::Move(4, acquisition[0]),
+            Op::Move(5, acquisition[1]),
+            Op::Load(6, Root::Local(3)),
+            Op::Unit(9),
+            Op::JumpIfFalse(2, 9),
+            Op::Int(7, 11),
+            Op::Tuple(8, 6, 2),
+            Op::Cleanup(9, 0),
+            Op::Return(8),
+            Op::Int(7, 22),
+            Op::Tuple(8, 6, 2),
+            Op::Cleanup(9, 0),
+            Op::Return(8),
+        ],
+        Vec::new(),
+    );
+    program.cleanups.push(
+        [5, 4]
+            .into_iter()
+            .map(|slot| CleanupDrop {
+                slot,
+                moved: Vec::new(),
+            })
+            .collect(),
+    );
+    Case {
+        name: format!("cleanup-{flag}-{reverse}"),
+        family: "cleanup",
+        inputs: vec![
+            Datum::Resource(101),
+            Datum::Resource(202),
+            Datum::Bool(flag),
+            list(&[7, 8]),
+        ],
+        expected: Observation {
+            value: Datum::Tuple(vec![list(&[7, 8]), Datum::Int(if flag { 11 } else { 22 })]),
+            closed: if reverse {
+                vec![101, 202]
+            } else {
+                vec![202, 101]
+            },
+        },
+        program,
+    }
+}
+
+fn cases() -> Vec<Case> {
+    let mut cases = Vec::new();
+    for flag in [false, true] {
+        for index in 0..2 {
+            for data in 0..2 {
+                cases.push(snapshot(flag, index, data));
+            }
+        }
+    }
+    for index in 0..2 {
+        for data in 0..2 {
+            cases.push(transfers(index, data));
+        }
+        for replaced in [false, true] {
+            cases.push(projection_owner(replaced, index));
+        }
+    }
+    for flag in [false, true] {
+        for alternate in [false, true] {
+            cases.push(diamond(flag, alternate));
+            cases.push(cleanup(flag, alternate));
+        }
+    }
+    cases
+}
+
+fn decode(program: &Program) -> Result<Vec<Instruction>, String> {
+    let selector = |path: u32| match program.paths[path as usize].as_slice() {
+        [Proj::Index(register)] => Ok(Selector::Index(*register as usize)),
+        _ => Err("path outside selected oracle subset".to_string()),
+    };
+    program.bodies[0]
+        .code
+        .iter()
+        .map(|op| {
+            Ok(match *op {
+                Op::Int(dst, value) => Instruction::Literal(dst as usize, Datum::Int(value)),
+                Op::Bool(dst, value) => Instruction::Literal(dst as usize, Datum::Bool(value)),
+                Op::Unit(dst) => Instruction::Literal(dst as usize, Datum::Unit),
+                Op::Dup(dst, src)
+                | Op::Load(dst, Root::Local(src))
+                | Op::Store(Root::Local(dst), src) => Instruction::Copy(dst as usize, src as usize),
+                Op::Move(dst, src)
+                | Op::TakeLoad(dst, Root::Local(src))
+                | Op::TakeStore(Root::Local(dst), src) => {
+                    Instruction::Move(dst as usize, src as usize)
+                }
+                Op::Release(register) => Instruction::Release(register as usize),
+                Op::Borrow(dst, Root::Local(owner)) => {
+                    Instruction::Borrow(dst as usize, owner as usize)
+                }
+                Op::List(dst, start, count) => Instruction::Pack(
+                    dst as usize,
+                    start as usize,
+                    count as usize,
+                    Aggregate::List,
+                ),
+                Op::Tuple(dst, start, count) => Instruction::Pack(
+                    dst as usize,
+                    start as usize,
+                    count as usize,
+                    Aggregate::Tuple,
+                ),
+                Op::Some(dst, src) | Op::TakeSome(dst, src) => {
+                    Instruction::Some(dst as usize, src as usize, matches!(op, Op::TakeSome(..)))
+                }
+                Op::ReadPath(dst, src, path) | Op::TakeReadPath(dst, src, path) => {
+                    Instruction::Project(
+                        dst as usize,
+                        src as usize,
+                        selector(path)?,
+                        matches!(op, Op::TakeReadPath(..)),
+                    )
+                }
+                Op::Project(dst, src, field) | Op::TakeProject(dst, src, field) => {
+                    Instruction::Project(
+                        dst as usize,
+                        src as usize,
+                        Selector::Field(field as usize),
+                        matches!(op, Op::TakeProject(..)),
+                    )
+                }
+                Op::WritePath(Root::Local(root), path, src)
+                | Op::TakeWritePath(Root::Local(root), path, src) => Instruction::Write(
+                    root as usize,
+                    selector(path)?,
+                    src as usize,
+                    matches!(op, Op::TakeWritePath(..)),
+                ),
+                Op::Jump(target) => Instruction::Jump(target as usize),
+                Op::JumpIfFalse(register, target) | Op::JumpIfTrue(register, target) => {
+                    Instruction::Branch(
+                        register as usize,
+                        matches!(op, Op::JumpIfTrue(..)),
+                        target as usize,
+                    )
+                }
+                Op::Cleanup(scratch, plan) => {
+                    let owners = &program.cleanups[plan as usize];
+                    if owners.iter().any(|owner| !owner.moved.is_empty()) {
+                        return Err("partial cleanup outside selected oracle subset".into());
+                    }
+                    Instruction::Cleanup(
+                        scratch as usize,
+                        owners.iter().map(|owner| owner.slot as usize).collect(),
+                    )
+                }
+                Op::Return(register) => Instruction::Return(register as usize),
+                _ => return Err(format!("opcode outside selected oracle subset: {op:?}")),
+            })
+        })
+        .collect()
+}
+
+fn datum_json(value: &Datum) -> Json {
+    match value {
+        Datum::Unit => json!({"unit": true}),
+        Datum::Bool(value) => json!({"bool": value}),
+        Datum::Int(value) => json!({"int": value}),
+        Datum::List(items) => json!({"list": items.iter().map(datum_json).collect::<Vec<_>>()}),
+        Datum::Tuple(items) => json!({"tuple": items.iter().map(datum_json).collect::<Vec<_>>()}),
+        Datum::Some(value) => json!({"some": datum_json(value)}),
+        Datum::Resource(id) => json!({"resource": id}),
+    }
+}
+
+fn observation_json(observation: &Observation) -> Json {
+    json!({"value": datum_json(&observation.value), "closed": observation.closed})
+}
+
+fn run_json(run: &Run) -> Json {
+    json!({
+        "observation": observation_json(&run.observation),
+        "visited": run.visited, "releases": run.releases, "borrowed": run.borrowed,
+        "claimsCreated": run.claims_created, "claimsRetired": run.claims_retired,
+    })
+}
+
+fn retain(name: &str, value: &Json) {
+    if let Some(directory) = std::env::var_os("WIZZY_MEMORY_ORACLE_RECORD") {
+        let directory = std::path::PathBuf::from(directory);
+        std::fs::create_dir_all(&directory).expect("create oracle record directory");
+        let mut bytes = serde_json::to_vec_pretty(value).expect("serialize oracle record");
+        bytes.push(b'\n');
+        std::fs::write(directory.join(name), bytes).expect("write oracle record");
+    }
+}
+
+#[test]
+fn ownership_pass_preserves_independent_values_and_cleanup() {
+    let cases = cases();
+    let expected = cases.iter().map(|case| json!({
+        "case": case.name, "family": case.family,
+        "inputs": case.inputs.iter().map(datum_json).collect::<Vec<_>>(),
+        "expected": observation_json(&case.expected),
+        "beforeCode": format!("{:?}", case.program.bodies[0].code),
+        "beforeReference": format!("{:?}", decode(&case.program).expect("selected opcodes")),
+    })).collect::<Vec<_>>();
+    retain("expected-before.json", &json!(expected));
+    let mut records = Vec::new();
+    let mut families = BTreeMap::new();
+    let mut transfers = BTreeSet::new();
+    let mut edge_directions = BTreeSet::new();
+    for mut case in cases {
+        *families.entry(case.family).or_insert(0) += 1;
+        let unwinding = vec![Vec::new()];
+        crate::vm::verify::verify(&case.program, &unwinding).expect("baseline structure");
+        let registers = case.program.bodies[0].registers as usize;
+        let before_code = case.program.bodies[0].code.clone();
+        let before = reference::run(&decode(&case.program).unwrap(), registers, &case.inputs)
+            .unwrap_or_else(|error| panic!("{} baseline: {error}", case.name));
+        assert_eq!(before.observation, case.expected, "{} baseline", case.name);
+        super::optimize(&mut case.program, &unwinding);
+        crate::vm::verify::verify(&case.program, &unwinding).expect("optimized structure");
+        let after_code = &case.program.bodies[0].code;
+        assert_ne!(&before_code, after_code, "{} exercises the pass", case.name);
+        let after_reference = decode(&case.program).expect("selected optimized opcodes");
+        let after = reference::run(&after_reference, registers, &case.inputs)
+            .unwrap_or_else(|error| panic!("{} optimized: {error}", case.name));
+        records.push(json!({
+            "case": case.name, "before": run_json(&before), "after": run_json(&after),
+            "afterCode": format!("{after_code:?}"),
+            "afterReference": format!("{after_reference:?}"),
+        }));
+        retain("observations.json", &json!(records));
+        assert_eq!(after.observation, case.expected, "{} optimized", case.name);
+        for &pc in &after.visited {
+            let family = match after_code[pc] {
+                Op::Move(..) => Some("Move"),
+                Op::TakeLoad(..) => Some("TakeLoad"),
+                Op::TakeStore(..) => Some("TakeStore"),
+                Op::TakeReadPath(..) => Some("TakeReadPath"),
+                Op::TakeWritePath(..) => Some("TakeWritePath"),
+                Op::TakeProject(..) => Some("TakeProject"),
+                Op::TakeSome(..) => Some("TakeSome"),
+                _ => None,
+            };
+            if case.family == "transfers" {
+                transfers.extend(family);
+            }
+        }
+        if case.family == "stable" {
+            assert_eq!(after.borrowed.len(), 1);
+        } else if case.family == "replaced" {
+            assert!(after.borrowed.is_empty());
+        } else if case.family == "diamond" {
+            for (pc, op) in after_code.iter().enumerate() {
+                if let Op::JumpIfFalse(_, target) | Op::JumpIfTrue(_, target) = *op {
+                    for (direction, successor) in
+                        [("fallthrough", pc + 1), ("target", target as usize)]
+                    {
+                        assert!(matches!(after_code[successor], Op::Release(_)));
+                        if after.visited.contains(&successor) {
+                            edge_directions.insert(direction);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert_eq!(records.len(), 24);
+    assert_eq!(
+        families,
+        BTreeMap::from([
+            ("snapshot", 8),
+            ("transfers", 4),
+            ("stable", 2),
+            ("replaced", 2),
+            ("diamond", 4),
+            ("cleanup", 4)
+        ])
+    );
+    assert_eq!(
+        transfers,
+        BTreeSet::from([
+            "Move",
+            "TakeLoad",
+            "TakeStore",
+            "TakeReadPath",
+            "TakeWritePath",
+            "TakeProject",
+            "TakeSome"
+        ])
+    );
+    assert_eq!(edge_directions, BTreeSet::from(["fallthrough", "target"]));
+    retain(
+        "coverage.json",
+        &json!({"pairs": 24, "families": families, "executedTransferFamilies": transfers, "executedReleaseEdges": edge_directions, "constructorWindows": "disjoint", "runtimeExecutionOfConstructedBytecode": false}),
+    );
+}
+
+#[test]
+fn reference_snapshot_and_whole_owner_cleanup_have_direct_anchors() {
+    let snapshot = reference::run(
+        &[
+            Instruction::Copy(1, 0),
+            Instruction::Literal(2, Datum::Int(0)),
+            Instruction::Literal(3, Datum::Int(9)),
+            Instruction::Write(0, Selector::Index(2), 3, false),
+            Instruction::Copy(2, 0),
+            Instruction::Pack(4, 1, 2, Aggregate::Tuple),
+            Instruction::Return(4),
+        ],
+        5,
+        &[list(&[1, 2])],
+    )
+    .expect("valid snapshot anchor");
+    assert_eq!(
+        snapshot.observation,
+        Observation {
+            value: Datum::Tuple(vec![list(&[1, 2]), list(&[9, 2])]),
+            closed: vec![]
+        }
+    );
+    let cleanup = reference::run(
+        &[
+            Instruction::Move(2, 0),
+            Instruction::Move(3, 1),
+            Instruction::Literal(4, Datum::Unit),
+            Instruction::Cleanup(4, vec![3, 2]),
+            Instruction::Return(4),
+        ],
+        5,
+        &[Datum::Resource(7), Datum::Resource(8)],
+    )
+    .expect("valid whole-owner cleanup anchor");
+    assert_eq!(
+        cleanup.observation,
+        Observation {
+            value: Datum::Unit,
+            closed: vec![8, 7]
+        }
+    );
+}
