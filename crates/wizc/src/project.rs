@@ -631,4 +631,20 @@ mod tests {
         let checked = crate::check::check_program(&[(PRELUDE.to_string(), modules[0].ast())], 0);
         assert!(!checked.has_errors(), "{:?}", checked.module_tables());
     }
+
+    /// The loader's contract, checked without a filesystem: a filename whose
+    /// stem is not valid Unicode is `invalid-module-path`, never a lossy name.
+    #[cfg(unix)]
+    #[test]
+    fn a_non_unicode_stem_is_an_invalid_module_path() {
+        use std::os::unix::ffi::OsStrExt;
+
+        let path = std::path::Path::new(std::ffi::OsStr::from_bytes(b"src/bad\xff.wzi"));
+        let error = super::module_name(path).expect_err("no module identity");
+        assert_eq!(error.code, "invalid-module-path");
+        assert_eq!(
+            super::module_name(std::path::Path::new("src/good.wzi")).expect("a stem"),
+            "good"
+        );
+    }
 }

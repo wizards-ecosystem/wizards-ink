@@ -190,3 +190,59 @@ fn a_hole_says_the_manifest_may_understate() {
     let effects: Vec<&str> = manifest.program.iter().map(|r| r.effect.as_str()).collect();
     assert_eq!(effects, vec!["io"], "what was found is still reported");
 }
+
+/// A `pub fn` is part of the package manifest whether or not `main` reaches
+/// it, so a hole in one leaves the package answer a lower bound.
+#[test]
+fn an_unknown_public_summary_makes_the_package_incomplete() {
+    let session = any_session(include_str!(
+        "fixtures/embedded/programs/authority/an_unknown_public_summary_makes_the_package_incomplete-01.wzi"
+    ));
+    let manifest = wizc::authority::manifest(&session);
+    let why = manifest.unsound.expect("a reason");
+    assert!(why.contains("incomplete"), "{why}");
+    let program: Vec<&str> = manifest.program.iter().map(|r| r.effect.as_str()).collect();
+    assert_eq!(
+        program,
+        vec!["io"],
+        "what `main` was proved to do still stands"
+    );
+    assert!(
+        manifest.package.is_empty(),
+        "nothing proved, nothing listed"
+    );
+}
+
+/// A test block has no clause, but `wzi test` still runs it, so a hole in one
+/// leaves the test manifest a lower bound.
+#[test]
+fn an_unknown_test_summary_makes_the_test_manifest_incomplete() {
+    let session = any_session(include_str!(
+        "fixtures/embedded/programs/authority/an_unknown_test_summary_makes_the_test_manifest_incomplete-01.wzi"
+    ));
+    let manifest = wizc::authority::manifest(&session);
+    let why = manifest.unsound.expect("a reason");
+    assert!(why.contains("incomplete"), "{why}");
+    let program: Vec<&str> = manifest.program.iter().map(|r| r.effect.as_str()).collect();
+    assert_eq!(program, vec!["io"]);
+}
+
+/// A hole nobody can reach from `main`, a `pub fn`, or a test changes no
+/// summary the manifest reads, so the manifest stays sound.
+#[test]
+fn an_unreachable_unknown_function_does_not_make_the_manifest_incomplete() {
+    let session = any_session(include_str!(
+        "fixtures/embedded/programs/authority/an_unreachable_unknown_function_does_not_make_the_manifest_incomplete-01.wzi"
+    ));
+    assert!(
+        session
+            .effects()
+            .iter()
+            .any(|row| row.function == "lonely" && row.unknown),
+        "the hole is still recorded on the function that has it"
+    );
+    let manifest = wizc::authority::manifest(&session);
+    assert!(manifest.unsound.is_none(), "{:?}", manifest.unsound);
+    let program: Vec<&str> = manifest.program.iter().map(|r| r.effect.as_str()).collect();
+    assert_eq!(program, vec!["io"]);
+}

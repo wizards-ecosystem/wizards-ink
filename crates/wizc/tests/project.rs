@@ -236,7 +236,11 @@ fn a_project_source_path_that_is_not_a_directory_is_a_load_error() {
     let _ = std::fs::remove_dir_all(root);
 }
 
-#[cfg(unix)]
+/// Only where the host filesystem can hold such a name. APFS refuses a
+/// non-UTF-8 filename at creation (`EILSEQ`), so on macOS there is no file for
+/// the loader to see; the contract itself is covered without a filesystem by
+/// `project::tests::a_non_unicode_stem_is_an_invalid_module_path`.
+#[cfg(all(unix, not(target_os = "macos")))]
 #[test]
 fn a_non_unicode_module_filename_is_a_load_error() {
     use std::os::unix::ffi::OsStringExt;
@@ -252,7 +256,7 @@ fn a_non_unicode_module_filename_is_a_load_error() {
             "fixtures/embedded/templates/project/a_non_unicode_module_filename_is_a_load_error-01.wzi"
         ),
     )
-    .expect("module");
+    .expect("this filesystem accepts a non-UTF-8 filename");
 
     let Err(error) = project::load_project(&root) else {
         panic!("the lossy filename became a module identity")

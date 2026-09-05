@@ -38,4 +38,5 @@ Real-corpus signal that clause churn in diffs is noisy enough to hurt review —
 mitigation is diff-tooling that folds machine-maintained lines, not weakening the dial.
 Measured once against the inferred-private alternative on 2026-09-04
 ([study](../research/uses-boundary-study-2026-09-04.md)): the signal was absent, and the
-alternative hid every in-module effect change the dial exists to show.
+alternative left four of seven measured in-module effect changes with no source trace,
+and a fifth visible only on the `close` hook rather than on the caller that inherited it.

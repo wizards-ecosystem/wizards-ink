@@ -44,7 +44,7 @@ against a running binary.
 | Manifests and launch authority use inferred effects | Yes | `authority::manifest` and `authority::required` read `checked.effects.fns[..].ground`; a wrong clause does not change them (`a_wrong_clause_does_not_stop_the_manifest`). |
 | Behavior facets and authority stay separate | Yes | `FnEffects` carries `ground`, `origins`, `params`, `cleanup_params`, `facets`, `unknown`; `uses` projects `ground` only. |
 | Provenance and origins are retained | Yes | `CaptureOrigin { effect, provenance }` survives to `wzi effects --json` and the doc renderer; a captured closure re-labels its origins `captured`. |
-| Callbacks, closures, recursion, cleanup propagate | Yes | Cases 4 to 7 below; each reached `main` with no clause anywhere on the path. |
+| Callbacks, closures, recursion, cleanup propagate | Yes | Cases 4 to 7 below; each reached `main` with no clause on any private caller along the path. |
 | Public ceilings stay distinct from inferred use | Yes | `FnEffects` rows report `effects`, `declared`, and `reserved` separately; `later — authority-free (reserves io)`. |
 | Unknown or incomplete code is represented conservatively | **Partly** | The summary sets `unknown` and propagates it. Three human surfaces ignored the bit: `wzi effects` printed `authority-free` for a function whose body is `???`, `wzi doc` rendered "inferred authority: none", and `wzi capabilities` reported a clean manifest with exit 0 because a hole is a warning and `unsoundness` only consulted error diagnostics. Fixed in this pass (§8). |
 
@@ -70,15 +70,17 @@ Compiler fixtures were kept out of these counts. The corpus is the accepted exam
 | `uses` clauses | 34 | 1 | 35 |
 | Clauses on `main` | 23 | 1 | 24 |
 | Clauses on `pub fn` | 0 | 0 | 0 |
-| Private non-`main` clauses (design B would omit) | 11 | 0 | 11 |
+| Private non-`main` clauses | 11 | 0 | 11 |
+| Private clauses design B omits (the two `close` hooks keep theirs) | 9 | 0 | 9 |
 | Private effectful functions | 11 | 0 | 11 |
 | Private clauses that are the singleton `uses io` | 7 | 0 | 7 |
+| Singleton `uses io` clauses design B omits | 5 | 0 | 5 |
 | Standalone `uses` lines | 0 | 0 | 0 |
 | Source lines removed under B | 0 | 0 | 0 |
-| Characters removed under B | 105 | 0 | 105 |
+| Characters removed under B | 89 | 0 | 89 |
 
 Every clause in the corpus sits on the signature line, so design B removes no line from any
-accepted program. The 11 private clauses live in five files: `v0.2/resources.wzi` (5, all
+accepted program. The 11 private clauses live in five files; nine of them are ordinary helpers and two are resource `close` hooks, which B keeps as compiler-invoked lifecycle boundaries. They sit in: `v0.2/resources.wzi` (5, all
 `uses io`, all inherited from a `close` that prints), `v0.2/effects.wzi` (2),
 `site/resources.wzi` (2, same shape as v0.2), `v0.1/read_file.wzi` (1), and
 `site/authority.wzi` (1). The rehearsal, the only compiler-shaped Wizzy program, writes one
@@ -97,7 +99,7 @@ Measured by editing one body and running `wzi fix` under A; under B the B-style 
 
 | Change | A: signatures `wzi fix` rewrites | B |
 | --- | --- | --- |
-| `resources.wzi`: `close` stops printing | 5 (`close`, `record`, `total`, `combine`, `handoff`) | 0 |
+| `resources.wzi`: `close` stops printing | 5 (`close`, `record`, `total`, `combine`, `handoff`) | 1 (`close`, whose clause is a lifecycle boundary) |
 | `effects.wzi`: `cached` stops reading the filesystem | 2 (`cached`, `main`) | 1 (`main`) |
 | `read_file.wzi`: `load_names` stops reading | 2 (`load_names`, `main`) | 1 (`main`) |
 | `effects.wzi`: `retry` gains a `print` (main already permits `io`) | 1 (`retry`) | 0 |
@@ -113,7 +115,7 @@ right is what B would accept. Bodies are unchanged and omitted.
 
 ```text
 // Design A (accepted)                                  // Design B
-fn close(l: Ledger) uses io { ... }                     fn close(l: Ledger) { ... }
+fn close(l: Ledger) uses io { ... }                     fn close(l: Ledger) uses io { ... }
 fn open(name: String) -> Result<Ledger, String> { ... }  fn open(name: String) -> Result<Ledger, String> { ... }
 fn record(l: inout Ledger, amount: Int) uses io { ... }  fn record(l: inout Ledger, amount: Int) { ... }
 fn total(l: inout Ledger) -> Int uses io { ... }         fn total(l: inout Ledger) -> Int { ... }
@@ -127,8 +129,10 @@ fn main() uses io { ... }                               fn main() uses io { ... 
 Under A, `record` and `total` say `uses io` although neither body calls anything that
 prints: the effect is the unwind path, which closes the borrowed `Ledger`, and closing
 prints. The example's own comment calls the clause "a design test for the rule". Under B
-the right-hand column reads more uniformly and says nothing about it; `open` and `record`
-are indistinguishable at the signature, though one can print and the other cannot.
+`close` keeps its clause, because the compiler invokes it, but the four functions that
+inherit the effect say nothing about it; `open` and `record` are indistinguishable at the
+signature, though one can print and the other cannot. `examples/site/resources.wzi` has
+the same shape: `close` keeps `uses io`, `record` loses it.
 
 `examples/v0.1/read_file.wzi` and `examples/site/authority.wzi` lose one clause each
 (`uses fs.read` on the helper); `main` keeps `uses fs.read, io` in both. `word_count.wzi`
@@ -152,7 +156,7 @@ counts are for the changed version.
 | 4 | Effect arrives through a callback passed to `apply(f)` | 1 (`work`) | 1 | 0 | 0 | **No** |
 | 5 | Effect arrives through a local closure | 1 (`work`) | 1 | 0 | 0 | **No** |
 | 6 | Effect arrives through mutual recursion (`odd` prints) | 2 (`even`, `odd`) | 2 | 0 | 0 | **No** |
-| 7 | Effect arises only through cleanup: `close` starts printing, `touch(h: inout Handle)` inherits it on its unwind path | 2 (`close`, `touch`) | 2 | 0 | 0 | **No** |
+| 7 | Effect arises only through cleanup: `close` starts printing, `touch(h: inout Handle)` inherits it on its unwind path | 2 (`close`, `touch`) | 2 | 1 (`close`, at its lifecycle boundary) | 1 | At `close` only; `touch` shows nothing |
 | 8 | A hole makes the summary incomplete | 0 (`hole` warning) | 0 | 0 | 0 | Neither design; see §8 |
 | 9 | A `pub fn` starts exercising authority it had reserved | 0 | 0 | 0 | 0 | Neither design; only `wzi effects` (`reserves io` disappears) |
 | 10a | Private clause spelled `uses fs.read, fs.write` | 2 `uncanonical-effects` (`both`, `main`) | 2 | 2 (a written private clause is still checked) | 2 | Same |
@@ -165,11 +169,14 @@ B-style source also produced byte-identical manifests, identical `wzi run` outpu
 identical launch refusals, and identical `wzi test` results. Under A, `wzi run` refuses a
 program whose private clauses are stale until `wzi fix` runs; under B it runs.
 
-The row that decides the comparison is case 2, repeated by cases 4 to 7: a private
+The row that decides the comparison is case 2, repeated by cases 4 to 6: a private
 function starts exercising authority that some boundary above it already permits, and
-design B shows nothing anywhere in the source. Under A each such change is a one-line
-signature diff on the function that changed, plus one on each private caller up to the
-first function whose clause already covers it.
+design B shows nothing anywhere in the source. Case 7 is the partial form: B reports the
+new effect on `close`, because `close` is a lifecycle boundary and keeps its clause, but
+`touch`, which inherits the effect on its unwind path without naming `close`, shows
+nothing. Under A each such change is a one-line signature diff on the function that
+changed, plus one on each private caller up to the first function whose clause already
+covers it.
 
 ### Queries
 
@@ -206,9 +213,10 @@ example needs to assert freedom on a private function beyond what its bare signa
 already says under A. B leaves this unresolved or adds a construct.
 
 **3. Should `close` and other compiler-invoked hooks always require a clause?** Under B,
-yes, because the compiler calls them from places that name nothing (case 7). But the
-clause on `close` does not rescue `touch`: the caller that inherits the effect on its
-unwind path still writes nothing. Under A the inheritance is visible on `touch` by
+yes, because the compiler calls them from places that name nothing, and the corrected
+prototype held a bare `close` to no authority (case 7 reports at `close`). But the clause
+on `close` does not rescue `touch`: the caller that inherits the effect on its unwind path
+still writes nothing. Under A the inheritance is visible on `touch` by
 construction; `resources.wzi` keeps it as a design test for the rule.
 
 **4. Does an omitted `pub fn` clause mean an empty ceiling?** Today, yes: `pub fn quiet`
@@ -227,10 +235,24 @@ clause, one line, already implemented.
 ## 7. The prototype
 
 Design B was prototyped as one guard at the top of `verify_clauses`: when the environment
-variable `WIZZY_PROTOTYPE_BOUNDARY_USES` was set, a non-`pub`, non-`main` function with no
-written clause was skipped. Nothing else changed: inference, manifests, launch checks,
-hover, and `fits` ran unmodified, which is what made the query gap in §5 observable. The
-guard was removed before this document was written, and the tree carries no trace of it.
+variable `WIZZY_PROTOTYPE_BOUNDARY_USES` was set, a non-`pub` function with no written
+clause was skipped unless it was `main` or a resource `close` hook. A bare `close` is the
+empty lifecycle boundary: it is held to no authority, so a `close` that starts printing is
+reported at `close`. Nothing else changed: inference, manifests, launch checks, hover, and
+`fits` ran unmodified, which is what made the query gap in §5 observable. The guard was
+removed before this document was written, and the tree carries no trace of it.
+
+**Correction (2026-09-05).** The first committed version of this study (`3e97f1a`)
+prototyped a broader policy than the design B it defined: its guard also skipped bare
+`close` hooks, and its B-style sources stripped `uses io` from both `close` functions in the
+corpus. That counted case 7 as fully invisible and `close`'s clause as removable. The
+experiment was re-run with `close` kept as a boundary. What changed: case 7 now produces
+one diagnostic and one edit under B (on `close`, none on `touch`); the count of private
+clauses B omits fell from 11 to 9, the singleton `uses io` clauses it omits from 7 to 5,
+and the characters removed from 105 to 89; the `close`-stops-printing churn row under B
+rose from 0 to 1 signature; and "five of seven changes invisible" became "four of seven
+invisible, a fifth visible only on `close`". Every table and sentence above and below
+carries the corrected figures. The recommendation did not depend on the difference.
 
 ## 8. Safety results
 
@@ -285,14 +307,15 @@ private helpers, keep canonicalizing written ones, keep public headroom), the `w
 driver (clauses would disappear from private functions, so its unique-name matching stops
 mattering there), the doc renderer, and `wzi effects`, which would need to label a bare
 private row "inferred, no contract" against a written one. Semantic effect review would
-have to move entirely into `wzi effects` diffs, because cases 2, 4, 5, 6, and 7 leave no
+have to move entirely into `wzi effects` diffs, because cases 2, 4, 5, and 6 leave no
 source trace.
 
 ## 10. The strongest argument for each design
 
-**For B.** Five of seven in-module effect changes produced zero diagnostics and zero edits,
-against one to three each under A, and `resources.wzi` reads more uniformly without five
-copies of `uses io`. Effects tend to concentrate in `main`: 23 of 34 example clauses are
+**For B.** Four of seven in-module effect changes produced zero diagnostics and zero edits,
+against one to three each under A, and a fifth (cleanup) produced one on `close` where A
+produced two; `resources.wzi` reads more uniformly without four inherited copies of
+`uses io`. Effects tend to concentrate in `main`: 23 of 34 example clauses are
 there already, so B's clauses are where most clauses already are. The corpus's only large
 program needs nothing from either design.
 

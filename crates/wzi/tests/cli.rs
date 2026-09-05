@@ -1325,3 +1325,28 @@ fn an_incomplete_summary_is_never_rendered_authority_free() {
     );
     let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
 }
+
+/// The JSON twin of `wzi capabilities` carries the incompleteness reason as
+/// data and fails the same way the human rendering does.
+#[test]
+fn an_incomplete_manifest_answers_in_json_and_fails() {
+    let root = project("incomplete-manifest-json");
+    std::fs::write(
+        root.join("src/main.wzi"),
+        "fn helper() -> Int {\n    ???\n}\n\nfn main() uses io {\n    print(\"{helper()}\")\n}\n",
+    )
+    .expect("write");
+
+    let output = wzi(&root, &["capabilities", "--json"]);
+    assert!(!output.status.success(), "{}", out(&output));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let manifest: serde_json::Value =
+        serde_json::from_str(&stdout).unwrap_or_else(|error| panic!("not JSON: {error}\n{stdout}"));
+    let why = manifest["unsound"].as_str().expect("a reason as data");
+    assert!(why.contains("incomplete"), "{why}");
+    assert_eq!(
+        manifest["program"][0]["effect"], "io",
+        "the lower bound is still reported"
+    );
+    let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
+}

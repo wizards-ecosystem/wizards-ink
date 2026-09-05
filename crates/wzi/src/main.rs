@@ -835,7 +835,11 @@ fn capabilities(file: Option<&Path>, json: bool) -> ExitCode {
             "{}",
             serde_json::to_string_pretty(&manifest).expect("manifest serializes")
         );
-        return ExitCode::SUCCESS;
+        return if manifest.unsound.is_some() {
+            ExitCode::FAILURE
+        } else {
+            ExitCode::SUCCESS
+        };
     }
     let show = |title: &str, requirements: &[wizc::authority::Requirement]| {
         println!("{title}");
