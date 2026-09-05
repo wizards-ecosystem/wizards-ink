@@ -27,6 +27,8 @@ pub struct Entry {
     pub declared: Option<Vec<String>>,
     /// Declared authority the current body does not use.
     pub reserved: Vec<String>,
+    /// Whether a hole or unresolved call leaves `effects` a lower bound.
+    pub unknown: bool,
     pub docs: String,
 }
 
@@ -87,6 +89,7 @@ pub fn collect(session: &Session, private: bool) -> Vec<Module> {
                 effects: Vec::new(),
                 declared: None,
                 reserved: Vec::new(),
+                unknown: false,
                 docs: info.docs.clone(),
             });
         }
@@ -127,6 +130,7 @@ pub fn collect(session: &Session, private: bool) -> Vec<Module> {
                 effects: Vec::new(),
                 declared: None,
                 reserved: Vec::new(),
+                unknown: false,
                 docs: info.docs.clone(),
             });
         }
@@ -186,6 +190,7 @@ pub fn collect(session: &Session, private: bool) -> Vec<Module> {
                 effects,
                 declared,
                 reserved,
+                unknown: found.unknown,
                 docs: info.docs.clone(),
             });
         }
@@ -200,6 +205,7 @@ pub fn collect(session: &Session, private: bool) -> Vec<Module> {
                 effects: Vec::new(),
                 declared: None,
                 reserved: Vec::new(),
+                unknown: false,
                 docs: info.docs.clone(),
             });
         }
@@ -249,7 +255,16 @@ pub fn render(session: &Session, private: bool) -> String {
             if !entry.signature.is_empty() {
                 page.push_str(&format!("<pre>{}</pre>", escape(&entry.signature)));
             }
-            if entry.effects.is_empty() && entry.kind == "fn" {
+            if entry.unknown {
+                let found = if entry.effects.is_empty() {
+                    "nothing found yet".to_string()
+                } else {
+                    format!("uses {}", escape(&entry.effects.join(", ")))
+                };
+                page.push_str(&format!(
+                    "<p class=\"uses\">inferred: {found} — incomplete, a hole or unresolved call may add more</p>"
+                ));
+            } else if entry.effects.is_empty() && entry.kind == "fn" {
                 page.push_str(
                     "<p class=\"authority-free\">inferred authority: none — this does not imply purity</p>",
                 );

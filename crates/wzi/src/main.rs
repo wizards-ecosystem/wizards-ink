@@ -1539,11 +1539,15 @@ fn effects(file: Option<&Path>, json: bool) -> ExitCode {
             current = row.module.clone();
             println!("{current}");
         }
-        let mut shown = if row.effects.is_empty() {
-            "authority-free".to_string()
-        } else {
-            row.effects.join(", ")
+        // An incomplete summary is a lower bound, never a proof of freedom.
+        let mut shown = match (row.effects.is_empty(), row.unknown) {
+            (true, false) => "authority-free".to_string(),
+            (true, true) => "nothing found yet".to_string(),
+            (false, _) => row.effects.join(", "),
         };
+        if row.unknown {
+            shown.push_str(" (incomplete: a hole or unresolved call may add more)");
+        }
         if !row.forwards.is_empty() {
             shown.push_str(&format!(" + whatever {} does", row.forwards.join(", ")));
         }

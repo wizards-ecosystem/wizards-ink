@@ -1294,3 +1294,34 @@ fn the_published_cli_reference_lists_exactly_the_commands_that_exist() {
         "`wzi --help` and the published CLI reference disagree"
     );
 }
+
+/// A summary a hole left unknown is a lower bound. Rendering it as
+/// `authority-free` would present the bound as a proof, and a manifest built
+/// on it must say it may understate.
+#[test]
+fn an_incomplete_summary_is_never_rendered_authority_free() {
+    let root = project("incomplete-summary");
+    std::fs::write(
+        root.join("src/main.wzi"),
+        "fn helper() -> Int {\n    ???\n}\n\nfn main() uses io {\n    print(\"{helper()}\")\n}\n",
+    )
+    .expect("write");
+
+    let output = wzi(&root, &["effects"]);
+    let text = out(&output);
+    assert!(
+        text.contains("helper — nothing found yet (incomplete"),
+        "{text}"
+    );
+    assert!(text.contains("main — io (incomplete"), "{text}");
+    assert!(!text.contains("authority-free"), "{text}");
+
+    let output = wzi(&root, &["capabilities"]);
+    assert!(!output.status.success(), "{}", out(&output));
+    assert!(
+        out(&output).contains("may be incomplete"),
+        "{}",
+        out(&output)
+    );
+    let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
+}

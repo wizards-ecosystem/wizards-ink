@@ -1,0 +1,11 @@
+fn helper() -> Int {
+    ???
+}
+
+fn mid() -> Int {
+    helper()
+}
+
+fn main() uses io {
+    print("{mid()}")
+}

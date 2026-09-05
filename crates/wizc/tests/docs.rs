@@ -155,3 +155,29 @@ fn a_signature_cannot_break_out_of_the_page() {
     assert!(page.contains("&quot;like this&quot;"), "{page}");
     assert!(!page.contains("List<String>)"));
 }
+
+/// A hole leaves the summary a lower bound, and a page that rendered it as
+/// "inferred authority: none" would be reading the bound as a proof.
+#[test]
+fn an_incomplete_summary_is_not_rendered_authority_free() {
+    let modules = vec![project::analyze_source(
+        "main",
+        "main.wzi",
+        include_str!(
+            "fixtures/embedded/programs/docs/an_incomplete_summary_is_not_rendered_authority_free-01.wzi"
+        )
+        .to_string(),
+    )];
+    let session = Session::from_modules(modules, 0);
+    let modules = wizc::docgen::collect(&session, false);
+    let shown = modules
+        .iter()
+        .flat_map(|module| &module.items)
+        .find(|entry| entry.name == "shown")
+        .expect("the public function");
+    assert!(shown.unknown);
+    assert!(shown.effects.is_empty());
+    let page = wizc::docgen::render(&session, false);
+    assert!(page.contains("incomplete"), "{page}");
+    assert!(!page.contains("inferred authority: none"), "{page}");
+}

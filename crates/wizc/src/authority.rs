@@ -81,16 +81,42 @@ pub fn unsoundness(session: &Session) -> Option<String> {
         .map(|entry| entry.diagnostic.code)
         .filter(|code| !only_about_a_clause(code))
         .collect();
-    let first = blocking.first()?;
-    Some(format!(
-        "this program does not check ({}{}), so a call the compiler could not resolve may reach an effect that is not listed here",
-        first,
-        if blocking.len() > 1 {
-            format!(" and {} more", blocking.len() - 1)
-        } else {
-            String::new()
-        }
-    ))
+    if let Some(first) = blocking.first() {
+        return Some(format!(
+            "this program does not check ({}{}), so a call the compiler could not resolve may reach an effect that is not listed here",
+            first,
+            if blocking.len() > 1 {
+                format!(" and {} more", blocking.len() - 1)
+            } else {
+                String::new()
+            }
+        ));
+    }
+    incomplete_summary(session)
+}
+
+/// A hole is a warning, not an error, yet it leaves every summary downstream of
+/// it unknown. The manifest reads those summaries, so it says so rather than
+/// reporting the lower bound as the answer
+/// ([ADR-0080](../../../docs/decisions/0080-uses-projects-nominal-captures.md)).
+fn incomplete_summary(session: &Session) -> Option<String> {
+    let world = &session.checked.world;
+    let summaries = &session.checked.effects;
+    let entry = world.module(session.checked.entry);
+    let main_incomplete = entry
+        .values
+        .get("main")
+        .and_then(|def| def.sole_fn())
+        .is_some_and(|id| summaries.fns[id.0 as usize].unknown);
+    let public_incomplete = world
+        .fns
+        .iter()
+        .enumerate()
+        .any(|(index, info)| info.is_pub && summaries.fns[index].unknown);
+    let tests_incomplete = summaries.tests.iter().any(|found| found.unknown);
+    (main_incomplete || public_incomplete || tests_incomplete).then(|| {
+        "the capture summary is incomplete (a hole or unresolved call), so code past it may reach an effect that is not listed here".to_string()
+    })
 }
 
 /// Computes a program's authority from its effects.

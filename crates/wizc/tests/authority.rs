@@ -174,3 +174,19 @@ fn only_a_clause_being_wrong_is_not_unsoundness() {
         );
     }
 }
+
+/// A hole is a warning, so no error blocks the manifest, yet every summary
+/// downstream of it is unknown. The manifest must say it may understate rather
+/// than present the lower bound as the whole answer.
+#[test]
+fn a_hole_says_the_manifest_may_understate() {
+    let session = any_session(include_str!(
+        "fixtures/embedded/programs/authority/a_hole_says_the_manifest_may_understate-01.wzi"
+    ));
+    assert!(!session.checked.has_errors(), "a hole is not an error");
+    let manifest = wizc::authority::manifest(&session);
+    let why = manifest.unsound.expect("a reason");
+    assert!(why.contains("incomplete"), "{why}");
+    let effects: Vec<&str> = manifest.program.iter().map(|r| r.effect.as_str()).collect();
+    assert_eq!(effects, vec!["io"], "what was found is still reported");
+}

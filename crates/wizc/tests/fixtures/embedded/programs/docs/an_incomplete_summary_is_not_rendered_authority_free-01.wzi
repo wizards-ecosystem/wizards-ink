@@ -1,0 +1,12 @@
+fn helper() -> Int {
+    ???
+}
+
+/// Adds one to whatever the helper finds.
+pub fn shown() -> Int {
+    helper() + 1
+}
+
+fn main() uses io {
+    print("{shown()}")
+}
