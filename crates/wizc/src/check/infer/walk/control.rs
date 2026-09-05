@@ -142,13 +142,7 @@ impl<'a> Walk<'a> {
                     walk.next(move |checker, _| {
                         checker.pop_scope();
                         if let Some(held) = held {
-                            checker.check_no_read(
-                                body,
-                                std::slice::from_ref(&held),
-                                None,
-                                checker.ast.expr(body).span,
-                                ExclusiveContext::Loop,
-                            );
+                            checker.check_iteration_access(body, &held);
                         }
                     });
                     walk.loop_body(body);

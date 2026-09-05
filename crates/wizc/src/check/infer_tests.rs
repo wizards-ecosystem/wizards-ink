@@ -117,7 +117,7 @@ fn nested_closure_bodies_use_the_expression_worklist_on_a_default_thread() {
 }
 
 #[test]
-fn deep_recovery_and_access_walks_keep_source_order_on_a_default_thread() {
+fn deep_recovery_walks_keep_source_order_on_a_default_thread() {
     std::thread::spawn(|| {
         let world = World::new();
         let mut ast = ast::Module::default();
@@ -143,20 +143,7 @@ fn deep_recovery_and_access_walks_keep_source_order_on_a_default_thread() {
         collect_recovery_marks(&ast, root, &mut holes, &mut saw_missing);
         assert_eq!(holes, [first_hole, last_hole]);
         assert!(saw_missing);
-        let storage = StorageRoot {
-            body: root,
-            slot: 0,
-        };
         let mut tables = ModuleTables::default();
-        tables.storage_roots.insert(name, storage);
-        let mut accesses = Vec::new();
-        collect_accesses(&ast, &tables, root, &mut |root, name, segs| {
-            accesses.push((root, name.to_owned(), segs.to_vec()))
-        });
-        assert_eq!(accesses.len(), 1);
-        assert_eq!(accesses[0].0, storage);
-        assert_eq!(accesses[0].1, "outer");
-        assert!(accesses[0].2.is_empty());
         let declaration = Span::new(100, 105);
         let mut bindings = RecoveryBindings::default();
         bindings.push_scope();

@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::ops::{Deref, DerefMut};
 
+mod exclusivity;
 mod obligations;
 mod patterns;
 mod recovery;
@@ -10,8 +11,10 @@ mod walk;
 #[cfg(test)]
 use transactions::InferenceTxn;
 
+pub use exclusivity::Seg;
+use exclusivity::{AccessPath, Exclusivity};
 use obligations::{Obligations, Phase, Requirement};
-use source::{collect_accesses, collect_recovery_marks};
+use source::collect_recovery_marks;
 
 use super::transaction::{
     Append, Appended, Cloned, Journal, JournalCheckpoint, Journaled, Snapshot,
@@ -2454,7 +2457,7 @@ impl<'a> Checker<'a> {
                     );
         }
         let held = (inout)
-            .then(|| access_path(self.ast, &self.tables, iterable))
+            .then(|| Exclusivity::new(self.ast, &self.tables).path(iterable))
             .flatten();
         if !inout {
             let slot = self.reserve_hidden(self.u.resolve(&ty));
@@ -2614,100 +2617,16 @@ impl<'a> Checker<'a> {
         ty
     }
 
-    // ---- exclusivity ----
-
     fn check_exclusivity(&mut self, args: &[ast::Arg], receiver: Option<ExprId>, span: Span) {
-        let path_of =
-            |checker: &Checker, expr: ExprId| access_path(checker.ast, &checker.tables, expr);
-
-        // Each place, paired with the path it names — an expression that names
-        // no path is not one anything here can reason about.
-        let mut taken: Vec<(ExprId, AccessPath)> = Vec::new();
-        let places = receiver
-            .filter(|_| receiver.is_some())
-            .into_iter()
-            .chain(args.iter().filter(|a| a.is_ref).map(|a| a.value));
-        for place in places {
-            if let Some(path) = path_of(self, place) {
-                taken.push((place, path));
-            }
-        }
-        let refs: Vec<AccessPath> = taken.iter().map(|(_, path)| path.clone()).collect();
-
-        for i in 0..refs.len() {
-            for j in i + 1..refs.len() {
-                let left = &refs[i];
-                let right = &refs[j];
-                if left.storage != right.storage {
-                    continue;
-                }
-                if !disjoint(&left.segs, &right.segs) {
-                    self.error(
-                        "exclusivity",
-                        span,
-                        format!(
-                            "`{}` is passed inout twice with overlapping paths — \
-                             two inout paths must be statically disjoint fields",
-                            left.name
-                        ),
-                    );
-                }
-            }
-        }
-
-        // Storage passed inout may not be read elsewhere in the same call —
-        // including inside another `&` argument's own path, where `&xs, &ys[xs.len()]`
-        // reads `xs` while it is being handed over. A place's *own* path is
-        // not such a read: it is evaluated before the call takes anything.
-        if refs.is_empty() {
-            return;
-        }
-        for arg in args.iter().filter(|a| !a.is_ref) {
-            self.check_no_read(arg.value, &refs, None, span, ExclusiveContext::Call);
-        }
-        for (place, own) in &taken {
-            self.check_no_read(*place, &refs, Some(own), span, ExclusiveContext::Call);
-        }
+        let diagnostics = Exclusivity::new(self.ast, &self.tables).call(args, receiver, span);
+        self.tables
+            .extend(|tables| &mut tables.diagnostics, diagnostics);
     }
 
-    /// Reports every access in `expr` that overlaps something passed inout.
-    ///
-    /// `own` is the place this expression *is*, when it is one: its own path
-    /// is not a read of itself.
-    fn check_no_read(
-        &mut self,
-        expr: ExprId,
-        held: &[AccessPath],
-        own: Option<&AccessPath>,
-        call_span: Span,
-        context: ExclusiveContext,
-    ) {
-        let mut hits: Vec<(StorageRoot, String)> = Vec::new();
-        collect_accesses(self.ast, &self.tables, expr, &mut |root, _name, segs| {
-            if let Some(taken) = held
-                .iter()
-                .filter(|taken| {
-                    !own.is_some_and(|mine| {
-                        mine.storage == taken.storage && mine.segs == taken.segs
-                    })
-                })
-                .find(|taken| taken.storage == root && !disjoint(&taken.segs, segs))
-                && !hits.iter().any(|(seen, _)| *seen == root)
-            {
-                hits.push((root, taken.name.clone()));
-            }
-        });
-        for (_, name) in hits {
-            let message = match context {
-                ExclusiveContext::Call => {
-                    format!("`{name}` is passed inout in this call, so it cannot also be read here")
-                }
-                ExclusiveContext::Loop => format!(
-                    "`{name}` is held for mutating iteration, so its collection cannot be accessed inside the loop body"
-                ),
-            };
-            self.error("exclusivity", call_span, message);
-        }
+    fn check_iteration_access(&mut self, body: ExprId, held: &AccessPath) {
+        let diagnostics = Exclusivity::new(self.ast, &self.tables).iteration(body, held);
+        self.tables
+            .extend(|tables| &mut tables.diagnostics, diagnostics);
     }
 
     // ---- type lowering within a body ----
@@ -2971,59 +2890,6 @@ impl<'a> Checker<'a> {
             // written. Reporting the binding's name too is the same mistake
             // twice. A pattern with no expression behind it is a parameter,
             // and those are checked against their written types.
-        }
-    }
-}
-
-/// One step of an access path. Two paths overlap unless a field says they do not.
-#[derive(PartialEq, Clone, Debug)]
-pub enum Seg {
-    Field(String),
-    Index,
-}
-
-#[derive(Clone, Debug)]
-struct AccessPath {
-    storage: StorageRoot,
-    name: String,
-    segs: Vec<Seg>,
-}
-
-#[derive(Clone, Copy)]
-enum ExclusiveContext {
-    Call,
-    Loop,
-}
-
-/// Whether two paths into the same root are statically known not to overlap.
-fn disjoint(a: &[Seg], b: &[Seg]) -> bool {
-    a.iter()
-        .zip(b.iter())
-        .any(|(a, b)| matches!((a, b), (Seg::Field(x), Seg::Field(y)) if x != y))
-}
-
-/// The path an expression names, when it names one at all.
-fn access_path(ast: &ast::Module, tables: &ModuleTables, mut expr: ExprId) -> Option<AccessPath> {
-    let mut segs = Vec::new();
-    loop {
-        match &ast.expr(expr).kind {
-            ExprKind::Name(name) => {
-                segs.reverse();
-                return Some(AccessPath {
-                    storage: *tables.storage_roots.get(&expr)?,
-                    name: name.clone(),
-                    segs,
-                });
-            }
-            ExprKind::Field { base, name, .. } => {
-                segs.push(Seg::Field(name.text.clone()));
-                expr = *base;
-            }
-            ExprKind::Index { base, .. } => {
-                segs.push(Seg::Index);
-                expr = *base;
-            }
-            _ => return None,
         }
     }
 }
