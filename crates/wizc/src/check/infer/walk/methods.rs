@@ -192,8 +192,7 @@ impl<'a> Walk<'a> {
         map_place: Option<(Ty, bool)>,
     ) {
         let place_only = map_place.as_ref().is_some_and(|(_, direct)| !direct);
-        let contextual =
-            checker.candidate_probe.is_none() && !input.syntax.optional && map_place.is_none();
+        let contextual = !checker.probes.active() && !input.syntax.optional && map_place.is_none();
         let base_diagnostics = checker.tables.diagnostics.len();
         let scope = self.transaction(checker, contextual);
         let base = input.base;
@@ -281,9 +280,7 @@ impl<'a> Walk<'a> {
                     ReceiverUse::Inout,
                 );
                 if !read.is_empty() && !place.is_empty() {
-                    if let Some(probe) = &mut checker.candidate_probe {
-                        probe.potential = true;
-                        probe.potential_events += 1;
+                    if checker.probes.potential() {
                         self.result(Ty::Error);
                         return;
                     }
@@ -428,9 +425,7 @@ impl<'a> Walk<'a> {
             .then(|| checker.fn_field(&state.recv_ty, &state.input.name.text))
             .flatten();
         if field.is_some() && !state.candidates.is_empty() {
-            if let Some(probe) = &mut checker.candidate_probe {
-                probe.potential = true;
-                probe.potential_events += 1;
+            if checker.probes.potential() {
                 self.result(Ty::Error);
                 return;
             }

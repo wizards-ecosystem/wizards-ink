@@ -431,7 +431,7 @@ fn finalization_keeps_phase_order_and_order_within_each_phase() {
 fn missing_and_potential_inputs_keep_their_existing_precedence() {
     super::super::tests::with_pair(|checker, fresh| {
         let outcome = checker.probe_call(|candidate| {
-            *candidate.candidate_probe.as_mut().unwrap() = CandidateProbe {
+            *candidate.probes.test_candidate_mut().as_mut().unwrap() = CandidateProbe {
                 potential: true,
                 ..Default::default()
             };
@@ -442,7 +442,7 @@ fn missing_and_potential_inputs_keep_their_existing_precedence() {
         assert!(matches!(outcome.viability, ProbeViability::Invalid));
         checker.assert_same(fresh);
         let outcome = checker.probe_call(|candidate| {
-            *candidate.candidate_probe.as_mut().unwrap() = CandidateProbe {
+            *candidate.probes.test_candidate_mut().as_mut().unwrap() = CandidateProbe {
                 potential: true,
                 missing: true,
                 ..Default::default()

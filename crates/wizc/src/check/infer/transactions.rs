@@ -2,7 +2,7 @@ use super::*;
 
 pub(super) struct Transaction<'a> {
     checkpoint: Option<Checkpoint<'a>>,
-    enclosing_candidate: Option<Option<CandidateProbe>>,
+    enclosing_candidate: Option<probes::SuspendedCandidate>,
 }
 
 impl<'a> Transaction<'a> {
@@ -15,8 +15,7 @@ impl<'a> Transaction<'a> {
 
     pub(super) fn candidate(checker: &mut Checker<'a>) -> Self {
         let mut transaction = Self::new(checker, true);
-        transaction.enclosing_candidate =
-            Some(checker.candidate_probe.replace(CandidateProbe::default()));
+        transaction.enclosing_candidate = Some(checker.probes.enter_candidate());
         transaction
     }
 
@@ -27,7 +26,7 @@ impl<'a> Transaction<'a> {
     pub(super) fn rollback(&mut self, checker: &mut Checker<'a>) {
         if let Some(checkpoint) = self.checkpoint.take() {
             if let Some(candidate) = self.enclosing_candidate.take() {
-                checker.candidate_probe = candidate;
+                checker.probes.restore_candidate(candidate);
             }
             checker.restore(checkpoint);
         }
@@ -36,12 +35,10 @@ impl<'a> Transaction<'a> {
     pub(super) fn commit(&mut self, checker: &mut Checker<'a>) {
         if let Some(checkpoint) = self.checkpoint.take() {
             if let Some(candidate) = self.enclosing_candidate.take() {
-                checker.candidate_probe = candidate;
+                checker.probes.restore_candidate(candidate);
             }
             checker.commit(checkpoint);
-            if !checker.tables.active() {
-                checker.observed_uses = Append::default();
-            }
+            checker.probes.committed(checker.tables.active());
         }
     }
 }

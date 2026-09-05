@@ -116,49 +116,6 @@ fn nested_closure_bodies_use_the_expression_worklist_on_a_default_thread() {
     .unwrap();
 }
 
-#[test]
-fn deep_recovery_walks_keep_source_order_on_a_default_thread() {
-    std::thread::spawn(|| {
-        let world = World::new();
-        let mut ast = ast::Module::default();
-        let first_hole = append_expr(&mut ast, ExprKind::Hole);
-        let name = append_expr(&mut ast, ExprKind::Name("outer".to_owned()));
-        let missing = append_expr(&mut ast, ExprKind::Missing);
-        let last_hole = append_expr(&mut ast, ExprKind::Hole);
-        let mut root = append_expr(
-            &mut ast,
-            ExprKind::Tuple(vec![first_hole, name, missing, last_hole]),
-        );
-        for _ in 0..20_000 {
-            root = append_expr(
-                &mut ast,
-                ExprKind::Block(ast::Block {
-                    stmts: Vec::new(),
-                    tail: Some(root),
-                }),
-            );
-        }
-        let mut holes = Vec::new();
-        let mut saw_missing = false;
-        collect_recovery_marks(&ast, root, &mut holes, &mut saw_missing);
-        assert_eq!(holes, [first_hole, last_hole]);
-        assert!(saw_missing);
-        let mut tables = ModuleTables::default();
-        let declaration = Span::new(100, 105);
-        let mut bindings = RecoveryBindings::default();
-        bindings.push_scope();
-        bindings.bind("outer".to_owned(), vec![declaration]);
-        let mut uses = HashSet::new();
-        let mut checker = Checker::new(&world, ModuleId(0), &ast, &[], &mut tables, vec![], vec![]);
-        assert!(checker.recover_input_expr(root, &mut bindings, &mut uses));
-        assert_eq!(uses, HashSet::from([declaration]));
-        assert_eq!(bindings.resolve("outer"), Some([declaration].as_slice()));
-        assert_eq!(bindings.scopes.len(), 1);
-    })
-    .join()
-    .unwrap();
-}
-
 pub(super) fn with_pair(test: impl for<'a> FnOnce(&mut Checker<'a>, &mut Checker<'a>)) {
     let world = World::new();
     let mut ast = ast::Module::default();
@@ -257,13 +214,12 @@ pub(super) fn mutate(checker: &mut Checker<'_>, step: usize) {
             checker.call_type_args.push((ExprId(0), vec![Ty::Bool]));
         }
         5 => {
-            checker
-                .recovered_inputs
-                .insert(|inputs| inputs, ExprId(0), true);
-            checker
-                .recovered_binding_uses
-                .include(|uses| uses, Span::new(1, 6));
-            checker.candidate_probe = Some(CandidateProbe {
+            checker.probes.recover(recovery::Recovered {
+                missing: true,
+                inputs: vec![(ExprId(0), true)],
+                uses: HashSet::from([Span::new(1, 6)]),
+            });
+            *checker.probes.test_candidate_mut() = Some(CandidateProbe {
                 potential: true,
                 potential_events: 2,
                 missing: true,
@@ -380,13 +336,13 @@ fn a_rejected_probe_cannot_suppress_the_real_type_size_diagnostic() {
 fn nested_candidate_probes_restore_the_enclosing_probe() {
     with_pair(|checker, untouched| {
         checker.probe_call(|outer| {
-            let before = outer.candidate_probe.clone();
+            let before = outer.probes.test_candidate().clone();
             outer.probe_call(|inner| {
-                inner.candidate_probe.as_mut().unwrap().missing = true;
+                inner.probes.test_candidate_mut().as_mut().unwrap().missing = true;
                 inner.push_scope(Span::new(10, 20));
                 inner.mark_used(0, 0);
             });
-            assert_eq!(outer.candidate_probe, before);
+            assert_eq!(*outer.probes.test_candidate(), before);
         });
         checker.assert_same(untouched);
     });
@@ -396,7 +352,7 @@ fn nested_candidate_probes_restore_the_enclosing_probe() {
 fn nested_transactions_retain_the_enclosing_candidate_history_without_copying() {
     with_pair(|checker, untouched| {
         checker.probe_call(|outer| {
-            let probe = outer.candidate_probe.as_mut().unwrap();
+            let probe = outer.probes.test_candidate_mut().as_mut().unwrap();
             probe.tainted_audit.extend(0..4096);
             probe.tainted_expr_tys.extend(0..4096);
             let audit = probe.tainted_audit.as_ptr();
@@ -404,12 +360,17 @@ fn nested_transactions_retain_the_enclosing_candidate_history_without_copying() 
             for _ in 0..64 {
                 {
                     let mut inner = InferenceTxn::new(outer, true);
-                    inner.candidate_probe.as_mut().unwrap().potential = true;
+                    inner
+                        .probes
+                        .test_candidate_mut()
+                        .as_mut()
+                        .unwrap()
+                        .potential = true;
                 }
                 outer.probe_call(|inner| {
-                    inner.candidate_probe.as_mut().unwrap().missing = true;
+                    inner.probes.test_candidate_mut().as_mut().unwrap().missing = true;
                 });
-                let probe = outer.candidate_probe.as_ref().unwrap();
+                let probe = outer.probes.test_candidate().as_ref().unwrap();
                 assert_eq!(probe.tainted_audit.as_ptr(), audit);
                 assert_eq!(probe.tainted_expr_tys.as_ptr(), types);
             }

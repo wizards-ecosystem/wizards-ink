@@ -4,8 +4,8 @@ use std::ops::{Deref, DerefMut};
 mod exclusivity;
 mod obligations;
 mod patterns;
+mod probes;
 mod recovery;
-mod source;
 mod transactions;
 mod walk;
 #[cfg(test)]
@@ -14,7 +14,10 @@ use transactions::InferenceTxn;
 pub use exclusivity::Seg;
 use exclusivity::{AccessPath, Exclusivity};
 use obligations::{Obligations, Phase, Requirement};
-use source::collect_recovery_marks;
+#[cfg(test)]
+use probes::{CandidateProbe, ProbeViability};
+use probes::{ProbeContext, ProbeOutcome, Probed, Probes};
+use recovery::collect_recovery_marks;
 
 use super::transaction::{
     Append, Appended, Cloned, Journal, JournalCheckpoint, Journaled, Snapshot,
@@ -247,142 +250,6 @@ enum CallReceiver {
     Contextual(ExprId),
 }
 
-struct ProbeContext {
-    start: ProbeStart,
-    uses_start: usize,
-    locals: Vec<usize>,
-}
-
-#[derive(Clone, Copy)]
-struct ProbeStart {
-    diagnostics: usize,
-    audit: usize,
-    holes_found: usize,
-    obligations: usize,
-    expr_tys: usize,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum ProbeViability {
-    Invalid,
-    Viable,
-    Potential,
-}
-
-struct ProbeOutcome {
-    viability: ProbeViability,
-    missing: bool,
-    used: Vec<(usize, usize)>,
-}
-
-impl ProbeOutcome {
-    fn is_possible(&self) -> bool {
-        self.viability != ProbeViability::Invalid
-    }
-}
-
-#[derive(Clone, Default, Debug, PartialEq)]
-struct CandidateProbe {
-    potential: bool,
-    potential_events: u32,
-    missing: bool,
-    tainted_audit: Vec<usize>,
-    tainted_expr_tys: Vec<usize>,
-}
-
-struct CandidateCheckpoint {
-    potential: bool,
-    potential_events: u32,
-    missing: bool,
-    tainted_audit: usize,
-    tainted_expr_tys: usize,
-}
-
-struct Candidates;
-
-impl Snapshot<Option<CandidateProbe>> for Candidates {
-    type Saved = Option<CandidateCheckpoint>;
-
-    fn save(value: &mut Option<CandidateProbe>) -> Self::Saved {
-        value.as_ref().map(|probe| {
-            let CandidateProbe {
-                potential,
-                potential_events,
-                missing,
-                tainted_audit,
-                tainted_expr_tys,
-            } = probe;
-            CandidateCheckpoint {
-                potential: *potential,
-                potential_events: *potential_events,
-                missing: *missing,
-                tainted_audit: tainted_audit.len(),
-                tainted_expr_tys: tainted_expr_tys.len(),
-            }
-        })
-    }
-
-    fn restore(value: &mut Option<CandidateProbe>, saved: Self::Saved) {
-        let Some(saved) = saved else {
-            *value = None;
-            return;
-        };
-        let probe = value.as_mut().expect("the enclosing candidate probe");
-        probe.potential = saved.potential;
-        probe.potential_events = saved.potential_events;
-        probe.missing = saved.missing;
-        assert!(probe.tainted_audit.len() >= saved.tainted_audit);
-        assert!(probe.tainted_expr_tys.len() >= saved.tainted_expr_tys);
-        probe.tainted_audit.truncate(saved.tainted_audit);
-        probe.tainted_expr_tys.truncate(saved.tainted_expr_tys);
-    }
-}
-
-#[derive(Default)]
-struct RecoveryBindings {
-    active: HashMap<String, Vec<Vec<Span>>>,
-    scopes: Vec<Vec<String>>,
-}
-
-impl RecoveryBindings {
-    fn push_scope(&mut self) {
-        self.scopes.push(Vec::new());
-    }
-
-    fn pop_scope(&mut self) {
-        for name in self
-            .scopes
-            .pop()
-            .expect("a recovery scope")
-            .into_iter()
-            .rev()
-        {
-            let entries = self.active.get_mut(&name).expect("a recovery binding");
-            entries.pop();
-            if entries.is_empty() {
-                self.active.remove(&name);
-            }
-        }
-    }
-
-    fn bind(&mut self, name: String, mut declarations: Vec<Span>) {
-        declarations.sort_unstable_by_key(|span| (span.start, span.end));
-        declarations.dedup();
-        self.active
-            .entry(name.clone())
-            .or_default()
-            .push(declarations);
-        self.scopes.last_mut().expect("a recovery scope").push(name);
-    }
-
-    fn resolve(&self, name: &str) -> Option<&[Span]> {
-        self.active
-            .get(name)
-            .and_then(|entries| entries.last())
-            .map(Vec::as_slice)
-    }
-}
-
 #[derive(Debug)]
 struct InferenceTables<'a> {
     journal: Journal<ModuleTables>,
@@ -538,10 +405,7 @@ inference_checker! {
         const_mode: bool => Cloned,
         allow_fn_param: bool => Cloned,
         scope_depth: u32 => Cloned,
-        candidate_probe: Option<CandidateProbe> => Candidates,
-        recovered_inputs: Journal<HashMap<ExprId, bool>> => Journaled,
-        recovered_binding_uses: Journal<HashSet<Span>> => Journaled,
-        observed_uses: Append<(usize, usize)> => Appended,
+        probes: Probes => Probed,
         binder: Option<(bool, bool)> => Cloned,
     }
 }
@@ -581,10 +445,7 @@ impl<'a> Checker<'a> {
             scope_depth: 0,
             const_mode: false,
             allow_fn_param: false,
-            candidate_probe: None,
-            recovered_inputs: Journal::default(),
-            recovered_binding_uses: Journal::default(),
-            observed_uses: Append::default(),
+            probes: Probes::default(),
             binder: None,
         }
     }
@@ -662,7 +523,7 @@ impl<'a> Checker<'a> {
 
     fn mark_used(&mut self, body: usize, local: usize) {
         if self.tables.active() {
-            self.observed_uses.push((body, local));
+            self.probes.observe_use(body, local);
         }
         self.bodies.update(
             move |bodies| &mut bodies[body].locals[local].used,
@@ -893,7 +754,7 @@ impl<'a> Checker<'a> {
     }
 
     fn declare(&mut self, name: &str, assignable: bool, is_param: bool, ty: Ty, span: Span) -> u32 {
-        let recovered_use = self.recovered_binding_uses.contains(&span);
+        let recovered_use = self.probes.recovered_use(span);
         let body = self.bodies.last().expect("body");
         let scope = body.scopes.last().expect("scope");
         if name != "_" && scope.iter().any(|(n, _)| n == name) {
@@ -2038,16 +1899,6 @@ impl<'a> Checker<'a> {
         }
     }
 
-    fn probe_start(&self) -> ProbeStart {
-        ProbeStart {
-            diagnostics: self.tables.diagnostics.len(),
-            audit: self.audit.len(),
-            holes_found: self.holes_found.len(),
-            obligations: self.obligations.len(),
-            expr_tys: self.expr_tys.len(),
-        }
-    }
-
     fn apply_used(&mut self, used: &[(usize, usize)]) {
         for &(body, local) in used {
             self.mark_used(body, local);
@@ -2055,46 +1906,36 @@ impl<'a> Checker<'a> {
     }
 
     fn begin_probe(&self) -> ProbeContext {
-        ProbeContext {
-            start: self.probe_start(),
-            uses_start: self.observed_uses.len(),
-            locals: self.bodies.iter().map(|body| body.locals.len()).collect(),
-        }
+        self.probes.begin(
+            probes::Inputs {
+                diagnostics: &self.tables.diagnostics,
+                audit: &self.audit,
+                holes_found: &self.holes_found,
+                obligations: &self.obligations,
+                expr_tys: &self.expr_tys,
+            },
+            self.bodies.iter().map(|body| body.locals.len()).collect(),
+        )
     }
 
     fn finish_probe(&mut self, context: ProbeContext) -> ProbeOutcome {
-        let ProbeContext {
-            start,
-            uses_start,
-            locals,
-        } = context;
-        let probe = self
-            .candidate_probe
-            .take()
-            .expect("an open candidate probe");
-        let viability = if probe.missing {
-            ProbeViability::Invalid
-        } else if self.probe_is_viable(start, &probe) {
-            if probe.potential {
-                ProbeViability::Potential
-            } else {
-                ProbeViability::Viable
-            }
-        } else {
-            ProbeViability::Invalid
-        };
-        let mut used: Vec<_> = self.observed_uses[uses_start..]
-            .iter()
-            .copied()
-            .filter(|&(body, local)| locals.get(body).is_some_and(|length| local < *length))
-            .collect();
-        used.sort_unstable();
-        used.dedup();
-        ProbeOutcome {
-            viability,
-            missing: probe.missing,
-            used,
-        }
+        self.probes.finish(
+            context,
+            probes::Inputs {
+                diagnostics: &self.tables.diagnostics,
+                audit: &self.audit,
+                holes_found: &self.holes_found,
+                obligations: &self.obligations,
+                expr_tys: &self.expr_tys,
+            },
+            probes::Context {
+                world: self.world,
+                module: self.module_id,
+                unifier: &mut self.u,
+                bounds: &self.param_bounds,
+                names: &self.generic_names,
+            },
+        )
     }
 
     #[cfg(test)]
@@ -2108,26 +1949,21 @@ impl<'a> Checker<'a> {
     }
 
     fn recover_call_inputs(&mut self, expr: ExprId, args: &[ast::Arg]) -> bool {
-        if let Some(missing) = self.recovered_inputs.get(&expr) {
-            return *missing;
+        if let Some(missing) = self.probes.recovered_input(expr) {
+            return missing;
         }
-        let (mut bindings, slots) = self.recovery_bindings();
-        let mut uses = HashSet::new();
-        let mut missing = false;
-        for arg in args {
-            missing |= self.recover_input_expr(arg.value, &mut bindings, &mut uses);
-        }
-        self.recovered_inputs.insert(|inputs| inputs, expr, missing);
-        let mut used_slots: Vec<_> = uses
+        let (bindings, slots) = self.recovery_bindings();
+        let report = recovery::Recovery::new(self.world, self.module_id, self.ast)
+            .call(expr, args, bindings);
+        let missing = report.missing;
+        let mut used_slots: Vec<_> = report
+            .uses
             .iter()
             .filter_map(|span| slots.get(span).copied())
             .collect();
         used_slots.sort_unstable();
         used_slots.dedup();
-        for declaration in uses {
-            self.recovered_binding_uses
-                .include(|uses| uses, declaration);
-        }
+        self.probes.recover(report);
         for (body, local) in used_slots {
             if !self.bodies[body].locals[local].used {
                 self.mark_used(body, local);
@@ -2136,8 +1972,8 @@ impl<'a> Checker<'a> {
         missing
     }
 
-    fn recovery_bindings(&self) -> (RecoveryBindings, HashMap<Span, (usize, usize)>) {
-        let mut recovered = RecoveryBindings::default();
+    fn recovery_bindings(&self) -> (recovery::Bindings, HashMap<Span, (usize, usize)>) {
+        let mut recovered = recovery::Bindings::default();
         let mut slots = HashMap::new();
         recovered.push_scope();
         for (body, context) in self.bodies.iter().enumerate() {
@@ -2164,62 +2000,6 @@ impl<'a> Checker<'a> {
             bounds: &self.param_bounds,
             names: &self.generic_names,
         }
-    }
-
-    fn probe_is_viable(&mut self, start: ProbeStart, probe: &CandidateProbe) -> bool {
-        if self.expr_tys[start.expr_tys..]
-            .iter()
-            .enumerate()
-            .any(|(offset, (_, ty))| {
-                matches!(self.u.shallow(ty), Ty::Error)
-                    && probe
-                        .tainted_expr_tys
-                        .binary_search(&(start.expr_tys + offset))
-                        .is_err()
-            })
-        {
-            return false;
-        }
-        let found_holes: Vec<Ty> = self.holes_found[start.holes_found..]
-            .iter()
-            .map(|(_, ty)| ty.clone())
-            .collect();
-        for ty in &found_holes {
-            self.u.mark(ty);
-        }
-
-        if !self.obligations.accepts(
-            self.obligation_context(),
-            start.obligations,
-            Phase::Interpolation,
-        ) {
-            return false;
-        }
-        if self.tables.diagnostics[start.diagnostics..]
-            .iter()
-            .any(|diagnostic| diagnostic.severity == Severity::Error)
-        {
-            return false;
-        }
-        if self.audit[start.audit..]
-            .iter()
-            .enumerate()
-            .any(|(offset, (_, ty))| {
-                !self.u.is_resolved(ty)
-                    && probe
-                        .tainted_audit
-                        .binary_search(&(start.audit + offset))
-                        .is_err()
-            })
-        {
-            return false;
-        }
-        [Phase::Discarded, Phase::HashMembership, Phase::Bounds]
-            .into_iter()
-            .all(|phase| {
-                self.obligations
-                    .accepts(self.obligation_context(), start.obligations, phase)
-            })
     }
 
     fn record_ambiguous_holes(&mut self, args: &[ast::Arg]) {
@@ -2773,14 +2553,7 @@ impl<'a> Checker<'a> {
 
     fn finish(mut self) {
         self.assert_settled();
-        assert!(
-            self.observed_uses.is_empty(),
-            "unowned inference use history"
-        );
-        assert!(
-            self.candidate_probe.is_none(),
-            "a candidate probe was left open"
-        );
+        self.probes.assert_finished();
         // Holes first: they answer about themselves, and what they leave open
         // is marked so that nothing below reports it a second time.
         // Not taken: `hole_inside` reads this below, to keep a hole from
