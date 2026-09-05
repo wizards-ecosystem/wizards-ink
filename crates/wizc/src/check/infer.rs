@@ -771,7 +771,7 @@ impl<'a> Checker<'a> {
     // ---- diagnostics ----
 
     fn fn_field(&mut self, recv: &Ty, name: &str) -> Option<(u32, Ty)> {
-        let Ty::Struct(id, args) = self.u.shallow(recv) else {
+        let Ty::Struct(id, ref args) = self.u.shallow(recv) else {
             return None;
         };
         let (index, field) = self
@@ -782,7 +782,7 @@ impl<'a> Checker<'a> {
             .enumerate()
             .find(|(_, (field, _))| field == name)?;
         let field = field.1.clone();
-        let field = field.instantiate(&args);
+        let field = field.instantiate(args);
         matches!(&field, Ty::Fn(..)).then_some((index as u32, field))
     }
 
@@ -1643,7 +1643,7 @@ impl<'a> Checker<'a> {
         };
 
         let field_ty = match self.u.shallow(&inner) {
-            Ty::Struct(id, args) => {
+            Ty::Struct(id, ref args) => {
                 if self.sealed_struct(id, name.span) {
                     return Ty::Error;
                 }
@@ -1651,7 +1651,7 @@ impl<'a> Checker<'a> {
                 match info.fields.iter().position(|(n, _)| n == &name.text) {
                     Some(idx) => {
                         self.insert_field_res(expr, idx as u32);
-                        info.fields[idx].1.instantiate(&args)
+                        info.fields[idx].1.instantiate(args)
                     }
                     None => {
                         let struct_name = &info.name;
@@ -2147,9 +2147,9 @@ impl<'a> Checker<'a> {
                 "explicit type arguments apply to a directly resolved generic callable, not a stored function value",
             );
         }
-        match self.u.shallow(&callee_ty) {
+        match &mut self.u.shallow(&callee_ty) {
             Ty::Fn(params, ret) => {
-                let sources = self.check_value_args(&params, args, span);
+                let sources = self.check_value_args(params, args, span);
                 self.insert_call_res(
                     expr,
                     CallRes {
@@ -2158,7 +2158,7 @@ impl<'a> Checker<'a> {
                     },
                 );
 
-                (*ret).clone()
+                ret.take()
             }
             // An unresolved callee is a mark, not a wall: the arguments were
             // still written and the mistakes in them are still mistakes
@@ -2172,7 +2172,7 @@ impl<'a> Checker<'a> {
                 Ty::Error
             }
             other => {
-                let shown = display(&self.u.resolve(&other), self.world);
+                let shown = display(&self.u.resolve(other), self.world);
                 self.error(
                     "not-callable",
                     span,
@@ -4363,7 +4363,7 @@ impl<'a> Checker<'a> {
                 // and tells nobody anything.
                 let shown = display(&self.u.resolve(expected), self.world);
                 match self.u.shallow(expected) {
-                    Ty::Tuple(parts) if parts.len() != elems.len() => {
+                    Ty::Tuple(ref parts) if parts.len() != elems.len() => {
                         self.error(
                             "pattern-arity",
                             span,
@@ -4373,7 +4373,7 @@ impl<'a> Checker<'a> {
                                 parts.len()
                             ),
                         );
-                        for (p, ty) in elems.iter().zip(&parts) {
+                        for (p, ty) in elems.iter().zip(parts) {
                             self.bind_pattern(*p, ty, shared);
                         }
                         return;
@@ -4892,8 +4892,8 @@ impl<'a> Checker<'a> {
             return;
         }
         match self.u.shallow(expected) {
-            Ty::Enum(found, targs) if found == enm => {
-                self.bind_variant_pattern(pat, enm, &targs, variant, args, shared);
+            Ty::Enum(found, ref targs) if found == enm => {
+                self.bind_variant_pattern(pat, enm, targs, variant, args, shared);
             }
             Ty::Error | Ty::Never => self.mark_pattern(pat, shared),
             other => {
@@ -4926,8 +4926,8 @@ impl<'a> Checker<'a> {
             return;
         }
         match self.u.shallow(expected) {
-            Ty::Struct(found, targs) if found == structure => {
-                self.bind_struct_pattern(pat, structure, &targs, args, shared, span);
+            Ty::Struct(found, ref targs) if found == structure => {
+                self.bind_struct_pattern(pat, structure, targs, args, shared, span);
             }
             Ty::Error | Ty::Never => self.mark_pattern(pat, shared),
             other => {
@@ -5089,11 +5089,11 @@ impl<'a> Checker<'a> {
         ty: Ty,
     ) -> Option<AccessPath> {
         let span = self.ast.expr(iterable).span;
-        let elem_ty = match (inout, self.u.shallow(&ty)) {
-            (true, Ty::List(elem)) => (*elem).clone(),
+        let elem_ty = match (inout, &mut self.u.shallow(&ty)) {
+            (true, Ty::List(elem)) => elem.take(),
             (true, Ty::Error | Ty::Never) => Ty::Error,
             (true, other) => {
-                let shown = display(&self.u.resolve(&other), self.world);
+                let shown = display(&self.u.resolve(other), self.world);
                 self.error(
                     "inout-for-list",
                     span,
@@ -5101,13 +5101,13 @@ impl<'a> Checker<'a> {
                 );
                 Ty::Error
             }
-            (false, Ty::List(elem)) => (*elem).clone(),
-            (false, Ty::Map(k, v)) => Ty::Tuple(vec![(*k).clone(), (*v).clone()]),
-            (false, Ty::Set(elem) | Ty::Deque(elem)) => (*elem).clone(),
-            (false, Ty::Struct(id, _)) if id == self.world.range => Ty::Int,
+            (false, Ty::List(elem)) => elem.take(),
+            (false, Ty::Map(k, v)) => Ty::Tuple(vec![k.take(), v.take()]),
+            (false, Ty::Set(elem) | Ty::Deque(elem)) => elem.take(),
+            (false, Ty::Struct(id, _)) if *id == self.world.range => Ty::Int,
             (false, Ty::Error | Ty::Never) => Ty::Error,
             (false, other) => {
-                let shown = display(&self.u.resolve(&other), self.world);
+                let shown = display(&self.u.resolve(other), self.world);
                 self.error(
                     "not-iterable",
                     span,
@@ -5213,12 +5213,12 @@ impl<'a> Checker<'a> {
 
     fn place_field(&mut self, expr: ExprId, base_ty: Ty, name: &ast::Name, span: Span) -> Ty {
         let field_ty = match self.u.shallow(&base_ty) {
-            Ty::Struct(id, args) => {
+            Ty::Struct(id, ref args) => {
                 let info = self.world.struct_info(id);
                 match info.fields.iter().position(|(n, _)| n == &name.text) {
                     Some(idx) => {
                         self.insert_field_res(expr, idx as u32);
-                        info.fields[idx].1.instantiate(&args)
+                        info.fields[idx].1.instantiate(args)
                     }
                     None => {
                         let struct_name = info.name.clone();
@@ -5307,13 +5307,13 @@ impl<'a> Checker<'a> {
         while let Some(expr) = pending.pop() {
             ty = match &self.ast.expr(expr).kind {
                 ExprKind::Field { name, .. } => match self.u.shallow(&ty) {
-                    Ty::Struct(id, args) => self
+                    Ty::Struct(id, ref args) => self
                         .world
                         .struct_info(id)
                         .fields
                         .iter()
                         .find(|(n, _)| n == &name.text)
-                        .map(|(_, t)| t.instantiate(&args))
+                        .map(|(_, t)| t.instantiate(args))
                         .unwrap_or(Ty::Error),
                     _ => Ty::Error,
                 },

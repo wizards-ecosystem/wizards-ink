@@ -34,17 +34,21 @@ impl<'a> TypeNode<'a> {
                 Ty::Enum(id, args) => TypeForm::Enum(*id, Cow::Borrowed(args)),
                 _ => TypeForm::Other,
             },
-            Self::Owned(ty) => match ty {
+            Self::Owned(mut ty) => match &mut ty {
                 Ty::Chan(_) => TypeForm::Channel,
                 Ty::Param(_) | Ty::Var(_) | Ty::Error => TypeForm::Unknown,
                 Ty::List(inner) | Ty::Set(inner) | Ty::Deque(inner) | Ty::Heap(inner) => {
-                    TypeForm::Elements(Self::Owned(*inner))
+                    TypeForm::Elements(Self::Owned(inner.take()))
                 }
-                Ty::Map(key, value) => TypeForm::Map(Self::Owned(*key), Self::Owned(*value)),
-                Ty::Tuple(parts) => TypeForm::Tuple(parts.into_iter().map(Self::Owned).collect()),
-                Ty::Task(inner) => TypeForm::Task(Self::Owned(*inner)),
-                Ty::Struct(id, args) => TypeForm::Struct(id, Cow::Owned(args)),
-                Ty::Enum(id, args) => TypeForm::Enum(id, Cow::Owned(args)),
+                Ty::Map(key, value) => {
+                    TypeForm::Map(Self::Owned(key.take()), Self::Owned(value.take()))
+                }
+                Ty::Tuple(parts) => {
+                    TypeForm::Tuple(std::mem::take(parts).into_iter().map(Self::Owned).collect())
+                }
+                Ty::Task(inner) => TypeForm::Task(Self::Owned(inner.take())),
+                Ty::Struct(id, args) => TypeForm::Struct(*id, Cow::Owned(std::mem::take(args))),
+                Ty::Enum(id, args) => TypeForm::Enum(*id, Cow::Owned(std::mem::take(args))),
                 _ => TypeForm::Other,
             },
         }

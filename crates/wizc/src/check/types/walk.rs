@@ -180,39 +180,7 @@ impl PartialEq for Ty {
 }
 
 pub(super) fn discard(types: impl IntoIterator<Item = Ty>) {
-    let mut pending = Vec::new();
-    for ty in types {
-        pending.push(ty);
-        while let Some(ty) = pending.pop() {
-            match ty {
-                Ty::Tuple(items) | Ty::Struct(_, items) | Ty::Enum(_, items) => {
-                    pending.extend(items)
-                }
-                Ty::List(inner)
-                | Ty::Set(inner)
-                | Ty::Deque(inner)
-                | Ty::Heap(inner)
-                | Ty::Task(inner)
-                | Ty::Chan(inner) => pending.push(*inner),
-                Ty::Map(key, value) => {
-                    pending.push(*value);
-                    pending.push(*key);
-                }
-                Ty::Fn(params, ret) => {
-                    pending.push(*ret);
-                    pending.extend(params);
-                }
-                Ty::Int
-                | Ty::Float
-                | Ty::Bool
-                | Ty::Str
-                | Ty::Never
-                | Ty::Error
-                | Ty::Param(_)
-                | Ty::Var(_) => {}
-            }
-        }
-    }
+    types.into_iter().for_each(drop);
 }
 
 enum Print<'a> {

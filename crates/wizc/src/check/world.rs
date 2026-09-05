@@ -1087,36 +1087,36 @@ impl World {
         let mut seen_structs = HashSet::new();
         let mut seen_enums = HashSet::new();
         let mut work = vec![ty.clone()];
-        while let Some(ty) = work.pop() {
-            match ty {
-                Ty::Tuple(parts) => work.extend(parts),
+        while let Some(mut ty) = work.pop() {
+            match &mut ty {
+                Ty::Tuple(parts) => work.extend(std::mem::take(parts)),
                 Ty::List(inner) | Ty::Set(inner) | Ty::Deque(inner) | Ty::Heap(inner) => {
-                    work.push(*inner)
+                    work.push(inner.take())
                 }
                 Ty::Map(key, value) => {
-                    work.push(*key);
-                    work.push(*value);
+                    work.push(key.take());
+                    work.push(value.take());
                 }
                 Ty::Struct(id, args) => {
                     work.extend(args.iter().cloned());
-                    let info = self.struct_info(id);
+                    let info = self.struct_info(*id);
                     if info.is_resource {
                         if let Some(close) = info.close {
                             found.insert(close);
                         }
-                    } else if seen_structs.insert(id) {
-                        work.extend(info.fields.iter().map(|(_, ty)| ty.instantiate(&args)));
+                    } else if seen_structs.insert(*id) {
+                        work.extend(info.fields.iter().map(|(_, ty)| ty.instantiate(args)));
                     }
                 }
                 Ty::Enum(id, args) => {
                     work.extend(args.iter().cloned());
-                    if seen_enums.insert(id) {
+                    if seen_enums.insert(*id) {
                         work.extend(
-                            self.enum_info(id)
+                            self.enum_info(*id)
                                 .variants
                                 .iter()
                                 .flat_map(|(_, payload)| payload)
-                                .map(|ty| ty.instantiate(&args)),
+                                .map(|ty| ty.instantiate(args)),
                         );
                     }
                 }
@@ -4110,18 +4110,12 @@ mod tests {
                     wrapped = Ty::Enum(world.option, vec![wrapped]);
                 }
                 assert!(world.holds_resource(&wrapped));
-                while let Ty::Enum(_, mut args) = wrapped {
-                    wrapped = args.pop().expect("the test builds unary Options");
-                }
 
                 let mut buried = resource;
                 for _ in 0..100_000 {
                     buried = Ty::List(Box::new(buried));
                 }
                 assert!(world.holds_resource(&buried));
-                while let Ty::List(inner) = buried {
-                    buried = *inner;
-                }
             })
             .expect("small-stack resource worker starts")
             .join()

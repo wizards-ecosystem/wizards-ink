@@ -1423,17 +1423,17 @@ impl Session {
         for expr in projections.into_iter().rev() {
             ty = match &module.expr(expr).kind {
                 ast::ExprKind::Field { name, .. } => {
-                    let Ty::Struct(id, args) = ty else {
+                    let Ty::Struct(id, args) = &ty else {
                         return None;
                     };
                     self.checked
                         .world
-                        .struct_info(id)
+                        .struct_info(*id)
                         .fields
                         .iter()
                         .find(|(field, _)| field == &name.text)?
                         .1
-                        .instantiate(&args)
+                        .instantiate(args)
                 }
                 ast::ExprKind::Index { .. } => {
                     let kind = tables.index_kind.get(&expr).copied();
@@ -2970,10 +2970,6 @@ mod tests {
             assert!(hole_shape_matches(&candidate, &expected));
             assert!(hole_shape_matches(&expected, &candidate));
             assert!(!hole_shape_matches(&candidate, &Ty::Bool));
-            while let (Ty::List(a), Ty::List(b)) = (candidate, expected) {
-                candidate = *a;
-                expected = *b;
-            }
         })
         .join()
         .expect("hole matching fits the ordinary thread stack");
@@ -2990,9 +2986,6 @@ mod tests {
                     ty = Ty::List(Box::new(ty));
                 }
                 assert_eq!(referenced_types(&ty), vec![expected]);
-                while let Ty::List(inner) = ty {
-                    ty = *inner;
-                }
             })
             .expect("small-stack API worker starts")
             .join()

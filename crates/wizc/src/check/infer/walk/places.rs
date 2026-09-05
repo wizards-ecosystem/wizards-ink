@@ -92,32 +92,36 @@ impl<'a> Walk<'a> {
         write: bool,
         span: Span,
     ) {
-        match checker.u.shallow(&base_ty) {
-            Ty::List(elem) => {
+        let mut container = checker.u.shallow(&base_ty);
+        match &mut container {
+            Ty::List(_) => {
                 self.next(move |checker, walk| {
                     let ty = walk.take();
                     if matches!(checker.u.shallow(&ty), Ty::Struct(id, _) if id == checker.world.range) {
                         checker.insert_index_kind(expr, IndexKind::ListSlice);
-                        walk.result(Ty::List(elem));
+                        walk.result(container);
                     } else {
                         checker.unify_at(&ty, &Ty::Int, checker.ast.expr(index).span, "a list index");
                         checker.insert_index_kind(expr, IndexKind::ListIndex);
-                        walk.result(*elem);
+                        let Ty::List(elem) = &mut container else { unreachable!() };
+                        walk.result(elem.take());
                     }
                 });
                 self.infer(index, None);
             }
             Ty::Map(key, value) => {
+                let key = key.take();
+                let value = value.take();
                 self.next(move |checker, walk| {
                     walk.take();
                     checker.insert_index_kind(expr, IndexKind::MapKey);
                     walk.result(if write {
-                        *value
+                        value
                     } else {
-                        checker.world.option_of(*value)
+                        checker.world.option_of(value)
                     });
                 });
-                self.infer(index, Some(*key));
+                self.infer(index, Some(key));
             }
             Ty::Str => {
                 self.next(move |checker, walk| {
@@ -144,7 +148,7 @@ impl<'a> Walk<'a> {
                 self.result(Ty::Error);
             }
             other => {
-                let shown = display(&checker.u.resolve(&other), checker.world);
+                let shown = display(&checker.u.resolve(other), checker.world);
                 checker.error("bad-index", span, format!("{shown} is not indexable"));
                 self.result(Ty::Error);
             }

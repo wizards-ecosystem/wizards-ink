@@ -1,3 +1,4 @@
+mod drop;
 mod walk;
 
 use walk::{Rewrite, discard, rebuild};
@@ -49,6 +50,10 @@ pub enum Ty {
 }
 
 impl Ty {
+    pub(crate) fn take(&mut self) -> Ty {
+        std::mem::replace(self, Ty::Error)
+    }
+
     pub fn unit() -> Ty {
         Ty::Tuple(Vec::new())
     }
@@ -249,23 +254,20 @@ impl Unifier {
         };
         let mut pending = vec![(originals.0.clone(), originals.1.clone())];
         while let Some((a, b)) = pending.pop() {
-            let a = if matches!(a, Ty::Var(_)) {
+            let mut a = if matches!(a, Ty::Var(_)) {
                 self.shallow(&a)
             } else {
                 a
             };
-            let b = if matches!(b, Ty::Var(_)) {
+            let mut b = if matches!(b, Ty::Var(_)) {
                 self.shallow(&b)
             } else {
                 b
             };
-            let compatible = match (a, b) {
-                (Ty::Error | Ty::Never, other) | (other, Ty::Error | Ty::Never) => {
-                    discard([other]);
-                    true
-                }
+            let compatible = match (&mut a, &mut b) {
+                (Ty::Error | Ty::Never, _) | (_, Ty::Error | Ty::Never) => true,
                 (Ty::Var(x), Ty::Var(y)) if x == y => true,
-                (Ty::Var(var), ty) | (ty, Ty::Var(var)) => match self.bind(var, ty) {
+                (Ty::Var(var), ty) | (ty, Ty::Var(var)) => match self.bind(*var, ty.take()) {
                     Ok(()) => true,
                     Err((left, right)) => {
                         discard([left, right]);
@@ -278,7 +280,7 @@ impl Unifier {
                 | (Ty::Str, Ty::Str) => true,
                 (Ty::Param(x), Ty::Param(y)) if x == y => true,
                 (Ty::Tuple(xs), Ty::Tuple(ys)) if xs.len() == ys.len() => {
-                    schedule_pairs(&mut pending, xs, ys);
+                    schedule_pairs(&mut pending, std::mem::take(xs), std::mem::take(ys));
                     true
                 }
                 (Ty::List(x), Ty::List(y))
@@ -287,31 +289,28 @@ impl Unifier {
                 | (Ty::Heap(x), Ty::Heap(y))
                 | (Ty::Task(x), Ty::Task(y))
                 | (Ty::Chan(x), Ty::Chan(y)) => {
-                    pending.push((*x, *y));
+                    pending.push((x.take(), y.take()));
                     true
                 }
                 (Ty::Map(xk, xv), Ty::Map(yk, yv)) => {
-                    pending.push((*xv, *yv));
-                    pending.push((*xk, *yk));
+                    pending.push((xv.take(), yv.take()));
+                    pending.push((xk.take(), yk.take()));
                     true
                 }
                 (Ty::Fn(xp, xr), Ty::Fn(yp, yr)) if xp.len() == yp.len() => {
-                    pending.push((*xr, *yr));
-                    schedule_pairs(&mut pending, xp, yp);
+                    pending.push((xr.take(), yr.take()));
+                    schedule_pairs(&mut pending, std::mem::take(xp), std::mem::take(yp));
                     true
                 }
                 (Ty::Struct(x, xa), Ty::Struct(y, ya)) if x == y => {
-                    schedule_pairs(&mut pending, xa, ya);
+                    schedule_pairs(&mut pending, std::mem::take(xa), std::mem::take(ya));
                     true
                 }
                 (Ty::Enum(x, xa), Ty::Enum(y, ya)) if x == y => {
-                    schedule_pairs(&mut pending, xa, ya);
+                    schedule_pairs(&mut pending, std::mem::take(xa), std::mem::take(ya));
                     true
                 }
-                (left, right) => {
-                    discard([left, right]);
-                    false
-                }
+                _ => false,
             };
             if !compatible {
                 discard(pending.into_iter().flat_map(|(left, right)| [left, right]));
