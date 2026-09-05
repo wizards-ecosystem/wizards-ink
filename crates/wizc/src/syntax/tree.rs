@@ -4,16 +4,16 @@ use crate::syntax::lexer::Lexed;
 use crate::syntax::token::{Token, TokenKind};
 use serde::Serialize;
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, salsa::Update)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize)]
 pub struct NodeId(pub u32);
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, salsa::Update)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize)]
 pub enum Child {
     Node(NodeId),
     Token(u32),
 }
 
-#[derive(Clone, PartialEq, Eq, Debug, Serialize, salsa::Update)]
+#[derive(Clone, PartialEq, Eq, Debug, Serialize)]
 pub struct Node {
     pub kind: NodeKind,
     pub span: Span,
@@ -22,7 +22,7 @@ pub struct Node {
 
 /// Lossless: the root holds every lexed token exactly once, in source order.
 /// Node spans cover significant tokens only, so diagnostics never underline trivia.
-#[derive(Clone, PartialEq, Eq, Debug, Serialize, salsa::Update)]
+#[derive(Clone, PartialEq, Eq, Debug, Serialize)]
 pub struct SyntaxTree {
     pub nodes: Vec<Node>,
     pub root: NodeId,

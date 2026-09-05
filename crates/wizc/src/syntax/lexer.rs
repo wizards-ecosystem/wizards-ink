@@ -2,7 +2,7 @@ use crate::diagnostics::{Applicability, Diagnostic, TextEdit};
 use crate::span::Span;
 use crate::syntax::token::{Token, TokenKind, keyword};
 
-#[derive(Clone, PartialEq, Eq, Debug, salsa::Update)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Lexed {
     pub tokens: Vec<Token>,
     pub diagnostics: Vec<Diagnostic>,

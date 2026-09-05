@@ -2,21 +2,21 @@ use crate::span::Span;
 use line_index::LineIndex;
 use serde::Serialize;
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, salsa::Update)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Severity {
     Error,
     Warning,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, salsa::Update)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Applicability {
     MachineApplicable,
     MaybeIncorrect,
 }
 
-#[derive(Clone, PartialEq, Eq, Hash, Debug, Serialize, salsa::Update)]
+#[derive(Clone, PartialEq, Eq, Hash, Debug, Serialize)]
 pub struct TextEdit {
     pub span: Span,
     pub replacement: String,
@@ -56,20 +56,20 @@ pub fn apply(source: &str, edits: &[TextEdit]) -> Option<String> {
     Some(out)
 }
 
-#[derive(Clone, PartialEq, Eq, Hash, Debug, Serialize, salsa::Update)]
+#[derive(Clone, PartialEq, Eq, Hash, Debug, Serialize)]
 pub struct FixIt {
     pub message: String,
     pub edits: Vec<TextEdit>,
     pub applicability: Applicability,
 }
 
-#[derive(Clone, PartialEq, Eq, Hash, Debug, Serialize, salsa::Update)]
+#[derive(Clone, PartialEq, Eq, Hash, Debug, Serialize)]
 pub struct Label {
     pub span: Span,
     pub message: String,
 }
 
-#[derive(Clone, PartialEq, Eq, Hash, Debug, Serialize, salsa::Update)]
+#[derive(Clone, PartialEq, Eq, Hash, Debug, Serialize)]
 pub struct Diagnostic {
     pub code: &'static str,
     pub severity: Severity,

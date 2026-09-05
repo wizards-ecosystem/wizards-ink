@@ -1,0 +1,51 @@
+{
+  "atomic": {
+    "compiler_inputs": 1552,
+    "initial_full_gate": {
+      "failed": 0,
+      "groups": 67,
+      "ignored": 3,
+      "passed": 1523
+    },
+    "revised_full_gate": {
+      "failed": 0,
+      "groups": 67,
+      "ignored": 3,
+      "passed": 1523
+    },
+    "revised_protocol_acceptance": {
+      "reports": 15,
+      "required_site": "query.edit",
+      "tests_passed": 1
+    },
+    "source_paths": 6
+  },
+  "base": "7ae3565d3df32b781980f3793d98694a20127b96",
+  "logical_file_count": 234,
+  "logical_raw_bytes": 12654469,
+  "object_stored_bytes": 1125399,
+  "owner_manifests": {
+    "atomic-edits": {
+      "logical_name": "atomic-edits/review-manifest.json",
+      "sha256": "a3150c995255cff3e534b204cace6b55f338d8fbfabd986630c97d88ec25ad9b"
+    },
+    "atomic-edits-revised": {
+      "logical_name": "atomic-edits-revised/review-manifest.json",
+      "sha256": "f1aaa1f73b8b3e306299edbf5aa879101671fdfd9adf293d3ff17211c1334b8a"
+    }
+  },
+  "salsa": {
+    "compiler_inputs": 1548,
+    "full_gate": {
+      "failed": 0,
+      "groups": 67,
+      "ignored": 3,
+      "passed": 1515
+    },
+    "source_paths": 10
+  },
+  "schema_version": 1,
+  "scope": "Two independently reviewed isolated components at common base 7ae3565; their integration and combined gate are outside this archive.",
+  "unique_object_count": 130,
+  "unique_raw_bytes": 3933296
+}

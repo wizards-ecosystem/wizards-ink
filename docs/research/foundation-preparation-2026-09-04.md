@@ -9,8 +9,10 @@ working-tree preparation and are not evidence from an immutable release candidat
 
 ## Latest preparation evidence
 
-The [semantic-check record](semantic-oracles-2026-09-05.md) is the latest compiler
-checkpoint in this record. It combines independent Core and scalar expectations,
+The [editor-publication record](editor-publication-2026-09-05.md) is the latest compiler
+checkpoint in this record. It combines transactional editor updates and the Salsa
+dependency migration with the preceding
+[semantic checks](semantic-oracles-2026-09-05.md): independent Core/scalar expectations,
 ownership-pass relations and structural bytecode validation. The
 [audit report](../../evals/leetcode/REPORT.md#latest-complete-preparation-run) identifies
 the latest complete algorithm run and its exact compiler inputs. Earlier observations

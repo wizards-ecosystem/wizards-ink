@@ -38,18 +38,22 @@ than a maturity claim ([tooling](docs/design/tooling.md)).
 | Concurrency | Green tasks, scopes, channels, cancellation, deterministic simulation | One host thread; no shared mutable state; VM only |
 | Collections | Insertion-ordered maps and sets over one tombstoned representation | Maps never reach the native tier by design |
 | Tooling | Every command in the [CLI reference](site/src/content/docs/reference/cli.md); `wzi --help` at the same revision is the fact | No released editor integration |
+| Editor publication | Prepared updates publish all affected programs and authoritative buffers together; dropped candidates preserve the published revision | [Verified input reuse and rollback](docs/research/editor-publication-2026-09-05.md); compiler work/byte budgets and cancellation remain open |
 | Portable bytecode | A verified, budgeted scalar contract and a detached runner | A closed subset, not the whole language |
 
-Every accepted example is compiler-tested on Linux, macOS, and Windows, and Ubuntu
-additionally checks each one through the public CLI rather than the library. A nightly soak
-runs the generated differential suite and the both-backend rehearsal.
+CI defines accepted-example checks for Linux, macOS and Windows, with an additional
+Ubuntu CLI check and a nightly differential/rehearsal soak. The
+[latest local preparation](docs/research/editor-publication-2026-09-05.md#combined-validation)
+passes on Windows GNU. Inspected hosted jobs were refused before any step ran because
+of account payment/spending restrictions; current platform qualification remains open.
 
 ## Implemented but experimental or incomplete
 
 - **Native tier.** Cranelift lowering executes hot regions and is covered by
   VM/native differential tests, but there is no user-facing native-output command.
 - **Query spine routing.** The CLI and the shared service both run on the persistent query
-  spine. Finer-grained checker invalidation is later tooling work in the
+  spine, with atomic preparation/publication and the reviewed Salsa 0.28.2 migration.
+  Finer-grained checker invalidation is later tooling work in the
   [program map](ROADMAP.md#program-map).
 - **Compiler-question catalogue.** The service and MCP share one catalogue; LSP maps the
   editor operations it supports. One answer differs in precision: catalogued `members`

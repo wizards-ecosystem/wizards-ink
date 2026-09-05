@@ -21,6 +21,8 @@ dispositions below.
 
 | Report | Pillar stress-tested | Biggest findings |
 | --- | --- | --- |
+| [editor-publication-2026-09-05.md](editor-publication-2026-09-05.md) | Atomic editor updates and Salsa 0.28.2 query ownership | Prepared Session/service publication, bounded input reuse and required dependency API migration; combined tests pass while compiler budgets and cancellation remain open |
+| [worktree-consolidation-2026-09-05.md](worktree-consolidation-2026-09-05.md) | Parallel implementation, comparison worktrees and final history retention | Identifies all 18 sibling folders at the checkpoint; distinguishes integrated work, active work and evidence-only variants, with retained source dispositions before cleanup |
 | [syntax-style-archive-2026-09-05.md](syntax-style-archive-2026-09-05.md) | Historical root LeetCode syntax study, archived without changing its contents | WZA-007 disposition: current readers use the spec and gated acceptance corpus; algorithm evaluation continues in the evidence-bearing audit suite |
 | [effects.md](effects.md) | Dial-3 effects, implicit polymorphism, `suspend` | Function types need an effect component at data boundaries; `suspend` must be tracked but never displayed; mocking via capability values, not continuation handlers |
 | [memory.md](memory.md) | The RC engine's algorithms and failure modes | Confinement is per *green thread*, not OS thread; drop-guided frame-limited reuse supersedes original Perceus; move-on-unique channel sends; iterative drop |

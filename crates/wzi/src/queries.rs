@@ -15,6 +15,10 @@ use std::path::{Path, PathBuf};
 use serde_json::{Value, json};
 use wizc::api::Session;
 
+#[path = "queries/edit.rs"]
+mod edit;
+use edit::BufferChange;
+
 /// A workspace: one session per program the client has opened. An editor has
 /// several files open at once, and opening the second must not blind the
 /// server to the first.
@@ -345,59 +349,10 @@ impl Service {
     /// Opens a program from source the client is holding, which may never have
     /// been written to disk.
     pub fn open_buffer(&mut self, file: &str, source: String) -> Result<(), String> {
-        let current_source = source.clone();
-        let previous = self.set_buffer(file, source);
-        let affected = self.affected(file);
-        if !affected.is_empty() {
-            let needs_anchor = !self
-                .programs
-                .iter()
-                .any(|program| program.target.is_document(file))
-                && !affected
-                    .iter()
-                    .any(|index| matches!(self.programs[*index].target, ProgramTarget::Project(_)));
-            let anchor = if needs_anchor {
-                let target = if wizc::project::is_virtual_uri(file) {
-                    ProgramTarget::Virtual(file.to_string())
-                } else {
-                    ProgramTarget::File(PathBuf::from(file))
-                };
-                let session = match self.load_target(&target) {
-                    Ok(session) => session,
-                    Err(error) => {
-                        self.restore_buffer(file, previous);
-                        return Err(error.message);
-                    }
-                };
-                Some(OpenProgram { target, session })
-            } else {
-                None
-            };
-            if let Err(error) = self.update(&affected, file, &current_source) {
-                self.restore_buffer(file, previous);
-                return Err(error);
-            }
-            self.current = self.preferred(&affected);
-            if let Some(anchor) = anchor {
-                self.programs.push(anchor);
-            }
-            return Ok(());
-        }
-        let target = if wizc::project::is_virtual_uri(file) {
-            ProgramTarget::Virtual(file.to_string())
-        } else {
-            ProgramTarget::File(PathBuf::from(file))
-        };
-        let session = match self.load_target(&target) {
-            Ok(session) => session,
-            Err(error) => {
-                self.restore_buffer(file, previous);
-                return Err(error.message);
-            }
-        };
-        self.programs.push(OpenProgram { target, session });
-        self.current = Some(self.programs.len() - 1);
-        Ok(())
+        self.change_buffer(BufferChange::Open {
+            file: file.to_string(),
+            source,
+        })
     }
 
     /// Forgets a document the client closed.
@@ -406,28 +361,9 @@ impl Service {
     /// peeked at must not take the file that imports it, which is still open
     /// in front of the user.
     pub fn close(&mut self, file: &str) -> Result<(), String> {
-        let affected: Vec<usize> = self
-            .programs
-            .iter()
-            .enumerate()
-            .filter_map(|(index, program)| {
-                (!program.target.is_document(file) && program.affects(file)).then_some(index)
-            })
-            .collect();
-        let previous = self.take_buffer(file);
-        if let Err(error) = self.refresh(&affected) {
-            if let Some(previous) = previous {
-                self.buffers.push(previous);
-            }
-            return Err(error);
-        }
-        self.programs
-            .retain(|program| !program.target.is_document(file));
-        self.current = None;
-        if !self.programs.is_empty() {
-            self.current = Some(self.programs.len() - 1);
-        }
-        Ok(())
+        self.change_buffer(BufferChange::Close {
+            file: file.to_string(),
+        })
     }
 
     fn find(&self, file: &str) -> Option<usize> {
@@ -450,102 +386,6 @@ impl Service {
             .enumerate()
             .filter_map(|(index, program)| program.affects(file).then_some(index))
             .collect()
-    }
-
-    fn preferred(&self, affected: &[usize]) -> Option<usize> {
-        self.current
-            .filter(|current| affected.contains(current))
-            .or_else(|| affected.last().copied())
-    }
-
-    fn set_buffer(&mut self, file: &str, source: String) -> Option<(String, String)> {
-        if let Some(buffer) = self
-            .buffers
-            .iter_mut()
-            .find(|(open, _)| wizc::project::same_file(open, file))
-        {
-            Some(std::mem::replace(buffer, (file.to_string(), source)))
-        } else {
-            self.buffers.push((file.to_string(), source));
-            None
-        }
-    }
-
-    fn restore_buffer(&mut self, file: &str, previous: Option<(String, String)>) {
-        match previous {
-            Some(previous) => {
-                if let Some(buffer) = self
-                    .buffers
-                    .iter_mut()
-                    .find(|(open, _)| wizc::project::same_file(open, file))
-                {
-                    *buffer = previous;
-                } else {
-                    self.buffers.push(previous);
-                }
-            }
-            None => self
-                .buffers
-                .retain(|(open, _)| !wizc::project::same_file(open, file)),
-        }
-    }
-
-    fn take_buffer(&mut self, file: &str) -> Option<(String, String)> {
-        let index = self
-            .buffers
-            .iter()
-            .position(|(open, _)| wizc::project::same_file(open, file))?;
-        Some(self.buffers.remove(index))
-    }
-
-    fn refresh(&mut self, affected: &[usize]) -> Result<(), String> {
-        let mut replacements = Vec::with_capacity(affected.len());
-        for &index in affected {
-            let target = self.programs[index].target.clone();
-            let next = self.load_target(&target).map_err(|error| error.message)?;
-            replacements.push((index, next));
-        }
-        for (index, next) in replacements {
-            self.programs[index].session.refresh_from(next);
-        }
-        Ok(())
-    }
-
-    fn update(&mut self, affected: &[usize], file: &str, source: &str) -> Result<(), String> {
-        let mut direct = Vec::new();
-        let mut reload = Vec::new();
-        for &index in affected {
-            let session = &self.programs[index].session;
-            if session.source(file).is_none() {
-                reload.push(index);
-                continue;
-            }
-            let graph_changes = matches!(self.programs[index].target, ProgramTarget::File(_))
-                && session.local_imports(file)
-                    != session.local_imports_after_edit(file, source.to_string());
-            if graph_changes {
-                reload.push(index);
-            } else {
-                direct.push(index);
-            }
-        }
-
-        let mut replacements = Vec::with_capacity(reload.len());
-        for &index in &reload {
-            let target = self.programs[index].target.clone();
-            let next = self.load_target(&target).map_err(|error| error.message)?;
-            replacements.push((index, next));
-        }
-        for index in direct {
-            assert!(
-                self.programs[index].session.edit(file, source.to_string()),
-                "classified source remains open"
-            );
-        }
-        for (index, next) in replacements {
-            self.programs[index].session.refresh_from(next);
-        }
-        Ok(())
     }
 
     /// Runs one query. `Err` is a message for the client, never a panic: a
@@ -663,15 +503,21 @@ impl Service {
                     return Ok(json!({ "files": self.programs[index].session.files() }));
                 }
                 let session = self.load_target(&target).map_err(|error| error.message)?;
-                if matches!(&target, ProgramTarget::Project(_)) {
-                    self.programs.retain(|program| match &program.target {
-                        ProgramTarget::File(entry) => {
+                let files = session.files();
+                let retained: Vec<_> = self
+                    .programs
+                    .iter()
+                    .map(|program| match (&target, &program.target) {
+                        (ProgramTarget::Project(_), ProgramTarget::File(entry)) => {
                             session.index_of(&entry.to_string_lossy()).is_none()
                         }
-                        ProgramTarget::Project(_) | ProgramTarget::Virtual(_) => true,
-                    });
-                }
-                let files = session.files();
+                        _ => true,
+                    })
+                    .collect();
+                self.programs.reserve(1);
+                let mut retained = retained.into_iter();
+                self.programs
+                    .retain(|_| retained.next().expect("prepared membership"));
                 self.programs.push(OpenProgram { target, session });
                 self.current = Some(self.programs.len() - 1);
                 Ok(json!({ "files": files }))
@@ -680,16 +526,10 @@ impl Service {
                 let file = value_text(params.get("file").ok_or("edit needs `file`")?, "file")?;
                 let source =
                     value_text(params.get("source").ok_or("edit needs `source`")?, "source")?;
-                let affected = self.affected(file);
-                if affected.is_empty() {
-                    return Err(format!("`{file}` is not open"));
-                }
-                let previous = self.set_buffer(file, source.to_string());
-                if let Err(error) = self.update(&affected, file, source) {
-                    self.restore_buffer(file, previous);
-                    return Err(error);
-                }
-                self.current = self.preferred(&affected);
+                self.change_buffer(BufferChange::Edit {
+                    file: file.to_string(),
+                    source: source.to_string(),
+                })?;
                 Ok(json!({ "ok": true }))
             }
             QueryKind::Diagnostics => {

@@ -12,7 +12,6 @@ use std::path::Path;
 use std::sync::Arc;
 
 use line_index::{LineIndex, TextSize};
-use salsa::Setter;
 use serde::Serialize;
 
 use crate::ast::{self, ExprId};
@@ -28,7 +27,11 @@ use crate::span::Span;
 use crate::syntax::token::TokenKind;
 use crate::{ModuleFile, Program, QueryCounts, RootDatabase, SourceFile};
 
+mod edit;
 mod rename;
+
+use edit::InputSlots;
+pub use edit::PreparedSessionEdit;
 
 pub use rename::{FileRename, RenameFailure, WorkspaceChange, WorkspaceEdits};
 
@@ -38,8 +41,8 @@ pub struct Session {
     pub checked: Arc<Checked>,
     pub entry: usize,
     db: RootDatabase,
-    program: Program,
-    module_files: Vec<ModuleFile>,
+    program: InputSlots<Program>,
+    module_files: Vec<InputSlots<ModuleFile>>,
     revisions: Vec<u64>,
     complete_project: bool,
 }
@@ -443,8 +446,8 @@ impl Session {
             checked,
             entry,
             db,
-            program,
-            module_files,
+            program: InputSlots::new(program),
+            module_files: module_files.into_iter().map(InputSlots::new).collect(),
             revisions,
             complete_project,
         }
@@ -452,42 +455,19 @@ impl Session {
 
     /// Re-checks after an edit through the persistent query database.
     pub fn edit(&mut self, file: &str, source: String) -> bool {
-        #[cfg(feature = "stack-profile")]
-        crate::stack_profile::sample("query.edit");
-        let Some(index) = self.index_of(file) else {
+        let Some(prepared) = self.prepare_edit(file, source) else {
             return false;
         };
-        let changed = self.modules[index].source != source;
-        if !changed {
-            return true;
-        }
-        let source_file = self.module_files[index].source(&self.db);
-        source_file.set_text(&mut self.db).to(source);
-        self.modules[index] = (*crate::analyze(&self.db, self.module_files[index])).clone();
-        self.revisions[index] = self.revisions[index].saturating_add(u64::from(changed));
-        self.checked = crate::check_program(&self.db, self.program);
+        prepared.commit();
         true
     }
 
     /// Replaces a rebuilt program while retaining per-file revision stamps.
-    pub fn refresh_from(&mut self, mut next: Session) {
-        next.revisions = next
-            .modules
-            .iter()
-            .map(|module| {
-                self.modules
-                    .iter()
-                    .position(|old| project::same_file(&old.path, &module.path))
-                    .map(|index| {
-                        self.revisions[index]
-                            .saturating_add(u64::from(self.modules[index].source != module.source))
-                    })
-                    .unwrap_or(0)
-            })
-            .collect();
-        *self = next;
+    pub fn refresh_from(&mut self, next: Session) {
+        self.prepare_refresh(next).commit();
     }
 
+    /// Actual query work, including preparations that were later discarded.
     pub fn query_counts(&self) -> QueryCounts {
         self.db.query_counts()
     }

@@ -10,6 +10,23 @@ needed for the final assessment.
 
 ## Latest complete preparation run
 
+The [editor/Salsa preparation run](results/editor-salsa-reviewed82-2026-09-05.json)
+passes all 82 files and 390 test blocks per backend at 120 seconds per subprocess.
+All 328 processes finish successfully. Its 1,555 compiler inputs match the combined
+1,526-pass Rust gate on base `f5da982` plus sixteen reviewed editor/dependency files.
+The [combined evidence](../../docs/research/artifacts/editor-salsa-combined-f5da982/README.md)
+binds source composition, gates, binary provenance and process/reconciliation readback.
+The [dated manifest](results/editor-salsa-f5da982-manifest.json) preserves all 560
+earlier observations and adds 82, bringing the history to 642. No source drift,
+failure, panic, timeout or backend disagreement was recorded. The catalog retains
+82 source-matching reviews and passes, with 68 absent implementations.
+
+Atomic editor publication and the dependency migration are described in their
+[implementation record](../../docs/research/editor-publication-2026-09-05.md).
+Original-task fidelity, comparative grades and the broader Foundation gates remain open.
+
+## Earlier ownership-oracle preparation run
+
 The [ownership-oracle preparation run](results/memory-oracle-reviewed82-2026-09-05.json)
 passes all 82 files and 390 test blocks on each backend at 120 seconds per subprocess.
 All 328 case processes finish successfully. Its 1,551 compiler inputs match the

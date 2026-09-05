@@ -50,9 +50,11 @@ pub struct SourceFile {
 
 #[salsa::input]
 pub struct ModuleFile {
+    #[returns(copy)]
     pub source: SourceFile,
     #[returns(ref)]
     pub name: String,
+    #[returns(copy)]
     pub is_prelude: bool,
 }
 
@@ -60,6 +62,7 @@ pub struct ModuleFile {
 pub struct Program {
     #[returns(ref)]
     pub files: Vec<ModuleFile>,
+    #[returns(copy)]
     pub entry: u32,
 }
 
@@ -91,20 +94,19 @@ impl Db for RootDatabase {
     }
 }
 
-#[salsa::tracked]
+#[salsa::tracked(returns(clone))]
 pub fn lex(db: &dyn Db, file: SourceFile) -> Arc<Lexed> {
     db.query_counters().lex.fetch_add(1, Ordering::Relaxed);
     Arc::new(lexer::lex(file.text(db)))
 }
 
-#[salsa::tracked]
+#[salsa::tracked(returns(clone))]
 pub fn parse(db: &dyn Db, file: SourceFile) -> Arc<Parsed> {
     db.query_counters().parse.fetch_add(1, Ordering::Relaxed);
     Arc::new(parser::parse(file.text(db), &lex(db, file)))
 }
 
-// SAFETY: these return values are owned graphs with no database-borrowed data.
-#[salsa::tracked(no_eq, unsafe(non_update_return_type))]
+#[salsa::tracked(returns(clone), no_eq)]
 pub fn lower_source(db: &dyn Db, file: SourceFile) -> Arc<Lowered> {
     db.query_counters().lower.fetch_add(1, Ordering::Relaxed);
     let lexed = lex(db, file);
@@ -112,7 +114,7 @@ pub fn lower_source(db: &dyn Db, file: SourceFile) -> Arc<Lowered> {
     Arc::new(lowering::lower(file.text(db), &lexed, &parsed.tree))
 }
 
-#[salsa::tracked(no_eq, unsafe(non_update_return_type))]
+#[salsa::tracked(returns(clone), no_eq)]
 pub fn analyze(db: &dyn Db, module: ModuleFile) -> Arc<ModuleData> {
     db.query_counters().analyze.fetch_add(1, Ordering::Relaxed);
     let file = module.source(db);
@@ -127,7 +129,7 @@ pub fn analyze(db: &dyn Db, module: ModuleFile) -> Arc<ModuleData> {
     ))
 }
 
-#[salsa::tracked(no_eq, unsafe(non_update_return_type))]
+#[salsa::tracked(returns(clone), no_eq)]
 pub fn check_program(db: &dyn Db, program: Program) -> Arc<Checked> {
     db.query_counters().check.fetch_add(1, Ordering::Relaxed);
     let modules: Vec<ModuleData> = program

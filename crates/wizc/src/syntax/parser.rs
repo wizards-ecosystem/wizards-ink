@@ -13,7 +13,7 @@ use crate::syntax::lexer::Lexed;
 use crate::syntax::token::TokenKind;
 use crate::syntax::tree::{Child, Node, NodeId, SyntaxTree, is_trivia};
 
-#[derive(Clone, PartialEq, Eq, Debug, salsa::Update)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Parsed {
     pub tree: SyntaxTree,
     pub diagnostics: Vec<Diagnostic>,

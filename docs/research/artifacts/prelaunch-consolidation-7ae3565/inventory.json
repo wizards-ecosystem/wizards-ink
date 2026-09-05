@@ -1,0 +1,443 @@
+{
+  "schemaVersion": 1,
+  "scope": "Exact retention of three frozen historical reconciliation packets; one duplicate patch reconstructs from named Git history; no cleanup or execution claim.",
+  "assembledUtc": "2026-09-05T18:22:42.313939+00:00",
+  "assemblyHead": "f5da982e2f6def40273c5d3a704ab78b1b3710b4",
+  "packets": [
+    {
+      "prefix": "plan",
+      "origin": "C:\\Users\\isaac\\Documents\\wizards-ink\\target\\prelaunch-final-consolidation-plan-2026-09-05",
+      "inventory": "packet.json",
+      "identity": {
+        "bytes": 3624,
+        "sha256": "01bd56a46f5f2dc73852b150d73872b52f2d160e312f5ac739a973f1b913e5f7"
+      }
+    },
+    {
+      "prefix": "v004",
+      "origin": "C:\\Users\\isaac\\Documents\\wizards-ink\\target\\prelaunch-v004-reconciliation-2026-09-05",
+      "inventory": "packet.json",
+      "identity": {
+        "bytes": 3290,
+        "sha256": "fc9347b25d590463b034ad4ed43f9d7c2c0fe27f145bca6b90f23c1961b86383"
+      }
+    },
+    {
+      "prefix": "inventory",
+      "origin": "C:\\Users\\isaac\\Documents\\wizards-ink\\target\\prelaunch-reconciliation-inventory-2026-09-05",
+      "inventory": "inventory-files.json",
+      "identity": {
+        "bytes": 10553,
+        "sha256": "d8d8edc187cd73adbb39de594d435c9a378e10a8940bfbd0d0bb1298a37f7adb"
+      }
+    }
+  ],
+  "storage": {
+    "bytes": 241215,
+    "sha256": "3a962cd02aa7602850e71fad1a2c4c596f4c92e1885953547ad2b1fad1109ee0"
+  },
+  "files": {
+    "inventory/README.md": {
+      "bytes": 9209,
+      "sha256": "046266c03c089a1d923edd019cd72e79044e0d1c0aa4c4bb532328052c3390d2"
+    },
+    "inventory/active-ownership.json": {
+      "bytes": 2085,
+      "sha256": "353e6752d6e50e2c08b91125336ffb4d92ae6c47304da9ed2b63f4f688170fd4"
+    },
+    "inventory/capture.py": {
+      "bytes": 4890,
+      "sha256": "f2e5e9aae7c30a550dfe74b628034673a3482ad25484ff9a387a09dfa5be48c8"
+    },
+    "inventory/inventory-files.json": {
+      "bytes": 10553,
+      "sha256": "d8d8edc187cd73adbb39de594d435c9a378e10a8940bfbd0d0bb1298a37f7adb"
+    },
+    "inventory/inventory.json": {
+      "bytes": 172572,
+      "sha256": "db31b02026abad2a68536fa16d1b19c5d30457614e281fc753368667633ded30"
+    },
+    "inventory/local-and-tracking-refs.json": {
+      "bytes": 2151,
+      "sha256": "5874fed69b83fcdf4d3d8998c560cb3dc49b9914467ded75fc62e2295938bf4a"
+    },
+    "inventory/main-head.json": {
+      "bytes": 277,
+      "sha256": "e887a09f15e51b3895dcdeb96469492e55e89c0758ea78b14616180fc5442f93"
+    },
+    "inventory/patch-equivalence.json": {
+      "bytes": 1038,
+      "sha256": "4dbcd5bbf61ec5a2b9a40d907abcb07dc02ff29f12b67913efeacb59d355d0c7"
+    },
+    "inventory/pull-requests.json": {
+      "bytes": 255713,
+      "sha256": "bcd1ee6dc977b5f4d74598f4322fed8b9841fb008235b4a4cf3236a0240c83c9"
+    },
+    "inventory/refs.json": {
+      "bytes": 2538,
+      "sha256": "b4c053578a4ab0be070ec17ab99932273ef94cf0e660ad7827b47e17a98553cf"
+    },
+    "inventory/remote-live-refs.json": {
+      "bytes": 1663,
+      "sha256": "bd40fcc39f7bf61f92b0aa50bbeb80436b9bf90b0d0fc87a46fd74a421837b10"
+    },
+    "inventory/remote-reconciliation.json": {
+      "bytes": 17711,
+      "sha256": "d1424ff252c36837ef252d6291e1fc4aac1e2d6416fc84ec841e42118b7c7c29"
+    },
+    "inventory/remotes.json": {
+      "bytes": 358,
+      "sha256": "9558ed7851c53951f90c9bced89be86563de313e051479d8667805ba70da83d5"
+    },
+    "inventory/stashes.json": {
+      "bytes": 254,
+      "sha256": "c32c2ccaff7563a41b2b89257437525fdc18ce9ae83409c15fc9046a0692ee37"
+    },
+    "inventory/wizards-ink-checker-ownership-ignored-roots.json": {
+      "bytes": 312,
+      "sha256": "8a192e0a7c9d866d5c20d0fe44f6c49f739784ef668423baac076f7cba490d3e"
+    },
+    "inventory/wizards-ink-checker-ownership-status.json": {
+      "bytes": 290,
+      "sha256": "25bdc2d371f367d26850b5b36e0541ce8a5f82761edfbab32d824a9515678a57"
+    },
+    "inventory/wizards-ink-checker-ownership-tracked.patch": {
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "inventory/wizards-ink-codex-v004-ignored-roots.json": {
+      "bytes": 601,
+      "sha256": "779f239c04a706fc9ad2ffec2c0f13496442f6232a25e6b0c768e313081b6a13"
+    },
+    "inventory/wizards-ink-codex-v004-status.json": {
+      "bytes": 634,
+      "sha256": "ffd1b81e5e82295290a5e0e8e99f494368d0a9fc3da99f6f2be15482d77a26f6"
+    },
+    "inventory/wizards-ink-codex-v004-tracked.patch": {
+      "bytes": 13833,
+      "sha256": "bddcb533eea2cc0ab03aba89cfabd4604f42c7ebb119639ac7b14b690d36978b"
+    },
+    "inventory/wizards-ink-foundation-checkpoint2-ignored-roots.json": {
+      "bytes": 342,
+      "sha256": "4eed2a536079d766a5c0f2cf389def52a96b65545a1ff888751f59344c46b988"
+    },
+    "inventory/wizards-ink-foundation-checkpoint2-status.json": {
+      "bytes": 295,
+      "sha256": "310b1a10530614f27285c73b27f3658995adfdf1469f5d12198b74e379eaf64d"
+    },
+    "inventory/wizards-ink-foundation-checkpoint2-tracked.patch": {
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "inventory/wizards-ink-g022-exclusivity-ignored-roots.json": {
+      "bytes": 311,
+      "sha256": "58862a7e2ef0bc4d90558e77f5a36ad77bdd22836a8a2293de37aeea41b8e621"
+    },
+    "inventory/wizards-ink-g022-exclusivity-status.json": {
+      "bytes": 289,
+      "sha256": "70316913b025fdf1445ed8e5875ee8eb4072b67edb458fd8c46e635647139c08"
+    },
+    "inventory/wizards-ink-g022-exclusivity-tracked.patch": {
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "inventory/wizards-ink-g022-holefits-ignored-roots.json": {
+      "bytes": 308,
+      "sha256": "1d1507201b70d9191a800c7456e24830df86c74023cc2613354a0adf7b57dd0f"
+    },
+    "inventory/wizards-ink-g022-holefits-status.json": {
+      "bytes": 286,
+      "sha256": "a541ec21bc7108b41b10cd84e608111a97e7359773cf81056dd7bae590995711"
+    },
+    "inventory/wizards-ink-g022-holefits-tracked.patch": {
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "inventory/wizards-ink-g022-patterns-ignored-roots.json": {
+      "bytes": 337,
+      "sha256": "84576281bdea95493be52ec7eed240844f0dc12bdb001fa02cc22e61468a5537"
+    },
+    "inventory/wizards-ink-g022-patterns-phase1-evidence-ignored-roots.json": {
+      "bytes": 563,
+      "sha256": "6fcd62c546d1edc2d3a62f4b3c37667f57d6616bf9d5c78b38d78b959fe4c893"
+    },
+    "inventory/wizards-ink-g022-patterns-phase1-evidence-status.json": {
+      "bytes": 641,
+      "sha256": "5036cb519f89d9196e22716cc2197b41fb4534a76ff3b5be6b1e70584690650d"
+    },
+    "inventory/wizards-ink-g022-patterns-phase1-evidence-tracked.patch": {
+      "bytes": 47532,
+      "sha256": "7d36aa7818de5dde0b8d6b8aeff880cc1d9306d4125e1eca3a5f6652c6cb51c7"
+    },
+    "inventory/wizards-ink-g022-patterns-status.json": {
+      "bytes": 9036,
+      "sha256": "59401dc2e7ebbce5ae56572fee2f83fce021709675cf5f70fec718af68795d92"
+    },
+    "inventory/wizards-ink-g022-patterns-tracked.patch": {
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "inventory/wizards-ink-g022-probes-baseline-ignored-roots.json": {
+      "bytes": 315,
+      "sha256": "0f4bf44c1611a7606a14fba5c6b3fcf8579bc3a6473cae2599e6737ed7baa6e3"
+    },
+    "inventory/wizards-ink-g022-probes-baseline-status.json": {
+      "bytes": 293,
+      "sha256": "28386cc9bb928238349c9811eebac9c465436d8ab06c61163e6e7f5413b27e95"
+    },
+    "inventory/wizards-ink-g022-probes-baseline-tracked.patch": {
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "inventory/wizards-ink-g022-probes-ignored-roots.json": {
+      "bytes": 335,
+      "sha256": "7768e3b88039f8411474759422532efbbb41fe3fa6ab28bea953e67cca11dc63"
+    },
+    "inventory/wizards-ink-g022-probes-status.json": {
+      "bytes": 6847,
+      "sha256": "551d879797d3c9e2d46497be3d979228f46610bd470b8898499af394506e2c9a"
+    },
+    "inventory/wizards-ink-g022-probes-tracked.patch": {
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "inventory/wizards-ink-g023-bytecode-validator-ignored-roots.json": {
+      "bytes": 480,
+      "sha256": "091c37fc11a3c4d1e99accccb3ca6e757711d254d2bc4195843007c92d4f0393"
+    },
+    "inventory/wizards-ink-g023-bytecode-validator-status.json": {
+      "bytes": 486,
+      "sha256": "4e598867fb5edef976c4e3e109445c374e0bb0205a5af63ca844859284e9b069"
+    },
+    "inventory/wizards-ink-g023-bytecode-validator-tracked.patch": {
+      "bytes": 4722,
+      "sha256": "48196bb1bd415dbf1ec6f6f7c54306cd78bf88efbae9db6699b23c352b82cf52"
+    },
+    "inventory/wizards-ink-g023-core-oracle-ignored-roots.json": {
+      "bytes": 479,
+      "sha256": "91d0de8e913d3b9025971bfb4bc4dedf45aaf941ed50e2e3977801a5f9eba840"
+    },
+    "inventory/wizards-ink-g023-core-oracle-sensitivity-ignored-roots.json": {
+      "bytes": 520,
+      "sha256": "2ab1986c05bc101cdec4362df5402424d5cd49e0fe5f381b33806affc84b4401"
+    },
+    "inventory/wizards-ink-g023-core-oracle-sensitivity-status.json": {
+      "bytes": 538,
+      "sha256": "c5726c0f63515cd3e3f4e01acee0903077d71e6a486ec8baaf266fa6c97268be"
+    },
+    "inventory/wizards-ink-g023-core-oracle-sensitivity-tracked.patch": {
+      "bytes": 3902,
+      "sha256": "ef4925520a1ad20848e31898ec82e59392d5030a051df7ebfcc860adbdc9a8a8"
+    },
+    "inventory/wizards-ink-g023-core-oracle-status.json": {
+      "bytes": 493,
+      "sha256": "5937d946144fea6de2be82a907731450f90fdf14a1324b63e3ede40834533092"
+    },
+    "inventory/wizards-ink-g023-core-oracle-tracked.patch": {
+      "bytes": 3411,
+      "sha256": "aed1c37673020ed69764ece9f3d5a2ca4e313c15d048fee944ce77b9e13b7c40"
+    },
+    "inventory/wizards-ink-g023-memory-oracle-ignored-roots.json": {
+      "bytes": 539,
+      "sha256": "9289042375228ea6fd5c20af858adbddc71cced14364de1a202a9aa04866920f"
+    },
+    "inventory/wizards-ink-g023-memory-oracle-status.json": {
+      "bytes": 565,
+      "sha256": "1879ff2938cf265bd20508d9f7011e61b7500864e3a3cda8ffafc92a3ffe09a1"
+    },
+    "inventory/wizards-ink-g023-memory-oracle-tracked.patch": {
+      "bytes": 6442,
+      "sha256": "bf42686ffd213abb79184ba1b3c8577f2fbe19fe106a3ad96be8af382024e3e1"
+    },
+    "inventory/wizards-ink-ignored-roots.json": {
+      "bytes": 9199,
+      "sha256": "b74fd2ccbfcc84b15d727af0eb63d43b65e8daad927445b59bb78633f40d997b"
+    },
+    "inventory/wizards-ink-runtime-owner-bounds-ignored-roots.json": {
+      "bytes": 1071,
+      "sha256": "16c403a729cfbe53c01b174dff0e3e5712b3bcfdb79e9c02e5fbbb87136058e9"
+    },
+    "inventory/wizards-ink-runtime-owner-bounds-status.json": {
+      "bytes": 1224,
+      "sha256": "15982e122458b884a254509c956f2c33f4a340376765c004e5f7004311bb1bec"
+    },
+    "inventory/wizards-ink-runtime-owner-bounds-tracked.patch": {
+      "bytes": 17745,
+      "sha256": "239edcdb817a9e47fea46fd0b63705e3ae521b5942d28fd4193ed416e61e19ee"
+    },
+    "inventory/wizards-ink-status.json": {
+      "bytes": 11583,
+      "sha256": "f56cfdf7a4c85190a523f5fbb07cc3377c6b8120f5e84614d0b24b4fffbccbdd"
+    },
+    "inventory/wizards-ink-ty-drop-ignored-roots.json": {
+      "bytes": 302,
+      "sha256": "bba3a477a1258ae0e6f94eab43d7126980bd3cbb9bfcd91c8ce15fadae218153"
+    },
+    "inventory/wizards-ink-ty-drop-status.json": {
+      "bytes": 280,
+      "sha256": "27022ca5c50047fb1eaa1a2c296a8b39769225c43b7ccd3596e0230612f6e8b0"
+    },
+    "inventory/wizards-ink-ty-drop-tracked.patch": {
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "inventory/working-tree-comparison.json": {
+      "bytes": 118470,
+      "sha256": "da4f698a5416702f16682a362a67cfd346aff6a4a31d01e5cea8a41de0504ed6"
+    },
+    "inventory/worktrees.json": {
+      "bytes": 2636,
+      "sha256": "da678da0f1af0f1dcab155444fa6717c2416156b3104d734f42b49822e7bfa20"
+    },
+    "plan/README.md": {
+      "bytes": 15777,
+      "sha256": "a7918a83a794d246b833a1621019c019d2453a60b083b0b63ded225d45e912b6"
+    },
+    "plan/inventory-retention.json": {
+      "bytes": 15586,
+      "sha256": "955eb8de8371ced3c6ec942b0823ec4df4640d74537a4f0a01ecf2a08dccd697"
+    },
+    "plan/packet.json": {
+      "bytes": 3624,
+      "sha256": "01bd56a46f5f2dc73852b150d73872b52f2d160e312f5ac739a973f1b913e5f7"
+    },
+    "plan/readback.json": {
+      "bytes": 61543,
+      "sha256": "0a5dc37b2801551fbc5ffcc01d30dac7dca8186a635cb878a0d672ef38b52ab9"
+    },
+    "plan/readback.py": {
+      "bytes": 9678,
+      "sha256": "5d088fee31b2219d3f18829f46e7ed8eed1edcdf4b34b017aabb50d473602f7f"
+    },
+    "plan/seal.py": {
+      "bytes": 2617,
+      "sha256": "53185f2c32b67aa130a553a6dfd5f0668389b40777385cf019205879e2ae7688"
+    },
+    "plan/ty-drop-isolated.patch.gz": {
+      "bytes": 7006,
+      "sha256": "ac846db2fa65087338bbd73003458c45ff355cb67d617ea40ecdf0361e790bf4"
+    },
+    "plan/ty-drop-preliminary/crates/wizc/src/check/types.current.gz": {
+      "bytes": 5888,
+      "sha256": "9a369f25b25660ec5da8be5d8ccf9342ca5e74f830dc3251135a3de67c88ce26"
+    },
+    "plan/ty-drop-preliminary/crates/wizc/src/check/types.merged.gz": {
+      "bytes": 5976,
+      "sha256": "2b47d147eb2a909012d16ece016b43b0bb7ae41520f98dd47ee92542da410e50"
+    },
+    "plan/ty-drop-preliminary/crates/wizc/src/check/types/walk.current.gz": {
+      "bytes": 2318,
+      "sha256": "8a668a390622e93d9c4ffaa11f393628d083f447ff3102d0302428972f5f53e7"
+    },
+    "plan/ty-drop-preliminary/crates/wizc/src/check/types/walk.merged.gz": {
+      "bytes": 2206,
+      "sha256": "9b82ab03756bc9aa4436ca3fb7fcb92a01804338365f038b1094979c62b18b9e"
+    },
+    "plan/ty-drop-preliminary/crates/wizc/src/check/world.current.gz": {
+      "bytes": 25250,
+      "sha256": "c1cb1248c7e0a07d39ae7dbcad7d61584f986805de946010f5954379d4b9041c"
+    },
+    "plan/ty-drop-preliminary/crates/wizc/src/check/world.merged.gz": {
+      "bytes": 25194,
+      "sha256": "c9422381343218a269f0f3247acf8218d70396d52c306dbb7687b466926372d6"
+    },
+    "plan/ty-drop-preliminary/record.json.gz": {
+      "bytes": 536,
+      "sha256": "40ea2a98a59730400409ef12e38a2f705175d3eb98ae0b1bc43c74496e5d69fe"
+    },
+    "plan/verify.py": {
+      "bytes": 932,
+      "sha256": "a05f85987670fb3dac5a53677c5d9b3e66e36125d8e9e2d9769cb2b2d0938e7d"
+    },
+    "v004/README.md": {
+      "bytes": 6646,
+      "sha256": "6e771f760eb4b499dd7016af1d59614ac11b7207d51287abd4858e98a0fa9d4f"
+    },
+    "v004/capture.py": {
+      "bytes": 6639,
+      "sha256": "06ac1f27646c020e780746a63c75c6f9137bf1db30dbf166097fdb957dd23e9d"
+    },
+    "v004/dispositions.json": {
+      "bytes": 15041,
+      "sha256": "493a146cf818f65fd5818886053f6c64ee20e8e5c38cad5f916f82081fb0f839"
+    },
+    "v004/inputs.json": {
+      "bytes": 18597,
+      "sha256": "fbb29040caf913273116144567f0f5f62395a167c23541f3c2eecec8cdbe6786"
+    },
+    "v004/memory-helper-api-adaptation.diff": {
+      "bytes": 2011,
+      "sha256": "a5474b918c0c09bf83db17c049413014b102331b22268780b5cee5721ad5dc88"
+    },
+    "v004/old-status.txt": {
+      "bytes": 301,
+      "sha256": "e0a0865a1867973a4cd7aa64048c77a0a91e931eadc0d966d5b665c93ee43031"
+    },
+    "v004/old-tracked.patch": {
+      "bytes": 13833,
+      "sha256": "bddcb533eea2cc0ab03aba89cfabd4604f42c7ebb119639ac7b14b690d36978b"
+    },
+    "v004/old-working-source/.github/workflows/ci.yml": {
+      "bytes": 3722,
+      "sha256": "f40540ed255de12067dee6c4dff7becfbf4610c3e5d7f57b46bfba144dd7929f"
+    },
+    "v004/old-working-source/.github/workflows/release.yml": {
+      "bytes": 8028,
+      "sha256": "b286e1426a3a2cd80078b23ed35da00fee758330f9ff819b128fc50fb775d9c1"
+    },
+    "v004/old-working-source/crates/wizc/Cargo.toml": {
+      "bytes": 661,
+      "sha256": "c09f280fa030d666bc3cc10299eb6f6ca61b473e11ced4435af3044eef2bef3b"
+    },
+    "v004/old-working-source/crates/wizc/examples/memory_bench.rs": {
+      "bytes": 4525,
+      "sha256": "5b14d766d77dad381e6f09bf1d9af3c3d38a844e1cfcba92aa730990d01832af"
+    },
+    "v004/old-working-source/crates/wizc/tests/imports.rs": {
+      "bytes": 3796,
+      "sha256": "ebcc10bbef455792d155dd23b9b1a0fa8bfb481ec63bc7c90b026c63137c5cd8"
+    },
+    "v004/old-working-source/crates/wizc/tests/project.rs": {
+      "bytes": 8140,
+      "sha256": "7b6ed50bfef2aee82b890fa7384ea4c337ac9b3eb28ddbd5a76c650a103340ec"
+    },
+    "v004/old-working-source/crates/wzi/src/serve.rs": {
+      "bytes": 8403,
+      "sha256": "a38ce21b57c4fc27f5b74fb20d7ef4473b240536c4975c36369914e065a6b7c7"
+    },
+    "v004/old-working-source/crates/wzi/tests/cli.rs": {
+      "bytes": 28113,
+      "sha256": "b79349f64e26d29694f8d47fd1b4f1d222c03e42235c32484fbacbb3905de5a9"
+    },
+    "v004/old-working-source/crates/wzi/tests/mcp.rs": {
+      "bytes": 8966,
+      "sha256": "6185f2eb36f1f8db6e5bc76760d2c7adbce7dab3202175e4f041dd1aef8d29ca"
+    },
+    "v004/old-working-source/crates/wzi/tests/merge.rs": {
+      "bytes": 7234,
+      "sha256": "6ab27e761b7cf85eea9e135f131e925204331b0e2db2ac0f03d3bf7023bea9d3"
+    },
+    "v004/packet.json": {
+      "bytes": 3290,
+      "sha256": "fc9347b25d590463b034ad4ed43f9d7c2c0fe27f145bca6b90f23c1961b86383"
+    },
+    "v004/pid-adoption-readback.json": {
+      "bytes": 9133,
+      "sha256": "ecb5f27199b3019991b2597bcc5449ce450433d1d062bde7a42a26d7f3da2881"
+    },
+    "v004/verification.json": {
+      "bytes": 391,
+      "sha256": "0f07f2da7809239f32cdf499dcc88a5ea2e1ac45cb1602c383cdedbf7da1e6b0"
+    }
+  },
+  "support": {
+    "README.md": {
+      "bytes": 2345,
+      "sha256": "f9bdb4eadc82b0c7f087b03d4da2d8bf5418d7d23bb60f3ec63b80a5fcde358e"
+    },
+    "verify.py": {
+      "bytes": 4852,
+      "sha256": "99b4e2de3a64cf249ce820b3ddb65f24b574c33eb078bd0f1df1939524b04772"
+    }
+  }
+}
