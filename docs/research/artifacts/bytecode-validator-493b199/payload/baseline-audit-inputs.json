@@ -1,0 +1,20 @@
+{
+  "crates/wizc/src/fmt/mod.rs": "d0c3cd47e9bbd487d7a3f334d4e2b28332b17c09139a44eaef2baa39054b1a2c",
+  "crates/wizc/src/lower.rs": "36a4dd93779edcc49f0fd19988597409452e58eaadb8f0198806157a686230b9",
+  "crates/wizc/src/check/mod.rs": "694279a410363a7dba6c7332142d352d9d3375f3f061eb69f0f9363e7c2c3cd8",
+  "crates/wizc/src/interp/mod.rs": "2f82d8c025f659d31fb0477983d2a999998128bd4093f6111df0d213e4641e88",
+  "crates/wizc/src/vm/compile.rs": "fd0f5f726bebc0cc779d0527e22d2782403accd9fe3c675b1fbf28a5cf11782a",
+  "crates/wizc/src/vm/code.rs": "00411c42c9a9c7874eeafb137de0c7c4520149bbce3c84fb4dad8dcfedff10c3",
+  "crates/wizc/src/vm/memory.rs": "5ffc2a21dceb63a02e34375ddb14c1ac5d6857702517713c036559783fb55cdf",
+  "crates/wizc/src/vm/exec.rs": "0102d8edac244a25425cebf1324d7a2e304acb63c07ac6b673c96b191e2b3723",
+  "crates/wizc/src/vm/compile/calls.rs": "6c59f46a9c61cb84220de3e81c37f647280bb1413da7e45f1a0c4be34bc6f6e5",
+  "crates/wizc/src/native.rs": "62f4a229cf79ac26a2da969440018380d458324f2a5a03fb0655d2d345f8f71e",
+  "crates/wizc/src/native/preparation.rs": "e6193489b442cbe051cf479787d3f7265891a02f7edb8cf15da4526e139468fb",
+  "crates/wizc/src/artifact.rs": "2ccc9f90f0767f0f213496d542cd86d7a24bfbb06b9004c3dcefc87b11a0fb43",
+  "crates/wizrt/src/image.rs": "8bffffafd96a4a007cde4ef986d6a12a4ecf7b96c80632cc8d6612214e76d8d9",
+  "crates/wizc/tests/vm.rs": "59e45b553abf840495012fb06c2c4870aabc1a471d317358517373a0745c0d14",
+  "crates/wizc/tests/differential.rs": "b6036e3d6f1de35b76600c4ed9af8d5fd47bb141b3b304b1c20e80661fafe6d4",
+  "docs/design/compiler-architecture.md": "51ecd883c9de2c13c4a0ac521d67af11bc78f215b28854c0f97f9f527d5194a4",
+  "docs/design/memory.md": "ab6bafa9fe4961cab95e5b9a6320ce97220def0fd25b128a23c874d37f0e7d21",
+  "ROADMAP.md": "00fa4ed3480d76aa5b1d289d262b131d4466f47ce144c3496dc20bdffcd73db7"
+}

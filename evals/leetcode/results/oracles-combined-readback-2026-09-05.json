@@ -1,0 +1,138 @@
+{
+  "tag": "WZAUDIT",
+  "schema": 1,
+  "kind": "completed-run-independent-readback",
+  "readback_at": "2026-09-05T16:04:25.767534+00:00",
+  "run": {
+    "path": "evals/leetcode/results/oracles-combined-reviewed82-2026-09-05.json",
+    "sha256": "8301e8d00131e910e087d978f75f449036b1c49e874d2a080a3d50d69204a1bb",
+    "bytes": 1006645
+  },
+  "summary": {
+    "path": "evals/leetcode/results/oracles-combined-reviewed82-2026-09-05.md",
+    "sha256": "1ba41fe6027e3078e5df5ccd7a700998225578a88cce37990a7b864febeb229e"
+  },
+  "source_base": "493b1996913a2d3c964a425b8e915bf53c929bb1",
+  "source_binding": "base-plus-recorded-G023-overlay",
+  "compiler_inputs": {
+    "sha256": "29a6bddf096b10c2558919347254958f99f676c18497624b5ef8fa5c950b7b11",
+    "paths": 1548,
+    "unchanged_base_paths": 1537,
+    "overlay": [
+      {
+        "file": "crates/wizc/src/interp/mod.rs",
+        "sha256": "79dca4a44f646c3563a083216948a35405c326b4a5a7982a90f1b00b6055a877",
+        "kind": "modified",
+        "base_sha256": "2f82d8c025f659d31fb0477983d2a999998128bd4093f6111df0d213e4641e88"
+      },
+      {
+        "file": "crates/wizc/src/vm/compile.rs",
+        "sha256": "d788ffb654103339baffe59634ab6b717b8a9fa6599bab6052561ce79384cfdc",
+        "kind": "modified",
+        "base_sha256": "fd0f5f726bebc0cc779d0527e22d2782403accd9fe3c675b1fbf28a5cf11782a"
+      },
+      {
+        "file": "crates/wizc/src/vm/mod.rs",
+        "sha256": "d4db30c90cb9484093a8bf8b6fc7254aedade071a6f5083c4811775584bb7b2c",
+        "kind": "modified",
+        "base_sha256": "e92372304fc08b92d355cad8e5741970cfb35784f926e2c1941836c15c091b28"
+      },
+      {
+        "file": "crates/wizc/src/vm/verify/tests.rs",
+        "sha256": "44ea8f37b13d238098d3943fe06389b7812d5ea3cad1acb6b19887eba571740e",
+        "kind": "added",
+        "base_sha256": null
+      },
+      {
+        "file": "crates/wizc/src/vm/verify.rs",
+        "sha256": "0fad273d3314c3fdb18ac50a2bbf46337fea80d7daf730e90e24b525889bffbe",
+        "kind": "added",
+        "base_sha256": null
+      },
+      {
+        "file": "crates/wizc/tests/core_oracle.rs",
+        "sha256": "6d5893ef11581f11b79f771ded040c32cfd3abe3591f4ce9d4394005afb32530",
+        "kind": "added",
+        "base_sha256": null
+      },
+      {
+        "file": "crates/wizc/tests/core_reference/mod.rs",
+        "sha256": "0efb3c4341321f3cf1691e6d7bf452f91902265bea2ef2fbcdc723cff49e0a62",
+        "kind": "added",
+        "base_sha256": null
+      },
+      {
+        "file": "crates/wizc/tests/fixtures/embedded/templates/core_oracle/program-01.wzi",
+        "sha256": "d8a934ec48fad63137d56a1ff27b4c56cb0075836526d7bce7b2d920c773f79d",
+        "kind": "added",
+        "base_sha256": null
+      },
+      {
+        "file": "crates/wizc/tests/fixtures/embedded/templates/scalar_oracle/program-01.wzi",
+        "sha256": "1d2a50821250ba1cbfc4a4312778516a6d7be9f6eb9949835eae53e82d577c80",
+        "kind": "added",
+        "base_sha256": null
+      },
+      {
+        "file": "crates/wizc/tests/fixtures/scalar-oracle.json",
+        "sha256": "9e39cf20da14d7f4aa3b1f2ff721bec20aef04e71250166ea653448da76a4a42",
+        "kind": "added",
+        "base_sha256": null
+      },
+      {
+        "file": "crates/wizc/tests/scalar_oracle.rs",
+        "sha256": "9f15c63176622d40d984b5767c61897d166a017af29e5782eae1feb774749fbc",
+        "kind": "added",
+        "base_sha256": null
+      }
+    ]
+  },
+  "combined_gate_input_map": {
+    "path": "target/g023-combined-493b199/full-gate/compiler-inputs.json",
+    "sha256": "0cdbf4345f0d924eb30c818fa86d6c2498e948aae7e9294855c248c1a208e64c",
+    "equals_run_map": true
+  },
+  "binary": {
+    "sha256": "7f7d42a398bd26b475365295b3613b36e78a22c428d7ebc105ffb19d489c1fbd",
+    "bytes": 18715573,
+    "external_path": "C:\\Users\\isaac\\Documents\\wizards-ink\\target\\release\\wzi.exe"
+  },
+  "harness": {
+    "sha256": "baaa7ad1a786a326ca72da60b430f300b3a86dafff1ee39097c4845d5a9ffc35",
+    "paths": 6,
+    "current_bytes_match": true
+  },
+  "catalog": {
+    "sha256": "5a0c59b1dfb2faf1df56a462bc879c03c4d8c2d6f21b4be5b54019c9d199f825",
+    "denominator": 150
+  },
+  "selection": {
+    "present": 82,
+    "missing": 68,
+    "catalog": 150,
+    "all_problem_sources_unchanged": true
+  },
+  "observations": {
+    "files": 82,
+    "pass": 82,
+    "test_blocks_per_backend": {
+      "vm": 390,
+      "tree": 390
+    },
+    "processes": 328,
+    "per_process_timeout_seconds": 120,
+    "reused": 0,
+    "timeouts": 0,
+    "internal_panics": 0,
+    "backend_divergences": 0
+  },
+  "independent_raw_readback": "Parsed every raw VM/tree JSON array and checker JSON independently; compared ordered arrays, passed/report fields, output/stderr, source/binary/compiler/harness hashes, complete/stable flags and original test-block counts.",
+  "review_artifacts_unchanged": 23,
+  "limits": [
+    "This is the exact 82-file/390-block local portfolio, not all 150 catalog implementations or a final Foundation candidate.",
+    "Existing original-contract omissions remain; an implementation test pass does not fill an omitted assertion or inaccessible original statement.",
+    "120 seconds applies to each formatter/checker/backend subprocess; release build uses the existing harness's separate 1800-second timeout.",
+    "Elapsed times include startup/compiler work and concurrent machine load; no controlled cross-language or G-056 comparison is established.",
+    "Compiler-map and byte readbacks are scoped observations, not a whole-workspace or continuous source attestation. No binary is copied into Git."
+  ]
+}

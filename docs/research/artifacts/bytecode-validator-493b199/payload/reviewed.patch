@@ -1,0 +1,875 @@
+diff --git a/crates/wizc/src/interp/mod.rs b/crates/wizc/src/interp/mod.rs
+index c70adfe..c045fe4 100644
+--- a/crates/wizc/src/interp/mod.rs
++++ b/crates/wizc/src/interp/mod.rs
+@@ -18,13 +18,26 @@ use value::{Value, WzList};
+ #[derive(Clone, Debug, PartialEq, Eq)]
+ pub enum ExecutionError {
+     NotAssembled,
+-    UnitCount { expected: usize, found: usize },
+-    UnitMismatch { index: usize, expected: String },
++    UnitCount {
++        expected: usize,
++        found: usize,
++    },
++    UnitMismatch {
++        index: usize,
++        expected: String,
++    },
+     InvalidEntry,
+     PreludeEntry,
+-    SyntaxErrors { module: String },
++    SyntaxErrors {
++        module: String,
++    },
+     CheckingErrors,
+     ProgramMismatch,
++    InvalidBytecode {
++        body: Option<u32>,
++        pc: Option<u32>,
++        invariant: &'static str,
++    },
+ }
+ 
+ impl std::fmt::Display for ExecutionError {
+@@ -52,6 +65,16 @@ impl std::fmt::Display for ExecutionError {
+             Self::ProgramMismatch => {
+                 formatter.write_str("the bytecode program belongs to a different check")
+             }
++            Self::InvalidBytecode { body, pc, invariant } => {
++                formatter.write_str("internal bytecode invariant failed")?;
++                if let Some(body) = body {
++                    write!(formatter, " in body {body}")?;
++                }
++                if let Some(pc) = pc {
++                    write!(formatter, " at instruction {pc}")?;
++                }
++                write!(formatter, ": {invariant}")
++            }
+         }
+     }
+ }
+diff --git a/crates/wizc/src/vm/compile.rs b/crates/wizc/src/vm/compile.rs
+index 96782ce..3abf977 100644
+--- a/crates/wizc/src/vm/compile.rs
++++ b/crates/wizc/src/vm/compile.rs
+@@ -49,10 +49,13 @@ pub fn compile(
+     units: &[ModuleUnit],
+ ) -> Result<Program, crate::interp::ExecutionError> {
+     crate::interp::validate_execution(checked, units)?;
+-    Ok(compile_validated(checked, units))
++    compile_validated(checked, units)
+ }
+ 
+-fn compile_validated(checked: &Checked, units: &[ModuleUnit]) -> Program {
++fn compile_validated(
++    checked: &Checked,
++    units: &[ModuleUnit],
++) -> Result<Program, crate::interp::ExecutionError> {
+     // The checker adds the prelude to what it checks whether or not a caller
+     // did, so a caller that then runs the program is one module short of the
+     // code it compiled — a silent index off the end, once.
+@@ -143,8 +146,10 @@ fn compile_validated(checked: &Checked, units: &[ModuleUnit]) -> Program {
+             slots
+         })
+         .collect();
++    crate::vm::verify::verify(&compiler.program, &unwinding)?;
+     crate::vm::memory::optimize(&mut compiler.program, &unwinding);
+-    compiler.program
++    crate::vm::verify::verify(&compiler.program, &unwinding)?;
++    Ok(compiler.program)
+ }
+ 
+ /// Everything one body needs to be compiled. `info_key` is the checker's key
+@@ -1010,7 +1015,7 @@ mod tests {
+             let index = module.0 as usize - crate::check::world::STD_MODULES;
+             let baseline = {
+                 let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
+-                let program = compile_validated(&checked, &units);
++                let program = compile_validated(&checked, &units).unwrap();
+                 format!(
+                     "{:?}",
+                     program
+@@ -1045,7 +1050,7 @@ mod tests {
+             };
+             block.tail = Some(tail);
+             let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
+-            let program = compile_validated(&checked, &units);
++            let program = compile_validated(&checked, &units).unwrap();
+             let compiled = program
+                 .bodies
+                 .iter()
+@@ -1094,7 +1099,7 @@ mod tests {
+             let ExprKind::Block(block) = &mut ast.exprs[body.0 as usize].kind else { unreachable!() };
+             block.tail = Some(inner);
+             let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
+-            let program = compile_validated(&checked, &units);
++            let program = compile_validated(&checked, &units).unwrap();
+             let body = program.bodies.iter().find(|body| body.name == "value").unwrap();
+             let order: Vec<_> = body.code.iter().filter_map(|op| match op {
+                 Op::ReadPath(..) | Op::TakeReadPath(..) => Some("index"),
+diff --git a/crates/wizc/src/vm/mod.rs b/crates/wizc/src/vm/mod.rs
+index 45701bc..4adc2b3 100644
+--- a/crates/wizc/src/vm/mod.rs
++++ b/crates/wizc/src/vm/mod.rs
+@@ -11,6 +11,7 @@ pub mod code;
+ mod compile;
+ pub mod exec;
+ pub(crate) mod memory;
++mod verify;
+ 
+ use std::io::Write;
+ 
+diff --git a/crates/wizc/src/vm/verify.rs b/crates/wizc/src/vm/verify.rs
+new file mode 100644
+index 0000000..9c3c6fd
+--- /dev/null
++++ b/crates/wizc/src/vm/verify.rs
+@@ -0,0 +1,451 @@
++//! Structural checks at the bytecode lowering and ownership boundaries.
++
++use crate::interp::ExecutionError;
++
++use super::code::{Body, BodyId, Callee, CaptureSrc, Op, Program, Proj, Reg, Root};
++
++#[derive(Clone, Copy, Default)]
++struct Site {
++    body: Option<u32>,
++    pc: Option<u32>,
++}
++
++impl Site {
++    fn require(self, valid: bool, invariant: &'static str) -> Result<(), ExecutionError> {
++        if valid {
++            Ok(())
++        } else {
++            Err(ExecutionError::InvalidBytecode {
++                body: self.body,
++                pc: self.pc,
++                invariant,
++            })
++        }
++    }
++
++    fn get<'a, T>(
++        self,
++        entries: &'a [T],
++        index: u32,
++        invariant: &'static str,
++    ) -> Result<&'a T, ExecutionError> {
++        self.require((index as usize) < entries.len(), invariant)?;
++        Ok(&entries[index as usize])
++    }
++}
++
++pub(super) fn verify(program: &Program, unwinding: &[Vec<Reg>]) -> Result<(), ExecutionError> {
++    let site = Site::default();
++    site.require(
++        u32::try_from(program.bodies.len()).is_ok(),
++        "body indices fit the bytecode representation",
++    )?;
++    site.require(
++        program.writebacks.first().is_some_and(Vec::is_empty),
++        "writeback entry zero is empty",
++    )?;
++    site.require(
++        unwinding.len() == program.bodies.len(),
++        "unwinding metadata aligns with bodies",
++    )?;
++    for body in program
++        .fns
++        .iter()
++        .chain(&program.tests)
++        .chain(&program.consts)
++    {
++        site.get(&program.bodies, body.0, "a body map names an existing body")?;
++    }
++    for (&(module, closure), body) in &program.closure_bodies {
++        let body = site.get(
++            &program.bodies,
++            body.0,
++            "a closure map names an existing body",
++        )?;
++        site.require(
++            body.site == Some((crate::check::types::ModuleId(module), closure)),
++            "a closure map agrees with its body's site",
++        )?;
++    }
++    for (index, body) in program.bodies.iter().enumerate() {
++        let mut verifier = BodyVerifier {
++            program,
++            body,
++            site: Site {
++                body: Some(index as u32),
++                pc: None,
++            },
++        };
++        verifier.metadata()?;
++        verifier.regs(&unwinding[index])?;
++        for (pc, &op) in body.code.iter().enumerate() {
++            verifier.site.pc = Some(pc as u32);
++            verifier.op(op)?;
++        }
++    }
++    Ok(())
++}
++
++struct BodyVerifier<'a> {
++    program: &'a Program,
++    body: &'a Body,
++    site: Site,
++}
++
++impl BodyVerifier<'_> {
++    fn metadata(&self) -> Result<(), ExecutionError> {
++        let body = self.body;
++        self.site.require(
++            body.params <= body.registers,
++            "parameters fit the register frame",
++        )?;
++        self.site.require(
++            body.scalar.len() == body.registers as usize
++                && body.scalar_types.len() == body.registers as usize,
++            "register metadata covers the frame",
++        )?;
++        self.site.require(
++            u32::try_from(body.code.len()).is_ok(),
++            "instruction indices fit the bytecode representation",
++        )?;
++        self.site.require(
++            body.code.len() == body.spans.len()
++                && body.code.len() == body.scalar_results.len()
++                && body.code.len() == body.resource_states.len(),
++            "instruction metadata aligns with code",
++        )?;
++        for mask in &body.resource_masks {
++            self.site.require(
++                mask.len() <= body.registers as usize,
++                "resource masks fit the frame",
++            )?;
++        }
++        for (pc, &state) in body.resource_states.iter().enumerate() {
++            Site {
++                pc: Some(pc as u32),
++                ..self.site
++            }
++            .get(
++                &body.resource_masks,
++                state,
++                "a resource state names an existing mask",
++            )?;
++        }
++        for &cell in &body.cells {
++            self.reg(cell)?;
++        }
++        if let Some((module, closure)) = body.site {
++            self.site.require(
++                module == body.module
++                    && self.program.closure_bodies.get(&(module.0, closure))
++                        == self.site.body.map(BodyId).as_ref(),
++                "a closure body is registered at its site",
++            )?;
++        }
++        Ok(())
++    }
++
++    fn reg(&self, reg: Reg) -> Result<(), ExecutionError> {
++        self.site.require(
++            reg < self.body.registers,
++            "a register lies within its frame",
++        )
++    }
++
++    fn regs(&self, regs: &[Reg]) -> Result<(), ExecutionError> {
++        for &reg in regs {
++            self.reg(reg)?;
++        }
++        Ok(())
++    }
++
++    fn window(&self, start: Reg, count: u32) -> Result<(), ExecutionError> {
++        self.site.require(
++            start
++                .checked_add(count)
++                .is_some_and(|end| end <= self.body.registers),
++            "an operand window fits the register frame",
++        )
++    }
++
++    fn root(&self, root: Root) -> Result<(), ExecutionError> {
++        match root {
++            Root::Local(reg) => self.reg(reg),
++            Root::Capture(_) => Ok(()),
++        }
++    }
++
++    fn path(&self, index: u32) -> Result<&[Proj], ExecutionError> {
++        let path = self.site.get(
++            &self.program.paths,
++            index,
++            "a path index names an existing path",
++        )?;
++        for &proj in path {
++            match proj {
++                Proj::Field(_) => {}
++                Proj::Index(reg) | Proj::Key(reg) | Proj::Slice(reg) => self.reg(reg)?,
++            }
++        }
++        Ok(path)
++    }
++
++    fn target(&self, target: u32) -> Result<(), ExecutionError> {
++        self.site.require(
++            target as usize <= self.body.code.len(),
++            "a branch names an instruction or the body end",
++        )
++    }
++
++    fn body(&self, body: BodyId) -> Result<&Body, ExecutionError> {
++        self.site.get(
++            &self.program.bodies,
++            body.0,
++            "an instruction names an existing body",
++        )
++    }
++
++    fn op(&self, op: Op) -> Result<(), ExecutionError> {
++        match op {
++            Op::Int(dst, _)
++            | Op::Float(dst, _)
++            | Op::Bool(dst, _)
++            | Op::Unit(dst)
++            | Op::Set(dst)
++            | Op::Deque(dst)
++            | Op::None(dst)
++            | Op::StructCtorRef(dst, _)
++            | Op::VariantRef(dst, _, _)
++            | Op::Release(dst)
++            | Op::Return(dst)
++            | Op::Panic(dst) => self.reg(dst)?,
++            Op::Str(dst, string) => {
++                self.reg(dst)?;
++                self.site.get(
++                    &self.program.strings,
++                    string,
++                    "a string index names an existing string",
++                )?;
++            }
++            Op::FnRef(dst, id) => {
++                self.reg(dst)?;
++                self.site.get(
++                    &self.program.fns,
++                    id.0,
++                    "a function index names an existing function",
++                )?;
++            }
++            Op::BuiltinRef(dst, id) => {
++                self.reg(dst)?;
++                self.site.get(
++                    &self.program.builtins,
++                    id.0,
++                    "a builtin index names an existing builtin",
++                )?;
++            }
++            Op::ConstRef(dst, id) => {
++                self.reg(dst)?;
++                self.site.get(
++                    &self.program.consts,
++                    id.0,
++                    "a constant index names an existing constant",
++                )?;
++            }
++            Op::Load(dst, root) | Op::Borrow(dst, root) | Op::TakeLoad(dst, root) => {
++                self.reg(dst)?;
++                self.root(root)?;
++            }
++            Op::Store(root, src) | Op::TakeStore(root, src) => {
++                self.root(root)?;
++                self.reg(src)?;
++            }
++            Op::Dup(dst, src)
++            | Op::Move(dst, src)
++            | Op::NegInt(dst, src)
++            | Op::NegFloat(dst, src)
++            | Op::Not(dst, src)
++            | Op::Some(dst, src)
++            | Op::TakeSome(dst, src)
++            | Op::IterLen(dst, src)
++            | Op::IterAdvance(dst, src)
++            | Op::Spawn(dst, src)
++            | Op::AddIntImm(dst, src, _)
++            | Op::SubIntImm(dst, src, _)
++            | Op::MulIntImm(dst, src, _)
++            | Op::DivIntImm(dst, src, _)
++            | Op::RemIntImm(dst, src, _)
++            | Op::Project(dst, src, _)
++            | Op::TakeProject(dst, src, _)
++            | Op::IsVariant(dst, src, _, _) => self.regs(&[dst, src])?,
++            Op::AddInt(dst, a, b)
++            | Op::SubInt(dst, a, b)
++            | Op::MulInt(dst, a, b)
++            | Op::DivInt(dst, a, b)
++            | Op::RemInt(dst, a, b)
++            | Op::AddFloat(dst, a, b)
++            | Op::SubFloat(dst, a, b)
++            | Op::MulFloat(dst, a, b)
++            | Op::DivFloat(dst, a, b)
++            | Op::RemFloat(dst, a, b)
++            | Op::Eq(dst, a, b)
++            | Op::Ne(dst, a, b)
++            | Op::Lt(dst, a, b)
++            | Op::Le(dst, a, b)
++            | Op::Gt(dst, a, b)
++            | Op::Ge(dst, a, b)
++            | Op::IterElem(dst, a, b)
++            | Op::IterTake(dst, a, b) => self.regs(&[dst, a, b])?,
++            Op::Jump(target) => self.target(target)?,
++            Op::JumpIfFalse(reg, target)
++            | Op::JumpIfTrue(reg, target)
++            | Op::IncrementInt(reg, target) => {
++                self.reg(reg)?;
++                self.target(target)?;
++            }
++            Op::JumpIfIntGe(a, b, target) => {
++                self.regs(&[a, b])?;
++                self.target(target)?;
++            }
++            Op::Cleanup(reg, index) => {
++                self.reg(reg)?;
++                let cleanup = self.site.get(
++                    &self.program.cleanups,
++                    index,
++                    "a cleanup index names an existing plan",
++                )?;
++                for drop in cleanup {
++                    self.reg(drop.slot)?;
++                }
++            }
++            Op::List(dst, start, count)
++            | Op::Tuple(dst, start, count)
++            | Op::Concat(dst, start, count) => {
++                self.reg(dst)?;
++                self.window(start, count)?;
++            }
++            Op::MapLit(dst, start, pairs, _) => {
++                self.reg(dst)?;
++                self.site.require(
++                    pairs.checked_mul(2).is_some(),
++                    "a map operand count fits the bytecode representation",
++                )?;
++                self.window(start, pairs * 2)?;
++            }
++            Op::Closure(dst, body, index) => {
++                self.reg(dst)?;
++                let body = self.body(body)?;
++                self.site.require(
++                    body.site.is_some(),
++                    "a closure instruction names a body with a site",
++                )?;
++                let captures = self.site.get(
++                    &self.program.captures,
++                    index,
++                    "a capture index names an existing capture list",
++                )?;
++                for &capture in captures {
++                    match capture {
++                        CaptureSrc::LocalShared(reg)
++                        | CaptureSrc::LocalBoxed(reg)
++                        | CaptureSrc::LocalCopy(reg)
++                        | CaptureSrc::LocalMove(reg) => self.reg(reg)?,
++                        CaptureSrc::CaptureShared(_)
++                        | CaptureSrc::CaptureBoxed(_)
++                        | CaptureSrc::CaptureCopy(_)
++                        | CaptureSrc::CaptureMove(_) => {}
++                    }
++                }
++            }
++            Op::ReadPath(dst, src, path)
++            | Op::TakeReadPath(dst, src, path)
++            | Op::ReadPlace(dst, src, path) => {
++                self.regs(&[dst, src])?;
++                self.path(path)?;
++            }
++            Op::WritePath(root, path, src) | Op::TakeWritePath(root, path, src) => {
++                self.root(root)?;
++                self.reg(src)?;
++                self.path(path)?;
++            }
++            Op::TupleWrite(root, path, src, source_path) => {
++                self.root(root)?;
++                self.reg(src)?;
++                self.path(path)?;
++                self.site.require(
++                    self.path(source_path)?
++                        .iter()
++                        .all(|proj| matches!(proj, Proj::Field(_))),
++                    "a tuple assignment source path contains only fields",
++                )?;
++            }
++            Op::CheckPlace(root, path) => {
++                self.root(root)?;
++                self.path(path)?;
++            }
++            Op::TakePlace(dst, root, path) => {
++                self.reg(dst)?;
++                self.root(root)?;
++                self.path(path)?;
++            }
++            Op::Call(dst, callee, start, count, index) => {
++                self.reg(dst)?;
++                self.window(start, count)?;
++                match callee {
++                    Callee::Fn(id) => {
++                        let &body = self.site.get(
++                            &self.program.fns,
++                            id.0,
++                            "a call names an existing function",
++                        )?;
++                        self.site.require(
++                            self.body(body)?.params == count,
++                            "a named call supplies every parameter",
++                        )?;
++                    }
++                    Callee::Builtin(id) => {
++                        self.site.get(
++                            &self.program.builtins,
++                            id.0,
++                            "a call names an existing builtin",
++                        )?;
++                    }
++                    Callee::Value(reg) => self.reg(reg)?,
++                    Callee::Struct(_) | Callee::Variant(_, _) => {}
++                }
++                let writebacks = self.site.get(
++                    &self.program.writebacks,
++                    index,
++                    "a writeback index names an existing plan",
++                )?;
++                for writeback in writebacks {
++                    self.site.require(
++                        writeback.param < count,
++                        "a writeback names a supplied parameter",
++                    )?;
++                    self.root(writeback.root)?;
++                    self.path(writeback.path)?;
++                }
++            }
++            Op::CallDefault(dst, body) => {
++                self.reg(dst)?;
++                self.site.require(
++                    self.body(body)?.params == 0,
++                    "a default body has no parameters",
++                )?;
++            }
++            Op::Format(dst, src, spec) => {
++                self.regs(&[dst, src])?;
++                self.site.get(
++                    &self.program.specs,
++                    spec,
++                    "a format index names an existing spec",
++                )?;
++            }
++            Op::ScopeEnter | Op::ScopeExit => {}
++        }
++        Ok(())
++    }
++}
++
++#[cfg(test)]
++mod tests;
+diff --git a/crates/wizc/src/vm/verify/tests.rs b/crates/wizc/src/vm/verify/tests.rs
+new file mode 100644
+index 0000000..355f54e
+--- /dev/null
++++ b/crates/wizc/src/vm/verify/tests.rs
+@@ -0,0 +1,290 @@
++use super::*;
++use crate::ast::{ClosureId, ItemId};
++use crate::check::types::ModuleId;
++use crate::project;
++use crate::span::Span;
++
++fn program(code: Vec<Op>) -> Program {
++    Program {
++        bodies: vec![Body {
++            name: "main".into(),
++            module: ModuleId(0),
++            span: Span::new(0, 0),
++            site: None,
++            params: 0,
++            registers: 1,
++            scalar: vec![false],
++            scalar_types: vec![None],
++            scalar_results: vec![None; code.len()],
++            result_scalar: None,
++            resource_masks: vec![Vec::new()],
++            resource_states: vec![0; code.len()],
++            reuse_capacity: 0,
++            cells: Vec::new(),
++            spans: vec![Span::new(0, 0); code.len()],
++            code,
++        }],
++        fns: vec![BodyId(0)],
++        writebacks: vec![Vec::new()],
++        ..Program::default()
++    }
++}
++
++fn compile_source(source: &str) -> Program {
++    let module = project::analyze_source("main", "main.wzi", source.into());
++    assert!(module.syntax_diagnostics().is_empty());
++    let modules = project::with_prelude(vec![module]);
++    let checked = project::check_modules(&modules, 0);
++    assert!(
++        !checked.has_errors(),
++        "{:?}",
++        checked
++            .module_tables()
++            .iter()
++            .map(|tables| &tables.diagnostics)
++            .collect::<Vec<_>>()
++    );
++    let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
++    super::super::compile(&checked, &units).expect("checked source has structural bytecode")
++}
++
++fn verify_program(program: &Program) -> Result<(), ExecutionError> {
++    verify(program, &vec![Vec::new(); program.bodies.len()])
++}
++
++#[test]
++fn accepts_body_end_empty_windows_and_compact_masks() {
++    let program = program(vec![
++        Op::List(0, 1, 0),
++        Op::Tuple(0, 1, 0),
++        Op::MapLit(0, 1, 0, false),
++        Op::Concat(0, 1, 0),
++        Op::Return(0),
++        Op::Jump(6),
++    ]);
++    assert_eq!(verify_program(&program), Ok(()));
++}
++
++#[test]
++fn unwinding_metadata_aligns_with_body_frames() {
++    let program = program(vec![Op::Unit(0), Op::Return(0)]);
++    assert_eq!(verify(&program, &[vec![0]]), Ok(()));
++    assert_eq!(
++        verify(&program, &[]),
++        Err(ExecutionError::InvalidBytecode {
++            body: None,
++            pc: None,
++            invariant: "unwinding metadata aligns with bodies",
++        })
++    );
++    assert_eq!(
++        verify(&program, &[vec![1]]),
++        Err(ExecutionError::InvalidBytecode {
++            body: Some(0),
++            pc: None,
++            invariant: "a register lies within its frame",
++        })
++    );
++}
++
++#[test]
++fn refuses_misaligned_body_metadata_without_execution() {
++    type Change = fn(&mut Body);
++    let cases: &[(Change, &str, Option<u32>)] = &[
++        (
++            |body| body.params = 2,
++            "parameters fit the register frame",
++            None,
++        ),
++        (
++            |body| body.scalar.clear(),
++            "register metadata covers the frame",
++            None,
++        ),
++        (
++            |body| body.scalar_types.clear(),
++            "register metadata covers the frame",
++            None,
++        ),
++        (
++            |body| body.spans.clear(),
++            "instruction metadata aligns with code",
++            None,
++        ),
++        (
++            |body| body.scalar_results.clear(),
++            "instruction metadata aligns with code",
++            None,
++        ),
++        (
++            |body| body.resource_states.clear(),
++            "instruction metadata aligns with code",
++            None,
++        ),
++        (
++            |body| body.resource_masks[0].resize(2, false),
++            "resource masks fit the frame",
++            None,
++        ),
++        (
++            |body| body.resource_states[0] = 1,
++            "a resource state names an existing mask",
++            Some(0),
++        ),
++        (
++            |body| body.cells.push(1),
++            "a register lies within its frame",
++            None,
++        ),
++    ];
++    for &(change, invariant, pc) in cases {
++        let mut program = program(vec![Op::Unit(0), Op::Return(0)]);
++        assert_eq!(verify_program(&program), Ok(()));
++        change(&mut program.bodies[0]);
++        assert_eq!(
++            verify_program(&program),
++            Err(ExecutionError::InvalidBytecode {
++                body: Some(0),
++                pc,
++                invariant,
++            })
++        );
++    }
++}
++
++#[test]
++fn refuses_missing_body_and_pool_metadata_without_execution() {
++    type Change = fn(&mut Program);
++    let cases: &[(Change, &str, Option<u32>)] = &[
++        (
++            |program| program.fns.push(BodyId(1)),
++            "a body map names an existing body",
++            None,
++        ),
++        (
++            |program| program.tests.push(BodyId(1)),
++            "a body map names an existing body",
++            None,
++        ),
++        (
++            |program| program.consts.push(BodyId(1)),
++            "a body map names an existing body",
++            None,
++        ),
++        (
++            |program| program.writebacks.clear(),
++            "writeback entry zero is empty",
++            None,
++        ),
++        (
++            |program| program.strings.clear(),
++            "a string index names an existing string",
++            Some(0),
++        ),
++        (
++            |program| {
++                program
++                    .closure_bodies
++                    .insert((0, ClosureId::new(ItemId::Main, 0)), BodyId(0));
++            },
++            "a closure map agrees with its body's site",
++            None,
++        ),
++    ];
++    for &(change, invariant, pc) in cases {
++        let mut program = program(vec![Op::Str(0, 0), Op::Return(0)]);
++        program.strings.push("ordinary text".into());
++        assert_eq!(verify_program(&program), Ok(()));
++        change(&mut program);
++        assert_eq!(
++            verify_program(&program),
++            Err(ExecutionError::InvalidBytecode {
++                body: pc.map(|_| 0),
++                pc,
++                invariant,
++            })
++        );
++    }
++}
++
++#[test]
++fn existing_checked_programs_preserve_structural_contracts() {
++    let sources = [
++        include_str!(
++            "../../../tests/fixtures/embedded/programs/vm/defaults_labels_and_writebacks_agree-01.wzi"
++        ),
++        include_str!("../../../tests/fixtures/embedded/programs/vm/closures_agree-03.wzi"),
++        include_str!("../../../tests/fixtures/embedded/programs/vm/tuple_assignment_agrees-01.wzi"),
++        include_str!(
++            "../../../tests/fixtures/embedded/programs/vm/computed_range_slices_agree-01.wzi"
++        ),
++        include_str!(
++            "../../../tests/fixtures/embedded/programs/vm/typed_empty_collection_constructors_agree-01.wzi"
++        ),
++        include_str!(
++            "../../../tests/fixtures/embedded/programs/vm/string_formatting_agrees-01.wzi"
++        ),
++        include_str!("../../../tests/fixtures/embedded/programs/vm/patterns_agree-01.wzi"),
++        include_str!(
++            "../../../tests/fixtures/embedded/programs/memory/generic_default_bounds-01.wzi"
++        ),
++        include_str!(
++            "../../../tests/fixtures/embedded/programs/memory/an_abandoned_owner_moves_into_its_cleanup-01.wzi"
++        ),
++    ];
++    let mut default_call = false;
++    let mut inherited_capture = false;
++    let mut writeback = false;
++    let mut cleanup = false;
++    let mut tuple_source = false;
++    for source in sources {
++        let program = compile_source(source);
++        assert_eq!(verify_program(&program), Ok(()));
++        for body in &program.bodies {
++            for op in &body.code {
++                default_call |= matches!(op, Op::CallDefault(..));
++                cleanup |= matches!(op, Op::Cleanup(..));
++                tuple_source |= matches!(op, Op::TupleWrite(..));
++            }
++        }
++        inherited_capture |= program.captures.iter().flatten().any(|capture| {
++            matches!(
++                capture,
++                CaptureSrc::CaptureShared(_)
++                    | CaptureSrc::CaptureBoxed(_)
++                    | CaptureSrc::CaptureCopy(_)
++                    | CaptureSrc::CaptureMove(_)
++            )
++        });
++        writeback |= program.writebacks.iter().any(|plan| !plan.is_empty());
++    }
++    assert!(default_call && inherited_capture && writeback && cleanup && tuple_source);
++}
++
++#[test]
++fn checked_task_and_branch_bodies_retain_valid_metadata() {
++    let program = compile_source(include_str!(
++        "../../../tests/fixtures/embedded/programs/vm/native_scalar_loops_preserve_scheduler_turns-01.wzi"
++    ));
++    assert_eq!(verify_program(&program), Ok(()));
++    assert!(
++        program
++            .bodies
++            .iter()
++            .flat_map(|body| &body.code)
++            .any(|op| matches!(op, Op::Spawn(..)))
++    );
++}
++
++#[test]
++fn invariant_error_reports_internal_context() {
++    let error = ExecutionError::InvalidBytecode {
++        body: Some(3),
++        pc: Some(7),
++        invariant: "instruction metadata aligns with code",
++    };
++    assert_eq!(
++        error.to_string(),
++        "internal bytecode invariant failed in body 3 at instruction 7: instruction metadata aligns with code"
++    );
++}

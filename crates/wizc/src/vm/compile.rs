@@ -49,10 +49,13 @@ pub fn compile(
     units: &[ModuleUnit],
 ) -> Result<Program, crate::interp::ExecutionError> {
     crate::interp::validate_execution(checked, units)?;
-    Ok(compile_validated(checked, units))
+    compile_validated(checked, units)
 }
 
-fn compile_validated(checked: &Checked, units: &[ModuleUnit]) -> Program {
+fn compile_validated(
+    checked: &Checked,
+    units: &[ModuleUnit],
+) -> Result<Program, crate::interp::ExecutionError> {
     // The checker adds the prelude to what it checks whether or not a caller
     // did, so a caller that then runs the program is one module short of the
     // code it compiled — a silent index off the end, once.
@@ -143,8 +146,10 @@ fn compile_validated(checked: &Checked, units: &[ModuleUnit]) -> Program {
             slots
         })
         .collect();
+    crate::vm::verify::verify(&compiler.program, &unwinding)?;
     crate::vm::memory::optimize(&mut compiler.program, &unwinding);
-    compiler.program
+    crate::vm::verify::verify(&compiler.program, &unwinding)?;
+    Ok(compiler.program)
 }
 
 /// Everything one body needs to be compiled. `info_key` is the checker's key
@@ -1010,7 +1015,7 @@ mod tests {
             let index = module.0 as usize - crate::check::world::STD_MODULES;
             let baseline = {
                 let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
-                let program = compile_validated(&checked, &units);
+                let program = compile_validated(&checked, &units).unwrap();
                 format!(
                     "{:?}",
                     program
@@ -1045,7 +1050,7 @@ mod tests {
             };
             block.tail = Some(tail);
             let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
-            let program = compile_validated(&checked, &units);
+            let program = compile_validated(&checked, &units).unwrap();
             let compiled = program
                 .bodies
                 .iter()
@@ -1094,7 +1099,7 @@ mod tests {
             let ExprKind::Block(block) = &mut ast.exprs[body.0 as usize].kind else { unreachable!() };
             block.tail = Some(inner);
             let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
-            let program = compile_validated(&checked, &units);
+            let program = compile_validated(&checked, &units).unwrap();
             let body = program.bodies.iter().find(|body| body.name == "value").unwrap();
             let order: Vec<_> = body.code.iter().filter_map(|op| match op {
                 Op::ReadPath(..) | Op::TakeReadPath(..) => Some("index"),

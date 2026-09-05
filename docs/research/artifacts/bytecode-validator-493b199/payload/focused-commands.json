@@ -1,0 +1,1 @@
+[["cargo", "test", "-p", "wizc", "--lib", "vm::verify::tests", "--locked"]]

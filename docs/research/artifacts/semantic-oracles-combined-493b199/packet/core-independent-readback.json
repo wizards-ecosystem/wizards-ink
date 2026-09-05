@@ -1,0 +1,14 @@
+{
+  "captureSha256": "89bda66fb9658d3e165881166afcb788d318b15cfb15730b4dbe7e1be8d65d29",
+  "observations": 96,
+  "distinctCases": 48,
+  "executions": 192,
+  "method": "Root independently recomputed observable Boolean decisions, event order, return/store/copy and exact output from row inputs using ordinary mathematical formulas; no compiler execution or production/reference helpers.",
+  "mutation": {
+    "seed": 3223543533,
+    "expectedBeforeRunSha256": "be34296d364a49a7c7c3256641516d133f1e6e0c79e3c75bbc608b11acc01b27",
+    "actualSha256": "00ed73f32765a89203cc22aa0c60be51c3c69f69f6b46bc630b9a4d5d41cbfd5",
+    "backendsAgree": true,
+    "exactDifference": "One extra e:5 event after e:4; other output bytes and values unchanged."
+  }
+}

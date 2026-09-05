@@ -1,0 +1,55 @@
+{
+  "schemaVersion": 1,
+  "scope": "Archive-time tool version readback only. Not evidence of versions at earlier gate invocation.",
+  "startedAt": "2026-09-05T15:38:28.416854+00:00",
+  "platform": "Windows-11-10.0.26200-SP0",
+  "commands": [
+    {
+      "command": [
+        "rustc",
+        "-vV"
+      ],
+      "exit": 0,
+      "seconds": 0.05282800004351884,
+      "timeoutSeconds": 15,
+      "log": "rustc-version.log",
+      "logSha256": "072856ccafb9f8d13313934b4d7c34e3ec63c825c98ae61fcd521b01b9652306"
+    },
+    {
+      "command": [
+        "cargo",
+        "--version"
+      ],
+      "exit": 0,
+      "seconds": 0.048555899993516505,
+      "timeoutSeconds": 15,
+      "log": "cargo-version.log",
+      "logSha256": "1aedaa9cce116919d39b1eb303a58865771582bc24fc259aa8e26cb212e0f59e"
+    },
+    {
+      "command": [
+        "py",
+        "-3",
+        "--version"
+      ],
+      "exit": 0,
+      "seconds": 0.10045540001010522,
+      "timeoutSeconds": 15,
+      "log": "py-version.log",
+      "logSha256": "af5e1687e041a2cd8181e7a214ee103c7bdf12b2376ee17b5103fb23fe833c67"
+    },
+    {
+      "command": [
+        "git",
+        "--version"
+      ],
+      "exit": 0,
+      "seconds": 0.02160169999115169,
+      "timeoutSeconds": 15,
+      "log": "git-version.log",
+      "logSha256": "93a6cfff0c324d11111fddf8197178260b955dae04f2a093c686895a12e1be16"
+    }
+  ],
+  "earlierCommandTimeouts": "No process timeout/memory ceiling is recorded in the focused/full gate command records; their seconds fields are observed durations, not configured resource limits or benchmark results.",
+  "finishedAt": "2026-09-05T15:38:28.718292+00:00"
+}

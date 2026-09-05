@@ -1,0 +1,290 @@
+use super::*;
+use crate::ast::{ClosureId, ItemId};
+use crate::check::types::ModuleId;
+use crate::project;
+use crate::span::Span;
+
+fn program(code: Vec<Op>) -> Program {
+    Program {
+        bodies: vec![Body {
+            name: "main".into(),
+            module: ModuleId(0),
+            span: Span::new(0, 0),
+            site: None,
+            params: 0,
+            registers: 1,
+            scalar: vec![false],
+            scalar_types: vec![None],
+            scalar_results: vec![None; code.len()],
+            result_scalar: None,
+            resource_masks: vec![Vec::new()],
+            resource_states: vec![0; code.len()],
+            reuse_capacity: 0,
+            cells: Vec::new(),
+            spans: vec![Span::new(0, 0); code.len()],
+            code,
+        }],
+        fns: vec![BodyId(0)],
+        writebacks: vec![Vec::new()],
+        ..Program::default()
+    }
+}
+
+fn compile_source(source: &str) -> Program {
+    let module = project::analyze_source("main", "main.wzi", source.into());
+    assert!(module.syntax_diagnostics().is_empty());
+    let modules = project::with_prelude(vec![module]);
+    let checked = project::check_modules(&modules, 0);
+    assert!(
+        !checked.has_errors(),
+        "{:?}",
+        checked
+            .module_tables()
+            .iter()
+            .map(|tables| &tables.diagnostics)
+            .collect::<Vec<_>>()
+    );
+    let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
+    super::super::compile(&checked, &units).expect("checked source has structural bytecode")
+}
+
+fn verify_program(program: &Program) -> Result<(), ExecutionError> {
+    verify(program, &vec![Vec::new(); program.bodies.len()])
+}
+
+#[test]
+fn accepts_body_end_empty_windows_and_compact_masks() {
+    let program = program(vec![
+        Op::List(0, 1, 0),
+        Op::Tuple(0, 1, 0),
+        Op::MapLit(0, 1, 0, false),
+        Op::Concat(0, 1, 0),
+        Op::Return(0),
+        Op::Jump(6),
+    ]);
+    assert_eq!(verify_program(&program), Ok(()));
+}
+
+#[test]
+fn unwinding_metadata_aligns_with_body_frames() {
+    let program = program(vec![Op::Unit(0), Op::Return(0)]);
+    assert_eq!(verify(&program, &[vec![0]]), Ok(()));
+    assert_eq!(
+        verify(&program, &[]),
+        Err(ExecutionError::InvalidBytecode {
+            body: None,
+            pc: None,
+            invariant: "unwinding metadata aligns with bodies",
+        })
+    );
+    assert_eq!(
+        verify(&program, &[vec![1]]),
+        Err(ExecutionError::InvalidBytecode {
+            body: Some(0),
+            pc: None,
+            invariant: "a register lies within its frame",
+        })
+    );
+}
+
+#[test]
+fn refuses_misaligned_body_metadata_without_execution() {
+    type Change = fn(&mut Body);
+    let cases: &[(Change, &str, Option<u32>)] = &[
+        (
+            |body| body.params = 2,
+            "parameters fit the register frame",
+            None,
+        ),
+        (
+            |body| body.scalar.clear(),
+            "register metadata covers the frame",
+            None,
+        ),
+        (
+            |body| body.scalar_types.clear(),
+            "register metadata covers the frame",
+            None,
+        ),
+        (
+            |body| body.spans.clear(),
+            "instruction metadata aligns with code",
+            None,
+        ),
+        (
+            |body| body.scalar_results.clear(),
+            "instruction metadata aligns with code",
+            None,
+        ),
+        (
+            |body| body.resource_states.clear(),
+            "instruction metadata aligns with code",
+            None,
+        ),
+        (
+            |body| body.resource_masks[0].resize(2, false),
+            "resource masks fit the frame",
+            None,
+        ),
+        (
+            |body| body.resource_states[0] = 1,
+            "a resource state names an existing mask",
+            Some(0),
+        ),
+        (
+            |body| body.cells.push(1),
+            "a register lies within its frame",
+            None,
+        ),
+    ];
+    for &(change, invariant, pc) in cases {
+        let mut program = program(vec![Op::Unit(0), Op::Return(0)]);
+        assert_eq!(verify_program(&program), Ok(()));
+        change(&mut program.bodies[0]);
+        assert_eq!(
+            verify_program(&program),
+            Err(ExecutionError::InvalidBytecode {
+                body: Some(0),
+                pc,
+                invariant,
+            })
+        );
+    }
+}
+
+#[test]
+fn refuses_missing_body_and_pool_metadata_without_execution() {
+    type Change = fn(&mut Program);
+    let cases: &[(Change, &str, Option<u32>)] = &[
+        (
+            |program| program.fns.push(BodyId(1)),
+            "a body map names an existing body",
+            None,
+        ),
+        (
+            |program| program.tests.push(BodyId(1)),
+            "a body map names an existing body",
+            None,
+        ),
+        (
+            |program| program.consts.push(BodyId(1)),
+            "a body map names an existing body",
+            None,
+        ),
+        (
+            |program| program.writebacks.clear(),
+            "writeback entry zero is empty",
+            None,
+        ),
+        (
+            |program| program.strings.clear(),
+            "a string index names an existing string",
+            Some(0),
+        ),
+        (
+            |program| {
+                program
+                    .closure_bodies
+                    .insert((0, ClosureId::new(ItemId::Main, 0)), BodyId(0));
+            },
+            "a closure map agrees with its body's site",
+            None,
+        ),
+    ];
+    for &(change, invariant, pc) in cases {
+        let mut program = program(vec![Op::Str(0, 0), Op::Return(0)]);
+        program.strings.push("ordinary text".into());
+        assert_eq!(verify_program(&program), Ok(()));
+        change(&mut program);
+        assert_eq!(
+            verify_program(&program),
+            Err(ExecutionError::InvalidBytecode {
+                body: pc.map(|_| 0),
+                pc,
+                invariant,
+            })
+        );
+    }
+}
+
+#[test]
+fn existing_checked_programs_preserve_structural_contracts() {
+    let sources = [
+        include_str!(
+            "../../../tests/fixtures/embedded/programs/vm/defaults_labels_and_writebacks_agree-01.wzi"
+        ),
+        include_str!("../../../tests/fixtures/embedded/programs/vm/closures_agree-03.wzi"),
+        include_str!("../../../tests/fixtures/embedded/programs/vm/tuple_assignment_agrees-01.wzi"),
+        include_str!(
+            "../../../tests/fixtures/embedded/programs/vm/computed_range_slices_agree-01.wzi"
+        ),
+        include_str!(
+            "../../../tests/fixtures/embedded/programs/vm/typed_empty_collection_constructors_agree-01.wzi"
+        ),
+        include_str!(
+            "../../../tests/fixtures/embedded/programs/vm/string_formatting_agrees-01.wzi"
+        ),
+        include_str!("../../../tests/fixtures/embedded/programs/vm/patterns_agree-01.wzi"),
+        include_str!(
+            "../../../tests/fixtures/embedded/programs/memory/generic_default_bounds-01.wzi"
+        ),
+        include_str!(
+            "../../../tests/fixtures/embedded/programs/memory/an_abandoned_owner_moves_into_its_cleanup-01.wzi"
+        ),
+    ];
+    let mut default_call = false;
+    let mut inherited_capture = false;
+    let mut writeback = false;
+    let mut cleanup = false;
+    let mut tuple_source = false;
+    for source in sources {
+        let program = compile_source(source);
+        assert_eq!(verify_program(&program), Ok(()));
+        for body in &program.bodies {
+            for op in &body.code {
+                default_call |= matches!(op, Op::CallDefault(..));
+                cleanup |= matches!(op, Op::Cleanup(..));
+                tuple_source |= matches!(op, Op::TupleWrite(..));
+            }
+        }
+        inherited_capture |= program.captures.iter().flatten().any(|capture| {
+            matches!(
+                capture,
+                CaptureSrc::CaptureShared(_)
+                    | CaptureSrc::CaptureBoxed(_)
+                    | CaptureSrc::CaptureCopy(_)
+                    | CaptureSrc::CaptureMove(_)
+            )
+        });
+        writeback |= program.writebacks.iter().any(|plan| !plan.is_empty());
+    }
+    assert!(default_call && inherited_capture && writeback && cleanup && tuple_source);
+}
+
+#[test]
+fn checked_task_and_branch_bodies_retain_valid_metadata() {
+    let program = compile_source(include_str!(
+        "../../../tests/fixtures/embedded/programs/vm/native_scalar_loops_preserve_scheduler_turns-01.wzi"
+    ));
+    assert_eq!(verify_program(&program), Ok(()));
+    assert!(
+        program
+            .bodies
+            .iter()
+            .flat_map(|body| &body.code)
+            .any(|op| matches!(op, Op::Spawn(..)))
+    );
+}
+
+#[test]
+fn invariant_error_reports_internal_context() {
+    let error = ExecutionError::InvalidBytecode {
+        body: Some(3),
+        pc: Some(7),
+        invariant: "instruction metadata aligns with code",
+    };
+    assert_eq!(
+        error.to_string(),
+        "internal bytecode invariant failed in body 3 at instruction 7: instruction metadata aligns with code"
+    );
+}

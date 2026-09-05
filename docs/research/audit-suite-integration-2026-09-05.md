@@ -5,6 +5,20 @@ merge its unfinished work into the active Foundation preparation. This record ma
 evidence to [ROADMAP.md](../../ROADMAP.md); it creates no separate language program and
 does not declare any acceptance held.
 
+## Latest preparation evidence
+
+The [current portfolio run](../../evals/leetcode/REPORT.md#latest-complete-preparation-run)
+passes all 82 implemented files and 390 test blocks per backend. Its 1,548 compiler
+inputs match the combined 1,515-pass Rust gate on base `493b199` with the reviewed
+Core/scalar oracles and bytecode validator. The
+[semantic-oracle study](semantic-oracles-2026-09-05.md) advances the independent evidence
+method inherited from this audit: mathematical scalar expectations, bounded Core event
+and value expectations, shared-lowering sensitivity, and structural checks around memory
+optimization. The current reconciliation preserves all earlier observations and the
+unchanged 150-task catalog. Original-contract, comparison and remaining Foundation work
+continues under the roadmap assignments below; the following checkpoints retain their
+historical source and outcome boundaries.
+
 ## Recovered boundary
 
 The original request was an independent test-and-report exercise: research external test

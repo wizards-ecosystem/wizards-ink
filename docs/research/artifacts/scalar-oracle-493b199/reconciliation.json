@@ -1,0 +1,64 @@
+{
+  "schemaVersion": 1,
+  "base": "493b1996913a2d3c964a425b8e915bf53c929bb1",
+  "assembledAt": "2026-09-05T15:41:17.172636+00:00",
+  "compilerInputs": {
+    "total": 1543,
+    "unchangedBasePaths": 1540,
+    "newPaths": [
+      {
+        "file": "crates/wizc/tests/fixtures/embedded/templates/scalar_oracle/program-01.wzi",
+        "sha256": "1d2a50821250ba1cbfc4a4312778516a6d7be9f6eb9949835eae53e82d577c80"
+      },
+      {
+        "file": "crates/wizc/tests/fixtures/scalar-oracle.json",
+        "sha256": "9e39cf20da14d7f4aa3b1f2ff721bec20aef04e71250166ea653448da76a4a42"
+      },
+      {
+        "file": "crates/wizc/tests/scalar_oracle.rs",
+        "sha256": "9f15c63176622d40d984b5767c61897d166a017af29e5782eae1feb774749fbc"
+      }
+    ],
+    "changedBasePaths": [],
+    "aggregate": "6fd0785706a4c7e5ad9de86a7978ea679e368b1180dff63c0a8b9bedbe441464",
+    "unchangedBaseAggregate": "d6d0eec12a41e5c3f9e1a9d56c20a90d0a8d7ff27a6f70f77f9ad4b13b6948f6",
+    "scope": "Post-gate comparison of recorded compiler-input SHA256 rows with committed Git blobs, using one read-only cat-file batch. Not a whole-workspace or continuous test-time attestation."
+  },
+  "gates": {
+    "first-gate": {
+      "counts": {
+        "passed": 803,
+        "failed": 1,
+        "ignored": 2
+      },
+      "groups": 28,
+      "failedGroups": 1,
+      "wrapperCounts": {
+        "passed": 801,
+        "failed": 0,
+        "ignored": 2
+      },
+      "wrapperGroups": 27,
+      "testLogSha256": "5fa9165d315965adef654e9d95029a31bf79d7f2cc4506f18a8cdf380adf5645"
+    },
+    "successful-gate": {
+      "counts": {
+        "passed": 1505,
+        "failed": 0,
+        "ignored": 3
+      },
+      "groups": 66,
+      "failedGroups": 0,
+      "wrapperCounts": {
+        "passed": 1505,
+        "failed": 0,
+        "ignored": 3
+      },
+      "wrapperGroups": 66,
+      "testLogSha256": "b75ea91352c6ee7188d957b027352b9195883b12336d8490bd1f2a75789218ec"
+    }
+  },
+  "firstAttemptCaveat": "Original wrapper summed only successful groups and omitted the failed law group (2 passed, 1 failed). Raw wrapper retained unchanged; derived recount includes all groups. Missing new research-index entry was subsequently supplied by root; no compiler input changed.",
+  "mapStorage": "first-gate/compiler-inputs.json.gz",
+  "deduplication": "Both gate directories supplied byte-identical compiler-inputs.json; one exact compressed copy is retained with both origin paths."
+}

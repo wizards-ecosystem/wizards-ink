@@ -1,0 +1,569 @@
+diff --git a/crates/wizc/tests/core_oracle.rs b/crates/wizc/tests/core_oracle.rs
+new file mode 100644
+--- /dev/null
++++ b/crates/wizc/tests/core_oracle.rs
+@@ -0,0 +1,184 @@
++mod core_reference;
++
++use core_reference::{Case, ReturnKind};
++use std::collections::BTreeSet;
++use wizc::{interp, project, vm};
++
++const TEMPLATE: &str = include_str!("fixtures/embedded/templates/core_oracle/program-01.wzi");
++
++#[derive(Clone, Copy, Debug)]
++enum Spelling {
++    Operators,
++    Conditional,
++}
++
++fn render(case: &Case, spelling: Spelling) -> String {
++    let [a, b, c] = case.booleans;
++    let guard = match spelling {
++        Spelling::Operators => {
++            format!("(note_bool(4, {a}) && note_bool(5, {b})) || note_bool(6, {c})")
++        }
++        Spelling::Conditional => format!(
++            "if if note_bool(4, {a}) {{ note_bool(5, {b}) }} else {{ false }} {{ true }} else {{ note_bool(6, {c}) }}"
++        ),
++    };
++    let replacements = [
++        ("@L0@", case.initial[0][0].to_string()),
++        ("@L1@", case.initial[0][1].to_string()),
++        ("@R0@", case.initial[1][0].to_string()),
++        ("@R1@", case.initial[1][1].to_string()),
++        ("@A@", case.arguments[0].to_string()),
++        ("@B@", case.arguments[1].to_string()),
++        ("@GUARD@", guard),
++        ("@MODE@", case.return_kind.mode().to_string()),
++        ("@LEFT_INDEX@", case.indices[0].to_string()),
++        ("@RIGHT_INDEX@", case.indices[1].to_string()),
++    ];
++    let mut source = TEMPLATE.to_owned();
++    for (marker, value) in replacements {
++        assert_eq!(source.matches(marker).count(), 1, "{marker}");
++        source = source.replace(marker, &value);
++    }
++    assert!(!source.contains('@'));
++    source
++}
++
++fn execute(source: &str) -> [String; 2] {
++    let modules = project::with_prelude(vec![project::analyze_source(
++        "main",
++        "main.wzi",
++        source.to_owned(),
++    )]);
++    for module in &modules {
++        assert!(
++            module.syntax_diagnostics().is_empty(),
++            "oracle program syntax: {:?}\n{source}",
++            module.syntax_diagnostics()
++        );
++    }
++    let checked = project::check_modules(&modules, 0);
++    for table in checked.module_tables() {
++        assert!(
++            table.diagnostics.is_empty(),
++            "oracle program diagnostics: {:?}\n{source}",
++            table.diagnostics
++        );
++    }
++    let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
++    let mut walked = Vec::new();
++    let mut compiled = Vec::new();
++    let arguments = vec!["main.wzi".to_owned()];
++    let tree_result = interp::run_main(
++        &checked,
++        &units,
++        arguments.clone(),
++        interp::eval::TEST_SEED,
++        &mut walked,
++    );
++    let vm_result = vm::run_main(
++        &checked,
++        &units,
++        arguments,
++        interp::eval::TEST_SEED,
++        &mut compiled,
++    );
++    assert!(
++        tree_result.is_ok() && vm_result.is_ok(),
++        "ordinary oracle program must return: tree={tree_result:?}, VM={vm_result:?}\n{source}"
++    );
++    [
++        String::from_utf8(walked).expect("UTF-8 tree output"),
++        String::from_utf8(compiled).expect("UTF-8 VM output"),
++    ]
++}
++
++fn retain(rows: &[serde_json::Value]) {
++    if let Some(path) = std::env::var_os("WIZZY_CORE_ORACLE_CAPTURE") {
++        std::fs::write(
++            path,
++            serde_json::to_vec_pretty(rows).expect("oracle evidence JSON"),
++        )
++        .expect("retain oracle evidence");
++    }
++}
++
++#[test]
++fn ordinary_calls_match_an_independent_core_reference() {
++    let mut rows = Vec::new();
++    for case in core_reference::cases() {
++        let expected = core_reference::evaluate(&case);
++        let expected_output = expected.output();
++        for spelling in [Spelling::Operators, Spelling::Conditional] {
++            let source = render(&case, spelling);
++            let observed = execute(&source);
++            rows.push(serde_json::json!({
++                "seed": case.seed,
++                "booleans": case.booleans,
++                "returnKind": format!("{:?}", case.return_kind),
++                "indices": case.indices,
++                "arguments": case.arguments,
++                "initial": case.initial,
++                "spelling": format!("{spelling:?}"),
++                "source": source,
++                "expected": {"output": expected_output, "events": expected.events, "packed": expected.packed, "guard": expected.guard, "returned": expected.returned, "store": expected.store, "copy": expected.copy},
++                "tree": observed[0],
++                "vm": observed[1],
++            }));
++            if observed.iter().any(|output| output != &expected_output) {
++                retain(&rows);
++                panic!(
++                    "Core oracle mismatch: {case:?}, {spelling:?}\n{source}\nexpected: {expected_output:?}\ntree: {:?}\nVM: {:?}",
++                    observed[0], observed[1]
++                );
++            }
++        }
++    }
++    assert_eq!(rows.len(), 96);
++    retain(&rows);
++}
++
++#[test]
++fn the_case_population_covers_each_contract_boundary() {
++    let cases = core_reference::cases();
++    assert_eq!(cases.len(), 48);
++    let combinations: BTreeSet<_> = cases
++        .iter()
++        .map(|case| (case.booleans, case.return_kind, case.indices))
++        .collect();
++    assert_eq!(combinations.len(), 48);
++    assert_eq!(
++        cases
++            .iter()
++            .map(|case| case.booleans)
++            .collect::<BTreeSet<_>>()
++            .len(),
++        8
++    );
++    for kind in [ReturnKind::Tail, ReturnKind::EarlyOk, ReturnKind::EarlyErr] {
++        assert_eq!(
++            cases.iter().filter(|case| case.return_kind == kind).count(),
++            16
++        );
++    }
++    for indices in [[0, 1], [1, 0]] {
++        assert_eq!(
++            cases.iter().filter(|case| case.indices == indices).count(),
++            24
++        );
++    }
++    let expectations: Vec<_> = cases.iter().map(core_reference::evaluate).collect();
++    assert_eq!(
++        expectations
++            .iter()
++            .filter(|expected| expected.events.contains(&5))
++            .count(),
++        24
++    );
++    assert_eq!(
++        expectations
++            .iter()
++            .filter(|expected| expected.events.contains(&6))
++            .count(),
++        36
++    );
++}
+diff --git a/crates/wizc/tests/core_reference/mod.rs b/crates/wizc/tests/core_reference/mod.rs
+new file mode 100644
+--- /dev/null
++++ b/crates/wizc/tests/core_reference/mod.rs
+@@ -0,0 +1,272 @@
++#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
++pub enum ReturnKind {
++    Tail,
++    EarlyOk,
++    EarlyErr,
++}
++
++impl ReturnKind {
++    pub fn mode(self) -> i64 {
++        match self {
++            Self::Tail => 0,
++            Self::EarlyOk => 1,
++            Self::EarlyErr => 2,
++        }
++    }
++}
++
++#[derive(Clone, Debug)]
++pub struct Case {
++    pub seed: u64,
++    pub booleans: [bool; 3],
++    pub return_kind: ReturnKind,
++    pub indices: [usize; 2],
++    pub arguments: [i64; 2],
++    pub initial: [[i64; 2]; 2],
++}
++
++pub fn cases() -> Vec<Case> {
++    let mut cases = Vec::new();
++    for mask in 0..8 {
++        for return_kind in [ReturnKind::Tail, ReturnKind::EarlyOk, ReturnKind::EarlyErr] {
++            for indices in [[0, 1], [1, 0]] {
++                let seed = 0xC023_5EED_u64 + cases.len() as u64;
++                let offset = (seed % 7) as i64;
++                cases.push(Case {
++                    seed,
++                    booleans: [mask & 1 != 0, mask & 2 != 0, mask & 4 != 0],
++                    return_kind,
++                    indices,
++                    arguments: [2 + offset, 11 + offset],
++                    initial: [[10 + offset, 20 + offset], [30 + offset, 40 + offset]],
++                });
++            }
++        }
++    }
++    cases
++}
++
++#[derive(Debug, PartialEq, Eq)]
++pub struct Observation {
++    pub events: Vec<u8>,
++    pub packed: i64,
++    pub guard: bool,
++    pub returned: Result<i64, i64>,
++    pub store: [[i64; 2]; 2],
++    pub copy: [[i64; 2]; 2],
++}
++
++impl Observation {
++    pub fn output(&self) -> String {
++        let mut output = String::new();
++        for event in &self.events {
++            output.push_str(&format!("e:{event}\n"));
++        }
++        output.push_str(&format!("packed:{}\nguard:{}\n", self.packed, self.guard));
++        let (kind, value) = match self.returned {
++            Ok(value) => ("ok", value),
++            Err(value) => ("err", value),
++        };
++        output.push_str(&format!("{kind}:{value}\n"));
++        for (name, values) in [("store", self.store), ("copy", self.copy)] {
++            output.push_str(&format!(
++                "{name}:{}:{}:{}:{}\n",
++                values[0][0], values[0][1], values[1][0], values[1][1]
++            ));
++        }
++        output
++    }
++}
++
++enum BoolTerm {
++    Value(bool),
++    Emit(u8, bool),
++    If(Box<Self>, Box<Self>, Box<Self>),
++}
++
++struct Boolean {
++    control: BoolTerm,
++    frames: Vec<(BoolTerm, BoolTerm)>,
++}
++
++impl Boolean {
++    fn new([a, b, c]: [bool; 3]) -> Self {
++        use BoolTerm::{Emit, If, Value};
++        Self {
++            control: If(
++                Box::new(If(
++                    Box::new(Emit(4, a)),
++                    Box::new(Emit(5, b)),
++                    Box::new(Value(false)),
++                )),
++                Box::new(Value(true)),
++                Box::new(Emit(6, c)),
++            ),
++            frames: Vec::new(),
++        }
++    }
++
++    fn step(&mut self, events: &mut Vec<u8>) -> Option<bool> {
++        match std::mem::replace(&mut self.control, BoolTerm::Value(false)) {
++            BoolTerm::If(condition, yes, no) => {
++                self.frames.push((*yes, *no));
++                self.control = *condition;
++            }
++            BoolTerm::Emit(event, value) => {
++                events.push(event);
++                self.control = BoolTerm::Value(value);
++            }
++            BoolTerm::Value(value) => {
++                if let Some((yes, no)) = self.frames.pop() {
++                    self.control = if value { yes } else { no };
++                } else {
++                    return Some(value);
++                }
++            }
++        }
++        None
++    }
++}
++
++#[derive(Clone, Copy)]
++enum Phase {
++    Callee,
++    Argument(usize),
++    Guard,
++    Mode,
++    Delta,
++    Projection(usize),
++    Enter,
++    Left,
++    Right,
++    Writeback(Result<i64, i64>),
++    Continue(Result<i64, i64>),
++}
++
++pub fn evaluate(case: &Case) -> Observation {
++    assert!(case.indices.iter().all(|index| *index < 2));
++    let mut phase = Phase::Callee;
++    let mut events = Vec::new();
++    let mut arguments = [0; 2];
++    let mut packed = 0;
++    let mut boolean = Boolean::new(case.booleans);
++    let mut guard = false;
++    let mut delta = 0;
++    let mut places = [0; 2];
++    let mut locals = [0; 2];
++    let mut store = case.initial.map(|field| field.map(Some));
++    loop {
++        phase = match phase {
++            Phase::Callee => {
++                events.push(1);
++                Phase::Argument(0)
++            }
++            Phase::Argument(index) => {
++                events.push(2 + index as u8);
++                arguments[index] = case.arguments[index];
++                if index == 0 {
++                    Phase::Argument(1)
++                } else {
++                    packed = arguments[0] * 10 + arguments[1];
++                    Phase::Guard
++                }
++            }
++            Phase::Guard => {
++                if let Some(value) = boolean.step(&mut events) {
++                    guard = value;
++                    Phase::Mode
++                } else {
++                    Phase::Guard
++                }
++            }
++            Phase::Mode => {
++                events.push(7);
++                Phase::Delta
++            }
++            Phase::Delta => {
++                events.push(8);
++                delta = if guard { packed } else { -packed };
++                Phase::Projection(0)
++            }
++            Phase::Projection(field) => {
++                events.push(9 + field as u8);
++                places[field] = case.indices[field];
++                if field == 0 {
++                    Phase::Projection(1)
++                } else {
++                    Phase::Enter
++                }
++            }
++            Phase::Enter => {
++                for field in 0..2 {
++                    locals[field] = store[field][places[field]].take().expect("a live place");
++                }
++                events.push(11);
++                Phase::Left
++            }
++            Phase::Left => {
++                locals[0] += delta;
++                events.push(12);
++                if case.return_kind == ReturnKind::EarlyOk {
++                    events.push(13);
++                    Phase::Writeback(Ok(locals[0]))
++                } else {
++                    Phase::Right
++                }
++            }
++            Phase::Right => {
++                locals[1] = locals[1] * 2 - delta;
++                events.push(14);
++                if case.return_kind == ReturnKind::EarlyErr {
++                    events.push(15);
++                    Phase::Writeback(Err(locals[1]))
++                } else {
++                    events.push(16);
++                    Phase::Writeback(Ok(locals[0] + locals[1]))
++                }
++            }
++            Phase::Writeback(returned) => {
++                for field in 0..2 {
++                    assert!(store[field][places[field]].is_none());
++                    store[field][places[field]] = Some(locals[field]);
++                }
++                Phase::Continue(returned)
++            }
++            Phase::Continue(returned) => {
++                events.push(17);
++                return Observation {
++                    events,
++                    packed,
++                    guard,
++                    returned,
++                    store: store
++                        .map(|field| field.map(|value| value.expect("writeback completed"))),
++                    copy: case.initial,
++                };
++            }
++        };
++    }
++}
++
++#[test]
++fn the_reference_matches_a_hand_calculated_early_return() {
++    let observed = evaluate(&Case {
++        seed: 0,
++        booleans: [false, true, false],
++        return_kind: ReturnKind::EarlyOk,
++        indices: [0, 1],
++        arguments: [2, 3],
++        initial: [[10, 20], [30, 40]],
++    });
++    assert_eq!(
++        observed,
++        Observation {
++            events: vec![1, 2, 3, 4, 6, 7, 8, 9, 10, 11, 12, 13, 17],
++            packed: 23,
++            guard: false,
++            returned: Ok(-13),
++            store: [[-13, 20], [30, 40]],
++            copy: [[10, 20], [30, 40]],
++        }
++    );
++}
+diff --git a/crates/wizc/tests/fixtures/embedded/templates/core_oracle/program-01.wzi b/crates/wizc/tests/fixtures/embedded/templates/core_oracle/program-01.wzi
+new file mode 100644
+--- /dev/null
++++ b/crates/wizc/tests/fixtures/embedded/templates/core_oracle/program-01.wzi
+@@ -0,0 +1,62 @@
++struct State {
++    left: List<Int>
++    right: List<Int>
++}
++
++fn pack(a: Int, b: Int) -> Int {
++    a * 10 + b
++}
++
++fn note_int(event: Int, value: Int) -> Int uses io {
++    print("e:{event}")
++    value
++}
++
++fn note_bool(event: Int, value: Bool) -> Bool uses io {
++    print("e:{event}")
++    value
++}
++
++fn change(mode: Int, delta: Int, left: inout Int, right: inout Int) -> Result<Int, Int> uses io {
++    print("e:11")
++    left += delta
++    print("e:12")
++    if mode == 1 {
++        print("e:13")
++        return Ok(left)
++    }
++    right = right * 2 - delta
++    print("e:14")
++    if mode == 2 {
++        print("e:15")
++        return Err(right)
++    }
++    print("e:16")
++    Ok(left + right)
++}
++
++fn main() uses io {
++    var state = State(left: [@L0@, @L1@], right: [@R0@, @R1@])
++    let snapshot = state
++    let packed = {
++        print("e:1")
++        pack
++    }(note_int(2, @A@), note_int(3, @B@))
++    let guard = @GUARD@
++    let delta = if guard { packed } else { -packed }
++    let returned = change(
++        note_int(7, @MODE@),
++        note_int(8, delta),
++        &state.left[note_int(9, @LEFT_INDEX@)],
++        &state.right[note_int(10, @RIGHT_INDEX@)],
++    )
++    print("e:17")
++    print("packed:{packed}")
++    print("guard:{guard}")
++    match returned {
++        Ok(value) => print("ok:{value}")
++        Err(value) => print("err:{value}")
++    }
++    print("store:{state.left[0]}:{state.left[1]}:{state.right[0]}:{state.right[1]}")
++    print("copy:{snapshot.left[0]}:{snapshot.left[1]}:{snapshot.right[0]}:{snapshot.right[1]}")
++}
+diff --git a/docs/formal/core-index.md b/docs/formal/core-index.md
+--- a/docs/formal/core-index.md
++++ b/docs/formal/core-index.md
+@@ -12,7 +12,7 @@
+ | `G-PROGRAM` | closed program | `crates/wizc/tests/project.rs`, `crates/wizc/tests/vm.rs` |
+ | `G-TYPE` | types | `crates/wizc/tests/check.rs`, `crates/wizc/tests/traits.rs` |
+ | `G-SUMMARY` | capture summaries | `crates/wizc/tests/effects.rs`, `crates/wizc/tests/authority.rs` |
+-| `G-PLACE` | places | `crates/wizc/tests/in_place.rs`, `crates/wizc/tests/check.rs` |
++| `G-PLACE` | places | `crates/wizc/tests/in_place.rs`, `crates/wizc/tests/check.rs`, `crates/wizc/tests/core_oracle.rs` |
+ | `G-VALUE` | values | `crates/wizc/tests/differential.rs`, `crates/wizc/tests/memory.rs` |
+ | `G-PATTERN` | patterns | `crates/wizc/tests/check.rs`, `crates/wizc/tests/vm.rs` |
+ | `G-TERM` | terms | `crates/wizc/tests/run.rs`, `crates/wizc/tests/vm.rs` |
+@@ -40,17 +40,17 @@
+ | `E-PROGRAM` | items/modules/generics | `crates/wizc/tests/project.rs`, `crates/wizc/tests/check.rs` |
+ | `E-TYPE` | type elaboration | `crates/wizc/tests/check.rs` |
+ | `E-PATTERN` | pattern elaboration | `crates/wizc/tests/check.rs`, `crates/wizc/tests/vm.rs` |
+-| `E-PLACE` | place/read/move elaboration | `crates/wizc/tests/in_place.rs`, `crates/wizc/tests/resources.rs` |
+-| `E-EXPR` | expression elaboration | `crates/wizc/tests/differential.rs`, `crates/wizc/tests/vm.rs` |
++| `E-PLACE` | place/read/move elaboration | `crates/wizc/tests/in_place.rs`, `crates/wizc/tests/resources.rs`, `crates/wizc/tests/core_oracle.rs` |
++| `E-EXPR` | expression elaboration | `crates/wizc/tests/differential.rs`, `crates/wizc/tests/vm.rs`, `crates/wizc/tests/core_oracle.rs` |
+ | `E-STMT` | statement elaboration | `crates/wizc/tests/run.rs`, `crates/wizc/tests/vm.rs` |
+ | `E-FOR-INOUT` | mutating-iteration elaboration | `crates/wizc/tests/check.rs`, `crates/wizc/tests/vm.rs` |
+ | `E-SUGAR` | resolved surface sugar | `crates/wizc/tests/check.rs`, `crates/wizc/tests/vm.rs` |
+-| `R-CONTEXT` | evaluation contexts | `crates/wizc/tests/differential.rs` |
+-| `R-LOCAL` | local reductions | `crates/wizc/tests/run.rs`, `crates/wizc/tests/vm.rs` |
++| `R-CONTEXT` | evaluation contexts | `crates/wizc/tests/differential.rs`, `crates/wizc/tests/core_oracle.rs` |
++| `R-LOCAL` | local reductions | `crates/wizc/tests/run.rs`, `crates/wizc/tests/vm.rs`, `crates/wizc/tests/core_oracle.rs` |
+ | `R-MAP` | map collision reduction and cleanup | `crates/wizc/tests/resources.rs`, `crates/wizc/tests/determinism.rs` |
+-| `R-CONTROL` | control transitions | `crates/wizc/tests/run.rs`, `crates/wizc/tests/range.rs` |
++| `R-CONTROL` | control transitions | `crates/wizc/tests/run.rs`, `crates/wizc/tests/range.rs`, `crates/wizc/tests/core_oracle.rs` |
+ | `R-FOR-INOUT` | exclusive element take/writeback | `crates/wizc/tests/vm.rs`, `crates/wizc/tests/resources.rs` |
+-| `R-CALL` | calls/writeback | `crates/wizc/tests/in_place.rs`, `crates/wizc/tests/differential.rs` |
++| `R-CALL` | calls/writeback | `crates/wizc/tests/in_place.rs`, `crates/wizc/tests/differential.rs`, `crates/wizc/tests/core_oracle.rs` |
+ | `R-CONST` | constant forcing/cache | `crates/wizc/tests/const_stack.rs` |
+ | `R-CLEAN` | normal cleanup | `crates/wizc/tests/resources.rs` |
+ | `R-UNWIND` | re-entrant unwind | `crates/wizc/tests/resources.rs`, `crates/wizc/tests/termination.rs` |

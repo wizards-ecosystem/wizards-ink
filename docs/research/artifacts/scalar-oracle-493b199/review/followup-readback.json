@@ -1,0 +1,21 @@
+{
+  "review_kind": "separate_followup_static_readback",
+  "compiler_executed": false,
+  "sources": {
+    "crates/wizc/tests/scalar_oracle.rs": {
+      "sha256": "9f15c63176622d40d984b5767c61897d166a017af29e5782eae1feb774749fbc",
+      "bytes": 5376
+    },
+    ".github/workflows/ci.yml": {
+      "sha256": "1f75699883ce172fad59ed311ee8f167ae584ce239b1972c374ad17ba3b2b8ee",
+      "bytes": 12551
+    }
+  },
+  "findings": [],
+  "observations": [
+    "Rust compare() now additionally reconstructs every expected result plus its final LF and compares the complete string. This closes the prior line-based test tolerance for missing final LF or CRLF.",
+    "CI tidy invokes python scripts/scalar_oracle_vectors.py --check, binding committed fixture bytes to the external arithmetic generator.",
+    "The generator, template and vectors are unchanged from the original independent readback; this supplement does not replace that immutable record."
+  ],
+  "original_readback_sha256": "fd6dc8227811708db5177a86d12a9a84761ed8a297a0d3bc8d76995f9b857c2c"
+}

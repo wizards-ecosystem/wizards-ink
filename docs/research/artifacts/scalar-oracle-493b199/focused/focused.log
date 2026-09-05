@@ -1,0 +1,10 @@
+   Compiling wizc v0.0.1 (C:\Users\isaac\Documents\wizards-ink\crates\wizc)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.79s
+     Running tests\scalar_oracle.rs (target\debug\deps\scalar_oracle-ae4b2c0a658b776c.exe)
+
+running 2 tests
+test tree_and_vm_match_independent_integer_vectors ... ok
+test complete_native_functions_match_independent_integer_vectors ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.84s
+

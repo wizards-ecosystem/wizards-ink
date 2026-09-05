@@ -1,0 +1,277 @@
+{
+  "schema": 1,
+  "baseCommit": "493b1996913a2d3c964a425b8e915bf53c929bb1",
+  "scope": "Bounded four-file Core oracle patch; hashes and stability cover those four files, not a complete contemporaneous compiler-input map or binary attestation. Intended isolated mutation rejection and historical generator failure are separate from product pass evidence.",
+  "files": {
+    "accepted.patch": {
+      "storage": "payload/accepted.patch",
+      "encoding": "identity",
+      "sha256": "f06149e8d742791bdc87c79101f0521daf07f8a9397a45b95121b0c0730017ec",
+      "bytes": 20124,
+      "storedSha256": "f06149e8d742791bdc87c79101f0521daf07f8a9397a45b95121b0c0730017ec",
+      "storedBytes": 20124
+    },
+    "coverage.json": {
+      "storage": "payload/coverage.json",
+      "encoding": "identity",
+      "sha256": "aa168a50c0c013b8f94a6d846afe8057b0a701bfb114d99eff5f2ca726ebc7b5",
+      "bytes": 1733,
+      "storedSha256": "aa168a50c0c013b8f94a6d846afe8057b0a701bfb114d99eff5f2ca726ebc7b5",
+      "storedBytes": 1733
+    },
+    "final-gate/clippy.log": {
+      "storage": "payload/final-gate/clippy.log",
+      "encoding": "identity",
+      "sha256": "539152aaa3a26e6dd2fbd14d53d5631dfd303855febbd1810e00e36b1d718656",
+      "bytes": 4003,
+      "storedSha256": "539152aaa3a26e6dd2fbd14d53d5631dfd303855febbd1810e00e36b1d718656",
+      "storedBytes": 4003
+    },
+    "final-gate/fmt.log": {
+      "storage": "payload/final-gate/fmt.log",
+      "encoding": "identity",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0,
+      "storedSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "storedBytes": 0
+    },
+    "final-gate/observations.json": {
+      "storage": "payload/final-gate/observations.json.gz",
+      "encoding": "gzip",
+      "sha256": "89bda66fb9658d3e165881166afcb788d318b15cfb15730b4dbe7e1be8d65d29",
+      "bytes": 290314,
+      "storedSha256": "3fc7eeef734f83c693192f30e5e6dbb2b5e28993702c2044298665b3d36f58c8",
+      "storedBytes": 8214
+    },
+    "final-gate/source/crates/wizc/tests/core_oracle.rs": {
+      "storage": "payload/final-gate/source/crates/wizc/tests/core_oracle.rs",
+      "encoding": "identity",
+      "sha256": "6d5893ef11581f11b79f771ded040c32cfd3abe3591f4ce9d4394005afb32530",
+      "bytes": 6057,
+      "storedSha256": "6d5893ef11581f11b79f771ded040c32cfd3abe3591f4ce9d4394005afb32530",
+      "storedBytes": 6057
+    },
+    "final-gate/source/crates/wizc/tests/core_reference/mod.rs": {
+      "storage": "payload/final-gate/source/crates/wizc/tests/core_reference/mod.rs",
+      "encoding": "identity",
+      "sha256": "0efb3c4341321f3cf1691e6d7bf452f91902265bea2ef2fbcdc723cff49e0a62",
+      "bytes": 8013,
+      "storedSha256": "0efb3c4341321f3cf1691e6d7bf452f91902265bea2ef2fbcdc723cff49e0a62",
+      "storedBytes": 8013
+    },
+    "final-gate/source/crates/wizc/tests/fixtures/embedded/templates/core_oracle/program-01.wzi": {
+      "storage": "payload/final-gate/source/crates/wizc/tests/fixtures/embedded/templates/core_oracle/program-01.wzi",
+      "encoding": "identity",
+      "sha256": "d8a934ec48fad63137d56a1ff27b4c56cb0075836526d7bce7b2d920c773f79d",
+      "bytes": 1514,
+      "storedSha256": "d8a934ec48fad63137d56a1ff27b4c56cb0075836526d7bce7b2d920c773f79d",
+      "storedBytes": 1514
+    },
+    "final-gate/source/docs/formal/core-index.md": {
+      "storage": "payload/final-gate/source/docs/formal/core-index.md",
+      "encoding": "identity",
+      "sha256": "b44d376653be331476664a3e028f0f64caf636a340d396d70140d2b25f928b01",
+      "bytes": 11887,
+      "storedSha256": "b44d376653be331476664a3e028f0f64caf636a340d396d70140d2b25f928b01",
+      "storedBytes": 11887
+    },
+    "final-gate/tests.log": {
+      "storage": "payload/final-gate/tests.log",
+      "encoding": "identity",
+      "sha256": "1e2e602df7d83a02abb7a16ef6b97a9415bf96353e3294b6e4951f34bac395ce",
+      "bytes": 111860,
+      "storedSha256": "1e2e602df7d83a02abb7a16ef6b97a9415bf96353e3294b6e4951f34bac395ce",
+      "storedBytes": 111860
+    },
+    "final-gate/validation.json": {
+      "storage": "payload/final-gate/validation.json",
+      "encoding": "identity",
+      "sha256": "dc7a7cc7e7940a3ea31e12e5eb18b014cefd40de8ae15c41b87583d7e313b8a6",
+      "bytes": 1850,
+      "storedSha256": "dc7a7cc7e7940a3ea31e12e5eb18b014cefd40de8ae15c41b87583d7e313b8a6",
+      "storedBytes": 1850
+    },
+    "focused-01/source/crates/wizc/tests/core_oracle.rs": {
+      "storage": "payload/final-gate/source/crates/wizc/tests/core_oracle.rs",
+      "encoding": "identity",
+      "sha256": "6d5893ef11581f11b79f771ded040c32cfd3abe3591f4ce9d4394005afb32530",
+      "bytes": 6057,
+      "storedSha256": "6d5893ef11581f11b79f771ded040c32cfd3abe3591f4ce9d4394005afb32530",
+      "storedBytes": 6057
+    },
+    "focused-01/source/crates/wizc/tests/core_reference/mod.rs": {
+      "storage": "payload/final-gate/source/crates/wizc/tests/core_reference/mod.rs",
+      "encoding": "identity",
+      "sha256": "0efb3c4341321f3cf1691e6d7bf452f91902265bea2ef2fbcdc723cff49e0a62",
+      "bytes": 8013,
+      "storedSha256": "0efb3c4341321f3cf1691e6d7bf452f91902265bea2ef2fbcdc723cff49e0a62",
+      "storedBytes": 8013
+    },
+    "focused-01/source/crates/wizc/tests/fixtures/embedded/templates/core_oracle/program-01.wzi": {
+      "storage": "payload/focused-01/source/crates/wizc/tests/fixtures/embedded/templates/core_oracle/program-01.wzi",
+      "encoding": "identity",
+      "sha256": "83bf5b78d36ce92d49a23a2659e99a0ad42ea2d34660688053ca21d7a8e2551f",
+      "bytes": 1565,
+      "storedSha256": "83bf5b78d36ce92d49a23a2659e99a0ad42ea2d34660688053ca21d7a8e2551f",
+      "storedBytes": 1565
+    },
+    "focused-01/source/docs/formal/core-index.md": {
+      "storage": "payload/final-gate/source/docs/formal/core-index.md",
+      "encoding": "identity",
+      "sha256": "b44d376653be331476664a3e028f0f64caf636a340d396d70140d2b25f928b01",
+      "bytes": 11887,
+      "storedSha256": "b44d376653be331476664a3e028f0f64caf636a340d396d70140d2b25f928b01",
+      "storedBytes": 11887
+    },
+    "focused-01/test.log": {
+      "storage": "payload/focused-01/test.log",
+      "encoding": "identity",
+      "sha256": "a631ca5346fc80c8e7ee6b88b1a617ac105329318ebccae0f55930ff888991e1",
+      "bytes": 6330,
+      "storedSha256": "a631ca5346fc80c8e7ee6b88b1a617ac105329318ebccae0f55930ff888991e1",
+      "storedBytes": 6330
+    },
+    "focused-01/validation.json": {
+      "storage": "payload/focused-01/validation.json",
+      "encoding": "identity",
+      "sha256": "583db78dccade613babb2498c4ccf7fcd2ae5f13579d54801501ec804e4e0cc1",
+      "bytes": 830,
+      "storedSha256": "583db78dccade613babb2498c4ccf7fcd2ae5f13579d54801501ec804e4e0cc1",
+      "storedBytes": 830
+    },
+    "focused-02/observations.json": {
+      "storage": "payload/final-gate/observations.json.gz",
+      "encoding": "gzip",
+      "sha256": "89bda66fb9658d3e165881166afcb788d318b15cfb15730b4dbe7e1be8d65d29",
+      "bytes": 290314,
+      "storedSha256": "3fc7eeef734f83c693192f30e5e6dbb2b5e28993702c2044298665b3d36f58c8",
+      "storedBytes": 8214
+    },
+    "focused-02/source/crates/wizc/tests/core_oracle.rs": {
+      "storage": "payload/final-gate/source/crates/wizc/tests/core_oracle.rs",
+      "encoding": "identity",
+      "sha256": "6d5893ef11581f11b79f771ded040c32cfd3abe3591f4ce9d4394005afb32530",
+      "bytes": 6057,
+      "storedSha256": "6d5893ef11581f11b79f771ded040c32cfd3abe3591f4ce9d4394005afb32530",
+      "storedBytes": 6057
+    },
+    "focused-02/source/crates/wizc/tests/core_reference/mod.rs": {
+      "storage": "payload/final-gate/source/crates/wizc/tests/core_reference/mod.rs",
+      "encoding": "identity",
+      "sha256": "0efb3c4341321f3cf1691e6d7bf452f91902265bea2ef2fbcdc723cff49e0a62",
+      "bytes": 8013,
+      "storedSha256": "0efb3c4341321f3cf1691e6d7bf452f91902265bea2ef2fbcdc723cff49e0a62",
+      "storedBytes": 8013
+    },
+    "focused-02/source/crates/wizc/tests/fixtures/embedded/templates/core_oracle/program-01.wzi": {
+      "storage": "payload/final-gate/source/crates/wizc/tests/fixtures/embedded/templates/core_oracle/program-01.wzi",
+      "encoding": "identity",
+      "sha256": "d8a934ec48fad63137d56a1ff27b4c56cb0075836526d7bce7b2d920c773f79d",
+      "bytes": 1514,
+      "storedSha256": "d8a934ec48fad63137d56a1ff27b4c56cb0075836526d7bce7b2d920c773f79d",
+      "storedBytes": 1514
+    },
+    "focused-02/source/docs/formal/core-index.md": {
+      "storage": "payload/final-gate/source/docs/formal/core-index.md",
+      "encoding": "identity",
+      "sha256": "b44d376653be331476664a3e028f0f64caf636a340d396d70140d2b25f928b01",
+      "bytes": 11887,
+      "storedSha256": "b44d376653be331476664a3e028f0f64caf636a340d396d70140d2b25f928b01",
+      "storedBytes": 11887
+    },
+    "focused-02/test.log": {
+      "storage": "payload/focused-02/test.log",
+      "encoding": "identity",
+      "sha256": "117cee32d456b7854849beedf46a90a08483508196b1904779a16a9172c48ee9",
+      "bytes": 572,
+      "storedSha256": "117cee32d456b7854849beedf46a90a08483508196b1904779a16a9172c48ee9",
+      "storedBytes": 572
+    },
+    "focused-02/validation.json": {
+      "storage": "payload/focused-02/validation.json",
+      "encoding": "identity",
+      "sha256": "42421bad06ff06780a8be375194cf759103228976eda2ce8505e7760c1eb3283",
+      "bytes": 919,
+      "storedSha256": "42421bad06ff06780a8be375194cf759103228976eda2ce8505e7760c1eb3283",
+      "storedBytes": 919
+    },
+    "focused.py": {
+      "storage": "payload/focused.py",
+      "encoding": "identity",
+      "sha256": "f3febd69901f0036ef15e2be98f769d0a8fa4cb5948797674dccf5443dab26a7",
+      "bytes": 1602,
+      "storedSha256": "f3febd69901f0036ef15e2be98f769d0a8fa4cb5948797674dccf5443dab26a7",
+      "storedBytes": 1602
+    },
+    "gate.py": {
+      "storage": "payload/gate.py",
+      "encoding": "identity",
+      "sha256": "452b97a9f7c7412a33a2052b5055bfa6d4aaacf906bc6daae2f8ee87d5d527fc",
+      "bytes": 2494,
+      "storedSha256": "452b97a9f7c7412a33a2052b5055bfa6d4aaacf906bc6daae2f8ee87d5d527fc",
+      "storedBytes": 2494
+    },
+    "sensitivity/expected-before-run.json": {
+      "storage": "payload/sensitivity/expected-before-run.json",
+      "encoding": "identity",
+      "sha256": "be34296d364a49a7c7c3256641516d133f1e6e0c79e3c75bbc608b11acc01b27",
+      "bytes": 2545,
+      "storedSha256": "be34296d364a49a7c7c3256641516d133f1e6e0c79e3c75bbc608b11acc01b27",
+      "storedBytes": 2545
+    },
+    "sensitivity/mutation.json": {
+      "storage": "payload/sensitivity/mutation.json",
+      "encoding": "identity",
+      "sha256": "457e2cc6d2dbed23043239605baf8a15730d3e2701b823ce5b54f2158a867cdf",
+      "bytes": 970,
+      "storedSha256": "457e2cc6d2dbed23043239605baf8a15730d3e2701b823ce5b54f2158a867cdf",
+      "storedBytes": 970
+    },
+    "sensitivity/mutation.patch": {
+      "storage": "payload/sensitivity/mutation.patch",
+      "encoding": "identity",
+      "sha256": "9e525c252da424baff9b8c5c8e5d168e757b9fb9571ee066095372334cdd59b0",
+      "bytes": 491,
+      "storedSha256": "9e525c252da424baff9b8c5c8e5d168e757b9fb9571ee066095372334cdd59b0",
+      "storedBytes": 491
+    },
+    "sensitivity/observations.json": {
+      "storage": "payload/sensitivity/observations.json",
+      "encoding": "identity",
+      "sha256": "00ed73f32765a89203cc22aa0c60be51c3c69f69f6b46bc630b9a4d5d41cbfd5",
+      "bytes": 3026,
+      "storedSha256": "00ed73f32765a89203cc22aa0c60be51c3c69f69f6b46bc630b9a4d5d41cbfd5",
+      "storedBytes": 3026
+    },
+    "sensitivity/test.log": {
+      "storage": "payload/sensitivity/test.log",
+      "encoding": "identity",
+      "sha256": "68d3c9328cfa41d5a7feec7deb8993ad4b24a135d62292ab15b3a27e4b89faee",
+      "bytes": 6536,
+      "storedSha256": "68d3c9328cfa41d5a7feec7deb8993ad4b24a135d62292ab15b3a27e4b89faee",
+      "storedBytes": 6536
+    },
+    "sensitivity/validation.json": {
+      "storage": "payload/sensitivity/validation.json",
+      "encoding": "identity",
+      "sha256": "33774fac6ed8c816759611aa1f30fb23d5f906d3e66fc2cf2cfdcc5db3b82bec",
+      "bytes": 754,
+      "storedSha256": "33774fac6ed8c816759611aa1f30fb23d5f906d3e66fc2cf2cfdcc5db3b82bec",
+      "storedBytes": 754
+    }
+  },
+  "supportFiles": {
+    ".gitattributes": {
+      "sha256": "705fd4d6451a31d36b3df7de96f83f30ac976c9b4a6d1e51671d8e2f33e2d0da",
+      "bytes": 8
+    },
+    "README.md": {
+      "sha256": "d01f91dddd9ed3aea9c0219cb82682523ca9a10a6d0433a0f2411bebf5f84aff",
+      "bytes": 5351
+    },
+    "verify.py": {
+      "sha256": "4f92a95aed1a49ade44cc4046372905f605acb339e54fb40aab0227b8c160b67",
+      "bytes": 9686
+    }
+  }
+}

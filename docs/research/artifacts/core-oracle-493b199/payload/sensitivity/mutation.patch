@@ -1,0 +1,13 @@
+diff --git a/crates/wizc/src/lower.rs b/crates/wizc/src/lower.rs
+index 58f952e..31f1f4c 100644
+--- a/crates/wizc/src/lower.rs
++++ b/crates/wizc/src/lower.rs
+@@ -1006,7 +1006,7 @@ fn binop(kind: TokenKind) -> Option<BinOp> {
+         T::LtEq => BinOp::Le,
+         T::Gt => BinOp::Gt,
+         T::GtEq => BinOp::Ge,
+-        T::AmpAmp => BinOp::And,
++        T::AmpAmp => BinOp::Or,
+         T::PipePipe => BinOp::Or,
+         T::QuestionQuestion => BinOp::OrElse,
+         _ => return None,

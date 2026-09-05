@@ -1,0 +1,149 @@
+# Wizzy Core rule and conformance index
+
+This is the executable index required by ADR-0085. Rule identifiers are defined in
+[core.md](core.md). Fixture paths are repository-relative and name the checker or both
+execution backends that exercise the rule family. A fixture is conformance evidence, not
+a proof.
+
+## Rules
+
+| Rule | Family | Fixtures |
+| --- | --- | --- |
+| `G-PROGRAM` | closed program | `crates/wizc/tests/project.rs`, `crates/wizc/tests/vm.rs` |
+| `G-TYPE` | types | `crates/wizc/tests/check.rs`, `crates/wizc/tests/traits.rs` |
+| `G-SUMMARY` | capture summaries | `crates/wizc/tests/effects.rs`, `crates/wizc/tests/authority.rs` |
+| `G-PLACE` | places | `crates/wizc/tests/in_place.rs`, `crates/wizc/tests/check.rs`, `crates/wizc/tests/core_oracle.rs` |
+| `G-VALUE` | values | `crates/wizc/tests/differential.rs`, `crates/wizc/tests/memory.rs` |
+| `G-PATTERN` | patterns | `crates/wizc/tests/check.rs`, `crates/wizc/tests/vm.rs` |
+| `G-TERM` | terms | `crates/wizc/tests/run.rs`, `crates/wizc/tests/vm.rs` |
+| `G-SIGNAL` | abrupt results | `crates/wizc/tests/run.rs`, `crates/wizc/tests/termination.rs` |
+| `G-MACHINE` | machine configuration | `crates/wizc/tests/concurrency.rs`, `crates/wizc/tests/determinism.rs` |
+| `S-TRAITS` | structural predicates | `crates/wizc/tests/traits.rs`, `crates/wizc/tests/resources.rs` |
+| `S-JUDGMENT` | typing/ownership judgment | `crates/wizc/tests/check.rs`, `crates/wizc/tests/resources.rs` |
+| `S-VALUE` | value typing and moves | `crates/wizc/tests/check.rs`, `crates/wizc/tests/resources.rs` |
+| `S-BIND` | bindings/assignment | `crates/wizc/tests/check.rs`, `crates/wizc/tests/in_place.rs` |
+| `S-CONTROL` | branches and loops | `crates/wizc/tests/check.rs`, `crates/wizc/tests/range.rs` |
+| `S-FOR-INOUT` | mutating-iteration typing and ownership | `crates/wizc/tests/check.rs`, `crates/wizc/tests/resources.rs` |
+| `S-CLOSURE` | capture and escape | `crates/wizc/tests/effects.rs`, `crates/wizc/tests/resources.rs` |
+| `S-CALL` | calls and exclusivity | `crates/wizc/tests/check.rs`, `crates/wizc/tests/overloads.rs` |
+| `S-PRIMITIVE` | primitive typing | `crates/wizc/tests/prelude.rs`, `crates/wizc/tests/traits.rs` |
+| `S-SPAWN` | spawned typing | `crates/wizc/tests/concurrency.rs`, `crates/wizc/tests/traits.rs` |
+| `S-SCOPE` | deterministic scope checks | `crates/wizc/tests/determinism.rs` |
+| `S-MARK` | unknown recovery | `crates/wizc/tests/holes.rs`, `crates/wizc/tests/resilience.rs` |
+| `S-FREE` | lexical captures | `crates/wizc/tests/effects.rs`, `crates/wizc/tests/concurrency.rs` |
+| `S-READS` | exclusivity reads | `crates/wizc/tests/check.rs` |
+| `S-OVERLAP` | place overlap | `crates/wizc/tests/check.rs` |
+| `S-CLEANUP-PLAN` | structural cleanup plans | `crates/wizc/tests/resources.rs` |
+| `P-PURE` | pure primitives | `crates/wizc/tests/float.rs`, `crates/wizc/tests/traits.rs`, `crates/wizc/tests/differential.rs` |
+| `P-DRIVER` | runtime-driver requests/replay | `crates/wizc/tests/determinism.rs` |
+| `P-HOST` | guest host-result mapping | `crates/wizc/tests/determinism.rs`, `crates/wizc/tests/termination.rs` |
+| `E-PROGRAM` | items/modules/generics | `crates/wizc/tests/project.rs`, `crates/wizc/tests/check.rs` |
+| `E-TYPE` | type elaboration | `crates/wizc/tests/check.rs` |
+| `E-PATTERN` | pattern elaboration | `crates/wizc/tests/check.rs`, `crates/wizc/tests/vm.rs` |
+| `E-PLACE` | place/read/move elaboration | `crates/wizc/tests/in_place.rs`, `crates/wizc/tests/resources.rs`, `crates/wizc/tests/core_oracle.rs` |
+| `E-EXPR` | expression elaboration | `crates/wizc/tests/differential.rs`, `crates/wizc/tests/vm.rs`, `crates/wizc/tests/core_oracle.rs` |
+| `E-STMT` | statement elaboration | `crates/wizc/tests/run.rs`, `crates/wizc/tests/vm.rs` |
+| `E-FOR-INOUT` | mutating-iteration elaboration | `crates/wizc/tests/check.rs`, `crates/wizc/tests/vm.rs` |
+| `E-SUGAR` | resolved surface sugar | `crates/wizc/tests/check.rs`, `crates/wizc/tests/vm.rs` |
+| `R-CONTEXT` | evaluation contexts | `crates/wizc/tests/differential.rs`, `crates/wizc/tests/core_oracle.rs` |
+| `R-LOCAL` | local reductions | `crates/wizc/tests/run.rs`, `crates/wizc/tests/vm.rs`, `crates/wizc/tests/core_oracle.rs` |
+| `R-MAP` | map collision reduction and cleanup | `crates/wizc/tests/resources.rs`, `crates/wizc/tests/determinism.rs` |
+| `R-CONTROL` | control transitions | `crates/wizc/tests/run.rs`, `crates/wizc/tests/range.rs`, `crates/wizc/tests/core_oracle.rs` |
+| `R-FOR-INOUT` | exclusive element take/writeback | `crates/wizc/tests/vm.rs`, `crates/wizc/tests/resources.rs` |
+| `R-CALL` | calls/writeback | `crates/wizc/tests/in_place.rs`, `crates/wizc/tests/differential.rs`, `crates/wizc/tests/core_oracle.rs` |
+| `R-CONST` | constant forcing/cache | `crates/wizc/tests/const_stack.rs` |
+| `R-CLEAN` | normal cleanup | `crates/wizc/tests/resources.rs` |
+| `R-UNWIND` | re-entrant unwind | `crates/wizc/tests/resources.rs`, `crates/wizc/tests/termination.rs` |
+| `R-DROP` | explicit abandonment | `crates/wizc/tests/resources.rs` |
+| `R-SCHEDULE` | scheduler/fuel | `crates/wizc/tests/concurrency.rs`, `crates/wizc/tests/determinism.rs` |
+| `R-SPAWN` | task creation | `crates/wizc/tests/concurrency.rs` |
+| `R-JOIN` | task joining | `crates/wizc/tests/concurrency.rs` |
+| `R-SCOPE` | structured scope | `crates/wizc/tests/concurrency.rs` |
+| `R-CHILD-FAIL` | child failure | `crates/wizc/tests/concurrency.rs`, `crates/wizc/tests/resources.rs` |
+| `R-CANCEL` | cancellation/cleanup shield | `crates/wizc/tests/concurrency.rs`, `crates/wizc/tests/resources.rs` |
+| `R-CHANNEL` | channel creation | `crates/wizc/tests/concurrency.rs` |
+| `R-SEND` | channel send | `crates/wizc/tests/concurrency.rs` |
+| `R-RECEIVE` | channel receive | `crates/wizc/tests/concurrency.rs` |
+| `R-CLOSE-CHANNEL` | channel close | `crates/wizc/tests/concurrency.rs` |
+| `R-DEADLOCK` | all-blocked failure | `crates/wizc/tests/concurrency.rs` |
+| `R-TERMINATE` | machine termination | `crates/wizc/tests/termination.rs` |
+| `R-MAIN` | entry result | `crates/wizc/tests/termination.rs`, `crates/wzi/tests/cli.rs` |
+| `D-OWNERS` | deterministic owners | `crates/wizc/tests/determinism.rs` |
+| `D-CONTRACT` | strategy differential | `crates/wizc/tests/determinism.rs` |
+
+## Shipped surface coverage
+
+The `core_law` test defines an exhaustive Rust match over every lowered enum. Adding a
+variant therefore fails compilation until its stable key is mapped here.
+
+| Surface key | Rules | Fixtures |
+| --- | --- | --- |
+| `item.import` | `E-PROGRAM` | `crates/wizc/tests/project.rs` |
+| `item.struct` | `E-PROGRAM`, `G-TYPE` | `crates/wizc/tests/check.rs` |
+| `item.enum` | `E-PROGRAM`, `G-TYPE` | `crates/wizc/tests/check.rs` |
+| `item.function` | `E-PROGRAM`, `S-CLOSURE` | `crates/wizc/tests/run.rs` |
+| `item.constant` | `E-PROGRAM`, `R-CONST` | `crates/wizc/tests/const_stack.rs` |
+| `item.test` | `E-PROGRAM` | `crates/wizc/tests/run.rs` |
+| `item.effect` | `E-PROGRAM`, `G-SUMMARY` | `crates/wizc/tests/effects.rs` |
+| `expr.missing` | `E-EXPR`, `S-MARK` | `crates/wizc/tests/resilience.rs` |
+| `expr.hole` | `E-EXPR`, `S-MARK` | `crates/wizc/tests/holes.rs` |
+| `expr.break` | `E-EXPR`, `R-CONTROL` | `crates/wizc/tests/run.rs` |
+| `expr.continue` | `E-EXPR`, `R-CONTROL` | `crates/wizc/tests/run.rs` |
+| `expr.return` | `E-EXPR`, `R-CONTROL` | `crates/wizc/tests/run.rs` |
+| `expr.int` | `E-EXPR`, `G-VALUE` | `crates/wizc/tests/run.rs` |
+| `expr.float` | `E-EXPR`, `P-PURE` | `crates/wizc/tests/float.rs` |
+| `expr.bool` | `E-EXPR`, `G-VALUE` | `crates/wizc/tests/run.rs` |
+| `expr.string` | `E-EXPR`, `E-SUGAR` | `crates/wizc/tests/run.rs` |
+| `expr.name` | `E-EXPR`, `R-LOCAL` | `crates/wizc/tests/run.rs` |
+| `expr.field` | `E-EXPR`, `R-LOCAL` | `crates/wizc/tests/vm.rs` |
+| `expr.method_call` | `E-EXPR`, `E-SUGAR`, `R-CALL` | `crates/wizc/tests/vm.rs` |
+| `expr.call` | `E-EXPR`, `R-CALL` | `crates/wizc/tests/differential.rs` |
+| `expr.index` | `E-EXPR`, `R-LOCAL` | `crates/wizc/tests/vm.rs` |
+| `expr.range` | `E-EXPR`, `R-CONTROL` | `crates/wizc/tests/range.rs` |
+| `expr.unary` | `E-EXPR`, `P-PURE` | `crates/wizc/tests/differential.rs` |
+| `expr.binary` | `E-EXPR`, `P-PURE`, `R-CONTROL` | `crates/wizc/tests/differential.rs` |
+| `expr.if` | `E-EXPR`, `R-CONTROL` | `crates/wizc/tests/run.rs` |
+| `expr.match` | `E-EXPR`, `R-CONTROL` | `crates/wizc/tests/vm.rs` |
+| `expr.block` | `E-EXPR`, `R-CONTEXT` | `crates/wizc/tests/run.rs` |
+| `expr.closure` | `E-EXPR`, `S-CLOSURE` | `crates/wizc/tests/effects.rs` |
+| `expr.try` | `E-EXPR`, `E-SUGAR`, `R-CONTROL` | `crates/wizc/tests/run.rs` |
+| `expr.spawn` | `E-EXPR`, `S-SPAWN`, `R-SPAWN` | `crates/wizc/tests/concurrency.rs` |
+| `expr.scope` | `E-EXPR`, `S-SCOPE`, `R-SCOPE` | `crates/wizc/tests/determinism.rs` |
+| `expr.list` | `E-EXPR`, `G-VALUE` | `crates/wizc/tests/run.rs` |
+| `expr.map` | `E-EXPR`, `G-VALUE`, `R-MAP` | `crates/wizc/tests/resources.rs` |
+| `expr.tuple` | `E-EXPR`, `G-VALUE` | `crates/wizc/tests/run.rs` |
+| `stmt.let` | `E-STMT`, `S-BIND` | `crates/wizc/tests/check.rs` |
+| `stmt.assign` | `E-STMT`, `S-BIND` | `crates/wizc/tests/in_place.rs` |
+| `stmt.expr` | `E-STMT`, `R-CONTEXT` | `crates/wizc/tests/run.rs` |
+| `stmt.loop` | `E-STMT`, `S-CONTROL`, `R-CONTROL` | `crates/wizc/tests/vm.rs` |
+| `stmt.assert` | `E-STMT`, `E-SUGAR` | `crates/wizc/tests/run.rs` |
+| `loop.iter` | `E-STMT`, `R-CONTROL` | `crates/wizc/tests/range.rs` |
+| `loop.inout_iter` | `E-FOR-INOUT`, `S-FOR-INOUT`, `R-FOR-INOUT` | `crates/wizc/tests/check.rs`, `crates/wizc/tests/vm.rs`, `crates/wizc/tests/resources.rs` |
+| `loop.while` | `E-STMT`, `S-CONTROL`, `R-CONTROL` | `crates/wizc/tests/check.rs`, `crates/wizc/tests/vm.rs` |
+| `loop.infinite` | `E-STMT`, `S-CONTROL`, `R-CONTROL` | `crates/wizc/tests/vm.rs`, `crates/wizc/tests/concurrency.rs` |
+| `pat.missing` | `E-PATTERN`, `S-MARK` | `crates/wizc/tests/resilience.rs` |
+| `pat.wildcard` | `E-PATTERN`, `G-PATTERN` | `crates/wizc/tests/check.rs` |
+| `pat.path` | `E-PATTERN`, `G-PATTERN` | `crates/wizc/tests/check.rs` |
+| `pat.tuple` | `E-PATTERN`, `G-PATTERN` | `crates/wizc/tests/check.rs` |
+| `pat.int` | `E-PATTERN`, `G-PATTERN` | `crates/wizc/tests/check.rs` |
+| `pat.bool` | `E-PATTERN`, `G-PATTERN` | `crates/wizc/tests/check.rs` |
+| `pat.string` | `E-PATTERN`, `G-PATTERN` | `crates/wizc/tests/check.rs` |
+| `pat.range` | `E-PATTERN`, `G-PATTERN` | `crates/wizc/tests/check.rs` |
+| `pat.or` | `E-PATTERN`, `G-PATTERN` | `crates/wizc/tests/check.rs` |
+| `type.missing` | `E-TYPE`, `S-MARK` | `crates/wizc/tests/resilience.rs` |
+| `type.path` | `E-TYPE`, `G-TYPE` | `crates/wizc/tests/check.rs` |
+| `type.tuple` | `E-TYPE`, `G-TYPE` | `crates/wizc/tests/check.rs` |
+| `type.optional` | `E-TYPE`, `E-SUGAR` | `crates/wizc/tests/check.rs` |
+| `type.function` | `E-TYPE`, `G-TYPE` | `crates/wizc/tests/effects.rs` |
+
+## Specified propositions
+
+| Property | Evidence | Rules | Fixtures |
+| --- | --- | --- | --- |
+| `T1` | `specified` | `G-TYPE`, `G-TERM`, `G-MACHINE`, `S-JUDGMENT`, `R-CONTEXT`, `R-LOCAL`, `R-CONTROL` | `crates/wizc/tests/differential.rs`, `crates/wizc/tests/vm.rs` |
+| `T2` | `specified` | `G-SUMMARY`, `S-CALL`, `S-PRIMITIVE`, `S-MARK`, `P-DRIVER` | `crates/wizc/tests/effects.rs`, `crates/wizc/tests/authority.rs` |
+| `T3` | `specified` | `G-VALUE`, `G-PLACE`, `R-CALL` | `crates/wizc/tests/memory.rs`, `crates/wizc/tests/in_place.rs` |
+| `T4` | `specified` | `S-READS`, `S-OVERLAP`, `S-CALL`, `S-FOR-INOUT`, `R-CALL`, `R-FOR-INOUT` | `crates/wizc/tests/check.rs`, `crates/wizc/tests/resources.rs` |
+| `T5` | `specified` | `S-TRAITS`, `S-SPAWN`, `R-SPAWN`, `R-CHANNEL` | `crates/wizc/tests/concurrency.rs`, `crates/wizc/tests/traits.rs` |
+| `T6` | `specified` | `R-SCHEDULE` | `crates/wizc/tests/concurrency.rs` |
+| `T7` | `specified` | `R-CLEAN`, `R-UNWIND`, `R-SCOPE`, `R-CANCEL`, `R-TERMINATE`, `R-MAIN` | `crates/wizc/tests/resources.rs`, `crates/wizc/tests/termination.rs` |

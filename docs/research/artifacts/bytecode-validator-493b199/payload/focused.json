@@ -1,0 +1,38 @@
+{
+  "head": "493b1996913a2d3c964a425b8e915bf53c929bb1",
+  "startedUtc": "2026-09-05T15:35:37.760669+00:00",
+  "cwd": "C:\\Users\\isaac\\Documents\\wizards-ink-g023-bytecode-validator",
+  "cargoTargetDir": "C:\\Users\\isaac\\Documents\\wizards-ink-g023-bytecode-validator\\target",
+  "commands": [
+    {
+      "argv": [
+        "cargo",
+        "test",
+        "-p",
+        "wizc",
+        "--lib",
+        "vm::verify::tests",
+        "--locked"
+      ],
+      "exit": 101,
+      "seconds": 30.257981700007804,
+      "log": "focused-0.log",
+      "logSha256": "c4155365639be6f323dc1440f3cc6c989c58222254e2f23c2ad445d7f02cc06a"
+    }
+  ],
+  "tools": {
+    "rustc -Vv": {
+      "exit": 0,
+      "stdout": "rustc 1.97.1 (8bab26f4f 2026-07-14)\nbinary: rustc\ncommit-hash: 8bab26f4f68e0e26f0bb7960be334d5b520ea452\ncommit-date: 2026-07-14\nhost: x86_64-pc-windows-gnu\nrelease: 1.97.1\nLLVM version: 22.1.6\n",
+      "stderr": ""
+    },
+    "cargo --version": {
+      "exit": 0,
+      "stdout": "cargo 1.97.1 (c980f4866 2026-06-30)\n",
+      "stderr": ""
+    }
+  },
+  "inputsStable": true,
+  "inputCount": 3141,
+  "finishedUtc": "2026-09-05T15:36:08.398048+00:00"
+}

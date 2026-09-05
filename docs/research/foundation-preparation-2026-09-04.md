@@ -7,6 +7,15 @@ dependency; [STATUS.md](../../STATUS.md) retains the current implementation stat
 The work began at `d2e9519048a959c9e98b9372203d8a56c1daac48`. Results below describe the
 working-tree preparation and are not evidence from an immutable release candidate.
 
+## Latest preparation evidence
+
+The [semantic-check record](semantic-oracles-2026-09-05.md) is the latest compiler
+checkpoint in this record. It combines independent Core and scalar expectations with
+structural bytecode validation around ownership optimization. The
+[audit report](../../evals/leetcode/REPORT.md#latest-complete-preparation-run) identifies
+the latest complete algorithm run and its exact compiler inputs. Earlier observations
+below remain dated evidence; no historical result is relabeled as current.
+
 ## Authorized scope
 
 The owner requested a complete foundation for serious Wizzy and Wizard's OS development,

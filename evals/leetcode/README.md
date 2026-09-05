@@ -21,14 +21,16 @@ Recovered author claims are historical evidence; the run harness and independent
 review establish current results. The suite retains its reporting role while the
 implementation program repairs accepted defects through ordinary compiler changes.
 
-The latest complete [portfolio run](results/owners-combined-reviewed82-2026-09-05.json)
+The latest complete [portfolio run](results/oracles-combined-reviewed82-2026-09-05.json)
 passes all **82 files**, with 390 test blocks per backend at a 120-second subprocess
-budget. Its [dated reconciliation](results/owners-combined-1294c4d-reconciliation.md)
+budget. Its [dated reconciliation](results/oracles-combined-493b199-reconciliation.md)
 retains 82 source-matching reviews and 82 passes across the unchanged 150-task catalog;
-68 tasks had no implementation at that checkpoint. The 1,540 recorded compiler inputs
-match the combined probe/recovery and pattern-owner gate on preparation base `1294c4d`.
-The [readback](results/owners-combined-readback-2026-09-05.json) identifies the reviewed
-source overlay and stable executable; this is a preparation-tree result. The prior
+68 tasks had no implementation at that checkpoint. The 1,548 recorded compiler inputs
+match the 1,515-pass Rust gate on preparation base `493b199` with the independent
+Core/scalar oracles and bytecode validator. The
+[readback](results/oracles-combined-readback-2026-09-05.json) identifies that source
+overlay and stable executable; this is a preparation-tree result. The prior
+[checker-owner run](results/owners-combined-reviewed82-2026-09-05.json),
 [canonical-source run](results/preparation-0bdc012-reviewed82-2026-09-05.json) and its
 committed `0bdc012` input proof remain unchanged. The remaining Foundation gates apply.
 

@@ -10,6 +10,24 @@ needed for the final assessment.
 
 ## Latest complete preparation run
 
+The [semantic-oracle preparation run](results/oracles-combined-reviewed82-2026-09-05.json)
+passes all 82 files and 390 test blocks on each backend, with a 120-second limit per
+subprocess. All 328 case processes finish successfully. Its 1,548 compiler inputs match
+the combined 1,515-pass Rust gate on base `493b199` with the reviewed Core/scalar oracles
+and bytecode validator. The [readback](results/oracles-combined-readback-2026-09-05.json)
+binds that exact source map, stable executable and
+[dated manifest](results/oracles-combined-493b199-manifest.json).
+No source drift, failure, panic, timeout or backend disagreement was recorded. The
+unchanged 150-task catalog has 82 source-matching reviews and passes, with 68 absent
+implementations. Earlier observations remain in the reconciliation history.
+
+The [independent semantic checks](../../docs/research/semantic-oracles-2026-09-05.md)
+add evidence for selected compiler laws beyond backend agreement. They do not establish
+original-task fidelity or comparative grades for this portfolio. Those obligations and
+the broader Foundation gates remain open.
+
+## Earlier checker-owner preparation run
+
 The [combined-owner run](results/owners-combined-reviewed82-2026-09-05.json) passes all
 82 files and 390 test blocks on each backend at 120 seconds per subprocess. Its 1,540
 compiler inputs match the combined 1,503-pass Rust gate. The build uses preparation

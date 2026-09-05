@@ -1,0 +1,17 @@
+{
+  "baseCommit": "493b1996913a2d3c964a425b8e915bf53c929bb1",
+  "sourceHashes": {
+    "crates/wizc/tests/core_oracle.rs": "6d5893ef11581f11b79f771ded040c32cfd3abe3591f4ce9d4394005afb32530",
+    "crates/wizc/tests/core_reference/mod.rs": "0efb3c4341321f3cf1691e6d7bf452f91902265bea2ef2fbcdc723cff49e0a62",
+    "crates/wizc/tests/fixtures/embedded/templates/core_oracle/program-01.wzi": "d8a934ec48fad63137d56a1ff27b4c56cb0075836526d7bce7b2d920c773f79d",
+    "docs/formal/core-index.md": "b44d376653be331476664a3e028f0f64caf636a340d396d70140d2b25f928b01"
+  },
+  "path": "crates/wizc/src/lower.rs",
+  "beforeSha256": "36a4dd93779edcc49f0fd19988597409452e58eaadb8f0198806157a686230b9",
+  "afterSha256": "21be066fae9ed7d147dd5a40fba47446f2ee17860ea3004ec229861665680845",
+  "replacement": {
+    "before": "T::AmpAmp => BinOp::And,",
+    "after": "T::AmpAmp => BinOp::Or,"
+  },
+  "expectedBeforeRunSha256": "be34296d364a49a7c7c3256641516d133f1e6e0c79e3c75bbc608b11acc01b27"
+}

@@ -1,0 +1,11 @@
+   Compiling wizc v0.0.1 (C:\Users\isaac\Documents\wizards-ink-g023-core-oracle\crates\wizc)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.76s
+     Running tests\core_oracle.rs (target\debug\deps\core_oracle-31da890737ae92b8.exe)
+
+running 3 tests
+test core_reference::the_reference_matches_a_hand_calculated_early_return ... ok
+test the_case_population_covers_each_contract_boundary ... ok
+test ordinary_calls_match_an_independent_core_reference ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.07s
+

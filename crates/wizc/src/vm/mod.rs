@@ -11,6 +11,7 @@ pub mod code;
 mod compile;
 pub mod exec;
 pub(crate) mod memory;
+mod verify;
 
 use std::io::Write;
 

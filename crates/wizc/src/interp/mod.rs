@@ -18,13 +18,26 @@ use value::{Value, WzList};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ExecutionError {
     NotAssembled,
-    UnitCount { expected: usize, found: usize },
-    UnitMismatch { index: usize, expected: String },
+    UnitCount {
+        expected: usize,
+        found: usize,
+    },
+    UnitMismatch {
+        index: usize,
+        expected: String,
+    },
     InvalidEntry,
     PreludeEntry,
-    SyntaxErrors { module: String },
+    SyntaxErrors {
+        module: String,
+    },
     CheckingErrors,
     ProgramMismatch,
+    InvalidBytecode {
+        body: Option<u32>,
+        pc: Option<u32>,
+        invariant: &'static str,
+    },
 }
 
 impl std::fmt::Display for ExecutionError {
@@ -51,6 +64,16 @@ impl std::fmt::Display for ExecutionError {
             }
             Self::ProgramMismatch => {
                 formatter.write_str("the bytecode program belongs to a different check")
+            }
+            Self::InvalidBytecode { body, pc, invariant } => {
+                formatter.write_str("internal bytecode invariant failed")?;
+                if let Some(body) = body {
+                    write!(formatter, " in body {body}")?;
+                }
+                if let Some(pc) = pc {
+                    write!(formatter, " at instruction {pc}")?;
+                }
+                write!(formatter, ": {invariant}")
             }
         }
     }

@@ -1,0 +1,22 @@
+{
+  "baseCommit": "493b1996913a2d3c964a425b8e915bf53c929bb1",
+  "sourceHashes": {
+    "crates/wizc/tests/core_oracle.rs": "6d5893ef11581f11b79f771ded040c32cfd3abe3591f4ce9d4394005afb32530",
+    "crates/wizc/tests/core_reference/mod.rs": "0efb3c4341321f3cf1691e6d7bf452f91902265bea2ef2fbcdc723cff49e0a62",
+    "crates/wizc/tests/fixtures/embedded/templates/core_oracle/program-01.wzi": "83bf5b78d36ce92d49a23a2659e99a0ad42ea2d34660688053ca21d7a8e2551f",
+    "docs/formal/core-index.md": "b44d376653be331476664a3e028f0f64caf636a340d396d70140d2b25f928b01"
+  },
+  "sourceStable": true,
+  "argv": [
+    "cargo",
+    "test",
+    "-p",
+    "wizc",
+    "--test",
+    "core_oracle",
+    "--locked"
+  ],
+  "exitCode": 101,
+  "seconds": 40.533814000023995,
+  "logSha256": "a631ca5346fc80c8e7ee6b88b1a617ac105329318ebccae0f55930ff888991e1"
+}

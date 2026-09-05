@@ -33,7 +33,7 @@ refuse the unsupported program explicitly. The shared non-concurrent corpus and 
 probes run on both live backends and require byte-identical output, panic text and stack
 trace included. VM-only concurrency cases instead require the tree-walker's named refusal
 and successful VM execution.
-The tree-walker is **frozen at the v0.1 language** and serves as that oracle: green
+The tree-walker is **frozen at the v0.1 language** and serves as a reference backend: green
 threads need frames that are data, which is the VM's design and not the walker's, so a
 program using `spawn`/`scope`/`Channel` is refused there in as many words. The gate reads
 that refusal and checks the VM ran the program, so the two backends are held identical over
@@ -41,7 +41,10 @@ everything both implement, and nothing is quietly skipped.
 Both backends keep guest call frames as data. The tree-walker drives the typed AST with
 its own explicit continuation machine; it does not borrow the VM's bytecode or native
 stack, so reaching the shared call-depth panic is independent of the embedding thread's
-stack size and the backend remains a genuinely independent semantic oracle.
+stack size. Its execution machinery is independent, but it shares parsing, lowering,
+checking and primitive implementations with the VM. Backend agreement alone therefore
+does not establish a semantic law; G-023 requires expectations derived independently
+from the Core rules and spec beside that comparison.
 Two guarantees that make that pledge real (from the research
 pass): Map iteration is insertion-ordered, and every backend traps before Float arithmetic
 can produce a non-finite value ([spec/03](../spec/03-types.md)).

@@ -1,0 +1,451 @@
+//! Structural checks at the bytecode lowering and ownership boundaries.
+
+use crate::interp::ExecutionError;
+
+use super::code::{Body, BodyId, Callee, CaptureSrc, Op, Program, Proj, Reg, Root};
+
+#[derive(Clone, Copy, Default)]
+struct Site {
+    body: Option<u32>,
+    pc: Option<u32>,
+}
+
+impl Site {
+    fn require(self, valid: bool, invariant: &'static str) -> Result<(), ExecutionError> {
+        if valid {
+            Ok(())
+        } else {
+            Err(ExecutionError::InvalidBytecode {
+                body: self.body,
+                pc: self.pc,
+                invariant,
+            })
+        }
+    }
+
+    fn get<'a, T>(
+        self,
+        entries: &'a [T],
+        index: u32,
+        invariant: &'static str,
+    ) -> Result<&'a T, ExecutionError> {
+        self.require((index as usize) < entries.len(), invariant)?;
+        Ok(&entries[index as usize])
+    }
+}
+
+pub(super) fn verify(program: &Program, unwinding: &[Vec<Reg>]) -> Result<(), ExecutionError> {
+    let site = Site::default();
+    site.require(
+        u32::try_from(program.bodies.len()).is_ok(),
+        "body indices fit the bytecode representation",
+    )?;
+    site.require(
+        program.writebacks.first().is_some_and(Vec::is_empty),
+        "writeback entry zero is empty",
+    )?;
+    site.require(
+        unwinding.len() == program.bodies.len(),
+        "unwinding metadata aligns with bodies",
+    )?;
+    for body in program
+        .fns
+        .iter()
+        .chain(&program.tests)
+        .chain(&program.consts)
+    {
+        site.get(&program.bodies, body.0, "a body map names an existing body")?;
+    }
+    for (&(module, closure), body) in &program.closure_bodies {
+        let body = site.get(
+            &program.bodies,
+            body.0,
+            "a closure map names an existing body",
+        )?;
+        site.require(
+            body.site == Some((crate::check::types::ModuleId(module), closure)),
+            "a closure map agrees with its body's site",
+        )?;
+    }
+    for (index, body) in program.bodies.iter().enumerate() {
+        let mut verifier = BodyVerifier {
+            program,
+            body,
+            site: Site {
+                body: Some(index as u32),
+                pc: None,
+            },
+        };
+        verifier.metadata()?;
+        verifier.regs(&unwinding[index])?;
+        for (pc, &op) in body.code.iter().enumerate() {
+            verifier.site.pc = Some(pc as u32);
+            verifier.op(op)?;
+        }
+    }
+    Ok(())
+}
+
+struct BodyVerifier<'a> {
+    program: &'a Program,
+    body: &'a Body,
+    site: Site,
+}
+
+impl BodyVerifier<'_> {
+    fn metadata(&self) -> Result<(), ExecutionError> {
+        let body = self.body;
+        self.site.require(
+            body.params <= body.registers,
+            "parameters fit the register frame",
+        )?;
+        self.site.require(
+            body.scalar.len() == body.registers as usize
+                && body.scalar_types.len() == body.registers as usize,
+            "register metadata covers the frame",
+        )?;
+        self.site.require(
+            u32::try_from(body.code.len()).is_ok(),
+            "instruction indices fit the bytecode representation",
+        )?;
+        self.site.require(
+            body.code.len() == body.spans.len()
+                && body.code.len() == body.scalar_results.len()
+                && body.code.len() == body.resource_states.len(),
+            "instruction metadata aligns with code",
+        )?;
+        for mask in &body.resource_masks {
+            self.site.require(
+                mask.len() <= body.registers as usize,
+                "resource masks fit the frame",
+            )?;
+        }
+        for (pc, &state) in body.resource_states.iter().enumerate() {
+            Site {
+                pc: Some(pc as u32),
+                ..self.site
+            }
+            .get(
+                &body.resource_masks,
+                state,
+                "a resource state names an existing mask",
+            )?;
+        }
+        for &cell in &body.cells {
+            self.reg(cell)?;
+        }
+        if let Some((module, closure)) = body.site {
+            self.site.require(
+                module == body.module
+                    && self.program.closure_bodies.get(&(module.0, closure))
+                        == self.site.body.map(BodyId).as_ref(),
+                "a closure body is registered at its site",
+            )?;
+        }
+        Ok(())
+    }
+
+    fn reg(&self, reg: Reg) -> Result<(), ExecutionError> {
+        self.site.require(
+            reg < self.body.registers,
+            "a register lies within its frame",
+        )
+    }
+
+    fn regs(&self, regs: &[Reg]) -> Result<(), ExecutionError> {
+        for &reg in regs {
+            self.reg(reg)?;
+        }
+        Ok(())
+    }
+
+    fn window(&self, start: Reg, count: u32) -> Result<(), ExecutionError> {
+        self.site.require(
+            start
+                .checked_add(count)
+                .is_some_and(|end| end <= self.body.registers),
+            "an operand window fits the register frame",
+        )
+    }
+
+    fn root(&self, root: Root) -> Result<(), ExecutionError> {
+        match root {
+            Root::Local(reg) => self.reg(reg),
+            Root::Capture(_) => Ok(()),
+        }
+    }
+
+    fn path(&self, index: u32) -> Result<&[Proj], ExecutionError> {
+        let path = self.site.get(
+            &self.program.paths,
+            index,
+            "a path index names an existing path",
+        )?;
+        for &proj in path {
+            match proj {
+                Proj::Field(_) => {}
+                Proj::Index(reg) | Proj::Key(reg) | Proj::Slice(reg) => self.reg(reg)?,
+            }
+        }
+        Ok(path)
+    }
+
+    fn target(&self, target: u32) -> Result<(), ExecutionError> {
+        self.site.require(
+            target as usize <= self.body.code.len(),
+            "a branch names an instruction or the body end",
+        )
+    }
+
+    fn body(&self, body: BodyId) -> Result<&Body, ExecutionError> {
+        self.site.get(
+            &self.program.bodies,
+            body.0,
+            "an instruction names an existing body",
+        )
+    }
+
+    fn op(&self, op: Op) -> Result<(), ExecutionError> {
+        match op {
+            Op::Int(dst, _)
+            | Op::Float(dst, _)
+            | Op::Bool(dst, _)
+            | Op::Unit(dst)
+            | Op::Set(dst)
+            | Op::Deque(dst)
+            | Op::None(dst)
+            | Op::StructCtorRef(dst, _)
+            | Op::VariantRef(dst, _, _)
+            | Op::Release(dst)
+            | Op::Return(dst)
+            | Op::Panic(dst) => self.reg(dst)?,
+            Op::Str(dst, string) => {
+                self.reg(dst)?;
+                self.site.get(
+                    &self.program.strings,
+                    string,
+                    "a string index names an existing string",
+                )?;
+            }
+            Op::FnRef(dst, id) => {
+                self.reg(dst)?;
+                self.site.get(
+                    &self.program.fns,
+                    id.0,
+                    "a function index names an existing function",
+                )?;
+            }
+            Op::BuiltinRef(dst, id) => {
+                self.reg(dst)?;
+                self.site.get(
+                    &self.program.builtins,
+                    id.0,
+                    "a builtin index names an existing builtin",
+                )?;
+            }
+            Op::ConstRef(dst, id) => {
+                self.reg(dst)?;
+                self.site.get(
+                    &self.program.consts,
+                    id.0,
+                    "a constant index names an existing constant",
+                )?;
+            }
+            Op::Load(dst, root) | Op::Borrow(dst, root) | Op::TakeLoad(dst, root) => {
+                self.reg(dst)?;
+                self.root(root)?;
+            }
+            Op::Store(root, src) | Op::TakeStore(root, src) => {
+                self.root(root)?;
+                self.reg(src)?;
+            }
+            Op::Dup(dst, src)
+            | Op::Move(dst, src)
+            | Op::NegInt(dst, src)
+            | Op::NegFloat(dst, src)
+            | Op::Not(dst, src)
+            | Op::Some(dst, src)
+            | Op::TakeSome(dst, src)
+            | Op::IterLen(dst, src)
+            | Op::IterAdvance(dst, src)
+            | Op::Spawn(dst, src)
+            | Op::AddIntImm(dst, src, _)
+            | Op::SubIntImm(dst, src, _)
+            | Op::MulIntImm(dst, src, _)
+            | Op::DivIntImm(dst, src, _)
+            | Op::RemIntImm(dst, src, _)
+            | Op::Project(dst, src, _)
+            | Op::TakeProject(dst, src, _)
+            | Op::IsVariant(dst, src, _, _) => self.regs(&[dst, src])?,
+            Op::AddInt(dst, a, b)
+            | Op::SubInt(dst, a, b)
+            | Op::MulInt(dst, a, b)
+            | Op::DivInt(dst, a, b)
+            | Op::RemInt(dst, a, b)
+            | Op::AddFloat(dst, a, b)
+            | Op::SubFloat(dst, a, b)
+            | Op::MulFloat(dst, a, b)
+            | Op::DivFloat(dst, a, b)
+            | Op::RemFloat(dst, a, b)
+            | Op::Eq(dst, a, b)
+            | Op::Ne(dst, a, b)
+            | Op::Lt(dst, a, b)
+            | Op::Le(dst, a, b)
+            | Op::Gt(dst, a, b)
+            | Op::Ge(dst, a, b)
+            | Op::IterElem(dst, a, b)
+            | Op::IterTake(dst, a, b) => self.regs(&[dst, a, b])?,
+            Op::Jump(target) => self.target(target)?,
+            Op::JumpIfFalse(reg, target)
+            | Op::JumpIfTrue(reg, target)
+            | Op::IncrementInt(reg, target) => {
+                self.reg(reg)?;
+                self.target(target)?;
+            }
+            Op::JumpIfIntGe(a, b, target) => {
+                self.regs(&[a, b])?;
+                self.target(target)?;
+            }
+            Op::Cleanup(reg, index) => {
+                self.reg(reg)?;
+                let cleanup = self.site.get(
+                    &self.program.cleanups,
+                    index,
+                    "a cleanup index names an existing plan",
+                )?;
+                for drop in cleanup {
+                    self.reg(drop.slot)?;
+                }
+            }
+            Op::List(dst, start, count)
+            | Op::Tuple(dst, start, count)
+            | Op::Concat(dst, start, count) => {
+                self.reg(dst)?;
+                self.window(start, count)?;
+            }
+            Op::MapLit(dst, start, pairs, _) => {
+                self.reg(dst)?;
+                self.site.require(
+                    pairs.checked_mul(2).is_some(),
+                    "a map operand count fits the bytecode representation",
+                )?;
+                self.window(start, pairs * 2)?;
+            }
+            Op::Closure(dst, body, index) => {
+                self.reg(dst)?;
+                let body = self.body(body)?;
+                self.site.require(
+                    body.site.is_some(),
+                    "a closure instruction names a body with a site",
+                )?;
+                let captures = self.site.get(
+                    &self.program.captures,
+                    index,
+                    "a capture index names an existing capture list",
+                )?;
+                for &capture in captures {
+                    match capture {
+                        CaptureSrc::LocalShared(reg)
+                        | CaptureSrc::LocalBoxed(reg)
+                        | CaptureSrc::LocalCopy(reg)
+                        | CaptureSrc::LocalMove(reg) => self.reg(reg)?,
+                        CaptureSrc::CaptureShared(_)
+                        | CaptureSrc::CaptureBoxed(_)
+                        | CaptureSrc::CaptureCopy(_)
+                        | CaptureSrc::CaptureMove(_) => {}
+                    }
+                }
+            }
+            Op::ReadPath(dst, src, path)
+            | Op::TakeReadPath(dst, src, path)
+            | Op::ReadPlace(dst, src, path) => {
+                self.regs(&[dst, src])?;
+                self.path(path)?;
+            }
+            Op::WritePath(root, path, src) | Op::TakeWritePath(root, path, src) => {
+                self.root(root)?;
+                self.reg(src)?;
+                self.path(path)?;
+            }
+            Op::TupleWrite(root, path, src, source_path) => {
+                self.root(root)?;
+                self.reg(src)?;
+                self.path(path)?;
+                self.site.require(
+                    self.path(source_path)?
+                        .iter()
+                        .all(|proj| matches!(proj, Proj::Field(_))),
+                    "a tuple assignment source path contains only fields",
+                )?;
+            }
+            Op::CheckPlace(root, path) => {
+                self.root(root)?;
+                self.path(path)?;
+            }
+            Op::TakePlace(dst, root, path) => {
+                self.reg(dst)?;
+                self.root(root)?;
+                self.path(path)?;
+            }
+            Op::Call(dst, callee, start, count, index) => {
+                self.reg(dst)?;
+                self.window(start, count)?;
+                match callee {
+                    Callee::Fn(id) => {
+                        let &body = self.site.get(
+                            &self.program.fns,
+                            id.0,
+                            "a call names an existing function",
+                        )?;
+                        self.site.require(
+                            self.body(body)?.params == count,
+                            "a named call supplies every parameter",
+                        )?;
+                    }
+                    Callee::Builtin(id) => {
+                        self.site.get(
+                            &self.program.builtins,
+                            id.0,
+                            "a call names an existing builtin",
+                        )?;
+                    }
+                    Callee::Value(reg) => self.reg(reg)?,
+                    Callee::Struct(_) | Callee::Variant(_, _) => {}
+                }
+                let writebacks = self.site.get(
+                    &self.program.writebacks,
+                    index,
+                    "a writeback index names an existing plan",
+                )?;
+                for writeback in writebacks {
+                    self.site.require(
+                        writeback.param < count,
+                        "a writeback names a supplied parameter",
+                    )?;
+                    self.root(writeback.root)?;
+                    self.path(writeback.path)?;
+                }
+            }
+            Op::CallDefault(dst, body) => {
+                self.reg(dst)?;
+                self.site.require(
+                    self.body(body)?.params == 0,
+                    "a default body has no parameters",
+                )?;
+            }
+            Op::Format(dst, src, spec) => {
+                self.regs(&[dst, src])?;
+                self.site.get(
+                    &self.program.specs,
+                    spec,
+                    "a format index names an existing spec",
+                )?;
+            }
+            Op::ScopeEnter | Op::ScopeExit => {}
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests;

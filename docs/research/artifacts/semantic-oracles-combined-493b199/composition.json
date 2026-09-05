@@ -1,0 +1,187 @@
+{
+  "schemaVersion": 1,
+  "base": "493b1996913a2d3c964a425b8e915bf53c929bb1",
+  "components": {
+    "scalar": {
+      "path": "docs/research/artifacts/scalar-oracle-493b199/archive.json",
+      "copy": "components/scalar-archive.json",
+      "sha256": "f77e34dec36e68d98354aabf02affbd995afbabe40ef950bb147e3df0820589a",
+      "bytes": 14407,
+      "patch": {
+        "entry": "scalar.patch.gz",
+        "storage": "scalar.patch.gz",
+        "encoding": "gzip",
+        "sha256": "00fee2c3bf8eb812f31e61d8220324d7053323d6ccc660fc0063468cc2752a20",
+        "bytes": 126268,
+        "storedSha256": "9152038d7f0db34f9b2e6a7e1b1381b98242f2accf08b729a712adb2afbfca95",
+        "storedBytes": 7738
+      }
+    },
+    "core": {
+      "path": "docs/research/artifacts/core-oracle-493b199/archive.json",
+      "copy": "components/core-archive.json",
+      "sha256": "44e5f0c6eaa483009b8408cc8c3ab0e9bcadf19bcd3088e8feec5af97efd41a0",
+      "bytes": 12607,
+      "patch": {
+        "entry": "accepted.patch",
+        "storage": "payload/accepted.patch",
+        "encoding": "identity",
+        "sha256": "f06149e8d742791bdc87c79101f0521daf07f8a9397a45b95121b0c0730017ec",
+        "bytes": 20124,
+        "storedSha256": "f06149e8d742791bdc87c79101f0521daf07f8a9397a45b95121b0c0730017ec",
+        "storedBytes": 20124
+      }
+    },
+    "validator": {
+      "path": "docs/research/artifacts/bytecode-validator-493b199/archive.json",
+      "copy": "components/validator-archive.json",
+      "sha256": "76c676f41b2fbce76bbf15177c9ef8e2db4baac500238561d546fbbb064c3fab",
+      "bytes": 10610,
+      "patch": {
+        "entry": "payload/reviewed.patch",
+        "storage": "payload/reviewed.patch",
+        "encoding": "identity",
+        "sha256": "13cb34aeaed3b7634731d93702eb78dad162673896b12164c88e2671310a3733",
+        "bytes": 30264,
+        "storedSha256": "13cb34aeaed3b7634731d93702eb78dad162673896b12164c88e2671310a3733",
+        "storedBytes": 30264
+      }
+    }
+  },
+  "compilerInputs": {
+    "sha256": "29a6bddf096b10c2558919347254958f99f676c18497624b5ef8fa5c950b7b11",
+    "paths": 1548,
+    "unchanged_base_paths": 1537
+  },
+  "compilerBindings": [
+    {
+      "file": "crates/wizc/src/interp/mod.rs",
+      "sha256": "79dca4a44f646c3563a083216948a35405c326b4a5a7982a90f1b00b6055a877",
+      "kind": "modified",
+      "base_sha256": "2f82d8c025f659d31fb0477983d2a999998128bd4093f6111df0d213e4641e88",
+      "owner": "validator"
+    },
+    {
+      "file": "crates/wizc/src/vm/compile.rs",
+      "sha256": "d788ffb654103339baffe59634ab6b717b8a9fa6599bab6052561ce79384cfdc",
+      "kind": "modified",
+      "base_sha256": "fd0f5f726bebc0cc779d0527e22d2782403accd9fe3c675b1fbf28a5cf11782a",
+      "owner": "validator"
+    },
+    {
+      "file": "crates/wizc/src/vm/mod.rs",
+      "sha256": "d4db30c90cb9484093a8bf8b6fc7254aedade071a6f5083c4811775584bb7b2c",
+      "kind": "modified",
+      "base_sha256": "e92372304fc08b92d355cad8e5741970cfb35784f926e2c1941836c15c091b28",
+      "owner": "validator"
+    },
+    {
+      "file": "crates/wizc/src/vm/verify/tests.rs",
+      "sha256": "44ea8f37b13d238098d3943fe06389b7812d5ea3cad1acb6b19887eba571740e",
+      "kind": "added",
+      "base_sha256": null,
+      "owner": "validator"
+    },
+    {
+      "file": "crates/wizc/src/vm/verify.rs",
+      "sha256": "0fad273d3314c3fdb18ac50a2bbf46337fea80d7daf730e90e24b525889bffbe",
+      "kind": "added",
+      "base_sha256": null,
+      "owner": "validator"
+    },
+    {
+      "file": "crates/wizc/tests/core_oracle.rs",
+      "sha256": "6d5893ef11581f11b79f771ded040c32cfd3abe3591f4ce9d4394005afb32530",
+      "kind": "added",
+      "base_sha256": null,
+      "owner": "core"
+    },
+    {
+      "file": "crates/wizc/tests/core_reference/mod.rs",
+      "sha256": "0efb3c4341321f3cf1691e6d7bf452f91902265bea2ef2fbcdc723cff49e0a62",
+      "kind": "added",
+      "base_sha256": null,
+      "owner": "core"
+    },
+    {
+      "file": "crates/wizc/tests/fixtures/embedded/templates/core_oracle/program-01.wzi",
+      "sha256": "d8a934ec48fad63137d56a1ff27b4c56cb0075836526d7bce7b2d920c773f79d",
+      "kind": "added",
+      "base_sha256": null,
+      "owner": "core"
+    },
+    {
+      "file": "crates/wizc/tests/fixtures/embedded/templates/scalar_oracle/program-01.wzi",
+      "sha256": "1d2a50821250ba1cbfc4a4312778516a6d7be9f6eb9949835eae53e82d577c80",
+      "kind": "added",
+      "base_sha256": null,
+      "owner": "scalar"
+    },
+    {
+      "file": "crates/wizc/tests/fixtures/scalar-oracle.json",
+      "sha256": "9e39cf20da14d7f4aa3b1f2ff721bec20aef04e71250166ea653448da76a4a42",
+      "kind": "added",
+      "base_sha256": null,
+      "owner": "scalar"
+    },
+    {
+      "file": "crates/wizc/tests/scalar_oracle.rs",
+      "sha256": "9f15c63176622d40d984b5767c61897d166a017af29e5782eae1feb774749fbc",
+      "kind": "added",
+      "base_sha256": null,
+      "owner": "scalar"
+    }
+  ],
+  "nonCompilerSources": [
+    {
+      "path": "scripts/scalar_oracle_vectors.py",
+      "owner": "scalar",
+      "sha256": "6d310ff6f16e751c62835b8516962c3991a6bffb8d6589fa40ba3852e4eea5b4",
+      "bytes": 4532
+    },
+    {
+      "path": ".github/workflows/ci.yml",
+      "owner": "scalar",
+      "sha256": "1f75699883ce172fad59ed311ee8f167ae584ce239b1972c374ad17ba3b2b8ee",
+      "bytes": 12551
+    }
+  ],
+  "coreIndex": {
+    "path": "docs/formal/core-index.md",
+    "componentSha256": "b44d376653be331476664a3e028f0f64caf636a340d396d70140d2b25f928b01",
+    "componentBytes": 11887,
+    "sha256": "e22a047dd833e767882a3229e7126aa869e4c6b7630e7cf7f541a57a501a9059",
+    "bytes": 11925,
+    "compositionPatch": "core-index-composition.patch",
+    "compositionPatchSha256": "353355c28bdfedbbee95c3370e09482354d74f202b159859c2ac0ee4fd58c358",
+    "scope": "Post-import document composition: only the P-PURE row gains the scalar test reference. The raw core-import record reports the isolated component document hash."
+  },
+  "references": [
+    {
+      "path": "evals/leetcode/results/oracles-combined-reviewed82-2026-09-05.json",
+      "sha256": "8301e8d00131e910e087d978f75f449036b1c49e874d2a080a3d50d69204a1bb",
+      "bytes": 1006645
+    },
+    {
+      "path": "evals/leetcode/results/oracles-combined-reviewed82-2026-09-05.md",
+      "sha256": "1ba41fe6027e3078e5df5ccd7a700998225578a88cce37990a7b864febeb229e",
+      "bytes": 5578
+    },
+    {
+      "path": "evals/leetcode/results/oracles-combined-readback-2026-09-05.json",
+      "sha256": "7d3cf7ccabd9ea3e30b1a0573be980f372e92e79801c12b6345ad8d4860736cf",
+      "bytes": 5679
+    },
+    {
+      "path": "evals/leetcode/results/oracles-combined-493b199-manifest.json",
+      "sha256": "0e94d029ec37aa79567e78901e0065835bb9219d89e7bc3b9df67d7dac76bafa",
+      "bytes": 1889839
+    },
+    {
+      "path": "evals/leetcode/results/oracles-combined-493b199-reconciliation.md",
+      "sha256": "12fe73ed70bd13ec35a70d9e76b451ecbcef6027145b8eb748f513006d0d547a",
+      "bytes": 22371
+    }
+  ],
+  "scope": "Assembly-time binding of complete retained combined compiler map to committed base and component patch postimages. No source copies or new compiler executions; no broader pre-command attestation."
+}

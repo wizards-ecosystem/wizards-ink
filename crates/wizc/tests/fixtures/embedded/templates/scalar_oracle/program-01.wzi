@@ -1,0 +1,24 @@
+fn add(a: Int, b: Int) -> Int { a + b }
+fn subtract(a: Int, b: Int) -> Int { a - b }
+fn multiply(a: Int, b: Int) -> Int { a * b }
+fn divide(a: Int, b: Int) -> Int { a / b }
+fn remainder(a: Int, b: Int) -> Int { a % b }
+fn equal(a: Int, b: Int) -> Bool { a == b }
+fn unequal(a: Int, b: Int) -> Bool { a != b }
+fn less(a: Int, b: Int) -> Bool { a < b }
+fn less_equal(a: Int, b: Int) -> Bool { a <= b }
+fn greater(a: Int, b: Int) -> Bool { a > b }
+fn greater_equal(a: Int, b: Int) -> Bool { a >= b }
+fn negate(a: Int) -> Int { -a }
+fn add_three(a: Int) -> Int { a + 3 }
+fn subtract_three(a: Int) -> Int { a - 3 }
+fn three_minus(a: Int) -> Int { 3 - a }
+fn multiply_three(a: Int) -> Int { a * 3 }
+fn divide_three(a: Int) -> Int { a / 3 }
+fn three_divided_by(a: Int) -> Int { 3 / a }
+fn remainder_three(a: Int) -> Int { a % 3 }
+fn three_remainder(a: Int) -> Int { 3 % a }
+
+fn main() uses io {
+$CALLS
+}

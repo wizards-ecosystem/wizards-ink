@@ -1,0 +1,243 @@
+{
+  "schema": 1,
+  "kind": "bytecode-validator",
+  "base": "493b1996913a2d3c964a425b8e915bf53c929bb1",
+  "patchSha256": "13cb34aeaed3b7634731d93702eb78dad162673896b12164c88e2671310a3733",
+  "files": {
+    "README.md": {
+      "sha256": "adeeb76a295ba06d3352c9bcfdf8c5f1345fc139c1bb47774e06117a43f8abf4",
+      "bytes": 2822,
+      "encoding": "identity",
+      "decodedSha256": "adeeb76a295ba06d3352c9bcfdf8c5f1345fc139c1bb47774e06117a43f8abf4",
+      "decodedBytes": 2822
+    },
+    "pack_archive.py": {
+      "sha256": "12a45003b68dfd6ead7db4fdee804b36898d3f8bcdd11244fc8b8fe656a5343b",
+      "bytes": 3011,
+      "encoding": "identity",
+      "decodedSha256": "12a45003b68dfd6ead7db4fdee804b36898d3f8bcdd11244fc8b8fe656a5343b",
+      "decodedBytes": 3011
+    },
+    "payload/baseline-audit-inputs.json": {
+      "sha256": "f7ce26b84d9411c912cecb73edb458b77761452ce69642eafb78d906605ecc83",
+      "bytes": 1843,
+      "encoding": "identity",
+      "decodedSha256": "f7ce26b84d9411c912cecb73edb458b77761452ce69642eafb78d906605ecc83",
+      "decodedBytes": 1843
+    },
+    "payload/focused-0.log.gz": {
+      "sha256": "f24079a89931f886d3cb5dd16c9e83b7c30a27da8c9b958c351de80ed68b8bcc",
+      "bytes": 1758,
+      "encoding": "gzip",
+      "decodedSha256": "c4155365639be6f323dc1440f3cc6c989c58222254e2f23c2ad445d7f02cc06a",
+      "decodedBytes": 5072
+    },
+    "payload/focused-commands.json": {
+      "sha256": "c0567f24e5c1df3f33a42c39933544f679aa705c357b9f181f2cc5105ca8dd38",
+      "bytes": 75,
+      "encoding": "identity",
+      "decodedSha256": "c0567f24e5c1df3f33a42c39933544f679aa705c357b9f181f2cc5105ca8dd38",
+      "decodedBytes": 75
+    },
+    "payload/focused-final-0.log.gz": {
+      "sha256": "faf3803d8582663e68e9d064da5545f4693ac929f5dee311c0e4dc67d79da033",
+      "bytes": 955,
+      "encoding": "gzip",
+      "decodedSha256": "adbc143142be06b310fc413e3540ad6df7da2d98ec8ffe962fe3d37bbbe4c761",
+      "decodedBytes": 2325
+    },
+    "payload/focused-final-1.log.gz": {
+      "sha256": "4c6e788f8264a96aa261d5d24128422a9b252963dc3cad44b54c86b2708c9ce7",
+      "bytes": 4275,
+      "encoding": "gzip",
+      "decodedSha256": "234424f73f1841773a67f61a2e6f94a73cdc2f1f5b4db43c05bfe50178ea8cd9",
+      "decodedBytes": 13932
+    },
+    "payload/focused-final-commands.json": {
+      "sha256": "8686d7656c5d4d8456a3c8216fe55057bbbeb0084c85e224c227f5f7a9dea1a6",
+      "bytes": 213,
+      "encoding": "identity",
+      "decodedSha256": "8686d7656c5d4d8456a3c8216fe55057bbbeb0084c85e224c227f5f7a9dea1a6",
+      "decodedBytes": 213
+    },
+    "payload/focused-final-inputs-after.json.gz": {
+      "sha256": "61ff496b3512c877ce0ea9ba3524e066076ec0d0d9c3e44bc915c27bfe325eef",
+      "bytes": 157772,
+      "encoding": "gzip",
+      "decodedSha256": "66e276f4dc4ef994a2ff49f5e6e14e2cffaa4f6b416b868cdeb63a549aa6c68c",
+      "decodedBytes": 471995
+    },
+    "payload/focused-final.json": {
+      "sha256": "9e9e3f74630779becd011b4ee126c00eedca48890c08ce4a105fae24ab839b50",
+      "bytes": 1695,
+      "encoding": "identity",
+      "decodedSha256": "9e9e3f74630779becd011b4ee126c00eedca48890c08ce4a105fae24ab839b50",
+      "decodedBytes": 1695
+    },
+    "payload/focused-inputs-after.json.gz": {
+      "sha256": "be11fcefb6d583d59b63403507655a585c057910d05efeb908d92adee0af3825",
+      "bytes": 157771,
+      "encoding": "gzip",
+      "decodedSha256": "4ff780a3d590b11b01567854bd6dd43bbb635c17ba58bf34a5dd9beed610bb26",
+      "decodedBytes": 471995
+    },
+    "payload/focused-v2-0.log.gz": {
+      "sha256": "74e054f0a516cc761dc8ab317036e5202f3687d810a20732f5f9d2b815b5fa02",
+      "bytes": 467,
+      "encoding": "gzip",
+      "decodedSha256": "781f508141fd08514c90907af623436552b5fa0833bc9a53ba162a18bc79e8a5",
+      "decodedBytes": 862
+    },
+    "payload/focused-v2-inputs-after.json.gz": {
+      "sha256": "47a5fb3483057a4bcc6c0baa7b33a89c3129108558f0ad0e690d4e102202667b",
+      "bytes": 157770,
+      "encoding": "gzip",
+      "decodedSha256": "e3c02639fc263d253838f040b95e456cdfc7adc99c651de753fd2fd9f96de0b1",
+      "decodedBytes": 471995
+    },
+    "payload/focused-v2.json": {
+      "sha256": "43ce70a9f0f1b50df584cc302f931eb8af4e0c5a02b67f4f7433bf389aeb917c",
+      "bytes": 1201,
+      "encoding": "identity",
+      "decodedSha256": "43ce70a9f0f1b50df584cc302f931eb8af4e0c5a02b67f4f7433bf389aeb917c",
+      "decodedBytes": 1201
+    },
+    "payload/focused.json": {
+      "sha256": "7921f030b75b36cd90423ad2b746a6bfe2ae6aaea9f8d98a569b8f65999dfc98",
+      "bytes": 1201,
+      "encoding": "identity",
+      "decodedSha256": "7921f030b75b36cd90423ad2b746a6bfe2ae6aaea9f8d98a569b8f65999dfc98",
+      "decodedBytes": 1201
+    },
+    "payload/full-0.log.gz": {
+      "sha256": "9ceffb7310338057cfe71a4ae1e2c98d2c485d81cdef906532a801f457a38d64",
+      "bytes": 20,
+      "encoding": "gzip",
+      "decodedSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "decodedBytes": 0
+    },
+    "payload/full-1.log.gz": {
+      "sha256": "d2ee335432a1b4850aa6a1acd015493ff86a01077cd01b7c83cec9a476c67ed5",
+      "bytes": 1244,
+      "encoding": "gzip",
+      "decodedSha256": "6dd082f92ca8b34271ef0cf223b5366aad106b46930ca89b2158127f0b15d72c",
+      "decodedBytes": 4031
+    },
+    "payload/full-2.log.gz": {
+      "sha256": "a2fd4bf6af591866c445f55fbd46879080c4b01115c69601576dadde14258049",
+      "bytes": 28915,
+      "encoding": "gzip",
+      "decodedSha256": "e01186c93c788d7ca31e705691748db72227773bd807000a6f29c1a0a2e17444",
+      "decodedBytes": 112048
+    },
+    "payload/full-commands.json": {
+      "sha256": "a858317d88cb74f00366250e9b9eda36be3b9d64aa1a8b38272be85cc3cd777b",
+      "bytes": 132,
+      "encoding": "identity",
+      "decodedSha256": "a858317d88cb74f00366250e9b9eda36be3b9d64aa1a8b38272be85cc3cd777b",
+      "decodedBytes": 132
+    },
+    "payload/full-inputs-after.json.gz": {
+      "sha256": "5394e61307ab36d87319111fa0ffca608b3ce3e36902526197161a04245dfa60",
+      "bytes": 157772,
+      "encoding": "gzip",
+      "decodedSha256": "09473fe5835ffbad08bd6be98967ec1fab2fbdff932b24bc6c11f4006af70854",
+      "decodedBytes": 471995
+    },
+    "payload/full.json": {
+      "sha256": "4fd3213ef3146c3b73255c2edb54572dbc73a1a0e242a5291bcf82f7bdf345d4",
+      "bytes": 1727,
+      "encoding": "identity",
+      "decodedSha256": "4fd3213ef3146c3b73255c2edb54572dbc73a1a0e242a5291bcf82f7bdf345d4",
+      "decodedBytes": 1727
+    },
+    "payload/prepare-evidence.py": {
+      "sha256": "e28af3d4f15d028b71f8fb3a1d8cdcaf3e6a767b8ebe63d3b176ddff4b3eeeda",
+      "bytes": 2188,
+      "encoding": "identity",
+      "decodedSha256": "e28af3d4f15d028b71f8fb3a1d8cdcaf3e6a767b8ebe63d3b176ddff4b3eeeda",
+      "decodedBytes": 2188
+    },
+    "payload/review.md": {
+      "sha256": "7adfe5f2b59e99fb4903d50e7c3f8873682dcacfe1be0e5b2246667d219afedf",
+      "bytes": 7698,
+      "encoding": "identity",
+      "decodedSha256": "7adfe5f2b59e99fb4903d50e7c3f8873682dcacfe1be0e5b2246667d219afedf",
+      "decodedBytes": 7698
+    },
+    "payload/reviewed.patch": {
+      "sha256": "13cb34aeaed3b7634731d93702eb78dad162673896b12164c88e2671310a3733",
+      "bytes": 30264,
+      "encoding": "identity",
+      "decodedSha256": "13cb34aeaed3b7634731d93702eb78dad162673896b12164c88e2671310a3733",
+      "decodedBytes": 30264
+    },
+    "payload/run.py": {
+      "sha256": "ddc17e9bd2b5cd312252554baf8203c12f308bad704dfa3fc8e884dbf9107671",
+      "bytes": 2252,
+      "encoding": "identity",
+      "decodedSha256": "ddc17e9bd2b5cd312252554baf8203c12f308bad704dfa3fc8e884dbf9107671",
+      "decodedBytes": 2252
+    },
+    "payload/source-identity.json": {
+      "sha256": "5a639b12f3255fb4abc9fabca09455b830361212fa5442780a331a277b9307ac",
+      "bytes": 1652,
+      "encoding": "identity",
+      "decodedSha256": "5a639b12f3255fb4abc9fabca09455b830361212fa5442780a331a277b9307ac",
+      "decodedBytes": 1652
+    },
+    "payload/source/crates/wizc/src/vm/verify/tests.rs.gz": {
+      "sha256": "07829dfc398967f17fd36b8e89befee95265fe83e8b201b51c01a9117dad5259",
+      "bytes": 2275,
+      "encoding": "gzip",
+      "decodedSha256": "1d9efe92df5946242d0d75bba594c560e51319f93af03e46f1c536907726b070",
+      "decodedBytes": 9431
+    },
+    "payload/validation-summary.json": {
+      "sha256": "2e0d517d8fb0cd1002a0176f1e5271671402affaa392c5d40adfca42e331c92a",
+      "bytes": 1119,
+      "encoding": "identity",
+      "decodedSha256": "2e0d517d8fb0cd1002a0176f1e5271671402affaa392c5d40adfca42e331c92a",
+      "decodedBytes": 1119
+    },
+    "verify_archive.py": {
+      "sha256": "e99f6482fa965bf3b9b43e8fc9147c327b08d4a6fcced02c28de2b3ffb854465",
+      "bytes": 9541,
+      "encoding": "identity",
+      "decodedSha256": "e99f6482fa965bf3b9b43e8fc9147c327b08d4a6fcced02c28de2b3ffb854465",
+      "decodedBytes": 9541
+    }
+  },
+  "logicalFiles": {
+    "baseline-audit-inputs.json": "payload/baseline-audit-inputs.json",
+    "focused-0.log": "payload/focused-0.log.gz",
+    "focused-commands.json": "payload/focused-commands.json",
+    "focused-final-0.log": "payload/focused-final-0.log.gz",
+    "focused-final-1.log": "payload/focused-final-1.log.gz",
+    "focused-final-commands.json": "payload/focused-final-commands.json",
+    "focused-final-inputs-after.json": "payload/focused-final-inputs-after.json.gz",
+    "focused-final-inputs-before.json": "payload/focused-final-inputs-after.json.gz",
+    "focused-final.json": "payload/focused-final.json",
+    "focused-inputs-after.json": "payload/focused-inputs-after.json.gz",
+    "focused-inputs-before.json": "payload/focused-inputs-after.json.gz",
+    "focused-v2-0.log": "payload/focused-v2-0.log.gz",
+    "focused-v2-inputs-after.json": "payload/focused-v2-inputs-after.json.gz",
+    "focused-v2-inputs-before.json": "payload/focused-v2-inputs-after.json.gz",
+    "focused-v2.json": "payload/focused-v2.json",
+    "focused.json": "payload/focused.json",
+    "full-0.log": "payload/full-0.log.gz",
+    "full-1.log": "payload/full-1.log.gz",
+    "full-2.log": "payload/full-2.log.gz",
+    "full-commands.json": "payload/full-commands.json",
+    "full-inputs-after.json": "payload/full-inputs-after.json.gz",
+    "full-inputs-before.json": "payload/full-inputs-after.json.gz",
+    "full.json": "payload/full.json",
+    "prepare-evidence.py": "payload/prepare-evidence.py",
+    "review.md": "payload/review.md",
+    "reviewed.patch": "payload/reviewed.patch",
+    "run.py": "payload/run.py",
+    "source-identity.json": "payload/source-identity.json",
+    "source/crates/wizc/src/vm/verify/tests.rs": "payload/source/crates/wizc/src/vm/verify/tests.rs.gz",
+    "validation-summary.json": "payload/validation-summary.json"
+  }
+}
