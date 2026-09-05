@@ -4,6 +4,8 @@
 - Date: 2026-09-02
 - Amends: [ADR-0118](0118-unreleased-migrations-close-with-their-spelling.md)
 - Extends: [ADR-0029](0029-marked-core.md)
+- Superseded in part by: [ADR-0136](0136-six-ergonomic-changes-close-the-syntax-faucet.md) (the bare-import clause retires because the form becomes
+  valid)
 
 ## Problem
 

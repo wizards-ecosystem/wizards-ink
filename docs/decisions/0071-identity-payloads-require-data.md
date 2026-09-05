@@ -9,6 +9,9 @@
   [ADR-0037](0037-surface-forks.md) §1
 - Amended by: [ADR-0082](0082-linearity-is-structural.md), which propagates resource
   linearity structurally while retaining `Data` at identity-owned payloads
+- Superseded in part by: [ADR-0132](0132-a-resource-may-move-between-tasks-atomically.md) (the Data-only crossing for `Transfer`-eligible resources
+  and exclusive capabilities) and [ADR-0131](0131-identity-lives-in-an-owned-graph-domain.md) (the Revisit-if: an identity graph goes to an
+  owned graph domain, not a region)
 
 ## Problem
 

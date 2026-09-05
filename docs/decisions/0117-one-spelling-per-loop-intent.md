@@ -5,6 +5,8 @@
 - Supersedes: [ADR-0019](0019-one-loop.md)'s one-keyword decision
 - Amends: [ADR-0056](0056-reserved-ledger.md) and
   [ADR-0061](0061-loops-and-matching-stand.md)
+- Amended by: [ADR-0136](0136-six-ergonomic-changes-close-the-syntax-faucet.md) (`while let` is the pre-test intent with a pattern, not a fourth
+  spelling)
 
 ## Problem
 

@@ -7,6 +7,8 @@
   [ADR-0118](0118-unreleased-migrations-close-with-their-spelling.md) (an invalid
   import gains no binding), [ADR-0119](0119-a-rejected-import-is-a-mark.md) (it answers
   queries anyway)
+- Superseded in part by: [ADR-0136](0136-six-ergonomic-changes-close-the-syntax-faucet.md) (the mandatory alias: `as` stays for renames and is no
+  longer required)
 
 ## Problem
 

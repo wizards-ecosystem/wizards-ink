@@ -4,6 +4,8 @@
   [ADR-0084](0084-information-flow-is-not-authority.md)
 - Date: 2026-08-24
 - Extends: [ADR-0009](0009-layered-authority.md)
+- Superseded in part by: [ADR-0128](0128-there-are-two-foreign-boundaries.md) (the component-only rule: generated contract-checked
+  native C-ABI bindings are a second boundary; components stay the isolated one)
 
 ## Problem
 

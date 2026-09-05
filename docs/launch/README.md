@@ -6,31 +6,30 @@ authorize publishing the repository, contacting anyone, or claiming roadmap work
 complete.
 
 Status-sensitive statements here were checked against the private repository on
-2026-09-01. [ROADMAP.md](../../ROADMAP.md) remains the engineering source of truth.
-The public-documentation pass must refresh HEAD-sensitive facts before publication,
-and the release owner must repeat the checks in [launch readiness](readiness.md) at the
-candidate release SHA.
+2026-09-04. [ROADMAP.md](../../ROADMAP.md#program-map) remains the engineering source of
+truth. The public-documentation pass must refresh HEAD-sensitive facts before
+publication, and the release owner must repeat the checks in
+[launch readiness](readiness.md) at the candidate release SHA.
 
 ## Executive recommendation
 
-1. **Core story.** Wizzy is for readable systems programming: serious guarantees for
-   CLIs, services, infrastructure, desktop software, databases, and developer tools,
-   without making the source carry proofs the compiler can infer. The strongest
-   differentiator is the connected authority story, not a collage of favorite
-   features from other languages. The durable design line is **Simple source.
-   Sophisticated compiler.** See [positioning](positioning.md).
+1. **Core story.** The thesis is owned by [docs/vision.md](../vision.md) and copied
+   byte for byte into the README and [positioning](positioning.md); no launch document
+   restates it. The strongest differentiator is the connected authority story, not a
+   collage of favorite features from other languages. The durable design line is
+   **Simple source. Sophisticated compiler.**
 2. **First public launch.** Do not launch at the current private pre-release state.
-   Target the v0.3 exit gate only after one independently runnable path installs a
-   third-party package, reports its inferred authority, records approval, and runs it
-   with attenuated authority. Call the release whatever version engineering warrants;
-   the capability/package gate, not the number, triggers launch eligibility.
+   Target [Gate 2](readiness.md#gate-2-public-preview), which follows Gate 1 (the
+   Foundation and Bootstrap Baseline) and the v0.4 self-hosting fixed point. Call the
+   release whatever version engineering warrants; the gate, not the number, triggers
+   launch eligibility.
 3. **Hard blockers.** Close known soundness issues; complete the end-to-end package and
-   runtime-authority path; ship reproducible, checksummed and attested artifacts;
-   document supported and unsupported platforms; publish runnable examples, a credible
-   website, a security model, license, governance, conduct and contribution paths;
-   rehearse a clean install;
-   and pass the full cross-platform release gate. The complete split is in
-   [launch readiness](readiness.md).
+   runtime-authority path; reach the A, B, C fixed point; ship reproducible, checksummed
+   and attested artifacts; document supported and unsupported platforms; publish
+   runnable examples, a credible website, a security model, license, governance,
+   conduct and contribution paths; rehearse a clean install; and pass the full
+   cross-platform release gate. The complete list is under
+   [Gate 2](readiness.md#gate-2-public-preview).
 4. **Five priority channels.** They are: (1) the repository and release page as the proof
    surface, (2) the author's personal technical network, (3) Changelog as the first
    editorial submission, (4) LWN for a matched technical proof, and (5) InfoQ for a
@@ -44,14 +43,15 @@ candidate release SHA.
    demonstration of the authority path with exact release and reproduction links, not
    a countdown or teaser. Use LinkedIn plus one long-form video home; treat X as
    optional distribution. See [social strategy](social.md).
-6. **First follow-up beat.** Preserve real self-hosting as the next major story. The
-   checked-in bootstrap rehearsal is evidence of preparation, not self-hosting. Do not
-   spend that headline during Beat 1.
+6. **First follow-up beat.** Self-hosting ships inside Beat 1; Beat 2 is the first
+   public compatibility transition, a named language-level change executed with
+   `wzi fix` and a rehearsed migration. Until Beat 1, the checked-in bootstrap
+   rehearsal is evidence of preparation, not self-hosting.
 7. **Credibility risks.** The largest risks are overstating capability isolation before
-   v0.3, implying formal proof where laws are only specified or tested, generalizing a
-   seven-row Windows benchmark, implying deterministic scheduling is a language
-   guarantee, calling the rehearsal self-hosting, and making AI authorship the story.
-   The [claims matrix](claims.md) defines safe wording.
+   Gate 1 holds, implying formal proof where laws are only specified or tested,
+   generalizing a seven-row Windows benchmark, implying deterministic scheduling is a
+   language guarantee, calling the rehearsal self-hosting, and making AI authorship the
+   story. The [claims matrix](claims.md) defines safe wording.
 8. **Deliberate non-actions.** Do not make the repository public yet; do not solicit
    votes, stars, or testimonials; do not buy attention; do not pitch mainstream press;
    do not open a branded account on every network; do not seek GitHub Linguist
@@ -66,22 +66,24 @@ candidate release SHA.
 
 ## Shared timing map
 
-| Roadmap state | Attention work | Public action |
+| Milestone | Attention work | Public action |
 | --- | --- | --- |
-| Private pre-v0.3 | Build the site, docs, evaluation kit, demo script, release process, and genuine community familiarity. Recheck claims after every gate. | None. No teaser campaign. |
-| v0.3 engineering complete | Run the launch-readiness gate at one immutable release SHA. Give external technical reviewers private, honest evaluation access only if the maintainer chooses. | Still no broad announcement until blockers pass. |
-| Beat 1 candidate passes | Publish repository, artifacts, docs, website, security limitations, and runnable authority demo together. | Personal launch post, appropriate community submissions, Changelog submission. Conditional Show HN. |
+| Private pre-baseline (M0 to M2) | Build the site, docs, evaluation kit, demo script, release process, and genuine community familiarity. Recheck claims after every gate. | None. No teaser campaign. |
+| Gate 1 held (M3) | Retain the baseline gate record. Begin the production compiler and first-party tools in Wizzy. Give external private reviewers honest evaluation access only if the maintainer chooses. | None. The baseline is internal. |
+| Fixed point held (M4) | Retain the A, B, C artifacts and logs. Rehearse the language-level machinery on the self-hosted compiler. | None. Do not relabel the rehearsal and do not pre-announce the compiler. |
+| Gate 2 candidate (M5) | Run the readiness gate at one immutable release SHA. Publish repository, artifacts, docs, website, security limitations, runnable authority demo, and the self-hosted compiler together. | Beat 1: personal launch post, appropriate community submissions, Changelog submission. Conditional Show HN. |
 | Stabilization | Fix onboarding friction, publish measured build notes, answer technical questions, and collect only real usage evidence. | Follow up where discussion already exists. No repetitive reposting. |
-| Real self-hosting gate | Reproducible compiler built meaningfully in Wizzy, with bootstrap boundary and verification documented. | Beat 2. Do not relabel the rehearsal. |
+| First public language-level transition | A named language level, `wzi fix` migrations, targeted errors, and the two-level compatibility matrix, rehearsed before publication. | Beat 2. |
 | Reproducible technical result | A security, compiler, or performance result with retained inputs, environment, raw record, and limitations. | Beat 3, aimed at technical outlets and talks. |
-| External ecosystem exists | Independent packages, contributors, and non-demo projects can be named and verified. | Beat 4. GitHub ReadME nomination becomes plausible. |
-| Broader evidence exists | Adoption or research establishes a story beyond one repository. | Beat 5 and only then broader industry press. |
+| External ecosystem | Independent packages, contributors, and non-demo projects can be named and verified. | Beat 4. GitHub ReadME nomination becomes plausible. |
+| Broader evidence | Adoption or research establishes a story beyond one repository. | Beat 5 and only then broader industry press. |
 
 ## Documents
 
 - [Positioning](positioning.md) is the canonical story and vocabulary used by the
   later README, website, launch copy, talks, and social posts.
-- [Launch readiness](readiness.md) owns the gates and roadmap synchronization rule.
+- [Launch readiness](readiness.md) owns the three gates and the roadmap
+  synchronization rule.
 - [Earned media](earned-media.md) defines the campaign, HN plan, press conduct,
   comparable-launch lessons, GitHub preparation, and evaluation sequence.
 - [Outlets and communities](outlets.md) ranks destinations and records current routes,
@@ -100,10 +102,11 @@ candidate release SHA.
 
 The engineering roadmap owns feature state, gates, and phase order. This directory owns
 launch eligibility, messaging constraints, and outreach evidence. When the roadmap marks
-the v0.3 package/capability exit gate, real self-hosting, a retained technical proof, or
-external adoption as held, the release owner updates the corresponding news beat and
-claims rows in the same change. Before any public action, that owner also re-verifies
-community rules and submission routes whose verification date is older than 30 days.
+Gate 1, the fixed point, Gate 2, a public language-level transition, a retained technical
+proof, or external adoption as held, the release owner updates the corresponding news
+beat and claims rows in the same change. Before any public action, that owner also
+re-verifies community rules and submission routes whose verification date is older than
+30 days.
 
 ## Maintainer decisions
 
@@ -112,7 +115,7 @@ the maintainer rather than hidden assumptions:
 
 | ID | Decision | Recommendation | Evidence |
 | --- | --- | --- | --- |
-| ATTN-1 | What unlocks the first public launch? | The v0.3 end-to-end package and attenuated-authority gate, plus all hard launch blockers. | [Readiness rationale](readiness.md#timing-decision) and [roadmap](../../ROADMAP.md) |
+| ATTN-1 | What unlocks the first public launch? | Gate 2, which follows Gate 1 and the v0.4 fixed point, plus every hard blocker listed under it. | [Readiness rationale](readiness.md#timing-decision), [Gate 2](readiness.md#gate-2-public-preview), and [roadmap](../../ROADMAP.md#program-map) |
 | ATTN-2 | Should Wizzy build in public before then? | No teaser track while the repository is private. Prepare quietly and begin public engineering logs at Beat 1. | [Social timing](social.md#timing) |
 | ATTN-3 | Is Hacker News a launch target? | Conditional only. Use it if the author has genuine community familiarity and can personally write and staff the discussion. | [HN plan](earned-media.md#hacker-news) and [current rules](outlets.md#conditional-community-routes) |
 | ATTN-4 | Is r/ProgrammingLanguages a launch target? | No under its current LLM-project rule. Do not evade the rule. Reconsider only after a transparent moderator decision. | [Community matrix](outlets.md#conditional-community-routes) |
@@ -120,7 +123,7 @@ the maintainer rather than hidden assumptions:
 | ATTN-6 | Should media receive an exclusive? | No default exclusive. Offer a short factual pre-brief to one technically matched editor only when they request reporting time. | [Press conduct](earned-media.md#press-and-editorial-conduct) |
 | ATTN-7 | Should AI involvement lead the story? | No. Disclose it accurately when relevant, use the compiler-verification hook sparingly, and keep the permanent use-case story unchanged. | [Positioning](positioning.md#ai-is-an-amplifier) and [claims](claims.md) |
 | ATTN-8 | When should `.wzi` enter GitHub Linguist? | Only after public, distributed usage meets Linguist's documented evidence threshold. | [GitHub plan](earned-media.md#github) |
-| ATTN-9 | What is the first follow-up headline? | Meaningful, reproducible self-hosting, not the existing rehearsal. | [Beat 2](news-beats.md#beat-2-real-self-hosting) |
+| ATTN-9 | What is the first follow-up headline? | The first public compatibility transition: a named language level moved with `wzi fix` and a rehearsed migration. | [Beat 2](news-beats.md#beat-2-the-first-public-compatibility-transition) |
 | ATTN-10 | Is private external review required before Beat 1? | Strongly preferred, not a hard blocker. Give two consenting technical readers candidate access when practical, then fix or disclose their friction. | [Readiness](readiness.md#strongly-preferred-before-beat-1) |
 | ATTN-11 | What authenticates Beat 1 artifacts? | Checksums plus the existing release attestation are acceptable if clean-machine verification passes. Add a separate signing identity only through an explicit release-policy decision; do not claim signatures that do not exist. | [Release gate](readiness.md#installation-releases-and-platforms) |
 | ATTN-12 | What community and governance surface launches? | Publish the real single-maintainer decision process, a private security-report route, issues, and at most one durable discussion venue. Do not open chat until named moderation capacity exists. | [Contributor readiness](readiness.md#contributor-and-community-readiness) |

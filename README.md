@@ -1,15 +1,29 @@
 # Wizzy
 
-**Wizzy** (*Wizards Ink*) is a programming language for readable systems software. It
-combines value semantics, structured concurrency, inferred effects, explicit authority,
-and a query-oriented compiler in source intended to stay small and direct.
+<!-- thesis:start -->
+Wizzy is a frontier-first, human-first, evidence-bound programming language. Its job is to turn the strongest applicable results from modern programming-language research into practical leverage: more power, speed, safety, correctness, security, concurrency, and toolability, without making ordinary programmers carry the full complexity of those guarantees by hand. It is broadly applicable, with a center of gravity in durable backend and userland software: long-lived services, command-line tools, compilers, build and package tools, automation, local applications, data systems, and the userland of an operating system.
 
-Wizzy is experimental, pre-0.1, and available only from repository source; there are no
-published release artifacts. Its executable language, runtime, and pre-package foundation
-are substantial; capability values, packaging, and the outer library ring are the next
-boundary. See [Status](#status), the
-[foundation matrix](docs/research/foundation-law-matrix.md), and the historical
-[syntax-lock handoff](docs/research/syntax-lock-handoff-2026-08-26.md).
+Readability is not the reason to choose Wizzy. It is a non-negotiable constraint on how Wizzy delivers technical power: the compiler carries the difficult, mechanically checkable reasoning while the programmer-facing model stays small, useful, and predictable. Human engineers receive the complete language, tooling, diagnostics, and documentation without any AI system; rich compiler facts also give coding agents less room to guess. Every claim about what the language guarantees names its evidence, and public wording never outruns the strongest retained evidence.
+<!-- thesis:end -->
+
+<!-- status:start -->
+Wizzy is **experimental, pre-0.1, source-only, and not for production use.** The workspace version is `0.0.1`, the repository is private, and there are no released artifacts, installable crates, or published site.
+
+| Fact | State | Evidence |
+| --- | --- | --- |
+| Program milestone | M0 (law reconciliation) is in progress; no milestone is declared held | [ROADMAP.md](ROADMAP.md#program-map) |
+| Root capability | A permitted launch hands `fn main(caps: Caps)` an unforgeable root; nothing narrows it below the entry and no standard-library operation takes one, so authority below the entry is still ambient | [ADR-0123](docs/decisions/0123-a-root-grant-is-what-was-checked-and-permitted.md) |
+| Self-hosting | Does not exist; `generated/selfhost/` is a rehearsal that runs on both backends, not a compiler that builds the compiler | [readiness record](docs/research/self-hosting-readiness-2026-09-01.md) |
+| Packages | Not built: no resolver, lockfile, registry, or build plugins; `wzi.toml` is parsed by nothing | [ROADMAP.md](ROADMAP.md#m2-authority-package-and-interop-vertical-slice) |
+| WebAssembly and native | Neither foreign boundary exists; CI compiles `wizc` for `wasm32` as a target only, and the native C-ABI boundary is accepted but unbuilt | [ADR-0128](docs/decisions/0128-there-are-two-foreign-boundaries.md) |
+| Multicore | One host thread; the scheduler is single-threaded and schedule-deterministic, which is a property of this scheduler, not a language guarantee | [ADR-0135](docs/decisions/0135-ordinary-concurrency-is-tasks-values-moves-and-actors.md) |
+| Graph domains | Accepted and unbuilt; the ordinary heap stays acyclic and there is no cycle collector | [ADR-0131](docs/decisions/0131-identity-lives-in-an-owned-graph-domain.md) |
+| Proofs | T1 through T7 are `specified`; none is `argued` or `mechanized` | [formal design](docs/design/formal.md) |
+| Release | Nothing published: no tag, no release, no crates.io reservation, no deployed site | [launch readiness](docs/launch/readiness.md#gate-2-public-preview) |
+<!-- status:end -->
+
+The [foundation matrix](docs/research/foundation-law-matrix.md) holds the evidence class of
+every foundational decision.
 
 ```wzi
 import std.fs as fs
@@ -44,144 +58,38 @@ fn main() uses io, fs.read {
 
 ## Key features
 
-- **Immutable by default**: `let` / `var` bindings; mutation is always visible.
+- **Leverage without bookkeeping**: the compiler infers ownership, effects, and
+  suspension, so `let` / `var` bindings say what changes and nothing else has to be
+  written down; mutation is always visible.
 - **Value semantics everywhere**: no mutation-at-a-distance, made cheap by
   compiler-optimized reference counting with in-place reuse (the Lean 4 / Koka engine
   under a Swift-like surface).
 - **Ordinary failure in types**: `Result` + a `try` prefix; panics remain for bugs.
 - **Effects as checked signatures**: the compiler infers rank-1 function effects, checks
-  public `uses` contracts, and maintains those clauses through its tooling. Stored
-  function effect rows remain v0.3 work.
+  public `uses` contracts, and maintains those clauses through its tooling.
 - **Colorless concurrency on the VM**: any function may suspend; green threads, `spawn` +
   structured `scope`; no `async`/`await` coloring.
 - **Compiler-reported authority**: `wzi capabilities` derives a report from compiler
   capture summaries, while `wzi run --allow` enforces a whole-program launch allow-list.
-  Capability values, scoped grants, and package approvals remain v0.3 work.
 - **Queryable tooling, AI optional**: typed holes, supported incomplete contexts, and
   structured diagnostics share one compiler service. Generated and human edits face the
   same compiler contracts; passing them is not proof of correctness, and no LLM is ever
   needed to parse, compile, or run Wizzy.
 
-The full thesis, goals, and evaluation criteria live in [docs/vision.md](docs/vision.md).
+The full thesis, identity register, and feature subtraction rubric live in
+[docs/vision.md](docs/vision.md).
 
 ## Status
 
-Wizzy is **pre-0.1**, but Wizzy programs run. Each implementation claim below is backed
-by tests in this repository; where a line reports a specification or evidence status
-instead, it says so. [STATUS.md](STATUS.md) is the full current picture.
-
-**The original v0.1 implementation checkpoint is held.** A lossless mode-stack lexer, a
-resilient event-based parser
-(lossless syntax tree plus an arena AST), name resolution and type inference (generics,
-closures with escape analysis, UFCS, labelled arguments and defaults, `inout` exclusivity,
-match exhaustiveness with witnesses), a tree-walking interpreter with copy-on-write value
-semantics, insertion-ordered maps, trapping `Int` arithmetic and Wizzy-level stack traces,
-and `wzi fmt`, one canonical style with no options. Programs import project-local modules and
-`std.fs` / `std.env` / `std.io` / `std.time` / `std.random`. The v0.1 spec
-([docs/spec/](docs/spec/)) and acceptance corpus ([examples/v0.1/](examples/v0.1/)) run
-clean. Later accepted syntax and migration work is incorporated; the syntax-lock handoff
-is retained as historical evidence.
-
-**The v0.2 semantic foundation and native performance gate are held.** The retained,
-source-bound five-sample schema-3 record
-[gate-2026-09-02.json](benchmarks/memory/gate-2026-09-02.json), measured 2026-09-02,
-holds all seven workloads within 1.5× Go with matching output, exact counters, artifact
-identities, and mechanically native hot paths. The deferred-drop drain that task
-finalization used to pay in one unbounded step now keeps the scheduler's per-turn budget,
-so the memory model no longer contradicts its own accepted law. The package boundary is
-the next tranche.
-
-- **Current authority boundaries are checked.** `uses` clauses are inferred across the
-  call graph (private clauses checked in both directions, public clauses held as canonical
-  authority ceilings) and written for you by `wzi fix`; a bare signature proves authority
-  freedom, while the compiler separately derives state, suspension, determinism,
-  termination, portability, and uncertainty facts. Higher-order functions forward those
-  facts with nothing to write. Authority kinds are nominal declarations (`effect ai`),
-  never a compiler-owned list. `wzi effects` shows the tree, `wzi run --allow` rejects
-  whole-program authority outside its launch grant, and `wzi merge` resolves the merge
-  conflicts machine-written clauses would otherwise cause. This is not yet a package
-  capability system or an OS sandbox.
-- **Traits are derived.** `Show`, `Eq`, `Ord`, `Hash`, `Data`, and `Copy` come structurally from the shape
-  of a type, bounds (`<T: Ord>`) are the only trait syntax, map keys widen to any hashable
-  type, and lists sort stably either by their own order or by an exactly-once key callback.
-  `Desc(key)` reverses one component without reversing equal-key ties.
-- **The bytecode VM is the default backend**: register-based, type-specialised opcodes,
-  guest frames as data, held to the tree-walker's exact behaviour on their shared
-  non-concurrent subset by a differential gate, down to the text of every panic.
-- **Structured concurrency runs.** Green threads with fuel-based preemption, `spawn` and
-  `scope` where no task outlives the scope that started it, `Task<T>.join()`, and
-  `Channel<T>` with rendezvous and buffered sends. Failure follows Trio: the first child
-  panic cancels its siblings, and cancellation reaches even a thread that never blocks.
-  Production scheduling is reproducible under controlled inputs, while
-  `scope deterministic` statically checks schedule independence across production,
-  seeded/PCT simulation, and replay choices.
-- **Resources are structurally linear.** `resource` makes uniqueness part of a type's
-  public API; aggregates inherit it, partial moves and reassembly are tracked, and
-  consuming iteration owns every element. Normal end, named exits, panic, cancellation,
-  and process termination share one shielded re-entrant unwind. Cleanup is reverse-order
-  and later failures are suppressed without skipping leaves.
-- **The compiler is a service.** `wzi serve` answers queries over stdio, `wzi lsp` speaks
-  the Language Server Protocol, and `wzi mcp` speaks the Model Context Protocol. All three
-  use one compiler query engine; the service and MCP expose the shared catalogue, while
-  LSP maps its supported editor operations into that engine. Through the relevant
-  frontend, ask for diagnostics with fix-its, the type at a position, what is in scope,
-  where a name was written, or what a function here may do. `wzi explain <code>` is the
-  long-form answer for a diagnostic, `wzi check --format sarif` feeds CI, `wzi doc` renders a program's `pub`
-  `///` documentation (which the LSP also shows on hover), and `wzi repl` is a session
-  that is just a program that keeps growing.
-- **Rename is semantic and project-wide.** Exact `snake_case`/`UpperCamel` grammar is a
-  compile-time rule. The query API and LSP rename resolved declarations across files,
-  labels, shorthand, overloads, imports, and module filenames; `wzi fix` uses the same
-  validated transaction for canonical migration and commits every staged file or none.
-- **`???` is a typed hole**, which arrived early because the queries are what make it worth
-  having. It checks as the type that belongs there, warns rather than errors, never
-  cascades, and traps with that type if a running program reaches it. Ask `fits` and the
-  compiler ranks what would fill it, dropping anything whose effects the enclosing `uses`
-  clause would not allow. A cursor is a hole too: ask what belongs at a position and the
-  answer comes back whether or not a `???` is written there.
-- **Part of the prelude is Wizzy.** `map`, `filter`, and `sort_by_key` are ordinary generic functions in
-  a prelude module compiled with every program, not builtins with a hole cut in the
-  compiler for them. Their effects are inferred like anything else, and a callback they
-  take runs on the Wizzy stack, so it may block, which a builtin's callback could not.
-- **The host boundary is one driver.** Both backends use the same production/simulation
-  mapping for I/O, environment, filesystem, time, randomness, traces, and process exit.
-  The compiler generates and snapshots the exact prelude/primitive inventory, including
-  `fs.list_dir`, `io.eprint`, `exit`, and deterministic-scope requirements.
-- **Wizzy Core is closed for the shipped language.** Its static/dynamic relation, total
-  elaboration, and rule/surface/property index make T1–T7 `specified`; none is claimed
-  `argued` or `mechanized`.
-- **`inout` threads ownership.** `f(&x)` moves the value out of its place and the writeback
-  puts it back, so the caller does not retain a second copy while the callee mutates it.
-  Writing through a place threads the same way, uniquifying one hop at a time
-  rather than copying the structure. `xs.push(i)` and `xs[i] = v` are linear, where they
-  used to be quadratic, the first piece of the memory engine, landed as
-  [memory.md](docs/design/memory.md) specifies it. `wzi explain-memory` says what the
-  engine decided and, at the end of every report, what it does not decide yet.
-- **Authority is computed, not promised.** `wzi capabilities` derives what a program can do
-  from its inferred capture summaries (what running it can do, what calling its public API can cause,
-  and where each effect comes from) and `wzi run --allow io --allow fs.read` shrinks that
-  before `main` starts.
-
-**What is tested.** Every program in `examples/v0.1/` and `examples/v0.2/` lexes, parses
-losslessly, checks clean, runs against golden output, passes its test blocks, is already in
-canonical format, and carries an effect clause `wzi fix` would not rewrite. Formatting is
-idempotent and never changes a program's syntax tree. The two backends are held to
-byte-identical output, panic text and stack traces included, except where the
-tree-walker refuses outright, which is structured concurrency, and says so. The CLI is
-tested the way it is used: a scaffolded project, every command against it three ways
-(inside it, by path, and on a single file), and the messages it gives when a file is
-missing, has no `main`, or does not check.
-
-**Next.** General Cranelift lowering, the mechanical native-hot-path check, and the retained
-performance gate are in place ([raw record and analysis](benchmarks/memory/RESULTS.md)).
-Capability values, packaging, and the outer library ring follow them.
-See [ROADMAP.md](ROADMAP.md) for the path from v0.1 through self-hosting.
+The block above is copied from [STATUS.md](STATUS.md), the only current-state page, and
+changes only there. [ROADMAP.md](ROADMAP.md) holds the program map, M0 to M7, with every
+change item in its milestone.
 
 ## Getting started
 
 The repository is private and there are no published release artifacts, so the clone
-below works for people who have been given access; the public step turns on at the v0.3
-package and authority gate ([launch readiness](docs/launch/readiness.md)).
+below works for people who have been given access; the public step turns on at the
+[public-preview gate](docs/launch/readiness.md#gate-2-public-preview).
 
 Install [rustup](https://rustup.rs/); the repository selects the exact release toolchain,
 and the workspace crates are continuously checked on their declared Rust 1.95 minimum. On
@@ -234,18 +142,20 @@ at `wzi mcp`. Both speak their protocol over stdio and need no configuration.
 
 | Where | What |
 | --- | --- |
-| [docs/vision.md](docs/vision.md) | Thesis, goals, evaluation criteria, research inspirations |
+| [docs/vision.md](docs/vision.md) | Thesis, identity register, feature subtraction rubric, research inspirations |
 | [docs/os-userland.md](docs/os-userland.md) | Considerations for Wizzy as an operating system's userland; decides nothing, names the forks |
 | [docs/spec/](docs/spec/) | The language specification (13 chapters) |
-| [docs/decisions/](docs/decisions/) | Accepted decision records and supersessions, with rationale; known unresolved conflicts are indexed by the syntax-lock handoff |
+| [docs/decisions/](docs/decisions/) | Accepted decision records and supersessions, with rationale |
 | [docs/design/](docs/design/) | Decided architecture beyond v0.1: memory, effects, authority, concurrency, tooling |
+| [docs/design/interactions.md](docs/design/interactions.md) | The unified failure-domain table and the cross-feature interaction matrix |
 | [docs/formal/](docs/formal/) | Wizzy Core: the typed calculus the surface elaborates into, and what its theorems will be about |
-| [docs/research/](docs/research/) | Evidence trail: adversarial reports on every pillar, the 2026-08-24 corpus review, the original-brief audit |
+| [docs/research/](docs/research/) | Evidence trail: adversarial reports on every pillar, the 2026-08-24 corpus review, the original-brief audit, and the retired source program with its reconciliation |
 | [examples/v0.1/](examples/v0.1/) | Programs the v0.1 interpreter must run |
 | [examples/v0.2/](examples/v0.2/) | Programs exercising v0.2: effects, traits, concurrency, resources |
 | [examples/future/](examples/future/) | Design sketches of what is not built yet |
 | [STATUS.md](STATUS.md) | What is true of this tree today: what is built, what is only specified, what is missing |
-| [ROADMAP.md](ROADMAP.md) | v0.1 → v0.2 → v0.3 → self-hosting |
+| [ROADMAP.md](ROADMAP.md) | The program map M0 to M7 over v0.3, v0.4, v0.5, and 1.0, with every change item in its milestone |
+| [GOVERNANCE.md](GOVERNANCE.md) | Who decides before 1.0: proposals, supersession, escalation, releases, security reports |
 
 The compiler library is [crates/wizc](crates/wizc/); the
 [crates/wzi](crates/wzi/) CLI, LSP, and MCP frontends are thin clients of its queries.
@@ -255,7 +165,9 @@ The compiler library is [crates/wizc](crates/wizc/); the
 Contributions are welcome: design feedback, spec defect reports, example programs that
 stress the syntax, and Rust code alike. Start with [CONTRIBUTING.md](CONTRIBUTING.md)
 for how decisions get made, and [AGENTS.md](AGENTS.md) for the working standards
-(they apply to humans and AI agents equally).
+(they apply to humans and AI agents equally). [GOVERNANCE.md](GOVERNANCE.md) says who
+decides: the language owner is final design authority before 1.0, and public reaction is
+evidence, not a vote.
 
 ## License
 

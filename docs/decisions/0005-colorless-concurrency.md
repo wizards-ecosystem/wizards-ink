@@ -2,6 +2,10 @@
 
 - Status: accepted (amended by ADR-0018)
 - Date: 2026-08-23
+- Reaffirmed by: [ADR-0125](0125-wizzy-is-frontier-first-human-first-and-evidence-bound.md) (colorless suspension with no `async`, `await`, or source
+  `nosuspend`, D08)
+- Amended by: [ADR-0135](0135-ordinary-concurrency-is-tasks-values-moves-and-actors.md) (ordinary concurrency is tasks, values, moves, and actors;
+  multicore and `Shared<T>` follow the first public preview)
 
 ## Problem
 The draft showed `task`/`await` syntax while simultaneously saying "avoid async color" —

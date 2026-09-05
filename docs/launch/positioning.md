@@ -6,11 +6,11 @@ parallel definitions.
 
 ## The answer to "why care?"
 
-Wizzy is exploring whether systems software can read like straightforward application
-code while the compiler carries more of the safety, ownership, concurrency, and
-authority burden. That matters because CLI tools, services, infrastructure, databases,
-developer tools, and desktop software often force a trade between pleasant source and
-serious operational guarantees.
+<!-- thesis:start -->
+Wizzy is a frontier-first, human-first, evidence-bound programming language. Its job is to turn the strongest applicable results from modern programming-language research into practical leverage: more power, speed, safety, correctness, security, concurrency, and toolability, without making ordinary programmers carry the full complexity of those guarantees by hand. It is broadly applicable, with a center of gravity in durable backend and userland software: long-lived services, command-line tools, compilers, build and package tools, automation, local applications, data systems, and the userland of an operating system.
+
+Readability is not the reason to choose Wizzy. It is a non-negotiable constraint on how Wizzy delivers technical power: the compiler carries the difficult, mechanically checkable reasoning while the programmer-facing model stays small, useful, and predictable. Human engineers receive the complete language, tooling, diagnostics, and documentation without any AI system; rich compiler facts also give coding agents less room to guess. Every claim about what the language guarantees names its evidence, and public wording never outruns the strongest retained evidence.
+<!-- thesis:end -->
 
 The strongest truthful story is not "another syntax." It is one connected contract:
 
@@ -22,25 +22,24 @@ The strongest truthful story is not "another syntax." It is one connected contra
    dependency change and enforce that approval at runtime.
 
 The current tree substantially implements the first four at its present scope. The
-fifth is the v0.3 launch condition, not a current claim. If Wizzy completes that path,
+fifth is M2 work, not a current claim. If Wizzy completes that path,
 it offers a useful systems-language answer to modern software supply-chain review:
 behavior in source, compiler inference, package approval, and runtime enforcement can
 be one auditable chain.
 
-## Position in one paragraph
+## Release boundary
 
-Wizzy is a programming language for readable systems software. It combines value
-semantics, structured concurrency, inferred effects, explicit authority, and a
-query-oriented compiler in source intended to stay small and direct. The compiler does
-the bookkeeping that can be inferred and rejects programs that violate the language's
-contracts. Wizzy is experimental and pre-release. Its first credible public milestone
-is an end-to-end package and capability boundary, not merely a language tour.
+Wizzy is experimental and pre-release. Its first credible public milestone is Gate 2:
+the Foundation Baseline, self-hosting fixed point, package and capability boundary,
+foreign boundaries, installable artifacts, governance, and honest public documentation
+held together at one revision. Until then every feature is described at its current
+evidence class and no roadmap item is presented as shipped.
 
 ## Brand hierarchy
 
 Use these in this order:
 
-1. **Use-case story:** readable systems programming for serious userland software.
+1. **Use-case story:** practical technical leverage for durable backend and userland software.
 2. **Design philosophy:** **Simple source. Sophisticated compiler.**
 3. **Design principle:** **Humans shouldn't have to prove what the compiler can infer.**
 4. **AI-context extension:** **AI should have an easier time writing it. Humans should
@@ -56,11 +55,11 @@ sense if code-generating models disappear.
 These are candidate structures to validate against the actual release, not reserved
 claims:
 
-- **Wizzy: readable systems programming with enforceable authority**
-- **A small systems-language surface for code that must explain its authority**
+- **Wizzy: technical leverage without source-level bookkeeping**
+- **A small language surface for backend code that must explain its authority**
 - **Wizzy makes package authority part of compiling and running software**
-- **Can systems code stay readable without hiding what it can do?**
-- **Show HN: Wizzy, a readable systems language with enforced package authority**
+- **Can a compiler carry more of safety, ownership, and authority?**
+- **Show HN: Wizzy, an evidence-bound language with enforced package authority**
 
 The Show HN form is usable only after its runnable and authorship constraints pass.
 Avoid "first," "revolutionary," "production-ready," comparative superlatives, or a

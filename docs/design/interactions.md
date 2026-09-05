@@ -1,0 +1,55 @@
+# Design: interactions and failure domains
+
+This document is the shared cross-feature contract required by
+[ADR-0130](../decisions/0130-a-bug-kills-a-fault-domain-and-a-supervisor-reports-it.md)
+and roadmap item G-122. A feature that changes a row changes this document and its
+executable gate in the same slice. `current` describes the shipped tree; `planned` names
+accepted law whose implementation milestone has not held.
+
+## Unified failure-domain table
+
+No subsystem defines an additional meaning of failure locally. Expected failures remain
+data, bugs end a fault domain, and cleanup uses the one structural unwind.
+
+| ID | Failure | Domain ended or refused | Cleanup | Reported payload | Replay | Catch, convert, or restart |
+| --- | --- | --- | --- | --- | --- | --- |
+| FD-01 | `Result::Err` | No domain ends; the current operation returns | Normal control flow closes values as ownership leaves scope | The declared error value | Only when caller code explicitly invokes the operation again | `match`, `try`, or an explicit conversion may handle it |
+| FD-02 | Panic | Current: process after structured propagation. Planned: innermost enclosing `supervise` domain | Shielded structural unwind; later cleanup failures are suppressed on the primary panic | Panic, stack and spawn chain, cancellation, and suppressed cleanup failures | Never automatic | Ordinary code cannot catch it; an outer supervisor may propagate, convert, restart cleanly, or stop |
+| FD-03 | Child panic | The child ends; its scope cancels siblings and propagates the primary panic to its owner | Every retiring task performs shielded structural unwind before the scope reports | The primary panic plus spawn chain and suppressed cancellation or cleanup failures | Never automatic | Current: not catchable. Planned: a supervisor outside the failed scope chooses policy |
+| FD-04 | Cancellation | The targeted task and its structural descendants retire; the owning scope remains until quiescent | Level-triggered cancellation cannot be discarded; cleanup is shielded | Cancellation ancestry and any suppressed cleanup failures | Never automatic | User code may observe it only to clean up; it cannot convert or discard it |
+| FD-05 | Process termination | The process ends after every task and cleanup plan retires | The same structural unwind runs; later exit requests and cleanup failures are suppressed | Requested status plus the retained primary and suppression chain | Never | Guest code cannot catch or restart process termination |
+| FD-06 | All-blocked deadlock | The process fails because no task can make progress | Structural unwind runs for all owned values | A deterministic deadlock panic and, when available, the wait graph | Never automatic | Not catchable; simulation or tooling may diagnose it before rerun |
+| FD-07 | Out of memory | The allocation or process fails at the enforcing host boundary | Already-owned values unwind only when the host can still execute cleanup; no stronger promise is made | A host allocation failure or process failure, attributed to the allocation boundary | Never automatic | No guest catch or restart guarantee; isolation belongs to the host or component boundary |
+| FD-08 | Execution-budget exhaustion | The bounded query, artifact run, or guest execution is refused or stopped | Owned guest values unwind when execution has begun | A structured resource-limit outcome naming the exhausted budget | A caller may start a fresh execution explicitly | The host may report or retry with a different declared budget; guest code cannot erase the limit |
+| FD-09 | Cleanup failure | The cleanup operation fails, not the already-ending domain | Remaining cleanup still runs in reverse structural order | First cleanup failure when cleanup is primary; otherwise a suppressed failure on the existing primary | Never automatic | Cleanup cannot catch itself; the enclosing result, panic, cancellation, or termination report owns it |
+| FD-10 | Host I/O error | No fault domain ends unless caller code turns the error into a panic | Normal ownership rules | A typed `Result` error from the runtime driver | Only by explicit caller action | Ordinary `Result` handling and conversion |
+| FD-11 | Capability denial | The operation or launch is refused before excess authority is exercised | No special cleanup before launch; normal unwind for a refused in-run operation | A structured denial naming required and granted authority | Only after an explicit grant or policy change | Report or convert as an expected request failure; never reinterpret as panic |
+| FD-12 | Component trap | The component instance ends; the host process and supervisor remain | Component-owned resources close at the component boundary | A structured component fault with boundary attribution | Only from a clean component entry point under explicit supervisor policy | The outer supervisor may propagate, convert, restart, or stop; it cannot resume the trapped instance |
+| FD-13 | Native crash | The process ends because trusted native code has no smaller enforced domain | Host process cleanup is best effort; no guest unwind guarantee survives memory corruption | Host crash information with native-boundary attribution when available | Never automatic | Not catchable or supervisable inside Wizzy |
+| FD-14 | Malformed package | Resolution or build is refused before package code runs | Temporary resolver state is discarded | A deterministic validation error naming the invalid artifact and evidence check | Only after inputs change | The package tool reports it; no package hook handles its own rejection |
+| FD-15 | Build-plugin failure | The isolated plugin invocation ends; the build fails closed | Sandbox outputs not declared complete are discarded; owned sandbox resources retire | Structured plugin failure, declared outputs, and provenance | Only by an explicit new build attempt | The build driver reports or retries; the plugin cannot widen its sandbox |
+| FD-16 | Scheduler failure | The runtime process ends; scheduler integrity is process authority | Best effort only; guest cleanup is not promised after scheduler corruption | Runtime failure with scheduler attribution when available | Never automatic | Not catchable or restartable inside the failed runtime |
+
+Rows FD-01 through FD-06, FD-09, and FD-10 describe implemented behavior at the current
+scope. FD-08 is implemented for portable artifacts and bounded compiler protocols but not
+yet as one whole-language execution budget. FD-11 is implemented at whole-program launch;
+runtime attenuation remains M2. Components, packages, build plugins, supervision, and their
+smaller domains are planned at M2 or M6. Native crashes and scheduler failures deliberately
+remain process failures.
+
+## Cross-feature interaction matrix
+
+| ID | Mandatory intersection | Classification | Rule | Current evidence or owner |
+| --- | --- | --- | --- | --- |
+| IX-01 | Resources x cancellation x capabilities | Defined behavior | A capability or resource has exactly one cleanup owner; cancellation is level-triggered and cleanup is shielded, so authority cannot survive through a skipped close | Current resource and cancellation unwind; capability attenuation is owned by M2 |
+| IX-02 | Transfer x channel buffering x panic | Prevention | A handoff commits to exactly one owner; an uncommitted value remains with the sender and a committed buffered value belongs to the channel until received or closed | [ADR-0132](../decisions/0132-a-resource-may-move-between-tasks-atomically.md), delivered at M1 |
+| IX-03 | COW slices x task sends x graph handles | Defined behavior | Ordinary data separates by value, unique storage may move, and graph handles remain values tied to one owning arena; no operation exposes backing identity as semantics | Current COW rules plus [ADR-0131](../decisions/0131-identity-lives-in-an-owned-graph-domain.md) at M6 |
+| IX-04 | Effect rows x interfaces x stored closures | Prevention | An interface requirement and stored callable carry an authority ceiling; every implementation and captured closure must fit it, and inferred exercise remains separately reportable | [ADR-0133](../decisions/0133-an-interface-is-conformed-to-explicitly.md) and G-047 at M1 |
+| IX-05 | Native callbacks x suspension x supervision | Trust boundary | Generated native contracts declare callback duration, blocking, affinity, and re-entry; native calls are dirty and not cancellation points, and a native crash remains outside supervision | [ADR-0128](../decisions/0128-there-are-two-foreign-boundaries.md), delivered at M2 |
+| IX-06 | Package build plugins x authority x provenance | Prevention | Plugins run only with declared, locked inputs and capabilities; undeclared reads, writes, tools, environment, time, or network are denied and outputs bind to provenance | [ADR-0129](../decisions/0129-a-conventional-host-runs-open-and-a-build-runs-sealed.md), delivered at M2 |
+| IX-07 | Actor state x panic x shared memory | Defined behavior | A failed actor discards private state and reports outward; ordinary actors serialize state, while expert shared cells define atomic update or poison without exposing partial mutation | [ADR-0130](../decisions/0130-a-bug-kills-a-fault-domain-and-a-supervisor-reports-it.md) and [ADR-0135](../decisions/0135-ordinary-concurrency-is-tasks-values-moves-and-actors.md) at M6 |
+| IX-08 | Deterministic scopes x native calls x timeouts | Explicit trust boundary | Deterministic scopes reject nondeterministic, termination, and unknown facts; native calls require a declared deterministic simulation or are refused, and no hidden timeout is invented | Current deterministic-scope checker; generated native evidence lands at M2 |
+
+Every row is either prevention, defined behavior, or an explicit trust boundary. An
+accepted feature that makes a row incomplete cannot ship until the row and its executable
+acceptance evidence are updated.

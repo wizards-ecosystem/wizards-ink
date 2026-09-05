@@ -6,6 +6,7 @@
   `where` syntax and [ADR-0018](0018-research-pass-refinements.md)'s `@nosuspend`
   spelling
 - Amends: [ADR-0056](0056-reserved-ledger.md)
+- Reaffirmed by: [ADR-0125](0125-wizzy-is-frontier-first-human-first-and-evidence-bound.md) (no source `nosuspend`, D08)
 
 ## Problem
 

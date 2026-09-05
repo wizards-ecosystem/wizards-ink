@@ -6,6 +6,8 @@
 - Supersedes: [ADR-0018](0018-research-pass-refinements.md)'s canonical-NaN and IEEE
   equality premises
 - Extended by: [ADR-0069](0069-float-order-agrees-with-equality.md) (`Float` order)
+- Amended by: [ADR-0134](0134-systems-numerics-and-bytes-are-ordinary-types.md) (raw IEEE floats beside finite `Float`; the derived-trait tables
+  stay `Float`-only)
 
 ## Problem
 

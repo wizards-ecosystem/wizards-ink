@@ -28,11 +28,11 @@ const CLAIMS: &[&str] = &[
     "deadlock freedom",
 ];
 
-/// The four classes, as ADR-0042 defines them, written in backticks — and
-/// `cited`, which is not a class but the answer to a different question: this
-/// sentence is about a result someone else published, so Wizzy is not claiming
-/// anything and has no class to name.
+/// The six classes, as ADR-0125 amends ADR-0042, written in backticks — and
+/// `cited`, which marks a result published by someone else.
 const CLASSES: &[&str] = &[
+    "`implemented`",
+    "`tested`",
     "`specified`",
     "`argued`",
     "`mechanized`",

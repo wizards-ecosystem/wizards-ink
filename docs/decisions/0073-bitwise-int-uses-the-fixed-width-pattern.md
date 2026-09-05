@@ -4,6 +4,8 @@
 - Date: 2026-08-26
 - Amends: [ADR-0013](0013-numeric-semantics.md) and
   [ADR-0056](0056-reserved-ledger.md)
+- Superseded in part by: [ADR-0134](0134-systems-numerics-and-bytes-are-ordinary-types.md) (the named functions as the canonical surface: bit
+  operators are ordinary)
 
 ## Problem
 

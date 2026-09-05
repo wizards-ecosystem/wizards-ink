@@ -22,7 +22,7 @@ const structuredData = {
   name: "Wizzy",
   alternateName: "Wizards Ink",
   description:
-    "An experimental, pre-0.1, source-only language for readable systems software, with value semantics, structured concurrency, inferred effects, and compiler-reported authority.",
+    "An experimental, pre-0.1, source-only language that moves safety, ownership, concurrency, and authority reasoning into the compiler.",
   ...(canonical ? { url: canonical } : {}),
   codeRepository: "https://github.com/wizards-ecosystem/wizards-ink",
   runtimePlatform: "Wizzy bytecode VM",
@@ -34,8 +34,8 @@ const structuredData = {
 ---
 
 <BaseLayout
-  title="Wizzy | Readable systems programming"
-  description="Wizzy is an experimental language for readable systems software, with value semantics, structured concurrency, and compiler-checked authority."
+  title="Wizzy | Technical leverage, compiler-carried"
+  description="Wizzy is an experimental language that moves mechanically checkable reasoning into the compiler while keeping source small and predictable."
   structuredData={structuredData}
 >
   <section class="hero" aria-labelledby="hero-title">
@@ -43,12 +43,12 @@ const structuredData = {
       <div>
         <p class="eyebrow">Wizzy · Wizards Ink</p>
         <h1 id="hero-title">
-          Readable systems software, <span>without the source-code tax.</span>
+          More leverage, <span>less source-level bookkeeping.</span>
         </h1>
         <p class="hero-lede">
-          Build CLIs, services, infrastructure, databases, and developer tools
-          with value semantics, structured concurrency, and authority the
-          compiler can see. The hard reasoning belongs in the toolchain, not in
+          Build durable backend and userland software with value semantics,
+          structured concurrency, and authority the compiler can see. The hard,
+          mechanically checkable reasoning belongs in the toolchain, not in
           every line you write.
         </p>
         <p class="status-line">
@@ -117,7 +117,7 @@ const structuredData = {
           <p>
             Nothing narrows that root and no primitive asks for it yet.
             Attenuation, capability-taking operations, scoped grants, package
-            approval, and dependency authority diffs are v0.3 work, not current
+            approval, and dependency authority diffs are M2 work, not current
             security claims.
           </p>
         </article>

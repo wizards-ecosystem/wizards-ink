@@ -2,6 +2,8 @@
 
 - Status: accepted
 - Date: 2026-08-23
+- Superseded in part by: [ADR-0134](0134-systems-numerics-and-bytes-are-ordinary-types.md) (the deferral of sized and unsigned types to the FFI
+  phase: they are ordinary types)
 
 ## Problem
 The draft said only "Int, Float" — no width, no overflow behavior, no division rules; its

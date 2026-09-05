@@ -5,6 +5,8 @@
   [ADR-0080](0080-uses-projects-nominal-captures.md), and decision 3's sequencing
   superseded by [ADR-0042](0042-theory-sequencing.md)
 - Date: 2026-08-23
+- Superseded in part by: [ADR-0125](0125-wizzy-is-frontier-first-human-first-and-evidence-bound.md) (decision 1's success criteria and the market-share
+  framing; decisions 2, 4, and 5 stand)
 
 ## Problem
 The 2026 alignment audit ([research/alignment.md](../research/alignment.md)) framed
@@ -22,6 +24,13 @@ readable to humans first, AI second; (c) every tool works fully for an engineer 
 never touches AI — the AI interfaces are *clients* of the compiler, never dependencies;
 (d) the design keeps building on the research frontier. Adoption is welcome, never
 steering.
+
+> Decision 1 is superseded by [ADR-0125](0125-wizzy-is-frontier-first-human-first-and-evidence-bound.md).
+> The replacement is the thesis in [docs/vision.md](../vision.md): Wizzy is frontier-first,
+> human-first, and evidence-bound. Readability is a constraint on how technical leverage is
+> delivered, not the reason to choose the language; a guarantee counts only in the class its
+> retained evidence earns, so a theorem is a success criterion once it is `mechanized`, not
+> before; (c) survives as constitution item 13 and the human-first rule, and (d) as item 1.
 
 **2. Effects get a capture-set core, now — not as a watch item.** The internal semantics
 of the effect system is committed to the direction the 2025-26 literature converged on

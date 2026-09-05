@@ -7,6 +7,9 @@
   [ADR-0082](0082-linearity-is-structural.md)
 - Date: 2026-08-24
 - Amended by: [ADR-0069](0069-float-order-agrees-with-equality.md) (`Float` order)
+- Superseded in part by: [ADR-0133](0133-an-interface-is-conformed-to-explicitly.md) (decision 4: a user-declared interface is conformed to
+  explicitly, never by whichever functions are in scope; the derived operation traits
+  stand)
 
 > The historical IEEE/NaN rationale below predates finite `Float`. ADR-0058 excludes
 > NaN and Infinity, and ADR-0069 supersedes the `totalOrder` rule with numeric order.

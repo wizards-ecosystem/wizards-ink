@@ -9,6 +9,8 @@
 - Amends: [ADR-0008](0008-effects-dial-3.md),
   [ADR-0029](0029-marked-core.md), and
   [ADR-0034](0034-effect-versioning.md)
+- Reaffirmed by: [ADR-0125](0125-wizzy-is-frontier-first-human-first-and-evidence-bound.md) (public `uses` is a compatibility ceiling and inferred exercise
+  is reported separately, D12)
 
 ## Problem
 

@@ -1,15 +1,16 @@
 # Design: the theory track, Wizzy Core and its theorems
 
-Decision: [ADR-0023](../decisions/0023-theory-first.md), sequencing amended by
-[ADR-0042](../decisions/0042-theory-sequencing.md) and its executable-relation gate
-clarified by [ADR-0085](../decisions/0085-the-core-gate-is-an-executable-relation.md).
+Decision: [ADR-0023](../decisions/0023-theory-first.md), identity superseded by
+[ADR-0125](../decisions/0125-wizzy-is-frontier-first-human-first-and-evidence-bound.md),
+sequencing amended by [ADR-0042](../decisions/0042-theory-sequencing.md), and its
+executable-relation gate clarified by
+[ADR-0085](../decisions/0085-the-core-gate-is-an-executable-relation.md).
 
-The written calculus is a release gate and gates v0.3. No theorem gates a release;
+The written calculus is a release gate and gates M2. No theorem gates a release;
 mechanization is a parallel track ordered by what each theorem protects. Every guarantee
-names its evidence class in the sentence that claims it: `specified`, `argued`,
-`mechanized`, or `assumed`.
+names its evidence class in the sentence that claims it. The vocabulary below is closed.
 
-**Status, 2026-08-27: the executable-relation gate is held.**
+**Status, 2026-09-04: the executable-relation gate is held.**
 [formal/core.md](../formal/core.md) closes the machine relation, static judgments, total
 surface elaboration, and primitive boundary for the shipped language. Its
 [executable index](../formal/core-index.md) is checked against every rule, lowered AST
@@ -21,9 +22,24 @@ A theorem is a statement about an artifact, and that rule had asked for proofs b
 Core artifact existed. The executable relation now provides the stable subject that the
 proof track needs.
 
+## Evidence classes
+
+These six classes describe Wizzy's own evidence. `cited` marks a result established by an
+external source rather than a claim that Wizzy reproduced it.
+
+| Class | Meaning |
+| --- | --- |
+| `implemented` | The named behavior exists in the source at the cited revision; no broader correctness claim follows |
+| `tested` | Executable retained evidence checks the named behavior in its stated scope |
+| `specified` | A closed rule or proposition states the behavior precisely; it has not thereby been proved |
+| `argued` | A retained review or proof argument covers the stated premises without a machine-checked artifact |
+| `mechanized` | A checked proof artifact establishes the stated proposition under its recorded assumptions |
+| `assumed` | The claim is a design premise or dependency not established by retained project evidence |
+| `cited` | An external source reports the result; Wizzy imports the fact without claiming to have reproduced it |
+
 ## Why a formal core
 
-Wizzy's compiler holds a rich model of what programs do. A theory-first language backs
+Wizzy's compiler holds a rich model of what programs do. An evidence-bound language backs
 that model with a small Core calculus and, over time, proofs for the guarantees the docs
 promise. The current relation gives one definitive answer for each shipped construct and
 keeps proof claims distinct from conformance tests.

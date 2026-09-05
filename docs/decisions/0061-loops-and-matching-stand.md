@@ -4,6 +4,10 @@
 - Date: 2026-08-25
 - Amended by: [ADR-0067](0067-set-and-deque.md) (iterable inventory) and
   [ADR-0117](0117-one-spelling-per-loop-intent.md) (one spelling per loop intent)
+- Superseded in part by: [ADR-0136](0136-six-ergonomic-changes-close-the-syntax-faucet.md) (decision 2: `if let` and `while let` land as the same
+  intents)
+- Extended by: [ADR-0133](0133-an-interface-is-conformed-to-explicitly.md) (answers the matching-set Revisit-if: user interfaces arrive by
+  explicit conformance)
 
 ## Problem
 

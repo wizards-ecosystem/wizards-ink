@@ -4,6 +4,8 @@
   completed by [ADR-0083](0083-one-runtime-driver.md)
 - Date: 2026-08-25
 - Amends: [ADR-0028](0028-stdlib-scope.md)
+- Amended by: [ADR-0127](0127-self-hosting-closes-the-compiler-not-the-runtime.md) (the subset widens under its own Revisit-if once concurrency and
+  effect rows hold at the Foundation Baseline)
 
 ## Problem
 

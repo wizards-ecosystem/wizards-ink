@@ -4,6 +4,8 @@
 - Date: 2026-08-29
 - Amends: [ADR-0013](0013-numeric-semantics.md), [ADR-0058](0058-float-is-total.md),
   [ADR-0028](0028-stdlib-scope.md)
+- Superseded in part by: [ADR-0134](0134-systems-numerics-and-bytes-are-ordinary-types.md) (the `wrapping_` refusal and the `Int` extrema; the
+  `checked_` completeness rule extends to every width)
 
 ## Problem
 

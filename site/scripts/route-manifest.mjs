@@ -12,6 +12,7 @@ const exactRoutes = [
   ["STATUS.md", "project/status", "Project status"],
   ["ROADMAP.md", "project/roadmap", "Roadmap"],
   ["CONTRIBUTING.md", "project/contributing", "Contributing"],
+  ["GOVERNANCE.md", "project/governance", "Governance"],
   ["docs/vision.md", "design/vision", "Vision"],
   [
     "docs/os-userland.md",
@@ -31,6 +32,11 @@ const exactRoutes = [
   ],
   ["docs/design/effects.md", "reference/effects", "Effects"],
   ["docs/design/formal.md", "design/formal", "Formal model"],
+  [
+    "docs/design/interactions.md",
+    "design/interactions",
+    "Interactions and failure domains",
+  ],
   ["docs/design/memory.md", "concepts/memory-model", "Memory model"],
   [
     "docs/design/portable-bytecode.md",

@@ -8,6 +8,8 @@
   [ADR-0015](0015-object-model.md),
   [ADR-0024](0024-derived-traits.md), and
   [ADR-0071](0071-identity-payloads-require-data.md)
+- Superseded in part by: [ADR-0132](0132-a-resource-may-move-between-tasks-atomically.md) (the rule that a resource never crosses a task
+  boundary: an eligible resource moves atomically)
 
 ## Problem
 

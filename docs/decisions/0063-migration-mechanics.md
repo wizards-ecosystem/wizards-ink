@@ -4,6 +4,8 @@
 - Date: 2026-08-25
 - Amends: [ADR-0016](0016-corpus-split-and-gates.md)
 - Amended by: [ADR-0104](0104-unreleased-semantics-need-no-migration-epoch.md)
+- Extended by: [ADR-0126](0126-stability-is-earned-in-stages.md) (the declared Foundation Baseline and a language level are the
+  freeze point; the one-full-version entry rule is replaced)
 
 ## Problem
 

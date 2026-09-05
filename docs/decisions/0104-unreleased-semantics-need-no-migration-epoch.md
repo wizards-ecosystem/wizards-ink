@@ -6,6 +6,7 @@
   [ADR-0063](0063-migration-mechanics.md)
 - Extended by: [ADR-0118](0118-unreleased-migrations-close-with-their-spelling.md)
   (the `opaque`, bare-import, and `[:]` clauses)
+- Extended by: [ADR-0126](0126-stability-is-earned-in-stages.md) (a declared internal language level joins the baseline creators)
 
 ## Problem
 

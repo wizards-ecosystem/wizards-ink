@@ -2,31 +2,117 @@
 
 ## Timing decision
 
-The first broad public launch should follow the v0.3 end-to-end authority/package exit
-gate, not the current private pre-release state. The version label is secondary. Launch
-only when a person on a clean supported machine can:
+The first public launch follows Gate 2. Gate 2 follows Gate 1, the Foundation and
+Bootstrap Baseline, and the v0.4 self-hosting fixed point: the staged-stability decision
+D18 in the [godfile record](../research/godfile-2026-09-03.md) and
+[ADR-0126](../decisions/0126-stability-is-earned-in-stages.md). The version label is
+secondary. Launch only when a person on a clean supported machine can:
 
 1. install a pinned Wizzy toolchain from a verifiable artifact;
 2. inspect a real third-party package and its computed authority;
 3. see an authority change presented as a review decision;
 4. approve or deny it through the package workflow;
-5. run the program with explicit attenuated authority; and
-6. observe a denied operation fail safely while cleanup and diagnostics remain correct.
+5. run the program with explicit attenuated authority;
+6. observe a denied operation fail safely while cleanup and diagnostics remain correct;
+   and
+7. build the self-hosted compiler through A, B, and C from the release artifact and
+   confirm that B and C match.
 
 This gate makes the most distinctive claim tangible and connects language semantics to
 the supply-chain problem. Launching earlier would expose substantial compiler work but
-leave the central story as a promise. Waiting for self-hosting would delay useful
-external scrutiny and consume two separate news events at once.
+leave the central story as a promise. The preview is one concentrated proof: installable
+artifacts, the self-hosted compiler, the package and authority demonstration, a backend
+system, the algorithm corpus, and the governance surface arrive together, and repository
+visibility and the promoted preview release are one coordinated change, so there is no
+dead public repository phase (G-115 in the godfile record).
 
-[ROADMAP.md](../../ROADMAP.md) owns the exact v0.3 scope and may change through the ADR
-process. This document does not add an engineering requirement to that roadmap. It says
-which completed engineering state is eligible for public attention.
+[ROADMAP.md](../../ROADMAP.md#program-map) owns the milestone scope and may change
+through the ADR process. This document does not add an engineering requirement to that
+roadmap. It says which completed engineering state is eligible for public attention.
 
-## Hard blockers
+## Gate 1: Foundation and Bootstrap Baseline
 
-Every item must be true at one immutable candidate SHA. A waiver requires a written,
-publicly visible limitation and cannot waive correctness, artifact integrity, licensing,
-or a false core claim.
+Gate 1 is internal. It closes milestone M3 and creates the first compatibility baseline
+([ADR-0126](../decisions/0126-stability-is-earned-in-stages.md)): serious first-party
+Wizzy code, the production self-hosted compiler, and durable libraries begin only after
+its record lands. The owner declares the baseline only when every box below is held at
+one immutable commit. Nothing about Gate 1 is a public action.
+
+### Law and surface
+
+- [ ] Every decision D01 to D18 is represented by a current ADR or an explicit
+  reaffirmation.
+- [ ] Spec, design documents, Core, examples, generated corpus, and formatter agree.
+- [ ] The six D17 changes are implemented and migration-tested.
+- [ ] Interfaces, effect rows, systems numerics, `Bytes`, and `Transfer` are usable in
+  real programs.
+- [ ] No unresolved foundational question is hidden in a shipping feature.
+
+### Compiler
+
+- [ ] No 256 MiB stack wrapper remains.
+- [ ] Speculative inference has one auditable transaction invariant.
+- [ ] Fuzzing and resource-exhaustion gates are green.
+- [ ] Unsafe runtime paths pass the expanded evidence matrix.
+- [ ] Compiler service scale meets the published internal thresholds.
+- [ ] Independent semantic-preservation checks cover every active lowering boundary.
+
+### Authority packages and interop
+
+- [ ] Runtime capabilities are attenuated and checked at operations.
+- [ ] Open, audit, and restricted host modes are implemented and documented.
+- [ ] The resolver and lockfile are deterministic and integrity-bound.
+- [ ] Build plugins are declared, sandboxed, and reproducible.
+- [ ] Package updates expose authority, native, build, and provenance changes.
+- [ ] Native SQLite-class, zstd-class, and callback-heavy integration passes.
+- [ ] An untrusted Wasm component is denied an ungranted operation.
+- [ ] The security model names unchanged-permission compromise as out of scope for
+  authority diffs and addresses it through integrity and provenance policy.
+
+### Crucibles
+
+- [ ] The algorithm corpus breadth and quality threshold holds.
+- [ ] The package and interop reference application holds.
+- [ ] The backend-shaped system holds under failure injection.
+- [ ] The self-hosting rehearsal compiles and runs on the chosen Foundation subset.
+- [ ] External private reviewers complete install and use tasks without maintainer
+  rescue.
+
+### Stability
+
+- [ ] A language level and a pinned toolchain are recorded.
+- [ ] A real migration rehearsal succeeds transactionally.
+- [ ] The baseline gate record names every known limitation and evidence class.
+- [ ] Serious first-party Wizzy code begins only after this record lands.
+
+The artifact is the immutable gate record G-111 names: commit, toolchain, language
+level, corpus, evidence status, known limitations, and migration policy. It is retained
+beside the milestone in the roadmap and is the first point at which first-party source
+is owed supported evolution.
+
+## Gate 2: public preview
+
+Gate 2 closes milestone M5. Every item must be true at one immutable candidate SHA. A
+waiver requires a written, publicly visible limitation and cannot waive correctness,
+artifact integrity, licensing, or a false core claim.
+
+- [ ] The production compiler and the first-party tools are written in Wizzy
+  ([ADR-0127](../decisions/0127-self-hosting-closes-the-compiler-not-the-runtime.md)).
+- [ ] Stage 0 builds A, A builds B, B builds C, and B and C match after only explicitly
+  normalized metadata, from a clean machine.
+- [ ] Patch-level source compatibility and the preview language-transition policy are
+  executable: a manifest language level, a toolchain pin, the old-level parser and
+  checker mode, and `wzi fix` migrations, rehearsed on the self-hosted compiler
+  ([ADR-0126](../decisions/0126-stability-is-earned-in-stages.md)).
+- [ ] Repository governance, branch protection, security reporting, contribution lanes,
+  licenses, and support boundaries are active ([GOVERNANCE.md](../../GOVERNANCE.md)).
+- [ ] One memorable backend demo, one authority, package, and interop demo, one
+  algorithm corpus, and the self-hosted compiler are easy to evaluate.
+- [ ] Every performance claim stays workload-specific and machine-specific.
+- [ ] The release is explicitly experimental and not for production.
+- [ ] Multicore, graph-domain, OS-userland, ecosystem, and proof limitations are stated
+  plainly, without omission and without apology.
+- [ ] Public visibility and the release announcement happen as one coordinated change.
 
 ### Correctness and security
 
@@ -41,26 +127,26 @@ or a false core claim.
 - [ ] The public security model distinguishes effect reporting, declared authority,
   runtime enforcement, package approval, artifact integrity, and operating-system
   sandboxing. It states which of these are and are not provided.
-- [ ] The public security model states that a trap is not catchable
-  ([errors](../spec/07-errors.md)): overflow, division by zero, an out-of-range index or
-  call-depth exhaustion ends the process, so a program that does arithmetic on untrusted
-  input can be terminated by that input. Acceptable for a CLI, and a denial-of-service
-  property for any service the `net` effect will later make possible. Trap containment is
-  a [ROADMAP](../../ROADMAP.md) item for the `net` tranche, not a launch blocker.
+- [ ] The public security model states that a trap is not catchable by ordinary code
+  ([errors](../spec/07-errors.md)), and a preview that advertises a long-running
+  network service ships at least a minimal supervised fault boundary, so that one
+  request's arithmetic on untrusted input ends a fault domain and not the process
+  ([ADR-0130](../decisions/0130-a-bug-kills-a-fault-domain-and-a-supervisor-reports-it.md)).
 - [ ] The claims matrix is re-audited against the candidate SHA, including every known
   limitation and future feature.
 
 ### Installation, releases, and platforms
 
 - [ ] The release workflow produces immutable, checksummed, attested artifacts for each
-  advertised target, and a rehearsal verifies those artifacts rather than a local
-  developer build.
+  advertised target from the tested commit, and a rehearsal verifies those artifacts
+  rather than a local developer build.
 - [ ] A clean-machine install succeeds without repository-specific state. Uninstall and
   upgrade instructions exist.
 - [ ] The supported platform table reflects systems exercised by CI and release smoke
   tests. Targets built but not executed are labelled as such.
-- [ ] Versioning and compatibility policy explain the pre-1.0 stability boundary,
-  bytecode/image compatibility, package metadata compatibility, and security-fix path.
+- [ ] Versioning and compatibility policy explain the pre-1.0 stability boundary, the
+  language level, bytecode/image compatibility, package metadata compatibility, and
+  security-fix path.
 - [ ] The project has an explicit open-source license, dependency license inventory,
   reporting route for vulnerabilities, and release signing/identity policy.
 
@@ -127,6 +213,34 @@ moves alone. Flipping visibility is therefore one change, not a setting:
 - [ ] The maintainer has time reserved to staff launch discussion and the next 72 hours
   without automated or delegated impersonation.
 
+## Gate 3: 1.0 stability
+
+Gate 3 closes milestone M7. Wizzy 1.0 is not "the compiler compiled itself." It is the
+point where the language has survived:
+
+- [ ] multiple substantial backend systems and long-running operations;
+- [ ] package compromise and build-system threat modeling;
+- [ ] native and component ecosystems;
+- [ ] multicore tasks, actors, supervision, backpressure, and graceful shutdown;
+- [ ] graph-heavy and identity-heavy applications;
+- [ ] Wizard's OS userland work;
+- [ ] a broad standard library and independent packages;
+- [ ] external users and library authors;
+- [ ] a compatibility transition in public;
+- [ ] mature compiler performance and tooling; and
+- [ ] evidence strong enough for the guarantees actually claimed.
+
+At 1.0:
+
+- a supported language edition remains accepted across future 1.x compilers;
+- incompatible source evolution is opt-in or major-versioned;
+- package, bytecode, query protocol, lockfile, component, and native ABI compatibility
+  are versioned separately rather than tied to source 1.0 by accident;
+- deprecated APIs have explicit migration paths;
+- central safety and security claims have evidence appropriate to their wording; and
+- the project may still replace any implementation detail that preserves observable
+  contracts.
+
 ## Strongly preferred before Beat 1
 
 These improve conversion and trust but may ship shortly after launch if the absence is
@@ -158,7 +272,6 @@ prominent and the core path is still excellent:
 These are valuable future beats or ecosystem improvements and must not block a focused
 experimental launch:
 
-- real compiler self-hosting, provided the rehearsal is labelled honestly;
 - GitHub Linguist recognition for `.wzi`;
 - broad standard-library coverage;
 - additional editors and IDEs beyond the supported reference integration;
@@ -176,6 +289,8 @@ Create a retained launch record beside the release notes. It must contain:
 | Field | Required evidence |
 | --- | --- |
 | Identity | release version, full commit SHA, source tree state, build toolchain, lockfiles |
+| Language level | the declared language level, the record that declared it, the toolchain pin, and the levels the compiler accepts |
+| Fixed point | stage 0 identity, the A, B, and C artifact hashes, the B and C comparison, and the list of normalized metadata |
 | Repository gate | commands, exit status, platform, and complete logs |
 | Corpus gate | enumerated `examples/` roots, formatter result, checker result with warnings denied |
 | Release artifacts | artifact names, target triples, checksums, attestations, signing identity |

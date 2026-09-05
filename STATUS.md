@@ -5,11 +5,24 @@ order; this page says what is built, what is only specified, and what is known t
 missing or wrong. Accepted decisions in [docs/decisions/](docs/decisions/) and the
 normative [spec](docs/spec/) remain law over both.
 
-Wizzy is **experimental, pre-0.1, source-only, and not for production use.** The workspace
-version is `0.0.1`, the repository is private, and there are no released artifacts,
-installable crates, or published site. A crate version, when one is spent, will name the
-completed roadmap gate it corresponds to rather than a maturity claim
-([tooling](docs/design/tooling.md)).
+<!-- status:start -->
+Wizzy is **experimental, pre-0.1, source-only, and not for production use.** The workspace version is `0.0.1`, the repository is private, and there are no released artifacts, installable crates, or published site.
+
+| Fact | State | Evidence |
+| --- | --- | --- |
+| Program milestone | M0 (law reconciliation) is in progress; no milestone is declared held | [ROADMAP.md](ROADMAP.md#program-map) |
+| Root capability | A permitted launch hands `fn main(caps: Caps)` an unforgeable root; nothing narrows it below the entry and no standard-library operation takes one, so authority below the entry is still ambient | [ADR-0123](docs/decisions/0123-a-root-grant-is-what-was-checked-and-permitted.md) |
+| Self-hosting | Does not exist; `generated/selfhost/` is a rehearsal that runs on both backends, not a compiler that builds the compiler | [readiness record](docs/research/self-hosting-readiness-2026-09-01.md) |
+| Packages | Not built: no resolver, lockfile, registry, or build plugins; `wzi.toml` is parsed by nothing | [ROADMAP.md](ROADMAP.md#m2-authority-package-and-interop-vertical-slice) |
+| WebAssembly and native | Neither foreign boundary exists; CI compiles `wizc` for `wasm32` as a target only, and the native C-ABI boundary is accepted but unbuilt | [ADR-0128](docs/decisions/0128-there-are-two-foreign-boundaries.md) |
+| Multicore | One host thread; the scheduler is single-threaded and schedule-deterministic, which is a property of this scheduler, not a language guarantee | [ADR-0135](docs/decisions/0135-ordinary-concurrency-is-tasks-values-moves-and-actors.md) |
+| Graph domains | Accepted and unbuilt; the ordinary heap stays acyclic and there is no cycle collector | [ADR-0131](docs/decisions/0131-identity-lives-in-an-owned-graph-domain.md) |
+| Proofs | T1 through T7 are `specified`; none is `argued` or `mechanized` | [formal design](docs/design/formal.md) |
+| Release | Nothing published: no tag, no release, no crates.io reservation, no deployed site | [launch readiness](docs/launch/readiness.md#gate-2-public-preview) |
+<!-- status:end -->
+
+A crate version, when one is spent, names the completed gate it corresponds to rather
+than a maturity claim ([tooling](docs/design/tooling.md)).
 
 ## Implemented and tested
 
@@ -18,12 +31,12 @@ completed roadmap gate it corresponds to rather than a maturity claim
 | Core language | The v0.1 and v0.2 surfaces run, format, and check | An experimental implementation, not a stability promise |
 | Tree walker | The reference interpreter | Shared non-concurrent subset only; it refuses concurrency explicitly |
 | Bytecode VM | The default runner for `run` and `test` | Where structured concurrency lives |
-| Effects | Rank-1 inference across the call graph; `uses` checked both ways | Effect rows in stored function types are v0.3 |
-| Authority | Compiler-computed report; whole-program `--allow` and `--deny-all` narrowing at launch, for `run`, `test` and `repl`; the root `Caps` it authorizes handed to `fn main(caps: Caps)` | Attenuation, scoped grants, capability-taking primitives, and package approval are v0.3 |
+| Effects | Rank-1 inference across the call graph; `uses` checked both ways | Effect rows in stored function types are M1 work |
+| Authority | Compiler-computed report; whole-program `--allow` and `--deny-all` narrowing at launch, for `run`, `test` and `repl`; the root `Caps` it authorizes handed to `fn main(caps: Caps)` | Attenuation, scoped grants, capability-taking primitives, and package approval are M2 work |
 | Resources | Structural linearity, one unwind, derived reverse-order cleanup | No standard-library resource handles; some data positions stay forbidden |
 | Concurrency | Green tasks, scopes, channels, cancellation, deterministic simulation | One host thread; no shared mutable state; VM only |
 | Collections | Insertion-ordered maps and sets over one tombstoned representation | Maps never reach the native tier by design |
-| Tooling | `check` `run` `build` `test` `new` `fix` `fmt` `effects` `capabilities` `doc` `explain` `explain-memory` `merge` `repl` `serve` `lsp` `mcp` | No released editor integration |
+| Tooling | Every command in the [CLI reference](site/src/content/docs/reference/cli.md); `wzi --help` at the same revision is the fact | No released editor integration |
 | Portable bytecode | A verified, budgeted scalar contract and a detached runner | A closed subset, not the whole language |
 
 Every accepted example is compiler-tested on Linux, macOS, and Windows, and Ubuntu
@@ -35,7 +48,8 @@ runs the generated differential suite and the both-backend rehearsal.
 - **Native tier.** Cranelift lowering executes hot regions and is covered by
   VM/native differential tests, but there is no user-facing native-output command.
 - **Query spine routing.** The CLI and the shared service both run on the persistent query
-  spine. Finer-grained checker invalidation is v0.3 tooling work.
+  spine. Finer-grained checker invalidation is later tooling work in the
+  [program map](ROADMAP.md#program-map).
 - **Compiler-question catalogue.** The service and MCP share one catalogue; LSP maps the
   editor operations it supports. One answer differs in precision: catalogued `members`
   returns a list, so a position that is no member access and one whose receiver admits
@@ -43,22 +57,62 @@ runs the generated differential suite and the both-backend rehearsal.
 
 ## Specified but not implemented
 
-Capability values and attenuation, package resolution and install-time approval, OS
-sandboxing, effect rows in stored function types, actors and `Shared<T>`, tagged strings,
-`Json` as a derived trait, and the standard library's outer ring are all v0.3 or later. The
-theory track's T1 through T7 are `specified`; none is `argued` or `mechanized`.
+Capability attenuation below the root, package resolution and install-time approval, OS
+sandboxing, effect rows in stored function types, `Json` as a derived trait, and the
+standard library's outer ring are specified and unbuilt; each sits in its milestone in the
+[program map](ROADMAP.md#program-map). Actors and `Shared<T>` are specified and land after
+the first public preview
+([ADR-0135](docs/decisions/0135-ordinary-concurrency-is-tasks-values-moves-and-actors.md)).
+Tagged strings are deferred from active scope. The theory track's T1 through T7 are
+`specified`; none is `argued` or `mechanized`.
 
-**WebAssembly is not implemented.** CI compiles `wizc` for `wasm32-unknown-unknown` with
-warnings denied, which keeps target-specific dead code from accumulating. A compile target
-is not a backend: nothing emits or executes Wasm.
+**Neither foreign boundary is implemented.** CI compiles `wizc` for `wasm32-unknown-unknown`
+with warnings denied, which keeps target-specific dead code from accumulating. A compile
+target is not a backend: nothing emits or executes Wasm, and nothing generates or checks a
+native C-ABI binding
+([ADR-0128](docs/decisions/0128-there-are-two-foreign-boundaries.md)).
 
 **Self-hosting does not exist.** `generated/selfhost/` is a compiler-shaped rehearsal
 written in Wizzy that runs on both backends. It is preparation, not a compiler that builds
-the compiler, and the v0.4 entry gate is not held. That gate asks for the memory model and
-syntax to be closed and stable through one full version. The memory half is closed now
-that the deferred-drop path conforms; the syntax half is not, because syntax moved during
-v0.2 and the interval has to run through a whole version from the last accepted change
-([readiness audit](docs/research/self-hosting-readiness-2026-09-01.md)).
+the compiler. The gate it waits on is Gate 1, the Foundation and Bootstrap Baseline
+([ADR-0126](docs/decisions/0126-stability-is-earned-in-stages.md),
+[ADR-0127](docs/decisions/0127-self-hosting-closes-the-compiler-not-the-runtime.md),
+[readiness](docs/launch/readiness.md#gate-1-foundation-and-bootstrap-baseline)), and that
+gate is not declared: the owner declares it when every Gate 1 item holds, and no commit
+creates it by the passage of time. The memory half of the old one-version rule is closed
+now that the deferred-drop path conforms; the rule itself is replaced by the declared
+baseline ([readiness audit](docs/research/self-hosting-readiness-2026-09-01.md)).
+
+## Accepted and not yet specified
+
+[ADR-0128](docs/decisions/0128-there-are-two-foreign-boundaries.md) through
+[ADR-0136](docs/decisions/0136-six-ergonomic-changes-close-the-syntax-faucet.md) accept
+the following with no spec chapter and no code. Each record names the milestone that
+specifies and builds it; until then the reserved spellings are landing sites, not syntax.
+
+- Two foreign boundaries: isolated Wasm components and generated, contract-checked native
+  C-ABI bindings ([ADR-0128](docs/decisions/0128-there-are-two-foreign-boundaries.md)).
+- Host modes and sealed builds: open, audit, and restricted execution on a conventional
+  host, and declared build plugins in a sealed sandbox
+  ([ADR-0129](docs/decisions/0129-a-conventional-host-runs-open-and-a-build-runs-sealed.md)).
+- Supervised fault domains: a bug kills its domain and an explicit supervisor reports it
+  ([ADR-0130](docs/decisions/0130-a-bug-kills-a-fault-domain-and-a-supervisor-reports-it.md)).
+- Graph domains: owned arenas with typed generational handles for identity-rich structure
+  ([ADR-0131](docs/decisions/0131-identity-lives-in-an-owned-graph-domain.md)).
+- Transfer: atomic movement of eligible resources and exclusive capabilities between tasks
+  ([ADR-0132](docs/decisions/0132-a-resource-may-move-between-tasks-atomically.md)).
+- Explicit interfaces: conformance declared, coherent per package graph, with one
+  error-conversion interface for `try`
+  ([ADR-0133](docs/decisions/0133-an-interface-is-conformed-to-explicitly.md)).
+- Systems numerics and bytes: fixed-width and `Uint` integers, `Byte`, `Bytes`, bit
+  operators, explicit overflow modes, raw IEEE floats
+  ([ADR-0134](docs/decisions/0134-systems-numerics-and-bytes-are-ordinary-types.md)).
+- Actors and expert shared memory: actors as the ordinary shared service, direct shared
+  memory in an expert library, multicore behind the green-task model
+  ([ADR-0135](docs/decisions/0135-ordinary-concurrency-is-tasks-values-moves-and-actors.md)).
+- The six ergonomic forms: two-phase `inout` calls, optional import aliases, conditional
+  pattern binding, labeled enum payloads, struct copy-with-changes, and ordering chains
+  ([ADR-0136](docs/decisions/0136-six-ergonomic-changes-close-the-syntax-faucet.md)).
 
 ## Known defects and limitations
 
@@ -72,8 +126,10 @@ v0.2 and the interval has to run through a whole version from the last accepted 
 - Scheduling is single-threaded and schedule-deterministic. That is a property of this
   scheduler, not a language guarantee, and it is weaker than the schedule independence a
   `deterministic` scope buys.
-- Reproducible builds are a v0.4 gate, not a current property. Runtime behavior varies
-  through declared host effects and through concurrency.
+- Reproducible builds are not a current property: reproducible packages are M2 work and
+  the reproducible self-hosting fixed point is M4 work in the
+  [program map](ROADMAP.md#program-map). Runtime behavior varies through declared host
+  effects and through concurrency.
 - Everything under [docs/research/](docs/research/) is evidence, not law: dated passes and
   ledgers kept so a conclusion can be traced to what justified it. Accepted ADRs and the
   spec override all of it.
@@ -83,25 +139,29 @@ v0.2 and the interval has to run through a whole version from the last accepted 
 The retained record is
 [benchmarks/memory/gate-2026-09-02.json](benchmarks/memory/gate-2026-09-02.json), measured
 2026-09-02: five samples over seven workloads, all within the project's 1.5× Go gate at
-0.226× to 1.284×, with matching checksums, balanced counters, and mechanically verified
-native hot paths. It is bound to a clean commit and tree, on one Windows machine with one
-CPU and one toolchain pairing. It is not a general claim that Wizzy is faster than Go, and
-it says nothing about variance across machines. Full method and every retained run are in
+0.226× to 1.284×, with matching checksums, balanced counters, and `tested` native hot
+paths. It is bound to a clean commit and tree, on one Windows machine with one CPU and one
+toolchain pairing. It is not a general claim that Wizzy is faster than Go, and it says
+nothing about variance across machines. Full method and every retained run are in
 [benchmarks/memory/RESULTS.md](benchmarks/memory/RESULTS.md).
 
 ## Release readiness
 
 Nothing is published: no tag, no release, no crates.io reservation, no deployed site, no
-released editor integration. Publication waits on the v0.3 end-to-end package and
-attenuated-authority gate and on every hard blocker in
-[docs/launch/readiness.md](docs/launch/readiness.md) passing at one immutable candidate
-SHA. The claim-by-claim position for public copy is
+released editor integration. Publication waits on
+[Gate 2, the public preview](docs/launch/readiness.md#gate-2-public-preview), which comes
+after Gate 1 (the Foundation and Bootstrap Baseline) and after the v0.4 self-hosting fixed
+point; every Gate 2 blocker passes at one immutable candidate SHA before anything is
+published. The claim-by-claim position for public copy is
 [docs/launch/claims.md](docs/launch/claims.md).
 
 ## Keeping this page true
 
 This is the one place that states current status; the roadmap states sequence and gates.
-Any change that marks a roadmap phase held updates this page, the matching claims-matrix
-rows, and the launch-readiness boxes in the same change. Tests pin evidence links and
-forbidden status wording, but a human claim review is still required at every candidate
-SHA.
+The status block between the `status:start` and `status:end` markers is copied byte for
+byte into [README.md](README.md) and staged into the site, so the block, its copy, and the
+site change in one commit, and `crates/wizc/tests/thesis.rs` binds the copies to this
+page. Any change that marks a milestone or gate held updates this page, the matching
+claims-matrix rows, and the readiness boxes in the same change. Tests pin evidence links
+and forbidden status wording, but a human claim review is still required at every
+candidate SHA.

@@ -5,6 +5,7 @@
 - Extends: [ADR-0056](0056-reserved-ledger.md),
   [ADR-0104](0104-unreleased-semantics-need-no-migration-epoch.md),
   [ADR-0118](0118-unreleased-migrations-close-with-their-spelling.md)
+- Extended by: [ADR-0126](0126-stability-is-earned-in-stages.md) (frozen, reserved, and neither are scoped per language level)
 
 ## Problem
 

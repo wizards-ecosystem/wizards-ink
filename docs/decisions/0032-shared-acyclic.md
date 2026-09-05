@@ -4,6 +4,10 @@
   [ADR-0071](0071-identity-payloads-require-data.md)
 - Date: 2026-08-24
 - Extends: [ADR-0010](0010-memory-optimized-rc.md), amends [ADR-0018](0018-research-pass-refinements.md)
+- Superseded in part by: [ADR-0131](0131-identity-lives-in-an-owned-graph-domain.md) (the regions posture: identity lives in an owned graph
+  domain with typed handles; the acyclic heap, `Shared<T>: Data`, and no collector stand)
+- Amended by: [ADR-0135](0135-ordinary-concurrency-is-tasks-values-moves-and-actors.md) (`Shared<T>` follows the ordinary concurrency model after the first
+  public preview)
 
 ## Problem
 

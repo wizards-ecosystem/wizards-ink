@@ -354,7 +354,7 @@ async function checkInternal(pages) {
   const mainText = textOf(homepageMain).replace(/\s+/g, " ");
   if (
     mainText.length < 1_500 ||
-    !mainText.includes("Readable systems software")
+    !mainText.includes("More leverage, less source-level bookkeeping")
   ) {
     failures.push("homepage is not meaningfully readable from static HTML");
   }

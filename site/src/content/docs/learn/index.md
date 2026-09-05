@@ -5,7 +5,7 @@ sidebar:
   order: 1
 ---
 
-Wizzy is an experimental language for readable systems software. The shortest route
+Wizzy is an experimental language for compiler-carried technical leverage. The shortest route
 through it is deliberately practical:
 
 1. Read the [10-minute tour](./tour/).

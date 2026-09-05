@@ -2,6 +2,8 @@
 
 - Status: accepted
 - Date: 2026-08-23
+- Amended by: [ADR-0127](0127-self-hosting-closes-the-compiler-not-the-runtime.md) (the closure is the compiler and first-party tools; a small
+  foreign substrate may remain until replacing it creates value)
 
 ## Problem
 The first Wizzy implementation needs a host language.

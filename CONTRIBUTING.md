@@ -70,27 +70,56 @@ Every design fork is **decided**, not left open. The rules:
 4. **Design from programs inward.** A proposal that changes syntax or semantics must
    include example programs before it includes implementation notes. If the examples
    don't read better, the feature doesn't land.
-5. **Evaluation criteria** for any feature (from [docs/vision.md](docs/vision.md)):
-   human usability, AI usability, compiler inferability, safety, toolability,
-   performance, complexity budget, composability, escape hatch. Favor deletion: a
-   smaller coherent language beats a pile of interesting ideas.
+5. **The feature subtraction rubric** ([docs/vision.md](docs/vision.md#feature-subtraction-rubric))
+   scores every proposal on thesis contribution, real-program demand, soundness surface,
+   compiler complexity, runtime trusted-base growth, interaction count, tooling burden,
+   migration cost, and the deletion alternative. Favor deletion: a smaller coherent
+   language beats a pile of interesting ideas.
+6. **The subtraction gate.** A proposal answers "If Wizzy never ships this, does its
+   reason to exist materially weaken?" A feature with no accepted program cannot enter an
+   active milestone. The active scope is the milestone map in
+   [ROADMAP.md](ROADMAP.md#program-map); work not named in the active milestones waits.
+
+Who decides, how a decision is escalated, and how a record is superseded before 1.0 is
+written down in [GOVERNANCE.md](GOVERNANCE.md).
 
 ### Decision record template
+
+Every record carries the sections below. A record that changes what a program means
+also names its migration stage under the staged stability policy
+([ADR-0126](docs/decisions/0126-stability-is-earned-in-stages.md)).
 
 ```markdown
 # ADR-NNNN: Title
 
 - Status: accepted | superseded by ADR-MMMM
 - Date: YYYY-MM-DD
+- Supersedes / Amends / Extends / Reaffirms: the records this one touches (optional)
 
 ## Problem
 What fork in the road is this, and why does it matter?
 
+## Program
+At least one accepted program in this repository that shows the problem, linked.
+
 ## Decision
 One paragraph. Unambiguous.
 
+## Rejected
+At least two alternatives, each with the reason it lost.
+
+## Interactions
+Memory, effects, authority, concurrency, tooling, native and component boundaries,
+and self-hosting. Write `none` where a row does not apply.
+
+## Migration status
+The stability stage the change lands in, and what a pinned project experiences.
+
+## Acceptance
+An executable test in this repository, or a named research gate and its milestone.
+
 ## Rationale
-Why this over the alternatives (name them).
+Why this over the alternatives.
 
 ## Revisit if
 The concrete evidence that would justify a superseding ADR.

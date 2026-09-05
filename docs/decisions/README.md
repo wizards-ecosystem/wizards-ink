@@ -4,7 +4,10 @@ Every accepted design decision in Wizzy is recorded here. Format and rules:
 [CONTRIBUTING.md](../../CONTRIBUTING.md). A decision is revisited only by a superseding
 ADR citing new evidence. The [foundation matrix](../research/foundation-law-matrix.md)
 indexes every current/superseded edge and its implementation evidence; neither a newer
-date nor untracked prose silently wins.
+date nor untracked prose silently wins. Records 0125 to 0136 reconcile the law with the
+owner-approved [source program](../research/godfile-2026-09-03.md); where an old
+record's own revisit trigger did not fire, the new record says so and cites the owner
+decision instead.
 
 | ADR | Decision |
 | --- | --- |
@@ -36,13 +39,13 @@ date nor untracked prose silently wins.
 | [0026](0026-interop-components.md) | The foreign boundary is a capability boundary (Wasm components) |
 | [0027](0027-serialization.md) | `Json` is a derived serialization trait, with `as "key"` |
 | [0028](0028-stdlib-scope.md) | A large standard library over a small trusted core |
-| [0029](0029-marked-core.md) | Wizzy Core is a marked calculus — every program text has a meaning |
+| [0029](0029-marked-core.md) | Wizzy Core is a marked calculus: every program text has a meaning |
 | [0030](0030-deterministic-simulation.md) | A capability ships with its simulator |
 | [0031](0031-liveness.md) | Deterministic scopes remain; endpoint-resource liveness claims are superseded |
 | [0032](0032-shared-acyclic.md) | `Shared<T>` requires `Data`; no cycle collector; `fip` inferred |
 | [0033](0033-information-flow.md) | Capture sets are flow labels; declassification is a capability |
 | [0034](0034-effect-versioning.md) | A widened capture set is a major version; diff certificates |
-| [0035](0035-query-fn.md) | `query fn` — memoization the compiler guarantees |
+| [0035](0035-query-fn.md) | `query fn`: memoization the compiler guarantees |
 | [0036](0036-verification-dial.md) | The verification dial is solver-free by default |
 | [0037](0037-surface-forks.md) | Channel effects, first-parameter overloading, tag payloads, effect rows |
 | [0038](0038-signature-disclosure.md) | A clause is written when it is a promise; inferred clauses are shown, not written |
@@ -54,18 +57,18 @@ date nor untracked prose silently wins.
 | [0044](0044-multi-line-strings.md) | Triple-quoted multi-line strings, interpolating, indent-stripped; no raw form |
 | [0045](0045-never-expressions.md) | `return`/`break`/`continue` are `Never`-typed expressions |
 | [0046](0046-binders-are-patterns.md) | Every binder is an irrefutable pattern; parameters included; no tuple field access |
-| [0047](0047-diagnostics-are-answerable.md) | No suppression, ever — a warning must be answerable in the language |
+| [0047](0047-diagnostics-are-answerable.md) | No suppression, ever: a warning must be answerable in the language |
 | [0048](0048-sort-by-key.md) | `sort_by_key` plus a compiler-known `Desc`; sorting is stable |
 | [0049](0049-callable-fields.md) | A dot-call prefers a callable field; a collision is `ambiguous-call` |
 | [0050](0050-construction-and-patterns.md) | Bare variants and struct shorthand in both construction and patterns |
-| [0051](0051-ranges-are-values.md) | `Range` is a value — one type, Int-only, lazy |
+| [0051](0051-ranges-are-values.md) | `Range` is a value: one type, Int-only, lazy |
 | [0052](0052-imports-name-their-binding.md) | Every import names its binding: `as` is mandatory; no glob |
 | [0053](0053-line-continuation.md) | Both dot directions continue a line; `?.` joins; fmt writes leading |
-| [0054](0054-boolean-operators.md) | `&&`, `\|\|` and `!` stay punctuation — the one stated exception |
+| [0054](0054-boolean-operators.md) | `&&`, `\|\|` and `!` stay punctuation: the one stated exception |
 | [0055](0055-naming-is-checked.md) | Naming is a `wzi check` error; case is grammar; interop names are mapped |
 | [0056](0056-reserved-ledger.md) | The reserved ledger: `where`/`defer` shut, punctuation set closed |
 | [0057](0057-strings-count-characters.md) | `len` counts characters; `byte_count`; named slicing; no `Char` |
-| [0058](0058-float-is-total.md) | `Float` is total — no NaN, no Infinity; shortest round-trip `Show` |
+| [0058](0058-float-is-total.md) | `Float` is total: no NaN, no Infinity; shortest round-trip `Show` |
 | [0059](0059-docs-are-prose.md) | Doc comments are prose; examples are tests |
 | [0060](0060-formatter-frozen.md) | The formatter is frozen: 90 columns, no options, ever |
 | [0061](0061-loops-and-matching-stand.md) | The loop set and the matching set stand; no `if let`, no fourth form |
@@ -132,38 +135,65 @@ date nor untracked prose silently wins.
 | [0122](0122-the-freeze-covers-what-compiles.md) | The syntax freeze fixes what an accepted program means; a form nothing compiles with is reserved, not frozen |
 | [0123](0123-a-root-grant-is-what-was-checked-and-permitted.md) | A launch materializes the root capability as exactly the effects the checked entry needs and the flags covered |
 | [0124](0124-source-is-what-it-renders.md) | A character that renders as nothing or reorders text is refused wherever it sits |
+| [0125](0125-wizzy-is-frontier-first-human-first-and-evidence-bound.md) | Wizzy is frontier-first, human-first, and evidence-bound: the constitution, the identity register, the evidence vocabulary, and owner-led governance |
+| [0126](0126-stability-is-earned-in-stages.md) | Stability is earned in stages: a declared Foundation Baseline, a first public preview, and 1.0, each a language level with its own migration law |
+| [0127](0127-self-hosting-closes-the-compiler-not-the-runtime.md) | Self-hosting closes the compiler and first-party tools at a reproducible fixed point; a small foreign runtime substrate may remain |
+| [0128](0128-there-are-two-foreign-boundaries.md) | Two foreign boundaries: capability-enforced Wasm components and generated contract-checked native C-ABI bindings, each with its named evidence class |
+| [0129](0129-a-conventional-host-runs-open-and-a-build-runs-sealed.md) | A conventional host runs open by default with first-class audit and restricted modes; a build runs sealed, with declared plugins and no lifecycle scripts |
+| [0130](0130-a-bug-kills-a-fault-domain-and-a-supervisor-reports-it.md) | A bug kills a fault domain and an explicit supervisor reports it; a panic never resumes its failed stack |
+| [0131](0131-identity-lives-in-an-owned-graph-domain.md) | Identity and cycles live in an owned graph domain with typed generational handles; the ordinary heap stays acyclic with no collector |
+| [0132](0132-a-resource-may-move-between-tasks-atomically.md) | A `Transfer`-eligible resource or exclusive capability moves between tasks atomically; ordinary data keeps value semantics across the boundary |
+| [0133](0133-an-interface-is-conformed-to-explicitly.md) | A user interface is conformed to explicitly and satisfied by ordinary UFCS functions; conformance never depends on what is in scope |
+| [0134](0134-systems-numerics-and-bytes-are-ordinary-types.md) | Fixed-width and unsigned integers, `Byte`, `Bytes`, bit operators, explicit overflow modes, and raw IEEE floats are ordinary types beside `Int` and finite `Float` |
+| [0135](0135-ordinary-concurrency-is-tasks-values-moves-and-actors.md) | Ordinary concurrency is structured tasks, values, moved resources, and actors; multicore and shared memory live behind that model |
+| [0136](0136-six-ergonomic-changes-close-the-syntax-faucet.md) | Six ergonomic changes land before the Foundation Baseline and close the syntax faucet |
 
 ## Researched and not taken
 
 A rejected fork is a decision too. Each names its kill reason and the condition that would
-reopen it; several were rejected *by* an ADR above rather than before it, and cite it.
+reopen it; several were rejected *by* an ADR above rather than before it, and cite it. Two
+were later taken on evidence and are listed with the record that took them, so a reader
+does not learn the rejection without its reversal.
+
+### Rejected, then taken on evidence
+
+- **Linked foreign code.** Rejected by [ADR-0026](0026-interop-components.md): a raw
+  link lets foreign code into the address space with everything in it, and three
+  guarantees stop there. Taken in part by [ADR-0128](0128-there-are-two-foreign-boundaries.md)
+  on owner decision D05, after ADR-0026's own reopen condition (a measured fatal
+  component-model overhead) did not fire: generated, contract-checked native C-ABI
+  bindings are the second foreign boundary, in the `trusted-native` evidence class, and
+  the language never presents that code as proved. What stays refused is exactly what
+  ADR-0026 refused: a raw link, and ordinary source that programs native pointers without
+  restriction. **Reopen the raw link only if** a required library cannot be reached through
+  a generated binding, with the library named and the failing contract shown.
+- **Verona-style regions.** Rejected by [ADR-0032](0032-shared-acyclic.md) as a second
+  memory model layered on the first, and kept as the researched growth path for shared
+  graphs. [ADR-0131](0131-identity-lives-in-an-owned-graph-domain.md) takes a third route
+  instead: an owned graph domain with typed generational handles, which keeps the
+  ordinary heap acyclic and adds no ownership story to ordinary code. Regions remain not
+  taken. **Reopen regions only if** a required program's graph cannot be expressed in an
+  owned domain and needs region-confined cycles freed at teardown, with the program.
 
 ### Rejected by a decision
 
-- **Linked foreign code — C ABI or Rust crates.** A linked call is the hole: foreign code
-  enters the address space and is trusted with everything in it, and three separate
-  guarantees stop there ([ADR-0026](0026-interop-components.md)). The cost of
-  refusing it is a smaller reachable ecosystem, knowingly accepted. **Revisit if**
-  component-model overhead proves fatal for a case that genuinely matters and cannot be
-  restructured — with the measurement, not the assumption.
 - **Linear channel endpoints as the default surface.** The endpoint-transfer analysis in
   [ADR-0031](0031-liveness.md) did not ship, changed the specified shared-channel model,
   and would not close task-result identity cycles. [ADR-0071](0071-identity-payloads-require-data.md)
   keeps shared channels, makes identity-owned payloads acyclic, and leaves deadlocks to
   the runtime all-blocked detector. **Revisit if** real topology evidence justifies a
   static liveness discipline; priority-annotated channels remain the researched route.
-- **Two channel kinds** — a linear `Pipe<T>` beside a shared `Channel<T>`. Two constructs
+  [ADR-0132](0132-a-resource-may-move-between-tasks-atomically.md) moves eligible
+  resources across a task boundary as values with one owner; it does not add endpoints.
+- **Two channel kinds**: a linear `Pipe<T>` beside a shared `Channel<T>`. Two constructs
   that are secretly one, which the design's opening rule refuses. ADR-0071 keeps the one
   shared `Channel<T>` surface.
 - **`Weak<T>` and a debug-mode cycle detector.** Weak references exist only to break
   cycles, and [ADR-0032](0032-shared-acyclic.md) makes cycles unrepresentable.
   A debug-only detector also means two behaviours for one program, which makes the
   guarantee untestable. **Never revisited for a runtime cycle collector**, which is
-  refused outright; regions are the growth path if shared graphs become necessary.
-- **Verona-style regions.** Genuinely the right answer for shared graphs (OOPSLA 2023;
-  Pyrona, PLDI 2025), and a second memory model layered on the first. **Revisit if** a
-  real program needs a shared graph that cannot be expressed as indices into a
-  `Shared<Map>`.
+  refused outright; the growth path for shared graphs is the owned graph domain of
+  [ADR-0131](0131-identity-lives-in-an-owned-graph-domain.md), not a weak reference.
 - **Variadic tag calls and variadic generics.** Each is a whole language mechanism for one
   feature ([ADR-0037](0037-surface-forks.md) §3). The enum is a closed-world
   existential; **revisit if** a tag needs open user types, at which point existential
@@ -171,12 +201,12 @@ reopen it; several were rejected *by* an ADR above rather than before it, and ci
 - **User-defined information-flow lattices.** An open lattice is a type system users must
   design ([ADR-0033](0033-information-flow.md)). Out for v0.x; the fixed 2×2 is
   one they only have to read.
-- **Decoding-side queries** — `realizable(prefix, property)`, checkpoint/rollback,
+- **Decoding-side queries**: `realizable(prefix, property)`, checkpoint/rollback,
   constrained emission ([ADR-0029](0029-marked-core.md)). The research is real
   (ChopChop POPL 2026; Hydra; CRANE) and the payoff lands inside an inference server's
   decoding loop, which Wizzy does not own. The verified negative result also matters:
   naive constraint masking measurably degrades model reasoning. **Revisit if** Wizzy
-  ships or embeds an inference path of its own — the language-side oracle is already
+  ships or embeds an inference path of its own; the language-side oracle is already
   built, only the loop is missing.
 - **Content-addressed code as the identity and storage model.** Unison 1.0 (Nov 2025)
   verified the adoption wall: abandoning git-native tooling is the cost.
@@ -189,25 +219,25 @@ reopen it; several were rejected *by* an ADR above rather than before it, and ci
   endpoint linearity plus protocol IDLs are exactly the ceremony
   [ADR-0020](0020-simplicity-triple.md) refuses, flagship implementations are
   dormant, and the foundational metatheory itself was repaired in a proof assistant in
-  2025 after flaws in the original subject-reduction proof — `cited`, and theirs. The
+  2025 after flaws in the original subject-reduction proof: `cited`, and theirs. The
   `specified` language leaves deadlocks to its runtime all-blocked detector and offers no
   static liveness guarantee; the ceremony remains unjustified by its corpus. The MPST
   proof techniques stay useful if future topology evidence reopens that question.
-- **A typestate feature.** Subsumed: value semantics already solves aliasing — the hard
-  part — so state-per-type plus move plus `Result` *is* typestate
+- **A typestate feature.** Subsumed: value semantics already solves aliasing, the hard
+  part, so state-per-type plus move plus `Result` *is* typestate
   (`open(self: ClosedFile) -> Result<OpenFile>`). A dedicated mechanism would violate
   one-mechanism-per-job. Documented as a design pattern; consider diagnostics for
   used-moved-state.
 - **Choreographic programming.** Deadlock-freedom-by-construction has been proved in a
-  proof assistant even with dynamic forking — `cited`, and theirs — but the guarantee
+  proof assistant even with dynamic forking, `cited`, and theirs, but the guarantee
   stops at the choreography boundary and the in-process payoff is thin. **Revisit** as a
   generation-time stdlib layer if Wizzy grows a distributed story.
 - **Tree-native merge as a headline feature.** Structured merge without semantics produces
-  *silent* mis-merges — verified at scale (30–40k real merges, OOPSLA 2017). Safe only as
-  a compiler query whose output is re-checked by the incremental spine; second wave. The
-  theory endpoint to watch is typed collaborative editing where all edits commute (Grove,
-  POPL 2025), gated on structure-editing adoption.
-- **Runtime IFC hybrids** — faceted values, secure multi-execution. Verified consensus:
+  *silent* mis-merges, verified at scale (30 to 40 thousand real merges, OOPSLA 2017).
+  Safe only as a compiler query whose output is re-checked by the incremental spine;
+  second wave. The theory endpoint to watch is typed collaborative editing where all edits
+  commute (Grove, POPL 2025), gated on structure-editing adoption.
+- **Runtime IFC hybrids**: faceted values, secure multi-execution. Verified consensus:
   the runtime and memory overhead is why they never mainstreamed. The static-first stance
   ([ADR-0033](0033-information-flow.md)) fits an RC runtime; at most a
   debug-interpreter mode later.
@@ -224,3 +254,61 @@ reopen it; several were rejected *by* an ADR above rather than before it, and ci
   that fails on Tuesday and passes on Wednesday is not a build, so SMT is an opt-in notch
   with a pinned version and the deterministic e-graph core is the default
   ([ADR-0036](0036-verification-dial.md)).
+
+### Refused unless identity-level evidence changes
+
+The retired [source program](../research/godfile-2026-09-03.md) section 8 closes these
+outright. Each is bound to the record that refuses it. The only reopen condition any of
+them has is the one constitution item 16 of
+[ADR-0125](0125-wizzy-is-frontier-first-human-first-and-evidence-bound.md) allows: a
+failing required program, a security finding, a proof conflict, or a reproducible
+measurement that shows the current choice fails Wizzy's target programs or a central
+guarantee. Preference, familiarity, and incumbent practice are not evidence.
+
+- **A global cycle collector for ordinary Wizzy values.** Refused by
+  [ADR-0032](0032-shared-acyclic.md) and [ADR-0131](0131-identity-lives-in-an-owned-graph-domain.md).
+  Kill reason: a collector makes "RC is complete" conditional, hides identity inside
+  ordinary values, and gives one program two reclamation behaviours. Reopen only on a
+  required program whose cyclic structure cannot live in an owned graph domain.
+- **General `async`/`await` coloring and source-level `nosuspend`.** Refused by
+  [ADR-0005](0005-colorless-concurrency.md) and
+  [ADR-0078](0078-contracts-use-clauses-not-closed-syntax.md), reaffirmed by
+  [ADR-0125](0125-wizzy-is-frontier-first-human-first-and-evidence-bound.md) (D08).
+  Kill reason: coloring splits every library in two and moves a fact the compiler already
+  infers into source; a source `nosuspend` is the same fact written by hand. Reopen only
+  on a measured program where inferred suspension cannot be checked at a consumer that
+  requires non-suspension.
+- **Component-only interop, and ordinary unrestricted native pointer programming.**
+  Refused by [ADR-0128](0128-there-are-two-foreign-boundaries.md). Kill reason:
+  component-only leaves no honest route to high-performance platform libraries, and
+  unrestricted pointers in ordinary source put the whole address space in the trusted
+  base without a contract. Reopen the first only if a component runtime meets the native
+  class's measured cost on the package and interop crucible; the second never reopens,
+  because the generated binding is where boundary ownership facts live.
+- **Default permission prompts for normal conventional-host execution, and arbitrary
+  hidden package lifecycle scripts.** Refused by
+  [ADR-0129](0129-a-conventional-host-runs-open-and-a-build-runs-sealed.md). Kill reason:
+  a prompt on every ordinary run trains the user to click through and moves the default
+  security burden to a dialog; a hidden script runs unreviewed code at install with the
+  installer's authority. Reopen only on a host whose OS permissions cannot bound an open
+  run, or a required build step that a declared, sandboxed plugin cannot express.
+- **Structural conformance determined by whichever functions happen to be in scope.**
+  Refused by [ADR-0133](0133-an-interface-is-conformed-to-explicitly.md). Kill reason:
+  an import would change what a type is, and coherence across a package graph would be
+  unanswerable. Reopen only on an accepted program that explicit conformance cannot
+  express.
+- **Silent semantic reinterpretation.** Refused by
+  [ADR-0063](0063-migration-mechanics.md) and
+  [ADR-0126](0126-stability-is-earned-in-stages.md). Kill reason: the same text meaning
+  two things across language levels is a breaking change that ships neither a fix nor an
+  error. Never reopens; the migration law is the mechanism for every change of meaning.
+- **Maintaining two complete production compilers forever.** Refused by
+  [ADR-0127](0127-self-hosting-closes-the-compiler-not-the-runtime.md). Kill reason:
+  every language change lands twice and the two drift; the Rust stage 0 is the auditable
+  bootstrap seed, not a peer. Reopen only if the reproducible A to B to C fixed point
+  cannot be reached and the failing reproduction is retained.
+- **Marketing planned features as shipped.** Refused by
+  [ADR-0125](0125-wizzy-is-frontier-first-human-first-and-evidence-bound.md) and bound by
+  [docs/launch/claims.md](../launch/claims.md). Kill reason: public wording that outruns
+  the strongest retained evidence is a false claim, and the claims test exists so it cannot
+  be made by accident. Never reopens.

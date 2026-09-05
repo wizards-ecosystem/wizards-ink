@@ -6,17 +6,21 @@ the event.
 
 ## Beat 1: public introduction
 
-**Roadmap trigger:** the v0.3 end-to-end package and attenuated-authority gate plus every
-hard blocker in [launch readiness](readiness.md).
+**Roadmap trigger:** [Gate 2](readiness.md#gate-2-public-preview) in launch readiness,
+which follows Gate 1 and the v0.4 self-hosting fixed point
+([ADR-0126](../decisions/0126-stability-is-earned-in-stages.md)).
 
 **What must be true:** A clean-machine user can install a signed or attested release,
-run representative systems programs, inspect compiler-derived authority for a real
-third-party package, review an authority-changing update, approve or deny it, and see
-runtime attenuation enforce the decision. Repository, security model, limitations,
-docs, website, artifacts and contributor path are public together.
+run representative backend and userland programs, inspect compiler-derived authority
+for a real third-party package, review an authority-changing update, approve or deny
+it, see runtime attenuation enforce the decision, and build the self-hosted compiler
+through A, B, and C from the release artifact. Repository, security model,
+limitations, docs, website, artifacts and contributor path are public together, and
+repository visibility and the promoted release are one coordinated change.
 
-**Headline-level story:** "Wizzy is a readable systems language that makes package
-authority visible and enforceable." Keep "experimental" prominent.
+**Headline-level story:** "Wizzy moves the hard reasoning into the compiler, builds
+itself, and makes package authority visible and enforceable." Keep "experimental"
+prominent.
 
 **Audience and targets:** systems programmers, compiler and language implementers,
 open-source maintainers, supply-chain/security engineers, Changelog, the author's
@@ -32,48 +36,59 @@ matched Register or InfoQ tip is optional, not a launch dependency.
 - an attempted excess operation that is rejected safely;
 - authority model, escape boundaries, unknown/top behavior and known limitations;
 - current platform and backend matrix;
-- exact retained schema-3 benchmark record, presented as a scoped engineering gate; and
+- exact retained schema-3 benchmark record, presented as a scoped engineering gate;
+- the bootstrap graph, the A, B, and C hashes, the stage-0 seed, and the clean-machine
+  fixed-point transcript, with the Rust substrate that remains named
+  ([ADR-0127](../decisions/0127-self-hosting-closes-the-compiler-not-the-runtime.md));
+  and
 - LSP/MCP/typed-hole demonstration as supporting tooling.
 
 **Likely skepticism:** Why another language? Is authority only a manifest? Can native or
 FFI code escape? Is this an OS sandbox? How small is the ecosystem? Are packages real or
-fixtures? Is the language sound? What did AI contribute? Is the benchmark selected?
+fixtures? Is the language sound? Is the self-hosted compiler the production compiler or
+a toy subset? Is Rust still required? What did AI contribute? Is the benchmark selected?
 Answers must follow the [claims matrix](claims.md) and include the worst limitation.
 
-**Do not announce yet:** self-hosting, 1.0 stability, production readiness, broad
-ecosystem, general Go performance, `mechanized` safety, universal portability, or
-first-ever novelty.
+**Do not announce yet:** a zero-Rust implementation, 1.0 stability, production
+readiness, broad ecosystem, general Go performance, `mechanized` safety, universal
+portability, or first-ever novelty.
 
-## Beat 2: real self-hosting
+## Beat 2: the first public compatibility transition
 
-**Roadmap trigger:** the v0.4+ bootstrap gate, with a meaningful Wizzy compiler capable
-of building the defined compiler stage and a reproducible chain from trusted stage 0.
+**Roadmap trigger:** the first named language-level transition after Gate 2, executed
+under the migration law of
+[ADR-0126](../decisions/0126-stability-is-earned-in-stages.md). Self-hosting is not a
+separate beat: the self-hosted compiler ships inside Beat 1, and the story here is that
+the preview's compatibility policy is an executable system.
 
-**What must be true:** The project defines what portion is written in Wizzy, which Rust
-components remain trusted, how the first compiler is produced, how successive builds
-are compared, and which artifacts are reproducible. The process works from a clean
-checkout on supported systems. `generated/selfhost/` remains separately labelled as the
-earlier toy-compiler rehearsal.
+**What must be true:** A breaking source change to the preview language is published as
+a named language level. `wzi fix` applies the migration to every pinned project, the old
+form that has no safe migration becomes a targeted error that explains the semantic
+choice, no source keeps compiling with a silently different meaning, and the compiler
+accepts both the new level and the immediately preceding one. The transition is
+rehearsed on the self-hosted compiler and the compatibility corpus before it is
+published, and an ordered `wzi migrate` transaction appears only where `wzi fix` cannot
+express the change safely.
 
-**Headline-level story:** "Wizzy can now build its compiler, with a documented and
-reproducible Rust-to-Wizzy bootstrap boundary."
+**Headline-level story:** "Wizzy changed its language and every pinned project moved
+with one command, or received an error that says why."
 
-**Audience and targets:** compiler implementers, bootstrap/reproducible-build
-communities, Zig and systems-language readers, LWN, Changelog, CoRecursive, Developer
-Voices, technical meetups, and eligible developer communities.
+**Audience and targets:** compiler implementers, language-evolution and edition
+communities, maintainers who have lived through painful migrations, LWN, Changelog,
+CoRecursive, Developer Voices, technical meetups, and eligible developer communities.
 
-**Evidence and demo:** bootstrap graph, source proportions without misleading line-count
-claims, stage hashes, diverse double-compilation or the chosen reproducibility check,
-clean-machine transcript, performance comparison to the previous compiler, design
-retrospective, and failures found by writing the compiler in Wizzy.
+**Evidence and demo:** the language-level record, the migration diff of the self-hosted
+compiler, `wzi fix` transcripts on external pinned projects, the targeted-error corpus,
+the two-level compatibility matrix, the rehearsal record, and the changes the transition
+forced in the tooling.
 
-**Likely skepticism:** Is this actually the production compiler? Does it merely emit or
-interpret a toy subset? Is Rust still required? Does the compiler build itself twice?
-Are binaries reproducible across machines? Was syntax bent to make the headline? State
-the trusted base and unsupported paths directly.
+**Likely skepticism:** Was the change worth a transition? Did any program change meaning
+silently? How many projects needed hand edits? Is the old level still supported? Does
+the migration cover packages across levels? State the unsupported paths and every hand
+edit directly.
 
-**Do not announce yet:** zero-Rust implementation, bootstrapped trust elimination,
-formal correctness, ecosystem adoption, or 1.0 unless separately true.
+**Do not announce yet:** long-term source compatibility, editions, ecosystem adoption, or
+1.0 unless separately true.
 
 ## Beat 3: technical proof
 

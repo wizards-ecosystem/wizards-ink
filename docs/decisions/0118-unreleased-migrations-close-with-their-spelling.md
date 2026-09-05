@@ -7,6 +7,8 @@
 - Extends: [ADR-0104](0104-unreleased-semantics-need-no-migration-epoch.md)
 - Amended by: [ADR-0119](0119-a-rejected-import-is-a-mark.md) (a rejected import still
   answers queries)
+- Superseded in part by: [ADR-0136](0136-six-ergonomic-changes-close-the-syntax-faucet.md) (the bare-import clause retires because the form becomes
+  valid)
 
 ## Problem
 

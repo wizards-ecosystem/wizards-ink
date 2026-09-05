@@ -5,6 +5,8 @@
 - Date: 2026-08-24
 - Supersedes: [ADR-0023](0023-theory-first.md) §3's data-race-freedom gate
 - Amends: [design/formal.md](../design/formal.md)
+- Extended by: [ADR-0125](0125-wizzy-is-frontier-first-human-first-and-evidence-bound.md) (section 3: six evidence classes, canonical in
+  [design/formal.md](../design/formal.md))
 
 ## Problem
 
