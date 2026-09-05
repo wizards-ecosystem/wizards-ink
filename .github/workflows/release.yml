@@ -63,9 +63,11 @@ jobs:
             echo "pushed tag $REQUESTED_TAG is not present on origin" >&2
             exit 1
           fi
-          echo "tag=$REQUESTED_TAG" >> "$GITHUB_OUTPUT"
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+          {
+            echo "tag=$REQUESTED_TAG"
+            echo "version=$version"
+            echo "commit=$commit"
+          } >> "$GITHUB_OUTPUT"
 
   # A tag is a new event and does not inherit the checks from a branch push.
   # Releases request the slow generated differential and self-hosting gate too.
@@ -206,7 +208,7 @@ jobs:
       # One checksum file for every release asset: a user verifying a download
       # should not have to guess which manifest describes theirs.
       - name: checksums
-        run: cd dist && sha256sum * > SHA256SUMS
+        run: cd dist && sha256sum -- * > SHA256SUMS
 
       - name: attest public checksum manifest
         if: github.event.repository.private == false
