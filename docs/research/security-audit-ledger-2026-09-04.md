@@ -29,3 +29,18 @@ observation is an intentional or bounded current property rather than a vulnerab
 | F-15 | A stray stdout write could corrupt stdio protocols | Fixed as a structural gate | `04ca1b4` denies Clippy's stdout and stderr printing lints in `wizc` | `cargo clippy --all-targets -- -D warnings` rejects library printing; protocol frontends alone own framing |
 | F-16 | A literal division by zero checks and traps only if evaluated | Recorded | Lazy module constants are intentional; the operation is a typed runtime trap, not compiler execution | `division_by_zero_traps` plus VM/native differential cases pin the runtime behavior; unused constants remain unevaluated |
 | F-17 | A bare entry filename lost its local module search path | Fixed | `88eef90` treats an empty parent as the current directory | `a_bare_entry_filename_still_finds_its_imports` in `crates/wzi/tests/cli.rs` covers `main.wzi` and `./main.wzi` |
+
+## Current boundary
+
+This ledger closes the historical traceability gap; it does not freeze the security
+assessment. In particular, F-05's original direct absolute-path exploit is fixed, while
+root identity changes, transitive reloads, Windows device/UNC paths, and resource bounds
+must be re-evaluated against the current compiler-service implementation. New findings
+receive new identifiers rather than rewriting F-01 to F-17.
+
+The repository-wide [2026-09-04 scan](security-scan-2026-09-04.md) now assigns those
+identifiers. SEC-2026-001 (confined reload following a replaced path) and SEC-2026-002
+(Windows namespace I/O before rejection) are repaired by the audited change with
+capability-relative source loading. SEC-2026-003 (aggregate compiler-service resource
+exhaustion) remains open under G-024; its complete budget and cancellation design is not
+replaced by an isolated size constant.

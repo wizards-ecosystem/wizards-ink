@@ -286,6 +286,35 @@ impl Session {
         Session::open_file_with_sources(entry, sources)
     }
 
+    /// Opens a program through a retained source-directory capability.
+    #[cfg(not(target_family = "wasm"))]
+    pub fn open_confined_with_sources(
+        root: &project::ConfinedSourceRoot,
+        entry: &Path,
+        sources: &[(String, String)],
+    ) -> Result<Session, project::LoadError> {
+        let db = RootDatabase::default();
+        let mut module_files = Vec::new();
+        let modules = project::load_program_confined_with_analyzer(
+            root,
+            entry,
+            sources,
+            &mut |name, path, source, is_prelude| {
+                let source = SourceFile::new(&db, path.to_string(), source);
+                let module = ModuleFile::new(&db, source, name.to_string(), is_prelude);
+                module_files.push(module);
+                (*crate::analyze(&db, module)).clone()
+            },
+        )?;
+        Ok(Session::assemble_database(
+            db,
+            module_files,
+            modules,
+            0,
+            false,
+        ))
+    }
+
     /// Opens a whole project directory.
     pub fn open_project(root: &Path) -> Result<Session, project::LoadError> {
         Session::open_root_with_sources(root, &[])
@@ -297,6 +326,35 @@ impl Session {
         sources: &[(String, String)],
     ) -> Result<Session, project::LoadError> {
         Session::open_root_with_sources(root, sources)
+    }
+
+    /// Opens a project through a retained source-directory capability.
+    #[cfg(not(target_family = "wasm"))]
+    pub fn open_project_confined_with_sources(
+        confined: &project::ConfinedSourceRoot,
+        root: &Path,
+        sources: &[(String, String)],
+    ) -> Result<Session, project::LoadError> {
+        let db = RootDatabase::default();
+        let mut module_files = Vec::new();
+        let (modules, entry) = project::load_project_confined_with_analyzer(
+            confined,
+            root,
+            sources,
+            &mut |name, path, source, is_prelude| {
+                let source = SourceFile::new(&db, path.to_string(), source);
+                let module = ModuleFile::new(&db, source, name.to_string(), is_prelude);
+                module_files.push(module);
+                (*crate::analyze(&db, module)).clone()
+            },
+        )?;
+        Ok(Session::assemble_database(
+            db,
+            module_files,
+            modules,
+            entry,
+            true,
+        ))
     }
 
     pub fn from_modules(modules: Vec<ModuleData>, entry: usize) -> Session {

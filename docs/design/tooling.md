@@ -55,6 +55,10 @@ inline only when the complete chain fits; otherwise every branch is multiline
 | `wzi repl` | Interactive session on the VM. **Shipped.** Takes `--allow` and `--deny-all`, applied to every entry before it runs. A name written again takes the name over, and what held it keeps its value under a fresh one, which is the session's one rule of its own, and the reason `:source` stays a file that does what the session did. |
 | `wzi merge` | The semantic merge driver for `uses` clauses (rule 4 below). **Shipped.** |
 
+MCP source reads are relative to one retained root directory. Relative symbolic links may
+name another location inside that root; absolute links and links that escape it are refused
+because they introduce authority from outside the retained directory.
+
 The REPL persists `main`'s logical local values, not bytecode temporaries or the reference
 cells an execution happens to need. Every accepted entry checks the accumulated file again,
 infers and writes generated `main`'s canonical `uses` clause, compiles that exact clean check,

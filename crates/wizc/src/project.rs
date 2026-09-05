@@ -5,6 +5,11 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+#[cfg(not(target_family = "wasm"))]
+use cap_std::ambient_authority;
+#[cfg(not(target_family = "wasm"))]
+use cap_std::fs::Dir;
+
 use crate::ast;
 use crate::check::{self, Checked};
 use crate::diagnostics::Diagnostic;
@@ -39,6 +44,19 @@ impl LoadError {
         }
     }
 
+    #[cfg(not(target_family = "wasm"))]
+    fn outside_root(path: &Path, root: &Path) -> LoadError {
+        LoadError {
+            code: "outside-root",
+            path: path.display().to_string(),
+            message: format!(
+                "`{}` is outside `{}`, which is all this service answers about",
+                path.display(),
+                root.display()
+            ),
+        }
+    }
+
     fn invalid_module_path(path: &Path) -> LoadError {
         LoadError {
             code: "invalid-module-path",
@@ -48,6 +66,150 @@ impl LoadError {
                 path.display()
             ),
         }
+    }
+}
+
+/// A retained directory capability for source loading without ambient path access.
+#[cfg(not(target_family = "wasm"))]
+pub struct ConfinedSourceRoot {
+    named: PathBuf,
+    directory: Dir,
+}
+
+#[cfg(not(target_family = "wasm"))]
+impl ConfinedSourceRoot {
+    pub fn open(root: &Path) -> Result<ConfinedSourceRoot, LoadError> {
+        let named =
+            std::path::absolute(root).map_err(|error| LoadError::unreadable(root, error))?;
+        let directory = Dir::open_ambient_dir(&named, ambient_authority())
+            .map_err(|error| LoadError::unreadable(root, error))?;
+        if !directory
+            .dir_metadata()
+            .map_err(|error| LoadError::unreadable(root, error))?
+            .is_dir()
+        {
+            return Err(LoadError::unreadable(
+                root,
+                std::io::Error::other("the confinement root is not a directory"),
+            ));
+        }
+        Ok(ConfinedSourceRoot { named, directory })
+    }
+
+    pub fn admit(&self, path: &Path) -> Result<(), LoadError> {
+        self.relative(path).map(|_| ())
+    }
+
+    fn relative(&self, path: &Path) -> Result<PathBuf, LoadError> {
+        if forbidden_windows_path(path) {
+            return Err(LoadError::outside_root(path, &self.named));
+        }
+        let absolute =
+            std::path::absolute(path).map_err(|error| LoadError::unreadable(path, error))?;
+        confined_relative(&absolute, &self.named)
+            .map_err(|_| LoadError::outside_root(path, &self.named))
+    }
+}
+
+#[cfg(windows)]
+fn confined_relative(path: &Path, root: &Path) -> Result<PathBuf, ()> {
+    let path_components: Vec<_> = path.components().collect();
+    let root_components: Vec<_> = root.components().collect();
+    if path_components.len() < root_components.len()
+        || !path_components
+            .iter()
+            .zip(&root_components)
+            .all(|(path, root)| path.as_os_str().eq_ignore_ascii_case(root.as_os_str()))
+    {
+        return Err(());
+    }
+    Ok(path_components[root_components.len()..]
+        .iter()
+        .map(|component| component.as_os_str())
+        .collect())
+}
+
+#[cfg(all(not(target_family = "wasm"), not(windows)))]
+fn confined_relative(path: &Path, root: &Path) -> Result<PathBuf, ()> {
+    path.strip_prefix(root)
+        .map(Path::to_path_buf)
+        .map_err(|_| ())
+}
+
+#[cfg(all(not(target_family = "wasm"), windows))]
+fn forbidden_windows_path(path: &Path) -> bool {
+    use std::path::{Component, Prefix};
+
+    match path.components().next() {
+        Some(Component::Prefix(prefix)) => match prefix.kind() {
+            Prefix::Disk(_) => !path.is_absolute(),
+            Prefix::Verbatim(_)
+            | Prefix::VerbatimUNC(_, _)
+            | Prefix::VerbatimDisk(_)
+            | Prefix::DeviceNS(_)
+            | Prefix::UNC(_, _) => true,
+        },
+        _ => false,
+    }
+}
+
+#[cfg(all(not(target_family = "wasm"), not(windows)))]
+fn forbidden_windows_path(_path: &Path) -> bool {
+    false
+}
+
+trait SourceAccess {
+    fn entries(&self, directory: &Path) -> Result<Option<Vec<PathBuf>>, LoadError>;
+    fn read_to_string(&self, path: &Path) -> Result<String, LoadError>;
+}
+
+struct AmbientSourceAccess;
+
+impl SourceAccess for AmbientSourceAccess {
+    fn entries(&self, directory: &Path) -> Result<Option<Vec<PathBuf>>, LoadError> {
+        let entries = match std::fs::read_dir(directory) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(LoadError::unreadable(directory, error)),
+        };
+        let mut paths = Vec::new();
+        for entry in entries {
+            paths.push(
+                entry
+                    .map_err(|error| LoadError::unreadable(directory, error))?
+                    .path(),
+            );
+        }
+        Ok(Some(paths))
+    }
+
+    fn read_to_string(&self, path: &Path) -> Result<String, LoadError> {
+        std::fs::read_to_string(path).map_err(|error| LoadError::unreadable(path, error))
+    }
+}
+
+#[cfg(not(target_family = "wasm"))]
+impl SourceAccess for ConfinedSourceRoot {
+    fn entries(&self, directory: &Path) -> Result<Option<Vec<PathBuf>>, LoadError> {
+        let relative = self.relative(directory)?;
+        let entries = match self.directory.read_dir(relative) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(LoadError::unreadable(directory, error)),
+        };
+        let mut paths = Vec::new();
+        for entry in entries {
+            let entry = entry.map_err(|error| LoadError::unreadable(directory, error))?;
+            paths.push(directory.join(entry.file_name()));
+        }
+        Ok(Some(paths))
+    }
+
+    fn read_to_string(&self, path: &Path) -> Result<String, LoadError> {
+        let relative = self.relative(path)?;
+        self.directory
+            .read_to_string(relative)
+            .map_err(|error| LoadError::unreadable(path, error))
     }
 }
 
@@ -248,7 +410,26 @@ pub(crate) fn load_program_with_analyzer(
     sources: &[(String, String)],
     analyze: &mut impl FnMut(&str, &str, String, bool) -> ModuleData,
 ) -> Result<Vec<ModuleData>, LoadError> {
-    let source = read_source(entry, sources)?;
+    load_program_with_access(entry, sources, &AmbientSourceAccess, analyze)
+}
+
+#[cfg(not(target_family = "wasm"))]
+pub(crate) fn load_program_confined_with_analyzer(
+    root: &ConfinedSourceRoot,
+    entry: &Path,
+    sources: &[(String, String)],
+    analyze: &mut impl FnMut(&str, &str, String, bool) -> ModuleData,
+) -> Result<Vec<ModuleData>, LoadError> {
+    load_program_with_access(entry, sources, root, analyze)
+}
+
+fn load_program_with_access(
+    entry: &Path,
+    sources: &[(String, String)],
+    access: &impl SourceAccess,
+    analyze: &mut impl FnMut(&str, &str, String, bool) -> ModuleData,
+) -> Result<Vec<ModuleData>, LoadError> {
+    let source = read_source(entry, sources, access)?;
     let name = module_name(entry)?;
     let entry_module = analyze(&name, &entry.display().to_string(), source, false);
 
@@ -264,7 +445,7 @@ pub(crate) fn load_program_with_analyzer(
         search_dirs.push(root.join("src"));
     }
 
-    let entry_matches = find_modules(&search_dirs, &name, sources)?;
+    let entry_matches = find_modules(&search_dirs, &name, sources, access)?;
     if entry_matches.len() > 1 {
         return Err(duplicate_module(
             &name,
@@ -283,14 +464,14 @@ pub(crate) fn load_program_with_analyzer(
             if loaded.contains(&import) {
                 continue;
             }
-            let mut matches = find_modules(&search_dirs, &import, sources)?;
+            let mut matches = find_modules(&search_dirs, &import, sources, access)?;
             if matches.len() > 1 {
                 return Err(duplicate_module(&import, &matches[0], &matches[1]));
             }
             let Some(path) = matches.pop() else {
                 continue;
             };
-            let source = read_source(&path, sources)?;
+            let source = read_source(&path, sources, access)?;
             loaded.insert(import.clone());
             modules.push(analyze(&import, &path.display().to_string(), source, false));
         }
@@ -303,10 +484,11 @@ fn find_modules(
     search_dirs: &[PathBuf],
     name: &str,
     sources: &[(String, String)],
+    access: &impl SourceAccess,
 ) -> Result<Vec<PathBuf>, LoadError> {
     let mut matches = Vec::new();
     for dir in search_dirs {
-        if let Some(path) = find_module(dir, name, sources)?
+        if let Some(path) = find_module(dir, name, sources, access)?
             && !matches
                 .iter()
                 .any(|known: &PathBuf| same_file(&known.to_string_lossy(), &path.to_string_lossy()))
@@ -341,14 +523,12 @@ fn find_module(
     dir: &Path,
     import: &str,
     sources: &[(String, String)],
+    access: &impl SourceAccess,
 ) -> Result<Option<PathBuf>, LoadError> {
-    let disk = match std::fs::read_dir(dir) {
-        Ok(entries) => {
+    let disk = match access.entries(dir)? {
+        Some(entries) => {
             let mut found = None;
-            for entry in entries {
-                let path = entry
-                    .map_err(|error| LoadError::unreadable(dir, error))?
-                    .path();
+            for path in entries {
                 if path.extension().is_some_and(|extension| extension == "wzi")
                     && path.file_stem().is_some_and(|stem| stem == import)
                 {
@@ -358,8 +538,7 @@ fn find_module(
             }
             found
         }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-        Err(error) => return Err(LoadError::unreadable(dir, error)),
+        None => None,
     };
     Ok(disk.or_else(|| {
         sources.iter().find_map(|(file, _)| {
@@ -396,6 +575,25 @@ pub(crate) fn load_project_with_analyzer(
     sources: &[(String, String)],
     analyze: &mut impl FnMut(&str, &str, String, bool) -> ModuleData,
 ) -> Result<(Vec<ModuleData>, usize), LoadError> {
+    load_project_with_access(root, sources, &AmbientSourceAccess, analyze)
+}
+
+#[cfg(not(target_family = "wasm"))]
+pub(crate) fn load_project_confined_with_analyzer(
+    confined: &ConfinedSourceRoot,
+    root: &Path,
+    sources: &[(String, String)],
+    analyze: &mut impl FnMut(&str, &str, String, bool) -> ModuleData,
+) -> Result<(Vec<ModuleData>, usize), LoadError> {
+    load_project_with_access(root, sources, confined, analyze)
+}
+
+fn load_project_with_access(
+    root: &Path,
+    sources: &[(String, String)],
+    access: &impl SourceAccess,
+    analyze: &mut impl FnMut(&str, &str, String, bool) -> ModuleData,
+) -> Result<(Vec<ModuleData>, usize), LoadError> {
     let mut modules = Vec::new();
     for dir in ["src", "tests"] {
         let dir = root.join(dir);
@@ -404,20 +602,13 @@ pub(crate) fn load_project_with_analyzer(
                 .parent()
                 .is_some_and(|parent| same_file(&parent.to_string_lossy(), &dir.to_string_lossy()))
         });
-        let entries = match std::fs::read_dir(&dir) {
-            Ok(entries) => Some(entries),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-            Err(error) => return Err(LoadError::unreadable(&dir, error)),
-        };
+        let entries = access.entries(&dir)?;
         if entries.is_none() && !buffered {
             continue;
         }
         let mut paths: Vec<PathBuf> = {
             let mut paths = Vec::new();
-            for entry in entries.into_iter().flatten() {
-                let path = entry
-                    .map_err(|error| LoadError::unreadable(&dir, error))?
-                    .path();
+            for path in entries.into_iter().flatten() {
                 if path.extension().is_some_and(|extension| extension == "wzi") {
                     paths.push(path);
                 }
@@ -450,7 +641,7 @@ pub(crate) fn load_project_with_analyzer(
             if let Some(first) = modules.iter().find(|m: &&ModuleData| m.name == name) {
                 return Err(duplicate_module(&name, Path::new(&first.path), &path));
             }
-            let source = read_source(&path, sources)?;
+            let source = read_source(&path, sources, access)?;
             modules.push(analyze(&name, &path.display().to_string(), source, false));
         }
     }
@@ -490,14 +681,18 @@ fn append_prelude(
     }
 }
 
-fn read_source(path: &Path, sources: &[(String, String)]) -> Result<String, LoadError> {
+fn read_source(
+    path: &Path,
+    sources: &[(String, String)],
+    access: &impl SourceAccess,
+) -> Result<String, LoadError> {
     if let Some((_, source)) = sources
         .iter()
         .find(|(file, _)| same_file(file, &path.to_string_lossy()))
     {
         return Ok(source.clone());
     }
-    std::fs::read_to_string(path).map_err(|error| LoadError::unreadable(path, error))
+    access.read_to_string(path)
 }
 
 pub fn check_modules(modules: &[ModuleData], entry: usize) -> Checked {
@@ -577,6 +772,44 @@ pub(crate) fn local_imports(module: &ast::Module) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::{PRELUDE, analyze_source, file_key_for, is_virtual_uri, with_prelude};
+
+    #[cfg(windows)]
+    #[test]
+    fn confined_sources_reject_windows_namespaces_before_filesystem_access() {
+        for path in [
+            r"\\server\share\source.wzi",
+            r"\\?\UNC\server\share\source.wzi",
+            r"\\.\COM1",
+            r"\\?\C:\repo\source.wzi",
+            r"\\?\GLOBALROOT\Device\HarddiskVolume1\source.wzi",
+            r"C:source.wzi",
+        ] {
+            assert!(
+                super::forbidden_windows_path(std::path::Path::new(path)),
+                "{path}"
+            );
+        }
+        assert!(!super::forbidden_windows_path(std::path::Path::new(
+            r"C:\repo\source.wzi"
+        )));
+        assert!(!super::forbidden_windows_path(std::path::Path::new(
+            r"src\source.wzi"
+        )));
+        assert_eq!(
+            super::confined_relative(
+                std::path::Path::new(r"C:\REPO\src\source.wzi"),
+                std::path::Path::new(r"c:\repo"),
+            ),
+            Ok(std::path::PathBuf::from(r"src\source.wzi"))
+        );
+        assert!(
+            super::confined_relative(
+                std::path::Path::new(r"C:\repository\source.wzi"),
+                std::path::Path::new(r"c:\repo"),
+            )
+            .is_err()
+        );
+    }
 
     #[test]
     fn file_identity_follows_the_target_filesystem() {

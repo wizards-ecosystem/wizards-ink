@@ -1,0 +1,6 @@
+flowchart LR
+    Peer[Model-controlled MCP peer] --> Guard[Lexical and canonical guards]
+    Guard --> Loader[Shared project loader]
+    Loader --> Ambient[Ambient filesystem]
+    Loader --> Post[Post-load path audit]
+    Post --> Result[Publish or discard session]

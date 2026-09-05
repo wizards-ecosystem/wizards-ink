@@ -24,9 +24,8 @@ pub struct Service {
     /// The one most recently opened or edited, for queries with no file.
     current: Option<usize>,
     /// The directory every opened file must be under, when the client is not
-    /// the one who chose the files: as it was named, and canonical for the
-    /// comparison. `None` answers about any path it is given.
-    root: Option<(PathBuf, PathBuf)>,
+    /// the one who chose the files. `None` answers about any path it is given.
+    root: Option<wizc::project::ConfinedSourceRoot>,
 }
 
 struct OpenProgram {
@@ -306,31 +305,23 @@ impl Service {
     /// A service that opens nothing outside `root`: an agent is steered by
     /// what it reads, and `format` returns the whole text of any file.
     pub fn confined(root: &Path) -> Result<Service, String> {
-        let canonical = std::fs::canonicalize(root)
+        let root = wizc::project::ConfinedSourceRoot::open(root)
             .map_err(|error| format!("cannot confine to `{}`: {error}", root.display()))?;
         Ok(Service {
-            root: Some((root.to_path_buf(), canonical)),
+            root: Some(root),
             ..Service::new()
         })
     }
 
-    /// Refuses a path outside the root. A path that does not exist is left
-    /// to the loader, which reads nothing from it and says so.
     fn admit(&self, path: &Path) -> Result<(), String> {
-        let Some((named, root)) = &self.root else {
+        let Some(root) = &self.root else {
             return Ok(());
         };
-        let Ok(canonical) = std::fs::canonicalize(path) else {
-            return Ok(());
-        };
-        if canonical.starts_with(root) {
-            return Ok(());
-        }
-        Err(format!(
-            "`{}` is outside `{}`, which is all this service answers about",
-            path.display(),
-            named.display()
-        ))
+        root.admit(path).map_err(|error| error.message)
+    }
+
+    fn load_target(&self, target: &ProgramTarget) -> Result<Session, wizc::project::LoadError> {
+        target.load_confined(&self.buffers, self.root.as_ref())
     }
 
     /// The session that knows a file, if any.
@@ -371,7 +362,7 @@ impl Service {
                 } else {
                     ProgramTarget::File(PathBuf::from(file))
                 };
-                let session = match target.load(&self.buffers) {
+                let session = match self.load_target(&target) {
                     Ok(session) => session,
                     Err(error) => {
                         self.restore_buffer(file, previous);
@@ -397,7 +388,7 @@ impl Service {
         } else {
             ProgramTarget::File(PathBuf::from(file))
         };
-        let session = match target.load(&self.buffers) {
+        let session = match self.load_target(&target) {
             Ok(session) => session,
             Err(error) => {
                 self.restore_buffer(file, previous);
@@ -511,7 +502,7 @@ impl Service {
         let mut replacements = Vec::with_capacity(affected.len());
         for &index in affected {
             let target = self.programs[index].target.clone();
-            let next = target.load(&self.buffers).map_err(|error| error.message)?;
+            let next = self.load_target(&target).map_err(|error| error.message)?;
             replacements.push((index, next));
         }
         for (index, next) in replacements {
@@ -542,7 +533,7 @@ impl Service {
         let mut replacements = Vec::with_capacity(reload.len());
         for &index in &reload {
             let target = self.programs[index].target.clone();
-            let next = target.load(&self.buffers).map_err(|error| error.message)?;
+            let next = self.load_target(&target).map_err(|error| error.message)?;
             replacements.push((index, next));
         }
         for index in direct {
@@ -671,12 +662,7 @@ impl Service {
                     self.current = Some(index);
                     return Ok(json!({ "files": self.programs[index].session.files() }));
                 }
-                let session = target.load(&self.buffers).map_err(|error| error.message)?;
-                // An entry under `tests/` also searches the sibling `src/`,
-                // so what was loaded is checked, not only what was named.
-                for file in session.files() {
-                    self.admit(Path::new(&file))?;
-                }
+                let session = self.load_target(&target).map_err(|error| error.message)?;
                 if matches!(&target, ProgramTarget::Project(_)) {
                     self.programs.retain(|program| match &program.target {
                         ProgramTarget::File(entry) => {
@@ -867,10 +853,20 @@ impl OpenProgram {
 }
 
 impl ProgramTarget {
-    fn load(&self, sources: &[(String, String)]) -> Result<Session, wizc::project::LoadError> {
+    fn load_confined(
+        &self,
+        sources: &[(String, String)],
+        confined: Option<&wizc::project::ConfinedSourceRoot>,
+    ) -> Result<Session, wizc::project::LoadError> {
         match self {
-            ProgramTarget::File(file) => Session::open_with_sources(file, sources),
-            ProgramTarget::Project(root) => Session::open_project_with_sources(root, sources),
+            ProgramTarget::File(file) => match confined {
+                Some(root) => Session::open_confined_with_sources(root, file, sources),
+                None => Session::open_with_sources(file, sources),
+            },
+            ProgramTarget::Project(project) => match confined {
+                Some(root) => Session::open_project_confined_with_sources(root, project, sources),
+                None => Session::open_project_with_sources(project, sources),
+            },
             ProgramTarget::Virtual(file) => {
                 let source = sources
                     .iter()
@@ -988,7 +984,7 @@ mod tests {
     #[test]
     fn a_virtual_target_never_fabricates_a_missing_buffer() {
         let target = ProgramTarget::Virtual("untitled:missing.wzi".to_string());
-        let error = match target.load(&[]) {
+        let error = match target.load_confined(&[], None) {
             Ok(_) => panic!("a virtual document exists only while its buffer does"),
             Err(error) => error,
         };
@@ -1273,6 +1269,128 @@ mod tests {
                 "fn main() -> Int { 2 }\n".to_string(),
             )
             .expect("the rejected buffer was rolled back");
+        std::fs::remove_dir_all(root).expect("remove scratch directory");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_confined_reload_cannot_follow_a_replaced_project_path() {
+        use std::os::unix::fs::symlink;
+
+        let confinement = scratch("confined-reload");
+        let project = confinement.join("project");
+        let saved_project = confinement.join("saved-project");
+        let src = project.join("src");
+        std::fs::create_dir_all(&src).expect("source directory");
+        let main = src.join("main.wzi");
+        write(&main, "fn main() {}\n");
+
+        let outside = scratch("outside-reload");
+        let outside_src = outside.join("src");
+        std::fs::create_dir_all(&outside_src).expect("outside source directory");
+        let secret = outside_src.join("secret.wzi");
+        write(&secret, "pub fn sentinel() -> Int { 8675309 }\n");
+
+        let mut service = Service::confined(&confinement).expect("confined service");
+        service
+            .call("open", &json!({ "root": project.to_string_lossy() }))
+            .expect("project opens");
+
+        std::fs::rename(&project, &saved_project).expect("move admitted project");
+        symlink(&outside, &project).expect("replace project with outside link");
+        let new_module = project.join("src/new_module.wzi");
+        let error = service
+            .call(
+                "edit",
+                &json!({
+                    "file": new_module.to_string_lossy(),
+                    "source": "pub fn value() -> Int { 1 }\n",
+                }),
+            )
+            .expect_err("capability-relative reload refuses the outside link");
+        assert!(
+            error.contains("cannot read") || error.contains("outside"),
+            "{error}"
+        );
+        assert!(service.session_of(&secret.to_string_lossy()).is_none());
+        assert!(
+            service
+                .call("format", &json!({ "file": "secret" }))
+                .expect_err("outside module was never published")
+                .contains("not open")
+        );
+
+        std::fs::remove_file(&project).expect("remove replacement link");
+        std::fs::remove_dir_all(confinement).expect("remove confinement directory");
+        std::fs::remove_dir_all(outside).expect("remove outside directory");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_confined_service_keeps_the_root_it_opened() {
+        use std::os::unix::fs::symlink;
+
+        let parent = scratch("retained-root");
+        let root = parent.join("root");
+        let retained = parent.join("retained");
+        std::fs::create_dir_all(&root).expect("root directory");
+        write(&root.join("main.wzi"), "fn main() -> Int { 1 }\n");
+
+        let outside = scratch("replacement-root");
+        write(&outside.join("main.wzi"), "fn main() -> Int { 8675309 }\n");
+
+        let mut service = Service::confined(&root).expect("confined service");
+        std::fs::rename(&root, &retained).expect("rename opened root");
+        symlink(&outside, &root).expect("replace named root");
+        service
+            .call(
+                "open",
+                &json!({ "file": root.join("main.wzi").to_string_lossy() }),
+            )
+            .expect("retained root remains readable");
+        assert_eq!(
+            service
+                .session_of(&root.join("main.wzi").to_string_lossy())
+                .and_then(|session| session.source(&root.join("main.wzi").to_string_lossy())),
+            Some("fn main() -> Int { 1 }\n")
+        );
+
+        std::fs::remove_file(&root).expect("remove replacement link");
+        std::fs::remove_dir_all(parent).expect("remove parent directory");
+        std::fs::remove_dir_all(outside).expect("remove outside directory");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn confined_relative_links_stay_usable_but_absolute_links_are_refused() {
+        use std::os::unix::fs::symlink;
+
+        let root = scratch("confined-links");
+        let real = root.join("real");
+        std::fs::create_dir_all(&real).expect("real directory");
+        write(&real.join("main.wzi"), "fn main() {}\n");
+        let relative = root.join("relative");
+        let absolute = root.join("absolute");
+        symlink("real", &relative).expect("relative in-root link");
+        symlink(&real, &absolute).expect("absolute in-root link");
+
+        let mut service = Service::confined(&root).expect("confined service");
+        service
+            .call(
+                "open",
+                &json!({ "file": relative.join("main.wzi").to_string_lossy() }),
+            )
+            .expect("relative in-root link opens");
+        assert!(
+            service
+                .call(
+                    "open",
+                    &json!({ "file": absolute.join("main.wzi").to_string_lossy() }),
+                )
+                .is_err(),
+            "absolute links carry ambient-root meaning and are refused"
+        );
+
         std::fs::remove_dir_all(root).expect("remove scratch directory");
     }
 
