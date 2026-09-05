@@ -2,7 +2,7 @@
 
 Decision: [ADR-0004 (try prefix)](../decisions/0004-try-prefix-errors.md).
 
-Wizzy has exactly two failure channels, with a bright line between them:
+Wizzy has exactly two guest failure channels, with a bright line between them:
 
 1. **Recoverable failure** is a *value*: the function returns `Result<T, E>`. Visible in
    the signature, checked by the compiler, handled with `match` or propagated with `try`.
@@ -12,6 +12,10 @@ Wizzy has exactly two failure channels, with a bright line between them:
    program with a stack trace. They are **not** catchable in v0.1 and are **not tracked
    as effects**, because a `throw`/`panics` annotation system would end up on nearly every
    function and prove nothing (see [brief-audit.md](../research/brief-audit.md), defect 11).
+
+Host execution can also stop through cancellation, termination or the accepted FD-08
+resource-limit contract below. Those outcomes use structured unwind; they add no guest
+catch or `Result` construct.
 
 ## `try`
 
@@ -83,14 +87,118 @@ and the same pairing runs through the rest of the surface: `xs[i]` traps where `
 answers, `unwrap` traps where `unwrap_or` answers, and `code_point` traps on text that is
 not one character where the caller can count characters first.
 
-One limit has no answering form. **A guest call stack deeper than 4,000 frames panics with
-`call depth limit reached`**, on every backend, and no `checked_` form exists because the
-failure belongs to the call rather than to a value. A recursive-descent parser reading
-untrusted text therefore counts its own nesting and refuses deep input before the runtime
-does. The limit is fixed, not a tuning knob. The panic is still a structured exit: a call
-that reached admission owns its transferred arguments, closes them without running its
-body, and then unwinds its callers. Compiler-invoked cleanup remains admissible at the
-limit, so reaching the limit cannot disable `close`.
+## Guest call-depth budget
+
+[ADR-0137](../decisions/0137-call-depth-is-a-declared-execution-budget.md) replaces the
+fixed 4,000-call panic with a declared execution budget. **Accepted and specified;
+implementation pending at G-027.** The current runtime still uses the old fixed policy.
+The following is the accepted contract, not an available configuration or a passed gate.
+
+An execution declares one immutable maximum of simultaneous logical guest calls **per
+task**, default **65,536**. Implementations must support explicit configurations from 0
+through 65,536 inclusive; that is the portable supported minimum, not a minimum allowance
+imposed on a host. A host may choose a smaller value, including zero. Larger `u32` limits
+may be supported; invalid or unsupported configurations are refused before execution,
+never silently clamped. Default entrypoints select exactly 65,536. There is no implicit
+unlimited setting, environment override or backend-dependent default.
+
+Each task starts with depth zero and owns non-clonable permits for admitted semantic
+calls. `main`, each separately selected test, a standalone host function entry and each
+spawn thunk charge one root call. Named calls, UFCS, function values and closures charge
+one call after normal operand/default evaluation and argument ownership transfer, before
+any body instruction. At current depth `d`, admission succeeds exactly when `d < limit`;
+otherwise attempted depth is `u64(d) + 1`. A refused call owns its transferred arguments
+for cleanup but owns no admitted permit. It executes no body and performs no `inout`
+copy-out. Successful permits retire once, after cleanup and the existing return/writeback
+transition; refused-owner retirement does not decrement depth.
+
+Blocks, loops/back-edges, primitives, constructors, and synthetic default/constant
+evaluation do not charge guest calls. The existing restrictions on calls inside defaults
+and constants stand. Native inlining and guarded constant-return summaries preserve each
+semantic call's admission, even when computation or a machine frame is elided. Yield,
+park, resume and native/VM transfer preserve the same live permits without recharging.
+
+A child inherits the immutable limit and starts its own count; parent occupancy and
+inherited spawn traces are diagnostic ancestry, not child depth. Reserve the child's root
+permit atomically with registration before publishing the runnable task. Cancellation
+before start releases it once. Join and scope do not themselves charge depth; parked
+parents retain their permits. Reusing a task slot starts fresh state. No aggregate task
+quota is added: depth does not bound total live frames, task creation, memory or steps.
+REPL entries charge one active root each; saved locals alone retain no permit between
+entries, and a failed call cannot be resumed.
+
+At zero, exempt cleanup of arguments transferred into a refused host entry can still
+attempt spawn. The prepared child's root then fails at attempted depth one before
+scope/runnable publication. Its cause names the prepared child, spawn site and thunk;
+its pending capture/entry owner uses refused-call cleanup with no counted permit.
+That cause propagates into the spawning cleanup with existing primary/suppression
+rules. Neither refused entry body runs.
+
+**Implicit compiler-invoked `close` entry is always admissible and exempt:** it neither
+increments nor decrements depth. Explicit guest `close` and ordinary helpers called
+inside any close use normal admission. Cleanup has no fresh or raised allowance; guest
+permits stay occupied until their frames retire. Thus implicit close can enter at
+saturation while a helper fails. With one ordinary slot left, the helper can use it,
+because the implicit entry consumes none. This deliberately changes the old diagnostic
+entry-based helper count. Remaining cleanup still runs through the one shielded unwind
+with primary/suppressed causes. Guaranteed entry and ownership processing do not promise
+successful arbitrary cleanup work, termination or a hidden time allowance.
+
+Admission and entry fuel form one boundary after ownership transfer. A pending
+cancellation or scope failure at an existing checkpoint before transfer is delivered
+first. Once transfer occurs, decide admission and account entry fuel before any new body
+instruction or yield. A refused call starts resource-limit unwind; an admitted call whose
+entry exhausts fuel yields at its body continuation with its permit retained. Later
+signals follow ordinary cleanup shielding and first-primary suppression rules.
+
+Exhaustion is FD-08, a typed **host execution outcome** in the existing abnormal signal
+carrier. It is distinct from panic, cancellation, termination and `Result.Err`; it adds
+no catchable guest failure channel or `checked_call`. The payload is:
+
+```text
+ResourceLimit {
+    budget: "guest-call-depth",
+    limit: u32,
+    attempted: u64,
+    task: logical task identity,
+    site: source site or explicit unavailable host-entry site,
+    callee: logical callable identity
+}
+```
+
+The host discriminant is `resource-limit`. The exact human first line is
+`resource limit reached: guest-call-depth (limit L, attempted A)`. Stack/spawn provenance
+and typed suppressed causes retain their own kinds and sites. Host/JSON results expose
+the typed cause from that carrier; existing failure strings may remain projections, not
+the source clients parse to recover its type. Existing non-budget rendering stands.
+
+A root resource limit gives status 1 and `driver.finish()` still runs once. An already
+primary nonzero termination keeps its status; termination zero plus a non-cancellation
+cleanup failure becomes 1, including a suppressed resource-limit cause. A child limit
+cancels siblings and propagates the first failure after scope quiescence. This does not
+implement future supervision. Different legal schedules can encounter different first
+failures. Deterministic-scope equality concerns successful runs with equal declared limits.
+
+Record the limit in simulation/replay identity and explicitly refuse a changed-limit
+replay. A host may explicitly start a fresh execution with another limit, reusing compiled
+source but never failed frames, partial tasks or consumed resources. There is no automatic
+retry. A contextual resource limit is not cached as a constant panic or value. Checked
+depth arithmetic cannot wrap; host allocation failure remains FD-07.
+
+The accepted host field is `max_call_depth: u32`; explicit run/test/native entrypoints
+carry it. The accepted CLI option is `--max-call-depth N` on guest execution commands
+(run, test, simulation/replay and REPL), parsed as nonnegative decimal `u32`. It does not
+apply to check, format or compile. These interfaces remain unimplemented until G-027.
+Detached `wizrt` keeps its existing image format and other execution budgets; its depth
+payload aligns to this contract with body/PC attribution where source is absent. Its
+existing `usize` setter need not narrow.
+
+The 65,536 configuration is not evidence that every arbitrary body fits at that depth.
+Allocation, register and output limits retain their own meanings. Independent small-budget
+fixtures and abstract-owner accounting are required, and actual supported-backend deep
+execution requires separate reviewed evidence. No larger host stack is a correctness
+mechanism; native calls preserve ownership and exact continuation through the guest-call
+trampoline specified in ADR-0137.
 
 ## `panic` and `assert`
 

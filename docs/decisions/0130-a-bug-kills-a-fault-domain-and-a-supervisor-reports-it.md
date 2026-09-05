@@ -1,6 +1,7 @@
 # ADR-0130: A bug kills a fault domain and a supervisor reports it
 
 - Status: accepted
+- Extended by: [ADR-0137](0137-call-depth-is-a-declared-execution-budget.md) (guest-depth FD-08 and child propagation; no supervision implementation)
 - Date: 2026-09-04
 - Extends: [ADR-0005](0005-colorless-concurrency.md),
   [ADR-0025](0025-resource-cleanup.md) and [ADR-0082](0082-linearity-is-structural.md)

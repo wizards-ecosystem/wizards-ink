@@ -5,6 +5,12 @@ Decision: [ADR-0015 §resources](../decisions/0015-object-model.md), refined by
 [ADR-0082](../decisions/0082-linearity-is-structural.md). Structural aggregates, `Copy`,
 partial moves, consuming iteration, and the unified unwind machine are held. The normative
 surface is [spec/12](../spec/12-resources.md).
+[ADR-0137](../decisions/0137-call-depth-is-a-declared-execution-budget.md) adds typed
+resource-limit propagation through that same unwind. Its runtime integration is pending:
+implicit close admission is exempt, explicit close and ordinary helpers stay budgeted,
+and there is no fresh cleanup allowance. Transferred arguments of a refused call remain
+owned for reverse cleanup with no body or inout copy-out. Current fixed-4,000 observations
+do not establish the independent small-budget acceptance or changed helper accounting.
 
 Wizzy has two systems that reason about uniqueness. The original draft brief never said
 where one ends and the other begins; that boundary is the entire content of this design:

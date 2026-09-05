@@ -1,6 +1,7 @@
 # ADR-0082: Linearity and Cleanup Are Structural
 
 - Status: accepted
+- Extended by: [ADR-0137](0137-call-depth-is-a-declared-execution-budget.md) (resource-limit propagation through the same unwind; implicit close admission and helper accounting)
 - Date: 2026-08-27
 - Supersedes: [ADR-0025](0025-resource-cleanup.md)'s natural-end rejection,
   container prohibition, `Option`/`Result` exceptions, and named-exit-only cleanup

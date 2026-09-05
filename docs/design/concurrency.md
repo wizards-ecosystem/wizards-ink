@@ -30,6 +30,31 @@ on native stacks (unpreemptible, counted against a dirty budget, BEAM's answer).
 VM implements those checkpoints. The tree-walker is a sequential reference backend and
 does not expose the concurrency surface.
 
+## Declared call depth is separate from fuel
+
+[ADR-0137](../decisions/0137-call-depth-is-a-declared-execution-budget.md) and
+[spec/07](../spec/07-errors.md#guest-call-depth-budget) define the accepted per-task
+guest-call budget. **G-027 implementation and independent acceptance remain pending;**
+the current runtime uses fixed-4,000 admission. The shared semantic owner sits below
+backend representations, outside `RuntimeDriver` and capability grants.
+
+The immutable limit defaults to 65,536; each child inherits configuration and starts its
+own count, with a thunk-root permit reserved before runnable publication. Parent occupancy
+and inherited spawn traces never consume child depth. Pending-child cancellation and task
+slot reuse retire/start exactly once. Parent calls stay occupied while parked; join and
+scope add none. This adds no live-task or total-created-task quota.
+
+Save/install, yield, wake and native continuation transfer retain the same permits. They
+are not another call or a fresh allowance. Ordinary guest helpers remain budgeted during
+shielded cleanup; implicit close entry is exempt, with no raised emergency budget.
+Entry admission/fuel follows Core's ownership-transfer boundary, including native summaries.
+
+A child resource limit takes the same first-failure/sibling-cancellation/quiescence route
+as panic, preserving its typed FD-08 cause and suppressed cleanup. It is not supervision
+or a guest `Result`. Replay binds the immutable limit and refuses mismatches; it never
+automatically retries. Equal-limit successful deterministic runs retain schedule
+independence, without promising equal first failures under different legal schedules.
+
 ## Structured tasks: `spawn` + `scope`
 
 ```wzi
@@ -46,7 +71,7 @@ fn dashboard(id: Int) -> Page uses net {
 - `spawn expr` starts the expression on a new green thread and returns a
   `Task<T>`; `task.join()` suspends until the value is ready.
 - `scope { }` is the structure: **no task outlives its scope**. Leaving the scope,
-  normally or by early return or by panic, first guarantees every child task has
+  normally or by early return or an abnormal signal, first guarantees every child task has
   completed, failed, or been cancelled. Leaks are impossible by construction.
 - A `try`-style failing task returns its `Result` through `join()` like any value.
 - Detaching (rare, explicit) is a stdlib call that requires a capability; an escaped
@@ -101,9 +126,9 @@ All runtime-driver operations likewise have one lexical task owner for the entir
 so independently lawful channel processes cannot reorder host-observable operations. The
 discipline excludes future `Shared`, actors, and `select` inside the scope.
 
-This is stronger than the FIFO scheduler's reproducible schedule: in non-panicking
-executions, a checked result and observable effect sequence must be independent of the
-driver strategy. Ordinary panics are bugs outside that determinism contract. The property
+This is stronger than the FIFO scheduler's reproducible schedule: in successful
+executions with equal declared limits, a checked result and observable effect sequence must be independent of the
+driver strategy. Abnormal outcomes are outside that determinism contract. The property
 is `specified` by the closed Core relation, not `argued` or `mechanized`. Syntax, checking,
 production, seeded/PCT simulation, replay, and differential observations are implemented
 through ADR-0083's runtime-driver boundary. Future DPOR is another driver strategy.

@@ -1,6 +1,7 @@
 # ADR-0083: One Runtime Driver, Two Modes
 
 - Status: accepted
+- Extended by: [ADR-0137](0137-call-depth-is-a-declared-execution-budget.md) (typed guest-depth outcome and immutable replay configuration; the driver and termination precedence stand)
 - Date: 2026-08-27
 - Amends: [ADR-0030](0030-deterministic-simulation.md),
   [ADR-0031](0031-liveness.md) §4, and

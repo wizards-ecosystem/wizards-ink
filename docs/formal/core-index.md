@@ -5,6 +5,23 @@ This is the executable index required by ADR-0085. Rule identifiers are defined 
 execution backends that exercise the rule family. A fixture is conformance evidence, not
 a proof.
 
+## Guest-depth extension: acceptance pending
+
+[ADR-0137](../decisions/0137-call-depth-is-a-declared-execution-budget.md) extends the
+relation with declared guest-call depth and typed resource-limit propagation. The
+[fourteen-case independent acceptance plan](../research/guest-depth-budget-2026-09-05.md#acceptance-plan)
+is specified and **not yet implemented or executed**. Existing fixtures below cover their
+pre-extension rule families; they do not establish configurable limits, independent child
+depth, exempt implicit-close helper accounting, typed FD-08, or native permit transfer.
+The current fixed-4,000 panic assertions are legacy observations, not that new oracle.
+
+G-027 must add the independently derived small-budget oracle and classified fixtures to
+the affected rows when they exist: `G-SIGNAL`, `G-MACHINE`, `P-DRIVER`, `R-CONTROL`,
+`R-FOR-INOUT`, `R-CALL`, `R-CONST`, `R-CLEAN`, `R-UNWIND`, `R-SCHEDULE`, `R-SPAWN`,
+`R-CHILD-FAIL`, `R-TERMINATE`, `R-MAIN` and `D-CONTRACT`. T1 and T7 remain `specified`,
+without new conformance or proof credit for that extension. Profile/abstract-owner support
+at 65,536 does not substitute for supported-backend deep-execution evidence.
+
 ## Rules
 
 | Rule | Family | Fixtures |
@@ -140,10 +157,10 @@ variant therefore fails compilation until its stable key is mapped here.
 
 | Property | Evidence | Rules | Fixtures |
 | --- | --- | --- | --- |
-| `T1` | `specified` | `G-TYPE`, `G-TERM`, `G-MACHINE`, `S-JUDGMENT`, `R-CONTEXT`, `R-LOCAL`, `R-CONTROL` | `crates/wizc/tests/differential.rs`, `crates/wizc/tests/vm.rs` |
+| `T1` | `specified` | `G-TYPE`, `G-TERM`, `G-SIGNAL`, `G-MACHINE`, `S-JUDGMENT`, `R-CONTEXT`, `R-LOCAL`, `R-CONTROL`, `R-CALL` | `crates/wizc/tests/differential.rs`, `crates/wizc/tests/vm.rs` |
 | `T2` | `specified` | `G-SUMMARY`, `S-CALL`, `S-PRIMITIVE`, `S-MARK`, `P-DRIVER` | `crates/wizc/tests/effects.rs`, `crates/wizc/tests/authority.rs` |
 | `T3` | `specified` | `G-VALUE`, `G-PLACE`, `R-CALL` | `crates/wizc/tests/memory.rs`, `crates/wizc/tests/in_place.rs`, `crates/wizc/src/vm/memory/oracle.rs` |
 | `T4` | `specified` | `S-READS`, `S-OVERLAP`, `S-CALL`, `S-FOR-INOUT`, `R-CALL`, `R-FOR-INOUT` | `crates/wizc/tests/check.rs`, `crates/wizc/tests/resources.rs` |
 | `T5` | `specified` | `S-TRAITS`, `S-SPAWN`, `R-SPAWN`, `R-CHANNEL` | `crates/wizc/tests/concurrency.rs`, `crates/wizc/tests/traits.rs` |
 | `T6` | `specified` | `R-SCHEDULE` | `crates/wizc/tests/concurrency.rs` |
-| `T7` | `specified` | `R-CLEAN`, `R-UNWIND`, `R-SCOPE`, `R-CANCEL`, `R-TERMINATE`, `R-MAIN` | `crates/wizc/tests/resources.rs`, `crates/wizc/tests/termination.rs` |
+| `T7` | `specified` | `R-CALL`, `R-CLEAN`, `R-UNWIND`, `R-SCOPE`, `R-CHILD-FAIL`, `R-CANCEL`, `R-TERMINATE`, `R-MAIN` | `crates/wizc/tests/resources.rs`, `crates/wizc/tests/termination.rs` |

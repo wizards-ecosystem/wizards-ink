@@ -40,14 +40,28 @@ that refusal and checks the VM ran the program, so the two backends are held ide
 everything both implement, and nothing is quietly skipped.
 Both backends keep guest call frames as data. The tree-walker drives the typed AST with
 its own explicit continuation machine; it does not borrow the VM's bytecode or native
-stack, so reaching the shared call-depth panic is independent of the embedding thread's
-stack size. Its execution machinery is independent, but it shares parsing, lowering,
+stack. Its current fixed-4,000 call-depth panic policy does not use the embedding thread's
+stack size. [ADR-0137](../decisions/0137-call-depth-is-a-declared-execution-budget.md)
+replaces that policy with one declared per-task budget and typed FD-08 outcome; this
+accepted G-027 integration is pending. Its execution machinery is independent, but it shares parsing, lowering,
 checking and primitive implementations with the VM. Backend agreement alone therefore
 does not establish a semantic law; G-023 requires expectations derived independently
 from the Core rules and spec beside that comparison.
 Two guarantees that make that pledge real (from the research
 pass): Map iteration is insertion-ordered, and every backend traps before Float arithmetic
 can produce a non-finite value ([spec/03](../spec/03-types.md)).
+
+G-027's shared admission owner tracks semantic call permits independently of diagnostic
+traces and register frames. Native lowering must extend the existing call-frame/register
+pool/continuation machinery into a guest-call trampoline for both VM-hosted and standalone
+native execution. A semantic call requests a target, argument owner, source site and caller
+continuation; admission precedes body execution and return resumes that continuation.
+Ordinary arithmetic/loops remain native. Inline and guarded-return summaries preserve each
+logical admission; VM fallback transfers live values, cleanup and permits without replay
+or recharge. Unsupported semantic operations remain explicit eligibility refusals.
+The current native machine-depth guard is a representation guard, not the guest budget;
+remove it only when no producer depends on it. Larger host stacks, raising the guard or
+silently routing every call through VM do not implement the accepted native contract.
 
 Backend specifics decided by the research pass ([research/runtime.md](../research/runtime.md)):
 

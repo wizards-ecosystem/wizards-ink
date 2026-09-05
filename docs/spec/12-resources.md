@@ -6,6 +6,12 @@ Decision: [ADR-0015](../decisions/0015-object-model.md) §resources, refined by
 [ADR-0116](../decisions/0116-map-literal-collisions-are-explicit-abandonment.md). Design:
 [design/resources.md](../design/resources.md).
 
+[ADR-0137](../decisions/0137-call-depth-is-a-declared-execution-budget.md) extends this
+same unwind with typed resource limits and exempt implicit-close admission, specified in
+[chapter 7](07-errors.md#guest-call-depth-budget). That extension is accepted but its
+G-027 runtime integration is pending; the current implementation still uses fixed-4,000
+panic admission. The ownership rules below do not claim new budget tests have run.
+
 Some values *are* unique in the world: a file handle, a socket, a database transaction, a
 lock. Declaring the type `resource` makes that part of its public API, and the compiler then
 enforces it, and use-after-close stops being a class of bug.
@@ -76,7 +82,7 @@ they run its structural cleanup immediately rather than silently dropping it.
 Ownership also begins when an expression produces a linear value before the surrounding
 expression has finished. The compiler keeps each such intermediate in a typed implicit
 owner until a constructor, collection, call, field operation, or destination takes it.
-If a later operand fails, panics, blocks and is cancelled, or requests process exit, all
+If a later operand fails, panics, reaches a resource limit, is cancelled, or requests exit, all
 earlier intermediates are cleaned newest first. A successful transfer clears the
 intermediate owner, so the destination is the only owner and cleanup runs exactly once.
 
@@ -95,8 +101,8 @@ an error at the use; each branch's remaining leaves are cleaned up when that bra
 
 ## Every exit cleans up
 
-Normal scope end, `return`, a failing `try`, `break`, `continue`, panic, cancellation, and
-process termination close whatever they leave behind, newest first
+Normal scope end, `return`, a failing `try`, `break`, `continue`, panic, resource-limit,
+cancellation, and process termination close whatever they leave behind, newest first
 ([ADR-0082](../decisions/0082-linearity-is-structural.md)). All owners use one reverse
 ownership-acquisition order: expression intermediates acquire ownership when evaluated,
 and named bindings when declared:
@@ -114,13 +120,17 @@ fn combine(first: String, second: String) -> Result<Int, String> uses io {
 ```
 
 The implicit call is a call: its authority and behavior facts join the caller's full
-capture summary. A `close` may not abandon its own argument back to implicit cleanup and
+capture summary. Its compiler-invoked entry is exempt from guest-call depth, while an
+explicit guest close and any ordinary helper inside close use the same task budget. No
+fresh allowance is granted, and admitted guest permits remain occupied until retirement.
+If a helper reaches the limit, remaining cleanup continues with the typed primary or
+suppressed cause; entry is guaranteed, arbitrary cleanup work is not. A `close` may not abandon its own argument back to implicit cleanup and
 re-enter itself: returning without structurally consuming the argument is
 `resource-close-escape`. It has to consume it on every path.
 
 An `inout` argument is *taken* for the duration of the call and written back when the call
-returns ([ADR-0003](../decisions/0003-value-semantics-inout.md)). A panic, a cancellation,
-or a termination never returns, so it never writes back, and the frame that took the value
+returns ([ADR-0003](../decisions/0003-value-semantics-inout.md)). Panic, resource-limit,
+cancellation, or termination never returns, so it never writes back, and the frame that took the value
 is the one that closes it. That is why a function borrowing a linear value carries its
 `close`'s authority even when nothing on its ordinary path closes anything:
 
@@ -135,7 +145,7 @@ be the last one holding the ledger.
 
 A primitive is an owner too. Calling one transfers its by-value arguments into the call;
 the result and a successful `inout` writeback move their values back out. Any linear part
-left behind is structurally cleaned in reverse parameter order before the result or panic
+left behind is structurally cleaned in reverse parameter order before the result or failure
 is delivered. Until that delivery, a linear result is itself owned by the call and is
 cleaned if an earlier argument cleanup fails. A primitive trap performs no `inout`
 writeback, and host-language destruction is never a substitute for Wizzy `close`.
@@ -183,14 +193,15 @@ function, so what was live above the loop is still live afterwards.
 ## Unwind implementation
 
 Language law requires the same explicit unwind state machine for normal scope end,
-`return`, failing `try`, `break`, `continue`, panic, cancellation, and process termination
+`return`, failing `try`, `break`, `continue`, panic, resource-limit, cancellation, and termination
 ([ADR-0082](../decisions/0082-linearity-is-structural.md)). Cleanup is shielded from
 cancellation, may suspend, and continues after attaching a cleanup failure as suppressed.
 
 The compiler emits structural cleanup plans for typed named and expression owners; it
 does not discover ownership by scanning runtime values. Both runtime paths execute the
 shared re-entrant protocol. Normal end, named exits, panic, VM cancellation, and process
-termination preserve reverse cleanup order; a cleanup failure is suppressed under the
+termination preserve reverse cleanup order today; the accepted resource-limit extension
+must preserve that same order. In each case, a cleanup failure is suppressed under the
 primary signal and cannot skip later cleanup.
 
 The standard library has no resource types yet; `fs.read_text`/`fs.write_text` open and

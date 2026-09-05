@@ -1,6 +1,7 @@
 # ADR-0115: Portable Images Are Verified and Budgeted
 
 - Status: accepted
+- Extended by: [ADR-0137](0137-call-depth-is-a-declared-execution-budget.md) (host guest-depth outcome only; image format, validation and other budgets stand)
 - Date: 2026-08-30
 - Extends: [ADR-0114](0114-portable-bytecode-is-a-closed-runtime-contract.md)
 

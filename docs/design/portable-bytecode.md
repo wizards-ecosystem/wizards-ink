@@ -147,6 +147,16 @@ checker, AST, compiler maps, paths, filesystem, clock, environment, process, or 
 implementation. A platform callback controls its own latency and must apply any additional
 target-specific deadline or backpressure policy.
 
+[ADR-0137](../decisions/0137-call-depth-is-a-declared-execution-budget.md) extends only
+the host depth outcome here: report `resource-limit` for `guest-call-depth`, configured
+maximum and attempted count, with logical body/PC attribution when source is absent.
+This alignment is accepted and specified; implementation remains G-027 work. Version 1's
+image bytes, validation, supported scalar surface and other quotas do not change. The
+existing frame setter need not narrow from `usize`; the shared portable configuration
+range is 0 through 65,536, including root admission. Default-argument and aggregate bodies
+remain unsupported. Keep `wizrt` independent of the compiler; sharing the small admission
+law does not introduce a compiler dependency or a second artifact interpreter.
+
 `wizrun` is the `std` host adapter and depends on `wizrt`, not `wizc`. A target adapter
 implements the same two current console operations. The runtime never grants an operation
 because an artifact names an effect; the adapter supplies only authority the launcher has

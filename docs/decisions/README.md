@@ -147,6 +147,7 @@ decision instead.
 | [0134](0134-systems-numerics-and-bytes-are-ordinary-types.md) | Fixed-width and unsigned integers, `Byte`, `Bytes`, bit operators, explicit overflow modes, and raw IEEE floats are ordinary types beside `Int` and finite `Float` |
 | [0135](0135-ordinary-concurrency-is-tasks-values-moves-and-actors.md) | Ordinary concurrency is structured tasks, values, moved resources, and actors; multicore and shared memory live behind that model |
 | [0136](0136-six-ergonomic-changes-close-the-syntax-faucet.md) | Six ergonomic changes land before the Foundation Baseline and close the syntax faucet |
+| [0137](0137-call-depth-is-a-declared-execution-budget.md) | One declared per-task guest-call budget, typed resource-limit outcome and native continuation contract; accepted and specified, implementation pending |
 
 ## Researched and not taken
 

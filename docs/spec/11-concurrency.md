@@ -80,12 +80,14 @@ scope {
 
 ## Failure and cancellation
 
-A task that panics does not just kill itself:
+A task that panics does not just kill itself. The accepted G-027 resource-limit outcome
+uses this same propagation rule; its runtime integration is pending
+([chapter 7](07-errors.md#guest-call-depth-budget)):
 
 1. Its scope records the failure.
 2. Every sibling in that scope, and everything they started, is **cancelled**.
-3. The scope's owner sees the failure at its next **checkpoint** and the panic
-   propagates outward from the `scope` expression.
+3. The scope's owner observes the failure at its next **checkpoint**, waits for every
+   structural child to retire, and propagates the typed cause from the `scope` expression.
 
 Cancellation is **level-triggered**: it is delivered at every suspension point *and* at
 every fuel check, so a task in an authority-free computational loop that never blocks is still
@@ -96,6 +98,27 @@ the scope propagates. A later failure can arise only from shielded cleanup and i
 as a suppressed reason, so there is no error-group value to aggregate. A
 `Result`-returning task is a value like any other: it returns `Err(...)` through `join()`
 and cancels nobody.
+
+## Declared depth and task roots
+
+[ADR-0137](../decisions/0137-call-depth-is-a-declared-execution-budget.md), accepted and
+specified but not implemented, gives each task its own guest-call count under one immutable
+execution limit. A child inherits that limit, not parent occupancy or the inherited spawn
+trace. Its thunk root is admitted atomically before runnable publication; a pending child
+owns that permit even if cancelled before start. Task retirement releases its own permits
+once, and task-slot reuse starts fresh. Join/scope add no guest call; parked parent calls
+remain occupied. There is no aggregate task quota or total-memory/step bound in this rule.
+
+Yield, park, wake, native/VM transfer and continuation resume preserve the same call owners.
+Renewable scheduling fuel remains separate. At a pre-transfer checkpoint a pending cancel
+or scope failure is delivered first; after argument transfer admission and entry fuel are
+atomic before a body step or yield. Implicit close entry is exempt, while ordinary helpers
+inside it consume the task's remaining allowance, with no fresh cleanup budget.
+
+Simulation/replay records the declared limit and refuses a different-limit replay before
+execution. Successful deterministic runs with equal limits retain schedule independence;
+different legal schedules need not choose the same first failure. These accepted transitions
+do not imply new small-budget tests have passed or that the current fixed-4,000 policy changed.
 
 ## Preemption
 
@@ -146,14 +169,14 @@ Every operation that crosses the runtime driver also has one task owner across t
 scope; helpers forward that role. This prevents two tasks from reordering stdout,
 filesystem, or other host-observable operations even when their channel edges are lawful.
 
-For non-panicking executions, the language requires the scope's result and observable
-effect sequence to be identical under every scheduler strategy. Panics retain ordinary
-structured-failure behavior and are outside this determinism contract; since cancellation
-is delivered at suspension points, cleanup of a value whose life never crosses one is
+For successful executions with equal declared limits, the language requires the scope's
+result and observable effect sequence to be identical under every scheduler strategy.
+Abnormal outcomes retain structured-failure behavior and are outside this determinism
+contract; since cancellation is delivered at suspension points, cleanup of a value whose life never crosses one is
 panic-only and outside the scope's facts, while cleanup reachable from cancellation or
 `exit` stays inside them. The checker, production/simulation/replay driver, and relation
-are implemented; the contract is
-`specified` by [Core D-CONTRACT](../formal/core.md#7-deterministic-scopes), not proved.
+are implemented for the current surface; the G-027 depth extension and its oracle remain
+pending. The contract is `specified` by [Core D-CONTRACT](../formal/core.md#7-deterministic-scopes), not proved.
 
 ## `Channel<T>`
 

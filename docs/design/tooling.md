@@ -41,6 +41,25 @@ An `if`/`else if`/`else` chain is one layout group: all single-expression branch
 inline only when the complete chain fits; otherwise every branch is multiline
 ([ADR-0108](../decisions/0108-a-conditional-has-one-layout.md)).
 
+## Accepted execution profile, pending G-027
+
+[ADR-0137](../decisions/0137-call-depth-is-a-declared-execution-budget.md) specifies one
+host field, `max_call_depth: u32`, on explicit run/test/native entrypoints and
+`--max-call-depth N` on run, test, simulation/replay and REPL. It is a nonnegative decimal
+`u32`; invalid or unsupported settings are host configuration refusals before execution.
+Check, format and compile do not consume it. Existing convenience entrypoints will select
+65,536, exactly like an explicit default. Every value from 0 through 65,536 must be
+supported; larger values may be supported, without clamping, environment overrides or
+backend-dependent defaults. **These interfaces are specified, not yet implemented.**
+
+Each selected test is a fresh execution. A REPL entry charges one root while active;
+saved locals hold no permit between entries. Failure cannot resume a partially executed
+call, and saved-main rollback/ownership rules remain. Host/JSON output exposes typed
+`resource-limit` with the payload and human rendering of [spec/07](../spec/07-errors.md#guest-call-depth-budget),
+through the existing abnormal carrier; text failure fields may remain compatibility
+projections. Simulation/replay binds the immutable limit and refuses a mismatch. Starting
+over with another limit is an explicit fresh host operation, never hidden replay.
+
 ## v0.2 commands
 
 | Command | Does |

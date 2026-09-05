@@ -1,6 +1,7 @@
 # ADR-0090: Numeric Operations Answer On Request
 
 - Status: accepted
+- Superseded in part by: [ADR-0137](0137-call-depth-is-a-declared-execution-budget.md) (only the fixed call-depth panic paragraph; numeric decisions stand)
 - Date: 2026-08-29
 - Amends: [ADR-0013](0013-numeric-semantics.md), [ADR-0058](0058-float-is-total.md),
   [ADR-0028](0028-stdlib-scope.md)

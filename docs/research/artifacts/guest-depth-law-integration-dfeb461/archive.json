@@ -1,0 +1,221 @@
+{
+  "aliases": {
+    "combined/full-gate/inputs-after.json": {
+      "raw": {
+        "bytes": 466909,
+        "sha256": "a68d0ee0cc3a71d8face747bcca8815abda0eba5b47b38dc9ef37f750f6539e6"
+      },
+      "source": "combined/full-gate/inputs-before.json",
+      "transform": "identity"
+    },
+    "combined/site/inputs.json": {
+      "raw": {
+        "bytes": 466909,
+        "sha256": "a68d0ee0cc3a71d8face747bcca8815abda0eba5b47b38dc9ef37f750f6539e6"
+      },
+      "source": "combined/full-gate/inputs-before.json",
+      "transform": "identity"
+    }
+  },
+  "assembled_utc": "2026-09-05T19:39:23.921498+00:00",
+  "base": "dfeb4613b1bfa486b9a3baacd181b81807eb5665",
+  "files": {
+    "README.md": {
+      "bytes": 1516,
+      "sha256": "3c103b06054953483d91d8b4f870453c88541aa4720694799388bf0449867a37"
+    },
+    "records.tar.gz": {
+      "bytes": 201585,
+      "sha256": "312d800bf654a50834ad5babeae36a1cc1e65015e43f399d664ed0fdab48834a"
+    },
+    "verify.py": {
+      "bytes": 10961,
+      "sha256": "f4e2341bc25c8930838a3f4e900c6bf07855c57fd2ef6a89a1363265b13b3f3f"
+    }
+  },
+  "fixed_references": {
+    "accepted_proposal": {
+      "path": "docs/research/artifacts/guest-depth-contract-2026-09-05/inventory.json",
+      "raw": {
+        "bytes": 2073,
+        "sha256": "357d12452a5723611e4e9002b46863e23edc50190bea7ae15e46d972f3073b97"
+      }
+    },
+    "folder_retention": {
+      "path": "docs/research/artifacts/prelaunch-folder-retention-2026-09-05/archive.json",
+      "raw": {
+        "bytes": 27079,
+        "sha256": "6f45c857ec4eb4793766986f7e69aa8bef1c419600c9f0e8e9096d821b4e82e7"
+      }
+    },
+    "law_review": {
+      "path": "docs/research/artifacts/guest-depth-law-review-2026-09-05/archive.json",
+      "raw": {
+        "bytes": 16175,
+        "sha256": "ac8d0c4b4d6e08cdb5c7cba1ee9cc8b75548bd1a4e4a9f090e4036eba2f98dd2"
+      }
+    },
+    "owner_acceptance": {
+      "path": "docs/research/artifacts/guest-depth-contract-2026-09-05/owner-acceptance.json",
+      "raw": {
+        "bytes": 858,
+        "sha256": "c1f46ffee8123225d4c9db662e45a6274d93df0f9afc3b9e47b18e4a366c5a9b"
+      }
+    }
+  },
+  "independent_packet": {
+    "bytes": 1127,
+    "sha256": "25d31f8c078db1e771905033ee16ba1941b17fc01ffd6cd11fafe8f8ae84deda"
+  },
+  "later_authored_context": {
+    "docs/research/README.md": {
+      "gate": "22ebeb33d5a88e352d11f52f0a57b34815c1c635c29826d0091b3013570de700",
+      "import": "d755ef2df4253c2ceb396f62ab58c2a59a68eea4040c224674226313daf8b61a"
+    },
+    "docs/research/guest-depth-budget-2026-09-05.md": {
+      "gate": "af18ad5438e63096a38748ab3c86be8a7a48eef3c268aaf2bc3651baf9263a40",
+      "import": "368a01c41ebeaab7db9ce284fc6c4d9a69f3c07c5a4200d766dafcc7a4c7fcae"
+    }
+  },
+  "law_patches": {
+    "followup": {
+      "bytes": 9523,
+      "sha256": "e0d700b0d4e63fb3f094041b07fc91ff2f921fcc38764c804f5310aa0c700d7d"
+    },
+    "original": {
+      "bytes": 147236,
+      "sha256": "af1b97bebe7961ed512c899c36184290c2b3f5ee238972cc601fa924a263ac18"
+    }
+  },
+  "limits": [
+    "No original helper, compiler, guest or evidence-producing script was executed to assemble or verify this packet.",
+    "Portable mode checks retained byte inventories and record joins; it does not read external references or the named base Git manifest.",
+    "Optional repository mode reads four fixed archive/authority references and the named Git manifest, and proves the two field changes preserve all 642 observations.",
+    "The 1555-file compiler aggregate is recomputed from the gate map using the recorded Windows path ordering; external toolchain files are not a whole-environment attestation.",
+    "The import preflight correction is the retained author account, without an invented raw failure log.",
+    "The original author performs independent composition review; this is not another independent opinion on the original law design.",
+    "Hosted readbacks are outside this packet. Existing Rust/site passes do not implement G027 runtime policy or its fourteen pending controls."
+  ],
+  "manifest_base": {
+    "git": "dfeb4613b1bfa486b9a3baacd181b81807eb5665",
+    "path": "evals/leetcode/problems/manifest.json",
+    "sha256": "f49b92bb26ca4cd618485f5b436dd08eaa3cc6c3454bd5b19e324768856d7243"
+  },
+  "members": {
+    "combined/full-gate/clippy.log": {
+      "bytes": 72,
+      "sha256": "4bfb7a34270e397c88f1dc5bb41877946d489a810549cc68a65526dbf21f429b"
+    },
+    "combined/full-gate/fmt.log": {
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "combined/full-gate/gate.json": {
+      "bytes": 1659,
+      "sha256": "97fd8d1bc0327ade9d316dd651378a2a19f51b603781f519327015faa1aafa09"
+    },
+    "combined/full-gate/inputs-before.json": {
+      "bytes": 466909,
+      "sha256": "a68d0ee0cc3a71d8face747bcca8815abda0eba5b47b38dc9ef37f750f6539e6"
+    },
+    "combined/full-gate/tests.log": {
+      "bytes": 112667,
+      "sha256": "f2c3c5f2f9ac2c76efca7b4a9cc239ef0c9791afb86e4e555da064d15e049ef5"
+    },
+    "combined/import.py": {
+      "bytes": 5323,
+      "sha256": "55ee1a73992d24ecb88816b7c2d94466b9bec98a4a01ae3b0a04d3c26df4abe3"
+    },
+    "combined/reconcile.py": {
+      "bytes": 2720,
+      "sha256": "1e13e4143506b63c590b81a805d335cd84dc88549b0c7c36c2b34ea25c7a0082"
+    },
+    "combined/reconciliation/build.log": {
+      "bytes": 51,
+      "sha256": "8a432036ed46057a21038cb55ce5e2e5e525f4cafaf27146d591aa52e36801a1"
+    },
+    "combined/reconciliation/readback.json": {
+      "bytes": 1383,
+      "sha256": "b9777605e405708afc6930c8bb41d0e79bedb9d477270da1eaa98a8cb092a149"
+    },
+    "combined/run-gate.py": {
+      "bytes": 3162,
+      "sha256": "ebd01693e32675c70e6ef8043bfa9bd75ea930fd0d3e0e780cfc376b0cb40755"
+    },
+    "combined/run-site.py": {
+      "bytes": 2263,
+      "sha256": "c71a26cb042cecc35c0e8e94f701ef409d26bc181ba445aced301bc37c4dc4fe"
+    },
+    "combined/site/build.log": {
+      "bytes": 43281,
+      "sha256": "6b6b48ccd130b4d26e6f441d35bc94aa038a7362079c7344fac4c97c68a1d7f4"
+    },
+    "combined/site/readback.json": {
+      "bytes": 831,
+      "sha256": "8b36469c74002e2353f2a38026d9dbdbc613a30c2bf588c6d1ab905845b96773"
+    },
+    "combined/source-composition.json": {
+      "bytes": 24136,
+      "sha256": "e73043999c3e94171d4a7e8072729dd9ff4ec0634cd4d6641d62854a9787d589"
+    },
+    "independent/README.md": {
+      "bytes": 3299,
+      "sha256": "00f41fecea681498e8c150c7d7e0e4c478d537751b944599c04ef52c9cc7597b"
+    },
+    "independent/context-additions.patch": {
+      "bytes": 5500,
+      "sha256": "f45d5de5279b0ff96c0544550c2b7494383193a31cbd7458d679a341930dfb37"
+    },
+    "independent/inputs.json": {
+      "bytes": 7114,
+      "sha256": "9c9e87c53a113c455405c4ee6879f1779cb3a9d34006c0881a6d959963f62496"
+    },
+    "independent/packet.json": {
+      "bytes": 1127,
+      "sha256": "25d31f8c078db1e771905033ee16ba1941b17fc01ffd6cd11fafe8f8ae84deda"
+    },
+    "independent/readback.json": {
+      "bytes": 31713,
+      "sha256": "fdf367b8416240181ff8dd16b23f7a99606b4e9b60f9bac50b88133560e16a64"
+    },
+    "independent/readback.py": {
+      "bytes": 20706,
+      "sha256": "ab8c73f2be8736234f0401867226ac3177df0ecb1b431832e0d4ded0a6faab5b"
+    },
+    "independent/seal.py": {
+      "bytes": 1099,
+      "sha256": "f1ce65c2addb00133687819df76ce8d1d90acfabd566deba6868a5996db6748c"
+    }
+  },
+  "origins": {
+    "combined/full-gate/clippy.log": "C:\\Users\\isaac\\Documents\\wizards-ink\\target\\g027-law-combined-dfeb461\\full-gate\\clippy.log",
+    "combined/full-gate/fmt.log": "C:\\Users\\isaac\\Documents\\wizards-ink\\target\\g027-law-combined-dfeb461\\full-gate\\fmt.log",
+    "combined/full-gate/gate.json": "C:\\Users\\isaac\\Documents\\wizards-ink\\target\\g027-law-combined-dfeb461\\full-gate\\gate.json",
+    "combined/full-gate/inputs-after.json": "C:\\Users\\isaac\\Documents\\wizards-ink\\target\\g027-law-combined-dfeb461\\full-gate\\inputs-after.json",
+    "combined/full-gate/inputs-before.json": "C:\\Users\\isaac\\Documents\\wizards-ink\\target\\g027-law-combined-dfeb461\\full-gate\\inputs-before.json",
+    "combined/full-gate/tests.log": "C:\\Users\\isaac\\Documents\\wizards-ink\\target\\g027-law-combined-dfeb461\\full-gate\\tests.log",
+    "combined/import.py": "C:\\Users\\isaac\\Documents\\wizards-ink\\target\\g027-law-combined-dfeb461\\import.py",
+    "combined/reconcile.py": "C:\\Users\\isaac\\Documents\\wizards-ink\\target\\g027-law-combined-dfeb461\\reconcile.py",
+    "combined/reconciliation/build.log": "C:\\Users\\isaac\\Documents\\wizards-ink\\target\\g027-law-combined-dfeb461\\reconciliation\\build.log",
+    "combined/reconciliation/readback.json": "C:\\Users\\isaac\\Documents\\wizards-ink\\target\\g027-law-combined-dfeb461\\reconciliation\\readback.json",
+    "combined/run-gate.py": "C:\\Users\\isaac\\Documents\\wizards-ink\\target\\g027-law-combined-dfeb461\\run-gate.py",
+    "combined/run-site.py": "C:\\Users\\isaac\\Documents\\wizards-ink\\target\\g027-law-combined-dfeb461\\run-site.py",
+    "combined/site/build.log": "C:\\Users\\isaac\\Documents\\wizards-ink\\target\\g027-law-combined-dfeb461\\site\\build.log",
+    "combined/site/inputs.json": "C:\\Users\\isaac\\Documents\\wizards-ink\\target\\g027-law-combined-dfeb461\\site\\inputs.json",
+    "combined/site/readback.json": "C:\\Users\\isaac\\Documents\\wizards-ink\\target\\g027-law-combined-dfeb461\\site\\readback.json",
+    "combined/source-composition.json": "C:\\Users\\isaac\\Documents\\wizards-ink\\target\\g027-law-combined-dfeb461\\source-composition.json",
+    "independent/README.md": "C:\\Users\\isaac\\Documents\\wizards-ink\\target\\g027-law-integration-readback-2026-09-05\\README.md",
+    "independent/context-additions.patch": "C:\\Users\\isaac\\Documents\\wizards-ink\\target\\g027-law-integration-readback-2026-09-05\\context-additions.patch",
+    "independent/inputs.json": "C:\\Users\\isaac\\Documents\\wizards-ink\\target\\g027-law-integration-readback-2026-09-05\\inputs.json",
+    "independent/packet.json": "C:\\Users\\isaac\\Documents\\wizards-ink\\target\\g027-law-integration-readback-2026-09-05\\packet.json",
+    "independent/readback.json": "C:\\Users\\isaac\\Documents\\wizards-ink\\target\\g027-law-integration-readback-2026-09-05\\readback.json",
+    "independent/readback.py": "C:\\Users\\isaac\\Documents\\wizards-ink\\target\\g027-law-integration-readback-2026-09-05\\readback.py",
+    "independent/seal.py": "C:\\Users\\isaac\\Documents\\wizards-ink\\target\\g027-law-integration-readback-2026-09-05\\seal.py"
+  },
+  "schema_version": 1,
+  "scope": "Exact terminal law-integration gate/site/reconciliation records and independent composition review; runtime source remains unchanged.",
+  "tar_raw": {
+    "bytes": 757760,
+    "sha256": "c3c5b8c2a8b8fbff3e3810124eca6c3321232aff5d7f0aec232fae7e3f171022"
+  }
+}

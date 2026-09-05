@@ -62,6 +62,15 @@ of account payment/spending restrictions; current platform qualification remains
 
 ## Specified but not implemented
 
+**G-027's guest-call budget is accepted and specified, not implemented.**
+[ADR-0137](docs/decisions/0137-call-depth-is-a-declared-execution-budget.md) defines
+default 65,536, explicit portable configurations 0 through 65,536, independent task counts,
+typed FD-08 failure, exempt implicit-close entry and native continuation support. Current
+runtime admission still uses the fixed 4,000-call panic policy and native representation
+guards. The host/CLI profile, typed report alignment and fourteen independent small-budget
+controls remain pending; neither existing Core oracle results nor abstract configuration
+support establish backend deep execution. See the [accepted record](docs/research/guest-depth-budget-2026-09-05.md).
+
 Capability attenuation below the root, package resolution and install-time approval, OS
 sandboxing, effect rows in stored function types, `Json` as a derived trait, and the
 standard library's outer ring are specified and unbuilt; each sits in its milestone in the

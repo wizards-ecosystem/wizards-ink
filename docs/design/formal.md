@@ -10,7 +10,7 @@ The written calculus is a release gate and gates M2. No theorem gates a release;
 mechanization is a parallel track ordered by what each theorem protects. Every guarantee
 names its evidence class in the sentence that claims it. The vocabulary below is closed.
 
-**Status, 2026-09-04: the executable-relation gate is held.**
+**Historical status, 2026-09-04: the executable-relation gate for that implementation is held.**
 [formal/core.md](../formal/core.md) closes the machine relation, static judgments, total
 surface elaboration, and primitive boundary for the shipped language. Its
 [executable index](../formal/core-index.md) is checked against every rule, lowered AST
@@ -21,6 +21,13 @@ The older rule, â€œeach theorem lands before or with the feature it guarantees,â
 A theorem is a statement about an artifact, and that rule had asked for proofs before the
 Core artifact existed. The executable relation now provides the stable subject that the
 proof track needs.
+
+**Accepted extension, 2026-09-05:**
+[ADR-0137](../decisions/0137-call-depth-is-a-declared-execution-budget.md) specifies
+declared guest-call depth and resource-limit transitions in Core. G-027 runtime integration
+and its independent small-budget oracle are pending. The historical relation gate and
+existing arithmetic/inout conformance do not establish those transitions; the index records
+the missing coverage explicitly. No Foundation milestone or new proof is declared here.
 
 ## Evidence classes
 
@@ -51,8 +58,8 @@ proved it for Wizzy.
 
 ## Wizzy Core
 
-**Held: [formal/core.md](../formal/core.md).** The relation covers what has shipped rather
-than planned features:
+**[formal/core.md](../formal/core.md).** The pre-extension relation gate is held. It covers
+the following shipped behavior plus the explicitly pending ADR-0137 budget amendment:
 
 - values, `let`/`var`, blocks, nominal data, generics, patterns, and derived operations;
 - by-value and `inout` parameters, second-class places, exclusivity, and COW values;

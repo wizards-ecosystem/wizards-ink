@@ -53,3 +53,28 @@ baselines and sensitivity experiments need evidence retention, not source mergin
 After removal, check local and remote refs and PRs again. The owner's requested
 clean main state remains part of the [Foundation scope](foundation-preparation-2026-09-04.md#authorized-scope).
 This inventory performs no deletion, baseline declaration or publication.
+
+## Subsequent evidence retention
+
+Checkpoint `dfeb4613b1bfa486b9a3baacd181b81807eb5665` integrated the reviewed editor
+and Salsa source and committed the consolidation archive referenced above. Its
+[editor-publication record](editor-publication-2026-09-05.md) binds the combined tests.
+The table remains the original disposition at `f5da982`.
+
+The [folder-evidence archive](artifacts/prelaunch-folder-retention-2026-09-05/README.md)
+preserves all 113 files from three subsequent static disposition packets, including
+71 retained original-path records. Its portable verifier checks the packet inventories;
+repository verification additionally checks 597 external archive files and fixed Git
+joins. Root compared every retained member with its original bytes. No original
+compiler, benchmark, guest or sensitivity helper was executed during those checks.
+
+The packets retain their historical anchor and pending-reference labels. The ten
+`codex-v004` overlay copies that were pending there are now in the consolidation archive
+committed at `dfeb461`; that later fact does not rewrite their earlier observations.
+Timing executable identities and limitations survive without adding binaries to Git.
+Discarding those binaries later gives up exact replay with their old bytes, while
+retained archive verification remains available.
+
+The three isolated implementation commits named above still require reachable pushed
+history before their refs can be retired. This retention step removes no worktree and
+does not certify the final branch, PR or directory cleanup.

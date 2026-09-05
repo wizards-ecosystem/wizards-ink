@@ -1,0 +1,12 @@
+{
+  "acceptedUtcRecorded": "2026-09-05T17:48:01.358208+00:00",
+  "authority": "Owner reply in active Foundation goal conversation",
+  "question": "Do you accept the G-027 execution-budget proposal? It replaces the fixed 4,000-call panic with a configurable limit per task (default 65,536), structured resource-limit failures, guaranteed cleanup entry, and native continuation support.",
+  "ownerAnswer": "Accept the proposed contract",
+  "proposal": {
+    "path": "target/g027-depth-budget-proposal-2026-09-05/README.md",
+    "sha256": "807b792d2c3a07c1cefb3f2640d82d8a0f869a4b8899860a50a8588fba1533c5",
+    "packetSha256": "d2b5f7a21675559bbb0793b1f097e7209815018cef91dd7dca6d09f7a6d2f27b"
+  },
+  "scope": "Authorizes coordinated superseding ADR and subsequent implementation of accepted proposal. Does not declare G027 held, a baseline, or publication."
+}

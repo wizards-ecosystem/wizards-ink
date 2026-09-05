@@ -1,6 +1,6 @@
 # Wizzy Core
 
-Wizzy Core is the executable mathematical relation for the shipped language. Given a
+Wizzy Core is the executable mathematical relation for the language specified here. Given a
 checked surface program and a machine configuration, the rules below determine the next
 configuration or name the exact choices a runtime driver may make. No Rust behavior is
 part of the definition.
@@ -17,11 +17,17 @@ judgment, transition, and elaboration they quantify over is defined below and in
 [core-index.md](core-index.md). No proposition is `argued` or `mechanized`; this document
 states propositions and does not claim proofs.
 
-The relation covers the shipped compiler: modules, nominal data, generics and derived
-traits, values and mutation, functions and `inout`, constants, effects and marks,
-resources, scopes, tasks, channels, cancellation, panic, driver effects, and process
-termination. Future capability values, `Shared`, components, information-flow labels,
-refinements, tagged strings, and user trait implementations are outside this version.
+[ADR-0137](../decisions/0137-call-depth-is-a-declared-execution-budget.md) extends this
+relation with declared guest-call depth and resource-limit propagation. That extension is
+accepted and specified, **not yet implemented**: G-027 and its independent small-budget
+oracle remain open. Current fixed-4,000 behavior is an implementation limitation. The
+existing fixtures indexed below do not establish the new budget transitions.
+
+Apart from that explicitly pending extension, the relation covers the shipped compiler:
+modules, nominal data, generics and derived traits, values and mutation, functions and `inout`, constants, effects and marks,
+resources, scopes, tasks, channels, cancellation, panic, resource-limit outcomes, driver
+effects, and process termination. Future capability values, `Shared`, components,
+information-flow labels, refinements, tagged strings, and user trait implementations are outside this version.
 
 ---
 
@@ -159,17 +165,24 @@ and collection constructor syntax elaborate into this grammar in section 4.
 ```text
 r ::= value(v) | return(v) | break | continue
     | panic(message, site, stack, suppressed*)
+    | resource-limit(budget, limit, attempted, task, site, callee, stack, suppressed*)
     | cancel(site, suppressed*)
     | terminate(code, site, suppressed*)
 ```
 
-`terminate` is distinct from panic. A suppressed reason retains its own kind and site.
+`resource-limit` and `terminate` are distinct from panic and cancellation. A suppressed
+reason retains its own kind and site. For guest depth, `budget = "guest-call-depth"`,
+`limit` is `u32`, and `attempted` is `u64`. `task` and `callee` are logical identities;
+`site` is a source site or an explicitly unavailable host-entry site. Stack and spawn
+provenance are diagnostic data, not depth. [Spec/07](../spec/07-errors.md#guest-call-depth-budget)
+defines the exact host discriminant and rendering; no guest catch or value channel is added.
 
 `[G-MACHINE]` A machine configuration is:
 
 ```text
-M = <P, D, T, C, N, ready, current, event, primary, result>
+M = <P, L, D, T, C, N, ready, current, event, primary, result>
 
+L       immutable declared maximum guest calls per task
 D       runtime-driver state
 T       task id -> task state
 C       channel id -> channel state
@@ -178,16 +191,24 @@ ready   ordered runnable task ids
 current task id or none
 event   scheduler decision number
 primary absent or the first process-termination signal
-result  absent or {code, stdout, stderr, trace, entry-error?, failure?}
+result  absent or {code, stdout, stderr, trace, entry-error?, typed-failure?, failure?}
 ```
 
-A task state is `<control, env, store, frames, scopes, fuel, cancel-level, cleanup-shield,
-spawn-site>`. Control is `eval(e)`, `deliver(r)`, `blocked(reason)`, `unwind(r, plan)`, or
-`retired(r)`. A frame is one of the evaluation contexts in section 5 or the internal
+A task state is `<control, env, store, frames, calls, scopes, fuel, cancel-level,
+cleanup-shield, spawn-site>`. Control is `eval(e)`, `deliver(r)`, `blocked(reason)`,
+`unwind(r, plan)`, or `retired(r)`. A frame is one of the evaluation contexts in section 5 or the internal
 `inout-loop(p, x, body, next, length, taken?)` frame defined by `[R-FOR-INOUT]`. A scope
 records its owner, children in spawn order, live count, first child failure, and whether
 cancellation has begun. A channel is `<capacity, open, queue, send-waiters,
 receive-waiters>`; waiter lists are FIFO.
+
+`L` defaults to 65,536. Every configuration from 0 through 65,536 must be supported;
+larger `u32` values may be supported. Invalid or unsupported settings are refused before
+creating an execution, without clamping. `calls` is the count of live admitted guest-call
+permits in that task. Each successful semantic call owner holds one non-clonable permit,
+separate from evaluation-context frames and diagnostic entries. Refused argument owners
+and implicit cleanup calls hold no counted permit. `[R-CALL]` defines admission and
+retirement. Suspension and backend transfer preserve those owners and counts.
 
 Machine identifiers are chosen by the least unused natural number. This removes address
 identity and makes allocation choices exact.
@@ -377,7 +398,9 @@ the host reply of the declared type. Simulation is a total function of its initi
 seed, schedule strategy, and scripted faults. Every request and reply appends one indexed
 trace event. Replay requires byte-equal events and the recorded chosen task; the first
 difference is the replay divergence. Finishing before or after the recording is also a
-divergence.
+divergence. The immutable declared limit `L` is part of simulation/replay input identity;
+a replay configured with a different limit is refused before execution, never retried or
+silently reconfigured.
 
 `[P-HOST]` Guest mapping is exact:
 
@@ -531,7 +554,7 @@ bindings, and evaluates the body. `return`, `break`, and `continue` become their
 `loop(iterate(q, xs), body)` obtains the next item in the iterable's specified order,
 binds it, and runs the body. A body value or `continue` consumes one loop-back-edge fuel
 unit, checks cancellation, and advances. `break` returns `()`;
-`return`/panic/cancel/terminate propagate. An inclusive range at `Int.MAX` finishes after
+`return`/panic/resource-limit/cancel/terminate propagate. An inclusive range at `Int.MAX` finishes after
 yielding it without incrementing.
 
 `loop(pretest(c), body)` evaluates `c` before the first pass. `false` returns `()`;
@@ -552,7 +575,7 @@ evaluates `body`.
   clear `taken`, increment `next`, consume one loop-back-edge fuel unit, and repeat.
 - On `break`, perform the same writeback and return `()` without incrementing.
 - On `return(v)`, perform the same writeback and propagate `return(v)`.
-- On panic, cancel, or terminate, perform no writeback. The taken value remains owned by
+- On panic, resource-limit, cancel, or terminate, perform no writeback. The taken value remains owned by
   the loop frame and enters `[R-UNWIND]`; the collection owns all untaken elements.
 
 The static exclusivity rule makes the element hole unobservable. A COW or reuse
@@ -566,16 +589,45 @@ the collection and every pre-loop copy.
 1. take each inout place left-to-right, leaving a hole;
 2. allocate a frame with value parameters, taken inout values, locals, return site,
    writeback places, and its static cleanup plan;
-3. evaluate the body;
+3. perform the admission transition below, then evaluate the body if admitted;
 4. on ordinary `value(v)` or `return(v)`, clean remaining local linear leaves, put the
-   final inout parameters back left-to-right, pop the frame, and deliver `v`;
+   final inout parameters back left-to-right, retire the frame and its permit, and deliver `v`;
 5. on break/continue escaping the frame, produce a panic (static checking prevents this);
-6. on panic/cancel/terminate, do not write back: the taken values are owned by this frame
+6. on panic/resource-limit/cancel/terminate, do not write back: the taken values are owned by this frame
    and its structural cleanup closes them while the caller is also unwinding.
 
-Call-depth admission occurs after step 2. A frame beyond the fixed 4,000-frame limit runs
-no body and follows step 6 with `panic("call depth limit reached")`; cleanup calls themselves
-remain admissible so that this unwind cannot be disabled by the limit it is servicing.
+Admission occurs after step 2, when the call owns its transferred arguments. At task
+count `d`, a guest function/closure call succeeds iff `d < L`: increment the count and
+attach one permit to its semantic owner. Otherwise produce
+`resource-limit("guest-call-depth", L, u64(d) + 1, task, site, callee, stack, [])`, execute
+no body and follow step 6. A refused argument-cleanup owner has no permit and does not
+decrement the count. It may omit unused callee locals but must retain transferred values
+and their ordered cleanup plan. A successful permit retires exactly once with its frame,
+after cleanup and the normal return/writeback transition, or after abnormal cleanup.
+
+A pre-transfer checkpoint delivers already-pending cancellation or scope failure first.
+Once ownership transfers, admission and entry fuel accounting are atomic before any new
+body instruction or yield. Refusal begins unwind with the resource-limit primary. An
+admitted call whose entry exhausts fuel yields at its body continuation and retains its
+permit. Later signals obey the existing shield and primary/suppressed rules. Native
+summaries and transfers must preserve this transition, even if computation is elided.
+
+Main, each separately selected test, and a standalone host function entry use this same
+admission from count zero; limit zero refuses attempted depth one without a body. Each
+active REPL entry has one root permit; retained locals alone hold none between entries.
+Failed execution cannot resume a partially failed call. A fresh host execution may reuse
+compiled source, never failed owners or consumed resources.
+
+Blocks, loops/back-edges, primitive/constructor calls and synthetic constant/default
+evaluation do not charge guest calls. Named/UFCS calls, function values and closures do.
+An inline or guarded-return native summary preserves its semantic call's admission and
+release. Yield, park, resume and native/VM transfer move the same permits without charging
+again or restarting guest code. Implicit compiler-invoked close entry is exempt and always
+admissible, without increment/decrement. Explicit close and ordinary helper calls inside
+any close use the normal rule, with no fresh cleanup allowance. Existing guest permits
+remain occupied until retirement; remaining structural cleanup continues after a helper
+refusal. Excluding the implicit close entry deliberately allows a helper to consume one
+remaining ordinary slot; it does not guarantee arbitrary cleanup success or termination.
 
 Calling a closure first installs its captured values/cells. A primitive call owns every
 by-value argument it receives. Values moved into the primitive result or an ordinary
@@ -584,35 +636,40 @@ reverse parameter order before the outcome is delivered. The result remains an o
 intermediate until delivery, so a cleanup failure cleans a still-pending linear result
 before propagating the failure. An inout primitive also follows steps 1, 4, and 6: a
 failure outcome retains every taken value in the call owner and performs no writeback.
-Here, failure outcome means an abnormal Core signal (`panic`, cancellation, or termination),
-not an ordinary `Result.Err` value returned by a primitive.
+Here, failure outcome means an abnormal Core signal (panic, resource-limit, cancellation,
+or termination), not an ordinary `Result.Err` value returned by a primitive.
 Dropping a host representation is never a Core transition. Other primitive behavior
-follows `[P-PURE]`, `[P-DRIVER]`, or the concurrency rules. Function entry consumes one
-fuel unit and is a cancellation checkpoint.
+follows `[P-PURE]`, `[P-DRIVER]`, or the concurrency rules. Function-entry fuel and
+cancellation obey the atomic ownership/admission boundary above.
 
 `[R-CONST]` Forcing an uninitialized constant evaluates dependencies in `K` order and then
 its initializer in a scheduler-atomic root frame. The first value is cached. A first
-panic is cached and re-raised at every later force. A recursive force is impossible in a
-checked program; a recovery program raises the recorded constant-cycle panic.
+panic is cached and re-raised at every later force. A contextual resource-limit cause is
+neither cached as a value nor converted into a cached panic. The synthetic evaluator is
+not a guest call; checked constant/default expressions still forbid user-function and
+builtin calls. A recursive force is impossible in a checked program; a recovery program raises the recorded constant-cycle panic.
 
 ### 5.3 Normal structural cleanup and unwind
 
 `[R-CLEAN]` Leaving a block/frame normally computes `[S-CLEANUP-PLAN]` for each still-live
 owner in reverse ownership-acquisition order. A binding acquires ownership at its
 declaration; a context-owner place acquires it when its operand becomes a value. The task
-enters `unwind(value(v), plan)`. Each plan entry is an ordinary call and may consume fuel,
-cross the driver, spawn inside a nested scope, or suspend. After the plan empties, the
-original value continues.
+enters `unwind(value(v), plan)`. Each plan entry invokes close with the exempt admission
+of `[R-CALL]`; its guest body may consume fuel, cross the driver, spawn inside a nested
+scope, or suspend. Ordinary helper calls remain budgeted. On success the original value
+continues after the plan empties. The first cleanup failure replaces normal continuation;
+later failures are suppressed and remaining cleanup continues under `[R-UNWIND]`.
 
 `[R-UNWIND]` An abrupt signal first cancels open child scopes, then builds cleanup plans
 for every still-live owner in frames from inner to outer. This includes operands already
 produced by a partially evaluated expression, interleaved with bindings newest owner
 first.
 `cleanup-shield` is incremented while a plan runs, so cancel checkpoints do not replace
-the active signal. A cleanup panic or termination is appended to the primary signal's
-suppressed list, its own cleanup plan is run, and the remaining original plan continues.
+the active signal. A cleanup panic, resource-limit or termination is appended to the
+primary signal's suppressed list, its own cleanup plan is run, and the remaining original plan continues.
 Thus one failing `close` cannot skip a later one. When the last affected frame/scope is
-quiescent, the primary signal resumes propagation.
+quiescent, the primary signal resumes propagation. Retiring each admitted call owner
+releases its permit once; exempt or refused owners release none.
 
 `[R-DROP]` Explicit abandonment (`let _`, wildcard, an unvisited part of a consuming
 iterator, or a value displaced by `[R-MAP]`) invokes the same plan and transition, not a
@@ -630,13 +687,29 @@ for a live linear place; `[S-BIND]` rejects that program.
 `event` to `D.choose`. The reply must name a listed id; it becomes current, is removed
 from `ready`, and `event` increments. Production FIFO chooses index zero. Seeded/replay
 simulation follows `[P-DRIVER]`. A task whose fuel reaches zero is appended to `ready`,
-refuelled, and descheduled. Loop back-edges and function entries decrement fuel and check
-level-triggered cancellation.
+refuelled, and descheduled. Loop back-edges decrement fuel and check level-triggered
+cancellation. Function entries obey `[R-CALL]`'s atomic ownership/admission boundary. Fuel
+is renewable scheduling state, not the immutable depth allowance; resumption never
+re-admits an already-live semantic call.
 
 `[R-SPAWN]` In an open lexical scope, `spawn(thunk)` copies the checked capture values,
-allocates the least task id, records it in the scope's spawn-order children, appends it to
-`ready`, and returns `task(id)` immediately. The child begins by evaluating the thunk;
-the operand was not evaluated in the parent.
+allocates the least task id with its own count zero and the execution's immutable `L`,
+and admits its root thunk as part of atomic task registration. Only after reservation is
+the child recorded in spawn order and published in `ready`; then return `task(id)`.
+The child begins evaluating the thunk without another root admission; the operand was not
+evaluated in the parent. A pending child owns its reserved permit, including during
+cancellation before start, and releases it once on retirement. Parent occupancy and the
+inherited spawn trace do not consume child depth. This intentionally changes trace-based
+ancestry accounting. Join/scope themselves charge none; parked parents retain their own
+permits. Task-slot reuse starts fresh state. No total-created or live-task quota is added.
+If root admission is refused, the prepared child is not recorded in the scope or
+published in `ready`. Its pending capture/entry-argument owner follows `[R-CALL]`'s
+refused-call cleanup, with no counted permit to acquire or release. The resource-limit
+cause names the prepared child's logical identity, spawn site and thunk, with attempted
+depth one. After that cleanup the cause propagates to the spawning expression through
+the existing unwind, including first-primary/suppression rules inside cleanup. This path
+is reachable at `L = 0`: exempt close for arguments already transferred into a refused
+host entry can attempt a spawn. Neither the refused host-entry body nor child thunk runs.
 
 `[R-JOIN]` Joining a retired successful task returns a semantic copy of its `Data` result.
 Otherwise the caller joins the task's waiter list and blocks. Completion wakes joiners in
@@ -651,7 +724,7 @@ it; after every child retires, the body value is delivered and the scope is free
 completion follows `[R-UNWIND]` and cancels live children. A lexical task cannot outlive
 either transition.
 
-`[R-CHILD-FAIL]` The first non-cancellation child panic is stored as the scope failure,
+`[R-CHILD-FAIL]` The first child panic or resource-limit is stored as the scope failure,
 siblings and their descendant scopes are marked cancelled, and the owner becomes waiting.
 Because the machine takes one task step at a time and cancellation is level-triggered,
 later sibling failures arise only from shielded cleanup and are suppressed on the first.
@@ -696,15 +769,16 @@ cleanup work; the machine reports only after that unwind reaches quiescence.
 `[R-TERMINATE]` The first `terminate(code)` from any task becomes `primary`. Every task is
 marked globally cancelled, including the root, except that the initiating task continues
 its active unwind. Open scopes cancel and wait; all tasks run shielded structural cleanup.
-Later termination requests and cleanup panics are suppressed on `primary`. Only when all
-tasks/scopes retire does the machine finish.
+Later termination requests and cleanup panics or resource-limit causes are suppressed on
+`primary`, retaining each typed cause. Only when all tasks/scopes retire does the machine finish.
 
 `[R-MAIN]` Root `()` or `Ok(())` finishes with code 0. Root `Err(e)` finishes with code 1
 and `entry-error = Show(e)` after ordinary root cleanup; it emits no driver stderr or exit
-request. A root panic with no termination finishes code 1 and renders the panic. For a
-termination primary, code is the requested code except that code 0 becomes 1 when any
-nonsuppressed-cancellation cleanup panic is attached; an already nonzero code is
-preserved. Suppressed failures are rendered. The driver's `finish` check runs before the
+request. A root panic or resource-limit with no termination finishes code 1 and renders
+the typed cause. For a termination primary, code is the requested code except that code
+0 becomes 1 when any non-cancellation cleanup failure is attached, including a suppressed
+resource-limit; an already nonzero code is preserved. Suppressed causes retain their
+types and are rendered. The driver's `finish` check runs exactly once before the
 result is returned. The production frontend writes an entry error to host stderr; the
 compiler library returns the result as data and never terminates its host process.
 
@@ -719,11 +793,13 @@ external parameter identities and flow through locals, captures, parameters, ret
 branches, and loops.
 
 `[D-CONTRACT]` For a successfully checked deterministic scope, consider any two executions
-that begin with equal guest values and equal driver worlds but whose `choose` replies are
-different legal runnable tasks. If both executions finish without panic, their scope
-result and their non-scheduler driver trace are equal. This schedule-independence
+that begin with equal guest values, equal driver worlds and equal declared limits `L`,
+but whose `choose` replies are different legal runnable tasks. If both executions finish
+successfully, with no abnormal signal, their scope result and their non-scheduler driver
+trace are equal. This schedule-independence
 proposition is `specified`, not `argued` or `mechanized`. Its static premises are exactly
-`[S-SCOPE]`; runtime execution is otherwise the ordinary scope relation.
+`[S-SCOPE]`; runtime execution is otherwise the ordinary scope relation. Distinct legal
+schedules need not encounter the same first resource-limit or other failure.
 
 ---
 
@@ -733,7 +809,8 @@ Each statement is `specified` by the cited closed rules. None has a paper proof 
 artifact in this repository.
 
 - **T1 Type soundness.** A closed well-typed Core machine either steps, finishes, or
-  produces a defined panic/termination; it does not require an undefined rule.
+  produces a defined panic/resource-limit/cancellation/termination; it does not require an
+  undefined rule.
 - **T2 Authority/capture soundness.** Every exercised primitive authority belongs to the
   call-substituted authority projection, unless `U` is true, in which case the answer is
   explicitly unknown rather than an under-approximation.
@@ -754,7 +831,9 @@ artifact in this repository.
   owns has retired.
 
 The [rule index](core-index.md) ties each proposition and each shipped surface form to
-checker/backend fixtures. Tests are conformance evidence, not proofs of these propositions.
+checker/backend fixtures. The G-027 budget transitions and independent oracle remain
+pending as the index explicitly records. Tests are conformance evidence, not proofs of
+these propositions.
 
 ---
 
