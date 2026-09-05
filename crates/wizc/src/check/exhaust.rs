@@ -11,12 +11,9 @@ use crate::check::world::World;
 use crate::diagnostics::Diagnostic;
 use crate::span::Span;
 
-#[derive(Clone, Debug)]
-enum DPat {
-    Wild,
-    Ctor(DCtor, Vec<DPat>),
-    Or(Vec<DPat>),
-}
+mod patterns;
+
+use patterns::{DPat, marked};
 
 #[derive(Clone, PartialEq, Debug)]
 enum DCtor {
@@ -127,6 +124,18 @@ struct Seq<'a, T> {
     rest: Option<Rc<Seq<'a, T>>>,
 }
 
+impl<T> Drop for Seq<'_, T> {
+    fn drop(&mut self) {
+        let mut rest = self.rest.take();
+        while let Some(tail) = rest {
+            let Ok(mut tail) = Rc::try_unwrap(tail) else {
+                break;
+            };
+            rest = tail.rest.take();
+        }
+    }
+}
+
 impl<'a, T: Clone> Seq<'a, T> {
     fn empty() -> Self {
         Self {
@@ -224,51 +233,6 @@ enum UsefulTask<'a> {
 }
 
 impl<'a> Cx<'a> {
-    fn normalize(&self, pat: PatId) -> DPat {
-        match &self.ast.pat(pat).kind {
-            PatKind::Missing | PatKind::Wildcard(_) => DPat::Wild,
-            PatKind::LitInt(n) => DPat::Ctor(DCtor::Range(*n as i128, *n as i128), Vec::new()),
-            PatKind::LitBool(b) => DPat::Ctor(DCtor::Bool(*b), Vec::new()),
-            PatKind::LitStr(s) => DPat::Ctor(DCtor::Str(s.clone()), Vec::new()),
-            PatKind::Range { lo, hi, inclusive } => {
-                let hi = if *inclusive {
-                    *hi as i128
-                } else {
-                    *hi as i128 - 1
-                };
-                DPat::Ctor(DCtor::Range(*lo as i128, hi), Vec::new())
-            }
-            PatKind::Tuple(elems) => DPat::Ctor(
-                DCtor::Product,
-                elems.iter().map(|&p| self.normalize(p)).collect(),
-            ),
-            PatKind::Or(alts) => DPat::Or(alts.iter().map(|&p| self.normalize(p)).collect()),
-            PatKind::Path { args, .. } => match self.pat_res.get(&pat) {
-                Some(PatRes::Binding(_)) | None => DPat::Wild,
-                Some(PatRes::Variant { enm, variant }) => {
-                    let arity = self.world.enum_info(*enm).variants[*variant as usize]
-                        .1
-                        .len();
-                    let mut fields = vec![DPat::Wild; arity];
-                    if let Some(pat_args) = args {
-                        for (i, arg) in pat_args.args.iter().enumerate().take(arity) {
-                            fields[i] = self.normalize(arg.pat);
-                        }
-                    }
-                    DPat::Ctor(DCtor::Variant(*variant), fields)
-                }
-                Some(PatRes::Struct { id, fields }) => {
-                    let arity = self.world.struct_info(*id).fields.len();
-                    let mut out = vec![DPat::Wild; arity];
-                    for (idx, sub) in fields {
-                        out[*idx as usize] = self.normalize(*sub);
-                    }
-                    DPat::Ctor(DCtor::Product, out)
-                }
-            },
-        }
-    }
-
     /// Is `v` useful against `matrix`? Returns a witness (one rendered pattern
     /// per column) of a value that `v` matches and the matrix misses.
     fn useful(&self, matrix: &[Vec<DPat>], v: &[DPat], tys: &[Ty]) -> Option<Vec<String>> {
@@ -727,14 +691,62 @@ fn render_int(n: i128) -> String {
     n.to_string()
 }
 
-/// Whether a pattern, or any pattern inside it, failed to elaborate.
-fn marked(ast: &ast::Module, pat: PatId) -> bool {
-    match &ast.pat(pat).kind {
-        PatKind::Missing => true,
-        PatKind::Tuple(elems) | PatKind::Or(elems) => elems.iter().any(|inner| marked(ast, *inner)),
-        PatKind::Path { args, .. } => args
-            .as_ref()
-            .is_some_and(|args| args.args.iter().any(|arg| marked(ast, arg.pat))),
-        _ => false,
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shared_sequence_tails_drop_on_an_ordinary_stack() {
+        std::thread::spawn(|| {
+            let mut sequence = Seq::empty();
+            for _ in 0..30_000 {
+                sequence = Seq::prepend(vec![DPat::Wild], sequence);
+            }
+            let shared = sequence.clone();
+            drop(sequence);
+            let mut cursor = shared.clone();
+            let mut length = 0;
+            while !cursor.is_empty() {
+                assert!(matches!(cursor.first(), Some(DPat::Wild)));
+                cursor = cursor.tail();
+                length += 1;
+            }
+            assert_eq!(length, 30_000);
+            drop(shared);
+        })
+        .join()
+        .expect("shared matrix sequence ownership fits the ordinary stack");
+    }
+
+    #[test]
+    fn legal_nested_patterns_preserve_witnesses() {
+        std::thread::spawn(|| {
+            let depth = 220;
+            let tuple = |leaf: &str| format!("{}{leaf}{}", "(".repeat(depth), ",)".repeat(depth));
+            let source = format!(
+                "fn choose(value: {}) {{\n    match value {{\n        {} => {{}}\n    }}\n}}\n",
+                tuple("Bool"),
+                tuple("true"),
+            );
+            let session = crate::api::Session::from_modules(
+                vec![crate::project::analyze_source("main", "main.wzi", source)],
+                0,
+            );
+            let diagnostics = session.diagnostics();
+            let messages: Vec<_> = diagnostics
+                .iter()
+                .map(|entry| (entry.diagnostic.code, entry.diagnostic.message.as_str()))
+                .collect();
+            let witness = format!("{}false{}", "(".repeat(depth), ")".repeat(depth));
+            assert_eq!(
+                messages,
+                [(
+                    "non-exhaustive",
+                    format!("this match is missing cases — for example: {witness}").as_str()
+                )],
+            );
+        })
+        .join()
+        .expect("legal nested match checking fits the ordinary stack");
     }
 }

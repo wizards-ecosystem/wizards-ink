@@ -1,3 +1,10 @@
+mod overlap;
+#[cfg(test)]
+mod tests;
+mod type_lowering;
+
+use overlap::overlaps;
+
 use std::collections::{HashMap, HashSet};
 
 use crate::ast;
@@ -1087,36 +1094,36 @@ impl World {
         let mut seen_structs = HashSet::new();
         let mut seen_enums = HashSet::new();
         let mut work = vec![ty.clone()];
-        while let Some(ty) = work.pop() {
-            match ty {
-                Ty::Tuple(parts) => work.extend(parts),
+        while let Some(mut ty) = work.pop() {
+            match &mut ty {
+                Ty::Tuple(parts) => work.extend(std::mem::take(parts)),
                 Ty::List(inner) | Ty::Set(inner) | Ty::Deque(inner) | Ty::Heap(inner) => {
-                    work.push(*inner)
+                    work.push(inner.take())
                 }
                 Ty::Map(key, value) => {
-                    work.push(*key);
-                    work.push(*value);
+                    work.push(key.take());
+                    work.push(value.take());
                 }
                 Ty::Struct(id, args) => {
                     work.extend(args.iter().cloned());
-                    let info = self.struct_info(id);
+                    let info = self.struct_info(*id);
                     if info.is_resource {
                         if let Some(close) = info.close {
                             found.insert(close);
                         }
-                    } else if seen_structs.insert(id) {
-                        work.extend(info.fields.iter().map(|(_, ty)| ty.instantiate(&args)));
+                    } else if seen_structs.insert(*id) {
+                        work.extend(info.fields.iter().map(|(_, ty)| ty.instantiate(args)));
                     }
                 }
                 Ty::Enum(id, args) => {
                     work.extend(args.iter().cloned());
-                    if seen_enums.insert(id) {
+                    if seen_enums.insert(*id) {
                         work.extend(
-                            self.enum_info(id)
+                            self.enum_info(*id)
                                 .variants
                                 .iter()
                                 .flat_map(|(_, payload)| payload)
-                                .map(|ty| ty.instantiate(&args)),
+                                .map(|ty| ty.instantiate(args)),
                         );
                     }
                 }
@@ -2861,21 +2868,7 @@ impl World {
         }
     }
 
-    /// Whether two functions may share a name in one module.
-    ///
-    /// A dot-call resolves among in-scope functions whose *first parameter*
-    /// matches ([spec/05](../../../../docs/spec/05-functions.md)), so two of them
-    /// are distinguishable exactly when no single argument could match both.
-    /// A function with no parameters has nothing to resolve on, so it is
-    /// always alone under its name — which is also why `main` can never be
-    /// overloaded.
     /// A `pub` item may not name a private type in its signature.
-    ///
-    /// Otherwise `pub` means nothing: `pub fn make() -> Closed` hands a private
-    /// `Closed` to a module that is refused the name, and every field of it is
-    /// readable there. Privacy that a single public function undoes is not
-    /// privacy, and the author who wrote `struct` rather than `pub struct` is
-    /// the one who should hear about it — at the signature, not at the use.
     pub fn check_public_signatures(&self, module_id: ModuleId, diagnostics: &mut Vec<Diagnostic>) {
         let module = self.module(module_id);
         let mut report = |ty: &Ty, span: Span, what: &str| {
@@ -2948,46 +2941,28 @@ impl World {
         }
     }
 
-    /// Names of this module's private types mentioned anywhere in `ty`.
     fn private_types_in(&self, module_id: ModuleId, ty: &Ty, out: &mut Vec<String>) {
-        match ty {
-            Ty::Struct(id, args) => {
-                let info = self.struct_info(*id);
-                if info.module == module_id && !info.is_pub && !out.contains(&info.name) {
-                    out.push(info.name.clone());
+        let mut pending = vec![ty];
+        while let Some(ty) = pending.pop() {
+            let info = match ty {
+                Ty::Struct(id, _) => {
+                    let info = self.struct_info(*id);
+                    Some((info.module, info.is_pub, &info.name))
                 }
-                for arg in args {
-                    self.private_types_in(module_id, arg, out);
+                Ty::Enum(id, _) => {
+                    let info = self.enum_info(*id);
+                    Some((info.module, info.is_pub, &info.name))
                 }
+                _ => None,
+            };
+            if let Some((module, is_pub, name)) = info
+                && module == module_id
+                && !is_pub
+                && !out.contains(name)
+            {
+                out.push(name.clone());
             }
-            Ty::Enum(id, args) => {
-                let info = self.enum_info(*id);
-                if info.module == module_id && !info.is_pub && !out.contains(&info.name) {
-                    out.push(info.name.clone());
-                }
-                for arg in args {
-                    self.private_types_in(module_id, arg, out);
-                }
-            }
-            Ty::List(inner) | Ty::Set(inner) | Ty::Deque(inner) | Ty::Heap(inner) => {
-                self.private_types_in(module_id, inner, out)
-            }
-            Ty::Map(key, value) => {
-                self.private_types_in(module_id, key, out);
-                self.private_types_in(module_id, value, out);
-            }
-            Ty::Tuple(parts) => {
-                for part in parts {
-                    self.private_types_in(module_id, part, out);
-                }
-            }
-            Ty::Fn(params, ret) => {
-                for param in params {
-                    self.private_types_in(module_id, param, out);
-                }
-                self.private_types_in(module_id, ret, out);
-            }
-            _ => {}
+            pending.extend(ty.children().rev());
         }
     }
 
@@ -3499,55 +3474,6 @@ impl World {
         self.lower_type_with(scope, ty, diagnostics, &mut TypeCheckMode::Deferred(checks))
     }
 
-    fn lower_type_with(
-        &self,
-        scope: TypeLoweringScope<'_>,
-        ty: ast::TypeId,
-        diagnostics: &mut Vec<Diagnostic>,
-        checks: &mut TypeCheckMode<'_>,
-    ) -> Ty {
-        let type_ref = scope.module.ty(ty);
-        match &type_ref.kind {
-            ast::TypeRefKind::Missing => Ty::Error,
-            ast::TypeRefKind::Tuple(elems) => Ty::Tuple(
-                elems
-                    .iter()
-                    .map(|&t| self.lower_type_with(scope, t, diagnostics, checks))
-                    .collect(),
-            ),
-            ast::TypeRefKind::Optional(inner) => {
-                self.option_of(self.lower_type_with(scope, *inner, diagnostics, checks))
-            }
-            ast::TypeRefKind::Fn { params, ret, uses } => {
-                if let Some(clause) = uses {
-                    diagnostics.push(Diagnostic::error(
-                        "effect-in-type",
-                        clause.span,
-                        "a function type cannot carry an effect row yet — effect-typed \
-                         function values arrive with the capability runtime in v0.3",
-                    ));
-                }
-                Ty::Fn(
-                    params
-                        .iter()
-                        .map(|&t| self.lower_type_with(scope, t, diagnostics, checks))
-                        .collect(),
-                    Box::new(match ret {
-                        Some(r) => self.lower_type_with(scope, *r, diagnostics, checks),
-                        None => Ty::unit(),
-                    }),
-                )
-            }
-            ast::TypeRefKind::Path { segments, args } => {
-                let args: Vec<Ty> = args
-                    .iter()
-                    .map(|&t| self.lower_type_with(scope, t, diagnostics, checks))
-                    .collect();
-                self.lower_path_type(scope, segments, args, type_ref.span, diagnostics, checks)
-            }
-        }
-    }
-
     fn lower_path_type(
         &self,
         scope: TypeLoweringScope<'_>,
@@ -3942,105 +3868,6 @@ fn is_std_builtin(kind: Builtin) -> bool {
     )
 }
 
-/// `<T: Ord, K: Hash>` — the traits a type parameter is bounded by, closed
-/// under implication so `T: Ord` never needs `+ Eq` beside it.
-/// Whether one argument could match both types.
-///
-/// This is unifiability with each side's type parameters as its own variables:
-/// `(Int, String)` and `(T, T)` do *not* overlap, because no argument is both
-/// — a parameter is one variable, not a wildcard at every position it appears.
-/// The two signatures have separate parameter spaces, so a binding remembers
-/// which side it came from.
-fn overlaps(a: &Ty, b: &Ty) -> bool {
-    let mut bound: HashMap<(bool, u32), (bool, Ty)> = HashMap::new();
-    unifiable(a, true, b, false, &mut bound, 0)
-}
-
-/// Follows a parameter's bindings to whatever it stands for.
-fn settle(ty: &Ty, side: bool, bound: &HashMap<(bool, u32), (bool, Ty)>) -> (Ty, bool) {
-    let mut here = (ty.clone(), side);
-    let mut steps = 0;
-    while let Ty::Param(index) = here.0 {
-        match bound.get(&(here.1, index)) {
-            Some((from, ty)) => here = (ty.clone(), *from),
-            None => break,
-        }
-        steps += 1;
-        if steps > 64 {
-            break;
-        }
-    }
-    here
-}
-
-fn unifiable(
-    a: &Ty,
-    sa: bool,
-    b: &Ty,
-    sb: bool,
-    bound: &mut HashMap<(bool, u32), (bool, Ty)>,
-    depth: u32,
-) -> bool {
-    // A signature is finite, so this is a guard against a pathological one
-    // rather than a real recursion bound — and it errs toward "they overlap",
-    // which refuses the pair rather than admitting an ambiguous call.
-    if depth > 64 {
-        return true;
-    }
-    let (a, sa) = settle(a, sa, bound);
-    let (b, sb) = settle(b, sb, bound);
-    let next = depth + 1;
-    match (&a, &b) {
-        (Ty::Param(i), Ty::Param(j)) if sa == sb && i == j => true,
-        (Ty::Param(i), _) => {
-            bound.insert((sa, *i), (sb, b.clone()));
-            true
-        }
-        (_, Ty::Param(j)) => {
-            bound.insert((sb, *j), (sa, a.clone()));
-            true
-        }
-        // A type that already produced a diagnostic must not produce a second.
-        (Ty::Error, _) | (_, Ty::Error) => true,
-        (Ty::List(x), Ty::List(y)) => unifiable(x, sa, y, sb, bound, next),
-        (Ty::Set(x), Ty::Set(y)) | (Ty::Deque(x), Ty::Deque(y)) => {
-            unifiable(x, sa, y, sb, bound, next)
-        }
-        (Ty::Task(x), Ty::Task(y)) => unifiable(x, sa, y, sb, bound, next),
-        (Ty::Chan(x), Ty::Chan(y)) => unifiable(x, sa, y, sb, bound, next),
-        (Ty::Map(k1, v1), Ty::Map(k2, v2)) => {
-            unifiable(k1, sa, k2, sb, bound, next) && unifiable(v1, sa, v2, sb, bound, next)
-        }
-        (Ty::Tuple(x), Ty::Tuple(y)) => {
-            x.len() == y.len()
-                && x.iter()
-                    .zip(y)
-                    .all(|(x, y)| unifiable(x, sa, y, sb, bound, next))
-        }
-        (Ty::Fn(p1, r1), Ty::Fn(p2, r2)) => {
-            p1.len() == p2.len()
-                && p1
-                    .iter()
-                    .zip(p2)
-                    .all(|(x, y)| unifiable(x, sa, y, sb, bound, next))
-                && unifiable(r1, sa, r2, sb, bound, next)
-        }
-        (Ty::Struct(i, x), Ty::Struct(j, y)) => {
-            i == j
-                && x.iter()
-                    .zip(y)
-                    .all(|(x, y)| unifiable(x, sa, y, sb, bound, next))
-        }
-        (Ty::Enum(i, x), Ty::Enum(j, y)) => {
-            i == j
-                && x.iter()
-                    .zip(y)
-                    .all(|(x, y)| unifiable(x, sa, y, sb, bound, next))
-        }
-        _ => a == b,
-    }
-}
-
 fn resolve_bounds(
     generics: &[ast::GenericParam],
     diagnostics: &mut Vec<Diagnostic>,
@@ -4089,42 +3916,4 @@ pub fn key_of(name: &ast::Name) -> String {
 /// Whether a key is one [key_of] invented, rather than one somebody wrote.
 pub fn is_anonymous(key: &str) -> bool {
     key.starts_with('\0')
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn deeply_nested_linear_shapes_fit_a_small_host_stack() {
-        std::thread::Builder::new()
-            .stack_size(1024 * 1024)
-            .spawn(|| {
-                let mut world = World::new();
-                world.structs[world.range.0 as usize].is_resource = true;
-                world.refresh_resource_shapes();
-                let resource = Ty::Struct(world.range, Vec::new());
-
-                let mut wrapped = resource.clone();
-                for _ in 0..100_000 {
-                    wrapped = Ty::Enum(world.option, vec![wrapped]);
-                }
-                assert!(world.holds_resource(&wrapped));
-                while let Ty::Enum(_, mut args) = wrapped {
-                    wrapped = args.pop().expect("the test builds unary Options");
-                }
-
-                let mut buried = resource;
-                for _ in 0..100_000 {
-                    buried = Ty::List(Box::new(buried));
-                }
-                assert!(world.holds_resource(&buried));
-                while let Ty::List(inner) = buried {
-                    buried = *inner;
-                }
-            })
-            .expect("small-stack resource worker starts")
-            .join()
-            .expect("resource shape checks stay off the host stack");
-    }
 }

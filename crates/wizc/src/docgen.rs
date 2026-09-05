@@ -46,6 +46,8 @@ pub struct Module {
 /// The HTML page is a rendering of this and the `--json` output is this, so
 /// the two cannot disagree.
 pub fn collect(session: &Session, private: bool) -> Vec<Module> {
+    #[cfg(feature = "stack-profile")]
+    crate::stack_profile::sample("docs.collect");
     let world = &session.checked.world;
     let mut modules: Vec<Module> = Vec::new();
     for index in 0..session.modules.len() {
@@ -222,6 +224,8 @@ pub fn collect(session: &Session, private: bool) -> Vec<Module> {
 
 /// Renders every public item of every module to one HTML page.
 pub fn render(session: &Session, private: bool) -> String {
+    #[cfg(feature = "stack-profile")]
+    crate::stack_profile::sample("docs.render");
     let modules = collect(session, private);
     let mut page = String::new();
     page.push_str(HEAD);

@@ -23,6 +23,8 @@ const MAX_HEADER_LINE_BYTES: usize = 8 * 1024;
 const MAX_HEADER_BYTES: usize = 64 * 1024;
 
 pub fn run(input: &mut dyn BufRead, out: &mut dyn Write) -> std::io::Result<()> {
+    #[cfg(feature = "stack-profile")]
+    wizc::stack_profile::sample("service.lsp");
     let mut service = Service::new();
     let mut versions = HashMap::new();
     let mut document_uris = HashMap::new();

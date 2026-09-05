@@ -453,7 +453,7 @@ type NativeRan = (NativeObserved, NativeObserved);
 /// should die on.
 fn outcome(source: &str) -> Result<Ran, String> {
     let source = source.to_string();
-    wizc::on_big_stack(move || {
+    std::thread::spawn(move || {
         let modules =
             project::with_prelude(vec![project::analyze_source("main", "main.wzi", source)]);
         for module in &modules {
@@ -505,12 +505,14 @@ fn outcome(source: &str) -> Result<Ran, String> {
             (String::from_utf8(compiled).expect("utf-8"), vm_panic),
         ))
     })
+    .join()
+    .expect("the compiler thread finishes")
 }
 
 #[cfg(not(target_family = "wasm"))]
 fn native_outcome(source: &str) -> Result<NativeRan, String> {
     let source = source.to_string();
-    wizc::on_big_stack(move || {
+    std::thread::spawn(move || {
         let modules =
             project::with_prelude(vec![project::analyze_source("main", "main.wzi", source)]);
         for module in &modules {
@@ -581,6 +583,8 @@ fn native_outcome(source: &str) -> Result<NativeRan, String> {
         let bytecode = outcomes.pop().expect("bytecode outcome");
         Ok((bytecode, native))
     })
+    .join()
+    .expect("the compiler thread finishes")
 }
 
 /// The same, for a program the generator wrote — where anything but a run is

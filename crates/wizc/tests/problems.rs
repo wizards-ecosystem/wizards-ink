@@ -485,36 +485,39 @@ fn catalogue_solutions_pass_both_backends() {
         assert_eq!(source, formatted, "{} is not canonical", path.display());
         let label = path.display().to_string();
         let outcome =
-            std::panic::catch_unwind(move || {
-                wizc::on_big_stack(move || {
-                    let modules = project::with_prelude(vec![project::analyze_source(
-                        "main",
-                        &path.display().to_string(),
-                        source,
-                    )]);
-                    let mut diagnostics = Vec::new();
-                    for module in &modules {
-                        diagnostics.extend(module.syntax_diagnostics().iter().map(|diagnostic| {
+            std::thread::spawn(move || {
+                let modules = project::with_prelude(vec![project::analyze_source(
+                    "main",
+                    &path.display().to_string(),
+                    source,
+                )]);
+                let mut diagnostics = Vec::new();
+                for module in &modules {
+                    diagnostics.extend(
+                        module.syntax_diagnostics().iter().map(|diagnostic| {
                             format!("[{}] {}", diagnostic.code, diagnostic.message)
-                        }));
-                    }
-                    let checked = project::check_modules(&modules, 0);
-                    for tables in checked.module_tables() {
-                        diagnostics.extend(tables.diagnostics.iter().map(|diagnostic| {
+                        }),
+                    );
+                }
+                let checked = project::check_modules(&modules, 0);
+                for tables in checked.module_tables() {
+                    diagnostics.extend(
+                        tables.diagnostics.iter().map(|diagnostic| {
                             format!("[{}] {}", diagnostic.code, diagnostic.message)
-                        }));
-                    }
-                    if !diagnostics.is_empty() {
-                        return Err(diagnostics);
-                    }
-                    let units = units(&modules);
-                    let walked = interp::run_tests(&checked, &units, interp::eval::TEST_SEED, None)
-                        .map_err(|error| vec![error.to_string()])?;
-                    let compiled = vm::run_tests(&checked, &units, interp::eval::TEST_SEED, None)
-                        .map_err(|error| vec![error.to_string()])?;
-                    Ok((walked.tests, compiled.tests))
-                })
-            });
+                        }),
+                    );
+                }
+                if !diagnostics.is_empty() {
+                    return Err(diagnostics);
+                }
+                let units = units(&modules);
+                let walked = interp::run_tests(&checked, &units, interp::eval::TEST_SEED, None)
+                    .map_err(|error| vec![error.to_string()])?;
+                let compiled = vm::run_tests(&checked, &units, interp::eval::TEST_SEED, None)
+                    .map_err(|error| vec![error.to_string()])?;
+                Ok((walked.tests, compiled.tests))
+            })
+            .join();
         let (walked, compiled) = match outcome {
             Ok(Ok(tests)) => tests,
             Ok(Err(diagnostics)) => {

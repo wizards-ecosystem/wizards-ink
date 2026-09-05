@@ -45,34 +45,30 @@ fn rejects(source: &str, code: &str) {
 
 /// Runs `main` and returns its output.
 fn run(source: &str) -> String {
-    std::thread::Builder::new()
-        .stack_size(64 * 1024 * 1024)
-        .spawn({
-            let source = source.to_string();
-            move || {
-                let modules = project::with_prelude(vec![project::analyze_source(
-                    "main", "main.wzi", source,
-                )]);
-                let checked = project::check_modules(&modules, 0);
-                for table in checked.module_tables() {
-                    assert!(table.diagnostics.is_empty(), "{:?}", table.diagnostics);
-                }
-                let units: Vec<_> = modules.iter().map(|m| m.unit()).collect();
-                let mut out = Vec::new();
-                wizc::interp::run_main(
-                    &checked,
-                    &units,
-                    vec!["main".into()],
-                    wizc::interp::eval::TEST_SEED,
-                    &mut out,
-                )
-                .expect("runs");
-                String::from_utf8(out).expect("utf-8")
+    std::thread::spawn({
+        let source = source.to_string();
+        move || {
+            let modules =
+                project::with_prelude(vec![project::analyze_source("main", "main.wzi", source)]);
+            let checked = project::check_modules(&modules, 0);
+            for table in checked.module_tables() {
+                assert!(table.diagnostics.is_empty(), "{:?}", table.diagnostics);
             }
-        })
-        .expect("thread")
-        .join()
-        .expect("no panic")
+            let units: Vec<_> = modules.iter().map(|m| m.unit()).collect();
+            let mut out = Vec::new();
+            wizc::interp::run_main(
+                &checked,
+                &units,
+                vec!["main".into()],
+                wizc::interp::eval::TEST_SEED,
+                &mut out,
+            )
+            .expect("runs");
+            String::from_utf8(out).expect("utf-8")
+        }
+    })
+    .join()
+    .expect("no panic")
 }
 
 // ---- Show ----

@@ -10,6 +10,14 @@ readme = "README.md"
 keywords = ["wizzy", "compiler", "language", "effects", "type-checker"]
 categories = ["compilers", "development-tools"]
 
+[features]
+stack-profile = []
+
+[[example]]
+name = "stack_profile"
+path = "examples/stack_profile.rs"
+required-features = ["stack-profile"]
+
 [[example]]
 name = "memory_bench"
 path = "examples/memory_bench.rs"

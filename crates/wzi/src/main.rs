@@ -274,8 +274,7 @@ enum Command {
 }
 
 fn main() -> ExitCode {
-    // The remaining compiler stack contract applies to every frontend.
-    wizc::on_big_stack(move || match Cli::parse().command {
+    match Cli::parse().command {
         Command::Check {
             file,
             json,
@@ -354,7 +353,7 @@ fn main() -> ExitCode {
         Command::Serve => stdio(serve::run),
         Command::Lsp => stdio(lsp::run),
         Command::Mcp { root } => stdio(|input, out| mcp::run(&root, input, out)),
-    })
+    }
 }
 
 /// Runs one of the stdio frontends until its client hangs up.

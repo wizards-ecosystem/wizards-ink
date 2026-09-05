@@ -8,15 +8,6 @@ use wizc::interp::{self, ModuleUnit};
 use wizc::project::{self, ModuleData};
 use wizc::vm;
 
-fn on_big_stack<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
-    std::thread::Builder::new()
-        .stack_size(512 * 1024 * 1024)
-        .spawn(f)
-        .expect("thread")
-        .join()
-        .expect("no overflow")
-}
-
 fn units(modules: &[ModuleData]) -> Vec<ModuleUnit<'_>> {
     modules.iter().map(|m| m.unit()).collect()
 }
@@ -36,7 +27,7 @@ fn run(
     args: Vec<String>,
     walk: bool,
 ) -> ((String, String), (String, String)) {
-    on_big_stack(move || {
+    std::thread::spawn(move || {
         let modules: Vec<ModuleData> = sources
             .iter()
             .map(|(name, source)| {
@@ -89,6 +80,8 @@ fn run(
             (String::from_utf8(compiled).expect("utf-8"), vm_panic),
         )
     })
+    .join()
+    .expect("no overflow")
 }
 
 /// Asserts both backends agree, and returns what they printed.
@@ -221,7 +214,7 @@ fn native_run_mode(
 #[cfg(not(target_family = "wasm"))]
 fn vm_run_counted(source: &str) -> ((String, String), wizc::memory::RuntimeCounters) {
     let source = source.to_string();
-    on_big_stack(move || {
+    std::thread::spawn(move || {
         let modules =
             project::with_prelude(vec![project::analyze_source("main", "main.wzi", source)]);
         let checked = project::check_modules(&modules, 0);
@@ -258,6 +251,8 @@ fn vm_run_counted(source: &str) -> ((String, String), wizc::memory::RuntimeCount
         drop(driver);
         ((String::from_utf8(stdout).expect("utf-8"), panic), counters)
     })
+    .join()
+    .expect("no overflow")
 }
 
 #[cfg(not(target_family = "wasm"))]
@@ -1159,7 +1154,7 @@ fn every_test_block_agrees() {
         for path in corpus(version) {
             let stem = path.file_stem().unwrap().to_string_lossy().to_string();
             let source = std::fs::read_to_string(&path).expect("readable example");
-            let (walked, compiled) = on_big_stack(move || {
+            let (walked, compiled) = std::thread::spawn(move || {
                 let modules =
                     project::with_prelude(vec![project::analyze_source(&stem, "x.wzi", source)]);
                 let checked = project::check_modules(&modules, 0);
@@ -1170,7 +1165,9 @@ fn every_test_block_agrees() {
                 let compiled = vm::run_tests(&checked, &units, wizc::interp::eval::TEST_SEED, None)
                     .expect("program is executable");
                 (walked.tests, compiled.tests)
-            });
+            })
+            .join()
+            .expect("no overflow");
             // A test the tree-walker refuses because it needs the VM is not a
             // disagreement: the reference backend is frozen short of green
             // threads on purpose.
@@ -1198,7 +1195,7 @@ fn every_test_block_agrees() {
 
 #[test]
 fn return_exits_a_test_body_on_both_backends() {
-    let (walked, compiled) = on_big_stack(|| {
+    let (walked, compiled) = std::thread::spawn(|| {
         let modules = project::with_prelude(vec![project::analyze_source(
             "main",
             "main.wzi",
@@ -1215,7 +1212,9 @@ fn return_exits_a_test_body_on_both_backends() {
             vm::run_tests(&checked, &units, interp::eval::TEST_SEED, None)
                 .expect("program is executable"),
         )
-    });
+    })
+    .join()
+    .expect("no overflow");
     assert_eq!(walked.passed(), 2);
     assert_eq!(walked.tests, compiled.tests);
 }

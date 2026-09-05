@@ -9,6 +9,8 @@ pub(super) enum Step<'a> {
 
 impl<'a> Compiler<'a> {
     pub(super) fn walk_expr(&mut self, expr: ExprId, dst: Reg) {
+        #[cfg(feature = "stack-profile")]
+        crate::stack_profile::sample("vm.compile");
         let boundary = self.work.len();
         self.schedule_expr(expr, dst);
         while self.work.len() > boundary {

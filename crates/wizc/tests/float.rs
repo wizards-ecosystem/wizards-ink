@@ -6,7 +6,7 @@ type Run = (String, String);
 
 fn both(source: &str) -> (Run, Run) {
     let source = source.to_string();
-    wizc::on_big_stack(move || {
+    std::thread::spawn(move || {
         let modules =
             project::with_prelude(vec![project::analyze_source("main", "main.wzi", source)]);
         for module in &modules {
@@ -40,6 +40,8 @@ fn both(source: &str) -> (Run, Run) {
             (String::from_utf8(compiled).expect("UTF-8 output"), vm_panic),
         )
     })
+    .join()
+    .expect("the compiler thread finishes")
 }
 
 fn output(source: &str) -> String {

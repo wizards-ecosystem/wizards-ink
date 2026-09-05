@@ -127,6 +127,8 @@ impl Arena {
     }
 
     pub fn render(&self, root: DocId, width: usize) -> String {
+        #[cfg(feature = "stack-profile")]
+        crate::stack_profile::sample("fmt.render");
         let mut out = String::new();
         let mut col = 0usize;
         let mut stack: Vec<(usize, Mode, DocId)> = vec![(0, Mode::Break, root)];

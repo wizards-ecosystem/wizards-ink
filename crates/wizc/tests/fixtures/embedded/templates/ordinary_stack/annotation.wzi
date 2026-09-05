@@ -1,0 +1,5 @@
+fn inspect(value: __TYPE__) {
+    let _ = value
+}
+
+fn main() {}

@@ -13,6 +13,8 @@ use crate::queries::{ParamRule, ParamType, QUERIES, Service};
 use crate::wire::{Line, MAX_MESSAGE_BYTES};
 
 pub fn run(input: &mut dyn BufRead, out: &mut dyn Write) -> std::io::Result<()> {
+    #[cfg(feature = "stack-profile")]
+    wizc::stack_profile::sample("service.serve");
     run_with_limit(input, out, MAX_MESSAGE_BYTES)
 }
 

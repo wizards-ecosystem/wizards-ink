@@ -47,6 +47,8 @@ const FLAT_WIDTH: usize = 1 << 24;
 /// Formats a source file. Refuses on lexical or syntax errors: a formatter that
 /// guesses at broken input rewrites programs nobody wrote.
 pub fn format(source: &str) -> Result<String, Vec<Diagnostic>> {
+    #[cfg(feature = "stack-profile")]
+    crate::stack_profile::sample("fmt.build");
     // An empty file is already in canonical form: adding a newline to nothing
     // is a change nobody asked for.
     if source.trim().is_empty() {

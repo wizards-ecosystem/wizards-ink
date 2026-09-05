@@ -156,28 +156,42 @@ impl Table {
     }
 
     fn of(&self, ty: &Ty) -> Formula {
-        match ty {
-            // Anything that can be empty is inhabited whatever it holds,
-            // which is why `List<Node>` is how a tree gets written.
-            Ty::List(_) | Ty::Map(_, _) | Ty::Set(_) | Ty::Deque(_) | Ty::Heap(_) | Ty::Chan(_) => {
-                Formula::always()
-            }
-            // A function value need not be called, and a task handle need not
-            // be joined.
-            Ty::Fn(_, _) | Ty::Task(_) => Formula::always(),
-            Ty::Never => Formula::never(),
-            Ty::Tuple(elems) => elems
-                .iter()
-                .fold(Formula::always(), |acc, t| acc.and(self.of(t))),
-            Ty::Struct(id, args) => self.structs[id.0 as usize].apply(&self.args(args)),
-            Ty::Enum(id, args) => self.enums[id.0 as usize].apply(&self.args(args)),
-            Ty::Param(index) => Formula::param(*index),
-            _ => Formula::always(),
+        enum Step<'a> {
+            Enter(&'a Ty),
+            Tuple(usize),
+            Apply(&'a Formula, usize),
         }
-    }
-
-    fn args(&self, args: &[Ty]) -> Vec<Formula> {
-        args.iter().map(|t| self.of(t)).collect()
+        let mut pending = vec![Step::Enter(ty)];
+        let mut values = Vec::new();
+        while let Some(step) = pending.pop() {
+            match step {
+                Step::Enter(Ty::Never) => values.push(Formula::never()),
+                Step::Enter(Ty::Param(index)) => values.push(Formula::param(*index)),
+                Step::Enter(Ty::Tuple(elems)) => {
+                    pending.push(Step::Tuple(values.len()));
+                    pending.extend(elems.iter().rev().map(Step::Enter));
+                }
+                Step::Enter(Ty::Struct(id, args)) => {
+                    pending.push(Step::Apply(&self.structs[id.0 as usize], values.len()));
+                    pending.extend(args.iter().rev().map(Step::Enter));
+                }
+                Step::Enter(Ty::Enum(id, args)) => {
+                    pending.push(Step::Apply(&self.enums[id.0 as usize], values.len()));
+                    pending.extend(args.iter().rev().map(Step::Enter));
+                }
+                Step::Enter(_) => values.push(Formula::always()),
+                Step::Tuple(start) => {
+                    let result = values.drain(start..).fold(Formula::always(), Formula::and);
+                    values.push(result);
+                }
+                Step::Apply(formula, start) => {
+                    let result = formula.apply(&values[start..]);
+                    values.truncate(start);
+                    values.push(result);
+                }
+            }
+        }
+        values.pop().expect("an inhabitation formula")
     }
 }
 
@@ -258,4 +272,72 @@ fn replace(slot: &mut Formula, next: Formula) -> bool {
 fn slot(module: u32, len: usize) -> Option<usize> {
     let slot = (module as usize).checked_sub(STD_MODULES)?;
     (slot < len).then_some(slot)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::check::types::{EnumId, StructId};
+
+    #[test]
+    fn mixed_type_formulas_fit_an_ordinary_stack() {
+        std::thread::spawn(|| {
+            let table = Table {
+                structs: vec![Formula::param(0)],
+                enums: vec![Formula::param(0)],
+            };
+            let mut ty = Ty::Param(7);
+            for index in 0..20_000 {
+                ty = match index % 3 {
+                    0 => Ty::Tuple(vec![ty]),
+                    1 => Ty::Struct(StructId(0), vec![ty]),
+                    _ => Ty::Enum(EnumId(0), vec![ty]),
+                };
+            }
+            assert_eq!(table.of(&ty), Formula::param(7));
+        })
+        .join()
+        .expect("inhabitation traverses type arguments on the heap");
+    }
+
+    #[test]
+    fn argument_substitution_and_widening_keep_formula_semantics() {
+        let table = Table {
+            structs: vec![Formula::param(0).or(Formula::param(1))],
+            enums: vec![Formula::param(1)],
+        };
+        assert_eq!(table.of(&Ty::Tuple(Vec::new())), Formula::always());
+        assert_eq!(
+            table.of(&Ty::Enum(EnumId(0), Vec::new())),
+            Formula::always()
+        );
+        assert_eq!(
+            table.of(&Ty::Enum(EnumId(0), vec![Ty::Never, Ty::Param(3)])),
+            Formula::param(3),
+        );
+        assert_eq!(
+            table.of(&Ty::Struct(StructId(0), vec![Ty::Never, Ty::Param(2)])),
+            Formula::param(2),
+        );
+        assert_eq!(
+            table.of(&Ty::Fn(vec![Ty::Never], Box::new(Ty::Never))),
+            Formula::always(),
+        );
+        let choices: Vec<Ty> = (0..6)
+            .map(|index| {
+                Ty::Struct(
+                    StructId(0),
+                    vec![Ty::Param(index * 2), Ty::Param(index * 2 + 1)],
+                )
+            })
+            .collect();
+        assert_eq!(
+            table.of(&Ty::Tuple(choices[..5].to_vec())).0.len(),
+            MAX_CLAUSES
+        );
+        assert_eq!(table.of(&Ty::Tuple(choices.clone())), Formula::always());
+        let mut impossible = choices;
+        impossible.push(Ty::Never);
+        assert_eq!(table.of(&Ty::Tuple(impossible)), Formula::never());
+    }
 }

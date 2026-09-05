@@ -4,15 +4,6 @@ use wizc::interp::{self, ModuleUnit};
 use wizc::project::{self, ModuleData};
 use wizc::vm;
 
-fn on_big_stack<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
-    std::thread::Builder::new()
-        .stack_size(64 * 1024 * 1024)
-        .spawn(f)
-        .expect("interpreter thread")
-        .join()
-        .expect("interpreter thread completes")
-}
-
 fn analyze(sources: &[(&str, &str)]) -> Vec<ModuleData> {
     project::with_prelude(
         sources
@@ -30,7 +21,7 @@ fn units(modules: &[ModuleData]) -> Vec<ModuleUnit<'_>> {
 
 /// Checks and runs `fn main()`; returns (run result, captured stdout).
 fn run_on_vm(sources: Vec<(String, String)>, args: Vec<String>) -> (Result<(), String>, String) {
-    on_big_stack(move || {
+    std::thread::spawn(move || {
         let refs: Vec<(&str, &str)> = sources
             .iter()
             .map(|(n, s)| (n.as_str(), s.as_str()))
@@ -48,10 +39,12 @@ fn run_on_vm(sources: Vec<(String, String)>, args: Vec<String>) -> (Result<(), S
         );
         (result, String::from_utf8(out).expect("utf-8 output"))
     })
+    .join()
+    .expect("interpreter thread completes")
 }
 
 fn run_modules(sources: Vec<(String, String)>, args: Vec<String>) -> (Result<(), String>, String) {
-    on_big_stack(move || {
+    std::thread::spawn(move || {
         let refs: Vec<(&str, &str)> = sources
             .iter()
             .map(|(n, s)| (n.as_str(), s.as_str()))
@@ -76,6 +69,8 @@ fn run_modules(sources: Vec<(String, String)>, args: Vec<String>) -> (Result<(),
         );
         (result, String::from_utf8(out).expect("utf-8 output"))
     })
+    .join()
+    .expect("interpreter thread completes")
 }
 
 fn run(source: &str) -> (Result<(), String>, String) {
@@ -168,7 +163,7 @@ fn corpus_test_blocks(version: &str) -> usize {
     for path in corpus(version) {
         let stem = path.file_stem().unwrap().to_string_lossy().to_string();
         let source = std::fs::read_to_string(&path).expect("readable example");
-        let outcome = on_big_stack(move || {
+        let outcome = std::thread::spawn(move || {
             let modules = analyze(&[(&stem, &source)]);
             let checked = project::check_modules(&modules, 0);
             let units = units(&modules);
@@ -192,7 +187,9 @@ fn corpus_test_blocks(version: &str) -> usize {
                 .cloned()
                 .collect();
             (outcome.passed(), failures)
-        });
+        })
+        .join()
+        .expect("interpreter thread completes");
         assert!(outcome.1.is_empty(), "failed tests: {:?}", outcome.1);
         total += outcome.0;
     }

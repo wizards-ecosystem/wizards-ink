@@ -23,6 +23,8 @@ pub mod project;
 pub mod repl;
 pub mod runtime;
 pub mod span;
+#[cfg(feature = "stack-profile")]
+pub mod stack_profile;
 pub mod syntax;
 pub mod vm;
 
@@ -36,14 +38,3 @@ pub use db::{
     lower_source, parse,
 };
 pub use salsa::Setter;
-
-/// Runs under the compiler's remaining oversized-stack contract.
-/// G-020 retires this after all compiler paths pass the ordinary-stack gate.
-pub fn on_big_stack<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
-    std::thread::Builder::new()
-        .stack_size(256 * 1024 * 1024)
-        .spawn(f)
-        .expect("a thread for the compiler")
-        .join()
-        .expect("the compiler thread finishes")
-}

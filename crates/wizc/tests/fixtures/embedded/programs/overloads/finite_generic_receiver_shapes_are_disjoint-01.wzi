@@ -1,0 +1,12 @@
+fn classify<T>(value: (T, List<T>)) -> Int {
+    1
+}
+
+fn classify<T>(value: (List<T>, T)) -> Int {
+    2
+}
+
+fn main() uses io {
+    print("{classify((1, [1]))}")
+    print("{classify(([1], 1))}")
+}

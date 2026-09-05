@@ -621,18 +621,9 @@ impl<'a> Vm<'a> {
             #[cfg(not(target_family = "wasm"))]
             native_suppressed_pc: None,
         });
-        loop {
-            match self.step() {
-                Ok(Some(_)) if self.frames.is_empty() => break,
-                Ok(_) => {}
-                Err(panic) => {
-                    self.unwind_frames();
-                    Rc::make_mut(&mut self.stack).pop();
-                    return Err(panic);
-                }
-            }
-        }
+        let result = self.run_scheduled(Site { module, span });
         Rc::make_mut(&mut self.stack).pop();
+        result?;
         Ok(self
             .saved_main
             .take()
@@ -1086,6 +1077,10 @@ impl<'a> Vm<'a> {
             Site { module, span },
             CallAdmission::Guest,
         )?;
+        self.run_scheduled(Site { module, span })
+    }
+
+    fn run_scheduled(&mut self, root_site: Site) -> Trap<Value> {
         loop {
             if let Some(panic) = self.root_failure.take() {
                 return Err(panic);
@@ -1095,7 +1090,7 @@ impl<'a> Vm<'a> {
                     if self.current == 0 {
                         return Ok(value);
                     }
-                    let site = Site { module, span };
+                    let site = root_site;
                     if self.task(self.current).cancelling {
                         let panic = self.cancellation(site);
                         self.fail_task(panic)?;

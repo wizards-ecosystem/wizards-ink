@@ -81,6 +81,8 @@ impl Built {
 
 impl Lowerer<'_> {
     pub(super) fn walk(&mut self, input: Input) -> Built {
+        #[cfg(feature = "stack-profile")]
+        crate::stack_profile::sample("lower.walk");
         let boundary = self.pending.len();
         let results = self.completed.len();
         self.pending.push(Step::Enter(input));

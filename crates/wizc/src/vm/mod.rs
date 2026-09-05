@@ -38,6 +38,8 @@ pub fn run_main(
     seed: u64,
     out: &mut dyn Write,
 ) -> Result<(), String> {
+    #[cfg(feature = "stack-profile")]
+    crate::stack_profile::sample("vm.run");
     let mut stderr = Vec::new();
     let launch = crate::authority::Launch::unflagged(checked);
     let mut driver = crate::runtime::ProductionDriver::new(args, seed, out, &mut stderr);

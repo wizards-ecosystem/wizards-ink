@@ -21,6 +21,11 @@ use crate::interp::value::{
 use crate::vm::Program;
 use crate::vm::code::{Body, BodyId, Callee, CaptureSrc, Op, Proj, Reg, Root, ScalarType};
 
+mod preparation;
+use preparation::{
+    borrowed_list_origin, nonnegative_at, nonnegative_remainder_bound, scalar_kind_at,
+};
+
 type NativeFn = unsafe extern "C" fn(*mut NativeState, *mut i64, *mut NativeExit);
 
 const EXIT_VALUE: i32 = std::mem::offset_of!(NativeExit, value) as i32;
@@ -4240,6 +4245,8 @@ pub struct NativeProgram {
 
 impl NativeProgram {
     pub fn compile(program: &Program) -> Result<Self, String> {
+        #[cfg(feature = "stack-profile")]
+        crate::stack_profile::sample("native.prepare");
         let mut flags = settings::builder();
         flags
             .set("use_colocated_libcalls", "false")
@@ -5776,107 +5783,6 @@ fn assigned_reg(op: Op) -> Option<Reg> {
     op.assigned_reg()
 }
 
-fn scalar_kind_at(body: &Body, before: usize, reg: Reg) -> Option<ScalarKind> {
-    fn visit(
-        body: &Body,
-        before: usize,
-        reg: Reg,
-        visiting: &mut Vec<(usize, Reg)>,
-    ) -> Option<ScalarKind> {
-        let shape_changes = body.code.iter().copied().any(|op| {
-            matches!(
-                op,
-                Op::VariantRef(dst, _, _)
-                    | Op::TakeProject(dst, _, _)
-                    | Op::Call(dst, _, _, _, _)
-                    if dst == reg
-            )
-        });
-        if !shape_changes && let Some(kind) = body.scalar_types[reg as usize] {
-            return Some(kind.into());
-        }
-        if visiting.contains(&(before, reg)) {
-            return None;
-        }
-        visiting.push((before, reg));
-        let definitions = reaching_assignments(body, before, reg);
-        let mut found = if entry_reaches_without_assignment(body, before, reg) {
-            if reg >= body.params {
-                visiting.pop();
-                return None;
-            }
-            let Some(kind) = body.scalar_types[reg as usize] else {
-                visiting.pop();
-                return None;
-            };
-            Some(kind.into())
-        } else {
-            None
-        };
-        for (at, op) in definitions {
-            let kind = if let Some(kind) = body.scalar_results[at] {
-                kind.into()
-            } else {
-                match op {
-                    Op::Int(..)
-                    | Op::AddInt(..)
-                    | Op::SubInt(..)
-                    | Op::MulInt(..)
-                    | Op::DivInt(..)
-                    | Op::RemInt(..)
-                    | Op::AddIntImm(..)
-                    | Op::SubIntImm(..)
-                    | Op::MulIntImm(..)
-                    | Op::DivIntImm(..)
-                    | Op::RemIntImm(..)
-                    | Op::NegInt(..)
-                    | Op::IncrementInt(..)
-                    | Op::IterLen(..) => ScalarKind::Int,
-                    Op::Float(..)
-                    | Op::AddFloat(..)
-                    | Op::SubFloat(..)
-                    | Op::MulFloat(..)
-                    | Op::DivFloat(..)
-                    | Op::RemFloat(..)
-                    | Op::NegFloat(..) => ScalarKind::Float,
-                    Op::Bool(..)
-                    | Op::Not(..)
-                    | Op::Eq(..)
-                    | Op::Ne(..)
-                    | Op::Lt(..)
-                    | Op::Le(..)
-                    | Op::Gt(..)
-                    | Op::Ge(..)
-                    | Op::IsVariant(..) => ScalarKind::Bool,
-                    Op::Unit(..) => ScalarKind::Unit,
-                    Op::Dup(_, src)
-                    | Op::Move(_, src)
-                    | Op::Load(_, Root::Local(src))
-                    | Op::Borrow(_, Root::Local(src))
-                    | Op::TakeLoad(_, Root::Local(src))
-                    | Op::Store(Root::Local(_), src)
-                    | Op::TakeStore(Root::Local(_), src) => visit(body, at, src, visiting)?,
-                    _ => {
-                        visiting.pop();
-                        return None;
-                    }
-                }
-            };
-            match found {
-                Some(existing) if existing != kind => {
-                    visiting.pop();
-                    return None;
-                }
-                _ => found = Some(kind),
-            }
-        }
-        visiting.pop();
-        found
-    }
-
-    visit(body, before, reg, &mut Vec::new())
-}
-
 fn reaches_without_assignment(body: &Body, from: usize, target: usize, reg: Reg) -> bool {
     let mut seen = vec![false; body.code.len()];
     let mut work = vec![from];
@@ -6112,96 +6018,6 @@ fn guaranteed_tree_value(
     false
 }
 
-fn nonnegative_at(body: &Body, before: usize, reg: Reg) -> bool {
-    fn visit(body: &Body, before: usize, reg: Reg, visiting: &mut Vec<(usize, Reg)>) -> bool {
-        if entry_reaches_without_assignment(body, before, reg) {
-            return false;
-        }
-        if visiting.contains(&(before, reg)) {
-            return true;
-        }
-        visiting.push((before, reg));
-        let definitions = reaching_assignments(body, before, reg);
-        let result = !definitions.is_empty()
-            && definitions.into_iter().all(|(at, op)| match op {
-                Op::Int(_, value) => value >= 0,
-                Op::Dup(_, src)
-                | Op::Move(_, src)
-                | Op::Load(_, Root::Local(src))
-                | Op::Borrow(_, Root::Local(src))
-                | Op::TakeLoad(_, Root::Local(src))
-                | Op::Store(Root::Local(_), src)
-                | Op::TakeStore(Root::Local(_), src)
-                | Op::IncrementInt(src, _) => visit(body, at, src, visiting),
-                Op::AddInt(_, a, b) | Op::MulInt(_, a, b) => {
-                    visit(body, at, a, visiting) && visit(body, at, b, visiting)
-                }
-                Op::AddIntImm(_, src, value) | Op::MulIntImm(_, src, value) if value >= 0 => {
-                    visit(body, at, src, visiting)
-                }
-                Op::SubIntImm(_, src, value) if value <= 0 => visit(body, at, src, visiting),
-                Op::RemIntImm(_, src, divisor) if divisor > 0 => visit(body, at, src, visiting),
-                _ => false,
-            });
-        visiting.pop();
-        result
-    }
-
-    visit(body, before, reg, &mut Vec::new())
-}
-
-fn nonnegative_remainder_bound(body: &Body, before: usize, reg: Reg) -> Option<u64> {
-    fn visit(
-        body: &Body,
-        before: usize,
-        reg: Reg,
-        visiting: &mut Vec<(usize, Reg)>,
-    ) -> Option<u64> {
-        if visiting.contains(&(before, reg)) || entry_reaches_without_assignment(body, before, reg)
-        {
-            return None;
-        }
-        visiting.push((before, reg));
-        let definitions = reaching_assignments(body, before, reg);
-        let mut result = None;
-        for (at, op) in definitions {
-            let bound = match op {
-                Op::Int(_, value) if value >= 0 => Some(value as u64),
-                Op::RemIntImm(_, src, divisor) if divisor > 0 && nonnegative_at(body, at, src) => {
-                    Some(divisor as u64 - 1)
-                }
-                Op::AddIntImm(_, src, immediate) if immediate >= 0 => {
-                    visit(body, at, src, visiting)
-                        .and_then(|bound| bound.checked_add(immediate as u64))
-                        .filter(|bound| *bound <= i64::MAX as u64)
-                }
-                Op::MulIntImm(_, src, immediate) if immediate >= 0 => {
-                    visit(body, at, src, visiting)
-                        .and_then(|bound| bound.checked_mul(immediate as u64))
-                        .filter(|bound| *bound <= i64::MAX as u64)
-                }
-                Op::Dup(_, src)
-                | Op::Move(_, src)
-                | Op::Load(_, Root::Local(src))
-                | Op::Borrow(_, Root::Local(src))
-                | Op::TakeLoad(_, Root::Local(src))
-                | Op::Store(Root::Local(_), src)
-                | Op::TakeStore(Root::Local(_), src) => visit(body, at, src, visiting),
-                _ => None,
-            };
-            let Some(bound) = bound else {
-                visiting.pop();
-                return None;
-            };
-            result = Some(result.map_or(bound, |current: u64| current.max(bound)));
-        }
-        visiting.pop();
-        result
-    }
-
-    visit(body, before, reg, &mut Vec::new())
-}
-
 #[derive(Clone, Copy)]
 struct ListGuard {
     owner: Reg,
@@ -6221,33 +6037,6 @@ fn can_reach(body: &Body, from: usize, target: usize) -> bool {
         work.extend(op_successors(body, pc));
     }
     false
-}
-
-fn borrowed_list_origin(body: &Body, before: usize, reg: Reg) -> Option<(usize, Reg)> {
-    fn visit(
-        body: &Body,
-        before: usize,
-        reg: Reg,
-        visiting: &mut Vec<(usize, Reg)>,
-    ) -> Option<(usize, Reg)> {
-        if visiting.contains(&(before, reg)) {
-            return None;
-        }
-        visiting.push((before, reg));
-        let Some((at, op)) = unique_reaching_assignment(body, before, reg) else {
-            visiting.pop();
-            return None;
-        };
-        let origin = match op {
-            Op::Borrow(_, Root::Local(owner)) => Some((at, owner)),
-            Op::Dup(_, src) | Op::Move(_, src) => visit(body, at, src, visiting),
-            _ => None,
-        };
-        visiting.pop();
-        origin
-    }
-
-    visit(body, before, reg, &mut Vec::new())
 }
 
 fn borrowed_list_owner(body: &Body, before: usize, reg: Reg) -> Option<Reg> {
@@ -11307,7 +11096,7 @@ mod tests {
             .expect("deep tree conversion stays on the explicit worklists");
     }
 
-    fn program(code: Vec<Op>, registers: u32) -> Program {
+    pub(super) fn program(code: Vec<Op>, registers: u32) -> Program {
         Program {
             bodies: vec![Body {
                 name: "test".to_string(),

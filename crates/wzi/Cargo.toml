@@ -10,6 +10,14 @@ readme = "README.md"
 keywords = ["wizzy", "cli", "compiler", "language", "toolchain"]
 categories = ["command-line-utilities", "development-tools", "compilers"]
 
+[features]
+stack-profile = ["wizc/stack-profile"]
+
+[[example]]
+name = "stack_profile"
+path = "examples/stack_profile.rs"
+required-features = ["stack-profile"]
+
 [dependencies]
 wizc.workspace = true
 clap.workspace = true

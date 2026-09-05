@@ -101,6 +101,8 @@ pub(super) struct LoopState {
 
 impl<'a> Builder<'a> {
     pub(super) fn walk(&mut self, node: NodeId, emit: Emit) -> DocId {
+        #[cfg(feature = "stack-profile")]
+        crate::stack_profile::sample("fmt.walk");
         let boundary = self.pending.len();
         let results = self.completed.len();
         self.emit(node, emit);

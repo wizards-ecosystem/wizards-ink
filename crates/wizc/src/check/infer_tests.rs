@@ -1,6 +1,6 @@
 use super::*;
 
-fn append_expr(ast: &mut ast::Module, kind: ExprKind) -> ExprId {
+pub(super) fn append_expr(ast: &mut ast::Module, kind: ExprKind) -> ExprId {
     let expr = ExprId(ast.exprs.len() as u32);
     ast.exprs.push(ast::Expr {
         kind,
@@ -172,7 +172,7 @@ fn deep_recovery_and_access_walks_keep_source_order_on_a_default_thread() {
     .unwrap();
 }
 
-fn with_pair(test: impl for<'a> FnOnce(&mut Checker<'a>, &mut Checker<'a>)) {
+pub(super) fn with_pair(test: impl for<'a> FnOnce(&mut Checker<'a>, &mut Checker<'a>)) {
     let world = World::new();
     let mut ast = ast::Module::default();
     ast.exprs.push(ast::Expr {
@@ -195,7 +195,7 @@ fn with_pair(test: impl for<'a> FnOnce(&mut Checker<'a>, &mut Checker<'a>)) {
     right.assert_settled();
 }
 
-fn mutate(checker: &mut Checker<'_>, step: usize) {
+pub(super) fn mutate(checker: &mut Checker<'_>, step: usize) {
     let span = Span::new(10, 20);
     match step {
         0 => {
@@ -427,110 +427,4 @@ fn nested_transactions_retain_the_enclosing_candidate_history_without_copying() 
         });
         checker.assert_same(untouched);
     });
-}
-
-#[test]
-fn seeded_candidate_orders_match_a_checker_that_never_probed() {
-    let source = include_str!("../../tests/fixtures/inference-transactions.wzi");
-    let module = crate::project::analyze_source("main", "main.wzi", source.to_owned());
-    assert!(
-        module.syntax_diagnostics().is_empty(),
-        "{:?}",
-        module.syntax_diagnostics()
-    );
-    let ast = &module.lowered.module;
-    let checked = crate::check::check_program(&[("main".to_owned(), ast)], 0);
-    assert!(
-        checked.tables(checked.entry).diagnostics.is_empty(),
-        "{:?}",
-        checked.tables(checked.entry).diagnostics
-    );
-    let main = checked.main_entry().unwrap().function;
-    let info = checked.world.fn_info(main);
-    let ExprKind::Block(block) = &ast.expr(info.body).kind else {
-        panic!("main block")
-    };
-    let ast::StmtKind::Let { value, .. } = block.stmts[2].kind else {
-        panic!("call binding")
-    };
-    let ExprKind::MethodCall { base, args, .. } = &ast.expr(value).kind else {
-        panic!("method call")
-    };
-    let targets: Vec<_> = ["integer", "text", "flag", "extra"]
-        .iter()
-        .map(|name| {
-            let id = checked.world.module(checked.entry).values[*name].fns()[0];
-            CallTarget::Fn(id)
-        })
-        .collect();
-    for seed in 1..=64u64 {
-        let mut probed_tables = ModuleTables::default();
-        let mut fresh_tables = ModuleTables::default();
-        let make = |tables| {
-            let mut checker = Checker::new(
-                &checked.world,
-                checked.entry,
-                ast,
-                &checked.const_tys,
-                tables,
-                vec![],
-                vec![],
-            );
-            checker.push_body(info.body, Ty::unit(), false);
-            checker.push_scope(ast.expr(info.body).span);
-            for stmt in &block.stmts[..2] {
-                walk::Walk::run(&mut checker, |walk| walk.statement(stmt.clone()));
-            }
-            checker.infer_expr(*base, None);
-            checker
-        };
-        let mut checker = make(&mut probed_tables);
-        let mut fresh = make(&mut fresh_tables);
-        let receiver_ty = checker.expr_tys.last().unwrap().1.clone();
-        let mut order = targets.clone();
-        let mut random = seed;
-        for i in (1..order.len()).rev() {
-            random ^= random << 13;
-            random ^= random >> 7;
-            random ^= random << 17;
-            order.swap(i, random as usize % (i + 1));
-        }
-        let mut viable = Vec::new();
-        for target in order {
-            let outcome = checker.probe_call(|candidate| {
-                candidate.check_fn_call(
-                    value,
-                    target,
-                    args,
-                    Some(CallReceiver::Known(*base, receiver_ty.clone())),
-                    ast.expr(value).span,
-                );
-            });
-            checker.assert_same(&fresh);
-            if outcome.is_possible() {
-                viable.push(target);
-            }
-        }
-        assert_eq!(viable, vec![targets[0]], "seed {seed}");
-        for current in [&mut checker, &mut fresh] {
-            current.check_fn_call(
-                value,
-                targets[0],
-                args,
-                Some(CallReceiver::Known(*base, receiver_ty.clone())),
-                ast.expr(value).span,
-            );
-        }
-        checker.assert_same(&fresh);
-        assert!(!checker.tables.iter_slots.is_empty());
-        checker.assert_settled();
-        fresh.assert_settled();
-        checker.pop_scope();
-        checker.pop_body();
-        checker.finish();
-        fresh.pop_scope();
-        fresh.pop_body();
-        fresh.finish();
-        assert_eq!(probed_tables, fresh_tables, "final tables for seed {seed}");
-    }
 }

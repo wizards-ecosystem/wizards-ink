@@ -1,0 +1,4 @@
+fn main() {
+__BINDINGS__
+    let _ = value511
+}

@@ -5,7 +5,7 @@ use wizc::vm::code::{Callee, Op};
 
 fn both(source: &str) -> ((String, String), (String, String)) {
     let source = source.to_string();
-    wizc::on_big_stack(move || {
+    std::thread::spawn(move || {
         let modules =
             project::with_prelude(vec![project::analyze_source("main", "main.wzi", source)]);
         for module in &modules {
@@ -39,6 +39,8 @@ fn both(source: &str) -> ((String, String), (String, String)) {
             (String::from_utf8(compiled).expect("UTF-8 output"), vm_panic),
         )
     })
+    .join()
+    .expect("the compiler thread finishes")
 }
 
 fn output(source: &str) -> String {
@@ -50,7 +52,7 @@ fn output(source: &str) -> String {
 
 fn main_range_constructions(source: &str) -> usize {
     let source = source.to_string();
-    wizc::on_big_stack(move || {
+    std::thread::spawn(move || {
         let modules =
             project::with_prelude(vec![project::analyze_source("main", "main.wzi", source)]);
         let checked = project::check_modules(&modules, 0);
@@ -74,6 +76,8 @@ fn main_range_constructions(source: &str) -> usize {
             .filter(|op| matches!(op, Op::Call(_, Callee::Struct(id), ..) if *id == range))
             .count()
     })
+    .join()
+    .expect("the compiler thread finishes")
 }
 
 #[test]

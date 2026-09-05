@@ -1,6 +1,8 @@
+mod debug;
+mod drop;
 mod walk;
 
-use walk::{Rewrite, discard, rebuild};
+use walk::{Rewrite, rebuild};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct StructId(pub u32);
@@ -20,7 +22,6 @@ pub struct BuiltinId(pub u32);
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct ModuleId(pub u32);
 
-#[derive(Debug)]
 pub enum Ty {
     Int,
     Float,
@@ -49,6 +50,10 @@ pub enum Ty {
 }
 
 impl Ty {
+    pub(crate) fn take(&mut self) -> Ty {
+        std::mem::replace(self, Ty::Error)
+    }
+
     pub fn unit() -> Ty {
         Ty::Tuple(Vec::new())
     }
@@ -114,10 +119,9 @@ impl Unifier {
         );
         while self.trail.len() > checkpoint.trail {
             let (var, binding) = self.trail.pop().expect("a binding after the checkpoint");
-            let discarded = std::mem::replace(&mut self.bindings[var as usize], binding);
-            discard(discarded);
+            self.bindings[var as usize] = binding;
         }
-        discard(self.bindings.drain(checkpoint.bindings..).flatten());
+        self.bindings.truncate(checkpoint.bindings);
         self.transactions -= 1;
         debug_assert!(self.transactions > 0 || self.trail.is_empty());
     }
@@ -132,7 +136,7 @@ impl Unifier {
         debug_assert!(self.transactions > 0);
         self.transactions -= 1;
         if self.transactions == 0 {
-            discard(self.trail.drain(..).filter_map(|(_, binding)| binding));
+            self.trail.clear();
         }
     }
 
@@ -234,10 +238,7 @@ impl Unifier {
 
     pub fn unify(&mut self, a: &Ty, b: &Ty) -> Result<(), (Ty, Ty)> {
         let originals = match (self.shallow(a), self.shallow(b)) {
-            (Ty::Error | Ty::Never, other) | (other, Ty::Error | Ty::Never) => {
-                discard([other]);
-                return Ok(());
-            }
+            (Ty::Error | Ty::Never, _) | (_, Ty::Error | Ty::Never) => return Ok(()),
             (Ty::Var(x), Ty::Var(y)) if x == y => return Ok(()),
             (Ty::Var(var), ty) | (ty, Ty::Var(var)) => return self.bind(var, ty),
             (Ty::Int, Ty::Int)
@@ -249,36 +250,27 @@ impl Unifier {
         };
         let mut pending = vec![(originals.0.clone(), originals.1.clone())];
         while let Some((a, b)) = pending.pop() {
-            let a = if matches!(a, Ty::Var(_)) {
+            let mut a = if matches!(a, Ty::Var(_)) {
                 self.shallow(&a)
             } else {
                 a
             };
-            let b = if matches!(b, Ty::Var(_)) {
+            let mut b = if matches!(b, Ty::Var(_)) {
                 self.shallow(&b)
             } else {
                 b
             };
-            let compatible = match (a, b) {
-                (Ty::Error | Ty::Never, other) | (other, Ty::Error | Ty::Never) => {
-                    discard([other]);
-                    true
-                }
+            let compatible = match (&mut a, &mut b) {
+                (Ty::Error | Ty::Never, _) | (_, Ty::Error | Ty::Never) => true,
                 (Ty::Var(x), Ty::Var(y)) if x == y => true,
-                (Ty::Var(var), ty) | (ty, Ty::Var(var)) => match self.bind(var, ty) {
-                    Ok(()) => true,
-                    Err((left, right)) => {
-                        discard([left, right]);
-                        false
-                    }
-                },
+                (Ty::Var(var), ty) | (ty, Ty::Var(var)) => self.bind(*var, ty.take()).is_ok(),
                 (Ty::Int, Ty::Int)
                 | (Ty::Float, Ty::Float)
                 | (Ty::Bool, Ty::Bool)
                 | (Ty::Str, Ty::Str) => true,
                 (Ty::Param(x), Ty::Param(y)) if x == y => true,
                 (Ty::Tuple(xs), Ty::Tuple(ys)) if xs.len() == ys.len() => {
-                    schedule_pairs(&mut pending, xs, ys);
+                    schedule_pairs(&mut pending, std::mem::take(xs), std::mem::take(ys));
                     true
                 }
                 (Ty::List(x), Ty::List(y))
@@ -287,38 +279,33 @@ impl Unifier {
                 | (Ty::Heap(x), Ty::Heap(y))
                 | (Ty::Task(x), Ty::Task(y))
                 | (Ty::Chan(x), Ty::Chan(y)) => {
-                    pending.push((*x, *y));
+                    pending.push((x.take(), y.take()));
                     true
                 }
                 (Ty::Map(xk, xv), Ty::Map(yk, yv)) => {
-                    pending.push((*xv, *yv));
-                    pending.push((*xk, *yk));
+                    pending.push((xv.take(), yv.take()));
+                    pending.push((xk.take(), yk.take()));
                     true
                 }
                 (Ty::Fn(xp, xr), Ty::Fn(yp, yr)) if xp.len() == yp.len() => {
-                    pending.push((*xr, *yr));
-                    schedule_pairs(&mut pending, xp, yp);
+                    pending.push((xr.take(), yr.take()));
+                    schedule_pairs(&mut pending, std::mem::take(xp), std::mem::take(yp));
                     true
                 }
                 (Ty::Struct(x, xa), Ty::Struct(y, ya)) if x == y => {
-                    schedule_pairs(&mut pending, xa, ya);
+                    schedule_pairs(&mut pending, std::mem::take(xa), std::mem::take(ya));
                     true
                 }
                 (Ty::Enum(x, xa), Ty::Enum(y, ya)) if x == y => {
-                    schedule_pairs(&mut pending, xa, ya);
+                    schedule_pairs(&mut pending, std::mem::take(xa), std::mem::take(ya));
                     true
                 }
-                (left, right) => {
-                    discard([left, right]);
-                    false
-                }
+                _ => false,
             };
             if !compatible {
-                discard(pending.into_iter().flat_map(|(left, right)| [left, right]));
                 return Err(originals);
             }
         }
-        discard([originals.0, originals.1]);
         Ok(())
     }
 
@@ -334,8 +321,6 @@ impl Unifier {
         let old = std::mem::replace(&mut self.bindings[var as usize], binding);
         if self.transactions > 0 {
             self.trail.push((var, old));
-        } else {
-            discard(old);
         }
     }
 
@@ -358,13 +343,7 @@ impl Unifier {
             trail: Vec::new(),
             transactions: 0,
         };
-        match scratch.unify(a, b) {
-            Ok(()) => true,
-            Err((left, right)) => {
-                discard([left, right]);
-                false
-            }
-        }
+        scratch.unify(a, b).is_ok()
     }
 
     /// The joined type of two branches: divergence defers to the other side.
@@ -428,18 +407,8 @@ fn anonymous_param(index: u32) -> String {
     }
 }
 
-fn schedule_pairs(pending: &mut Vec<(Ty, Ty)>, mut left: Vec<Ty>, mut right: Vec<Ty>) {
-    let count = left.len().min(right.len());
-    pending.extend(left.drain(..count).zip(right.drain(..count)).rev());
-    discard(left);
-    discard(right);
-}
-
-impl Drop for Unifier {
-    fn drop(&mut self) {
-        discard(self.bindings.drain(..).flatten());
-        discard(self.trail.drain(..).filter_map(|(_, binding)| binding));
-    }
+fn schedule_pairs(pending: &mut Vec<(Ty, Ty)>, left: Vec<Ty>, right: Vec<Ty>) {
+    pending.extend(left.into_iter().zip(right).rev());
 }
 
 #[cfg(test)]
@@ -572,6 +541,7 @@ mod tests {
                 let known = u.known(&unknown);
                 let unresolved = u.resolve(&unknown);
                 assert!(known == unknown);
+                assert!(unresolved == nested(Ty::Error, depth));
                 assert!(u.unify(&unknown, &concrete).is_ok());
                 let resolved = u.resolve(&unknown);
                 assert!(resolved == concrete);
@@ -581,7 +551,7 @@ mod tests {
                 let Err((left, right)) = u.unify(&occurs_var, &occurs_ty) else {
                     panic!("a cyclic inference type was accepted");
                 };
-                discard([left, right]);
+                drop((left, right));
                 u.mark(&occurs_ty);
                 assert!(u.is_resolved(&occurs_ty));
 
@@ -589,17 +559,6 @@ mod tests {
                 assert!(u.unify(&held, &concrete).is_ok());
                 let held_result = u.known(&held);
                 assert!(held_result == concrete);
-                discard([
-                    template,
-                    concrete,
-                    copied,
-                    unknown,
-                    known,
-                    unresolved,
-                    resolved,
-                    occurs_ty,
-                    held_result,
-                ]);
             })
             .unwrap()
             .join()

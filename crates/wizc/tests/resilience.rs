@@ -12,10 +12,12 @@ use wizc::{check, lower, project};
 
 fn session(source: &str) -> Session {
     let source = source.to_string();
-    wizc::on_big_stack(move || {
+    std::thread::spawn(move || {
         let modules = vec![project::analyze_source("main", "main.wzi", source)];
         Session::from_modules(modules, 0)
     })
+    .join()
+    .expect("the compiler thread finishes")
 }
 
 fn codes(source: &str) -> Vec<&'static str> {
@@ -351,9 +353,7 @@ fn nesting_is_bounded_by_depth_not_by_one_axis_at_a_time() {
     );
     assert!(text.len() > 100_000, "{} bytes", text.len());
 
-    // The passes below are what the bound is measured against, so they get the
-    // room the library asks for.
-    wizc::on_big_stack(move || {
+    std::thread::spawn(move || {
         let lexed = lexer::lex(&text);
         let parsed = parser::parse(&text, &lexed);
         let codes: Vec<&str> = parsed.diagnostics.iter().map(|d| d.code).collect();
@@ -374,7 +374,9 @@ fn nesting_is_bounded_by_depth_not_by_one_axis_at_a_time() {
         let lowered = lower::lower(&text, &lexed, &parsed.tree);
         let _ = check::check_program(&[("main".to_string(), &lowered.module)], 0);
         assert_eq!(parsed.tree.reconstruct(&lexed, &text), text);
-    });
+    })
+    .join()
+    .expect("the compiler thread finishes");
 }
 
 /// A statement that nests too deep says so once, and says nothing about the
@@ -382,7 +384,7 @@ fn nesting_is_bounded_by_depth_not_by_one_axis_at_a_time() {
 #[test]
 fn a_statement_after_a_deep_one_is_still_read() {
     let deep = format!("{}1{}", "(".repeat(400), ")".repeat(400));
-    wizc::on_big_stack(move || {
+    std::thread::spawn(move || {
         let text = format!(
             include_str!(
                 "fixtures/embedded/templates/resilience/a_statement_after_a_deep_one_is_still_read-01.wzi"
@@ -406,7 +408,9 @@ fn a_statement_after_a_deep_one_is_still_read() {
             .collect();
         assert!(codes.contains(&"nesting-limit"), "{codes:?}");
         assert!(codes.contains(&"unknown-name"), "{codes:?}");
-    });
+    })
+    .join()
+    .expect("the compiler thread finishes");
 }
 
 /// One refusal is one sentence.

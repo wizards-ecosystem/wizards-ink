@@ -475,6 +475,30 @@ fn a_type_parameter_is_named_the_way_it_was_written() {
     assert!(message.contains("Elem"), "{message}");
 }
 
+#[test]
+fn finite_generic_receiver_shapes_are_disjoint() {
+    let checked = session(include_str!(
+        "fixtures/embedded/programs/overloads/finite_generic_receiver_shapes_are_disjoint-01.wzi"
+    ));
+    assert!(
+        checked.diagnostics().is_empty(),
+        "{:?}",
+        checked.diagnostics()
+    );
+    assert_eq!(run(&checked), "1\n2\n");
+    assert_eq!(run_tree(&checked), "1\n2\n");
+}
+
+#[test]
+fn heap_receiver_arguments_share_one_variable() {
+    assert_eq!(
+        codes(include_str!(
+            "fixtures/embedded/programs/overloads/heap_receiver_arguments_share_one_variable-01.wzi"
+        )),
+        vec!["duplicate-name"]
+    );
+}
+
 const LABELLED: &str = include_str!(
     "fixtures/embedded/programs/overloads/a_labelled_first_argument_still_picks_an_overload-01.wzi"
 );

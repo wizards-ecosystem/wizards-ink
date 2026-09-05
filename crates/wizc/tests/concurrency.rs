@@ -9,15 +9,6 @@ use wizc::interp::ModuleUnit;
 use wizc::project::{self, ModuleData};
 use wizc::vm;
 
-fn on_big_stack<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
-    std::thread::Builder::new()
-        .stack_size(64 * 1024 * 1024)
-        .spawn(f)
-        .expect("thread")
-        .join()
-        .expect("no overflow")
-}
-
 fn units(modules: &[ModuleData]) -> Vec<ModuleUnit<'_>> {
     modules.iter().map(|m| m.unit()).collect()
 }
@@ -26,7 +17,7 @@ fn units(modules: &[ModuleData]) -> Vec<ModuleUnit<'_>> {
 /// rendered panic, if it had one.
 fn run(source: &str) -> (String, String) {
     let source = source.to_string();
-    on_big_stack(move || {
+    std::thread::spawn(move || {
         let modules =
             project::with_prelude(vec![project::analyze_source("main", "main.wzi", source)]);
         let syntax = modules[0].syntax_diagnostics();
@@ -50,6 +41,8 @@ fn run(source: &str) -> (String, String) {
         .unwrap_or_default();
         (String::from_utf8(out).expect("utf-8"), panic)
     })
+    .join()
+    .expect("no overflow")
 }
 
 fn output(source: &str) -> String {

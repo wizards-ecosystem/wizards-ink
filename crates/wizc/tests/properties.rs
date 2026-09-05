@@ -306,7 +306,7 @@ fn expr(rng: &mut Rng, depth: usize) -> String {
 /// this is mostly that it returns at all.
 fn front_end(text: &str) -> String {
     let text = text.to_string();
-    wizc::on_big_stack(move || {
+    std::thread::spawn(move || {
         let lexed = lexer::lex(&text);
         let parsed = parser::parse(&text, &lexed);
         let rebuilt = parsed.tree.reconstruct(&lexed, &text);
@@ -314,6 +314,8 @@ fn front_end(text: &str) -> String {
         let _ = check::check_program(&[("main".to_string(), &lowered.module)], 0);
         rebuilt
     })
+    .join()
+    .expect("the compiler thread finishes")
 }
 
 /// Seeds, not a count: each names a run that can be re-run on its own.

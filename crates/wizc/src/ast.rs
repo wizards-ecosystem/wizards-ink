@@ -1,3 +1,5 @@
+mod walk;
+
 use crate::span::Span;
 
 use std::collections::HashMap;

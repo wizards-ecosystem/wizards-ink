@@ -62,6 +62,8 @@ enum ModernMetadataError {
 
 /// Serves an agent, answering only about files under `root`.
 pub fn run(root: &Path, input: &mut dyn BufRead, out: &mut dyn Write) -> std::io::Result<()> {
+    #[cfg(feature = "stack-profile")]
+    wizc::stack_profile::sample("service.mcp");
     run_with_limit(Workspaces::confined(root), input, out, MAX_MESSAGE_BYTES)
 }
 

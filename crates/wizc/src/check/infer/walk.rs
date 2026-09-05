@@ -1,28 +1,74 @@
 use super::*;
 
+mod calls;
+mod constructors;
 mod control;
+mod direct;
 mod expr;
+mod method_choice;
+mod method_probes;
+mod methods;
+mod overloads;
+mod patterns;
 mod places;
+mod probes;
+#[cfg(test)]
+mod tests;
+use super::transactions::Transaction;
+pub(super) use patterns::StructPattern;
 
 type Action<'a> = Box<dyn FnOnce(&mut Checker<'a>, &mut Walk<'a>) + 'a>;
 
 pub(super) struct Walk<'a> {
     pending: Vec<Action<'a>>,
     values: Vec<Ty>,
+    transactions: Vec<Transaction<'a>>,
+}
+
+struct Running<'c, 'a> {
+    checker: &'c mut Checker<'a>,
+    walk: Walk<'a>,
+}
+
+impl Drop for Running<'_, '_> {
+    fn drop(&mut self) {
+        while let Some(mut transaction) = self.walk.transactions.pop() {
+            transaction.rollback(self.checker);
+        }
+    }
 }
 
 impl<'a> Walk<'a> {
     pub(super) fn run(checker: &mut Checker<'a>, enter: impl FnOnce(&mut Self)) -> Ty {
-        let mut walk = Self {
+        Self::run_with(checker, enter, |walk| {
+            assert_eq!(walk.values.len(), 1);
+            walk.take()
+        })
+    }
+
+    pub(super) fn run_empty(checker: &mut Checker<'a>, enter: impl FnOnce(&mut Self)) {
+        Self::run_with(checker, enter, |walk| assert!(walk.values.is_empty()));
+    }
+
+    fn run_with<T>(
+        checker: &mut Checker<'a>,
+        enter: impl FnOnce(&mut Self),
+        finish: impl FnOnce(&mut Self) -> T,
+    ) -> T {
+        let walk = Self {
             pending: Vec::new(),
             values: Vec::new(),
+            transactions: Vec::new(),
         };
-        enter(&mut walk);
-        while let Some(action) = walk.pending.pop() {
-            action(checker, &mut walk);
+        let mut running = Running { checker, walk };
+        enter(&mut running.walk);
+        while let Some(action) = running.walk.pending.pop() {
+            #[cfg(feature = "stack-profile")]
+            crate::stack_profile::sample("check.infer");
+            action(running.checker, &mut running.walk);
         }
-        assert_eq!(walk.values.len(), 1);
-        walk.take()
+        assert!(running.walk.transactions.is_empty());
+        finish(&mut running.walk)
     }
 
     fn next(&mut self, action: impl FnOnce(&mut Checker<'a>, &mut Self) + 'a) {

@@ -691,50 +691,27 @@ pub fn run(
     }
 }
 
-/// Whether the session's `main` would return before its end.
-///
-/// A closure's `return` is a different body, and a `return` nested in an `if`
-/// or a `for` is still this body's — so the walk is over statements, not over
-/// the whole tree.
+/// Closure and task returns belong to separate bodies.
 fn returns_from_main(module: &crate::ast::Module) -> bool {
-    fn in_block(module: &crate::ast::Module, block: &crate::ast::Block) -> bool {
-        block.stmts.iter().any(|stmt| in_stmt(module, stmt))
-            || block.tail.is_some_and(|tail| in_expr(module, tail))
-    }
-    fn in_stmt(module: &crate::ast::Module, stmt: &crate::ast::Stmt) -> bool {
-        use crate::ast::StmtKind as S;
-        match &stmt.kind {
-            S::Expr(expr) | S::Assign { value: expr, .. } | S::Let { value: expr, .. } => {
-                in_expr(module, *expr)
-            }
-            S::Loop(loop_) => {
-                use crate::ast::LoopKind as L;
-                let body = match loop_ {
-                    L::Iter { body, .. } | L::While { body, .. } | L::Infinite { body } => *body,
-                };
-                in_expr(module, body)
-            }
-            _ => false,
-        }
-    }
-    fn in_expr(module: &crate::ast::Module, expr: crate::ast::ExprId) -> bool {
-        use crate::ast::ExprKind as E;
+    use crate::ast::ExprKind;
+
+    let mut pending: Vec<_> = module
+        .items
+        .iter()
+        .rev()
+        .filter_map(|item| match item {
+            crate::ast::Item::Fn(def) if def.name.text == "main" => Some(def.body),
+            _ => None,
+        })
+        .collect();
+    while let Some(expr) = pending.pop() {
         match &module.expr(expr).kind {
-            E::Return(_) => true,
-            E::Block(block) => in_block(module, block),
-            E::If {
-                then_branch,
-                else_branch,
-                ..
-            } => in_expr(module, *then_branch) || else_branch.is_some_and(|e| in_expr(module, e)),
-            E::Match { arms, .. } => arms.iter().any(|arm| in_expr(module, arm.body)),
-            _ => false,
+            ExprKind::Return(_) => return true,
+            ExprKind::Closure { .. } | ExprKind::Spawn(_) => {}
+            _ => pending.extend(module.expression_children(expr).into_iter().rev()),
         }
     }
-    module.items.iter().any(|item| match item {
-        crate::ast::Item::Fn(def) if def.name.text == "main" => in_expr(module, def.body),
-        _ => false,
-    })
+    false
 }
 
 #[cfg(test)]
@@ -1033,7 +1010,17 @@ mod tests {
     fn a_return_would_end_a_session_that_keeps_going() {
         let mut repl = Repl::new();
         printed(&mut repl, "let n = 1");
-        for entry in ["return", "return 5", "for i in 0..2 {\n    return\n}"] {
+        for entry in [
+            "return",
+            "return 5",
+            "for i in 0..2 {\n    return\n}",
+            "if { return } {}",
+            "while ({ return }) {}",
+            "assert { return }",
+            "print({ return })",
+            "let x = [{ return }]",
+            "let x = \"{return 1}\"",
+        ] {
             let report = rejected(&mut repl, entry);
             assert!(
                 report.contains("would end the session"),
@@ -1044,6 +1031,101 @@ mod tests {
         printed(&mut repl, "let f = fn() -> Int { return 3 }");
         assert_eq!(printed(&mut repl, "f()"), "3\n");
         assert_eq!(printed(&mut repl, "n"), "1\n");
+    }
+
+    #[test]
+    fn a_spawned_return_finishes_its_task_and_an_outer_return_still_ends_the_session() {
+        let mut repl = Repl::new();
+        printed(&mut repl, "let n = 1");
+        assert_eq!(
+            printed(
+                &mut repl,
+                "scope {\n    let task = spawn { return 3 }\n    task.join()\n}",
+            ),
+            "3\n"
+        );
+        assert_eq!(
+            printed(
+                &mut repl,
+                "scope {\n    let _ = spawn { return 5 }\n    9\n}",
+            ),
+            "9\n"
+        );
+        let report = rejected(
+            &mut repl,
+            "scope {\n    let task = spawn { return 3 }\n    return task.join()\n}",
+        );
+        assert!(report.contains("would end the session"), "{report}");
+        assert_eq!(printed(&mut repl, "n"), "1\n");
+    }
+
+    #[test]
+    fn a_failed_spawned_task_rolls_back_the_entry_and_the_session_can_continue() {
+        let mut repl = Repl::new();
+        printed(&mut repl, "var total = 7");
+        printed(
+            &mut repl,
+            "fn fail_task() -> Int { panic(\"child failed\") }",
+        );
+        let report = panicked(
+            &mut repl,
+            "scope {\n    total = 8\n    let task = spawn fail_task()\n    let _ = task.join()\n}",
+        );
+        assert!(report.contains("child failed"), "{report}");
+        assert_eq!(printed(&mut repl, "total"), "7\n");
+        assert_eq!(
+            printed(
+                &mut repl,
+                "scope {\n    let task = spawn { return 4 }\n    task.join()\n}",
+            ),
+            "4\n"
+        );
+    }
+
+    #[test]
+    fn return_discovery_fits_an_ordinary_stack_and_respects_body_boundaries() {
+        std::thread::spawn(|| {
+            use crate::ast::{Block, Expr, ExprId, ExprKind, Item};
+            use crate::span::Span;
+
+            let source = project::analyze_source("main", "main.wzi", "fn main() {}".into());
+            let mut module = source.ast().clone();
+            let leaf = ExprId(module.exprs.len() as u32);
+            module.exprs.push(Expr {
+                kind: ExprKind::Return(None),
+                span: Span::new(0, 0),
+            });
+            let mut body = leaf;
+            for _ in 0..20_000 {
+                let next = ExprId(module.exprs.len() as u32);
+                module.exprs.push(Expr {
+                    kind: ExprKind::Block(Block {
+                        stmts: Vec::new(),
+                        tail: Some(body),
+                    }),
+                    span: Span::new(0, 0),
+                });
+                body = next;
+            }
+            let Item::Fn(main) = &mut module.items[0] else {
+                panic!("main function")
+            };
+            main.body = body;
+            assert!(returns_from_main(&module));
+            module.exprs[leaf.0 as usize].kind = ExprKind::Int(0);
+            assert!(!returns_from_main(&module));
+
+            for source in [
+                "fn helper() { return }\nfn main() {}",
+                "fn main() { let f = fn() { return } }",
+            ] {
+                assert!(!returns_from_main(
+                    project::analyze_source("main", "main.wzi", source.into()).ast()
+                ));
+            }
+        })
+        .join()
+        .expect("return discovery uses a heap worklist");
     }
 
     #[test]

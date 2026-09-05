@@ -82,23 +82,6 @@ fn population() -> Vec<PathBuf> {
     out
 }
 
-/// A guest program gets its own stack, the way `wzi run` gives it one — and
-/// its own thread, so that a compiler that panics on one program is a finding
-/// about that program rather than the end of the run.
-///
-/// This is the point of a stress population: the programs that break the
-/// compiler are the ones worth having, and a harness that dies on the first
-/// one collects nothing.
-fn on_big_stack<T: Send + 'static>(
-    f: impl FnOnce() -> T + Send + 'static,
-) -> std::thread::Result<T> {
-    std::thread::Builder::new()
-        .stack_size(64 * 1024 * 1024)
-        .spawn(f)
-        .expect("harness thread")
-        .join()
-}
-
 /// What a caught panic said, as far as it can be recovered.
 fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
     payload
@@ -146,7 +129,7 @@ fn judge(source: &str) -> Verdict {
     }
 
     let source = source.to_string();
-    let checked = on_big_stack(move || {
+    let checked = std::thread::spawn(move || {
         let modules = modules(&source);
         let mut codes: Vec<String> = Vec::new();
         for module in &modules {
@@ -189,7 +172,8 @@ fn judge(source: &str) -> Verdict {
             tw_result,
             String::from_utf8_lossy(&tw_out).to_string(),
         ))
-    });
+    })
+    .join();
 
     let (vm_result, vm_out, tw_result, tw_out) = match checked {
         Ok(Ok(ran)) => ran,

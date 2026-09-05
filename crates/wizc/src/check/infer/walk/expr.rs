@@ -86,24 +86,26 @@ impl<'a> Walk<'a> {
                 access_span,
                 open_paren_span,
             } => {
-                self.result(checker.infer_method_call(
-                    expr,
+                self.method(super::methods::MethodInput {
+                    call: super::probes::CallInput {
+                        expr,
+                        args: args.into(),
+                        span,
+                    },
                     base,
-                    &name,
-                    &args,
-                    MethodSyntax {
+                    name,
+                    syntax: MethodSyntax {
                         optional,
                         access_span,
                         open_paren_span,
                     },
-                    span,
-                ));
+                });
             }
             ExprKind::Call {
                 callee,
                 type_args: _,
                 args,
-            } => self.result(checker.infer_call(expr, callee, &args, span)),
+            } => self.call(expr, callee, args, span),
             ExprKind::Index { base, index } => {
                 self.next(move |checker, walk| {
                     let base_ty = walk.take();
@@ -225,15 +227,15 @@ impl<'a> Walk<'a> {
                 }
                 self.next(move |checker, walk| {
                     let ty = walk.take();
-                    let result = match checker.u.shallow(&ty) {
+                    let result = match &mut checker.u.shallow(&ty) {
                         Ty::Fn(_, ret) => {
                             checker.require(
-                                &ret,
+                                ret,
                                 Trait::Data,
                                 span,
                                 "a spawned task owns its result",
                             );
-                            Ty::Task(ret)
+                            Ty::Task(Box::new(ret.take()))
                         }
                         _ => Ty::Error,
                     };
@@ -305,9 +307,9 @@ impl<'a> Walk<'a> {
                 }
             }
             ExprKind::Tuple(elems) => {
-                let expects = match expected.map(|e| checker.u.shallow(&e)) {
+                let expects = match &mut expected.map(|e| checker.u.shallow(&e)) {
                     Some(Ty::Tuple(exps)) if exps.len() == elems.len() => {
-                        exps.into_iter().map(Some).collect()
+                        std::mem::take(exps).into_iter().map(Some).collect()
                     }
                     _ => vec![None; elems.len()],
                 };

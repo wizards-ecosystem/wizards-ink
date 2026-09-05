@@ -35,7 +35,7 @@ fn leaf(ty: &Ty) -> Option<Ty> {
 }
 
 impl Ty {
-    pub(super) fn children(&self) -> impl DoubleEndedIterator<Item = &Ty> {
+    pub(in crate::check) fn children(&self) -> impl DoubleEndedIterator<Item = &Ty> {
         let (items, first, last): (&[Ty], Option<&Ty>, Option<&Ty>) = match self {
             Ty::Tuple(items) | Ty::Struct(_, items) | Ty::Enum(_, items) => (items, None, None),
             Ty::List(inner)
@@ -176,42 +176,6 @@ impl PartialEq for Ty {
             }
         }
         true
-    }
-}
-
-pub(super) fn discard(types: impl IntoIterator<Item = Ty>) {
-    let mut pending = Vec::new();
-    for ty in types {
-        pending.push(ty);
-        while let Some(ty) = pending.pop() {
-            match ty {
-                Ty::Tuple(items) | Ty::Struct(_, items) | Ty::Enum(_, items) => {
-                    pending.extend(items)
-                }
-                Ty::List(inner)
-                | Ty::Set(inner)
-                | Ty::Deque(inner)
-                | Ty::Heap(inner)
-                | Ty::Task(inner)
-                | Ty::Chan(inner) => pending.push(*inner),
-                Ty::Map(key, value) => {
-                    pending.push(*value);
-                    pending.push(*key);
-                }
-                Ty::Fn(params, ret) => {
-                    pending.push(*ret);
-                    pending.extend(params);
-                }
-                Ty::Int
-                | Ty::Float
-                | Ty::Bool
-                | Ty::Str
-                | Ty::Never
-                | Ty::Error
-                | Ty::Param(_)
-                | Ty::Var(_) => {}
-            }
-        }
     }
 }
 

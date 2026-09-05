@@ -51,6 +51,8 @@ impl Work {
 
 impl Parser<'_> {
     pub(super) fn parse_rule(&mut self, rule: Rule) -> MarkClosed {
+        #[cfg(feature = "stack-profile")]
+        crate::stack_profile::sample("syntax.parse");
         let mut work = Work {
             steps: vec![Step::Parse(rule)],
             closed: None,

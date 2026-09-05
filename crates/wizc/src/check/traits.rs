@@ -235,70 +235,54 @@ impl<'a> BlameNode<'a> {
                 };
                 next.map_or_else(|| BlameDescent::Leaf(ty.clone()), BlameDescent::Next)
             }
-            BlameNode::Owned(ty) => match ty {
-                Ty::List(inner) | Ty::Deque(inner) => BlameDescent::Next(BlameNode::Owned(*inner)),
-                Ty::Heap(inner) if !matches!(wanted, Trait::Ord | Trait::Hash) => {
-                    BlameDescent::Next(BlameNode::Owned(*inner))
-                }
-                Ty::Heap(inner) if fails(&inner) => BlameDescent::Next(BlameNode::Owned(*inner)),
-                Ty::Heap(inner) => BlameDescent::Leaf(Ty::Heap(inner)),
-                Ty::Set(inner) if wanted != Trait::Ord => {
-                    BlameDescent::Next(BlameNode::Owned(*inner))
-                }
-                Ty::Set(inner) if fails(&inner) => BlameDescent::Next(BlameNode::Owned(*inner)),
-                Ty::Set(inner) => BlameDescent::Leaf(Ty::Set(inner)),
-                Ty::Map(key, value) if wanted != Trait::Ord => {
-                    if fails(&key) {
-                        BlameDescent::Next(BlameNode::Owned(*key))
-                    } else {
-                        BlameDescent::Next(BlameNode::Owned(*value))
+            BlameNode::Owned(mut ty) => {
+                let next = match &mut ty {
+                    Ty::List(inner) | Ty::Deque(inner) => Some(inner.take()),
+                    Ty::Heap(inner) if !matches!(wanted, Trait::Ord | Trait::Hash) => {
+                        Some(inner.take())
                     }
-                }
-                Ty::Map(key, _value) if fails(&key) => BlameDescent::Next(BlameNode::Owned(*key)),
-                Ty::Map(_key, value) if fails(&value) => {
-                    BlameDescent::Next(BlameNode::Owned(*value))
-                }
-                Ty::Map(key, value) => BlameDescent::Leaf(Ty::Map(key, value)),
-                Ty::Tuple(mut parts) => {
-                    if let Some(index) = parts.iter().position(fails) {
-                        BlameDescent::Next(BlameNode::Owned(parts.remove(index)))
-                    } else {
-                        BlameDescent::Leaf(Ty::Tuple(parts))
+                    Ty::Heap(inner) if fails(inner) => Some(inner.take()),
+                    Ty::Set(inner) if wanted != Trait::Ord => Some(inner.take()),
+                    Ty::Set(inner) if fails(inner) => Some(inner.take()),
+                    Ty::Map(key, value) if wanted != Trait::Ord => {
+                        Some(if fails(key) { key.take() } else { value.take() })
                     }
-                }
-                Ty::Struct(id, args) => {
-                    let info = world.struct_info(id);
-                    if info.is_opaque && info.module != table.from {
-                        return BlameDescent::Leaf(Ty::Struct(id, args));
-                    }
-                    let next = info
-                        .fields
+                    Ty::Map(key, _) if fails(key) => Some(key.take()),
+                    Ty::Map(_, value) if fails(value) => Some(value.take()),
+                    Ty::Tuple(parts) => parts
                         .iter()
-                        .map(|(_, field)| field.instantiate(&args))
-                        .find(|field| fails(field));
-                    next.map_or_else(
-                        || BlameDescent::Leaf(Ty::Struct(id, args)),
-                        |next| BlameDescent::Next(BlameNode::Owned(next)),
-                    )
-                }
-                Ty::Enum(id, args) => {
-                    let info = world.enum_info(id);
-                    if info.is_opaque && info.module != table.from {
-                        return BlameDescent::Leaf(Ty::Enum(id, args));
+                        .position(fails)
+                        .map(|index| parts.remove(index)),
+                    Ty::Struct(id, args) => {
+                        let info = world.struct_info(*id);
+                        if info.is_opaque && info.module != table.from {
+                            None
+                        } else {
+                            info.fields
+                                .iter()
+                                .map(|(_, field)| field.instantiate(args))
+                                .find(|field| fails(field))
+                        }
                     }
-                    let next = info
-                        .variants
-                        .iter()
-                        .flat_map(|(_, payload)| payload)
-                        .map(|payload| payload.instantiate(&args))
-                        .find(|payload| fails(payload));
-                    next.map_or_else(
-                        || BlameDescent::Leaf(Ty::Enum(id, args)),
-                        |next| BlameDescent::Next(BlameNode::Owned(next)),
-                    )
-                }
-                ty => BlameDescent::Leaf(ty),
-            },
+                    Ty::Enum(id, args) => {
+                        let info = world.enum_info(*id);
+                        if info.is_opaque && info.module != table.from {
+                            None
+                        } else {
+                            info.variants
+                                .iter()
+                                .flat_map(|(_, payload)| payload)
+                                .map(|payload| payload.instantiate(args))
+                                .find(|payload| fails(payload))
+                        }
+                    }
+                    _ => None,
+                };
+                next.map_or_else(
+                    || BlameDescent::Leaf(ty),
+                    |next| BlameDescent::Next(BlameNode::Owned(next)),
+                )
+            }
         }
     }
 }
@@ -666,10 +650,6 @@ mod tests {
 
                 assert!(!holds(&world, &ty, Trait::Data, &[]));
                 assert_eq!(blame(&world, &ty, Trait::Data, &[]), Some(leaf));
-
-                while let Ty::List(inner) = ty {
-                    ty = *inner;
-                }
             })
             .expect("small-stack trait worker starts")
             .join()
